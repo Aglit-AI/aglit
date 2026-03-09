@@ -14,7 +14,7 @@ import { getScopedPackageResourceUrl } from '@/config/api';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
-import { useRunTask, useTasks } from '@/hooks/useTasks';
+import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
 import {
   MYRA_PERSONALIZATION_AGENT_ID,
   ensurePersonalizationRefreshTask,
@@ -105,6 +105,49 @@ const extractTaskPreviewMetadata = (
     imageUrl: readTaskPreviewString(preview, 'imageUrl'),
   };
 };
+
+const getLocalIsoDate = (value = new Date()): string => {
+  const year = value.getFullYear();
+  const month = `${value.getMonth() + 1}`.padStart(2, '0');
+  const day = `${value.getDate()}`.padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getTimeTrigger = (task: UITask) =>
+  task.trigger.find(trigger => trigger.type === 'time') ?? null;
+const getNonTimeTriggers = (task: UITask) =>
+  task.trigger.filter(trigger => trigger.type !== 'time');
+
+const isDailySixAmTrigger = (task: UITask): boolean => {
+  const trigger = getTimeTrigger(task);
+  return trigger?.frequency === 'daily' && trigger.timeOfDay === '06:00';
+};
+
+const buildDailySixAmTrigger = (task: UITask, options?: { runOnNextAvailability?: boolean }) => {
+  const existing = getTimeTrigger(task);
+  return [
+    ...getNonTimeTriggers(task),
+    {
+      type: 'time' as const,
+      frequency: 'daily' as const,
+      startDate: existing?.startDate || getLocalIsoDate(),
+      timeOfDay: '06:00',
+      timezone: existing?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      ...(options?.runOnNextAvailability !== undefined
+        ? { runOnNextAvailability: options.runOnNextAvailability }
+        : existing?.runOnNextAvailability !== undefined
+          ? { runOnNextAvailability: existing.runOnNextAvailability }
+          : {}),
+    },
+  ];
+};
+
+const removeTimeTriggers = (task: UITask) => getNonTimeTriggers(task);
+
+const isPersonalizationRefreshTask = (task: UITask): boolean =>
+  task.isSystemTask === true &&
+  typeof task.systemTaskKey === 'string' &&
+  task.systemTaskKey.trim().toLowerCase() === 'personalization-refresh';
 
 const EXCLUDED_SUGGESTION_TASK_TITLES = new Set([
   'continue pending research',
@@ -296,6 +339,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [activeAglitAccess?.referenceId]);
   const { data: tasks = [] } = useTasks();
   const runTaskMutation = useRunTask();
+  const updateTaskMutation = useUpdateTask();
   const {
     canShowWorkspaceSelector,
     refreshing: refreshingWorkspaces,
@@ -332,7 +376,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         : `Chat with ${agentDisplayName} (${workspaceDisplayName})`
       : `Chat with ${agentDisplayName}`;
   const scopedTasks = React.useMemo(
-    () => tasks.filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace)),
+    () =>
+      tasks.filter(
+        task =>
+          task.isSystemTask !== true &&
+          matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace)
+      ),
     [selectedWorkspace, tasks]
   );
   const homeTasks = React.useMemo(() => {
@@ -345,6 +394,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
+  const personalizationRefreshTask = React.useMemo(
+    () => tasks.find(task => isPersonalizationRefreshTask(task)) ?? null,
+    [tasks]
+  );
+  const personalizedGlintDailyEnabled = React.useMemo(
+    () =>
+      personalizationRefreshTask !== null &&
+      personalizationRefreshTask.status === 'active' &&
+      isDailySixAmTrigger(personalizationRefreshTask),
+    [personalizationRefreshTask]
+  );
   const useWorkspaceTaskRailOnly = selectedWorkspace.kind === 'reference';
   const sessionApiConfig = React.useMemo(() => {
     if (!forcedReferenceId) {
@@ -568,6 +628,68 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => resolveWorkspaceTaskIconUrl(selectedWorkspace),
     [selectedWorkspace]
   );
+  const handleToggleTaskDailyAtSix = React.useCallback(
+    async (task: UITask, enabled: boolean) => {
+      try {
+        if (enabled) {
+          await updateTaskMutation.mutateAsync({
+            taskId: task.id,
+            updates: {
+              status: 'active',
+              trigger: buildDailySixAmTrigger(task),
+              nextRunAt: null,
+            },
+          });
+          showSuccess(`Scheduled ${task.name} for daily 6AM runs.`);
+          return;
+        }
+
+        await updateTaskMutation.mutateAsync({
+          taskId: task.id,
+          updates: {
+            status: 'paused',
+            nextRunAt: null,
+          },
+        });
+        showSuccess(`Paused the daily schedule for ${task.name}.`);
+      } catch (error) {
+        console.error('[NewChatPage] Failed to update task cadence:', error);
+        showError(`Failed to update ${task.name}`);
+      }
+    },
+    [showError, showSuccess, updateTaskMutation]
+  );
+  const handleToggleTaskRunOnNextAvailability = React.useCallback(
+    async (task: UITask, enabled: boolean) => {
+      const timeTrigger = getTimeTrigger(task);
+      if (!timeTrigger) {
+        return;
+      }
+      try {
+        await updateTaskMutation.mutateAsync({
+          taskId: task.id,
+          updates: {
+            trigger: [
+              {
+                ...timeTrigger,
+                runOnNextAvailability: enabled,
+              },
+            ],
+            nextRunAt: null,
+          },
+        });
+        showSuccess(
+          enabled
+            ? `${task.name} will catch up when this laptop is available.`
+            : `${task.name} will wait for its next scheduled run.`
+        );
+      } catch (error) {
+        console.error('[NewChatPage] Failed to update task availability fallback:', error);
+        showError(`Failed to update ${task.name}`);
+      }
+    },
+    [showError, showSuccess, updateTaskMutation]
+  );
   const taskRailItems = React.useMemo(
     () =>
       homeTasks
@@ -581,6 +703,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
             ? (resolveSessionAssetSrc([preview.imageUrl]) ??
               (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
             : undefined;
+          const timeTrigger = getTimeTrigger(task);
+          const hasTimeTrigger = Boolean(timeTrigger);
+          const dailyAtSixEnabled = task.status === 'active' && isDailySixAmTrigger(task);
           return {
             id: `task-${task.id}`,
             title,
@@ -591,7 +716,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
             centerContent: false,
             compact: true,
             isPersonalized: (task as Record<string, unknown>).source === 'personalization',
-            disabled: runTaskMutation.isPending,
+            disabled: runTaskMutation.isPending || updateTaskMutation.isPending,
+            taskControls: {
+              dailyAtSixEnabled,
+              hasTimeTrigger,
+              runOnNextAvailabilityEnabled: timeTrigger?.runOnNextAvailability === true,
+              disableControls: updateTaskMutation.isPending,
+              onToggleDailyAtSix: (nextValue: boolean) => {
+                void handleToggleTaskDailyAtSix(task, nextValue);
+              },
+              onToggleRunOnNextAvailability: (nextValue: boolean) => {
+                void handleToggleTaskRunOnNextAvailability(
+                  dailyAtSixEnabled
+                    ? task
+                    : {
+                        ...task,
+                        trigger: buildDailySixAmTrigger(task),
+                      },
+                  nextValue
+                );
+              },
+            },
             onClick: async () => {
               try {
                 await runTaskMutation.mutateAsync({ taskId: task.id, triggerSource: 'manual' });
@@ -614,9 +759,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }),
     [
       homeTasks,
+      handleToggleTaskDailyAtSix,
+      handleToggleTaskRunOnNextAvailability,
       runTaskMutation,
       showError,
       showSuccess,
+      updateTaskMutation.isPending,
       useWorkspaceTaskRailOnly,
       workspaceTaskIconUrl,
     ]
@@ -731,6 +879,54 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setRefreshingSuggestedTasks(false);
     }
   }, [agentId, hasActiveDailyGlintRun, refreshingSuggestedTasks, showError, showSuccess]);
+  const handleTogglePersonalizedGlintDaily = React.useCallback(
+    async (enabled: boolean) => {
+      try {
+        let taskId = personalizationRefreshTask?.id ?? null;
+        let taskForUpdate = personalizationRefreshTask;
+
+        if (!taskId) {
+          taskId = await ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID });
+          taskForUpdate = tasks.find(task => task.id === taskId) ?? null;
+        }
+
+        await updateTaskMutation.mutateAsync({
+          taskId,
+          updates: enabled
+            ? {
+                status: 'active',
+                trigger: taskForUpdate
+                  ? buildDailySixAmTrigger(taskForUpdate)
+                  : [
+                      {
+                        type: 'time' as const,
+                        frequency: 'daily' as const,
+                        startDate: getLocalIsoDate(),
+                        timeOfDay: '06:00',
+                        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+                      },
+                    ],
+                nextRunAt: null,
+              }
+            : {
+                status: 'paused',
+                trigger: taskForUpdate ? removeTimeTriggers(taskForUpdate) : [],
+                nextRunAt: null,
+              },
+        });
+
+        showSuccess(
+          enabled
+            ? 'Personalized Glint will run daily at 6AM.'
+            : 'Personalized Glint daily schedule paused.'
+        );
+      } catch (error) {
+        console.error('[NewChatPage] Failed to update Personalized Glint schedule:', error);
+        showError('Failed to update Personalized Glint schedule.');
+      }
+    },
+    [personalizationRefreshTask, showError, showSuccess, tasks, updateTaskMutation]
+  );
 
   React.useEffect(() => {
     if (selectedWorkspace.kind !== 'default') {
@@ -1530,16 +1726,34 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 />
               </div>
               {!useWorkspaceTaskRailOnly ? (
-                <div className="mt-2 flex justify-end">
+                <div className="flex justify-end py-2">
                   <div className="relative flex items-center gap-2">
                     <div className="absolute bottom-full right-0 mb-2">
                       <AnchoredDialog
                         isOpen={personalizeDialogOpen}
                         onClose={() => setPersonalizeDialogOpen(false)}
-                        title="Personalize suggestions"
+                        title="Personalized Glint"
                         description="Generate personalized music, backgrounds, task suggestions, and suggested meals based on your browser history, chat history, and opened apps."
+                        headerExtra={
+                          <label className="flex items-start gap-3 text-left">
+                            <input
+                              type="checkbox"
+                              checked={personalizedGlintDailyEnabled}
+                              onChange={event =>
+                                void handleTogglePersonalizedGlintDaily(event.target.checked)
+                              }
+                              disabled={updateTaskMutation.isPending}
+                              className="mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 focus:ring-sky-500"
+                            />
+                            <span className="block text-[12px] font-medium text-slate-100">
+                              Run once a day
+                            </span>
+                          </label>
+                        }
                         widthClassName="w-[304px]"
                         compact={true}
+                        headerClassName="px-3 py-3"
+                        bodyClassName="px-3 pb-0 pt-0"
                         secondaryAction={{
                           label: 'Cancel',
                           onClick: () => setPersonalizeDialogOpen(false),
@@ -1574,8 +1788,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => setPersonalizeDialogOpen(open => !open)}
                       disabled={refreshingSuggestedTasks}
-                      title="Personalize suggestions"
-                      aria-label="Personalize suggestions"
+                      title="Personalized Glint"
+                      aria-label="Personalized Glint"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                     </button>

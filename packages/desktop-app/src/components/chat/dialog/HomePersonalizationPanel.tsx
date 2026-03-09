@@ -8,16 +8,7 @@ import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigatio
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomePersonalization } from '@aglit-ai/types';
-import {
-  ChevronLeft,
-  ChevronRight,
-  MapPin,
-  Music4,
-  Pause,
-  Play,
-  StepForward,
-  X,
-} from 'lucide-react';
+import { MapPin, Music4, Pause, Play, StepForward, X } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
@@ -185,7 +176,6 @@ export function HomePersonalizationPanel({
 }: HomePersonalizationPanelProps) {
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
-  const [isMusicPanelCollapsed, setIsMusicPanelCollapsed] = useState(false);
   const [isBackgroundDetailsOpen, setIsBackgroundDetailsOpen] = useState(false);
   const [isMusicDetailsOpen, setIsMusicDetailsOpen] = useState(false);
   const [currentBackgroundLayer, setCurrentBackgroundLayer] =
@@ -201,6 +191,7 @@ export function HomePersonalizationPanel({
   const [isLaunchingBackgroundRemix, setIsLaunchingBackgroundRemix] = useState(false);
   const [isRemovingBackground, setIsRemovingBackground] = useState(false);
   const [isRemovingMusic, setIsRemovingMusic] = useState(false);
+  const [brokenBackgroundKeys, setBrokenBackgroundKeys] = useState<Set<string>>(new Set());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const resumeOnTrackChangeRef = useRef(false);
   const backgroundDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
@@ -208,10 +199,21 @@ export function HomePersonalizationPanel({
   const toast = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
 
+  useEffect(() => {
+    setBrokenBackgroundKeys(new Set());
+  }, [personalization?.updatedAt]);
+
   const backgroundItems = useMemo(() => {
     const candidates = personalization?.backgrounds ?? [];
     const filtered = candidates
       .filter(item => Boolean(toResolvedAssetUrl(item.assetUrl)))
+      .filter(item => {
+        const assetUrl = toResolvedAssetUrl(item.assetUrl);
+        if (!assetUrl) {
+          return false;
+        }
+        return !brokenBackgroundKeys.has(`${item.mediaType}:${assetUrl}`);
+      })
       .sort((left, right) => scoreBackgroundItem(right) - scoreBackgroundItem(left));
     const transformed = filtered.filter(item => scoreBackgroundItem(item) >= 10);
     const preferred =
@@ -234,7 +236,7 @@ export function HomePersonalizationPanel({
       [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
     }
     return shuffled;
-  }, [personalization?.backgrounds, personalization?.updatedAt]);
+  }, [brokenBackgroundKeys, personalization?.backgrounds, personalization?.updatedAt]);
   const activeBackground = backgroundItems[activeBackgroundIndex] ?? null;
 
   const backgroundAssetUrl = useMemo(
@@ -255,7 +257,9 @@ export function HomePersonalizationPanel({
       locationLabel: sanitizeDisplayLocationLabel(activeBackground.locationLabel) ?? undefined,
       specialEventLabel: normalizeText(activeBackground.specialEventLabel),
       originalPhotoAssetUrl:
-        toResolvedAssetUrl(activeBackground.originalPhotoAssetUrl) ?? undefined,
+        toResolvedAssetUrl(
+          activeBackground.originalPhotoAssetUrl || activeBackground.originalPhotoFilePath
+        ) ?? undefined,
     };
   }, [activeBackground, backgroundAssetUrl]);
   const musicTracks = useMemo<ResolvedMusicTrack[]>(() => {
@@ -294,6 +298,20 @@ export function HomePersonalizationPanel({
     return resolved;
   }, [personalization?.music]);
   const activeTrack = musicTracks[activeTrackIndex] ?? null;
+
+  const markBackgroundBroken = (layer: ResolvedBackgroundLayer | null) => {
+    if (!layer) {
+      return;
+    }
+    setBrokenBackgroundKeys(current => {
+      if (current.has(layer.key)) {
+        return current;
+      }
+      const next = new Set(current);
+      next.add(layer.key);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (backgroundItems.length === 0) {
@@ -634,12 +652,14 @@ export function HomePersonalizationPanel({
               autoPlay
               loop
               playsInline
+              onError={() => markBackgroundBroken(previousBackgroundLayer)}
             />
           ) : (
             <SecureImage
               src={previousBackgroundLayer.assetUrl}
               className="h-full w-full object-cover opacity-34"
               alt=""
+              onError={() => markBackgroundBroken(previousBackgroundLayer)}
             />
           )}
         </div>
@@ -662,12 +682,14 @@ export function HomePersonalizationPanel({
               autoPlay
               loop
               playsInline
+              onError={() => markBackgroundBroken(currentBackgroundLayer)}
             />
           ) : (
             <SecureImage
               src={currentBackgroundLayer.assetUrl}
               className="h-full w-full object-cover opacity-42"
               alt=""
+              onError={() => markBackgroundBroken(currentBackgroundLayer)}
             />
           )}
         </div>
@@ -730,6 +752,9 @@ export function HomePersonalizationPanel({
                           src={detailsBackgroundLayer.originalPhotoAssetUrl}
                           className="h-36 w-full object-contain bg-slate-950/35"
                           alt="Original photo"
+                          onError={event => {
+                            event.currentTarget.style.display = 'none';
+                          }}
                         />
                       </div>
                     ) : null}
@@ -767,7 +792,7 @@ export function HomePersonalizationPanel({
         <div className="pointer-events-auto absolute bottom-4 right-4 z-40 sm:bottom-6 sm:right-6">
           <div className="pointer-events-auto transition-transform duration-200">
             <div ref={musicDetailsBoundaryRef} className="relative">
-              {isMusicDetailsOpen && !isMusicPanelCollapsed ? (
+              {isMusicDetailsOpen ? (
                 <div className="absolute bottom-full right-0 mb-2">
                   <AnchoredDialog
                     isOpen={true}
@@ -840,102 +865,76 @@ export function HomePersonalizationPanel({
                   </AnchoredDialog>
                 </div>
               ) : null}
-              <div
-                className={`relative ${
-                  isMusicPanelCollapsed
-                    ? 'flex h-8 w-8 items-center justify-center'
-                    : 'flex min-w-[248px] max-w-[312px] items-center gap-3 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))] px-3 py-2.5 shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px]'
-                }`}
-              >
-                <button
-                  type="button"
-                  className={`inline-flex items-center justify-center rounded-full text-white/72 transition hover:text-white ${
-                    isMusicPanelCollapsed
-                      ? 'h-8 w-8 border border-white/8 bg-[linear-gradient(135deg,rgba(255,255,255,0.09),rgba(255,255,255,0.02))] shadow-[0_10px_22px_-16px_rgba(2,6,23,0.95),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-[14px]'
-                      : 'absolute top-1/2 h-6 w-6 -translate-y-1/2 border border-white/10 bg-[linear-gradient(135deg,rgba(255,255,255,0.1),rgba(255,255,255,0.03))] shadow-[0_10px_22px_-16px_rgba(2,6,23,0.95),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[14px] -right-2'
-                  }`}
-                  onClick={() => setIsMusicPanelCollapsed(current => !current)}
-                  aria-label={
-                    isMusicPanelCollapsed ? 'Expand music player' : 'Collapse music player'
-                  }
-                >
-                  {isMusicPanelCollapsed ? (
-                    <ChevronLeft className="h-3 w-3" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3" />
-                  )}
-                </button>
-                {isMusicPanelCollapsed ? null : (
-                  <>
-                    <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-slate-950/28">
-                      {activeTrack.albumArtUrl ? (
-                        <SecureImage
-                          src={activeTrack.albumArtUrl}
-                          alt={activeTrack.title}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.35),transparent_40%),linear-gradient(135deg,rgba(15,23,42,0.75),rgba(30,41,59,0.42))]">
-                          <Music4 className="h-4 w-4 text-white/88" />
-                        </div>
-                      )}
+              <div className="relative flex min-w-[248px] max-w-[312px] items-center gap-3 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))] px-3 py-2.5 shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px]">
+                <>
+                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-slate-950/28">
+                    {activeTrack.albumArtUrl ? (
+                      <SecureImage
+                        src={activeTrack.albumArtUrl}
+                        alt={activeTrack.title}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.35),transparent_40%),linear-gradient(135deg,rgba(15,23,42,0.75),rgba(30,41,59,0.42))]">
+                        <Music4 className="h-4 w-4 text-white/88" />
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/28 text-white/82 transition hover:bg-slate-950/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => void handleTogglePlayback()}
+                    disabled={audioLoadFailed}
+                    aria-label={
+                      isPlaying ? `Pause ${activeTrack.title}` : `Play ${activeTrack.title}`
+                    }
+                  >
+                    {isPlaying ? (
+                      <Pause className="h-3.5 w-3.5" />
+                    ) : (
+                      <Play className="ml-[1px] h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  {musicTracks.length > 1 ? (
+                    <button
+                      type="button"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/24 text-white/62 transition hover:bg-slate-950/36 hover:text-white/88"
+                      onClick={() => void handleNextTrack()}
+                      aria-label="Next generated song"
+                    >
+                      <StepForward className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() => setIsMusicDetailsOpen(open => !open)}
+                  >
+                    <div className="truncate text-[11px] font-semibold text-white/92 underline decoration-white/20 underline-offset-4">
+                      {activeTrack.title}
                     </div>
-                    <button
-                      type="button"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/28 text-white/82 transition hover:bg-slate-950/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                      onClick={() => void handleTogglePlayback()}
-                      disabled={audioLoadFailed}
-                      aria-label={
-                        isPlaying ? `Pause ${activeTrack.title}` : `Play ${activeTrack.title}`
-                      }
+                    <div
+                      className="mt-1.5 flex h-[16px] items-end gap-[3px]"
+                      aria-label={activeTrack.title}
                     >
-                      {isPlaying ? (
-                        <Pause className="h-3.5 w-3.5" />
-                      ) : (
-                        <Play className="ml-[1px] h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    {musicTracks.length > 1 ? (
-                      <button
-                        type="button"
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/24 text-white/62 transition hover:bg-slate-950/36 hover:text-white/88"
-                        onClick={() => void handleNextTrack()}
-                        aria-label="Next generated song"
-                      >
-                        <StepForward className="h-3.5 w-3.5" />
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 text-left"
-                      onClick={() => setIsMusicDetailsOpen(open => !open)}
-                    >
-                      <div className="truncate text-[11px] font-semibold text-white/92 underline decoration-white/20 underline-offset-4">
-                        {activeTrack.title}
-                      </div>
-                      <div
-                        className="mt-1.5 flex h-[16px] items-end gap-[3px]"
-                        aria-label={activeTrack.title}
-                      >
-                        {waveformBars.map((level, index) => (
-                          <span
-                            key={`${activeTrack.key}-wave-${index}`}
-                            className="w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92 transition-[height,opacity] duration-150 ease-out"
-                            style={{
-                              height: `${dynamicWaveformHeights[index] ?? Math.round(7 + level * 12)}px`,
-                              opacity: audioLoadFailed
-                                ? 0.2
-                                : pendingPlayback
-                                  ? 0.45
-                                  : 0.62 + level * 0.28,
-                              animationDelay: `${index * 55}ms`,
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </button>
-                  </>
-                )}
+                      {waveformBars.map((level, index) => (
+                        <span
+                          key={`${activeTrack.key}-wave-${index}`}
+                          className="w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92 transition-[height,opacity] duration-150 ease-out"
+                          style={{
+                            height: `${dynamicWaveformHeights[index] ?? Math.round(7 + level * 12)}px`,
+                            opacity: audioLoadFailed
+                              ? 0.2
+                              : pendingPlayback
+                                ? 0.45
+                                : 0.62 + level * 0.28,
+                            animationDelay: `${index * 55}ms`,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </button>
+                </>
                 <SecureAudio
                   ref={audioRef}
                   src={activeTrack.audioUrl}

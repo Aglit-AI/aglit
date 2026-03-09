@@ -4,8 +4,8 @@ import { memo, useEffect, useRef } from 'react';
 
 import { X } from 'lucide-react';
 
-export const anchoredDialogTopSectionClassName = 'border-b border-slate-800/85 bg-slate-950/45';
-export const anchoredDialogFooterSectionClassName = 'border-t border-slate-700/80 bg-slate-900/98';
+export const anchoredDialogTopSectionClassName = 'border-b border-white/[0.06] bg-slate-950/45';
+export const anchoredDialogFooterSectionClassName = 'border-t border-white/[0.06] bg-slate-900/98';
 export const anchoredDialogSecondaryButtonClassName =
   'rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
 export const anchoredDialogPrimaryButtonClassName =
@@ -22,6 +22,7 @@ interface AnchoredDialogProps {
   onClose: () => void;
   title: string;
   description?: string;
+  headerExtra?: React.ReactNode;
   widthClassName?: string;
   className?: string;
   bodyClassName?: string;
@@ -42,6 +43,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   onClose,
   title,
   description,
+  headerExtra,
   widthClassName = 'w-[320px]',
   className,
   bodyClassName,
@@ -118,7 +120,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   return (
     <div
       ref={dialogRef}
-      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-slate-700/85 bg-slate-950/98 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)] backdrop-blur-xl ${className ?? ''}`.trim()}
+      className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-white/[0.06] bg-slate-950/98 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)] backdrop-blur-xl ${className ?? ''}`.trim()}
     >
       {!hideHeader ? (
         <div
@@ -144,6 +146,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
               {description}
             </div>
           ) : null}
+          {headerExtra ? <div className={description ? 'mt-3' : 'mt-1'}>{headerExtra}</div> : null}
         </div>
       ) : null}
       {resolvedContent ? (

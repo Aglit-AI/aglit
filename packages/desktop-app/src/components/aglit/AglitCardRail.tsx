@@ -49,6 +49,14 @@ export interface AglitCardRailItem {
     audioUrl: string;
     albumArtUrl?: string;
   };
+  taskControls?: {
+    dailyAtSixEnabled: boolean;
+    hasTimeTrigger: boolean;
+    runOnNextAvailabilityEnabled: boolean;
+    disableControls?: boolean;
+    onToggleDailyAtSix: (nextValue: boolean) => void;
+    onToggleRunOnNextAvailability: (nextValue: boolean) => void;
+  };
   surfaceStyle?: 'default' | 'terminal';
   isPersonalized?: boolean;
   onClick?: () => void;
@@ -133,7 +141,7 @@ const renderCompactCardVisual = (
       {personalizedBadge}
       {backgroundImageUrl ? (
         <>
-          <img
+          <SecureImage
             src={backgroundImageUrl}
             alt=""
             className="absolute inset-0 h-full w-full object-cover"
@@ -175,7 +183,7 @@ const renderCompactCardVisual = (
       >
         <div className={compactBadgeClassName}>
           {badgeImageUrl ? (
-            <img
+            <SecureImage
               src={badgeImageUrl}
               alt=""
               className="h-full w-full object-cover"
@@ -225,6 +233,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   const isImagePill = item.variant === 'image-pill';
   const isMusicWave = item.variant === 'music-wave';
   const isNewsTile = item.variant === 'news-tile';
+  const hasTaskControls = Boolean(item.taskControls);
   const isTerminalSurface = item.surfaceStyle === 'terminal';
   const defaultSurfaceClassName = isTerminalSurface
     ? 'bg-white/[0.07] shadow-[0_18px_44px_-30px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.07)] backdrop-blur-[18px] hover:bg-white/[0.10]'
@@ -246,7 +255,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     };
   }, [item.musicPreview]);
   const personalizedBadge = item.isPersonalized ? (
-    <div className="pointer-events-none absolute right-1.5 top-1.5 z-10 text-sky-100 drop-shadow-[0_0_10px_rgba(255,255,255,0.5)]">
+    <div className="pointer-events-none absolute right-1.5 top-1.5 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-950/52 text-sky-100/92 shadow-[0_10px_28px_-18px_rgba(255,255,255,0.32)]">
       <Sparkles className="h-3 w-3" />
     </div>
   ) : null;
@@ -325,7 +334,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
                 isOpen={true}
                 onClose={handleCloseMusicPreview}
                 title={musicPreview.title}
-                description={musicPreview.artist || 'Personalized music from your library'}
+                description={musicPreview.artist || 'Personalized Glint music'}
                 widthClassName="w-[320px]"
                 bodyClassName="space-y-3 bg-slate-900 px-4 py-4"
                 headerClassName="bg-slate-900 px-4"
@@ -477,6 +486,122 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   }
 
   if (isImagePill || isNewsTile || isCompact) {
+    if (hasTaskControls) {
+      const taskControls = item.taskControls!;
+      const contentBlock = (
+        <div
+          className={`relative flex w-[15.5rem] flex-col overflow-hidden rounded-[16px] text-slate-100 ${glassCardSurfaceClassName}`}
+        >
+          {personalizedBadge}
+          <div className={`absolute inset-0 ${glassCardOverlayClassName}`} />
+          {resolvedBackgroundImageUrl && !imageFailed ? (
+            <>
+              <SecureImage
+                src={resolvedBackgroundImageUrl}
+                alt=""
+                className="absolute inset-0 h-full w-full object-cover opacity-18"
+                loading="lazy"
+                onError={() => setImageFailed(true)}
+              />
+              <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(2,6,23,0.52),rgba(2,6,23,0.82))]" />
+            </>
+          ) : null}
+          {item.onClick ? (
+            <button
+              type="button"
+              onClick={event => handleItemClick(event, item.onClick)}
+              disabled={item.disabled}
+              className="relative flex min-w-0 items-start gap-2 px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <div className={compactBadgeClassName}>
+                {resolvedImageUrl && !imageFailed ? (
+                  <SecureImage
+                    src={resolvedImageUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                    onError={() => setImageFailed(true)}
+                  />
+                ) : Icon ? (
+                  <Icon className="h-4 w-4 text-sky-100" />
+                ) : null}
+              </div>
+              <div className="min-w-0 flex-1 pr-3">
+                <p className="line-clamp-2 text-[11px] font-semibold leading-4 text-slate-100">
+                  {item.title}
+                </p>
+                {item.description ? (
+                  <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-slate-300/92">
+                    {item.description}
+                  </p>
+                ) : null}
+              </div>
+            </button>
+          ) : (
+            <div className="relative flex min-w-0 items-start gap-2 px-3 py-2 text-left">
+              <div className={compactBadgeClassName}>
+                {resolvedImageUrl && !imageFailed ? (
+                  <SecureImage
+                    src={resolvedImageUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                    onError={() => setImageFailed(true)}
+                  />
+                ) : Icon ? (
+                  <Icon className="h-4 w-4 text-sky-100" />
+                ) : null}
+              </div>
+              <div className="min-w-0 flex-1 pr-3">
+                <p className="line-clamp-2 text-[11px] font-semibold leading-4 text-slate-100">
+                  {item.title}
+                </p>
+                {item.description ? (
+                  <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-slate-300/92">
+                    {item.description}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )}
+          <div className="relative border-t border-white/10 px-3 py-2">
+            <label className="flex cursor-pointer items-center gap-2 text-[10px] leading-4 text-slate-200">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 rounded border-white/20 bg-slate-950/60 text-sky-400"
+                checked={taskControls.dailyAtSixEnabled}
+                disabled={taskControls.disableControls}
+                onChange={event => taskControls.onToggleDailyAtSix(event.target.checked)}
+              />
+              <span>Run daily at 6AM</span>
+            </label>
+            <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-[10px] leading-4 text-slate-300">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 rounded border-white/20 bg-slate-950/60 text-sky-400"
+                checked={taskControls.runOnNextAvailabilityEnabled}
+                disabled={
+                  taskControls.disableControls ||
+                  (!taskControls.hasTimeTrigger && !taskControls.dailyAtSixEnabled)
+                }
+                onChange={event => taskControls.onToggleRunOnNextAvailability(event.target.checked)}
+              />
+              <span>Run next time this laptop is available</span>
+            </label>
+          </div>
+        </div>
+      );
+
+      return (
+        <div
+          key={`${item.id}-${index}`}
+          className="inline-flex shrink-0 bg-transparent p-0 text-left"
+        >
+          {contentBlock}
+        </div>
+      );
+    }
+
     const compactContent = renderCompactCardVisual(item, {
       resolvedImageUrl,
       resolvedBackgroundImageUrl,
@@ -525,7 +650,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     <div className="relative flex h-full w-full overflow-hidden rounded-[inherit]">
       {hasImage ? (
         <>
-          <img
+          <SecureImage
             src={resolvedImageUrl}
             alt=""
             className="absolute inset-0 h-full w-full object-cover"

@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BrowserSecurityCard, DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
 import {
@@ -86,14 +86,14 @@ const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
 const DEFAULT_TERMINAL_PROFILE_ID = 'terminal-profile-no-sandbox';
 
 const inputClassName =
-  'w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
+  'w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-3 text-[13px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
 const textareaClassName = `${inputClassName} min-h-[120px] resize-y`;
 const codeTextareaClassName =
-  'min-h-[220px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
+  'min-h-[220px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-[13px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
 const mutedButtonClassName =
-  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[13px] font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
 const primaryButtonClassName =
-  'inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300/30 bg-gradient-to-r from-sky-400 via-blue-400 to-cyan-300 px-3 py-2 text-sm font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.85)] transition hover:from-sky-300 hover:via-blue-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300/30 bg-gradient-to-r from-sky-400 via-blue-400 to-cyan-300 px-3 py-2 text-[13px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.85)] transition hover:from-sky-300 hover:via-blue-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-50';
 
 const detailsItems: SettingsSectionShellItem[] = [
   {
@@ -320,7 +320,7 @@ function HomeDialogActions({
   const { t } = useTypedTranslation();
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800/80 pt-5">
+    <div className="flex flex-wrap items-center justify-end gap-2">
       {onSecondary && secondaryLabel ? (
         <button type="button" onClick={onSecondary} className={mutedButtonClassName}>
           <ExternalLink className="h-4 w-4" />
@@ -347,7 +347,7 @@ function HomeDialogActions({
 
 function ReadOnlyNotice({ message }: { message: string }) {
   return (
-    <div className="rounded-2xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-100/90">
+    <div className="rounded-2xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-[13px] leading-5 text-amber-100/90">
       {message}
     </div>
   );
@@ -356,8 +356,8 @@ function ReadOnlyNotice({ message }: { message: string }) {
 function SectionIntro({ title, description }: { title: string; description: string }) {
   return (
     <div className="mb-5">
-      <h2 className="text-lg font-semibold text-slate-50">{title}</h2>
-      <p className="mt-1 text-sm text-slate-400">{description}</p>
+      <h2 className="text-base font-semibold text-slate-50">{title}</h2>
+      <p className="mt-1 text-[13px] leading-5 text-slate-400">{description}</p>
     </div>
   );
 }
@@ -665,6 +665,14 @@ export function HomeAgentSettingsDialogs({
     };
   }, [terminalProfile]);
 
+  const detailsFooter = (
+    <HomeDialogActions
+      onClose={onClose}
+      onSave={() => void handleSaveDetails()}
+      saveDisabled={agentReadOnly || !detailsName.trim()}
+      saving={updateAgent.isPending}
+    />
+  );
   const detailsContent = (
     <div className="space-y-5">
       <SectionIntro
@@ -674,21 +682,21 @@ export function HomeAgentSettingsDialogs({
       {agentReadOnly ? (
         <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
       ) : null}
-      <div className="space-y-2">
-        <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
-          Name
-        </label>
+      <section className="rounded-2xl border border-slate-800/75 bg-slate-950/55 p-4">
+        <div className="mb-3">
+          <h3 className="text-sm font-semibold text-slate-100">Name</h3>
+        </div>
         <input
           value={detailsName}
           onChange={event => setDetailsName(event.target.value)}
           className={inputClassName}
           disabled={agentReadOnly || updateAgent.isPending}
         />
-      </div>
-      <div className="space-y-2">
-        <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
-          Short description
-        </label>
+      </section>
+      <section className="rounded-2xl border border-slate-800/75 bg-slate-950/55 p-4">
+        <div className="mb-3">
+          <h3 className="text-sm font-semibold text-slate-100">Description</h3>
+        </div>
         <textarea
           value={detailsDescription}
           onChange={event => setDetailsDescription(event.target.value)}
@@ -696,18 +704,25 @@ export function HomeAgentSettingsDialogs({
           placeholder={t('home.defaultAgentDescription')}
           disabled={agentReadOnly || updateAgent.isPending}
         />
-      </div>
-      <HomeDialogActions
-        onClose={onClose}
-        onSave={() => void handleSaveDetails()}
-        saveDisabled={agentReadOnly || !detailsName.trim()}
-        saving={updateAgent.isPending}
-      />
+      </section>
     </div>
   );
 
+  let securityFooter: ReactNode = null;
   const securityContent = (() => {
     if (activeSecurityItem === 'websites') {
+      securityFooter = (
+        <HomeDialogActions
+          onClose={onClose}
+          onSave={browserProfile && !browserReadOnly ? () => void handleSaveWebsites() : undefined}
+          saveDisabled={!browserProfile || browserReadOnly}
+          saving={profileSaving}
+          secondaryLabel={browserProfile ? 'Open browser profile' : undefined}
+          onSecondary={
+            browserProfile ? () => openProfileManager('browser', browserProfile.id) : undefined
+          }
+        />
+      );
       return (
         <div className="space-y-5">
           <SectionIntro
@@ -715,7 +730,7 @@ export function HomeAgentSettingsDialogs({
             description="Review and edit the browser websites this agent can access."
           />
           {loading ? (
-            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-sm text-slate-300">
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[13px] text-slate-300">
               Loading profile access...
             </div>
           ) : error ? (
@@ -739,23 +754,23 @@ export function HomeAgentSettingsDialogs({
               />
             </>
           )}
-          <HomeDialogActions
-            onClose={onClose}
-            onSave={
-              browserProfile && !browserReadOnly ? () => void handleSaveWebsites() : undefined
-            }
-            saveDisabled={!browserProfile || browserReadOnly}
-            saving={profileSaving}
-            secondaryLabel={browserProfile ? 'Open browser profile' : undefined}
-            onSecondary={
-              browserProfile ? () => openProfileManager('browser', browserProfile.id) : undefined
-            }
-          />
         </div>
       );
     }
 
     if (activeSecurityItem === 'folders') {
+      securityFooter = (
+        <HomeDialogActions
+          onClose={onClose}
+          onSave={terminalProfile && !terminalReadOnly ? () => void handleSaveFolders() : undefined}
+          saveDisabled={!terminalProfile || terminalReadOnly}
+          saving={profileSaving}
+          secondaryLabel={terminalProfile ? 'Open terminal profile' : undefined}
+          onSecondary={
+            terminalProfile ? () => openProfileManager('container', terminalProfile.id) : undefined
+          }
+        />
+      );
       return (
         <div className="space-y-5">
           <SectionIntro
@@ -763,7 +778,7 @@ export function HomeAgentSettingsDialogs({
             description="Review and edit the folders this agent can read from and write to."
           />
           {loading ? (
-            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-sm text-slate-300">
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[13px] text-slate-300">
               Loading profile access...
             </div>
           ) : error ? (
@@ -781,8 +796,10 @@ export function HomeAgentSettingsDialogs({
                     <FolderOpen className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="text-sm font-semibold text-white">{terminalProfile.name}</div>
-                    <div className="text-xs text-slate-400">
+                    <div className="text-[13px] font-semibold text-white">
+                      {terminalProfile.name}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
                       Read access: {folderSummary.readDirectories.length} • Write access:{' '}
                       {folderSummary.writeDirectories.length}
                     </div>
@@ -832,24 +849,22 @@ export function HomeAgentSettingsDialogs({
               </div>
             </>
           )}
-          <HomeDialogActions
-            onClose={onClose}
-            onSave={
-              terminalProfile && !terminalReadOnly ? () => void handleSaveFolders() : undefined
-            }
-            saveDisabled={!terminalProfile || terminalReadOnly}
-            saving={profileSaving}
-            secondaryLabel={terminalProfile ? 'Open terminal profile' : undefined}
-            onSecondary={
-              terminalProfile
-                ? () => openProfileManager('container', terminalProfile.id)
-                : undefined
-            }
-          />
         </div>
       );
     }
 
+    securityFooter = (
+      <HomeDialogActions
+        onClose={onClose}
+        onSave={desktopProfile && !appsReadOnly ? () => void handleSaveApps() : undefined}
+        saveDisabled={!desktopProfile || appsReadOnly}
+        saving={profileSaving}
+        secondaryLabel={desktopProfile ? 'Open app profile' : undefined}
+        onSecondary={
+          desktopProfile ? () => openProfileManager('desktop', desktopProfile.id) : undefined
+        }
+      />
+    );
     return (
       <div className="space-y-5">
         <SectionIntro
@@ -857,7 +872,7 @@ export function HomeAgentSettingsDialogs({
           description="Review and edit the desktop applications this agent can control."
         />
         {loading ? (
-          <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-sm text-slate-300">
+          <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[13px] text-slate-300">
             Loading profile access...
           </div>
         ) : error ? (
@@ -880,20 +895,21 @@ export function HomeAgentSettingsDialogs({
             />
           </>
         )}
-        <HomeDialogActions
-          onClose={onClose}
-          onSave={desktopProfile && !appsReadOnly ? () => void handleSaveApps() : undefined}
-          saveDisabled={!desktopProfile || appsReadOnly}
-          saving={profileSaving}
-          secondaryLabel={desktopProfile ? 'Open app profile' : undefined}
-          onSecondary={
-            desktopProfile ? () => openProfileManager('desktop', desktopProfile.id) : undefined
-          }
-        />
       </div>
     );
   })();
 
+  const intelligenceFooter =
+    activeIntelligenceItem === 'memories' ? (
+      <HomeDialogActions onClose={onClose} />
+    ) : (
+      <HomeDialogActions
+        onClose={onClose}
+        onSave={() => void handleSaveInstructions()}
+        saveDisabled={agentReadOnly}
+        saving={updateAgent.isPending}
+      />
+    );
   const intelligenceContent =
     activeIntelligenceItem === 'memories' ? (
       <div className="space-y-5">
@@ -907,8 +923,8 @@ export function HomeAgentSettingsDialogs({
               <MessageSquareText className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-white">Agent memory editor</div>
-              <p className="mt-1 text-sm leading-6 text-slate-400">
+              <div className="text-[13px] font-semibold text-white">Agent memory editor</div>
+              <p className="mt-1 text-[13px] leading-5 text-slate-400">
                 Open the full memory workspace to review overall learnings, facts, website and app
                 memories, mishearings, and proposals for {agent.name}.
               </p>
@@ -924,7 +940,6 @@ export function HomeAgentSettingsDialogs({
             </button>
           </div>
         </div>
-        <HomeDialogActions onClose={onClose} />
       </div>
     ) : (
       <div className="space-y-5">
@@ -938,15 +953,9 @@ export function HomeAgentSettingsDialogs({
         <textarea
           value={instructionsValue}
           onChange={event => setInstructionsValue(event.target.value)}
-          className="min-h-[320px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60"
+          className="min-h-[320px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-[13px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60"
           placeholder={t('agents.detailsTab.systemPromptPlaceholder')}
           disabled={agentReadOnly || updateAgent.isPending}
-        />
-        <HomeDialogActions
-          onClose={onClose}
-          onSave={() => void handleSaveInstructions()}
-          saveDisabled={agentReadOnly}
-          saving={updateAgent.isPending}
         />
       </div>
     );
@@ -967,6 +976,7 @@ export function HomeAgentSettingsDialogs({
           items={detailsItems}
           onItemSelect={() => {}}
           onClose={onClose}
+          footer={detailsFooter}
         >
           {detailsContent}
         </SettingsSectionShell>
@@ -986,6 +996,7 @@ export function HomeAgentSettingsDialogs({
           items={securityItems}
           onItemSelect={itemId => setActiveSecurityItem(itemId as HomeAgentSecurityItemKey)}
           onClose={onClose}
+          footer={securityFooter}
         >
           {securityContent}
         </SettingsSectionShell>
@@ -1005,6 +1016,7 @@ export function HomeAgentSettingsDialogs({
           items={intelligenceItems}
           onItemSelect={itemId => setActiveIntelligenceItem(itemId as HomeAgentIntelligenceItemKey)}
           onClose={onClose}
+          footer={intelligenceFooter}
         >
           {intelligenceContent}
         </SettingsSectionShell>

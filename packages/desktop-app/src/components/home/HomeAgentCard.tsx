@@ -11,7 +11,7 @@ import {
 } from 'react';
 
 import type { AgentExamplePhrase } from '@aglit-ai/types';
-import { BrainCircuit, MessageSquare, Settings, Shield, Sparkles } from 'lucide-react';
+import { BrainCircuit, MessageSquare, MoreHorizontal, Shield, Sparkles } from 'lucide-react';
 
 import type { ChatUIMode } from '../../components/chat/dialog/types';
 import type { Agent } from '../../stores/agentStore';
@@ -101,24 +101,30 @@ export const HomeAgentCard = memo(function HomeAgentCard({
         tabIndex={developerModeEnabled ? 0 : -1}
         onClick={handleCardClick}
         onKeyDown={handleCardKeyDown}
-        className={`relative flex h-full flex-col justify-between rounded-xl border border-sky-400/25 bg-slate-950/70 p-3.5 transition hover:border-sky-400/45 hover:bg-slate-950/85 sm:rounded-2xl sm:p-4 ${
+        className={`group relative flex h-full flex-col justify-between rounded-xl border border-sky-400/25 bg-slate-950/70 p-3.5 transition hover:border-sky-400/45 hover:bg-slate-950/85 sm:rounded-2xl sm:p-4 ${
           developerModeEnabled
             ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/50'
             : ''
         }`}
       >
-        <button
-          ref={gearButtonRef}
-          type="button"
-          aria-label={`Open ${agent.name} settings`}
-          onClick={event => {
-            event.stopPropagation();
-            setMenuOpen(open => !open);
-          }}
-          className="absolute right-3 top-3 z-10 inline-flex h-6 w-6 items-center justify-center bg-transparent p-0 text-slate-500 transition hover:text-slate-100 sm:right-4 sm:top-4"
+        <div
+          className="absolute right-3 top-3 z-10 sm:right-4 sm:top-4"
+          onClick={stopCardNavigation}
+          onMouseDown={stopCardNavigation}
         >
-          <Settings className="h-4 w-4" />
-        </button>
+          <button
+            ref={gearButtonRef}
+            type="button"
+            aria-label={`Open ${agent.name} settings`}
+            onClick={event => {
+              event.stopPropagation();
+              setMenuOpen(open => !open);
+            }}
+            className="inline-flex h-6 w-6 items-center justify-center bg-transparent p-0 text-slate-500 opacity-0 transition hover:text-slate-100 group-hover:opacity-100 group-focus-within:opacity-100"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+        </div>
 
         <div className="space-y-2.5 pr-7">
           <h3 className="text-[15px] font-semibold text-left text-slate-50 line-clamp-2 sm:text-base">

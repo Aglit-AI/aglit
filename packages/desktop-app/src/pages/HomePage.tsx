@@ -1,14 +1,22 @@
 import analyticsService from '@/analytics';
+import { AnchoredLauncherMenu, LauncherMenuItem } from '@/components/AnchoredLauncherMenu';
 import { AglitSelector } from '@/components/aglit/AglitSelector';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { HomeAgentCard } from '@/components/home/HomeAgentCard';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
+import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog';
 import { SecureImage, SecureVideo } from '@/components/shared/SecureMedia';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
-import { useRunTask, useTasks } from '@/hooks/useTasks';
+import {
+  type Task as UITask,
+  useDeleteTask,
+  useRunTask,
+  useTasks,
+  useUpdateTask,
+} from '@/hooks/useTasks';
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
@@ -47,15 +55,21 @@ import type {
   Provider,
   RootAgentContextId,
   SessionConversation,
+  TaskTrigger,
+  TimeBasedTrigger,
 } from '@aglit-ai/types';
 import {
   Bot,
   CalendarClock,
   ChevronRight,
   Globe,
+  MoreHorizontal,
+  Pause,
   PlayCircle,
+  Settings2,
   Smartphone,
   Sparkles,
+  Trash2,
   Wrench,
 } from 'lucide-react';
 
@@ -84,8 +98,108 @@ const stripImportedPrefix = (name: string | undefined): string =>
     .replace(/^\[imported\]\s*/i, '')
     .trim();
 
-const isUserGeneratedTask = (task: Record<string, unknown>): boolean =>
-  task.source !== 'personalization';
+const hasTaskCategory = (task: Record<string, unknown>, category: string): boolean =>
+  Array.isArray(task.categories) &&
+  task.categories.some(
+    value => typeof value === 'string' && value.trim().toLowerCase() === category
+  );
+
+const isHomeTaskVisible = (task: Record<string, unknown>): boolean => {
+  const source = typeof task.source === 'string' ? task.source.trim().toLowerCase() : '';
+  return source !== 'personalization' && !hasTaskCategory(task, 'personalization');
+};
+
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+const formatTimeOfDay = (timeOfDay: string | undefined): string => {
+  if (!timeOfDay || !/^\d{2}:\d{2}$/.test(timeOfDay)) {
+    return 'scheduled time';
+  }
+  const [hoursText, minutesText] = timeOfDay.split(':');
+  const hours = Number.parseInt(hoursText, 10);
+  const minutes = Number.parseInt(minutesText, 10);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+    return timeOfDay;
+  }
+
+  const value = new Date();
+  value.setHours(hours, minutes, 0, 0);
+  return new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(value);
+};
+
+const formatDateLabel = (dateText: string | undefined): string | null => {
+  if (!dateText) {
+    return null;
+  }
+  const date = new Date(`${dateText}T00:00:00`);
+  if (Number.isNaN(date.getTime())) {
+    return dateText;
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+};
+
+const isTimeTrigger = (trigger: TaskTrigger): trigger is TimeBasedTrigger =>
+  trigger.type === 'time';
+
+const formatTimeTriggerSummary = (trigger: TimeBasedTrigger): string => {
+  const timeLabel = formatTimeOfDay(trigger.timeOfDay);
+  const catchUpLabel = trigger.runOnNextAvailability === true ? ' • catch up on wake' : '';
+
+  switch (trigger.frequency) {
+    case 'once': {
+      const dateLabel = formatDateLabel(trigger.startDate);
+      return `Scheduled ${dateLabel ? `${dateLabel} at ` : ''}${timeLabel}${catchUpLabel}`;
+    }
+    case 'hourly':
+      return `Scheduled hourly${catchUpLabel}`;
+    case 'daily':
+      return `Scheduled daily at ${timeLabel}${catchUpLabel}`;
+    case 'weekly': {
+      const dayLabel =
+        Array.isArray(trigger.daysOfWeek) && trigger.daysOfWeek.length > 0
+          ? trigger.daysOfWeek
+              .filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+              .map(day => WEEKDAY_LABELS[day as keyof typeof WEEKDAY_LABELS])
+              .join(', ')
+          : 'weekly';
+      return `Scheduled ${dayLabel} at ${timeLabel}${catchUpLabel}`;
+    }
+    case 'monthly':
+      return `Scheduled monthly at ${timeLabel}${catchUpLabel}`;
+    case 'custom':
+      return trigger.cronExpression?.trim()
+        ? `Cron: ${trigger.cronExpression.trim()}${catchUpLabel}`
+        : `Custom schedule${catchUpLabel}`;
+    default:
+      return `Scheduled${catchUpLabel}`;
+  }
+};
+
+const formatTaskTriggerSummary = (task: Record<string, unknown>): string | null => {
+  const triggers = Array.isArray(task.trigger) ? (task.trigger as TaskTrigger[]) : [];
+  const timeTrigger = triggers.find(isTimeTrigger);
+  if (timeTrigger) {
+    return formatTimeTriggerSummary(timeTrigger);
+  }
+
+  const webhookTrigger = triggers.find(
+    trigger =>
+      trigger?.type === 'webhook' &&
+      typeof (trigger as { eventType?: unknown }).eventType === 'string' &&
+      ((trigger as { eventType: string }).eventType || '').trim().length > 0
+  ) as { eventType: string } | undefined;
+  if (webhookTrigger) {
+    return `Webhook: ${webhookTrigger.eventType.trim()}`;
+  }
+
+  return null;
+};
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -126,6 +240,149 @@ const extractTaskPreviewMetadata = (
     imageUrl: readTaskPreviewString(preview, 'imageUrl'),
   };
 };
+
+type HomeTaskCardProps = {
+  task: UITask;
+  taskName: string;
+  taskSubtitle: string;
+  triggerSummary: string | null;
+  previewImageUrl: string | null;
+  isRunning: boolean;
+  isMutatingTask: boolean;
+  launchLabel: string;
+  launchTitle: string;
+  onLaunchTask: (taskId: string, taskName: string) => void;
+  onOpenTaskSettings: (taskId: string) => void;
+  onToggleTaskStatus: (taskId: string, nextStatus: 'active' | 'paused', taskName: string) => void;
+  onDeleteTask: (taskId: string, taskName: string) => void;
+};
+
+function HomeTaskCard({
+  task,
+  taskName,
+  taskSubtitle,
+  triggerSummary,
+  previewImageUrl,
+  isRunning,
+  isMutatingTask,
+  launchLabel,
+  launchTitle,
+  onLaunchTask,
+  onOpenTaskSettings,
+  onToggleTaskStatus,
+  onDeleteTask,
+}: HomeTaskCardProps) {
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const canActivateTask = task.status !== 'active';
+
+  return (
+    <article className="group relative w-[15rem] shrink-0 rounded-lg border border-sky-400/25 bg-slate-950/70 transition hover:border-sky-300/45 hover:bg-slate-900/80 sm:w-[16rem]">
+      <div
+        className="absolute right-1.5 top-1.5 z-10"
+        onClick={event => event.stopPropagation()}
+        onMouseDown={event => event.stopPropagation()}
+      >
+        <button
+          ref={menuButtonRef}
+          type="button"
+          aria-label={`Open actions for ${taskName}`}
+          onClick={event => {
+            event.stopPropagation();
+            setMenuOpen(open => !open);
+          }}
+          className="inline-flex h-6 w-6 items-center justify-center bg-transparent p-0 text-slate-500 opacity-0 transition hover:text-slate-100 group-hover:opacity-100 group-focus-within:opacity-100"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => onLaunchTask(task.id, taskName)}
+        disabled={isRunning || isMutatingTask}
+        className="flex w-full items-center gap-2 px-2 py-1.5 pr-8 text-left disabled:cursor-not-allowed disabled:opacity-60 sm:px-2.5"
+        aria-label={launchLabel}
+        title={launchTitle}
+      >
+        <span
+          aria-hidden="true"
+          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 sm:h-6 sm:w-6"
+        >
+          <PlayCircle size={12} />
+        </span>
+        {previewImageUrl ? (
+          <SecureImage
+            src={previewImageUrl}
+            alt=""
+            className="h-8 w-12 shrink-0 rounded object-cover"
+          />
+        ) : null}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-xs text-slate-200" title={taskName}>
+            {taskName}
+          </span>
+          {taskSubtitle ? (
+            <span className="truncate text-[11px] text-slate-400" title={taskSubtitle}>
+              {taskSubtitle}
+            </span>
+          ) : null}
+          {triggerSummary ? (
+            <span className="truncate text-[10px] text-sky-200/75" title={triggerSummary}>
+              {triggerSummary}
+            </span>
+          ) : null}
+        </span>
+      </button>
+
+      <AnchoredLauncherMenu
+        isOpen={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        anchorRef={menuButtonRef}
+        side="bottom"
+        align="end"
+        widthClassName="w-[240px]"
+      >
+        <div className="pb-1">
+          <div className="px-1">
+            <LauncherMenuItem
+              icon={<Settings2 className="h-[11px] w-[11px]" />}
+              label="Details"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenTaskSettings(task.id);
+              }}
+            />
+            <LauncherMenuItem
+              icon={
+                canActivateTask ? (
+                  <PlayCircle className="h-[11px] w-[11px]" />
+                ) : (
+                  <Pause className="h-[11px] w-[11px]" />
+                )
+              }
+              label={canActivateTask ? 'Activate task' : 'Pause task'}
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleTaskStatus(task.id, canActivateTask ? 'active' : 'paused', taskName);
+              }}
+            />
+            {task.isSystemTask === true ? null : (
+              <LauncherMenuItem
+                icon={<Trash2 className="h-[11px] w-[11px]" />}
+                label="Delete task"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDeleteTask(task.id, taskName);
+                }}
+              />
+            )}
+          </div>
+        </div>
+      </AnchoredLauncherMenu>
+    </article>
+  );
+}
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -194,6 +451,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     [availableAglitReferences]
   );
   const runTaskMutation = useRunTask();
+  const updateTaskMutation = useUpdateTask();
+  const deleteTaskMutation = useDeleteTask();
+  const [activeTaskSettingsTaskId, setActiveTaskSettingsTaskId] = useState<string | null>(null);
   const sessionApiConfig = useMemo(() => {
     if (!forcedReferenceId) {
       return undefined;
@@ -372,7 +632,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     () =>
       tasks
         .filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace))
-        .filter(task => isUserGeneratedTask(task as Record<string, unknown>)),
+        .filter(task => isHomeTaskVisible(task as Record<string, unknown>)),
     [selectedWorkspace, tasks]
   );
 
@@ -914,6 +1174,43 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     },
     [runTaskMutation, t, toast]
   );
+  const handleOpenTaskSettings = useCallback((taskId: string) => {
+    setActiveTaskSettingsTaskId(taskId);
+  }, []);
+  const handleToggleTaskStatus = useCallback(
+    async (taskId: string, nextStatus: 'active' | 'paused', taskName: string) => {
+      try {
+        await updateTaskMutation.mutateAsync({
+          taskId,
+          updates: {
+            status: nextStatus,
+          },
+        });
+        toast.success(nextStatus === 'active' ? `Activated ${taskName}` : `Paused ${taskName}`);
+      } catch (error) {
+        console.error('[HomePage] Failed to update task status:', error);
+        toast.error(`Failed to update ${taskName}`);
+      }
+    },
+    [toast, updateTaskMutation]
+  );
+  const handleDeleteTask = useCallback(
+    async (taskId: string, taskName: string) => {
+      try {
+        await deleteTaskMutation.mutateAsync(taskId);
+        toast.success(`Deleted ${taskName}`);
+      } catch (error) {
+        console.error('[HomePage] Failed to delete task:', error);
+        toast.error(`Failed to delete ${taskName}`);
+      }
+    },
+    [deleteTaskMutation, toast]
+  );
+
+  const activeTaskSettingsTask = useMemo(
+    () => tasks.find(task => task.id === activeTaskSettingsTaskId) ?? null,
+    [activeTaskSettingsTaskId, tasks]
+  );
 
   return (
     <div
@@ -983,6 +1280,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   const taskName =
                     preview.title || task.name?.trim() || t('home.tasks.untitledTask');
                   const taskSubtitle = preview.subtitle || task.description?.trim() || '';
+                  const triggerSummary = formatTaskTriggerSummary(task as Record<string, unknown>);
                   const previewImageUrl = preview.imageUrl
                     ? (resolveSessionAssetSrc([preview.imageUrl]) ??
                       (preview.imageUrl.startsWith('/')
@@ -990,48 +1288,31 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                         : preview.imageUrl))
                     : null;
                   const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
+                  const isMutatingTask =
+                    updateTaskMutation.isPending || deleteTaskMutation.isPending;
                   return (
-                    <button
+                    <HomeTaskCard
                       key={task.id}
-                      type="button"
-                      onClick={() => void handleLaunchTask(task.id, taskName)}
-                      disabled={runTaskMutation.isPending}
-                      className="flex w-[15rem] shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 text-left transition hover:border-sky-300/45 hover:bg-slate-900/80 disabled:cursor-not-allowed disabled:opacity-60 sm:w-[16rem] sm:px-2.5"
-                      aria-label={t('home.tasks.launchTask', { name: taskName })}
-                      title={
+                      task={task}
+                      taskName={taskName}
+                      taskSubtitle={taskSubtitle}
+                      triggerSummary={triggerSummary}
+                      previewImageUrl={previewImageUrl}
+                      isRunning={isRunning}
+                      isMutatingTask={isMutatingTask}
+                      launchLabel={t('home.tasks.launchTask', { name: taskName })}
+                      launchTitle={
                         isRunning
                           ? t('home.tasks.launching')
                           : t('home.tasks.launchTask', { name: taskName })
                       }
-                    >
-                      {previewImageUrl ? (
-                        <img
-                          src={previewImageUrl}
-                          alt=""
-                          className="h-8 w-12 shrink-0 rounded object-cover"
-                          loading="lazy"
-                        />
-                      ) : null}
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-xs text-slate-200" title={taskName}>
-                          {taskName}
-                        </span>
-                        {taskSubtitle ? (
-                          <span
-                            className="truncate text-[11px] text-slate-400"
-                            title={taskSubtitle}
-                          >
-                            {taskSubtitle}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 sm:h-6 sm:w-6"
-                      >
-                        <PlayCircle size={12} />
-                      </span>
-                    </button>
+                      onLaunchTask={(taskId, name) => void handleLaunchTask(taskId, name)}
+                      onOpenTaskSettings={handleOpenTaskSettings}
+                      onToggleTaskStatus={(taskId, nextStatus, name) =>
+                        void handleToggleTaskStatus(taskId, nextStatus, name)
+                      }
+                      onDeleteTask={(taskId, name) => void handleDeleteTask(taskId, name)}
+                    />
                   );
                 })}
               </div>
@@ -1224,6 +1505,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           ) : null}
         </div>
       </div>
+
+      <HomeTaskSettingsDialog
+        task={activeTaskSettingsTask}
+        isOpen={activeTaskSettingsTask !== null}
+        onClose={() => setActiveTaskSettingsTaskId(null)}
+      />
 
       {showChatDialog && !canUseWindowedOverlay && sessionAgentId ? (
         <div className="fixed inset-0 z-50 bg-slate-950">
