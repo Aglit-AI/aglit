@@ -17,6 +17,7 @@ export interface HomeBackgroundPersonalization extends HomePersonalizationMediaA
   mediaType: HomeBackgroundMediaType;
   thumbnailAssetUrl?: string;
   thumbnailFilePath?: string;
+  imageGenProvider?: string;
   locationLabel?: string;
   specialEventLabel?: string;
   originalPhotoAssetUrl?: string;
@@ -31,6 +32,7 @@ export interface HomeBackgroundProcessingHistoryEntry {
   fingerprint: string;
   processedAt: string;
   mediaType: HomeBackgroundMediaType;
+  imageGenProvider?: string;
   originalPhotoFilePath?: string;
   originalPhotoAssetUrl?: string;
   originalPhotoTimestamp?: string;
@@ -82,6 +84,7 @@ export interface HomePersonalization {
   updatedAt: string;
   backgrounds?: HomeBackgroundPersonalization[];
   backgroundHistory?: HomeBackgroundProcessingHistoryEntry[];
+  removedBackgroundFingerprints?: string[];
   music?: HomeMusicPersonalization[];
   theme?: HomePersonalizationTheme;
 }

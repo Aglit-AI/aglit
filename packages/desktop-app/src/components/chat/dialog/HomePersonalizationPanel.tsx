@@ -41,6 +41,7 @@ type ResolvedBackgroundLayer = {
   filePath?: string;
   mediaType: 'image' | 'video';
   prompt?: string;
+  imageGenProvider?: string;
   locationLabel?: string;
   specialEventLabel?: string;
   originalPhotoAssetUrl?: string;
@@ -72,6 +73,26 @@ const normalizeText = (value?: string | null): string | undefined => {
   }
   const normalized = value.replace(/\s+/g, ' ').trim();
   return normalized || undefined;
+};
+
+const formatImageGenProvider = (value?: string | null): string | undefined => {
+  const normalized = normalizeText(value);
+  if (!normalized) {
+    return undefined;
+  }
+  if (/^chatgpt$/i.test(normalized)) {
+    return 'ChatGPT';
+  }
+  if (/^grok$/i.test(normalized)) {
+    return 'Grok';
+  }
+  if (/^gemini$/i.test(normalized)) {
+    return 'Gemini';
+  }
+  if (/^suno$/i.test(normalized)) {
+    return 'Suno';
+  }
+  return normalized;
 };
 
 const buildBackgroundTitle = (background: ResolvedBackgroundLayer | null): string => {
@@ -175,6 +196,7 @@ export function HomePersonalizationPanel({
       filePath: activeBackground.filePath,
       mediaType: activeBackground.mediaType,
       prompt: normalizeText(activeBackground.prompt),
+      imageGenProvider: formatImageGenProvider(activeBackground.imageGenProvider),
       locationLabel: sanitizeDisplayLocationLabel(activeBackground.locationLabel) ?? undefined,
       specialEventLabel: normalizeText(activeBackground.specialEventLabel),
       originalPhotoAssetUrl:
@@ -381,6 +403,7 @@ export function HomePersonalizationPanel({
   const hasCaption = Boolean(captionPrompt);
   const hasBackgroundDetails = Boolean(
     activeBackground?.prompt ||
+    activeBackground?.imageGenProvider ||
     activeBackground?.originalPhotoAssetUrl ||
     activeBackground?.originalPhotoFilePath ||
     activeBackground?.locationLabel ||
@@ -629,6 +652,11 @@ export function HomePersonalizationPanel({
                           <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-slate-300">
                             <MapPin className="h-3.5 w-3.5 text-sky-300/90" />
                             <span>{detailsBackgroundLayer.locationLabel}</span>
+                          </div>
+                        ) : null}
+                        {detailsBackgroundLayer?.imageGenProvider ? (
+                          <div className="mt-1 text-[11px] text-slate-300">
+                            Generated with {detailsBackgroundLayer.imageGenProvider}
                           </div>
                         ) : null}
                       </div>

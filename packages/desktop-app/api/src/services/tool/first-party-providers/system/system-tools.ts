@@ -1100,6 +1100,10 @@ export class SystemToolsProvider {
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
             : {}),
+          ...(typeof candidate.imageGenProvider === 'string' &&
+          candidate.imageGenProvider.trim().length > 0
+            ? { imageGenProvider: candidate.imageGenProvider.trim() }
+            : {}),
           ...(typeof candidate.toolName === 'string' && candidate.toolName.trim().length > 0
             ? { toolName: candidate.toolName.trim() }
             : typeof candidate.tool === 'string' && candidate.tool.trim().length > 0
@@ -2526,6 +2530,22 @@ export class SystemToolsProvider {
         );
       }
 
+      let sessionConfigForNotifications: SessionConfigPayload | null = null;
+      if (context?.sessionId && targetAgentId !== 'unknown') {
+        try {
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            targetAgentId,
+            'sessions',
+            context.sessionId
+          );
+          sessionConfigForNotifications = readSessionConfig(sessionPath);
+        } catch (error) {
+          console.warn('[SystemTools] Failed to read session config for notifications:', error);
+        }
+      }
+
       const isHiddenAgentId =
         targetAgentId === 'hidden' ||
         targetAgentId.startsWith('agent-learning-') ||
@@ -2534,8 +2554,12 @@ export class SystemToolsProvider {
       const isHiddenSessionId =
         typeof context?.sessionId === 'string' &&
         context.sessionId.trim().toLowerCase() === 'hidden';
+      const isBackgroundAutomationSession = sessionConfigForNotifications?.userInitiated === false;
       const shouldSkipNotifications = Boolean(
-        targetAgent?.hidden === true || isHiddenAgentId || isHiddenSessionId
+        targetAgent?.hidden === true ||
+        isHiddenAgentId ||
+        isHiddenSessionId ||
+        isBackgroundAutomationSession
       );
       const shouldSuppressFocusedAppNotifications =
         !shouldSkipNotifications && isDesktopAppFocused();

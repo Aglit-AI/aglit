@@ -19,6 +19,7 @@ import { PathManager } from '../../utils/path-manager';
 const PERSONALIZATION_FILE_NAME = 'home-personalization.json';
 const MAX_BACKGROUND_ITEMS = 60;
 const MAX_BACKGROUND_HISTORY_ITEMS = 240;
+const MAX_REMOVED_BACKGROUND_FINGERPRINTS = 240;
 const MAX_MUSIC_ITEMS = 50;
 const UTF8_BOM = '\uFEFF';
 const GENERIC_AUDIO_TITLE_PATTERNS = [
@@ -27,6 +28,10 @@ const GENERIC_AUDIO_TITLE_PATTERNS = [
   /^track(?:\s*\d+)?$/i,
   /^generated song$/i,
 ];
+
+type HomeBackgroundPersonalizationWithCompat = HomeBackgroundPersonalization & {
+  imageGenProvider?: string;
+};
 
 const sanitizeMusicTitle = (value: string | undefined): string | undefined => {
   if (typeof value !== 'string') {
@@ -52,6 +57,7 @@ export interface PersonalizationBackgroundInputItem {
   mediaType: HomeBackgroundMediaType;
   prompt?: string;
   provider?: string;
+  imageGenProvider?: string;
   toolName?: string;
   source?: 'generated' | 'photo_edit';
   thumbnailFilePath?: string;
@@ -101,6 +107,10 @@ export interface SetHomeThemeInput {
   theme: HomePersonalizationTheme;
 }
 
+type StoredHomePersonalization = HomePersonalization & {
+  removedBackgroundFingerprints?: string[];
+};
+
 @singleton()
 export class PersonalizationService {
   async read(agentId: string): Promise<HomePersonalization | null> {
@@ -110,7 +120,7 @@ export class PersonalizationService {
         return null;
       }
       const raw = stripUtf8Bom(await fsPromises.readFile(filePath, 'utf-8'));
-      const parsed = JSON.parse(raw) as HomePersonalization;
+      const parsed = JSON.parse(raw) as StoredHomePersonalization;
       return this.normalizeHomePersonalization(parsed);
     } catch (error) {
       console.warn('[PersonalizationService] Failed to read personalization:', {
@@ -128,7 +138,8 @@ export class PersonalizationService {
   }
 
   async setHomeBackgrounds(input: SetHomeBackgroundsInput): Promise<HomePersonalization> {
-    const current = (await this.read(input.agentId)) ?? this.createEmptyRecord();
+    const current = ((await this.read(input.agentId)) ??
+      this.createEmptyRecord()) as StoredHomePersonalization;
     const normalizedItems = Array.isArray(input.items)
       ? input.items.slice(0, MAX_BACKGROUND_ITEMS)
       : [];
@@ -149,14 +160,24 @@ export class PersonalizationService {
               `background-thumb-${index + 1}`
             )
           : null;
-        const copiedOriginalPhoto = item.originalPhotoFilePath
-          ? await this.copyIntoHomeSession(
+        let copiedOriginalPhoto: { filePath: string; assetUrl: string } | null = null;
+        if (item.originalPhotoFilePath) {
+          try {
+            copiedOriginalPhoto = await this.copyIntoHomeSession(
               input.agentId,
               item.originalPhotoFilePath,
               ['home', 'background', 'originals'],
               `background-original-${index + 1}`
-            )
-          : null;
+            );
+          } catch (error) {
+            // Keep the generated background even when the source photo is cloud-backed and cannot
+            // be recopied right now. We still preserve the original source path for history/dedupe.
+            console.warn(
+              '[PersonalizationService] Failed to copy original background photo into home session:',
+              error
+            );
+          }
+        }
         const originalPhotoStats = item.originalPhotoFilePath
           ? await fsPromises.stat(item.originalPhotoFilePath).catch(() => null)
           : null;
@@ -176,10 +197,15 @@ export class PersonalizationService {
           ...(copiedThumbnail ? { thumbnailAssetUrl: copiedThumbnail.assetUrl } : {}),
           ...(item.prompt ? { prompt: item.prompt } : {}),
           ...(item.provider ? { provider: item.provider } : {}),
+          ...(item.imageGenProvider ? { imageGenProvider: item.imageGenProvider } : {}),
           ...(item.toolName ? { toolName: item.toolName } : {}),
           ...(item.locationLabel ? { locationLabel: item.locationLabel } : {}),
           ...(item.specialEventLabel ? { specialEventLabel: item.specialEventLabel } : {}),
-          ...(copiedOriginalPhoto ? { originalPhotoFilePath: copiedOriginalPhoto.filePath } : {}),
+          ...(copiedOriginalPhoto
+            ? { originalPhotoFilePath: copiedOriginalPhoto.filePath }
+            : item.originalPhotoFilePath
+              ? { originalPhotoFilePath: item.originalPhotoFilePath }
+              : {}),
           ...(copiedOriginalPhoto ? { originalPhotoAssetUrl: copiedOriginalPhoto.assetUrl } : {}),
           ...(originalPhotoTimestamp ? { originalPhotoTimestamp } : {}),
           ...(sourcePhotoFingerprint ? { sourcePhotoFingerprint } : {}),
@@ -190,12 +216,20 @@ export class PersonalizationService {
       })
     );
 
-    const next: HomePersonalization = {
+    const next: StoredHomePersonalization = {
       ...current,
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
-      backgrounds: this.mergeBackgrounds(backgrounds, current.backgrounds),
+      backgrounds: this.mergeBackgrounds(
+        backgrounds,
+        current.backgrounds,
+        current.removedBackgroundFingerprints
+      ),
       backgroundHistory: this.mergeBackgroundHistory(backgrounds, current.backgroundHistory),
+      ...(Array.isArray(current.removedBackgroundFingerprints) &&
+      current.removedBackgroundFingerprints.length > 0
+        ? { removedBackgroundFingerprints: current.removedBackgroundFingerprints }
+        : {}),
     };
 
     await this.write(input.agentId, next);
@@ -203,7 +237,8 @@ export class PersonalizationService {
   }
 
   async setHomeMusic(input: SetHomeMusicInput): Promise<HomePersonalization> {
-    const current = (await this.read(input.agentId)) ?? this.createEmptyRecord();
+    const current = ((await this.read(input.agentId)) ??
+      this.createEmptyRecord()) as StoredHomePersonalization;
     const normalizedItems = Array.isArray(input.items) ? input.items.slice(0, MAX_MUSIC_ITEMS) : [];
 
     const music = await Promise.all(
@@ -280,7 +315,7 @@ export class PersonalizationService {
       })
     );
 
-    const next: HomePersonalization = {
+    const next: StoredHomePersonalization = {
       ...current,
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
@@ -292,29 +327,40 @@ export class PersonalizationService {
   }
 
   async removeHomeBackground(input: RemoveHomeBackgroundInput): Promise<HomePersonalization> {
-    const current = (await this.read(input.agentId)) ?? this.createEmptyRecord();
+    const current = ((await this.read(input.agentId)) ??
+      this.createEmptyRecord()) as StoredHomePersonalization;
     const filePath = normalizeOptionalString(input.filePath);
     const assetUrl = normalizeOptionalString(input.assetUrl);
     if (!filePath && !assetUrl) {
       throw new Error('removeHomeBackground requires filePath or assetUrl.');
     }
 
-    const backgrounds = (current.backgrounds ?? []).filter(item => {
+    const removedItems = (current.backgrounds ?? []).filter(item => {
       if (filePath && item.filePath === filePath) {
-        return false;
+        return true;
       }
       if (assetUrl && item.assetUrl === assetUrl) {
-        return false;
+        return true;
       }
-      return true;
+      return false;
     });
+    const backgrounds = (current.backgrounds ?? []).filter(item => !removedItems.includes(item));
+    const removedFingerprints = this.mergeRemovedBackgroundFingerprints(
+      removedItems
+        .map(item => this.buildBackgroundProcessingFingerprint(item))
+        .filter((value): value is string => typeof value === 'string' && value.length > 0),
+      current.removedBackgroundFingerprints
+    );
 
-    const next: HomePersonalization = {
+    const next: StoredHomePersonalization = {
       ...current,
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
       ...(backgrounds.length > 0 ? { backgrounds } : {}),
       ...(backgrounds.length === 0 ? { backgrounds: [] } : {}),
+      ...(removedFingerprints.length > 0
+        ? { removedBackgroundFingerprints: removedFingerprints }
+        : {}),
     };
 
     await this.write(input.agentId, next);
@@ -322,7 +368,8 @@ export class PersonalizationService {
   }
 
   async removeHomeMusic(input: RemoveHomeMusicInput): Promise<HomePersonalization> {
-    const current = (await this.read(input.agentId)) ?? this.createEmptyRecord();
+    const current = ((await this.read(input.agentId)) ??
+      this.createEmptyRecord()) as StoredHomePersonalization;
     const filePath = normalizeOptionalString(input.filePath);
     const assetUrl = normalizeOptionalString(input.assetUrl);
     if (!filePath && !assetUrl) {
@@ -339,7 +386,7 @@ export class PersonalizationService {
       return true;
     });
 
-    const next: HomePersonalization = {
+    const next: StoredHomePersonalization = {
       ...current,
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
@@ -352,8 +399,9 @@ export class PersonalizationService {
   }
 
   async setHomeTheme(input: SetHomeThemeInput): Promise<HomePersonalization> {
-    const current = (await this.read(input.agentId)) ?? this.createEmptyRecord();
-    const next: HomePersonalization = {
+    const current = ((await this.read(input.agentId)) ??
+      this.createEmptyRecord()) as StoredHomePersonalization;
+    const next: StoredHomePersonalization = {
       ...current,
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
@@ -376,14 +424,16 @@ export class PersonalizationService {
     return path.join(this.getHomeSessionDir(agentId), PERSONALIZATION_FILE_NAME);
   }
 
-  private createEmptyRecord(): HomePersonalization {
+  private createEmptyRecord(): StoredHomePersonalization {
     return {
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
     };
   }
 
-  private normalizeHomePersonalization(value: HomePersonalization): HomePersonalization {
+  private normalizeHomePersonalization(
+    value: StoredHomePersonalization
+  ): StoredHomePersonalization {
     const normalizedBackgrounds = Array.isArray(value?.backgrounds)
       ? value.backgrounds
           .map(item => this.normalizeBackgroundItem(item))
@@ -394,11 +444,26 @@ export class PersonalizationService {
           .map(item => this.normalizeBackgroundHistoryItem(item))
           .filter((item): item is HomeBackgroundProcessingHistoryEntry => item !== null)
       : undefined;
+    const normalizedRemovedBackgroundFingerprints = Array.isArray(
+      value?.removedBackgroundFingerprints
+    )
+      ? value.removedBackgroundFingerprints
+          .map((item: string | undefined) => normalizeOptionalString(item))
+          .filter((item: string | undefined): item is string => Boolean(item))
+          .slice(0, MAX_REMOVED_BACKGROUND_FINGERPRINTS)
+      : undefined;
     const normalizedMusic = Array.isArray(value?.music)
       ? value.music
           .map(item => this.normalizeMusicItem(item))
           .filter((item): item is HomeMusicPersonalization => item !== null)
       : undefined;
+    const filteredBackgrounds = normalizedBackgrounds?.filter(item => {
+      const fingerprint = this.buildBackgroundProcessingFingerprint(item);
+      if (!fingerprint || !normalizedRemovedBackgroundFingerprints?.length) {
+        return true;
+      }
+      return !normalizedRemovedBackgroundFingerprints.includes(fingerprint);
+    });
 
     return {
       version:
@@ -409,8 +474,11 @@ export class PersonalizationService {
         typeof value?.updatedAt === 'string' && value.updatedAt.trim().length > 0
           ? value.updatedAt
           : new Date().toISOString(),
-      ...(normalizedBackgrounds ? { backgrounds: normalizedBackgrounds } : {}),
+      ...(filteredBackgrounds ? { backgrounds: filteredBackgrounds } : {}),
       ...(normalizedBackgroundHistory ? { backgroundHistory: normalizedBackgroundHistory } : {}),
+      ...(normalizedRemovedBackgroundFingerprints
+        ? { removedBackgroundFingerprints: normalizedRemovedBackgroundFingerprints }
+        : {}),
       ...(normalizedMusic ? { music: normalizedMusic } : {}),
       ...(value?.theme ? { theme: this.normalizeTheme(value.theme) } : {}),
     };
@@ -429,6 +497,7 @@ export class PersonalizationService {
       return null;
     }
 
+    const compatibleItem = item as HomeBackgroundPersonalizationWithCompat;
     const prompt = normalizeOptionalString(item.prompt);
     const locationLabel = normalizeOptionalString(item.locationLabel);
     const specialEventLabel = normalizeOptionalString(item.specialEventLabel);
@@ -437,6 +506,7 @@ export class PersonalizationService {
     const originalPhotoTimestamp = normalizeOptionalString(item.originalPhotoTimestamp);
     const sourcePhotoFingerprint = normalizeOptionalString(item.sourcePhotoFingerprint);
     const provider = normalizeOptionalString(item.provider);
+    const imageGenProvider = normalizeOptionalString(compatibleItem.imageGenProvider);
     const toolName = normalizeOptionalString(item.toolName);
     const source =
       item.source === 'generated' || item.source === 'photo_edit' ? item.source : undefined;
@@ -452,6 +522,7 @@ export class PersonalizationService {
       Boolean(originalPhotoTimestamp) ||
       Boolean(sourcePhotoFingerprint) ||
       Boolean(source) ||
+      Boolean(imageGenProvider) ||
       (Boolean(provider) && provider?.toLowerCase() !== 'local');
 
     if (!hasMeaningfulMetadata) {
@@ -464,6 +535,7 @@ export class PersonalizationService {
       ...(assetUrl ? { assetUrl } : {}),
       ...(prompt ? { prompt } : {}),
       ...(provider ? { provider } : {}),
+      ...(imageGenProvider ? { imageGenProvider } : {}),
       ...(toolName ? { toolName } : {}),
       ...(locationLabel ? { locationLabel } : {}),
       ...(specialEventLabel ? { specialEventLabel } : {}),
@@ -699,7 +771,7 @@ export class PersonalizationService {
     return undefined;
   }
 
-  private async write(agentId: string, personalization: HomePersonalization): Promise<void> {
+  private async write(agentId: string, personalization: StoredHomePersonalization): Promise<void> {
     const filePath = this.getPersonalizationFilePath(agentId);
     await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
     await fsPromises.writeFile(filePath, JSON.stringify(personalization, null, 2), 'utf-8');
@@ -767,16 +839,25 @@ export class PersonalizationService {
 
   private mergeBackgrounds(
     nextItems: HomeBackgroundPersonalization[],
-    existingItems: HomeBackgroundPersonalization[] | undefined
+    existingItems: HomeBackgroundPersonalization[] | undefined,
+    removedFingerprints: string[] | undefined
   ): HomeBackgroundPersonalization[] {
     const merged: HomeBackgroundPersonalization[] = [];
     const seen = new Set<string>();
     const seenSourceFingerprints = new Set<string>();
+    const removedFingerprintSet = new Set(
+      (Array.isArray(removedFingerprints) ? removedFingerprints : [])
+        .map(value => normalizeOptionalString(value))
+        .filter((value): value is string => Boolean(value))
+    );
     const candidates = [...nextItems, ...(Array.isArray(existingItems) ? existingItems : [])];
 
     for (const item of candidates) {
       const key = [item.assetUrl, item.filePath].filter(Boolean).join('|');
       const sourceFingerprint = this.buildBackgroundProcessingFingerprint(item);
+      if (sourceFingerprint && removedFingerprintSet.has(sourceFingerprint)) {
+        continue;
+      }
       if (!key || seen.has(key)) {
         continue;
       }
@@ -789,6 +870,32 @@ export class PersonalizationService {
       }
       merged.push(item);
       if (merged.length >= MAX_BACKGROUND_ITEMS) {
+        break;
+      }
+    }
+
+    return merged;
+  }
+
+  private mergeRemovedBackgroundFingerprints(
+    nextFingerprints: string[],
+    existingFingerprints: string[] | undefined
+  ): string[] {
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    const candidates = [
+      ...nextFingerprints,
+      ...(Array.isArray(existingFingerprints) ? existingFingerprints : []),
+    ];
+
+    for (const candidate of candidates) {
+      const normalized = normalizeOptionalString(candidate);
+      if (!normalized || seen.has(normalized)) {
+        continue;
+      }
+      seen.add(normalized);
+      merged.push(normalized);
+      if (merged.length >= MAX_REMOVED_BACKGROUND_FINGERPRINTS) {
         break;
       }
     }
@@ -864,6 +971,7 @@ export class PersonalizationService {
   private createBackgroundHistoryEntry(
     item: HomeBackgroundPersonalization
   ): HomeBackgroundProcessingHistoryEntry | null {
+    const compatibleItem = item as HomeBackgroundPersonalizationWithCompat;
     const fingerprint = this.buildBackgroundProcessingFingerprint(item);
     if (!fingerprint) {
       return null;
@@ -882,6 +990,9 @@ export class PersonalizationService {
         : {}),
       ...(item.prompt ? { prompt: item.prompt } : {}),
       ...(item.provider ? { provider: item.provider } : {}),
+      ...(compatibleItem.imageGenProvider
+        ? { imageGenProvider: compatibleItem.imageGenProvider }
+        : {}),
       ...(item.toolName ? { toolName: item.toolName } : {}),
       ...(item.source ? { source: item.source } : {}),
     };

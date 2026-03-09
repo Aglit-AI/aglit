@@ -46,6 +46,11 @@ export class UpdateHomeBackgroundTool extends BaseTool {
                 type: 'string',
                 description: 'Provider used to generate the background.',
               },
+              imageGenProvider: {
+                type: 'string',
+                description:
+                  'Optional end-user-facing image generation provider label to show in the UI.',
+              },
               source: {
                 type: 'string',
                 enum: ['generated', 'photo_edit'],
@@ -117,6 +122,10 @@ export class UpdateHomeBackgroundTool extends BaseTool {
             : {}),
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
+            : {}),
+          ...(typeof candidate.imageGenProvider === 'string' &&
+          candidate.imageGenProvider.trim().length > 0
+            ? { imageGenProvider: candidate.imageGenProvider.trim() }
             : {}),
           ...(candidate.source === 'generated' || candidate.source === 'photo_edit'
             ? { source: candidate.source }
