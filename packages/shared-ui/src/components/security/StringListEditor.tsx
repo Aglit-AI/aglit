@@ -3,7 +3,7 @@
  * This is a controlled component - the parent manages all state.
  * Supports both read-only and editable modes with consistent styling.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { HelpCircle, Plus, X } from 'lucide-react';
 
@@ -38,6 +38,8 @@ export interface StringListEditorProps {
   label?: string;
   /** Validation errors for each value (parallel array to values) */
   errors?: (string | undefined)[];
+  /** Render long lists in smaller pages when set */
+  pageSize?: number;
   /** Additional CSS class names */
   className?: string;
 }
@@ -58,10 +60,40 @@ export function StringListEditor({
   tagColor = 'default',
   label,
   errors,
+  pageSize,
   className = '',
 }: StringListEditorProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [pendingInput, setPendingInput] = useState('');
+  const [page, setPage] = useState(0);
+
+  const effectivePageSize =
+    typeof pageSize === 'number' && Number.isFinite(pageSize) && pageSize > 0
+      ? Math.floor(pageSize)
+      : 0;
+  const totalPages =
+    effectivePageSize > 0 ? Math.max(1, Math.ceil(values.length / effectivePageSize)) : 1;
+
+  useEffect(() => {
+    setPage(prev => Math.min(prev, Math.max(0, totalPages - 1)));
+  }, [totalPages]);
+
+  const pageStart = effectivePageSize > 0 ? page * effectivePageSize : 0;
+  const pageEnd =
+    effectivePageSize > 0 ? Math.min(pageStart + effectivePageSize, values.length) : values.length;
+  const paginatedEntries = useMemo(
+    () =>
+      (effectivePageSize > 0 ? values.slice(pageStart, pageEnd) : values).map((value, index) => ({
+        value,
+        index: pageStart + index,
+      })),
+    [effectivePageSize, pageEnd, pageStart, values]
+  );
+  const paginatedErrors = useMemo(
+    () => (effectivePageSize > 0 ? (errors ?? []).slice(pageStart, pageEnd) : (errors ?? [])),
+    [effectivePageSize, errors, pageEnd, pageStart]
+  );
+  const showPagination = effectivePageSize > 0 && values.length > effectivePageSize;
 
   const removeValue = (index: number) => {
     if (readOnly || disabled || !onChange) return;
@@ -127,6 +159,12 @@ export function StringListEditor({
   };
 
   const tagStyles = getTagStyles();
+  const paginationClassName =
+    variant === 'preview' ? 'text-slate-400' : 'text-neutral-500 dark:text-neutral-400';
+  const paginationButtonClassName =
+    variant === 'preview'
+      ? 'border-slate-700/70 text-slate-200 hover:border-slate-500'
+      : 'border-neutral-300 dark:border-slate-700/70 text-neutral-700 dark:text-slate-200 hover:border-neutral-400 dark:hover:border-slate-500';
 
   // Read-only mode - just display tags
   if (readOnly) {
@@ -144,40 +182,72 @@ export function StringListEditor({
           </span>
         )}
         {values.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {values.map((value, idx) => {
-              const tooltip = getValueTooltip?.(value);
-              const displayText = formatValue?.(value) ?? value;
-              return (
-                <span
-                  key={idx}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono group ${tagStyles}`}
-                >
-                  {displayText}
-                  {tooltip && (
-                    <span className="relative">
-                      <HelpCircle
-                        className={`h-3 w-3 cursor-help ${
-                          variant === 'preview'
-                            ? 'text-blue-400/60 hover:text-blue-300'
-                            : 'text-neutral-400 dark:text-neutral-500'
-                        }`}
-                      />
-                      <span
-                        className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 rounded text-[11px] opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 w-[280px] leading-relaxed shadow-lg ${
-                          variant === 'preview'
-                            ? 'bg-slate-900 border border-slate-700 text-blue-200/80'
-                            : 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
-                        }`}
-                      >
-                        {tooltip}
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {paginatedEntries.map(({ value, index }) => {
+                const tooltip = getValueTooltip?.(value);
+                const displayText = formatValue?.(value) ?? value;
+                return (
+                  <span
+                    key={index}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono group ${tagStyles}`}
+                  >
+                    {displayText}
+                    {tooltip && (
+                      <span className="relative">
+                        <HelpCircle
+                          className={`h-3 w-3 cursor-help ${
+                            variant === 'preview'
+                              ? 'text-blue-400/60 hover:text-blue-300'
+                              : 'text-neutral-400 dark:text-neutral-500'
+                          }`}
+                        />
+                        <span
+                          className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 rounded text-[11px] opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 w-[280px] leading-relaxed shadow-lg ${
+                            variant === 'preview'
+                              ? 'bg-slate-900 border border-slate-700 text-blue-200/80'
+                              : 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
+                          }`}
+                        >
+                          {tooltip}
+                        </span>
                       </span>
-                    </span>
-                  )}
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+            {showPagination ? (
+              <div
+                className={`mt-3 flex flex-wrap items-center justify-between gap-3 text-[11px] ${paginationClassName}`}
+              >
+                <span>
+                  Showing {pageStart + 1}-{pageEnd} of {values.length}
                 </span>
-              );
-            })}
-          </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className={`rounded border px-2 py-0.5 disabled:opacity-40 ${paginationButtonClassName}`}
+                    onClick={() => setPage(prev => Math.max(0, prev - 1))}
+                    disabled={page === 0}
+                  >
+                    Previous
+                  </button>
+                  <span>
+                    Page {page + 1} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className={`rounded border px-2 py-0.5 disabled:opacity-40 ${paginationButtonClassName}`}
+                    onClick={() => setPage(prev => Math.min(prev + 1, totalPages - 1))}
+                    disabled={page >= totalPages - 1}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </>
         ) : (
           <span
             className={`px-2 py-1 rounded text-xs ${
@@ -217,7 +287,7 @@ export function StringListEditor({
       )}
 
       <div className="space-y-2">
-        {values.map((value, index) => {
+        {paginatedEntries.map(({ value, index }) => {
           const displayLabel = formatValue?.(value);
           return (
             <div key={`${value}-${index}`} className="flex items-center gap-2">
@@ -263,11 +333,44 @@ export function StringListEditor({
       </div>
 
       {/* Validation errors */}
-      {errors && errors.some(Boolean) && (
+      {paginatedErrors.length > 0 && paginatedErrors.some(Boolean) && (
         <ul className="space-y-1 text-xs text-red-500">
-          {errors.map((error, index) => (error ? <li key={index}>{error}</li> : null))}
+          {paginatedErrors.map((error, index) =>
+            error ? <li key={pageStart + index}>{error}</li> : null
+          )}
         </ul>
       )}
+
+      {showPagination ? (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 text-[11px] ${paginationClassName}`}
+        >
+          <span>
+            Showing {pageStart + 1}-{pageEnd} of {values.length}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={`rounded border px-2 py-0.5 disabled:opacity-40 ${paginationButtonClassName}`}
+              onClick={() => setPage(prev => Math.max(0, prev - 1))}
+              disabled={page === 0}
+            >
+              Previous
+            </button>
+            <span>
+              Page {page + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              className={`rounded border px-2 py-0.5 disabled:opacity-40 ${paginationButtonClassName}`}
+              onClick={() => setPage(prev => Math.min(prev + 1, totalPages - 1))}
+              disabled={page >= totalPages - 1}
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="space-y-2">
         <div className="flex items-center gap-2">

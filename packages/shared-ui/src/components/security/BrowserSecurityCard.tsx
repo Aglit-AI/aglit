@@ -194,6 +194,7 @@ export function BrowserSecurityCard({
         disabled={disabled}
         disabledTooltip={disabledTooltip}
         variant="settings"
+        pageSize={10}
       />
     </div>
   );

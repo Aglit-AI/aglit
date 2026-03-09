@@ -39,6 +39,7 @@ import type { AttachmentPayload } from '../components/chat/dialog/useChatDialogC
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
+  buildRandomSuggestionRailItems,
   buildSuggestionFeedBatch,
   sampleLibraryPhotos,
 } from '../components/chat/new-chat/newChatSuggestions';
@@ -731,6 +732,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ),
     [combinedPersonalization, taskRailItems]
   );
+  const buildRandomSuggestionBatch = React.useCallback(
+    (photos: readonly SampledLibraryPhoto[], batchKey: string) =>
+      buildRandomSuggestionRailItems(
+        {
+          photos: [...photos],
+          taskItems: taskRailItems,
+        },
+        selection => {
+          handleExamplePhraseClickRef.current?.(selection);
+        },
+        batchKey
+      ),
+    [taskRailItems]
+  );
   const refreshRandomSuggestions = React.useCallback(async () => {
     if (useWorkspaceTaskRailOnly) {
       setSuggestionRailItems([]);
@@ -746,10 +761,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const mergedPhotos = mergeSampledPhotoLists(...photoBatches);
       setSampledLibraryPhotos(mergedPhotos);
       const nextItems = photoBatches.flatMap((batch, index) =>
-        buildSuggestionBatch(
-          batch.length > 0 ? batch : mergedPhotos,
-          nextSuggestionBatchKey(`refresh-${index}`)
-        )
+        index === 0
+          ? buildSuggestionBatch(
+              batch.length > 0 ? batch : mergedPhotos,
+              nextSuggestionBatchKey(`refresh-${index}`)
+            )
+          : buildRandomSuggestionBatch(
+              batch.length > 0 ? batch : mergedPhotos,
+              nextSuggestionBatchKey(`refresh-random-${index}`)
+            )
       );
       setSuggestionRailItems(nextItems);
     } catch (error) {
@@ -772,7 +792,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const freshPhotos = await sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT);
       const combinedPhotos = mergeSampledPhotoLists(sampledLibraryPhotosRef.current, freshPhotos);
       setSampledLibraryPhotos(combinedPhotos);
-      const batch = buildSuggestionBatch(
+      const batch = buildRandomSuggestionBatch(
         freshPhotos.length > 0 ? freshPhotos : combinedPhotos,
         nextSuggestionBatchKey('append')
       );
@@ -782,7 +802,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } finally {
       appendingSuggestionBatchRef.current = false;
     }
-  }, [buildSuggestionBatch, nextSuggestionBatchKey, useWorkspaceTaskRailOnly]);
+  }, [buildRandomSuggestionBatch, nextSuggestionBatchKey, useWorkspaceTaskRailOnly]);
 
   React.useEffect(() => {
     refreshRandomSuggestionsRef.current = refreshRandomSuggestions;

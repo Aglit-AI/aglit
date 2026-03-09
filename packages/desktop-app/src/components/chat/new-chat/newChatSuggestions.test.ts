@@ -148,4 +148,68 @@ describe('newChatSuggestions', () => {
       enableAutopilot: false,
     });
   });
+
+  it('does not surface personalized tasks in the random suggestion bucket', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+
+    const personalizedTitle = 'Resume my personalized dashboard review';
+    const items = buildRandomSuggestionRailItems(
+      {
+        photos: [
+          {
+            filePath: 'C:\\photos\\city.jpg',
+            assetUrl: 'file:///C:/photos/city.jpg',
+            caption: 'City skyline',
+          },
+        ],
+        taskItems: [
+          {
+            id: 'personalized-task-1',
+            title: personalizedTitle,
+            variant: 'default',
+            isPersonalized: true,
+          } as any,
+        ],
+      },
+      () => {},
+      'test-batch'
+    );
+
+    expect(items.some(item => item.title === personalizedTitle)).toBe(false);
+  });
+
+  it('shows a personalized task only once per mixed suggestion batch', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+
+    const personalizedTitle = 'Resume my personalized dashboard review';
+    const items = buildSuggestionFeedBatch(
+      {
+        batchKey: 'test-batch',
+        personalization: null,
+        photos: [
+          {
+            filePath: 'C:\\photos\\city.jpg',
+            assetUrl: 'file:///C:/photos/city.jpg',
+            caption: 'City skyline',
+          },
+          {
+            filePath: 'C:\\photos\\forest.jpg',
+            assetUrl: 'file:///C:/photos/forest.jpg',
+            caption: 'Forest trail',
+          },
+        ],
+        taskItems: [
+          {
+            id: 'personalized-task-1',
+            title: personalizedTitle,
+            variant: 'default',
+            isPersonalized: true,
+          } as any,
+        ],
+      },
+      () => {}
+    );
+
+    expect(items.filter(item => item.title === personalizedTitle)).toHaveLength(1);
+  });
 });

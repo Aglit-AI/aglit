@@ -833,7 +833,10 @@ export const buildRandomChatLandingSuggestionItems = (
   onSelect: (selection: SuggestionSelection) => void,
   batchKey = 'default'
 ): MobileChatLandingSuggestionItem[] => {
-  const prioritizedTaskItems = uniqueBy(options.taskItems, item => item.id)
+  const prioritizedTaskItems = uniqueBy(
+    options.taskItems.filter(item => item.isPersonalized !== true),
+    item => item.id
+  )
     .sort((left, right) => {
       const leftTitle = left.title.trim().toLowerCase();
       const rightTitle = right.title.trim().toLowerCase();

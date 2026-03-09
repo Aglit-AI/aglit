@@ -174,8 +174,8 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
     slug: 'myra-personalization-only',
     name: 'Myra Personalization Sites Only',
     description:
-      'Restrict browser access for Myra personalization workflows to approved image, music, food, news, social, and required login domains.',
-    version: 3,
+      'Restrict browser access for Myra personalization workflows to approved image, music, food, news, and required login domains.',
+    version: 4,
     settings: {
       securitySettings: {
         allowedOrigins: [
@@ -190,8 +190,6 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
           'https://*.grok.com/*',
           'https://accounts.x.ai/*',
           'https://*.x.ai/*',
-          'https://abs.twimg.com/*',
-          'https://*.twimg.com/*',
           'https://suno.com/*',
           'https://*.suno.com/*',
           'https://*.suno.ai/*',
@@ -213,13 +211,6 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
           'https://*.guim.co.uk/*',
           'https://*.bbc.co.uk/*',
           'https://*.bbcstatic.com/*',
-          'https://reddit.com/*',
-          'https://*.reddit.com/*',
-          'https://*.redditstatic.com/*',
-          'https://x.com/*',
-          'https://*.x.com/*',
-          'https://twitter.com/*',
-          'https://*.twitter.com/*',
           'https://accounts.google.com/*',
           'https://www.google.com/*',
           'https://*.googleapis.com/*',

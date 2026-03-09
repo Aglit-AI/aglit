@@ -2,13 +2,13 @@ import { useTypedTranslation } from '@/i18n';
 
 import { type RefObject, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { BrowserSecurityCard, DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
+import { BrowserSecurityCard, DesktopAppSecurityCard, StringListEditor } from '@aglit-ai/shared-ui';
 import {
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   type TerminalProfile,
   type TerminalSecuritySettings,
 } from '@aglit-ai/types';
-import { ExternalLink, FolderOpen } from 'lucide-react';
+import { ExternalLink, FolderOpen, SquareTerminal } from 'lucide-react';
 
 import { p1_profileTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
@@ -24,7 +24,7 @@ import {
 } from '../AnchoredDialog';
 import { AnchoredMenu } from '../AnchoredMenu';
 
-export type HomeAgentAccessPanelKey = 'websites' | 'folders' | 'apps' | null;
+export type HomeAgentAccessPanelKey = 'websites' | 'folders' | 'terminal' | 'apps' | null;
 
 interface BrowserProfile {
   id: string;
@@ -70,13 +70,8 @@ interface HomeAgentAccessAnchoredPanelProps {
 }
 
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
-const DEFAULT_TERMINAL_PROFILE_ID = 'terminal-profile-no-sandbox';
-
 const panelClassName =
   'border-slate-600/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.9),rgba(2,6,23,0.95))] shadow-[0_28px_90px_-24px_rgba(0,0,0,0.92)] ring-1 ring-white/10 backdrop-blur-2xl';
-
-const textareaClassName =
-  'min-h-[220px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
 
 const isManagedProfile = (
   profile: BrowserProfile | DesktopAppProfile | TerminalProfile | null | undefined
@@ -132,6 +127,70 @@ const getTerminalSecurity = (profile: TerminalProfile | null): TerminalSecurityS
   };
   return settings.securitySettings ?? settings.sandbox ?? null;
 };
+
+const getAllowedActionSet = (agent: Agent, toolId: string): Set<string> | null => {
+  const enabledToolIds = Array.isArray(agent.toolIds) ? agent.toolIds : [];
+  if (!enabledToolIds.includes(toolId)) {
+    return null;
+  }
+
+  const context = (
+    agent.toolIdToAgentSpecificToolContext as
+      | Record<string, { allowedActions?: unknown } | undefined>
+      | undefined
+  )?.[toolId];
+  const allowedActions = Array.isArray(context?.allowedActions)
+    ? context.allowedActions
+        .map(action => (typeof action === 'string' ? action.trim().toLowerCase() : ''))
+        .filter(Boolean)
+    : [];
+
+  return allowedActions.length > 0 ? new Set(allowedActions) : null;
+};
+
+const hasToolActionAccess = (agent: Agent, toolId: string, actions: readonly string[]): boolean => {
+  const enabledToolIds = Array.isArray(agent.toolIds) ? agent.toolIds : [];
+  if (!enabledToolIds.includes(toolId)) {
+    return false;
+  }
+
+  const allowedActions = getAllowedActionSet(agent, toolId);
+  if (!allowedActions) {
+    return true;
+  }
+
+  return actions.some(action => allowedActions.has(action.trim().toLowerCase()));
+};
+
+function CapabilitySection({
+  title,
+  items,
+}: {
+  title: string;
+  items: Array<{ label: string; enabled: boolean }>;
+}) {
+  return (
+    <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-4">
+      <div className="mb-3 text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
+        {title}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {items.map(item => (
+          <span
+            key={item.label}
+            className={`inline-flex items-center rounded-full border px-3 py-1 text-[11px] font-medium ${
+              item.enabled
+                ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
+                : 'border-slate-700/70 bg-slate-900/70 text-slate-400'
+            }`}
+          >
+            {item.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function AccessNotice({ children }: { children: React.ReactNode }) {
   return (
@@ -229,11 +288,10 @@ export function HomeAgentAccessAnchoredPanel({
   }, [agent.securityConfig?.browserProfileId, browserProfiles]);
 
   const terminalProfile = useMemo(() => {
-    const preferredId =
-      agent.securityConfig?.terminalProfileId ||
-      terminalProfiles.find(profile => profile.id === DEFAULT_TERMINAL_PROFILE_ID)?.id ||
-      terminalProfiles[0]?.id ||
-      '';
+    const preferredId = agent.securityConfig?.terminalProfileId?.trim();
+    if (!preferredId) {
+      return null;
+    }
     return terminalProfiles.find(profile => profile.id === preferredId) ?? null;
   }, [agent.securityConfig?.terminalProfileId, terminalProfiles]);
 
@@ -422,6 +480,113 @@ export function HomeAgentAccessAnchoredPanel({
   const browserReadOnly = isManagedProfile(browserProfile);
   const terminalReadOnly = isManagedProfile(terminalProfile);
   const appsReadOnly = isManagedProfile(desktopProfile);
+  const hasFileTool = useMemo(
+    () => Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_file'),
+    [agent.toolIds]
+  );
+  const hasTerminalTool = useMemo(
+    () => Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_terminal'),
+    [agent.toolIds]
+  );
+  const browserSessionMode =
+    browserProfile?.settings?.sessionOptions?.mode === 'ephemeral-sandbox' ||
+    browserProfile?.settings?.sessionOptions?.mode === 'reusable-sandbox'
+      ? browserProfile.settings.sessionOptions.mode
+      : 'real';
+  const browserActionCapabilities = useMemo(
+    () => [
+      {
+        label: 'Read page',
+        enabled: hasToolActionAccess(agent, 'p1_browser', ['view', 'query_dom']),
+      },
+      { label: 'Click', enabled: hasToolActionAccess(agent, 'p1_browser', ['click']) },
+      { label: 'Type', enabled: hasToolActionAccess(agent, 'p1_browser', ['type_text']) },
+      {
+        label: 'Download',
+        enabled: hasToolActionAccess(agent, 'p1_browser', [
+          'download_file',
+          'check_download_progress',
+        ]),
+      },
+    ],
+    [agent]
+  );
+  const browserRuntimeCapabilities = useMemo(
+    () => [
+      { label: "Use user's browser", enabled: browserSessionMode === 'real' },
+      { label: 'Use ephemeral sandbox', enabled: browserSessionMode === 'ephemeral-sandbox' },
+      { label: 'Use sandbox', enabled: browserSessionMode === 'reusable-sandbox' },
+    ],
+    [browserSessionMode]
+  );
+  const terminalSecurity = useMemo(() => getTerminalSecurity(terminalProfile), [terminalProfile]);
+  const hasFileReadAccess = useMemo(
+    () => hasToolActionAccess(agent, 'p1_file', ['view', 'open']),
+    [agent]
+  );
+  const hasFileListAccess = useMemo(
+    () => hasToolActionAccess(agent, 'p1_file', ['search']),
+    [agent]
+  );
+  const hasFileWriteAccess = useMemo(
+    () =>
+      hasToolActionAccess(agent, 'p1_file', [
+        'write',
+        'update',
+        'delete',
+        'patch',
+        'session_write',
+        'revert',
+      ]),
+    [agent]
+  );
+  const hasAnyFileAccess = hasFileReadAccess || hasFileListAccess || hasFileWriteAccess;
+  const hasTerminalQueryAccess = useMemo(
+    () => hasToolActionAccess(agent, 'p1_terminal', ['query']),
+    [agent]
+  );
+  const hasTerminalTypeAccess = useMemo(
+    () => hasToolActionAccess(agent, 'p1_terminal', ['type']),
+    [agent]
+  );
+  const canReadFolders = hasAnyFileAccess;
+  const canWriteFolders = hasFileWriteAccess;
+  const visibleReadDirectories = useMemo(
+    () => (canReadFolders ? readDirectories : []),
+    [canReadFolders, readDirectories]
+  );
+  const visibleWriteDirectories = useMemo(
+    () => (canWriteFolders ? writeDirectories : []),
+    [canWriteFolders, writeDirectories]
+  );
+  const folderCapabilities = useMemo(
+    () => [
+      { label: 'Can read files', enabled: hasFileReadAccess },
+      { label: 'Can list files', enabled: hasFileListAccess },
+      { label: 'Can write files', enabled: hasFileWriteAccess },
+    ],
+    [hasFileListAccess, hasFileReadAccess, hasFileWriteAccess]
+  );
+  const terminalActionCapabilities = useMemo(
+    () => [
+      { label: 'Query terminal', enabled: hasTerminalQueryAccess },
+      { label: 'Type commands', enabled: hasTerminalTypeAccess },
+    ],
+    [hasTerminalQueryAccess, hasTerminalTypeAccess]
+  );
+  const terminalRuntimeCapabilities = useMemo(
+    () => [
+      {
+        label: 'Use real terminal',
+        enabled: hasTerminalTool && terminalSecurity?.executionMode !== 'container',
+      },
+      {
+        label: 'Use container',
+        enabled: hasTerminalTool && terminalSecurity?.executionMode === 'container',
+      },
+    ],
+    [hasTerminalTool, terminalSecurity?.executionMode]
+  );
 
   if (!activePanel) {
     return null;
@@ -459,6 +624,16 @@ export function HomeAgentAccessAnchoredPanel({
           Open profile
         </button>
       ) : null}
+      {activePanel === 'terminal' && terminalProfile ? (
+        <button
+          type="button"
+          className={anchoredDialogSecondaryButtonClassName}
+          onClick={() => openProfileManager('container', terminalProfile.id)}
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+          Open profile
+        </button>
+      ) : null}
       <button type="button" className={anchoredDialogSecondaryButtonClassName} onClick={onClose}>
         {t('common.action.cancel')}
       </button>
@@ -476,7 +651,7 @@ export function HomeAgentAccessAnchoredPanel({
         <button
           type="button"
           className={anchoredDialogPrimaryButtonClassName}
-          disabled={!terminalProfile || terminalReadOnly || saving}
+          disabled={!terminalProfile || terminalReadOnly || saving || !hasAnyFileAccess}
           onClick={() => void handleSaveFolders()}
         >
           Save
@@ -531,6 +706,8 @@ export function HomeAgentAccessAnchoredPanel({
                   edits.
                 </AccessNotice>
               ) : null}
+              <CapabilitySection title="Browser actions" items={browserActionCapabilities} />
+              <CapabilitySection title="Browser environment" items={browserRuntimeCapabilities} />
               <BrowserSecurityCard
                 name={browserProfile.name}
                 description={browserProfile.description}
@@ -554,7 +731,7 @@ export function HomeAgentAccessAnchoredPanel({
           <div className={anchoredDialogTopSectionClassName + ' -mx-4 -mt-4 px-4 py-4 mb-4'}>
             <div className="pr-10 text-lg font-semibold text-white">Folders</div>
             <div className="mt-1 text-xs leading-5 text-slate-300">
-              Review and edit the folders this agent can read from and write to.
+              Review and edit the folders this agent can access.
             </div>
           </div>
           {loading ? (
@@ -563,6 +740,92 @@ export function HomeAgentAccessAnchoredPanel({
             </div>
           ) : error ? (
             <AccessNotice>{error}</AccessNotice>
+          ) : (
+            <>
+              {!hasFileTool ? (
+                <AccessNotice>This agent does not have file access.</AccessNotice>
+              ) : null}
+              {terminalReadOnly ? (
+                <AccessNotice>
+                  This terminal profile is managed or default. Open the Containers page for advanced
+                  edits.
+                </AccessNotice>
+              ) : null}
+              {hasFileTool && !terminalProfile ? (
+                <AccessNotice>
+                  No terminal/container profile is assigned, so folder scope is currently empty.
+                </AccessNotice>
+              ) : null}
+              <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-900/80 text-sky-200">
+                    <FolderOpen className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {terminalProfile?.name ?? 'Folder scope'}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Read access: {visibleReadDirectories.length} • Write access:{' '}
+                      {visibleWriteDirectories.length > 0 ? visibleWriteDirectories.length : ''}
+                    </div>
+                  </div>
+                </div>
+                <CapabilitySection title="Folder permissions" items={folderCapabilities} />
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  <StringListEditor
+                    label="Read access"
+                    values={visibleReadDirectories}
+                    onChange={terminalReadOnly || !canReadFolders ? undefined : setReadDirectories}
+                    placeholder="${session}"
+                    addPlaceholder="/path/to/directory"
+                    addButtonLabel="Add directory"
+                    helpText="Files and folders inside these directories can be read or listed."
+                    disabled={terminalReadOnly || saving || !canReadFolders || !terminalProfile}
+                    variant="settings"
+                    pageSize={10}
+                  />
+                  <StringListEditor
+                    label="Write access"
+                    values={visibleWriteDirectories}
+                    onChange={
+                      terminalReadOnly || !canWriteFolders ? undefined : setWriteDirectories
+                    }
+                    placeholder="${session}"
+                    addPlaceholder="/path/to/directory"
+                    addButtonLabel="Add directory"
+                    helpText="Files and folders inside these directories can be modified."
+                    disabled={terminalReadOnly || saving || !canWriteFolders || !terminalProfile}
+                    variant="settings"
+                    tagColor="yellow"
+                    pageSize={10}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+          <div className={`${anchoredDialogFooterSectionClassName} -mx-4 -mb-4 mt-4 px-4 py-3`}>
+            {footerButtons}
+          </div>
+        </div>
+      ) : null}
+
+      {activePanel === 'terminal' ? (
+        <div className="space-y-4">
+          <div className={anchoredDialogTopSectionClassName + ' -mx-4 -mt-4 px-4 py-4 mb-4'}>
+            <div className="pr-10 text-lg font-semibold text-white">Terminal</div>
+            <div className="mt-1 text-xs leading-5 text-slate-300">
+              Review how this agent can use the terminal environment.
+            </div>
+          </div>
+          {loading ? (
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-sm text-slate-300">
+              Loading terminal access...
+            </div>
+          ) : error ? (
+            <AccessNotice>{error}</AccessNotice>
+          ) : !hasTerminalTool ? (
+            <AccessNotice>This agent does not have terminal access.</AccessNotice>
           ) : !terminalProfile ? (
             <AccessNotice>No terminal profile is assigned to this agent.</AccessNotice>
           ) : (
@@ -576,55 +839,21 @@ export function HomeAgentAccessAnchoredPanel({
               <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-5">
                 <div className="mb-4 flex items-center gap-3">
                   <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-900/80 text-sky-200">
-                    <FolderOpen className="h-5 w-5" />
+                    <SquareTerminal className="h-5 w-5" />
                   </div>
                   <div>
                     <div className="text-sm font-semibold text-white">{terminalProfile.name}</div>
                     <div className="text-xs text-slate-400">
-                      Read access: {readDirectories.length} • Write access:{' '}
-                      {writeDirectories.length}
+                      Review terminal actions and runtime environment.
                     </div>
                   </div>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
-                      Read Access
-                    </label>
-                    <textarea
-                      value={readDirectories.join('\n')}
-                      onChange={event =>
-                        setReadDirectories(
-                          event.target.value
-                            .split('\n')
-                            .map(entry => entry.trim())
-                            .filter(Boolean)
-                        )
-                      }
-                      className={textareaClassName}
-                      placeholder="${session}"
-                      disabled={terminalReadOnly || saving}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
-                      Write Access
-                    </label>
-                    <textarea
-                      value={writeDirectories.join('\n')}
-                      onChange={event =>
-                        setWriteDirectories(
-                          event.target.value
-                            .split('\n')
-                            .map(entry => entry.trim())
-                            .filter(Boolean)
-                        )
-                      }
-                      className={textareaClassName}
-                      placeholder="${session}"
-                      disabled={terminalReadOnly || saving}
-                    />
-                  </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <CapabilitySection title="Terminal actions" items={terminalActionCapabilities} />
+                  <CapabilitySection
+                    title="Terminal environment"
+                    items={terminalRuntimeCapabilities}
+                  />
                 </div>
               </div>
             </>

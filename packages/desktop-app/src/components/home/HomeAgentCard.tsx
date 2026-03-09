@@ -174,7 +174,7 @@ export const HomeAgentCard = memo(function HomeAgentCard({
             <LauncherMenuItem
               icon={<Shield className="h-[11px] w-[11px]" />}
               label="Security"
-              subtitle="Websites, folders, apps"
+              subtitle="Websites, folders, terminal, apps"
               onClick={() => openDialog('security')}
             />
             <LauncherMenuItem
