@@ -56,10 +56,10 @@ export function MobileTopBar({
           />
           <View style={styles.topBarAglitSelectorText}>
             <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
-              {badgeSubtitle}
+              {badgeTitle}
             </Text>
             <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
-              {badgeTitle}
+              {badgeSubtitle}
             </Text>
           </View>
           <ChevronDown size={15} color="#7dd3fc" strokeWidth={2.2} />

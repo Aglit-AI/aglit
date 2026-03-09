@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { ImageSourcePropType } from 'react-native';
 import {
-  ActivityIndicator,
   Image,
   Modal,
   StyleSheet,
@@ -39,7 +38,6 @@ export function MobileAppBackground({
   hasSession,
   backgroundSource,
   backgroundKey,
-  backgroundLoading,
   activeBackgroundDetails,
   windowWidth,
   windowHeight,
@@ -66,17 +64,6 @@ export function MobileAppBackground({
             end={{ x: 0.5, y: 1 }}
             style={StyleSheet.absoluteFillObject}
           />
-        </View>
-      ) : null}
-
-      {hasSession && backgroundLoading ? (
-        <View pointerEvents="none" style={styles.loadingOverlay}>
-          <View style={styles.loadingCard}>
-            <View style={styles.loadingOrb} />
-            <ActivityIndicator size="small" color="#7dd3fc" />
-            <Text style={styles.loadingTitle}>Loading desktop background</Text>
-            <Text style={styles.loadingBody}>Decrypting your personalized backdrop</Text>
-          </View>
         </View>
       ) : null}
 
@@ -228,51 +215,6 @@ const styles = StyleSheet.create({
   gridLayer: {
     ...StyleSheet.absoluteFillObject,
     pointerEvents: 'none',
-  },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-  },
-  loadingCard: {
-    width: '100%',
-    maxWidth: 280,
-    alignItems: 'center',
-    gap: 10,
-    borderRadius: 28,
-    borderWidth: 1,
-    borderColor: 'rgba(125,211,252,0.22)',
-    backgroundColor: 'rgba(6,18,36,0.56)',
-    paddingVertical: 24,
-    paddingHorizontal: 20,
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.18,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 8,
-  },
-  loadingOrb: {
-    width: 56,
-    height: 56,
-    borderRadius: 999,
-    backgroundColor: 'rgba(56,189,248,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(125,211,252,0.28)',
-    marginBottom: 4,
-  },
-  loadingTitle: {
-    color: '#f8fafc',
-    fontSize: 15,
-    lineHeight: 19,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  loadingBody: {
-    color: 'rgba(191,219,254,0.88)',
-    fontSize: 12.5,
-    lineHeight: 17,
-    textAlign: 'center',
   },
   captionDock: {
     position: 'absolute',

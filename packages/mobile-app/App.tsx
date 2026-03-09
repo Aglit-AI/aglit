@@ -142,6 +142,7 @@ import { useMobileBiometricGate } from './hooks/useMobileBiometricGate';
 import { useMobileBootstrapAndWebViewRuntime } from './hooks/useMobileBootstrapAndWebViewRuntime';
 import { useMobileChatActivation } from './hooks/useMobileChatActivation';
 import { useMobileChatHtmlPrefetch } from './hooks/useMobileChatHtmlPrefetch';
+import { useMobileChatLandingBackgroundSelection } from './hooks/useMobileChatLandingBackgroundSelection';
 import { useMobileChatLandingMediaAssets } from './hooks/useMobileChatLandingMediaAssets';
 import { useMobileChatLandingSelection } from './hooks/useMobileChatLandingSelection';
 import { useMobileChatOpeners } from './hooks/useMobileChatOpeners';
@@ -1494,6 +1495,8 @@ type HomeTrackedReference = {
 type ChatLandingAglitOption = {
   id: string;
   label: string;
+  primaryLabel?: string;
+  scopeLabel?: string;
   kind: 'default' | 'reference';
   scopeType?: 'company' | 'organization' | 'team';
   companyId?: string;
@@ -1507,12 +1510,6 @@ type ChatLandingAglitOption = {
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases?: string[];
-};
-
-type ChatLandingAglitSection = {
-  key: 'user' | 'team' | 'organization' | 'company';
-  label: 'User' | 'Team' | 'Organization' | 'Company';
-  options: ChatLandingAglitOption[];
 };
 
 type MobileManagedSource = {
@@ -2228,110 +2225,6 @@ const parseHomePersonalizationText = (text: string): HomePersonalization | null 
   }
 };
 
-const getChatLandingPrimaryWorkspaceName = (option: ChatLandingAglitOption): string => {
-  if (option.kind === 'default') {
-    return option.label;
-  }
-
-  return (
-    firstNonEmptyString(
-      option.teamName,
-      option.teamId,
-      option.organizationName,
-      option.organizationId,
-      option.companyName,
-      option.companyId,
-      option.label
-    ) || option.label
-  );
-};
-
-const getChatLandingWorkspaceHierarchyLine = (option: ChatLandingAglitOption): string | null => {
-  if (option.kind === 'default') {
-    return 'User';
-  }
-
-  const organizationLabel = firstNonEmptyString(option.organizationName, option.organizationId);
-  const teamLabel = firstNonEmptyString(option.teamName, option.teamId);
-  const hierarchyParts = [organizationLabel, teamLabel].filter(
-    (part): part is string => typeof part === 'string' && part.trim().length > 0
-  );
-
-  if (hierarchyParts.length === 0) {
-    return null;
-  }
-
-  return hierarchyParts.join(' > ');
-};
-
-const getChatLandingWorkspaceScopeLine = (option: ChatLandingAglitOption): string | null => {
-  if (option.kind === 'default') {
-    return 'Aglit AI';
-  }
-
-  return getChatLandingWorkspaceHierarchyLine(option);
-};
-
-const getChatLandingWorkspaceScopeFallback = (option: ChatLandingAglitOption): string => {
-  if (option.kind === 'default') {
-    return 'Aglit AI';
-  }
-
-  return (
-    firstNonEmptyString(
-      option.companyName,
-      option.companyId,
-      option.organizationName,
-      option.organizationId,
-      option.label
-    ) || 'Managed workspace'
-  );
-};
-
-const getChatLandingAglitSectionKey = (
-  option: ChatLandingAglitOption
-): ChatLandingAglitSection['key'] => {
-  if (option.kind === 'default') {
-    return 'user';
-  }
-  if (option.teamName || option.teamId || option.scopeType === 'team') {
-    return 'team';
-  }
-  if (option.organizationName || option.organizationId || option.scopeType === 'organization') {
-    return 'organization';
-  }
-  return 'company';
-};
-
-const getPreferredChatLandingAglitId = (options: readonly ChatLandingAglitOption[]): string => {
-  const preferredTeamOption = options.find(
-    option =>
-      option.kind === 'reference' &&
-      (option.teamName || option.teamId || option.scopeType === 'team')
-  );
-  const preferredCompanyOption = options.find(
-    option =>
-      option.kind === 'reference' &&
-      !(
-        option.teamName ||
-        option.teamId ||
-        option.scopeType === 'team' ||
-        option.organizationName ||
-        option.organizationId ||
-        option.scopeType === 'organization'
-      )
-  );
-  const preferredReferenceOption = options.find(option => option.kind === 'reference');
-
-  return (
-    preferredTeamOption?.id ||
-    preferredCompanyOption?.id ||
-    preferredReferenceOption?.id ||
-    options[0]?.id ||
-    DEFAULT_CHAT_LANDING_AGLIT_ID
-  );
-};
-
 const resolveChatLandingWorkspaceLogoUri = (
   option: ChatLandingAglitOption,
   remoteAccessApiUrl: string,
@@ -2359,14 +2252,6 @@ const resolveChatLandingWorkspaceLogoUri = (
     `${remoteAccessApiUrl}/system/package-resources/references/${encodeURIComponent(option.id)}/icon`,
     activeRemoteDeviceId
   );
-};
-
-const getChatLandingBadgeTitle = (option: ChatLandingAglitOption): string => {
-  return getChatLandingPrimaryWorkspaceName(option);
-};
-
-const getChatLandingBadgeSubtitle = (option: ChatLandingAglitOption): string => {
-  return getChatLandingWorkspaceScopeLine(option) ?? getChatLandingWorkspaceScopeFallback(option);
 };
 
 const matchesAgentId = (agentId: string, candidateId: string): boolean => {
@@ -5961,10 +5846,6 @@ true;
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons: REMOTE_CREDENTIAL_RESET_REASONS,
     resetRemoteAccessCredentials,
-    getChatLandingAglitSectionKey,
-    getPreferredChatLandingAglitId,
-    getChatLandingBadgeTitle,
-    getChatLandingBadgeSubtitle,
     matchesAgentId,
     resolveMobileManagedAgentSource,
     referenceMatchesManagedSource,
@@ -6915,47 +6796,12 @@ true;
       })),
     };
   }, [chatLandingPersonalization, resolveChatLandingRenderableAssetUrl]);
-  const resolvedChatLandingBackgroundPersonalization = useMemo<HomePersonalization | null>(() => {
-    const activeBackgrounds = chatLandingPersonalization?.backgrounds ?? [];
-    const sourcePersonalization =
-      activeBackgrounds.length > 0
-        ? chatLandingPersonalization
-        : defaultChatLandingBackgroundPersonalization;
-    if (!sourcePersonalization) {
-      return null;
-    }
-
-    return {
-      ...sourcePersonalization,
-      backgrounds: (sourcePersonalization.backgrounds ?? [])
-        .map((background: HomeBackgroundPersonalization) => ({
-          ...background,
-          assetUrl: resolveChatLandingRenderableAssetUrl(background.assetUrl) ?? '',
-          thumbnailAssetUrl: resolveChatLandingRenderableAssetUrl(background.thumbnailAssetUrl),
-          originalPhotoAssetUrl: resolveChatLandingRenderableAssetUrl(
-            background.originalPhotoAssetUrl
-          ),
-        }))
-        .filter(
-          (background: HomeBackgroundPersonalization) => background.assetUrl.trim().length > 0
-        ),
-      music: (sourcePersonalization.music ?? []).map((track: HomeMusicPersonalization) => ({
-        ...track,
-        assetUrl: resolveChatLandingRenderableAssetUrl(track.assetUrl),
-        filePath: resolveChatLandingRenderableAssetUrl(track.filePath) ?? track.filePath,
-        albumArtAssetUrl: resolveChatLandingRenderableAssetUrl(track.albumArtAssetUrl),
-        albumArtUrl: resolveChatLandingRenderableAssetUrl(track.albumArtUrl),
-        originalAudioAssetUrl: resolveChatLandingRenderableAssetUrl(track.originalAudioAssetUrl),
-        originalAudioFilePath:
-          resolveChatLandingRenderableAssetUrl(track.originalAudioFilePath) ??
-          track.originalAudioFilePath,
-      })),
-    };
-  }, [
+  const resolvedChatLandingBackgroundPersonalization = useMobileChatLandingBackgroundSelection({
     chatLandingPersonalization,
     defaultChatLandingBackgroundPersonalization,
+    selectedChatLandingAglitKind: selectedChatLandingAglit.kind,
     resolveChatLandingRenderableAssetUrl,
-  ]);
+  });
   const handleSelectChatLandingSuggestionMessage = useCallback(
     (message: string) => {
       void handleSubmitChatLanding(message);
@@ -7106,10 +6952,8 @@ true;
         label: section.label,
         options: section.options.map(option => ({
           id: option.id,
-          title: getChatLandingPrimaryWorkspaceName(option),
-          subtitle:
-            getChatLandingWorkspaceScopeLine(option) ??
-            getChatLandingWorkspaceScopeFallback(option),
+          title: option.scopeLabel ?? 'Personal',
+          subtitle: option.primaryLabel ?? option.label,
           kind: option.kind,
           logoSource: (() => {
             const uri = resolveChatLandingWorkspaceLogoUri(

@@ -4,8 +4,11 @@ type ExpoFileSystemLegacyModule = typeof import('expo-file-system/legacy');
 
 const MOBILE_BACKGROUND_CACHE_DIR = 'mobile-chat-landing-backgrounds';
 const SMALL_DATA_URL_THRESHOLD = 180_000;
+const BACKGROUND_CACHE_EXTENSIONS = ['jpg', 'png', 'webp', 'heic', 'img'] as const;
 
 let cachedExpoFileSystem: ExpoFileSystemLegacyModule | null | undefined;
+let memoryProtectedAssetDataUrls: Record<string, string> = {};
+let memoryCachedBackgroundFileUris: Record<string, string> = {};
 
 const normalizeText = (value?: string | null): string | undefined => {
   if (typeof value !== 'string') {
@@ -118,13 +121,16 @@ const extensionForContentType = (contentType: string): string => {
   }
 };
 
+const sanitizeBackgroundCacheKey = (cacheKey: string): string =>
+  cacheKey.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 160) || 'background';
+
 const buildCachedBackgroundFileUri = (cacheKey: string, contentType: string): string | null => {
   const fileSystem = getExpoFileSystem();
   const cacheDirectory = fileSystem?.cacheDirectory;
   if (!fileSystem || !cacheDirectory) {
     return null;
   }
-  const sanitizedKey = cacheKey.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 160) || 'background';
+  const sanitizedKey = sanitizeBackgroundCacheKey(cacheKey);
   const extension = extensionForContentType(contentType);
   return `${cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}/${sanitizedKey}.${extension}`;
 };
@@ -166,15 +172,18 @@ export function useMobileChatLandingMediaAssets(props: any) {
     firstNonEmptyString,
   } = props;
 
-  const [protectedAssetDataUrls, setProtectedAssetDataUrls] = useState<Record<string, string>>({});
+  const [protectedAssetDataUrls, setProtectedAssetDataUrls] = useState<Record<string, string>>(
+    memoryProtectedAssetDataUrls
+  );
   const [cachedBackgroundFileUris, setCachedBackgroundFileUris] = useState<Record<string, string>>(
-    {}
+    memoryCachedBackgroundFileUris
   );
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
   const [displayedPageBackgroundSource, setDisplayedPageBackgroundSource] = useState<any>(null);
   const [displayedPageBackgroundKey, setDisplayedPageBackgroundKey] = useState<string>('none');
   const protectedAssetFetchesRef = useRef<Set<string>>(new Set());
   const protectedBackgroundFileWritesRef = useRef<Set<string>>(new Set());
+  const backgroundDiskCacheChecksRef = useRef<Set<string>>(new Set());
 
   const pageBackgrounds = useMemo(() => {
     const personalizedBackgrounds = (
@@ -287,7 +296,11 @@ export function useMobileChatLandingMediaAssets(props: any) {
       if (!cacheKey) {
         return false;
       }
-      return !protectedAssetDataUrls[cacheKey] && !protectedAssetFetchesRef.current.has(cacheKey);
+      return (
+        !protectedAssetDataUrls[cacheKey] &&
+        !memoryCachedBackgroundFileUris[cacheKey] &&
+        !protectedAssetFetchesRef.current.has(cacheKey)
+      );
     });
     if (pendingUrls.length === 0) {
       return;
@@ -304,6 +317,10 @@ export function useMobileChatLandingMediaAssets(props: any) {
           if (!dataUrl) {
             return;
           }
+          memoryProtectedAssetDataUrls = {
+            ...memoryProtectedAssetDataUrls,
+            [cacheKey]: dataUrl,
+          };
           setProtectedAssetDataUrls(previous =>
             previous[cacheKey] === dataUrl ? previous : { ...previous, [cacheKey]: dataUrl }
           );
@@ -317,6 +334,58 @@ export function useMobileChatLandingMediaAssets(props: any) {
     protectedAssetDataUrls,
     resolveProtectedAssetCacheKey,
     visibleProtectedAssetUrls,
+  ]);
+
+  useEffect(() => {
+    if (!activeBackgroundUrl || !isProtectedSessionAssetUrl(activeBackgroundUrl)) {
+      return;
+    }
+    const cacheKey = resolveProtectedAssetCacheKey(activeBackgroundUrl);
+    if (!cacheKey || cachedBackgroundFileUris[cacheKey]) {
+      return;
+    }
+    if (backgroundDiskCacheChecksRef.current.has(cacheKey)) {
+      return;
+    }
+
+    const fileSystem = getExpoFileSystem();
+    const cacheDirectory = fileSystem?.cacheDirectory;
+    if (!fileSystem || !cacheDirectory) {
+      return;
+    }
+
+    backgroundDiskCacheChecksRef.current.add(cacheKey);
+    const sanitizedKey = sanitizeBackgroundCacheKey(cacheKey);
+    void (async () => {
+      try {
+        for (const extension of BACKGROUND_CACHE_EXTENSIONS) {
+          const candidateUri = `${cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}/${sanitizedKey}.${extension}`;
+          const info = await fileSystem.getInfoAsync(candidateUri);
+          if (info.exists) {
+            memoryCachedBackgroundFileUris = {
+              ...memoryCachedBackgroundFileUris,
+              [cacheKey]: candidateUri,
+            };
+            setCachedBackgroundFileUris(previous =>
+              previous[cacheKey] === candidateUri
+                ? previous
+                : { ...previous, [cacheKey]: candidateUri }
+            );
+            break;
+          }
+        }
+      } catch (error) {
+        console.warn('[mobile chat landing] Failed to hydrate cached background image', {
+          cacheKey,
+          error,
+        });
+      }
+    })();
+  }, [
+    activeBackgroundUrl,
+    cachedBackgroundFileUris,
+    isProtectedSessionAssetUrl,
+    resolveProtectedAssetCacheKey,
   ]);
 
   useEffect(() => {
@@ -356,6 +425,10 @@ export function useMobileChatLandingMediaAssets(props: any) {
         await fileSystem.writeAsStringAsync(nextFileUri, parsed.base64, {
           encoding: fileSystem.EncodingType.Base64,
         });
+        memoryCachedBackgroundFileUris = {
+          ...memoryCachedBackgroundFileUris,
+          [cacheKey]: nextFileUri,
+        };
         setCachedBackgroundFileUris(previous =>
           previous[cacheKey] === nextFileUri ? previous : { ...previous, [cacheKey]: nextFileUri }
         );

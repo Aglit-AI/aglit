@@ -51,19 +51,6 @@ export function ChatLandingAglitPickerModal({
   onRefresh: () => void;
   onSelect: (id: string) => void;
 }) {
-  const getWorkspaceGlyph = (option: PickerSection['options'][number]): string => {
-    if (option.kind === 'default') {
-      return 'A';
-    }
-    const letters = option.title
-      .split(/\s+/)
-      .map(part => part.trim()[0] ?? '')
-      .join('')
-      .slice(0, 2)
-      .toUpperCase();
-    return letters || 'A';
-  };
-
   if (!visible) {
     return null;
   }
@@ -133,9 +120,7 @@ export function ChatLandingAglitPickerModal({
                                   resizeMode="contain"
                                 />
                               ) : (
-                                <Text style={styles.chatLandingPickerOptionBadgeText}>
-                                  {getWorkspaceGlyph(option)}
-                                </Text>
+                                <View style={styles.chatLandingPickerOptionBadgeFallback} />
                               )}
                             </View>
                             <View style={styles.chatLandingPickerOptionText}>
@@ -143,10 +128,10 @@ export function ChatLandingAglitPickerModal({
                                 style={styles.chatLandingPickerOptionSubtitle}
                                 numberOfLines={1}
                               >
-                                {option.subtitle}
+                                {option.title}
                               </Text>
                               <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>
-                                {option.title}
+                                {option.subtitle}
                               </Text>
                             </View>
                             {isSelected ? (
