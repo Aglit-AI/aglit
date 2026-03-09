@@ -116,10 +116,18 @@ import {
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
 import { StartupSplash } from './components/StartupSplash';
+import { ChatLandingSuggestionControls } from './components/home/ChatLandingSuggestionControls';
+import { MobileChatLandingSuggestionRail as MobileChatLandingSuggestionRailView } from './components/home/MobileChatLandingSuggestionRail';
 import {
   type MobileHomeWidgetItem,
   MobileHomeWidgetsSection,
 } from './components/home/MobileHomeWidgetsSection';
+import { type MobileChatLandingTaskItem } from './components/home/chatLandingSuggestions';
+import {
+  MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
+  runMobilePersonalizationRefresh,
+} from './components/home/mobilePersonalizationRefresh';
+import { useChatLandingSuggestions } from './components/home/useChatLandingSuggestions';
 import { AnywhereAccessDialog } from './components/remote-access/AnywhereAccessDialog';
 import {
   type RemoteDevicePickerEntry,
@@ -1387,7 +1395,12 @@ const DESKTOP_TITLE_FONT_FAMILY = 'Sora';
 const DESKTOP_BODY_FONT_FAMILY = 'Manrope';
 const DESKTOP_CHAT_TITLE_FONT_FAMILY = DESKTOP_TITLE_FONT_FAMILY;
 const CHAT_LANDING_SUGGESTION_CARD_WIDTH = 232;
+const CHAT_LANDING_SUGGESTION_CARD_HEIGHT = 60;
+const CHAT_LANDING_SUGGESTION_TALL_CARD_WIDTH = 224;
+const CHAT_LANDING_SUGGESTION_TALL_CARD_HEIGHT = 88;
 const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
+const CHAT_LANDING_SUGGESTION_LOOP_COPY_COUNT = 3;
+const CHAT_LANDING_SUGGESTION_SCROLL_SPEED_PX_PER_SECOND = 30;
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
 
 type AuthPayload = {
@@ -1407,6 +1420,21 @@ type MobileHomeWidgetsResponse = {
   success?: boolean;
   widgets?: MobileHomeWidgetItem[];
   generatedAt?: string;
+};
+
+type MobileChatLandingFeedTaskItem = {
+  id: string;
+  title: string;
+  description?: string;
+  imageUrl?: string;
+  isPersonalized?: boolean;
+};
+
+type MobileChatLandingFeedResponse = {
+  success?: boolean;
+  useWorkspaceTaskRailOnly?: boolean;
+  personalization?: HomePersonalization | null;
+  taskItems?: MobileChatLandingFeedTaskItem[];
 };
 
 type HomeTrackedReference = {
@@ -1957,6 +1985,70 @@ const firstNonEmptyString = (...candidates: unknown[]): string | null => {
   return null;
 };
 
+const readTaskPreviewString = (
+  record: Record<string, unknown> | null | undefined,
+  key: string
+): string | undefined => {
+  const value = record?.[key];
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const extractTaskPreviewMetadata = (
+  task: Record<string, unknown>
+): { title?: string; subtitle?: string; imageUrl?: string } => {
+  const sequence =
+    task.sequence && typeof task.sequence === 'object'
+      ? (task.sequence as Record<string, unknown>)
+      : null;
+  const tool =
+    sequence?.tool && typeof sequence.tool === 'object'
+      ? (sequence.tool as Record<string, unknown>)
+      : null;
+  const config =
+    tool?.config && typeof tool.config === 'object'
+      ? (tool.config as Record<string, unknown>)
+      : null;
+  const metadata =
+    config?.metadata && typeof config.metadata === 'object'
+      ? (config.metadata as Record<string, unknown>)
+      : null;
+  const preview =
+    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+      ? (metadata.uiPreview as Record<string, unknown>)
+      : null;
+
+  return {
+    title: readTaskPreviewString(preview, 'title'),
+    subtitle:
+      readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
+    imageUrl: readTaskPreviewString(preview, 'imageUrl'),
+  };
+};
+
+const resolveChatLandingSuggestionImageUrl = (value?: string): string | undefined => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return undefined;
+  }
+  if (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('file://') ||
+    trimmed.startsWith('content://')
+  ) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/')) {
+    return `file://${trimmed}`;
+  }
+  return toAbsoluteUrl(trimmed) ?? undefined;
+};
+
 const getChatLandingPrimaryWorkspaceName = (option: ChatLandingAglitOption): string => {
   if (option.kind === 'default') {
     return option.label;
@@ -2415,9 +2507,6 @@ function AppContent(): React.JSX.Element {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [agentExamplePhrasesById, setAgentExamplePhrasesById] = useState<Record<string, string[]>>(
-    {}
-  );
   const [availableHomeReferences, setAvailableHomeReferences] = useState<HomeTrackedReference[]>(
     []
   );
@@ -9627,6 +9716,89 @@ true;
     ]
   );
 
+  const loadChatLandingFeed = useCallback(
+    async (agentId?: string | null, referenceId?: string | null) => {
+      const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+      if (!hasSession || !normalizedAgentId) {
+        setChatLandingPersonalization(null);
+        setChatLandingFeedTaskItems([]);
+        setChatLandingUseWorkspaceTaskRailOnly(false);
+        return;
+      }
+
+      try {
+        const resolvedAgent = resolveAgentTarget(
+          normalizedAgentId,
+          activeRemoteDeviceIdRef.current
+        );
+        const query = new URLSearchParams();
+        query.set('agentId', resolvedAgent.baseAgentId);
+        const normalizedReferenceId =
+          typeof referenceId === 'string' && referenceId.trim().length > 0
+            ? referenceId.trim()
+            : '';
+        if (normalizedReferenceId) {
+          query.set('referenceId', normalizedReferenceId);
+        }
+        const feedUrl = appendRemoteAccessDeviceId(
+          `${REMOTE_ACCESS_API_URL}/chats/rail-feed?${query.toString()}`,
+          resolvedAgent.deviceId
+        );
+        const response = await fetchWithRetry(
+          feedUrl,
+          () => ({
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders({}),
+            },
+            credentials: 'include',
+          }),
+          {
+            onRetry: async (_, res) => {
+              if (res?.status === 401) {
+                await refreshAccessTokenSafely();
+              }
+            },
+            onAccountDeleted: handleAccountDeleted,
+          }
+        );
+
+        if (!response.ok) {
+          setChatLandingPersonalization(null);
+          return;
+        }
+
+        const rawData = await response.json();
+        const data = decryptResponseData<MobileChatLandingFeedResponse>(rawData);
+        setChatLandingPersonalization(data?.personalization ?? null);
+        setChatLandingFeedTaskItems(Array.isArray(data?.taskItems) ? data.taskItems : []);
+        setChatLandingUseWorkspaceTaskRailOnly(data?.useWorkspaceTaskRailOnly === true);
+      } catch (error) {
+        console.warn('Failed to load chat landing feed', error);
+        const reason = getRemoteSessionErrorReason(error);
+        const needsKeyReset =
+          (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
+          isEncryptionKeyMismatchError(error);
+        if (needsKeyReset) {
+          resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+        }
+        setChatLandingPersonalization(null);
+        setChatLandingFeedTaskItems([]);
+        setChatLandingUseWorkspaceTaskRailOnly(false);
+      }
+    },
+    [
+      appendRemoteAccessDeviceId,
+      buildAuthHeaders,
+      decryptResponseData,
+      handleAccountDeleted,
+      hasSession,
+      refreshAccessTokenSafely,
+      resetRemoteAccessCredentials,
+    ]
+  );
+
   useEffect(() => {
     let cancelled = false;
     const loadStoredScope = async () => {
@@ -10966,6 +11138,14 @@ true;
     ) ?? ROOT_AGENT_ID;
   const [chatLandingPersonalization, setChatLandingPersonalization] =
     useState<HomePersonalization | null>(null);
+  const [chatLandingFeedTaskItems, setChatLandingFeedTaskItems] = useState<
+    MobileChatLandingFeedTaskItem[]
+  >([]);
+  const [chatLandingUseWorkspaceTaskRailOnly, setChatLandingUseWorkspaceTaskRailOnly] =
+    useState(false);
+  const [chatLandingPersonalizeDialogOpen, setChatLandingPersonalizeDialogOpen] = useState(false);
+  const [chatLandingRefreshingSuggestions, setChatLandingRefreshingSuggestions] = useState(false);
+  const chatLandingPersonalizationWasRunningRef = useRef(false);
   useEffect(() => {
     selectedChatLandingAgentIdRef.current = selectedChatLandingAgentId;
     selectedChatLandingAglitIdRef.current = selectedChatLandingAglit.id;
@@ -11081,10 +11261,21 @@ true;
   useEffect(() => {
     if (!hasSession || !selectedChatLandingAgentId) {
       setChatLandingPersonalization(null);
+      setChatLandingFeedTaskItems([]);
+      setChatLandingUseWorkspaceTaskRailOnly(false);
       return;
     }
-    setChatLandingPersonalization(null);
-  }, [hasSession, selectedChatLandingAgentId]);
+    void loadChatLandingFeed(
+      selectedChatLandingAgentId,
+      selectedChatLandingAglit.kind === 'reference' ? selectedChatLandingAglit.id : null
+    );
+  }, [
+    hasSession,
+    loadChatLandingFeed,
+    selectedChatLandingAgentId,
+    selectedChatLandingAglit.id,
+    selectedChatLandingAglit.kind,
+  ]);
 
   const chatLandingTheme = chatLandingPersonalization?.theme;
   const chatLandingThemeStyles = useMemo(() => {
@@ -11179,114 +11370,6 @@ true;
       } as const,
     };
   }, [chatLandingTheme]);
-  const chatLandingExamplePhrases = useMemo(() => {
-    if (
-      Array.isArray(selectedChatLandingAglit.primaryAssistantExamplePhrases) &&
-      selectedChatLandingAglit.primaryAssistantExamplePhrases.length > 0
-    ) {
-      return selectedChatLandingAglit.primaryAssistantExamplePhrases.slice(0, 4);
-    }
-
-    const cachedPhrases = agentExamplePhrasesById[selectedChatLandingAgentId];
-    if (Array.isArray(cachedPhrases) && cachedPhrases.length > 0) {
-      return cachedPhrases.slice(0, 4);
-    }
-
-    const agentRecord = selectedChatLandingAgentSummary as
-      | ({ examplePhrases?: unknown } & AgentSummary)
-      | null;
-    const phrases = Array.isArray(agentRecord?.examplePhrases) ? agentRecord.examplePhrases : [];
-    return phrases
-      .map((phrase: unknown) => {
-        if (typeof phrase === 'string') {
-          return normalizeExamplePhrasePrompt(phrase);
-        }
-        if (
-          phrase &&
-          typeof phrase === 'object' &&
-          typeof (phrase as { phrase?: unknown }).phrase === 'string'
-        ) {
-          return normalizeExamplePhrasePrompt((phrase as { phrase: string }).phrase);
-        }
-        return '';
-      })
-      .filter(Boolean)
-      .slice(0, 4);
-  }, [
-    agentExamplePhrasesById,
-    selectedChatLandingAgentId,
-    selectedChatLandingAgentSummary,
-    selectedChatLandingAglit.primaryAssistantExamplePhrases,
-  ]);
-
-  useEffect(() => {
-    if (
-      !hasSession ||
-      !selectedChatLandingAgentId ||
-      agentExamplePhrasesById[selectedChatLandingAgentId]
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-
-    void (async () => {
-      try {
-        const result = await executeAgentTool(
-          {
-            action: 'get',
-            agentId: selectedChatLandingAgentId,
-          },
-          'UI: Load mobile chat landing example phrases'
-        );
-        if (cancelled) {
-          return;
-        }
-
-        const agentRecord =
-          result.agent && typeof result.agent === 'object'
-            ? (result.agent as Record<string, unknown>)
-            : null;
-        const rawPhrases = Array.isArray(agentRecord?.examplePhrases)
-          ? agentRecord.examplePhrases
-          : [];
-        const normalizedPhrases = rawPhrases
-          .map((phrase: unknown) => {
-            if (typeof phrase === 'string') {
-              return normalizeExamplePhrasePrompt(phrase);
-            }
-            if (
-              phrase &&
-              typeof phrase === 'object' &&
-              typeof (phrase as { phrase?: unknown }).phrase === 'string'
-            ) {
-              return normalizeExamplePhrasePrompt((phrase as { phrase: string }).phrase);
-            }
-            return '';
-          })
-          .filter(Boolean)
-          .slice(0, 8);
-
-        setAgentExamplePhrasesById(prev => ({
-          ...prev,
-          [selectedChatLandingAgentId]: normalizedPhrases,
-        }));
-      } catch (error) {
-        if (!cancelled) {
-          console.warn('[mobile-chat-home] Failed to load agent example phrases', error);
-          setAgentExamplePhrasesById(prev => ({
-            ...prev,
-            [selectedChatLandingAgentId]: [],
-          }));
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [agentExamplePhrasesById, executeAgentTool, hasSession, selectedChatLandingAgentId]);
-
   const scopedTasks = useMemo<TaskSummary[]>(() => {
     if (selectedHomeScope.kind === 'all') {
       return tasks;
@@ -13204,60 +13287,171 @@ true;
       t,
     ]
   );
-  const chatLandingSuggestionItems = useMemo(
-    () => [
-      ...homeTasks.slice(0, 4).map(task => ({
+  const chatLandingTaskItems = useMemo<MobileChatLandingTaskItem[]>(
+    () =>
+      chatLandingFeedTaskItems.map(task => ({
         id: `task-${task.id}`,
-        kind: 'task' as const,
         title:
-          typeof task.name === 'string' && task.name.trim().length > 0
-            ? task.name.trim()
+          typeof task.title === 'string' && task.title.trim().length > 0
+            ? task.title.trim()
             : t('mobileApp.tasks.untitledTask'),
+        description: task.description,
         icon: ClipboardCheck as LucideIcon,
-        onPress: () => void runTaskFromHome(task),
-      })),
-      ...chatLandingExamplePhrases.map((phrase: string, index: number) => ({
-        id: `phrase-${index}`,
-        kind: 'phrase' as const,
-        title: phrase,
-        icon: SparklesIcon as LucideIcon,
+        imageUrl: resolveChatLandingSuggestionImageUrl(task.imageUrl),
+        thumbUrl: resolveChatLandingSuggestionImageUrl(task.imageUrl),
+        isPersonalized: task.isPersonalized === true,
         onPress: () => {
-          void handleSubmitChatLanding(phrase);
+          const matchedTask = homeTasks.find(candidate => candidate.id === task.id);
+          if (matchedTask) {
+            void runTaskFromHome(matchedTask);
+          }
         },
       })),
-    ],
-    [chatLandingExamplePhrases, handleSubmitChatLanding, homeTasks, runTaskFromHome, t]
+    [chatLandingFeedTaskItems, homeTasks, runTaskFromHome, t]
   );
+  const resolvedChatLandingPersonalization = useMemo<HomePersonalization | null>(() => {
+    if (!chatLandingPersonalization) {
+      return null;
+    }
+
+    return {
+      ...chatLandingPersonalization,
+      backgrounds: (chatLandingPersonalization.backgrounds ?? [])
+        .map(background => ({
+          ...background,
+          assetUrl: resolveChatLandingSuggestionImageUrl(background.assetUrl) ?? '',
+          thumbnailAssetUrl: resolveChatLandingSuggestionImageUrl(background.thumbnailAssetUrl),
+          originalPhotoAssetUrl: resolveChatLandingSuggestionImageUrl(
+            background.originalPhotoAssetUrl
+          ),
+        }))
+        .filter(background => background.assetUrl.trim().length > 0),
+      music: (chatLandingPersonalization.music ?? []).map(track => ({
+        ...track,
+        assetUrl: resolveChatLandingSuggestionImageUrl(track.assetUrl),
+        filePath: resolveChatLandingSuggestionImageUrl(track.filePath) ?? track.filePath,
+        albumArtAssetUrl: resolveChatLandingSuggestionImageUrl(track.albumArtAssetUrl),
+        albumArtUrl: resolveChatLandingSuggestionImageUrl(track.albumArtUrl),
+        originalAudioAssetUrl: resolveChatLandingSuggestionImageUrl(track.originalAudioAssetUrl),
+        originalAudioFilePath:
+          resolveChatLandingSuggestionImageUrl(track.originalAudioFilePath) ??
+          track.originalAudioFilePath,
+      })),
+    };
+  }, [chatLandingPersonalization]);
+  const chatLandingBackgroundSuggestions = useMemo(
+    () =>
+      (Array.isArray(resolvedChatLandingPersonalization?.backgrounds)
+        ? resolvedChatLandingPersonalization.backgrounds
+        : []
+      ).filter(background => background.assetUrl.trim().length > 0),
+    [resolvedChatLandingPersonalization?.backgrounds]
+  );
+  const {
+    suggestionItems: chatLandingSuggestionItems,
+    appendSuggestionBatch: appendChatLandingSuggestionBatch,
+    refreshSuggestions: refreshChatLandingSuggestions,
+  } = useChatLandingSuggestions({
+    personalization: resolvedChatLandingPersonalization,
+    photos: chatLandingBackgroundSuggestions,
+    taskItems: chatLandingTaskItems,
+    useWorkspaceTaskRailOnly: chatLandingUseWorkspaceTaskRailOnly,
+    onSelectMessage: message => {
+      void handleSubmitChatLanding(message);
+    },
+  });
+  const hasActiveChatLandingPersonalizationRun = useMemo(
+    () =>
+      Array.from(activeSessions.values()).some(
+        session => session.agentId === MOBILE_MYRA_PERSONALIZATION_AGENT_ID
+      ),
+    [activeSessions]
+  );
+  const handleShuffleChatLandingSuggestions = useCallback(() => {
+    if (chatLandingRefreshingSuggestions || chatLandingUseWorkspaceTaskRailOnly) {
+      return;
+    }
+    setChatLandingRefreshingSuggestions(true);
+    requestAnimationFrame(() => {
+      try {
+        refreshChatLandingSuggestions();
+      } finally {
+        setChatLandingRefreshingSuggestions(false);
+      }
+    });
+  }, [
+    chatLandingRefreshingSuggestions,
+    chatLandingUseWorkspaceTaskRailOnly,
+    refreshChatLandingSuggestions,
+  ]);
+  const handlePersonalizeChatLandingSuggestions = useCallback(async () => {
+    if (chatLandingRefreshingSuggestions || hasActiveChatLandingPersonalizationRun) {
+      return;
+    }
+    setChatLandingPersonalizeDialogOpen(false);
+    setChatLandingRefreshingSuggestions(true);
+    try {
+      await runMobilePersonalizationRefresh(executeTaskTool, selectedChatLandingAgentId);
+      Alert.alert('Personalization started', 'Refreshing personalized backgrounds and music now.');
+    } catch (error) {
+      console.warn('Failed to start mobile personalization refresh', error);
+      Alert.alert(
+        'Unable to personalize suggestions',
+        error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
+      );
+    } finally {
+      setChatLandingRefreshingSuggestions(false);
+    }
+  }, [
+    chatLandingRefreshingSuggestions,
+    executeTaskTool,
+    hasActiveChatLandingPersonalizationRun,
+    selectedChatLandingAgentId,
+    t,
+  ]);
   useEffect(() => {
     const hasSelectedOption = chatLandingAglitOptions.some(
       option => option.id === selectedChatLandingAglitId
     );
     if (!hasSelectedOption) {
       hasUserSelectedChatLandingAglitRef.current = false;
-      setSelectedChatLandingAglitId(preferredChatLandingAglitId);
+      setSelectedChatLandingAglitId(DEFAULT_CHAT_LANDING_AGLIT_ID);
       const preferredOption = chatLandingAglitOptions.find(
-        option => option.id === preferredChatLandingAglitId
+        option => option.id === DEFAULT_CHAT_LANDING_AGLIT_ID
       );
       if (preferredOption) {
         setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
+      }
+    }
+  }, [selectedChatLandingAglitId, chatLandingAglitOptions]);
+
+  useEffect(() => {
+    if (!hasSession || !hasActiveChatLandingPersonalizationRun) {
+      if (chatLandingPersonalizationWasRunningRef.current) {
+        chatLandingPersonalizationWasRunningRef.current = false;
+        void loadChatLandingFeed(
+          selectedChatLandingAgentId,
+          selectedChatLandingAglit.kind === 'reference' ? selectedChatLandingAglit.id : null
+        );
       }
       return;
     }
-
-    if (
-      !hasUserSelectedChatLandingAglitRef.current &&
-      selectedChatLandingAglitId === DEFAULT_CHAT_LANDING_AGLIT_ID &&
-      preferredChatLandingAglitId !== DEFAULT_CHAT_LANDING_AGLIT_ID
-    ) {
-      setSelectedChatLandingAglitId(preferredChatLandingAglitId);
-      const preferredOption = chatLandingAglitOptions.find(
-        option => option.id === preferredChatLandingAglitId
+    chatLandingPersonalizationWasRunningRef.current = true;
+    const interval = setInterval(() => {
+      void loadChatLandingFeed(
+        selectedChatLandingAgentId,
+        selectedChatLandingAglit.kind === 'reference' ? selectedChatLandingAglit.id : null
       );
-      if (preferredOption) {
-        setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
-      }
-    }
-  }, [preferredChatLandingAglitId, selectedChatLandingAglitId, chatLandingAglitOptions]);
+    }, 12000);
+    return () => clearInterval(interval);
+  }, [
+    hasActiveChatLandingPersonalizationRun,
+    hasSession,
+    loadChatLandingFeed,
+    selectedChatLandingAgentId,
+    selectedChatLandingAglit.id,
+    selectedChatLandingAglit.kind,
+  ]);
 
   useEffect(() => {
     if (selectedMainSection === 'chat') {
@@ -14828,64 +15022,15 @@ true;
                 ]}
               >
                 <View style={styles.chatLandingTopSection}>
-                  <View style={[styles.chatLandingHeroCard, chatLandingThemeStyles.heroCard]}>
-                    <Text
-                      style={[styles.chatLandingTitle, chatLandingThemeStyles.title]}
-                    >{`Chat with ${chatLandingTitleLabel}`}</Text>
-                    <Text style={[styles.chatLandingSubtitle, chatLandingThemeStyles.subtitle]}>
-                      {chatLandingDescription}
-                    </Text>
-                  </View>
+                  <Text style={[styles.chatLandingTitle, chatLandingThemeStyles.title]}>
+                    {chatLandingTitleLabel}
+                  </Text>
+                  <Text style={[styles.chatLandingSubtitle, chatLandingThemeStyles.subtitle]}>
+                    {chatLandingDescription}
+                  </Text>
                 </View>
 
                 <View style={styles.chatLandingBottomSection}>
-                  {chatLandingSuggestionItems.length > 0 ? (
-                    <ScrollView
-                      style={styles.chatLandingSuggestionScrollView}
-                      contentContainerStyle={styles.chatLandingSuggestionRow}
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      nestedScrollEnabled
-                      onTouchStart={() => setMainScrollEnabled(false)}
-                      onTouchEnd={() => setMainScrollEnabled(true)}
-                      onScrollBeginDrag={() => {
-                        ignoreSuggestionPressUntilRef.current = Date.now() + 250;
-                      }}
-                      onScrollEndDrag={() => {
-                        setMainScrollEnabled(true);
-                        ignoreSuggestionPressUntilRef.current = Date.now() + 180;
-                      }}
-                      onMomentumScrollEnd={() => {
-                        setMainScrollEnabled(true);
-                        ignoreSuggestionPressUntilRef.current = Date.now() + 120;
-                      }}
-                      keyboardShouldPersistTaps="handled"
-                    >
-                      {chatLandingSuggestionItems.map(item => {
-                        const Icon = item.icon;
-                        return (
-                          <TouchableOpacity
-                            key={item.id}
-                            style={styles.chatLandingSuggestionCard}
-                            onPress={() => {
-                              setMainScrollEnabled(true);
-                              if (Date.now() < ignoreSuggestionPressUntilRef.current) {
-                                return;
-                              }
-                              item.onPress();
-                            }}
-                            activeOpacity={0.88}
-                          >
-                            {Icon ? <Icon size={14} color="#7dd3fc" strokeWidth={2.2} /> : null}
-                            <Text style={styles.chatLandingSuggestionTitle} numberOfLines={1}>
-                              {item.title}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </ScrollView>
-                  ) : null}
-
                   <View style={[styles.chatLandingComposerCard, chatLandingThemeStyles.composer]}>
                     <TextInput
                       style={[styles.chatLandingComposerInput, chatLandingThemeStyles.subtitle]}
@@ -14942,6 +15087,33 @@ true;
                       </TouchableOpacity>
                     </View>
                   </View>
+
+                  {chatLandingSuggestionItems.length > 0 ? (
+                    <>
+                      <MobileChatLandingSuggestionRailView
+                        items={chatLandingSuggestionItems}
+                        ignorePressUntilRef={ignoreSuggestionPressUntilRef}
+                        onInteractionStart={() => setMainScrollEnabled(false)}
+                        onInteractionEnd={() => setMainScrollEnabled(true)}
+                        onNeedMoreItems={() => appendChatLandingSuggestionBatch()}
+                      />
+                      {!chatLandingUseWorkspaceTaskRailOnly ? (
+                        <ChatLandingSuggestionControls
+                          refreshing={chatLandingRefreshingSuggestions}
+                          personalizationRunning={hasActiveChatLandingPersonalizationRun}
+                          personalizeDialogOpen={chatLandingPersonalizeDialogOpen}
+                          onOpenPersonalizeDialog={() => setChatLandingPersonalizeDialogOpen(true)}
+                          onClosePersonalizeDialog={() =>
+                            setChatLandingPersonalizeDialogOpen(false)
+                          }
+                          onShuffle={handleShuffleChatLandingSuggestions}
+                          onPersonalize={() => {
+                            void handlePersonalizeChatLandingSuggestions();
+                          }}
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
                 </View>
               </View>
             ) : (
@@ -16148,18 +16320,11 @@ const styles = StyleSheet.create({
   chatLandingTopSection: {
     width: '100%',
     alignItems: 'center',
+    gap: 6,
   },
   chatLandingBottomSection: {
     width: '100%',
     gap: 10,
-  },
-  chatLandingHeroCard: {
-    width: '100%',
-    gap: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 2,
-    paddingHorizontal: 4,
   },
   chatLandingTitle: {
     color: '#f8fafc',
@@ -16248,12 +16413,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chatLandingSuggestionScrollView: {
-    maxHeight: 58,
+    maxHeight: CHAT_LANDING_SUGGESTION_CARD_HEIGHT,
   },
   chatLandingSuggestionRow: {
     flexDirection: 'row',
-    gap: 8,
-    paddingRight: 2,
+    gap: CHAT_LANDING_SUGGESTION_CARD_GAP,
+    paddingRight: CHAT_LANDING_SUGGESTION_CARD_GAP,
   },
   chatLandingPickerOverlay: {
     flex: 1,
@@ -16369,26 +16534,348 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontFamily: DESKTOP_BODY_FONT_FAMILY,
   },
-  chatLandingSuggestionCard: {
-    minWidth: 244,
-    maxWidth: 416,
-    minHeight: 52,
+  chatLandingSuggestionCardButton: {
+    width: CHAT_LANDING_SUGGESTION_CARD_WIDTH,
+  },
+  chatLandingSuggestionCardButtonTall: {
+    width: CHAT_LANDING_SUGGESTION_TALL_CARD_WIDTH,
+  },
+  chatLandingSuggestionCardFrame: {
+    width: CHAT_LANDING_SUGGESTION_CARD_WIDTH,
+    height: CHAT_LANDING_SUGGESTION_CARD_HEIGHT,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  chatLandingSuggestionTallCardFrame: {
+    width: CHAT_LANDING_SUGGESTION_TALL_CARD_WIDTH,
+    height: CHAT_LANDING_SUGGESTION_TALL_CARD_HEIGHT,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  chatLandingSuggestionCompactCard: {
+    borderWidth: 1,
+    borderColor: 'rgba(100,116,139,0.52)',
+    backgroundColor: 'rgba(2,6,23,0.86)',
+    shadowColor: '#020617',
+    shadowOpacity: 0.3,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 7,
+  },
+  chatLandingSuggestionCompactBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  chatLandingSuggestionMusicCard: {
+    borderWidth: 1,
+    borderColor: 'rgba(30,58,138,0.75)',
+    backgroundColor: 'rgba(2,6,23,0.9)',
+    shadowColor: '#020617',
+    shadowOpacity: 0.32,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 16 },
+    elevation: 7,
+  },
+  chatLandingSuggestionMusicBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  chatLandingSuggestionWaveRow: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 12,
+    opacity: 0.72,
+  },
+  chatLandingSuggestionWaveBar: {
+    width: 4,
+    borderRadius: 999,
+    backgroundColor: '#38bdf8',
+    shadowColor: '#38bdf8',
+    shadowOpacity: 0.45,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  chatLandingSuggestionWaveMask: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  chatLandingSuggestionNewsCard: {
+    backgroundColor: 'rgba(2,6,23,0.9)',
+    shadowColor: '#020617',
+    shadowOpacity: 0.32,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 16 },
+    elevation: 7,
+  },
+  chatLandingSuggestionNewsBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  chatLandingSuggestionNewsGlowTop: {
+    position: 'absolute',
+    right: -8,
+    top: -10,
+    width: 56,
+    height: 56,
+    borderRadius: 999,
+    backgroundColor: 'rgba(56,189,248,0.1)',
+  },
+  chatLandingSuggestionNewsGlowBottom: {
+    position: 'absolute',
+    left: 40,
+    bottom: -16,
+    width: 48,
+    height: 48,
+    borderRadius: 999,
+    backgroundColor: 'rgba(59,130,246,0.08)',
+  },
+  chatLandingSuggestionImageCard: {
+    padding: 6,
+    backgroundColor: 'rgba(2,6,23,0.92)',
+    shadowColor: '#020617',
+    shadowOpacity: 0.3,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 7,
+  },
+  chatLandingSuggestionImageBlur: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.42,
+    transform: [{ scale: 1.1 }],
+  },
+  chatLandingSuggestionImageOverlay: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  chatLandingSuggestionImageInner: {
+    position: 'relative',
+    zIndex: 2,
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderRadius: 16,
+  },
+  chatLandingSuggestionImageThumbFrame: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(15,23,42,0.8)',
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+  },
+  chatLandingSuggestionImageThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  chatLandingSuggestionImageTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  chatLandingSuggestionImageTitle: {
+    color: '#f8fafc',
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+    fontWeight: '500',
+  },
+  chatLandingSuggestionImageMetaRow: {
+    marginTop: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  chatLandingSuggestionImageSubtitle: {
+    flex: 1,
+    color: 'rgba(224,242,254,0.9)',
+    fontSize: 10,
+    lineHeight: 12,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingSuggestionBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    zIndex: 4,
+    width: 16,
+    height: 16,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(2,6,23,0.82)',
+    shadowColor: '#0ea5e9',
+    shadowOpacity: 0.34,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  chatLandingSuggestionCardContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    paddingLeft: 12,
+    paddingRight: 12,
+  },
+  chatLandingSuggestionIconTile: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(15,23,42,0.82)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatLandingSuggestionTileImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 9,
+  },
+  chatLandingSuggestionMusicIconTile: {
+    borderColor: 'rgba(30,58,138,0.76)',
+    backgroundColor: 'rgba(15,23,42,0.76)',
+  },
+  chatLandingSuggestionNewsIconTile: {
+    borderColor: 'rgba(51,65,85,0.82)',
+    backgroundColor: 'rgba(15,23,42,0.82)',
+  },
+  chatLandingSuggestionTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  chatLandingSuggestionIconTileImageOnly: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  chatLandingSuggestionTitleCompact: {
+    flex: 1,
+    color: '#f8fafc',
+    fontSize: 10,
+    fontWeight: '700',
+    lineHeight: 14,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingSuggestionSubtitleCompact: {
+    marginTop: 2,
+    color: '#cbd5e1',
+    fontSize: 10,
+    lineHeight: 12,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingSuggestionDefaultCard: {
     borderWidth: 1,
     borderColor: 'rgba(148,163,184,0.16)',
     backgroundColor: 'rgba(15,23,42,0.62)',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    shadowColor: '#020617',
+    shadowOpacity: 0.3,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 7,
   },
-  chatLandingSuggestionTitle: {
+  chatLandingSuggestionCenteredCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  chatLandingSuggestionDefaultImage: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  chatLandingSuggestionDefaultImageOverlay: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  chatLandingSuggestionDefaultContent: {
+    position: 'relative',
     flex: 1,
-    color: '#f8fafc',
-    fontSize: 13,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  chatLandingSuggestionDefaultContentCentered: {
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  chatLandingSuggestionEyebrowRow: {
+    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chatLandingSuggestionEyebrowText: {
+    color: 'rgba(125,211,252,0.8)',
+    fontSize: 9,
+    lineHeight: 11,
+    textTransform: 'uppercase',
+    letterSpacing: 1.6,
     fontWeight: '700',
-    lineHeight: 17,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingSuggestionLeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  chatLandingSuggestionLeadingRowCentered: {
+    justifyContent: 'center',
+  },
+  chatLandingSuggestionDefaultTitle: {
+    color: '#f8fafc',
+    fontSize: 12,
+    lineHeight: 19,
+    fontWeight: '500',
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+    flexShrink: 1,
+  },
+  chatLandingSuggestionDefaultTitleCentered: {
+    textAlign: 'center',
+  },
+  chatLandingSuggestionDefaultTitleOnImage: {
+    color: '#ffffff',
+    textShadowColor: 'rgba(2,6,23,0.65)',
+    textShadowRadius: 6,
+    textShadowOffset: { width: 0, height: 1 },
+  },
+  chatLandingSuggestionItalicTitle: {
+    fontStyle: 'italic',
+  },
+  chatLandingSuggestionDefaultDescription: {
+    marginTop: 4,
+    color: '#94a3b8',
+    fontSize: 10,
+    lineHeight: 16,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingSuggestionDefaultDescriptionOnImage: {
+    color: 'rgba(241,245,249,0.88)',
+  },
+  chatLandingSuggestionDefaultDescriptionCentered: {
+    textAlign: 'center',
+  },
+  chatLandingSuggestionActionPill: {
+    marginTop: 'auto',
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.3)',
+    backgroundColor: 'rgba(14,165,233,0.12)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  chatLandingSuggestionActionPillCentered: {
+    alignSelf: 'center',
+  },
+  chatLandingSuggestionActionText: {
+    color: '#bae6fd',
+    fontSize: 11,
+    lineHeight: 13,
+    fontWeight: '700',
     fontFamily: DESKTOP_BODY_FONT_FAMILY,
   },
   homeResourceScopeSection: {

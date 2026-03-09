@@ -1291,7 +1291,7 @@ const createFoodRailItem = (
   variant: 'default',
   title,
   description,
-  imageUrl,
+  thumbUrl: imageUrl,
   icon: UtensilsCrossed,
   compact: true,
 });

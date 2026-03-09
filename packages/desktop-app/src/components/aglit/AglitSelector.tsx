@@ -27,9 +27,7 @@ const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => {
     return workspace.label;
   }
 
-  return (
-    workspace.teamName || workspace.organizationName || workspace.companyName || workspace.label
-  );
+  return workspace.label;
 };
 
 const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
@@ -37,9 +35,19 @@ const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
     return 'Aglit AI';
   }
 
-  const scopeParts = [workspace.companyName || workspace.companyId];
-  if (workspace.organizationName || workspace.organizationId) {
-    scopeParts.push(workspace.organizationName || workspace.organizationId);
+  const scopeParts: string[] = [];
+  const companyLabel = workspace.companyName || workspace.companyId;
+  const organizationLabel = workspace.organizationName || workspace.organizationId;
+  const teamLabel = workspace.teamName || workspace.teamId;
+
+  if (companyLabel) {
+    scopeParts.push(companyLabel);
+  }
+  if (organizationLabel) {
+    scopeParts.push(organizationLabel);
+  }
+  if (teamLabel) {
+    scopeParts.push(teamLabel);
   }
 
   const normalizedScopeParts = scopeParts.filter(

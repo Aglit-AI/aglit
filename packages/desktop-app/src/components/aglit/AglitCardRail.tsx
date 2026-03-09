@@ -652,9 +652,11 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   const isAnimatedCarousel = Boolean(
     (animationSeconds || autoScrollPxPerSecond) && visibleItems.length > 1
   );
-  const loopCopyCount = isAnimatedCarousel && autoScrollMode === 'loop' ? LOOP_COPY_COUNT : 1;
+  const useLoopCopies =
+    isAnimatedCarousel && autoScrollMode === 'loop' && typeof onNeedMoreItems !== 'function';
+  const loopCopyCount = useLoopCopies ? LOOP_COPY_COUNT : 1;
   const renderedItems = React.useMemo<RenderedRailItem[]>(() => {
-    if (!isAnimatedCarousel || autoScrollMode !== 'loop') {
+    if (!useLoopCopies) {
       return visibleItems.map((item, index) => ({
         item,
         key: `${item.id}-${index}`,
@@ -666,7 +668,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
         key: `${item.id}-${copyIndex}-${itemIndex}`,
       }))
     ).flat();
-  }, [autoScrollMode, isAnimatedCarousel, loopCopyCount, visibleItems]);
+  }, [loopCopyCount, useLoopCopies, visibleItems]);
   const [layoutVersion, setLayoutVersion] = React.useState(0);
 
   React.useEffect(() => {
@@ -708,12 +710,12 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     if (maxScrollLeft <= 0) {
       return;
     }
-    const loopWidth =
-      autoScrollMode === 'loop' && loopCopyCount > 0 ? totalTrackWidth / loopCopyCount : 0;
-    const loopRightBoundary =
-      autoScrollMode === 'loop' ? Math.min(loopWidth * 2, maxScrollLeft) : maxScrollLeft;
+    const loopWidth = useLoopCopies && loopCopyCount > 0 ? totalTrackWidth / loopCopyCount : 0;
+    const loopRightBoundary = useLoopCopies
+      ? Math.min(loopWidth * 2, maxScrollLeft)
+      : maxScrollLeft;
     const nearingBoundaryThresholdPx =
-      autoScrollMode === 'loop' && loopWidth > 0 ? Math.max(140, loopWidth * 0.18) : 160;
+      useLoopCopies && loopWidth > 0 ? Math.max(140, loopWidth * 0.18) : 160;
 
     let frameId = 0;
     let lastTimestamp = performance.now();
@@ -734,7 +736,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
         return;
       }
       const isNearBoundary =
-        autoScrollMode === 'loop' && loopWidth > 0
+        useLoopCopies && loopWidth > 0
           ? forwardDirection > 0
             ? scrollLeft >= loopRightBoundary - nearingBoundaryThresholdPx
             : scrollLeft <= nearingBoundaryThresholdPx
@@ -750,7 +752,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       }
 
       const hasMovedAwayFromBoundary =
-        autoScrollMode === 'loop' && loopWidth > 0
+        useLoopCopies && loopWidth > 0
           ? forwardDirection > 0
             ? scrollLeft < loopRightBoundary - nearingBoundaryThresholdPx * 1.5
             : scrollLeft > nearingBoundaryThresholdPx * 1.5
@@ -760,7 +762,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       }
     };
 
-    if (autoScrollMode === 'loop' && loopWidth > 0) {
+    if (useLoopCopies && loopWidth > 0) {
       const preferredStart = Math.min(loopWidth, maxScrollLeft);
       // Only reset if the position is clearly invalid (negative or beyond max).
       // Don't reset just because it's outside the preferred range — that causes
@@ -790,13 +792,21 @@ export const AglitCardRail = React.memo(function AglitCardRail({
         if (Math.abs(container.scrollLeft - virtualScrollLeft) > 1) {
           virtualScrollLeft = container.scrollLeft;
         }
-        if (autoScrollMode === 'loop' && loopWidth > 0) {
+        if (useLoopCopies && loopWidth > 0) {
           virtualScrollLeft += (forwardDirection * (speedPxPerSecond * elapsedMs)) / 1000;
           if (forwardDirection > 0 && virtualScrollLeft >= loopRightBoundary) {
             virtualScrollLeft -= loopWidth;
           } else if (forwardDirection < 0 && virtualScrollLeft <= 0) {
             virtualScrollLeft += loopWidth;
           }
+          if (virtualScrollLeft < 0) {
+            virtualScrollLeft = 0;
+          } else if (virtualScrollLeft > maxScrollLeft) {
+            virtualScrollLeft = maxScrollLeft;
+          }
+          container.scrollLeft = virtualScrollLeft;
+        } else if (typeof onNeedMoreItems === 'function' && maxScrollLeft > 0) {
+          virtualScrollLeft += (forwardDirection * (speedPxPerSecond * elapsedMs)) / 1000;
           if (virtualScrollLeft < 0) {
             virtualScrollLeft = 0;
           } else if (virtualScrollLeft > maxScrollLeft) {
@@ -833,6 +843,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     isAnimatedCarousel,
     layoutVersion,
     loopCopyCount,
+    useLoopCopies,
     renderedItems.length,
     onNeedMoreItems,
   ]);

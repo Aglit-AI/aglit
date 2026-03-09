@@ -8,10 +8,12 @@ type AglitAction =
   | 'list_references'
   | 'get_resources'
   | 'get_history'
+  | 'get_diff'
   | 'list_api_keys'
   | 'create_api_key'
   | 'delete_api_key'
   | 'import_local'
+  | 'clone_repo'
   | 'register_reference'
   | 'publish'
   | 'get_publish_status'
@@ -28,6 +30,8 @@ type AglitToolInput = {
   packagePath?: string;
   sourceType?: 'local_path' | 'zip_url' | 'package';
   source?: string;
+  clonePath?: string;
+  repositoryUrl?: string;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
   companyId?: string;
@@ -88,7 +92,7 @@ export class AglitTool extends BaseTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: status, list_references, get_resources, get_history, list_api_keys, create_api_key, delete_api_key, import_local, register_reference, publish, get_publish_status, update_resource_selection, refresh_references, sync_server_references, get_source_zip_url.'
+        'action is required. Valid actions: status, list_references, get_resources, get_history, get_diff, list_api_keys, create_api_key, delete_api_key, import_local, clone_repo, register_reference, publish, get_publish_status, update_resource_selection, refresh_references, sync_server_references, get_source_zip_url.'
       );
     }
 
@@ -162,6 +166,17 @@ export class AglitTool extends BaseTool {
         );
       }
 
+      case 'get_diff': {
+        const referenceId = trimToUndefined(args.referenceId);
+        if (!referenceId) {
+          throw new Error('referenceId is required for get_diff.');
+        }
+        return this.requestJson(
+          'GET',
+          `/system/package-resources/references/${encodeURIComponent(referenceId)}/diff`
+        );
+      }
+
       case 'list_api_keys': {
         const referenceId = trimToUndefined(args.referenceId);
         if (!referenceId) {
@@ -217,6 +232,21 @@ export class AglitTool extends BaseTool {
             companyLogoUrl: trimToUndefined(args.companyLogoUrl),
           })
         );
+
+      case 'clone_repo': {
+        const referenceId = trimToUndefined(args.referenceId);
+        if (!referenceId) {
+          throw new Error('referenceId is required for clone_repo.');
+        }
+        return this.requestJson(
+          'POST',
+          `/system/package-resources/references/${encodeURIComponent(referenceId)}/clone`,
+          pickDefined({
+            clonePath: trimToUndefined(args.clonePath),
+            repositoryUrl: trimToUndefined(args.repositoryUrl),
+          })
+        );
+      }
 
       case 'register_reference':
         return this.requestJson(

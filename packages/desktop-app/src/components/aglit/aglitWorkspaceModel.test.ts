@@ -45,6 +45,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
 
     expect(workspace.primaryAssistantAgentId).toBe('importcf676e1914_aglit-lucas-agent');
     expect(workspace.primaryAssistantName).toBe('Lucas (Aglit)');
+    expect(workspace.label).toBe('Aglit AI');
   });
 
   it('prefers a matching company workspace for the authenticated user', () => {
@@ -67,6 +68,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     });
 
     expect(preferredId).toBe('company-ref');
+    expect(workspaces[0]?.label).toBe('Handshake');
   });
 
   it('prefers a more specific organization workspace before the company workspace', () => {
@@ -100,5 +102,8 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     });
 
     expect(preferredId).toBe('org-ref');
+    expect(workspaces.find(workspace => workspace.id === 'org-ref')?.label).toBe(
+      'Handshake > Recruiting'
+    );
   });
 });

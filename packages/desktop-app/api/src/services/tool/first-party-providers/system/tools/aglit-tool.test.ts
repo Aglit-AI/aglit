@@ -73,4 +73,54 @@ describe('AglitTool', () => {
       'http://127.0.0.1:49117/system/package-resources/references/ref-123/source-zip'
     );
   });
+
+  it('calls diff endpoint for get_diff', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true, hasDiff: false, diffText: '' }),
+      text: async () => '',
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const tool = new AglitTool();
+    const result = await tool.execute({ action: 'get_diff', referenceId: 'ref-123' });
+
+    expect(result.isError).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:49117/system/package-resources/references/ref-123/diff',
+      expect.objectContaining({
+        method: 'GET',
+      })
+    );
+  });
+
+  it('calls clone endpoint for clone_repo', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true, clonePath: '/tmp/example' }),
+      text: async () => '',
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const tool = new AglitTool();
+    const result = await tool.execute({
+      action: 'clone_repo',
+      referenceId: 'ref-123',
+      clonePath: '/tmp/example',
+    });
+
+    expect(result.isError).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:49117/system/package-resources/references/ref-123/clone',
+      expect.objectContaining({
+        method: 'POST',
+      })
+    );
+  });
 });

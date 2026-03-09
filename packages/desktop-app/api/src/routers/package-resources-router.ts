@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
@@ -33,6 +33,7 @@ const AUTO_REFRESH_STATE_KEY = '__auto_refresh_state__';
 const MAX_REFERENCE_ICON_BYTES = 5 * 1024 * 1024;
 const MAX_WIDGET_DATA_BYTES = 2 * 1024 * 1024;
 const MAX_WIDGET_MEDIA_BYTES = 25 * 1024 * 1024;
+const MAX_REFERENCE_DIFF_BYTES = 512 * 1024;
 const HTTP_URL_PATTERN = /^https?:\/\//i;
 const UNSAFE_URL_SCHEME_PATTERN = /^(?:data|javascript|vbscript|file):/i;
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
@@ -124,11 +125,14 @@ interface PackageReferenceRecord {
   id: string;
   slug: string;
   displayName?: string;
+  packageName?: string;
+  repositoryUrl?: string;
   sourceType: ReferenceSourceType;
   sourcePath?: string;
   sourceReference?: string;
   packageRoot?: string;
   defaultsRoot?: string;
+  clonePath?: string;
   origin?: 'local' | 'server';
   importPrefix: string;
   version?: string;
@@ -816,6 +820,51 @@ async function readPackageNameFromPackageJson(packageRoot: string): Promise<stri
   }
 }
 
+function normalizeRepositoryUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const withoutGitSuffix = trimmed.replace(/\.git$/i, '');
+  const sshMatch = withoutGitSuffix.match(/^git@github\.com:(.+)$/i);
+  if (sshMatch?.[1]) {
+    return `https://github.com/${sshMatch[1]}`;
+  }
+
+  const sshProtocolMatch = withoutGitSuffix.match(/^ssh:\/\/git@github\.com\/(.+)$/i);
+  if (sshProtocolMatch?.[1]) {
+    return `https://github.com/${sshProtocolMatch[1]}`;
+  }
+
+  return withoutGitSuffix;
+}
+
+async function readRepositoryUrlFromPackageJson(packageRoot: string): Promise<string | undefined> {
+  const packageJsonPath = path.join(packageRoot, 'package.json');
+  if (!(await pathExists(packageJsonPath))) {
+    return undefined;
+  }
+
+  try {
+    const raw = await fs.readFile(packageJsonPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const repository = parsed.repository;
+    if (typeof repository === 'string') {
+      return normalizeRepositoryUrl(repository);
+    }
+    if (repository && typeof repository === 'object') {
+      return normalizeRepositoryUrl((repository as { url?: unknown }).url);
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function isDiscoverableWorkspaceAglitPackageName(packageName: string): boolean {
   const normalizedPackageName = packageName.trim();
   return (
@@ -917,6 +966,283 @@ async function resolvePublishablePackageSourceFromPath(
 
   const normalizedSlug = toOptionalTrimmedString(fallbackSlug) || context.manifest.slug;
   return normalizedSlug ? `package:@aglit-ai/${normalizedSlug}` : null;
+}
+
+function resolveGitHubCloneUrls(
+  repositoryUrl: string
+): { sshUrl: string; httpsUrl: string } | null {
+  const normalized = normalizeRepositoryUrl(repositoryUrl);
+  if (!normalized) {
+    return null;
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.hostname.toLowerCase() !== 'github.com') {
+      return null;
+    }
+    const repoPath = parsed.pathname.replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!repoPath) {
+      return null;
+    }
+    return {
+      sshUrl: `git@github.com:${repoPath}.git`,
+      httpsUrl: `https://github.com/${repoPath}.git`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function resolveRepositoryCloneDirectory(
+  repositoryUrl: string,
+  requestedClonePath?: string
+): string | null {
+  const explicit = toOptionalTrimmedString(requestedClonePath);
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+
+  const normalized = normalizeRepositoryUrl(repositoryUrl);
+  if (!normalized) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    const repoName = path
+      .basename(parsed.pathname || '')
+      .replace(/\.git$/i, '')
+      .trim();
+    if (!repoName) {
+      return null;
+    }
+    const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
+    return path.join(homeDir, 'Projects', repoName);
+  } catch {
+    return null;
+  }
+}
+
+function runGitCloneCommand(
+  repositoryUrl: string,
+  clonePath: string
+): {
+  ok: boolean;
+  protocol: 'ssh' | 'https';
+  attemptedUrl: string;
+  error?: string;
+} {
+  const cloneUrls = resolveGitHubCloneUrls(repositoryUrl);
+  const attempts = cloneUrls
+    ? [
+        { protocol: 'ssh' as const, url: cloneUrls.sshUrl },
+        { protocol: 'https' as const, url: cloneUrls.httpsUrl },
+      ]
+    : [{ protocol: 'https' as const, url: repositoryUrl }];
+
+  let lastError = 'git clone failed';
+  for (const attempt of attempts) {
+    const result = spawnSync('git', ['clone', attempt.url, clonePath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (result.status === 0) {
+      return {
+        ok: true,
+        protocol: attempt.protocol,
+        attemptedUrl: attempt.url,
+      };
+    }
+    lastError = (result.stderr || result.stdout || '').trim() || lastError;
+  }
+
+  return {
+    ok: false,
+    protocol: attempts[attempts.length - 1]?.protocol || 'https',
+    attemptedUrl: attempts[attempts.length - 1]?.url || repositoryUrl,
+    error: lastError,
+  };
+}
+
+async function runLocalPackageBuild(packageRoot: string): Promise<void> {
+  const packageJsonPath = path.join(packageRoot, 'package.json');
+  if (!(await pathExists(packageJsonPath))) {
+    return;
+  }
+
+  let hasBuildScript = false;
+  try {
+    const raw = await fs.readFile(packageJsonPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const scripts =
+      parsed.scripts && typeof parsed.scripts === 'object'
+        ? (parsed.scripts as Record<string, unknown>)
+        : null;
+    hasBuildScript = typeof scripts?.build === 'string' && scripts.build.trim().length > 0;
+  } catch {
+    hasBuildScript = false;
+  }
+
+  if (!hasBuildScript) {
+    return;
+  }
+
+  const buildResult = spawnSync('pnpm', ['run', 'build'], {
+    cwd: packageRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (buildResult.status !== 0) {
+    const output = (buildResult.stderr || buildResult.stdout || '').trim();
+    throw new Error(output || `Failed to build package at ${packageRoot}.`);
+  }
+}
+
+function resolveReferenceClonePath(reference: PackageReferenceRecord): string | undefined {
+  const explicitClonePath = toOptionalTrimmedString(reference.clonePath);
+  if (explicitClonePath) {
+    return explicitClonePath;
+  }
+
+  const sourcePath = toOptionalTrimmedString(reference.sourcePath);
+  if (sourcePath && isLikelyFilesystemPath(sourcePath)) {
+    return sourcePath;
+  }
+
+  const packageRoot = toOptionalTrimmedString(reference.packageRoot);
+  if (packageRoot && isLikelyFilesystemPath(packageRoot)) {
+    return packageRoot;
+  }
+
+  return undefined;
+}
+
+function summarizeManifestResourceList(
+  entries: Array<Record<string, unknown>>,
+  fallbackPrefix: string,
+  nameKeys: string[] = ['name', 'displayName']
+): Array<{ id: string; name?: string }> {
+  return entries.map((entry, index) => {
+    const id =
+      toOptionalTrimmedString(entry.id) ||
+      toOptionalTrimmedString(entry.name) ||
+      `${fallbackPrefix}-${index + 1}`;
+    const name = nameKeys.map(key => toOptionalTrimmedString(entry[key])).find(Boolean);
+    return {
+      id,
+      ...(name ? { name } : {}),
+    };
+  });
+}
+
+function buildComparableManifestSnapshot(
+  manifest: PackageResourceManifest
+): Record<string, unknown> {
+  return {
+    slug: manifest.slug,
+    displayName: manifest.displayName,
+    version: manifest.version,
+    companyId: manifest.companyId,
+    companyName: manifest.companyName,
+    organizationId: manifest.organizationId,
+    organizationName: manifest.organizationName,
+    teamId: manifest.teamId,
+    teamName: manifest.teamName,
+    resources: {
+      agents: summarizeManifestResourceList(manifest.resources.agents, 'agent'),
+      tasks: summarizeManifestResourceList(manifest.resources.tasks, 'task'),
+      customTools: summarizeManifestResourceList(manifest.resources.customTools, 'tool'),
+      skills: summarizeManifestResourceList(manifest.resources.skills, 'skill'),
+      widgets: manifest.resources.widgets.map((widget, index) => ({
+        id: toOptionalTrimmedString(widget.id) || `widget-${index + 1}`,
+        ...(toOptionalTrimmedString(widget.name)
+          ? { name: toOptionalTrimmedString(widget.name) }
+          : {}),
+      })),
+      browserProfiles: summarizeManifestResourceList(
+        manifest.resources.browserProfiles,
+        'browser-profile'
+      ),
+      containerProfiles: summarizeManifestResourceList(
+        manifest.resources.containerProfiles,
+        'container-profile'
+      ),
+      desktopAppProfiles: summarizeManifestResourceList(
+        manifest.resources.desktopAppProfiles,
+        'desktop-profile'
+      ),
+    },
+  };
+}
+
+async function buildReferenceSnapshotText(
+  context: LoadedPackageContext
+): Promise<{ packageName?: string; repositoryUrl?: string; text: string }> {
+  const packageName = await readPackageNameFromPackageJson(context.packageRoot);
+  const repositoryUrl = await readRepositoryUrlFromPackageJson(context.packageRoot);
+  return {
+    packageName: packageName || undefined,
+    repositoryUrl: repositoryUrl || undefined,
+    text: JSON.stringify(
+      {
+        packageName,
+        repositoryUrl,
+        packageRoot: path.basename(context.packageRoot),
+        source: context.source,
+        manifest: buildComparableManifestSnapshot(context.manifest),
+      },
+      null,
+      2
+    ),
+  };
+}
+
+async function buildReferenceDiffText(options: {
+  userDataPath: string;
+  leftLabel: string;
+  leftText: string;
+  rightLabel: string;
+  rightText: string;
+}): Promise<string> {
+  const diffRoot = path.join(options.userDataPath, 'package-resources', 'diff');
+  await fs.mkdir(diffRoot, { recursive: true });
+  const tempDir = await fs.mkdtemp(path.join(diffRoot, 'compare-'));
+  const leftPath = path.join(tempDir, 'live.json');
+  const rightPath = path.join(tempDir, 'dev.json');
+  await fs.writeFile(leftPath, options.leftText, 'utf8');
+  await fs.writeFile(rightPath, options.rightText, 'utf8');
+
+  try {
+    const diffResult = spawnSync(
+      'git',
+      [
+        'diff',
+        '--no-index',
+        '--minimal',
+        '--unified=3',
+        `--src-prefix=${options.leftLabel}/`,
+        `--dst-prefix=${options.rightLabel}/`,
+        leftPath,
+        rightPath,
+      ],
+      {
+        encoding: 'utf8',
+        maxBuffer: MAX_REFERENCE_DIFF_BYTES,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+
+    const output = (diffResult.stdout || diffResult.stderr || '').trim();
+    if (diffResult.status === 0) {
+      return '';
+    }
+    if (diffResult.status === 1 && output) {
+      return output;
+    }
+    throw new Error(output || 'Failed to generate Aglit diff.');
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
 }
 
 function ensureManifestHasCompanyScope(
@@ -2581,9 +2907,12 @@ function extractChangedFields(
   const trackedFields: Array<keyof PackageReferenceRecord> = [
     'slug',
     'displayName',
+    'packageName',
+    'repositoryUrl',
     'sourceType',
     'sourcePath',
     'sourceReference',
+    'clonePath',
     'importPrefix',
     'version',
     'enabled',
@@ -3120,6 +3449,8 @@ async function listReferences(
       if (!context) {
         return record;
       }
+      const packageName = await readPackageNameFromPackageJson(context.packageRoot);
+      const repositoryUrl = await readRepositoryUrlFromPackageJson(context.packageRoot);
 
       const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
         ? 'team'
@@ -3144,6 +3475,8 @@ async function listReferences(
         ...record,
         slug: context.manifest.slug,
         displayName: context.manifest.displayName,
+        packageName: firstNonEmptyString(packageName, record.packageName),
+        repositoryUrl: firstNonEmptyString(repositoryUrl, record.repositoryUrl),
         version: context.manifest.version ?? record.version,
         source: context.source,
         counts,
@@ -3206,6 +3539,9 @@ async function listReferences(
       ...record,
       scopeType,
       scopeId,
+      packageName: firstNonEmptyString(record.packageName),
+      repositoryUrl: firstNonEmptyString(record.repositoryUrl),
+      clonePath: firstNonEmptyString(record.clonePath),
       companyId,
       organizationId,
       teamId,
@@ -3487,16 +3823,21 @@ async function buildReferenceRecordFromContext(
   const existingCompanyId = toOptionalTrimmedString(existing?.companyId);
   const existingOrganizationId = toOptionalTrimmedString(existing?.organizationId);
   const existingTeamId = toOptionalTrimmedString(existing?.teamId);
+  const packageName = await readPackageNameFromPackageJson(context.packageRoot);
+  const repositoryUrl = await readRepositoryUrlFromPackageJson(context.packageRoot);
 
   return {
     id: referenceId,
     slug: context.manifest.slug,
     displayName: context.manifest.displayName,
+    packageName: firstNonEmptyString(packageName, existing?.packageName),
+    repositoryUrl: firstNonEmptyString(repositoryUrl, existing?.repositoryUrl),
     sourceType: 'local_path',
     sourcePath: context.packageRoot,
     sourceReference: context.packageRoot,
     packageRoot: context.packageRoot,
     defaultsRoot: context.defaultsRoot,
+    clonePath: firstNonEmptyString(existing?.clonePath, context.packageRoot),
     origin: existing?.origin || 'local',
     importPrefix:
       toOptionalTrimmedString(existing?.importPrefix) ||
@@ -3867,6 +4208,21 @@ async function buildServerReferenceRecord(
     primaryAssistantExamplePhrases: resolvedContext?.manifest
       ? resolveManifestPrimaryAssistantExamplePhrases(resolvedContext.manifest)
       : existing?.primaryAssistantExamplePhrases,
+    packageName: firstNonEmptyString(
+      resolvedContext
+        ? await readPackageNameFromPackageJson(resolvedContext.packageRoot)
+        : undefined,
+      toOptionalTrimmedString((toRecord(payload.metadata) || {}).packageName),
+      existing?.packageName
+    ),
+    repositoryUrl: firstNonEmptyString(
+      resolvedContext
+        ? await readRepositoryUrlFromPackageJson(resolvedContext.packageRoot)
+        : undefined,
+      toOptionalTrimmedString((toRecord(payload.metadata) || {}).repositoryUrl),
+      existing?.repositoryUrl
+    ),
+    clonePath: firstNonEmptyString(existing?.clonePath),
     resourceSelection: normalizeReferenceResourceSelection(existing?.resourceSelection),
     lastPublishedAt: existing?.lastPublishedAt,
     lastPublishedContentHash: existing?.lastPublishedContentHash,
@@ -4432,9 +4788,16 @@ async function publishReferenceToServer(
     reference.sourceType === 'local_path' || reference.sourceType === 'package'
       ? await loadPackageContextFromReference(storageManager, reference)
       : null;
+  const localPackageName = localContext
+    ? await readPackageNameFromPackageJson(localContext.packageRoot)
+    : undefined;
+  const localRepositoryUrl = localContext
+    ? await readRepositoryUrlFromPackageJson(localContext.packageRoot)
+    : undefined;
 
   let publishedReference: ScopedReferencePayload;
   if (localContext) {
+    await runLocalPackageBuild(localContext.packageRoot);
     const artifactBuffer = await createRemotePackageArtifactZip({
       packageRoot: localContext.packageRoot,
       defaultsRoot: localContext.defaultsRoot,
@@ -4456,7 +4819,11 @@ async function publishReferenceToServer(
         checksum: toOptionalTrimmedString(reference.contentHash),
         idPrefix: toOptionalTrimmedString(reference.importPrefix),
         enabled: reference.enabled !== false,
-        metadata,
+        metadata: {
+          ...metadata,
+          ...(localPackageName ? { packageName: localPackageName } : {}),
+          ...(localRepositoryUrl ? { repositoryUrl: localRepositoryUrl } : {}),
+        },
       },
     });
   } else {
@@ -4484,7 +4851,11 @@ async function publishReferenceToServer(
           checksum: toOptionalTrimmedString(reference.contentHash),
           idPrefix: toOptionalTrimmedString(reference.importPrefix),
           enabled: reference.enabled !== false,
-          metadata,
+          metadata: {
+            ...metadata,
+            ...(reference.packageName ? { packageName: reference.packageName } : {}),
+            ...(reference.repositoryUrl ? { repositoryUrl: reference.repositoryUrl } : {}),
+          },
         }),
       });
 
@@ -4548,6 +4919,8 @@ async function publishReferenceToServer(
         toOptionalTrimmedString(payload?.displayName),
         reference.displayName
       ),
+      packageName: firstNonEmptyString(localPackageName, reference.packageName),
+      repositoryUrl: firstNonEmptyString(localRepositoryUrl, reference.repositoryUrl),
       version: firstNonEmptyString(
         toOptionalTrimmedString(publishedReference.version),
         toOptionalTrimmedString(payload?.version),
@@ -4845,6 +5218,130 @@ export function createPackageResourcesRouter(
       },
     },
     {
+      path: '/references/:referenceId/clone',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${referenceId}`
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const fallbackContext =
+          existing.packageRoot && isLikelyFilesystemPath(existing.packageRoot)
+            ? await loadPackageContext(existing.packageRoot)
+            : null;
+        const repositoryUrl = firstNonEmptyString(
+          toOptionalTrimmedString(body.repositoryUrl),
+          existing.repositoryUrl,
+          fallbackContext
+            ? await readRepositoryUrlFromPackageJson(fallbackContext.packageRoot)
+            : undefined
+        );
+        if (!repositoryUrl) {
+          res.status(400).json({
+            success: false,
+            error: 'This Aglit does not have a repository URL configured.',
+          });
+          return;
+        }
+
+        const targetClonePath = resolveRepositoryCloneDirectory(
+          repositoryUrl,
+          toOptionalTrimmedString(body.clonePath)
+        );
+        if (!targetClonePath) {
+          res.status(400).json({
+            success: false,
+            error: 'Could not determine a clone path for this repository.',
+          });
+          return;
+        }
+
+        let cloned = false;
+        let cloneProtocol: 'ssh' | 'https' | 'existing' = 'existing';
+        try {
+          const alreadyExists = await pathExists(targetClonePath);
+          if (!alreadyExists) {
+            await fs.mkdir(path.dirname(targetClonePath), { recursive: true });
+            const cloneResult = runGitCloneCommand(repositoryUrl, targetClonePath);
+            if (!cloneResult.ok) {
+              throw new Error(cloneResult.error || 'git clone failed');
+            }
+            cloned = true;
+            cloneProtocol = cloneResult.protocol;
+          }
+
+          const context = await loadPackageContext(targetClonePath);
+          if (!context) {
+            throw new Error('Cloned repository does not contain a valid Aglit package.');
+          }
+
+          const actor = await getActorIdentity(storageManager);
+          const updatedReference = appendReferenceHistory(
+            {
+              ...existing,
+              clonePath: context.packageRoot,
+              packageName: firstNonEmptyString(
+                await readPackageNameFromPackageJson(context.packageRoot),
+                existing.packageName
+              ),
+              repositoryUrl: firstNonEmptyString(
+                await readRepositoryUrlFromPackageJson(context.packageRoot),
+                repositoryUrl,
+                existing.repositoryUrl
+              ),
+              lastCheckedAt: new Date().toISOString(),
+            },
+            createHistoryEntry({
+              actor,
+              action: cloned ? 'clone_mapped' : 'clone_remapped',
+              summary: cloned
+                ? `Cloned repository and mapped dev path to ${context.packageRoot}.`
+                : `Mapped existing local repository at ${context.packageRoot}.`,
+              changedFields: ['clonePath', 'repositoryUrl'],
+            })
+          );
+
+          await storageManager.put(
+            PACKAGE_TRACKING_DATABASE,
+            `${REFERENCE_KEY_PREFIX}${referenceId}`,
+            updatedReference
+          );
+
+          res.json({
+            success: true,
+            cloned,
+            cloneProtocol,
+            clonePath: context.packageRoot,
+            repositoryUrl: updatedReference.repositoryUrl,
+            reference: updatedReference,
+          });
+        } catch (error) {
+          res.status(400).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to clone repository.',
+          });
+        }
+      },
+    },
+    {
       path: '/references/sync-server',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
@@ -4878,6 +5375,95 @@ export function createPackageResourcesRouter(
             success: false,
             error: message,
             ...(authError ? { needsAuthentication: true } : {}),
+          });
+        }
+      },
+    },
+    {
+      path: '/references/:referenceId/diff',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        try {
+          const referenceId = (req.params.referenceId || '').trim();
+          if (!referenceId) {
+            res.status(400).json({
+              success: false,
+              error: 'referenceId is required.',
+            });
+            return;
+          }
+
+          const existing = await storageManager.get<PackageReferenceRecord>(
+            PACKAGE_TRACKING_DATABASE,
+            `${REFERENCE_KEY_PREFIX}${referenceId}`
+          );
+          if (!existing) {
+            res.status(404).json({
+              success: false,
+              error: `Reference not found: ${referenceId}`,
+            });
+            return;
+          }
+
+          const clonePath = resolveReferenceClonePath(existing);
+          if (!clonePath) {
+            res.status(400).json({
+              success: false,
+              error: 'This Aglit does not have a mapped local dev clone.',
+            });
+            return;
+          }
+
+          const devContext = await loadPackageContext(clonePath);
+          if (!devContext) {
+            res.status(404).json({
+              success: false,
+              error: 'Mapped local clone no longer contains a valid Aglit package.',
+            });
+            return;
+          }
+
+          const liveContext = await loadPackageContextFromReference(storageManager, existing);
+          const shouldPreferPublishedDigest =
+            !!existing.lastPublishedResourceDigest &&
+            !!liveContext &&
+            normalizePathForComparison(liveContext.packageRoot) ===
+              normalizePathForComparison(devContext.packageRoot);
+
+          const devSnapshot = await buildReferenceSnapshotText(devContext);
+          const liveSnapshotText =
+            shouldPreferPublishedDigest || !liveContext
+              ? JSON.stringify(
+                  {
+                    published: {
+                      contentHash: existing.lastPublishedContentHash,
+                      resourceDigest: existing.lastPublishedResourceDigest,
+                    },
+                  },
+                  null,
+                  2
+                )
+              : (await buildReferenceSnapshotText(liveContext)).text;
+
+          const diffText = await buildReferenceDiffText({
+            userDataPath: storageManager.userDataPath,
+            leftLabel: 'live',
+            leftText: liveSnapshotText,
+            rightLabel: 'dev',
+            rightText: devSnapshot.text,
+          });
+
+          res.json({
+            success: true,
+            hasDiff: diffText.trim().length > 0,
+            diffText,
+            clonePath: devContext.packageRoot,
+            comparedAt: new Date().toISOString(),
+          });
+        } catch (error) {
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to diff Aglit reference.',
           });
         }
       },

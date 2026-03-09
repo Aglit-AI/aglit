@@ -616,6 +616,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       workspaceTaskIconUrl,
     ]
   );
+  const displayedRailItems = React.useMemo(
+    () => (useWorkspaceTaskRailOnly ? taskRailItems : suggestionRailItems),
+    [suggestionRailItems, taskRailItems, useWorkspaceTaskRailOnly]
+  );
   const nextSuggestionBatchKey = React.useCallback(
     (prefix: string) =>
       `${prefix}-${Date.now().toString(36)}-${suggestionBatchCounterRef.current++}`,
@@ -637,6 +641,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [combinedPersonalization, taskRailItems]
   );
   const refreshRandomSuggestions = React.useCallback(async () => {
+    if (useWorkspaceTaskRailOnly) {
+      setSuggestionRailItems([]);
+      return;
+    }
     setRefreshingSuggestedTasks(true);
     try {
       const photoBatches = await Promise.all(
@@ -659,9 +667,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } finally {
       setRefreshingSuggestedTasks(false);
     }
-  }, [buildSuggestionBatch, nextSuggestionBatchKey, showError]);
+  }, [buildSuggestionBatch, nextSuggestionBatchKey, showError, useWorkspaceTaskRailOnly]);
 
   const appendSuggestionBatch = React.useCallback(async () => {
+    if (useWorkspaceTaskRailOnly) {
+      return;
+    }
     if (appendingSuggestionBatchRef.current) {
       return;
     }
@@ -685,7 +696,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } finally {
       appendingSuggestionBatchRef.current = false;
     }
-  }, [buildSuggestionBatch, nextSuggestionBatchKey]);
+  }, [buildSuggestionBatch, nextSuggestionBatchKey, useWorkspaceTaskRailOnly]);
 
   React.useEffect(() => {
     refreshRandomSuggestionsRef.current = refreshRandomSuggestions;
@@ -898,19 +909,29 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [draftSessionId, refreshQueuedMessages]);
 
   React.useEffect(() => {
+    if (useWorkspaceTaskRailOnly) {
+      setSuggestionRailItems([]);
+      return;
+    }
     void refreshRandomSuggestionsRef.current?.();
-  }, [selectedWorkspace.id]);
+  }, [selectedWorkspace.id, useWorkspaceTaskRailOnly]);
 
   React.useEffect(() => {
+    if (useWorkspaceTaskRailOnly) {
+      return;
+    }
     const intervalId = window.setInterval(() => {
       void appendSuggestionBatchRef.current?.();
     }, 18000);
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [selectedWorkspace.id]);
+  }, [selectedWorkspace.id, useWorkspaceTaskRailOnly]);
 
   React.useEffect(() => {
+    if (useWorkspaceTaskRailOnly) {
+      return;
+    }
     const updatedAt = combinedPersonalization?.updatedAt ?? null;
     if (!updatedAt || updatedAt === lastPersonalizationUpdateRef.current) {
       return;
@@ -929,7 +950,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ? combined.slice(combined.length - MAX_SUGGESTION_FEED_ITEMS)
         : combined;
     });
-  }, [buildSuggestionBatch, combinedPersonalization?.updatedAt, nextSuggestionBatchKey]);
+  }, [
+    buildSuggestionBatch,
+    combinedPersonalization?.updatedAt,
+    nextSuggestionBatchKey,
+    useWorkspaceTaskRailOnly,
+  ]);
 
   const openOverlay = React.useCallback(
     async (
@@ -1417,12 +1443,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
         } as React.CSSProperties
       }
     >
-      <HomePersonalizationPanel
-        agentId={agentId}
-        sessionId={draftSessionId}
-        onPersonalizationChange={setHomePersonalization}
-        personalization={combinedPersonalization}
-      />
+      {!useWorkspaceTaskRailOnly ? (
+        <HomePersonalizationPanel
+          agentId={agentId}
+          sessionId={draftSessionId}
+          onPersonalizationChange={setHomePersonalization}
+          personalization={combinedPersonalization}
+        />
+      ) : null}
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
@@ -1480,11 +1508,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
             theme={theme}
           />
 
-          {suggestionRailItems.length > 0 ? (
+          {displayedRailItems.length > 0 ? (
             <section className="mt-3">
               <div className="min-w-0">
                 <AglitCardRail
-                  items={suggestionRailItems}
+                  items={displayedRailItems}
                   animationSeconds={useWorkspaceTaskRailOnly ? undefined : 220}
                   autoScrollPxPerSecond={useWorkspaceTaskRailOnly ? undefined : 30}
                   autoScrollMode={useWorkspaceTaskRailOnly ? undefined : 'loop'}

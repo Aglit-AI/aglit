@@ -10,6 +10,8 @@ import {
   ChartColumn,
   Copy,
   Download,
+  ExternalLink,
+  FileDiff,
   FolderTree,
   Globe,
   History as HistoryIcon,
@@ -22,7 +24,11 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { typedApi } from '../../api/desktop-api';
+import { AnchoredDialog, anchoredDialogTopSectionClassName } from '../../components/AnchoredDialog';
 import { Dialog } from '../../components/Dialog';
+import { DocsButton } from '../../components/DocsButton';
+import { SplitDiffPreview } from '../../components/chat/live-stream/SplitDiffPreview';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { ActionConfig, BaseListItem, TabConfig } from '../../components/layouts';
 import { p1_aglitTools } from '../../generated/tool-client';
@@ -33,6 +39,7 @@ import { useTypedTranslation } from '../../i18n';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { type AglitSourceMode, useSelectedAglitStore } from '../../stores/selectedAglitStore';
 import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
 
 type UpdatePreference = 'manual' | 'latest';
@@ -42,11 +49,14 @@ type TrackedReference = {
   id: string;
   slug: string;
   displayName?: string;
+  packageName?: string;
+  repositoryUrl?: string;
   sourceType: 'local_path' | 'zip_url' | 'package';
   sourcePath?: string;
   sourceReference?: string;
   packageRoot?: string;
   defaultsRoot?: string;
+  clonePath?: string;
   origin?: 'local' | 'server';
   importPrefix: string;
   version?: string;
@@ -152,6 +162,31 @@ type ReferenceApiKeySummary = {
   key?: string;
 };
 
+type ReferenceDiffResponse = {
+  success: boolean;
+  hasDiff: boolean;
+  diffText?: string;
+  clonePath?: string;
+  comparedAt?: string;
+};
+
+type CompanyMembershipRow = {
+  id: string;
+  scopeType: 'company' | 'organization' | 'team';
+  scopeId: string;
+  companyId: string;
+  organizationId?: string;
+  teamId?: string;
+  role: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+  roleLabel: string;
+  updatedAt: string;
+};
+
+type CompanyOverviewResponse = {
+  success?: boolean;
+  roles?: CompanyMembershipRow[];
+};
+
 type AglitsListItem = BaseListItem & {
   reference?: TrackedReference;
   managedByLabel: string;
@@ -176,9 +211,21 @@ type ResourceRowsProps = {
 
 type DetailsTabProps = {
   item: AglitsListItem;
+  canManageDevLive: boolean;
+  selectedSourceMode: AglitSourceMode;
+  onSelectedSourceModeChange: (mode: AglitSourceMode) => void;
   refreshMessage: string | null;
   copySourcePointer: (pointer: string) => Promise<void>;
   downloadZipSource: (referenceId: string) => void;
+  onCloneRepository: (referenceId: string) => Promise<void>;
+  cloningReferenceId: string | null;
+  diffState: {
+    hasDiff: boolean;
+    diffText: string;
+    loading: boolean;
+    error?: string | null;
+  };
+  onOpenDiff: () => void;
   onCreateDemo: (referenceId: string, demoFor?: string) => Promise<void>;
   onGenerateApiKey: (
     referenceId: string,
@@ -472,9 +519,16 @@ function HistoryTab({ history, loading, error }: HistoryTabProps) {
 
 function DetailsTab({
   item,
+  canManageDevLive,
+  selectedSourceMode,
+  onSelectedSourceModeChange,
   refreshMessage,
   copySourcePointer,
   downloadZipSource,
+  onCloneRepository,
+  cloningReferenceId,
+  diffState,
+  onOpenDiff,
   onCreateDemo,
   onGenerateApiKey,
   onDeleteDemoLink,
@@ -488,11 +542,14 @@ function DetailsTab({
   const [demoFor, setDemoFor] = useState('');
   const [copiedDemoLinkId, setCopiedDemoLinkId] = useState<string | null>(null);
   const [deletingDemoLinkId, setDeletingDemoLinkId] = useState<string | null>(null);
+  const [isDiffDialogOpen, setIsDiffDialogOpen] = useState(false);
   const reference = item.reference;
   if (!reference) {
     return null;
   }
 
+  const hasMappedClone =
+    typeof reference.clonePath === 'string' && reference.clonePath.trim().length > 0;
   const isZipSource = reference.sourceType === 'zip_url';
   const sourcePointer =
     (isZipSource ? reference.sourceReference : reference.sourcePath) ||
@@ -535,6 +592,8 @@ function DetailsTab({
     });
     return acc;
   }, []);
+  const repositoryUrl = reference.repositoryUrl?.trim() || '';
+  const isCloningRepository = cloningReferenceId === reference.id;
 
   return (
     <div className="py-4">
@@ -547,7 +606,25 @@ function DetailsTab({
           <div>
             {t('aglitsPage.management.version')}: {reference.version || t('aglitsPage.common.na')}
           </div>
+          <div>Package: {reference.packageName || `@aglit-ai/${reference.slug}`}</div>
           <div>Source Type: {sourceTypeLabel}</div>
+          <div className="space-y-1">
+            <div>Repository</div>
+            <div className="rounded-md border border-slate-700 bg-slate-950 px-2 py-2 font-mono text-[11px] text-slate-200 break-all">
+              {repositoryUrl || 'Not configured'}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              If you do not have access, request it from your team, org, or company admin.
+            </div>
+          </div>
+          {hasMappedClone ? (
+            <div className="space-y-1">
+              <div>Cloned Repo Path</div>
+              <div className="rounded-md border border-slate-700 bg-slate-950 px-2 py-2 font-mono text-[11px] text-slate-200 break-all">
+                {reference.clonePath}
+              </div>
+            </div>
+          ) : null}
           <div className="space-y-1">
             <div>Pointer</div>
             <div className="rounded-md border border-slate-700 bg-slate-950 px-2 py-2 font-mono text-[11px] text-slate-200 break-all">
@@ -570,6 +647,45 @@ function DetailsTab({
             </button>
           ) : null}
 
+          {repositoryUrl ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void copySourcePointer(repositoryUrl);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-600/60 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500/80 hover:bg-slate-900"
+              >
+                <Copy size={12} />
+                Copy Repo URL
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void onCloneRepository(reference.id);
+                }}
+                disabled={isCloningRepository}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {isCloningRepository ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download size={12} />
+                )}
+                Clone
+              </button>
+              <a
+                href={repositoryUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-600/60 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500/80 hover:bg-slate-900"
+              >
+                <ExternalLink size={12} />
+                Open Repo
+              </a>
+            </>
+          ) : null}
+
           {isZipSource && sourcePointer ? (
             <button
               type="button"
@@ -583,6 +699,42 @@ function DetailsTab({
             </button>
           ) : null}
         </div>
+
+        {canManageDevLive && hasMappedClone ? (
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/60 p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              Environment
+            </div>
+            <select
+              value={selectedSourceMode}
+              onChange={event => onSelectedSourceModeChange(event.target.value as AglitSourceMode)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500/60 focus:outline-none"
+            >
+              <option value="live">Live</option>
+              <option value="dev">Dev</option>
+            </select>
+            {diffState.hasDiff ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDiffDialogOpen(true);
+                  onOpenDiff();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-500/30"
+              >
+                <FileDiff size={12} />
+                View Diff
+              </button>
+            ) : diffState.loading ? (
+              <div className="inline-flex items-center gap-2 text-xs text-slate-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Comparing live and dev...
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500">Live and dev are in sync.</div>
+            )}
+          </div>
+        ) : null}
 
         {isZipSource ? (
           <div className="mt-2 text-[11px] text-slate-400">
@@ -598,9 +750,11 @@ function DetailsTab({
       </div>
 
       <div className="mt-4 rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
-        <div className="text-xs font-semibold uppercase tracking-wide text-slate-300">Security</div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+          Remote Access
+        </div>
         <p className="mt-1 text-xs text-slate-400">
-          Generate scoped API keys for this aglit and create a shareable demo link.
+          Generate scoped API keys for this Aglit and create a shareable remote-access link.
         </p>
 
         <div className="mt-3 flex flex-col gap-2">
@@ -620,7 +774,7 @@ function DetailsTab({
             className="inline-flex w-fit items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-70"
           >
             {creatingDemo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe size={12} />}
-            Create Demo Link
+            Create Remote Access Link
           </button>
         </div>
 
@@ -634,20 +788,20 @@ function DetailsTab({
 
         <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
           <div className="text-[11px] uppercase tracking-wide text-slate-400">
-            Active Demo Links
+            Active Remote Access Links
           </div>
           {apiKeysLoading ? (
             <div className="mt-2 inline-flex items-center gap-2 text-xs text-slate-300">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Loading demo links...
+              Loading remote-access links...
             </div>
           ) : apiKeysError ? (
             <div className="mt-2 text-xs text-rose-300">
-              Failed to load demo links: {apiKeysError}
+              Failed to load remote-access links: {apiKeysError}
             </div>
           ) : activeDemoLinks.length === 0 ? (
             <div className="mt-2 text-xs text-slate-500">
-              No demo links yet. Create a demo link to generate one.
+              No remote-access links yet. Create one to generate access.
             </div>
           ) : (
             <div className="mt-2 space-y-2">
@@ -722,6 +876,42 @@ function DetailsTab({
           )}
         </div>
       </div>
+
+      <div className="relative">
+        <AnchoredDialog
+          isOpen={isDiffDialogOpen}
+          onClose={() => setIsDiffDialogOpen(false)}
+          title="Live vs Dev Diff"
+          description={
+            diffState.error ||
+            'Changes between the published live snapshot and the local dev clone.'
+          }
+          widthClassName="w-[min(56rem,calc(100vw-2rem))]"
+          bodyClassName={`${anchoredDialogTopSectionClassName} px-3 py-3`}
+          footer={
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setIsDiffDialogOpen(false)}
+                className="rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          }
+        >
+          {diffState.loading ? (
+            <div className="inline-flex items-center gap-2 text-sm text-slate-300">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Comparing live and dev...
+            </div>
+          ) : diffState.error ? (
+            <div className="text-sm text-rose-300">{diffState.error}</div>
+          ) : (
+            <SplitDiffPreview diffText={diffState.diffText} />
+          )}
+        </AnchoredDialog>
+      </div>
     </div>
   );
 }
@@ -748,15 +938,26 @@ const buildScopeLabel = (reference: TrackedReference): string => {
   return `Managed by ${scopeParts.join(', ')}`;
 };
 
+const buildReferenceHierarchyLabel = (reference: TrackedReference): string => {
+  const parts = [
+    reference.companyName || reference.companyId,
+    reference.organizationName || reference.organizationId,
+    reference.teamName || reference.teamId,
+  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+
+  if (parts.length > 0) {
+    return parts.join(' > ');
+  }
+
+  return reference.displayName?.trim() || reference.packageName?.trim() || reference.slug;
+};
+
 const getReferenceLabel = (reference: TrackedReference): string => {
-  const displayName = (reference.displayName || '').trim();
-  if (displayName.toLowerCase() === 'aglit internal package') {
-    return 'Aglit';
+  const hierarchyLabel = buildReferenceHierarchyLabel(reference);
+  if (hierarchyLabel.trim().length > 0) {
+    return hierarchyLabel;
   }
-  if (!displayName && reference.slug.trim().toLowerCase() === 'aglit-aglit') {
-    return 'Aglit';
-  }
-  return displayName || reference.companyName || reference.slug;
+  return reference.packageName?.trim() || reference.slug;
 };
 
 const normalizeResources = (resources?: Partial<ReferenceResources>): ReferenceResources => {
@@ -776,20 +977,55 @@ const normalizeResources = (resources?: Partial<ReferenceResources>): ReferenceR
   };
 };
 
-const dedupeReferencesByScope = (references: TrackedReference[]): TrackedReference[] => {
+const buildReferenceScopeKey = (reference: TrackedReference): string =>
+  [
+    reference.slug || '',
+    reference.companyId || reference.companyName || '',
+    reference.organizationId || reference.organizationName || '',
+    reference.teamId || reference.teamName || '',
+  ]
+    .join('|')
+    .toLowerCase();
+
+const getReferenceSourceModeScore = (
+  reference: TrackedReference,
+  sourceMode: AglitSourceMode
+): number => {
+  if (sourceMode === 'dev') {
+    return (
+      Number(Boolean(reference.clonePath?.trim())) * 8 +
+      Number(reference.origin === 'local') * 4 +
+      Number(reference.sourceType === 'local_path') * 2 +
+      Number(reference.scopeType === 'team')
+    );
+  }
+
+  return (
+    Number(reference.origin === 'server') * 8 +
+    Number(reference.sourceType === 'package' || reference.sourceType === 'zip_url') * 4 +
+    Number(reference.scopeType === 'team') * 2 +
+    Number(reference.scopeType === 'organization')
+  );
+};
+
+const dedupeReferencesByScope = (
+  references: TrackedReference[],
+  sourceMode: AglitSourceMode
+): TrackedReference[] => {
   const byKey = new Map<string, TrackedReference>();
   for (const reference of references) {
-    const key = [
-      reference.slug || '',
-      reference.companyId || reference.companyName || '',
-      reference.organizationId || reference.organizationName || '',
-      reference.teamId || reference.teamName || '',
-    ]
-      .join('|')
-      .toLowerCase();
+    const key = buildReferenceScopeKey(reference);
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, reference);
+      continue;
+    }
+    const existingModeScore = getReferenceSourceModeScore(existing, sourceMode);
+    const candidateModeScore = getReferenceSourceModeScore(reference, sourceMode);
+    if (candidateModeScore !== existingModeScore) {
+      if (candidateModeScore > existingModeScore) {
+        byKey.set(key, reference);
+      }
       continue;
     }
     const existingScore = new Date(existing.lastSyncedAt || 0).getTime();
@@ -938,8 +1174,10 @@ export function AglitsPage() {
   const pendingAglitNavigation = usePageStore(state => state.pendingAglitNavigation);
   const consumeAglitNavigation = usePageStore(state => state.consumeAglitNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
+  const selectedSourceMode = useSelectedAglitStore(state => state.sourceMode);
+  const setSelectedSourceMode = useSelectedAglitStore(state => state.setSourceMode);
 
-  const [references, setReferences] = useState<TrackedReference[]>([]);
+  const [rawReferences, setRawReferences] = useState<TrackedReference[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -950,6 +1188,7 @@ export function AglitsPage() {
   const [packagePath, setPackagePath] = useState('');
   const [isImporting, setIsImporting] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
+  const [showDocsDialog, setShowDocsDialog] = useState(false);
   const [importSourceInput, setImportSourceInput] = useState('');
   const [importScopeCompanyId, setImportScopeCompanyId] = useState('');
   const [showPublishDialog, setShowPublishDialog] = useState(false);
@@ -987,6 +1226,21 @@ export function AglitsPage() {
     Record<string, string | null>
   >({});
   const [apiKeysLoadingReferenceId, setApiKeysLoadingReferenceId] = useState<string | null>(null);
+  const [cloningReferenceId, setCloningReferenceId] = useState<string | null>(null);
+  const [companyRolesByCompanyId, setCompanyRolesByCompanyId] = useState<
+    Record<string, CompanyMembershipRow[]>
+  >({});
+  const [diffByReferenceId, setDiffByReferenceId] = useState<
+    Record<
+      string,
+      {
+        hasDiff: boolean;
+        diffText: string;
+        loading: boolean;
+        error?: string | null;
+      }
+    >
+  >({});
 
   const demoAccountHash = useMemo(() => {
     const accountSeed =
@@ -1100,9 +1354,7 @@ export function AglitsPage() {
         throw new Error(t('aglitsPage.errors.loadReferencesFailed'));
       }
 
-      setReferences(
-        dedupeReferencesByScope(Array.isArray(response.references) ? response.references : [])
-      );
+      setRawReferences(Array.isArray(response.references) ? response.references : []);
     } catch (loadError) {
       const message =
         loadError instanceof Error
@@ -1241,6 +1493,128 @@ export function AglitsPage() {
     [executeAglitTool]
   );
 
+  const loadCompanyRoles = useCallback(
+    async (companyId: string) => {
+      const normalizedCompanyId = companyId.trim().toLowerCase();
+      if (!normalizedCompanyId || companyRolesByCompanyId[normalizedCompanyId]) {
+        return;
+      }
+
+      try {
+        const query = new URLSearchParams({
+          companyId: normalizedCompanyId,
+          limit: '1',
+        });
+        const response = await typedApi.call<CompanyOverviewResponse>({
+          method: 'GET',
+          path: `/oauth/company/overview?${query.toString()}`,
+        });
+        setCompanyRolesByCompanyId(prev => ({
+          ...prev,
+          [normalizedCompanyId]: Array.isArray(response?.roles) ? response.roles : [],
+        }));
+      } catch {
+        setCompanyRolesByCompanyId(prev => ({
+          ...prev,
+          [normalizedCompanyId]: [],
+        }));
+      }
+    },
+    [companyRolesByCompanyId]
+  );
+
+  const loadReferenceDiff = useCallback(
+    async (referenceId: string) => {
+      const normalizedReferenceId = referenceId.trim();
+      if (!normalizedReferenceId) {
+        return;
+      }
+
+      setDiffByReferenceId(prev => ({
+        ...prev,
+        [normalizedReferenceId]: {
+          hasDiff: prev[normalizedReferenceId]?.hasDiff || false,
+          diffText: prev[normalizedReferenceId]?.diffText || '',
+          loading: true,
+          error: null,
+        },
+      }));
+
+      try {
+        const response = await executeAglitTool<ReferenceDiffResponse>(
+          {
+            action: 'get_diff',
+            referenceId: normalizedReferenceId,
+          },
+          `UI: Get Aglit diff ${normalizedReferenceId}`
+        );
+
+        setDiffByReferenceId(prev => ({
+          ...prev,
+          [normalizedReferenceId]: {
+            hasDiff: Boolean(response?.hasDiff),
+            diffText: typeof response?.diffText === 'string' ? response.diffText : '',
+            loading: false,
+            error: null,
+          },
+        }));
+      } catch (error) {
+        setDiffByReferenceId(prev => ({
+          ...prev,
+          [normalizedReferenceId]: {
+            hasDiff: false,
+            diffText: '',
+            loading: false,
+            error: error instanceof Error ? error.message : 'Failed to load diff.',
+          },
+        }));
+      }
+    },
+    [executeAglitTool]
+  );
+
+  const cloneRepository = useCallback(
+    async (referenceId: string) => {
+      const normalizedReferenceId = referenceId.trim();
+      if (!normalizedReferenceId || cloningReferenceId) {
+        return;
+      }
+
+      setCloningReferenceId(normalizedReferenceId);
+      try {
+        const response = await executeAglitTool<{
+          success: boolean;
+          error?: string;
+          clonePath?: string;
+          cloneProtocol?: 'ssh' | 'https' | 'existing';
+        }>(
+          {
+            action: 'clone_repo',
+            referenceId: normalizedReferenceId,
+          },
+          `UI: Clone Aglit repository ${normalizedReferenceId}`
+        );
+
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to clone repository.');
+        }
+
+        await loadReferences();
+        await loadReferenceDiff(normalizedReferenceId);
+        toast.success(
+          response.cloneProtocol === 'existing'
+            ? 'Mapped existing local repository.'
+            : `Repository cloned via ${response.cloneProtocol || 'git'}.`
+        );
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Failed to clone repository.');
+      } finally {
+        setCloningReferenceId(current => (current === normalizedReferenceId ? null : current));
+      }
+    },
+    [cloningReferenceId, executeAglitTool, loadReferenceDiff, loadReferences, toast]
+  );
+
   const refreshState = useCallback(async () => {
     if (isRefreshingState) {
       return;
@@ -1252,7 +1626,7 @@ export function AglitsPage() {
       await loadReferences();
       const referenceId = typeof selectedItemId === 'string' ? selectedItemId.trim() : '';
       const hasReference =
-        referenceId.length > 0 && references.some(entry => entry.id === referenceId);
+        referenceId.length > 0 && rawReferences.some(entry => entry.id === referenceId);
       if (hasReference) {
         await loadReferenceResources(referenceId);
         if (activeTabId === 'history') {
@@ -1277,7 +1651,7 @@ export function AglitsPage() {
     loadReferenceHistory,
     loadReferenceResources,
     loadReferences,
-    references,
+    rawReferences,
     selectedItemId,
     toast,
   ]);
@@ -1557,6 +1931,11 @@ export function AglitsPage() {
     [requestProfileNavigation, requestTaskNavigation, setCurrentView, setToolPageToolId]
   );
 
+  const references = useMemo(
+    () => dedupeReferencesByScope(rawReferences, selectedSourceMode),
+    [rawReferences, selectedSourceMode]
+  );
+
   const listItems = useMemo<AglitsListItem[]>(() => {
     return references.map(reference => {
       const managedByLabel = buildScopeLabel(reference);
@@ -1613,6 +1992,28 @@ export function AglitsPage() {
     [filteredItems, selectedItemId]
   );
 
+  useEffect(() => {
+    if (!selectedItemId) {
+      return;
+    }
+    if (references.some(reference => reference.id === selectedItemId)) {
+      return;
+    }
+
+    const previousReference = rawReferences.find(reference => reference.id === selectedItemId);
+    if (!previousReference) {
+      return;
+    }
+
+    const scopeKey = buildReferenceScopeKey(previousReference);
+    const replacement = references.find(
+      reference => buildReferenceScopeKey(reference) === scopeKey
+    );
+    if (replacement && replacement.id !== selectedItemId) {
+      setSelectedItemId(replacement.id);
+    }
+  }, [rawReferences, references, selectedItemId]);
+
   const selectedResources = useMemo(() => {
     const referenceId = selectedItem?.reference?.id;
     if (!referenceId) {
@@ -1660,6 +2061,64 @@ export function AglitsPage() {
     }
     return apiKeysLoadErrorByReference[referenceId] || null;
   }, [apiKeysLoadErrorByReference, selectedItem?.reference?.id]);
+
+  const selectedReference = selectedItem?.reference ?? null;
+  const selectedCompanyRoles = useMemo(() => {
+    const companyId = selectedReference?.companyId?.trim().toLowerCase() || '';
+    if (!companyId) {
+      return [];
+    }
+    return companyRolesByCompanyId[companyId] || [];
+  }, [companyRolesByCompanyId, selectedReference?.companyId]);
+
+  const canManageDevLive = useMemo(() => {
+    if (isAglitEmployee) {
+      return true;
+    }
+    if (!selectedReference) {
+      return false;
+    }
+
+    const normalizedCompanyId = selectedReference.companyId?.trim().toLowerCase() || '';
+    const normalizedOrganizationId = selectedReference.organizationId?.trim().toLowerCase() || '';
+    const normalizedTeamId = selectedReference.teamId?.trim().toLowerCase() || '';
+
+    return selectedCompanyRoles.some(role => {
+      const roleCompanyId = role.companyId?.trim().toLowerCase() || '';
+      const roleOrganizationId = role.organizationId?.trim().toLowerCase() || '';
+      const roleTeamId = role.teamId?.trim().toLowerCase() || '';
+
+      if (role.role === 'company_admin') {
+        return normalizedCompanyId.length > 0 && roleCompanyId === normalizedCompanyId;
+      }
+      if (role.role === 'organization_admin') {
+        return (
+          normalizedOrganizationId.length > 0 &&
+          roleOrganizationId === normalizedOrganizationId &&
+          (!normalizedCompanyId || !roleCompanyId || roleCompanyId === normalizedCompanyId)
+        );
+      }
+      if (role.role === 'team_admin') {
+        return (
+          normalizedTeamId.length > 0 &&
+          roleTeamId === normalizedTeamId &&
+          (!normalizedCompanyId || !roleCompanyId || roleCompanyId === normalizedCompanyId)
+        );
+      }
+      return false;
+    });
+  }, [isAglitEmployee, selectedCompanyRoles, selectedReference]);
+
+  const selectedDiffState = useMemo(
+    () =>
+      (selectedReference ? diffByReferenceId[selectedReference.id] : undefined) || {
+        hasDiff: false,
+        diffText: '',
+        loading: false,
+        error: null,
+      },
+    [diffByReferenceId, selectedReference]
+  );
 
   const copySourcePointer = useCallback(
     async (pointer: string) => {
@@ -1718,9 +2177,20 @@ export function AglitsPage() {
         icon: <FolderTree className="h-4 w-4" />,
         component: DetailsTab,
         additionalProps: {
+          canManageDevLive,
+          selectedSourceMode,
+          onSelectedSourceModeChange: setSelectedSourceMode,
           refreshMessage,
           copySourcePointer,
           downloadZipSource,
+          onCloneRepository: cloneRepository,
+          cloningReferenceId,
+          diffState: selectedDiffState,
+          onOpenDiff: () => {
+            if (selectedItem?.reference?.id) {
+              void loadReferenceDiff(selectedItem.reference.id);
+            }
+          },
           onCreateDemo: createDemo,
           onGenerateApiKey: generateReferenceApiKey,
           onDeleteDemoLink: deleteDemoLink,
@@ -1768,6 +2238,9 @@ export function AglitsPage() {
     createDemo,
     deleteDemoLink,
     buildDemoUrlForReference,
+    canManageDevLive,
+    cloneRepository,
+    cloningReferenceId,
     downloadZipSource,
     generateReferenceApiKey,
     historyLoadingReferenceId,
@@ -1775,15 +2248,19 @@ export function AglitsPage() {
     apiKeysBusyReferenceId,
     apiKeysLoadingReferenceId,
     openResource,
+    loadReferenceDiff,
     refreshMessage,
     resourceLoadingReferenceId,
     selectedApiKeys,
     selectedApiKeysError,
+    selectedDiffState,
     selectedHistory,
     selectedHistoryError,
     selectedItem?.reference?.id,
     selectedResourceError,
     selectedResources,
+    selectedSourceMode,
+    setSelectedSourceMode,
   ]);
 
   useEffect(() => {
@@ -1880,6 +2357,31 @@ export function AglitsPage() {
     loadReferenceApiKeys,
     selectedItem?.reference?.id,
   ]);
+
+  useEffect(() => {
+    const companyId = selectedReference?.companyId?.trim().toLowerCase() || '';
+    if (!companyId) {
+      return;
+    }
+    if (companyRolesByCompanyId[companyId]) {
+      return;
+    }
+    void loadCompanyRoles(companyId);
+  }, [companyRolesByCompanyId, loadCompanyRoles, selectedReference?.companyId]);
+
+  useEffect(() => {
+    const referenceId = selectedReference?.id?.trim() || '';
+    const hasClonePath =
+      typeof selectedReference?.clonePath === 'string' &&
+      selectedReference.clonePath.trim().length > 0;
+    if (!referenceId || !hasClonePath) {
+      return;
+    }
+    if (diffByReferenceId[referenceId]) {
+      return;
+    }
+    void loadReferenceDiff(referenceId);
+  }, [diffByReferenceId, loadReferenceDiff, selectedReference?.clonePath, selectedReference?.id]);
 
   useEffect(() => {
     if (!pendingAglitNavigation) {
@@ -2128,7 +2630,7 @@ export function AglitsPage() {
     const actions: ActionConfig[] = [
       {
         id: 'create-demo',
-        label: t('aglitsPage.actions.createDemo'),
+        label: 'Remote Access',
         icon: <Globe className="h-4 w-4" />,
         variant: 'primary',
         loading: isCreatingDemo,
@@ -2145,7 +2647,7 @@ export function AglitsPage() {
     if (isAglitEmployee) {
       actions.push({
         id: 'publish-reference',
-        label: 'Publish',
+        label: 'Build & Publish',
         icon: <Upload className="h-4 w-4" />,
         variant: 'secondary',
         loading: isPublishingSelectedReference,
@@ -2187,19 +2689,22 @@ export function AglitsPage() {
           searchPlaceholder={t('aglitsPage.search.placeholder')}
           pageTitle={t('aglitsPage.pageTitle')}
           titleAction={
-            <button
-              type="button"
-              onClick={() => void refreshState()}
-              disabled={isLoading || isRefreshingState}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/60 bg-slate-900/70 px-2 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-500/70 hover:bg-slate-800/80 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-              title="Refresh Aglits"
-              aria-label="Refresh Aglits"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${isLoading || isRefreshingState ? 'animate-spin' : ''}`}
-              />
-              Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              <DocsButton onClick={() => setShowDocsDialog(true)} />
+              <button
+                type="button"
+                onClick={() => void refreshState()}
+                disabled={isLoading || isRefreshingState}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700/60 bg-slate-900/70 px-2 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-500/70 hover:bg-slate-800/80 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                title="Refresh Aglits"
+                aria-label="Refresh Aglits"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isLoading || isRefreshingState ? 'animate-spin' : ''}`}
+                />
+                Refresh
+              </button>
+            </div>
           }
           pageDescription={t('aglitsPage.pageDescription')}
           onCreateAction={promptImportPackage}
@@ -2217,7 +2722,11 @@ export function AglitsPage() {
           tabs={detailTabs}
           actions={detailActions}
           title={selectedItem?.name}
-          subtitle={selectedItem?.managedByLabel}
+          subtitle={
+            selectedItem?.reference?.packageName
+              ? `${selectedItem.reference.packageName} • ${selectedItem.managedByLabel}`
+              : selectedItem?.managedByLabel
+          }
           activeTabId={activeTabId}
           onActiveTabChange={setActiveTabId}
           emptyStateTitle={t('aglitsPage.empty.selectTitle')}
@@ -2233,7 +2742,7 @@ export function AglitsPage() {
             setShowPublishDialog(false);
           }
         }}
-        title={`Publish ${publishReferenceRecord?.displayName || publishReferenceRecord?.slug || 'Reference'}`}
+        title={`Build & Publish ${publishReferenceRecord?.packageName || publishReferenceRecord?.slug || 'Reference'}`}
         maxWidth="sm"
       >
         <div className="space-y-4">
@@ -2340,7 +2849,7 @@ export function AglitsPage() {
               disabled={!!publishingReferenceId}
               className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-sky-500 disabled:opacity-60"
             >
-              {publishingReferenceId ? 'Publishing...' : 'Publish'}
+              {publishingReferenceId ? 'Building & Publishing...' : 'Build & Publish'}
             </button>
           </div>
         </div>
@@ -2409,6 +2918,56 @@ export function AglitsPage() {
               {isImporting ? 'Importing...' : 'Import'}
             </button>
           </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        isOpen={showDocsDialog}
+        onClose={() => setShowDocsDialog(false)}
+        title="Aglits Docs"
+        maxWidth="lg"
+      >
+        <div className="space-y-4 text-sm leading-relaxed text-slate-200">
+          <section className="space-y-2">
+            <h3 className="text-base font-semibold text-white">How this page works</h3>
+            <p>
+              Each Aglit maps to a managed package and a GitHub repository. The displayed name is
+              the hierarchy for that package: company, then organization, then team.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="text-base font-semibold text-white">Live vs Dev</h3>
+            <p>
+              If the repository is cloned locally, Aglit employees and company, org, or team admins
+              can switch the workspace between the published live version and the mapped dev clone.
+            </p>
+            <p>
+              When the local clone differs from the published snapshot, the page surfaces a diff you
+              can inspect in the anchored dialog.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="text-base font-semibold text-white">Repository access</h3>
+            <p>
+              Use the repository URL and Clone button to map an Aglit to a local checkout. Cloning
+              tries SSH first, then falls back to HTTPS if SSH is unavailable.
+            </p>
+            <p>
+              If you do not have repository access, request it from your team, org, or company
+              admin.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="text-base font-semibold text-white">Publishing and remote access</h3>
+            <p>
+              Build &amp; Publish builds the mapped Aglit package before publishing the latest
+              snapshot. Remote Access creates scoped links and API keys for sharing the Aglit
+              externally.
+            </p>
+          </section>
         </div>
       </Dialog>
     </div>

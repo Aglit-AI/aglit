@@ -98,6 +98,10 @@ const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
       scopeType,
       scopeId,
       displayName: toTrimmedString(value.displayName),
+      packageName: toTrimmedString(value.packageName),
+      repositoryUrl: toTrimmedString(value.repositoryUrl),
+      clonePath: toTrimmedString(value.clonePath),
+      origin: value.origin === 'server' ? 'server' : value.origin === 'local' ? 'local' : undefined,
       companyId:
         toTrimmedString(value.companyId) || (scopeType === 'company' ? scopeId : undefined),
       organizationId:
@@ -138,8 +142,32 @@ const buildReferenceScopeIdentity = (reference: AglitReferenceSummary): string |
 
 const shouldPreferReference = (
   candidate: AglitReferenceSummary,
-  current: AglitReferenceSummary
+  current: AglitReferenceSummary,
+  sourceMode: 'live' | 'dev'
 ): boolean => {
+  const candidateModeScore =
+    sourceMode === 'dev'
+      ? Number(Boolean(candidate.clonePath)) * 8 +
+        Number(candidate.origin === 'local') * 4 +
+        Number(candidate.scopeType === 'team') * 2 +
+        Number(candidate.scopeType === 'organization')
+      : Number(candidate.origin === 'server') * 8 +
+        Number(candidate.scopeType === 'team') * 2 +
+        Number(candidate.scopeType === 'organization');
+  const currentModeScore =
+    sourceMode === 'dev'
+      ? Number(Boolean(current.clonePath)) * 8 +
+        Number(current.origin === 'local') * 4 +
+        Number(current.scopeType === 'team') * 2 +
+        Number(current.scopeType === 'organization')
+      : Number(current.origin === 'server') * 8 +
+        Number(current.scopeType === 'team') * 2 +
+        Number(current.scopeType === 'organization');
+
+  if (candidateModeScore !== currentModeScore) {
+    return candidateModeScore > currentModeScore;
+  }
+
   const candidateHasPrimaryAssistant = Boolean(candidate.primaryAssistantAgentId?.trim());
   const currentHasPrimaryAssistant = Boolean(current.primaryAssistantAgentId?.trim());
   if (candidateHasPrimaryAssistant !== currentHasPrimaryAssistant) {
@@ -161,12 +189,15 @@ const shouldPreferReference = (
   return candidate.id.localeCompare(current.id) > 0;
 };
 
-const dedupeReferencesById = (references: AglitReferenceSummary[]): AglitReferenceSummary[] => {
+const dedupeReferencesByIdForSourceMode = (
+  references: AglitReferenceSummary[],
+  sourceMode: 'live' | 'dev'
+): AglitReferenceSummary[] => {
   const dedupedByScope = new Map<string, AglitReferenceSummary>();
   for (const reference of references) {
     const scopeIdentity = buildReferenceScopeIdentity(reference) || reference.id;
     const existing = dedupedByScope.get(scopeIdentity);
-    if (!existing || shouldPreferReference(reference, existing)) {
+    if (!existing || shouldPreferReference(reference, existing, sourceMode)) {
       dedupedByScope.set(scopeIdentity, reference);
     }
   }
@@ -303,6 +334,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   const { user } = useAuth();
   const selectedAglitId = useSelectedAglitStore(state => state.selectedAglitId);
   const selectionMode = useSelectedAglitStore(state => state.selectionMode);
+  const sourceMode = useSelectedAglitStore(state => state.sourceMode);
   const setSelectedAglitId = useSelectedAglitStore(state => state.setSelectedAglitId);
   const [references, setReferences] = useState<AglitReferenceSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -321,8 +353,8 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
         )?.references
       );
 
-    return dedupeReferencesById(normalized);
-  }, []);
+    return dedupeReferencesByIdForSourceMode(normalized, sourceMode);
+  }, [sourceMode]);
 
   const refreshWorkspaces = useCallback(async () => {
     setRefreshing(true);

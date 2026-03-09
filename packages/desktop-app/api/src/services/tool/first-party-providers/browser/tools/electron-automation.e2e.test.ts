@@ -55,6 +55,10 @@ const resolveExecutableCandidate = (
 };
 
 const workspaceRoot = PathManager.findWorkspaceRoot?.() || process.cwd();
+const meridianRepoRoot = process.env.ELECTRON_AUTOMATION_E2E_MERIDIAN_REPO?.trim()
+  ? path.resolve(process.env.ELECTRON_AUTOMATION_E2E_MERIDIAN_REPO.trim())
+  : path.resolve(workspaceRoot, '..', 'meridian-ai-aglit');
+const meridianPackagePath = path.join(meridianRepoRoot, 'packages', 'meridian-aglit');
 
 const AGLIT_EXECUTABLE = resolveExecutableCandidate(
   process.env.ELECTRON_AUTOMATION_E2E_AGLIT_EXECUTABLE || '',
@@ -939,28 +943,30 @@ async function runElectronAutomationSmoke(
       process.env.ELECTRON_AUTOMATION_E2E_FORCE_MERIDIAN_IMPORT === '1' ||
       process.env.ELECTRON_AUTOMATION_E2E_FORCE_MERIDIAN_IMPORT === 'true';
     if (!meridianTaskId || shouldForceImport) {
-      const root = PathManager.findWorkspaceRoot?.() || process.cwd();
-      const buildResult = await runCommandForE2E(
-        'pnpm',
-        ['--filter', '@aglit-ai/meridian-ai-aglit', 'run', 'build'],
-        { cwd: root, timeoutMs: 300000 }
-      );
+      if (!fs.existsSync(meridianPackagePath)) {
+        throw new Error(
+          `Meridian package path not found: ${meridianPackagePath}. ` +
+            'Set ELECTRON_AUTOMATION_E2E_MERIDIAN_REPO to the standalone repo root.'
+        );
+      }
+      const buildResult = await runCommandForE2E('pnpm', ['run', 'build'], {
+        cwd: meridianRepoRoot,
+        timeoutMs: 300000,
+      });
       if (buildResult.code !== 0) {
         throw new Error(
-          `Failed to build @aglit-ai/meridian-ai-aglit before import. ${buildResult.stderr || buildResult.stdout}`
+          `Failed to build Meridian standalone repo before import. ${buildResult.stderr || buildResult.stdout}`
         );
       }
-      const exportDefaultsResult = await runCommandForE2E(
-        'pnpm',
-        ['--filter', '@aglit-ai/meridian-ai-aglit', 'run', 'export:defaults'],
-        { cwd: root, timeoutMs: 180000 }
-      );
+      const exportDefaultsResult = await runCommandForE2E('pnpm', ['run', 'export:defaults'], {
+        cwd: meridianRepoRoot,
+        timeoutMs: 180000,
+      });
       if (exportDefaultsResult.code !== 0) {
         throw new Error(
-          `Failed to export defaults for @aglit-ai/meridian-ai-aglit before import. ${exportDefaultsResult.stderr || exportDefaultsResult.stdout}`
+          `Failed to export Meridian defaults before import. ${exportDefaultsResult.stderr || exportDefaultsResult.stdout}`
         );
       }
-      const meridianPackagePath = path.join(root, 'packages', 'meridian-aglit');
       const importResponse = await fetch(`${harness.baseUrl}/system/package-resources/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -982,14 +988,13 @@ async function runElectronAutomationSmoke(
           )}`
         );
       }
-      const importUserDataResult = await runCommandForE2E(
-        'pnpm',
-        ['--filter', '@aglit-ai/meridian-ai-aglit', 'run', 'import:user-data'],
-        { cwd: root, timeoutMs: 180000 }
-      );
+      const importUserDataResult = await runCommandForE2E('pnpm', ['run', 'import:user-data'], {
+        cwd: meridianRepoRoot,
+        timeoutMs: 180000,
+      });
       if (importUserDataResult.code !== 0) {
         throw new Error(
-          `Failed to import @aglit-ai/meridian-ai-aglit userData templates. ${importUserDataResult.stderr || importUserDataResult.stdout}`
+          `Failed to import Meridian userData templates. ${importUserDataResult.stderr || importUserDataResult.stdout}`
         );
       }
       meridianTaskId = await findMeridianSmokeTaskId();

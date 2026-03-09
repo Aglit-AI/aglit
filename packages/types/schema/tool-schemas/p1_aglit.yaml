@@ -10,6 +10,7 @@ p1_aglit:
     - list_references
     - get_resources
     - get_history
+    - get_diff
     - list_api_keys
     - get_publish_status
     - get_source_zip_url
@@ -25,10 +26,12 @@ p1_aglit:
           - list_references
           - get_resources
           - get_history
+          - get_diff
           - list_api_keys
           - create_api_key
           - delete_api_key
           - import_local
+          - clone_repo
           - register_reference
           - publish
           - get_publish_status
@@ -56,6 +59,12 @@ p1_aglit:
       source:
         type: string
         description: Package pointer source value (package:... or https://...).
+      clonePath:
+        type: string
+        description: Optional destination path for clone_repo.
+      repositoryUrl:
+        type: string
+        description: Optional repository URL override for clone_repo.
       scopeType:
         type: string
         enum: [company, organization, team]

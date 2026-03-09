@@ -1,0 +1,1160 @@
+import type { MutableRefObject } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView as ScrollViewType,
+} from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  TouchableWithoutFeedback,
+  View,
+} from 'react-native';
+
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { LinearGradient } from 'expo-linear-gradient';
+import {
+  ChevronRight,
+  MapPin,
+  Music4,
+  Newspaper,
+  Pause,
+  Play,
+  Sparkles,
+} from 'lucide-react-native';
+
+import {
+  type MobileChatLandingMusicPreview,
+  type MobileChatLandingSuggestionItem,
+  createSuggestionWaveformBars,
+} from './chatLandingSuggestions';
+
+const CARD_WIDTH = 232;
+const CARD_HEIGHT = 60;
+const TALL_CARD_WIDTH = 224;
+const TALL_CARD_HEIGHT = 88;
+const CARD_GAP = 10;
+const AUTO_SCROLL_SPEED_PX_PER_SECOND = 30;
+
+const formatTime = (seconds: number): string => {
+  const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = safeSeconds % 60;
+  return `${minutes}:${remainder.toString().padStart(2, '0')}`;
+};
+
+const getSuggestionWidth = (item: MobileChatLandingSuggestionItem): number => {
+  const isCompact = item.compact === true || item.variant === 'compact';
+  if (
+    item.variant === 'image-pill' ||
+    item.variant === 'music-wave' ||
+    item.variant === 'news-tile' ||
+    isCompact
+  ) {
+    return CARD_WIDTH;
+  }
+  return TALL_CARD_WIDTH;
+};
+
+const MobileMusicPreviewSheet = ({
+  preview,
+  visible,
+  onClose,
+}: {
+  preview: MobileChatLandingMusicPreview | null;
+  visible: boolean;
+  onClose: () => void;
+}) => {
+  const audioSource = visible ? (preview?.audioUrl ?? null) : null;
+  const player = useAudioPlayer(audioSource, {
+    updateInterval: 250,
+    downloadFirst: true,
+    keepAudioSessionActive: false,
+  });
+  const status = useAudioPlayerStatus(player);
+
+  useEffect(() => {
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+      interruptionMode: 'mixWithOthers',
+    }).catch(error => {
+      console.warn('[mobile chat landing] Failed to set audio mode', error);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!visible || !preview?.audioUrl) {
+      player.pause();
+      return;
+    }
+
+    let cancelled = false;
+    const startPlayback = async () => {
+      try {
+        await player.seekTo(0);
+      } catch {
+        // Ignore seek failures for sources that are still loading.
+      }
+      if (!cancelled) {
+        player.play();
+      }
+    };
+
+    void startPlayback();
+
+    return () => {
+      cancelled = true;
+      player.pause();
+    };
+  }, [player, preview?.audioUrl, visible]);
+
+  const progressRatio =
+    status.duration > 0 ? Math.min(Math.max(status.currentTime / status.duration, 0), 1) : 0;
+
+  return (
+    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
+      <TouchableWithoutFeedback onPress={onClose}>
+        <View style={styles.previewOverlay}>
+          <TouchableWithoutFeedback>
+            <View style={styles.previewSheet}>
+              <View style={styles.previewHeader}>
+                <View style={styles.previewHeaderText}>
+                  <Text style={styles.previewEyebrow}>Custom music</Text>
+                  <Text style={styles.previewTitle} numberOfLines={2}>
+                    {preview?.title ?? 'Audio preview'}
+                  </Text>
+                  {preview?.artist ? (
+                    <Text style={styles.previewSubtitle} numberOfLines={1}>
+                      {preview.artist}
+                    </Text>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                  style={styles.previewCloseButton}
+                  onPress={onClose}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.previewCloseButtonText}>Close</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.previewBody}>
+                <View style={styles.previewArtworkFrame}>
+                  {preview?.albumArtUrl ? (
+                    <Image
+                      source={{ uri: preview.albumArtUrl }}
+                      style={styles.previewArtwork}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={styles.previewArtworkFallback}>
+                      <Music4 size={26} color="#cffafe" strokeWidth={2.1} />
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.previewControlsRow}>
+                  <TouchableOpacity
+                    style={styles.previewPlayButton}
+                    onPress={() => {
+                      if (status.playing) {
+                        player.pause();
+                        return;
+                      }
+                      player.play();
+                    }}
+                    activeOpacity={0.88}
+                  >
+                    {status.isBuffering ? (
+                      <ActivityIndicator size="small" color="#f8fafc" />
+                    ) : status.playing ? (
+                      <Pause size={18} color="#f8fafc" strokeWidth={2.4} />
+                    ) : (
+                      <Play size={18} color="#f8fafc" strokeWidth={2.4} />
+                    )}
+                  </TouchableOpacity>
+
+                  <View style={styles.previewProgressColumn}>
+                    <View style={styles.previewProgressTrack}>
+                      <View
+                        style={[
+                          styles.previewProgressFill,
+                          { width: `${Math.max(4, progressRatio * 100)}%` },
+                        ]}
+                      />
+                    </View>
+                    <View style={styles.previewTimeRow}>
+                      <Text style={styles.previewTimeLabel}>{formatTime(status.currentTime)}</Text>
+                      <Text style={styles.previewTimeLabel}>{formatTime(status.duration)}</Text>
+                    </View>
+                  </View>
+                </View>
+
+                {preview?.prompt ? (
+                  <View style={styles.previewPromptCard}>
+                    <Text style={styles.previewPromptLabel}>Prompt</Text>
+                    <Text style={styles.previewPromptText}>{preview.prompt}</Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          </TouchableWithoutFeedback>
+        </View>
+      </TouchableWithoutFeedback>
+    </Modal>
+  );
+};
+
+const MobileChatLandingSuggestionCard = ({
+  item,
+  onPress,
+}: {
+  item: MobileChatLandingSuggestionItem;
+  onPress: () => void;
+}) => {
+  const Icon = item.icon;
+  const badgeImageUrl = item.thumbUrl ?? item.imageUrl;
+  const backgroundImageUrl = item.backgroundImageUrl ?? item.imageUrl;
+  const hasImage = typeof backgroundImageUrl === 'string' && backgroundImageUrl.trim().length > 0;
+  const shouldCenterContent = item.centerContent === true;
+  const isCompact = item.compact === true || item.variant === 'compact';
+  const isItalicTitle = item.italicTitle === true;
+  const isSimpleCenteredCard =
+    shouldCenterContent && !hasImage && !item.eyebrow && !item.description && !item.actionLabel;
+  const badge = item.isPersonalized ? (
+    <View style={styles.personalizedBadge}>
+      <Sparkles size={10} color="#bae6fd" strokeWidth={2.3} />
+    </View>
+  ) : null;
+
+  if (item.variant === 'image-pill') {
+    return (
+      <TouchableOpacity style={styles.cardButton} onPress={onPress} activeOpacity={0.88}>
+        <View style={[styles.cardFrame, styles.imageCard]}>
+          {hasImage ? (
+            <Image
+              source={{ uri: backgroundImageUrl }}
+              style={styles.imageCardBackdrop}
+              blurRadius={12}
+            />
+          ) : null}
+          <LinearGradient
+            colors={['rgba(2,6,23,0.42)', 'rgba(2,6,23,0.82)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFillObject}
+          />
+          {badge}
+          <View style={styles.imageCardInner}>
+            {badgeImageUrl ? (
+              <View style={styles.imageThumbFrame}>
+                <Image
+                  source={{ uri: badgeImageUrl }}
+                  style={styles.imageThumb}
+                  resizeMode="cover"
+                />
+              </View>
+            ) : null}
+            <View style={styles.imageTextWrap}>
+              <Text style={styles.imageCardTitle} numberOfLines={2}>
+                {item.title}
+              </Text>
+              {item.pillLocation ? (
+                <View style={styles.imageMetaRow}>
+                  <MapPin size={11} color="#bae6fd" strokeWidth={2.2} />
+                  <Text style={styles.imageMetaText} numberOfLines={1}>
+                    {item.pillLocation}
+                  </Text>
+                </View>
+              ) : null}
+              {item.description ? (
+                <Text style={styles.imageDescription} numberOfLines={1}>
+                  {item.description}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  if (item.variant === 'music-wave') {
+    const waveformBars =
+      Array.isArray(item.waveformBars) && item.waveformBars.length > 0
+        ? item.waveformBars
+        : createSuggestionWaveformBars(item.title);
+    return (
+      <TouchableOpacity style={styles.cardButton} onPress={onPress} activeOpacity={0.88}>
+        <View style={[styles.cardFrame, styles.musicCard]}>
+          <LinearGradient
+            colors={['rgba(2,6,23,0.94)', 'rgba(15,23,42,0.92)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFillObject}
+          />
+          <View style={styles.waveRow}>
+            {waveformBars.map((level, index) => (
+              <View
+                key={`${item.id}-wave-${index}`}
+                style={[
+                  styles.waveBar,
+                  {
+                    height: Math.round(12 + level * 24),
+                    opacity: 0.55 + level * 0.35,
+                  },
+                ]}
+              />
+            ))}
+          </View>
+          <LinearGradient
+            colors={['rgba(2,6,23,0.92)', 'rgba(2,6,23,0.46)', 'rgba(2,6,23,0.92)']}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={styles.waveMask}
+          />
+          {badge}
+          <View style={styles.compactCardContent}>
+            <View style={[styles.iconTile, styles.musicIconTile]}>
+              {badgeImageUrl ? (
+                <Image
+                  source={{ uri: badgeImageUrl }}
+                  style={styles.tileImage}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Music4 size={14} color="#cffafe" strokeWidth={2.2} />
+              )}
+            </View>
+            <View style={styles.compactTextWrap}>
+              <Text style={styles.compactTitle} numberOfLines={2}>
+                {item.title}
+              </Text>
+              {item.description ? (
+                <Text style={styles.compactSubtitle} numberOfLines={1}>
+                  {item.description}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  if (item.variant === 'news-tile') {
+    return (
+      <TouchableOpacity style={styles.cardButton} onPress={onPress} activeOpacity={0.88}>
+        <View style={[styles.cardFrame, styles.newsCard]}>
+          <LinearGradient
+            colors={['rgba(15,23,42,0.96)', 'rgba(30,41,59,0.94)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFillObject}
+          />
+          <View style={styles.newsGlowTop} />
+          <View style={styles.newsGlowBottom} />
+          {badge}
+          <View style={styles.compactCardContent}>
+            <View style={[styles.iconTile, styles.newsIconTile]}>
+              {item.thumbUrl ? (
+                <Image
+                  source={{ uri: item.thumbUrl }}
+                  style={styles.tileImage}
+                  resizeMode="cover"
+                />
+              ) : Icon ? (
+                <Icon size={14} color="#bae6fd" strokeWidth={2.2} />
+              ) : (
+                <Newspaper size={14} color="#bae6fd" strokeWidth={2.2} />
+              )}
+            </View>
+            <View style={styles.compactTextWrap}>
+              <Text style={styles.compactTitle} numberOfLines={2}>
+                {item.title}
+              </Text>
+            </View>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  if (isCompact) {
+    return (
+      <TouchableOpacity style={styles.cardButton} onPress={onPress} activeOpacity={0.88}>
+        <View style={[styles.cardFrame, styles.compactCard]}>
+          <LinearGradient
+            colors={['rgba(15,23,42,0.9)', 'rgba(15,23,42,0.94)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFillObject}
+          />
+          {badge}
+          <View style={styles.compactCardContent}>
+            <View style={[styles.iconTile, badgeImageUrl ? styles.iconTileImageOnly : null]}>
+              {badgeImageUrl ? (
+                <Image
+                  source={{ uri: badgeImageUrl }}
+                  style={styles.tileImage}
+                  resizeMode="contain"
+                />
+              ) : Icon ? (
+                <Icon size={14} color="#bae6fd" strokeWidth={2.2} />
+              ) : null}
+            </View>
+            <View style={styles.compactTextWrap}>
+              <Text style={styles.compactTitle} numberOfLines={2}>
+                {item.title}
+              </Text>
+            </View>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  if (isSimpleCenteredCard) {
+    return (
+      <TouchableOpacity style={styles.tallCardButton} onPress={onPress} activeOpacity={0.88}>
+        <View style={[styles.tallCardFrame, styles.defaultCard, styles.centeredCard]}>
+          {Icon ? <Icon size={14} color="#cbd5e1" strokeWidth={2.2} /> : null}
+          <Text
+            style={[
+              styles.defaultTitle,
+              styles.defaultTitleCentered,
+              isItalicTitle ? styles.italicTitle : null,
+            ]}
+            numberOfLines={2}
+          >
+            {item.title}
+          </Text>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  return (
+    <TouchableOpacity style={styles.tallCardButton} onPress={onPress} activeOpacity={0.88}>
+      <View style={[styles.tallCardFrame, styles.defaultCard]}>
+        {hasImage ? (
+          <>
+            <Image
+              source={{ uri: backgroundImageUrl }}
+              style={styles.defaultCardImage}
+              resizeMode="cover"
+            />
+            <LinearGradient
+              colors={['rgba(2,6,23,0.22)', 'rgba(2,6,23,0.88)']}
+              locations={[0, 1]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={StyleSheet.absoluteFillObject}
+            />
+          </>
+        ) : (
+          <LinearGradient
+            colors={['rgba(15,23,42,0.9)', 'rgba(15,23,42,0.98)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFillObject}
+          />
+        )}
+        {badge}
+        <View
+          style={[
+            styles.defaultContent,
+            hasImage || shouldCenterContent ? styles.defaultContentCentered : null,
+          ]}
+        >
+          {item.eyebrow ? (
+            <View style={styles.eyebrowRow}>
+              {Icon ? (
+                <Icon size={10} color={hasImage ? '#f8fafc' : '#cbd5e1'} strokeWidth={2.2} />
+              ) : null}
+              <Text style={styles.eyebrowText} numberOfLines={1}>
+                {item.eyebrow}
+              </Text>
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.leadingRow,
+                hasImage || shouldCenterContent ? styles.leadingRowCentered : null,
+              ]}
+            >
+              {Icon ? (
+                <Icon size={14} color={hasImage ? '#f8fafc' : '#cbd5e1'} strokeWidth={2.2} />
+              ) : null}
+              <Text
+                style={[
+                  styles.defaultTitle,
+                  hasImage || shouldCenterContent ? styles.defaultTitleCentered : null,
+                  isItalicTitle ? styles.italicTitle : null,
+                  hasImage ? styles.defaultTitleOnImage : null,
+                ]}
+                numberOfLines={2}
+              >
+                {item.title}
+              </Text>
+            </View>
+          )}
+          {item.eyebrow ? (
+            <Text
+              style={[
+                styles.defaultTitle,
+                isItalicTitle ? styles.italicTitle : null,
+                hasImage ? styles.defaultTitleOnImage : null,
+              ]}
+              numberOfLines={3}
+            >
+              {item.title}
+            </Text>
+          ) : null}
+          {item.description ? (
+            <Text
+              style={[
+                styles.defaultDescription,
+                hasImage ? styles.defaultDescriptionOnImage : null,
+                hasImage || shouldCenterContent ? styles.defaultDescriptionCentered : null,
+              ]}
+              numberOfLines={2}
+            >
+              {item.description}
+            </Text>
+          ) : null}
+          {item.actionLabel ? (
+            <View
+              style={[
+                styles.actionPill,
+                hasImage || shouldCenterContent ? styles.actionPillCentered : null,
+              ]}
+            >
+              <Text style={styles.actionText}>{item.actionLabel}</Text>
+              <ChevronRight size={12} color="#bae6fd" strokeWidth={2.2} />
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+export const MobileChatLandingSuggestionRail = ({
+  items,
+  ignorePressUntilRef,
+  onInteractionStart,
+  onInteractionEnd,
+  onNeedMoreItems,
+}: {
+  items: MobileChatLandingSuggestionItem[];
+  ignorePressUntilRef: MutableRefObject<number>;
+  onInteractionStart: () => void;
+  onInteractionEnd: () => void;
+  onNeedMoreItems?: () => void;
+}) => {
+  const scrollRef = useRef<ScrollViewType | null>(null);
+  const autoScrollResumeAtRef = useRef(0);
+  const isUserInteractingRef = useRef(false);
+  const offsetRef = useRef(0);
+  const contentWidthRef = useRef(0);
+  const viewportWidthRef = useRef(0);
+  const requestMoreItemsReadyRef = useRef(true);
+  const lastFrameTimestampRef = useRef(0);
+  const [selectedMusicPreview, setSelectedMusicPreview] =
+    useState<MobileChatLandingMusicPreview | null>(null);
+
+  const visibleItems = useMemo(() => items.filter(item => item.title.trim().length > 0), [items]);
+
+  const contentWidth = useMemo(
+    () =>
+      visibleItems.reduce(
+        (total, item, index) =>
+          total + getSuggestionWidth(item) + (index < visibleItems.length - 1 ? CARD_GAP : 0),
+        0
+      ),
+    [visibleItems]
+  );
+
+  useEffect(() => {
+    contentWidthRef.current = contentWidth;
+  }, [contentWidth]);
+
+  const maybeRequestMoreItems = (scrollOffset: number) => {
+    if (typeof onNeedMoreItems !== 'function') {
+      return;
+    }
+    const maxOffset = Math.max(0, contentWidthRef.current - viewportWidthRef.current);
+    if (maxOffset <= 0) {
+      return;
+    }
+    const thresholdPx = Math.max(140, Math.min(260, viewportWidthRef.current * 0.5));
+    if (scrollOffset >= maxOffset - thresholdPx) {
+      if (requestMoreItemsReadyRef.current) {
+        requestMoreItemsReadyRef.current = false;
+        onNeedMoreItems();
+      }
+      return;
+    }
+    if (scrollOffset < maxOffset - thresholdPx * 1.5) {
+      requestMoreItemsReadyRef.current = true;
+    }
+  };
+
+  useEffect(() => {
+    if (visibleItems.length <= 1) {
+      offsetRef.current = 0;
+      lastFrameTimestampRef.current = 0;
+      scrollRef.current?.scrollTo({ x: 0, animated: false });
+      return;
+    }
+
+    let frameId = 0;
+    const tick = (timestamp: number) => {
+      if (lastFrameTimestampRef.current === 0) {
+        lastFrameTimestampRef.current = timestamp;
+      }
+      const elapsedMs = Math.min(timestamp - lastFrameTimestampRef.current, 64);
+      lastFrameTimestampRef.current = timestamp;
+
+      if (
+        !isUserInteractingRef.current &&
+        Date.now() >= autoScrollResumeAtRef.current &&
+        scrollRef.current
+      ) {
+        const maxOffset = Math.max(0, contentWidthRef.current - viewportWidthRef.current);
+        if (maxOffset > 0) {
+          const nextOffset = Math.min(
+            offsetRef.current + (AUTO_SCROLL_SPEED_PX_PER_SECOND * elapsedMs) / 1000,
+            maxOffset
+          );
+          offsetRef.current = nextOffset;
+          scrollRef.current.scrollTo({ x: nextOffset, animated: false });
+          maybeRequestMoreItems(nextOffset);
+        }
+      }
+
+      frameId = requestAnimationFrame(tick);
+    };
+
+    frameId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frameId);
+    };
+  }, [visibleItems.length]);
+
+  if (visibleItems.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      <View
+        onLayout={(event: LayoutChangeEvent) => {
+          viewportWidthRef.current = event.nativeEvent.layout.width;
+          maybeRequestMoreItems(offsetRef.current);
+        }}
+      >
+        <ScrollView
+          ref={scrollRef}
+          horizontal
+          style={styles.scrollView}
+          contentContainerStyle={styles.row}
+          showsHorizontalScrollIndicator={false}
+          nestedScrollEnabled
+          scrollEventThrottle={16}
+          onTouchStart={() => {
+            isUserInteractingRef.current = true;
+            autoScrollResumeAtRef.current = Date.now() + 1200;
+            onInteractionStart();
+          }}
+          onTouchEnd={() => {
+            isUserInteractingRef.current = false;
+            autoScrollResumeAtRef.current = Date.now() + 900;
+            onInteractionEnd();
+          }}
+          onTouchCancel={() => {
+            isUserInteractingRef.current = false;
+            autoScrollResumeAtRef.current = Date.now() + 900;
+            onInteractionEnd();
+          }}
+          onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+            const nextOffset = event.nativeEvent.contentOffset.x;
+            offsetRef.current = nextOffset;
+            maybeRequestMoreItems(nextOffset);
+          }}
+          onScrollBeginDrag={() => {
+            isUserInteractingRef.current = true;
+            autoScrollResumeAtRef.current = Date.now() + 1800;
+            ignorePressUntilRef.current = Date.now() + 250;
+            onInteractionStart();
+          }}
+          onScrollEndDrag={() => {
+            isUserInteractingRef.current = false;
+            autoScrollResumeAtRef.current = Date.now() + 1400;
+            ignorePressUntilRef.current = Date.now() + 180;
+            onInteractionEnd();
+          }}
+          onMomentumScrollEnd={() => {
+            isUserInteractingRef.current = false;
+            autoScrollResumeAtRef.current = Date.now() + 1400;
+            ignorePressUntilRef.current = Date.now() + 120;
+            onInteractionEnd();
+          }}
+          onContentSizeChange={width => {
+            contentWidthRef.current = width;
+            maybeRequestMoreItems(offsetRef.current);
+          }}
+        >
+          {visibleItems.map(item => (
+            <MobileChatLandingSuggestionCard
+              key={item.id}
+              item={item}
+              onPress={() => {
+                if (Date.now() < ignorePressUntilRef.current) {
+                  return;
+                }
+                onInteractionEnd();
+                if (item.musicPreview) {
+                  setSelectedMusicPreview(item.musicPreview);
+                  return;
+                }
+                item.onPress();
+              }}
+            />
+          ))}
+        </ScrollView>
+      </View>
+
+      <MobileMusicPreviewSheet
+        preview={selectedMusicPreview}
+        visible={selectedMusicPreview !== null}
+        onClose={() => setSelectedMusicPreview(null)}
+      />
+    </>
+  );
+};
+
+const styles = StyleSheet.create({
+  scrollView: {
+    overflow: 'visible',
+  },
+  row: {
+    gap: CARD_GAP,
+    paddingHorizontal: 2,
+    paddingVertical: 4,
+  },
+  cardButton: {
+    width: CARD_WIDTH,
+  },
+  tallCardButton: {
+    width: TALL_CARD_WIDTH,
+  },
+  cardFrame: {
+    height: CARD_HEIGHT,
+    overflow: 'hidden',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    shadowColor: '#000',
+    shadowOpacity: 0.32,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 6,
+  },
+  tallCardFrame: {
+    height: TALL_CARD_HEIGHT,
+    overflow: 'hidden',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  imageCard: {
+    backgroundColor: '#0f172a',
+  },
+  imageCardBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  imageCardInner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  imageThumbFrame: {
+    height: 42,
+    width: 42,
+    overflow: 'hidden',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  imageThumb: {
+    height: '100%',
+    width: '100%',
+  },
+  imageTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  imageCardTitle: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  imageMetaRow: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  imageMetaText: {
+    flex: 1,
+    color: '#bae6fd',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  imageDescription: {
+    marginTop: 2,
+    color: 'rgba(226,232,240,0.88)',
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  musicCard: {
+    backgroundColor: '#020617',
+  },
+  waveRow: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 12,
+    opacity: 0.7,
+  },
+  waveBar: {
+    width: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(56,189,248,0.78)',
+  },
+  waveMask: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  compactCard: {
+    backgroundColor: '#0f172a',
+  },
+  newsCard: {
+    backgroundColor: '#0f172a',
+  },
+  newsGlowTop: {
+    position: 'absolute',
+    left: -12,
+    top: -18,
+    height: 50,
+    width: 92,
+    borderRadius: 999,
+    backgroundColor: 'rgba(96,165,250,0.18)',
+  },
+  newsGlowBottom: {
+    position: 'absolute',
+    bottom: -22,
+    right: -10,
+    height: 54,
+    width: 110,
+    borderRadius: 999,
+    backgroundColor: 'rgba(59,130,246,0.14)',
+  },
+  compactCardContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  iconTile: {
+    height: 36,
+    width: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  musicIconTile: {
+    backgroundColor: 'rgba(34,211,238,0.08)',
+  },
+  newsIconTile: {
+    backgroundColor: 'rgba(59,130,246,0.08)',
+  },
+  iconTileImageOnly: {
+    backgroundColor: 'rgba(255,255,255,0.03)',
+  },
+  tileImage: {
+    height: '100%',
+    width: '100%',
+  },
+  compactTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  compactTitle: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  compactSubtitle: {
+    marginTop: 2,
+    color: 'rgba(191,219,254,0.86)',
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  defaultCard: {
+    backgroundColor: '#0f172a',
+  },
+  defaultCardImage: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  defaultContent: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  defaultContentCentered: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centeredCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  eyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  eyebrowText: {
+    color: '#7dd3fc',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+  },
+  leadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  leadingRowCentered: {
+    justifyContent: 'center',
+  },
+  defaultTitle: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  defaultTitleCentered: {
+    textAlign: 'center',
+  },
+  defaultTitleOnImage: {
+    color: '#fff',
+  },
+  italicTitle: {
+    fontStyle: 'italic',
+  },
+  defaultDescription: {
+    color: 'rgba(226,232,240,0.9)',
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  defaultDescriptionOnImage: {
+    color: 'rgba(248,250,252,0.9)',
+  },
+  defaultDescriptionCentered: {
+    textAlign: 'center',
+  },
+  actionPill: {
+    marginTop: 8,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.28)',
+    backgroundColor: 'rgba(14,165,233,0.12)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  actionPillCentered: {
+    alignSelf: 'center',
+  },
+  actionText: {
+    color: '#bae6fd',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  personalizedBadge: {
+    position: 'absolute',
+    right: 8,
+    top: 8,
+    zIndex: 2,
+  },
+  previewOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(2,6,23,0.72)',
+    padding: 16,
+  },
+  previewSheet: {
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(125,211,252,0.18)',
+    backgroundColor: '#020617',
+    padding: 18,
+  },
+  previewHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  previewHeaderText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  previewEyebrow: {
+    color: '#7dd3fc',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+  },
+  previewTitle: {
+    marginTop: 6,
+    color: '#f8fafc',
+    fontSize: 18,
+    fontWeight: '700',
+    lineHeight: 24,
+  },
+  previewSubtitle: {
+    marginTop: 4,
+    color: 'rgba(226,232,240,0.82)',
+    fontSize: 13,
+  },
+  previewCloseButton: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.22)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  previewCloseButtonText: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  previewBody: {
+    marginTop: 18,
+    gap: 16,
+  },
+  previewArtworkFrame: {
+    alignSelf: 'center',
+    height: 112,
+    width: 112,
+    overflow: 'hidden',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.18)',
+    backgroundColor: 'rgba(15,23,42,0.94)',
+  },
+  previewArtwork: {
+    height: '100%',
+    width: '100%',
+  },
+  previewArtworkFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  previewPlayButton: {
+    height: 48,
+    width: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 24,
+    backgroundColor: '#0ea5e9',
+  },
+  previewProgressColumn: {
+    flex: 1,
+    minWidth: 0,
+  },
+  previewProgressTrack: {
+    height: 8,
+    overflow: 'hidden',
+    borderRadius: 999,
+    backgroundColor: 'rgba(51,65,85,0.9)',
+  },
+  previewProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#38bdf8',
+  },
+  previewTimeRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  previewTimeLabel: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  previewPromptCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(30,41,59,0.94)',
+    backgroundColor: 'rgba(15,23,42,0.82)',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  previewPromptLabel: {
+    color: '#7dd3fc',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+    textTransform: 'uppercase',
+  },
+  previewPromptText: {
+    marginTop: 8,
+    color: '#e2e8f0',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+});

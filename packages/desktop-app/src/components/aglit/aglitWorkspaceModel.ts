@@ -8,6 +8,10 @@ export type AglitReferenceSummary = {
   id: string;
   slug: string;
   displayName?: string;
+  packageName?: string;
+  repositoryUrl?: string;
+  clonePath?: string;
+  origin?: 'local' | 'server';
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
   companyId?: string;
@@ -65,6 +69,34 @@ const firstNonEmptyString = (...values: Array<string | null | undefined>): strin
     }
   }
   return undefined;
+};
+
+const buildWorkspaceHierarchyLabel = (reference: {
+  companyName?: string;
+  companyId?: string;
+  organizationName?: string;
+  organizationId?: string;
+  teamName?: string;
+  teamId?: string;
+  displayName?: string;
+  slug?: string;
+}): string => {
+  const parts = [
+    firstNonEmptyString(reference.companyName, reference.companyId),
+    firstNonEmptyString(reference.organizationName, reference.organizationId),
+    firstNonEmptyString(reference.teamName, reference.teamId),
+  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+
+  if (parts.length > 0) {
+    return parts.join(' > ');
+  }
+
+  return (
+    firstNonEmptyString(reference.displayName, reference.slug) ||
+    reference.slug ||
+    reference.displayName ||
+    'Aglit'
+  );
 };
 
 const normalizeAssistantExamplePhrases = (value: unknown): string[] => {
@@ -251,9 +283,7 @@ export const createReferenceWorkspaces = (
       return {
         id: reference.id,
         kind: 'reference' as const,
-        label:
-          firstNonEmptyString(reference.displayName, reference.companyName, reference.slug) ||
-          reference.slug,
+        label: buildWorkspaceHierarchyLabel(reference),
         referenceId: reference.id,
         slug: reference.slug,
         scopeType: reference.scopeType,
