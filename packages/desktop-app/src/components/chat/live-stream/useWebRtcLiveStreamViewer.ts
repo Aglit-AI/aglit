@@ -103,6 +103,7 @@ export const useWebRtcLiveStreamViewer = ({
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
   const stopWebRtcViewer = useCallback(() => {
+    const nextSessionId = webRtcSessionIdRef.current;
     webRtcInstanceTokenRef.current += 1;
     webRtcStartingRef.current = false;
     if (webRtcPollTimerRef.current != null) {
@@ -119,6 +120,19 @@ export const useWebRtcLiveStreamViewer = ({
     }
     webRtcSessionIdRef.current = null;
     webRtcSinceRef.current = 0;
+    if (sessionId && nextSessionId) {
+      void apiClient
+        .call({
+          method: 'DELETE',
+          path: `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions/${encodeURIComponent(nextSessionId)}`,
+        })
+        .catch(error => {
+          console.warn(
+            '[WebRTCLiveStreamWindow] Failed to terminate WebRTC session during cleanup:',
+            error
+          );
+        });
+    }
     try {
       webRtcPeerRef.current?.close();
     } catch {
@@ -142,6 +156,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcSessionIdRef,
     webRtcSinceRef,
     webRtcStartingRef,
+    sessionId,
   ]);
 
   const isCurrentWebRtcInstance = useCallback(

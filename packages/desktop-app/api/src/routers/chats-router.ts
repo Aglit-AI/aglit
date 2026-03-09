@@ -1745,6 +1745,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     });
   };
 
+  const deleteRemoteDesktopWebRtcSessionHandler = async (req: Request, res: Response) => {
+    const { sessionId, webrtcSessionId } = req.params;
+    if (!sessionId || !webrtcSessionId) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+    }
+
+    const session = remoteDesktopWebRtcService.deleteSession(webrtcSessionId);
+    if (!session || session.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    return res.json({ success: true, sessionId: session.sessionId, streamId: session.streamId });
+  };
+
   baseRouter.registerRoutes([
     {
       path: '/remote-desktop/webrtc/sessions',
@@ -1795,6 +1810,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events',
       method: 'GET',
       handler: getRemoteDesktopWebRtcEventsHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId',
+      method: 'DELETE',
+      handler: deleteRemoteDesktopWebRtcSessionHandler,
     },
   ]);
 

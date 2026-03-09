@@ -252,4 +252,34 @@ export function addRemoteDesktopWebRtcRoutes(
       });
     }
   );
+
+  router.delete(
+    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const chatSessionId = req.params?.sessionId;
+      const webrtcSessionId = req.params?.webrtcSessionId;
+
+      if (!chatSessionId || !webrtcSessionId) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+      }
+      if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+        return;
+      }
+
+      const webrtc = getRemoteDesktopWebRtcService();
+      const session = webrtc.deleteSession(webrtcSessionId);
+      if (!session || session.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+
+      return res.json({
+        success: true,
+        sessionId: session.sessionId,
+        streamId: session.streamId,
+      });
+    }
+  );
 }

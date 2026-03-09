@@ -100,6 +100,15 @@ export class RemoteDesktopWebRtcService {
     return this.sessions.get(sessionId) ?? null;
   }
 
+  deleteSession(sessionId: string): RemoteDesktopWebRtcSession | null {
+    const session = this.getSession(sessionId);
+    if (!session) {
+      return null;
+    }
+    this.sessions.delete(sessionId);
+    return session;
+  }
+
   setOffer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
     const session = this.getSession(sessionId);
     if (!session) return null;

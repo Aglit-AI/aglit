@@ -264,6 +264,12 @@ export function RemoteDesktopWebRtcHostProvider({
         });
         peerRef.current = peer;
         let hostCandidateCount = 0;
+        const stopHostForCurrentRequest = () => {
+          if (lastHandledRequestRef.current === request.webrtcSessionId) {
+            lastHandledRequestRef.current = null;
+          }
+          cleanupPeer();
+        };
 
         peer.onicegatheringstatechange = () => {
           console.log('[RemoteDesktopWebRtcHost] ICE gathering state changed', {
@@ -287,6 +293,13 @@ export function RemoteDesktopWebRtcHostProvider({
             webrtcSessionId: request.webrtcSessionId,
             connectionState: peer.connectionState,
           });
+          if (
+            peer.connectionState === 'closed' ||
+            peer.connectionState === 'failed' ||
+            peer.connectionState === 'disconnected'
+          ) {
+            stopHostForCurrentRequest();
+          }
         };
 
         for (const track of displayStream.getTracks()) {
@@ -394,6 +407,13 @@ export function RemoteDesktopWebRtcHostProvider({
                   });
                 }
               }
+            } else if (response.status === 404 || response.status === 410) {
+              console.log('[RemoteDesktopWebRtcHost] Stopping host poller for closed session', {
+                streamId: request.streamId,
+                webrtcSessionId: request.webrtcSessionId,
+                status: response.status,
+              });
+              stopHostForCurrentRequest();
             }
           } catch (error) {
             console.warn('[RemoteDesktopWebRtcHost] Failed polling host events:', error);
