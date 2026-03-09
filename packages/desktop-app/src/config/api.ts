@@ -46,8 +46,6 @@ const sanitizePathPrefix = (value: string): string => {
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 };
 
-const REMOTE_USER_API_PREFIX = REMOTE_ACCESS_PREFIXES.user;
-
 const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -155,25 +153,59 @@ const getRemoteDeviceId = (): string | null => {
   );
 };
 
+const getRemoteAglitReferenceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryReferenceId = normalizeAgentId(params.get('aglitReferenceId'));
+    if (queryReferenceId) {
+      return queryReferenceId;
+    }
+  } catch {
+    /* ignore */
+  }
+  const injected = (window as any).__AGLIT_ACCESS__;
+  if (injected && typeof injected === 'object') {
+    return normalizeAgentId((injected as { referenceId?: unknown }).referenceId);
+  }
+  return null;
+};
+
+const isRemoteApiPath = (pathname: string): boolean =>
+  pathname.startsWith(REMOTE_ACCESS_PREFIXES.user) ||
+  pathname.startsWith(REMOTE_ACCESS_PREFIXES.public);
+
 const ensureRemoteAgentQuery = (value: string): string => {
   if (typeof window === 'undefined') {
     return value;
   }
   const agentId = getRemoteAgentId();
   const deviceId = getRemoteDeviceId();
-  if (!agentId && !deviceId) {
+  const aglitReferenceId = getRemoteAglitReferenceId();
+  if (!agentId && !deviceId && !aglitReferenceId) {
     return value;
   }
 
   const appendParam = (pathname: string, search: string, hash: string): string => {
+    if (!isRemoteApiPath(pathname)) {
+      return `${pathname}${search}${hash}`;
+    }
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
     const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
     const hasDeviceParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'deviceid');
+    const hasReferenceParam = Array.from(params.keys()).some(
+      key => key.toLowerCase() === 'aglitreferenceid'
+    );
     if (agentId && !hasAgentParam) {
       params.append('agentId', agentId);
     }
     if (deviceId && !hasDeviceParam) {
       params.append('deviceId', deviceId);
+    }
+    if (aglitReferenceId && !hasReferenceParam) {
+      params.append('aglitReferenceId', aglitReferenceId);
     }
     const query = params.toString();
     return `${pathname}${query ? `?${query}` : ''}${hash}`;
@@ -182,7 +214,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
   if (/^https?:\/\//i.test(value)) {
     try {
       const url = new URL(value);
-      if (!url.pathname.startsWith(REMOTE_USER_API_PREFIX)) {
+      if (!isRemoteApiPath(url.pathname)) {
         return value;
       }
       const params = url.searchParams;
@@ -190,11 +222,17 @@ const ensureRemoteAgentQuery = (value: string): string => {
       const hasDeviceParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'deviceid'
       );
+      const hasReferenceParam = Array.from(params.keys()).some(
+        key => key.toLowerCase() === 'aglitreferenceid'
+      );
       if (agentId && !hasAgentParam) {
         params.append('agentId', agentId);
       }
       if (deviceId && !hasDeviceParam) {
         params.append('deviceId', deviceId);
+      }
+      if (aglitReferenceId && !hasReferenceParam) {
+        params.append('aglitReferenceId', aglitReferenceId);
       }
       url.search = params.toString();
       return url.toString();
@@ -203,7 +241,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
     }
   }
 
-  if (!value.startsWith(REMOTE_USER_API_PREFIX)) {
+  if (!isRemoteApiPath(value)) {
     return value;
   }
 

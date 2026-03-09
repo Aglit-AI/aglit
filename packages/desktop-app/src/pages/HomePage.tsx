@@ -83,7 +83,10 @@ import {
   getChatLaunchSessionId,
   resolveLatestChatSessionId,
 } from '../utils/chatLaunchResult';
-import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+import {
+  isRemoteScopedLocation,
+  navigateToRemoteScopedChatSession,
+} from '../utils/remoteScopedNavigation';
 
 type AgentConfig = Agent | ApiAgent;
 
@@ -437,6 +440,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return null;
   }, []);
   const isScopedRemoteAglit = forcedReferenceId !== null;
+  const hideRemoteHomeExtras = isRemoteScopedLocation();
   const {
     canShowWorkspaceSelector,
     references: availableAglitReferences,
@@ -1333,7 +1337,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </section>
 
           {/* Build Something New Section */}
-          {!isScopedRemoteAglit ? (
+          {!hideRemoteHomeExtras ? (
             <section className="mb-6 pt-2 sm:mb-8 sm:pt-3">
               <div className="flex items-center gap-2 mb-4">
                 <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
@@ -1418,7 +1422,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           ) : null}
 
           {/* Anywhere Access Banner */}
-          {!isScopedRemoteAglit ? (
+          {!hideRemoteHomeExtras ? (
             <section className="mt-6 sm:mt-8">
               <button
                 type="button"

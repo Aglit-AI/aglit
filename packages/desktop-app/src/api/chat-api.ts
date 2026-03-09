@@ -87,6 +87,38 @@ function getChatRoutePattern(
   return null;
 }
 
+function getScopedAglitReferenceId(): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const value = params.get('aglitReferenceId');
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function withScopedAglitReferenceId(path: string): string {
+  const referenceId = getScopedAglitReferenceId();
+  if (!referenceId || typeof window === 'undefined') {
+    return path;
+  }
+  try {
+    const target = new URL(path, window.location.origin);
+    if (!target.searchParams.has('aglitReferenceId')) {
+      target.searchParams.set('aglitReferenceId', referenceId);
+    }
+    return `${target.pathname}${target.search}${target.hash}`;
+  } catch {
+    return path;
+  }
+}
+
 import {
   getApiBaseUrl,
   getPublicChatApiKey,
@@ -1421,10 +1453,11 @@ export class ChatAPI {
 
     // In public-remote context, use /tools/execute (agent determined by API key)
     // In other contexts, use /agents/{agentId}/tools/execute
-    const path =
+    const path = withScopedAglitReferenceId(
       this.context === 'public-remote'
         ? '/tools/execute'
-        : `/agents/${encodeURIComponent(resolvedAgentId)}/tools/execute`;
+        : `/agents/${encodeURIComponent(resolvedAgentId)}/tools/execute`
+    );
 
     return this.fetchJson<T>('POST', path, request);
   }

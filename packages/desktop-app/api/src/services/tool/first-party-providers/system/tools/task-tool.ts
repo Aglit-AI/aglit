@@ -98,6 +98,26 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const getScopedReferenceId = (args: Record<string, any>): string | undefined =>
+  parseOptionalNonEmptyString(args.aglitReferenceId);
+
+const getTaskManagedReferenceId = (task: Task): string | undefined => {
+  const taskRecord =
+    task && typeof task === 'object' && !Array.isArray(task)
+      ? (task as Record<string, unknown>)
+      : null;
+  const managedSource =
+    taskRecord?.managedSource &&
+    typeof taskRecord.managedSource === 'object' &&
+    !Array.isArray(taskRecord.managedSource)
+      ? (taskRecord.managedSource as Record<string, unknown>)
+      : null;
+  return parseOptionalNonEmptyString(managedSource?.referenceId);
+};
+
+const isTaskAccessibleForReference = (task: Task, scopedReferenceId: string | undefined): boolean =>
+  !scopedReferenceId || getTaskManagedReferenceId(task) === scopedReferenceId;
+
 const truncateLabel = (value: string, maxLength: number): string =>
   value.length > maxLength ? `${value.slice(0, Math.max(1, maxLength - 1)).trim()}…` : value;
 
@@ -725,6 +745,7 @@ export class TaskTool extends BaseTool {
 
   private async updateTask(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId, ...updates } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for update action');
@@ -732,6 +753,9 @@ export class TaskTool extends BaseTool {
 
     const existingTask = await this.taskService.getTask(taskId);
     if (!existingTask) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
+    }
+    if (!isTaskAccessibleForReference(existingTask, scopedReferenceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -793,6 +817,7 @@ export class TaskTool extends BaseTool {
 
   private async deleteTask(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for delete action');
@@ -800,6 +825,9 @@ export class TaskTool extends BaseTool {
 
     const task = await this.taskService.getTask(taskId);
     if (!task) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
+    }
+    if (!isTaskAccessibleForReference(task, scopedReferenceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -816,6 +844,7 @@ export class TaskTool extends BaseTool {
 
   private async cloneTask(args: Record<string, any>): Promise<CallToolResult> {
     const { cloneFrom, ...overrides } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!cloneFrom) {
       return this.createErrorResult('cloneFrom is required for clone action');
@@ -823,6 +852,9 @@ export class TaskTool extends BaseTool {
 
     const sourceTask = await this.taskService.getTask(cloneFrom);
     if (!sourceTask) {
+      return this.createErrorResult(`Source task not found: ${cloneFrom}`);
+    }
+    if (!isTaskAccessibleForReference(sourceTask, scopedReferenceId)) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
 
@@ -867,11 +899,15 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
 
   private async listTasks(args: Record<string, any>): Promise<CallToolResult> {
+    const scopedReferenceId = getScopedReferenceId(args);
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
 
     const tasks = await this.taskService.listTasks();
     const filtered = tasks.filter(task => {
+      if (!isTaskAccessibleForReference(task, scopedReferenceId)) {
+        return false;
+      }
       const matchesStatus = statusFilter ? task.status === statusFilter : true;
       if (!matchesStatus) return false;
       if (!search) return true;
@@ -893,6 +929,7 @@ export class TaskTool extends BaseTool {
 
   private async getTask(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for get action');
@@ -900,6 +937,9 @@ export class TaskTool extends BaseTool {
 
     const task = await this.taskService.getTask(taskId);
     if (!task) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
+    }
+    if (!isTaskAccessibleForReference(task, scopedReferenceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -915,9 +955,15 @@ export class TaskTool extends BaseTool {
 
   private async runTask(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for run action');
+    }
+
+    const task = await this.taskService.getTask(taskId);
+    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
     const scheduler = container.resolve(TaskSchedulerService);
@@ -1019,9 +1065,15 @@ export class TaskTool extends BaseTool {
 
   private async cancelTask(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for cancel action');
+    }
+
+    const task = await this.taskService.getTask(taskId);
+    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
     const scheduler = container.resolve(TaskSchedulerService);
@@ -1041,9 +1093,15 @@ export class TaskTool extends BaseTool {
 
   private async listTaskRuns(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for list_runs action');
+    }
+
+    const task = await this.taskService.getTask(taskId);
+    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
     const runs = await this.taskService.getTaskRunList(taskId);
@@ -1057,12 +1115,18 @@ export class TaskTool extends BaseTool {
 
   private async getTaskRun(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId, runId } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for get_run action');
     }
     if (!runId) {
       return this.createErrorResult('runId is required for get_run action');
+    }
+
+    const task = await this.taskService.getTask(taskId);
+    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
     const run = await this.taskService.getTaskRunDetail(taskId, runId);
@@ -1080,6 +1144,7 @@ export class TaskTool extends BaseTool {
 
   private async recordTaskRun(args: Record<string, any>): Promise<CallToolResult> {
     const { taskId, run } = args;
+    const scopedReferenceId = getScopedReferenceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for record_run action');
@@ -1091,6 +1156,11 @@ export class TaskTool extends BaseTool {
     const payload = run as Partial<TaskRunDetail> & { status: TaskRunDetail['status'] };
     if (!payload.status) {
       return this.createErrorResult('run.status is required for record_run action');
+    }
+
+    const task = await this.taskService.getTask(taskId);
+    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
     const recorded = await this.taskService.recordTaskRun(taskId, payload);

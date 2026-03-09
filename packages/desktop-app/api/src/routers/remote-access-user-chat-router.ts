@@ -147,6 +147,35 @@ const normalizeAgentIdForRouting = (rawAgentId: string): string => {
   return trimmed.slice(0, atIndex);
 };
 
+const getScopedAglitReferenceId = (req: Request): string | undefined =>
+  pickNonEmptyString(req.query?.aglitReferenceId);
+
+const getManagedReferenceId = (value: unknown): string | undefined => {
+  const record = asRecord(value);
+  const managedSource = asRecord(record?.managedSource);
+  return pickNonEmptyString(managedSource?.referenceId);
+};
+
+const isScopedReferenceAccessible = (
+  value: unknown,
+  scopedReferenceId: string | undefined
+): boolean => {
+  if (!scopedReferenceId) {
+    return true;
+  }
+  return getManagedReferenceId(value) === scopedReferenceId;
+};
+
+const hasScopedReferenceMismatch = (
+  requestedReferenceId: string | undefined,
+  scopedReferenceId: string | undefined
+): boolean =>
+  Boolean(
+    requestedReferenceId &&
+    scopedReferenceId &&
+    requestedReferenceId.trim() !== scopedReferenceId.trim()
+  );
+
 const RECENT_PREVIEW_TEXT_LIMIT = 160;
 const RECENT_PREVIEW_COMBINED_LIMIT = 280;
 const TOOL_USE_FILE_PREVIEW_SCAN_LIMIT = 40;
@@ -1503,6 +1532,18 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       await handler(req, res);
     };
 
+  const getScopedAgentIds = async (scopedReferenceId: string): Promise<Set<string>> => {
+    const agentManagementService =
+      container.resolve<AgentManagementService>('AgentManagementService');
+    const agents = await agentManagementService.getAllAgents();
+    return new Set(
+      agents
+        .filter(agent => isScopedReferenceAccessible(agent, scopedReferenceId))
+        .map(agent => agent.id)
+        .filter((agentId): agentId is string => typeof agentId === 'string' && agentId.length > 0)
+    );
+  };
+
   const activeSessionsStreamSubscribers = new Set<
     (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => void
   >();
@@ -2718,7 +2759,17 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           return Math.trunc(parsed);
         };
 
+        const scopedReferenceId = getScopedAglitReferenceId(req);
+        const scopedAgentIds = scopedReferenceId
+          ? await getScopedAgentIds(scopedReferenceId)
+          : null;
         const agentId = req.agentId!;
+        if (!isScopedReferenceAccessible(req.agent, scopedReferenceId)) {
+          return res.status(404).json({
+            success: false,
+            error: 'Conversation not found',
+          });
+        }
         const { sessionId } = req.params ?? {};
         if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
           return res.status(400).json({
@@ -2826,6 +2877,17 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           } as any;
         }
 
+        if (
+          scopedAgentIds &&
+          typeof (conversation as { agentId?: unknown }).agentId === 'string' &&
+          !scopedAgentIds.has((conversation as { agentId: string }).agentId)
+        ) {
+          return res.status(404).json({
+            success: false,
+            error: 'Conversation not found',
+          });
+        }
+
         res.json({
           success: true,
           conversation,
@@ -2850,11 +2912,20 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     requireTwoFactorSession,
     withMetrics('GET /chats', async (req: RemoteAccessRequest, res: Response) => {
       try {
+        const scopedReferenceId = getScopedAglitReferenceId(req);
         const requestedAgentId =
           typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
             ? req.query.agentId.trim()
             : null;
         const agentId = requestedAgentId ?? req.agentId ?? null;
+        if (requestedAgentId && !isScopedReferenceAccessible(req.agent, scopedReferenceId)) {
+          return res.json({
+            success: true,
+            summaries: [],
+            totalCount: 0,
+            lastScanTime: new Date().toISOString(),
+          });
+        }
         if (req.agentId && agentId && requestedAgentId && req.agentId !== requestedAgentId) {
           console.warn(
             `⚠️ [UserChat] Agent ID mismatch on chats request (requested=${requestedAgentId}, resolved=${req.agentId})`
@@ -2880,8 +2951,19 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         const sessionHistoryService = container.resolve(ChatHistoryService);
         const result = await sessionHistoryService.getRecentConversations(query);
+        const scopedAgentIds = scopedReferenceId
+          ? await getScopedAgentIds(scopedReferenceId)
+          : null;
+        const scopedConversations =
+          scopedAgentIds === null
+            ? result.conversations
+            : result.conversations.filter(
+                conversation =>
+                  typeof conversation.agentId === 'string' &&
+                  scopedAgentIds.has(conversation.agentId)
+              );
         const previewDebugStats = {
-          totalConversations: result.conversations.length,
+          totalConversations: scopedConversations.length,
           withLatestMessage: 0,
           withFirstMessage: 0,
           withPreviewText: 0,
@@ -2900,7 +2982,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const summariesUnfiltered = await Promise.all(
-          result.conversations.map(async conv => {
+          scopedConversations.map(async conv => {
             const fullConv = conv as any;
             const sessionContext =
               fullConv?.sessionContext && typeof fullConv.sessionContext === 'object'
@@ -3181,7 +3263,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         res.json({
           success: true,
           summaries,
-          totalCount: result.totalCount,
+          totalCount: scopedConversations.length,
           lastScanTime: result.lastScanTime,
         });
       } catch (error: any) {
@@ -3199,8 +3281,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     '/agents',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics('GET /agents', async (_req: RemoteAccessRequest, res: Response) => {
+    withMetrics('GET /agents', async (req: RemoteAccessRequest, res: Response) => {
       try {
+        const scopedReferenceId = getScopedAglitReferenceId(req);
         const agentManagementSvc =
           container.resolve<AgentManagementService>('AgentManagementService');
         let remoteAccessSvc: RemoteAccessService | null = null;
@@ -3290,9 +3373,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           })
         );
 
-        const sanitized = agentMapEntries.filter(
-          (entry): entry is NonNullable<typeof entry> => !!entry
-        );
+        const sanitized = agentMapEntries
+          .filter((entry): entry is NonNullable<typeof entry> => !!entry)
+          .filter(entry => isScopedReferenceAccessible(entry, scopedReferenceId));
         const rootAgentEntry = sanitized.find(entry => entry.id === 'root-agent');
         console.log('[UserChat] agents list response', {
           totalAgents: sanitized.length,
@@ -3318,12 +3401,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     requireTwoFactorSession,
     withMetrics('GET /agents/:agentId', async (req: RemoteAccessRequest, res: Response) => {
       try {
+        const scopedReferenceId = getScopedAglitReferenceId(req);
         const { agentId } = req.params ?? {};
         if (!agentId) {
           return res.status(400).json({ success: false, error: 'agentId is required' });
         }
         const { fullAgentConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
-        if (!fullAgentConfig) {
+        if (!fullAgentConfig || !isScopedReferenceAccessible(fullAgentConfig, scopedReferenceId)) {
           return res.status(404).json({
             success: false,
             error: 'agent_not_found',
@@ -3362,12 +3446,20 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       'GET /agents/:agentId/chat-config',
       async (req: RemoteAccessRequest, res: Response) => {
         try {
+          const scopedReferenceId = getScopedAglitReferenceId(req);
           const { agentId } = req.params ?? {};
           if (!agentId) {
             return res.status(400).json({ success: false, error: 'agentId is required' });
           }
           const { chatConfig, fullAgentConfig } =
             await RemoteAccessChatPageService.loadChatResources(agentId);
+          if (fullAgentConfig && !isScopedReferenceAccessible(fullAgentConfig, scopedReferenceId)) {
+            return res.status(404).json({
+              success: false,
+              error: 'agent_not_found',
+              message: `Agent ${agentId} not found`,
+            });
+          }
           // User chat doesn't require API key (uses OAuth + 2FA)
           const hydrated = chatConfig
             ? { ...chatConfig, requireApiKey: false }
@@ -3434,11 +3526,23 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       'GET /system/package-resources/references',
       async (req: RemoteAccessRequest, res: Response) => {
         try {
+          const scopedReferenceId = getScopedAglitReferenceId(req);
+          const requestedReferenceId = pickNonEmptyString(req.query?.referenceId);
+          if (hasScopedReferenceMismatch(requestedReferenceId, scopedReferenceId)) {
+            return res.status(403).json({
+              success: false,
+              error: 'reference_scope_mismatch',
+              message: 'Requested reference does not match the active scoped workspace',
+            });
+          }
           const searchParams = new URLSearchParams();
           for (const [key, value] of Object.entries(req.query ?? {})) {
             if (typeof value === 'string' && value.trim().length > 0) {
               searchParams.set(key, value.trim());
             }
+          }
+          if (scopedReferenceId && !searchParams.has('referenceId')) {
+            searchParams.set('referenceId', scopedReferenceId);
           }
 
           const queryString = searchParams.toString();
@@ -3532,9 +3636,17 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       'GET /system/package-resources/home-widgets',
       async (req: RemoteAccessRequest, res: Response) => {
         try {
+          const scopedReferenceId = getScopedAglitReferenceId(req);
           const searchParams = new URLSearchParams();
-          const referenceId =
-            typeof req.query?.referenceId === 'string' ? req.query.referenceId.trim() : '';
+          const requestedReferenceId = pickNonEmptyString(req.query?.referenceId);
+          if (hasScopedReferenceMismatch(requestedReferenceId, scopedReferenceId)) {
+            return res.status(403).json({
+              success: false,
+              error: 'reference_scope_mismatch',
+              message: 'Requested reference does not match the active scoped workspace',
+            });
+          }
+          const referenceId = requestedReferenceId ?? scopedReferenceId ?? '';
           if (referenceId) {
             searchParams.set('referenceId', referenceId);
           }
@@ -3655,6 +3767,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   // - /:agentId/tools/execute (SDK compatibility in some embedded runtimes)
   const handleDirectToolExecution = async (req: RemoteAccessRequest, res: Response) => {
     try {
+      const scopedReferenceId = getScopedAglitReferenceId(req);
       const rawAgentId = typeof req.params?.agentId === 'string' ? req.params.agentId : '';
       const agentId = normalizeAgentIdForRouting(rawAgentId);
 
@@ -3663,6 +3776,34 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           success: false,
           error: 'agentId is required',
         });
+      }
+      if (!isScopedReferenceAccessible(req.agent, scopedReferenceId)) {
+        return res.status(403).json({
+          success: false,
+          error: 'agent_scope_mismatch',
+          message: 'Requested agent does not belong to the active scoped workspace',
+        });
+      }
+
+      const requestBody = asRecord(req.body);
+      const paramsRecord = asRecord(requestBody?.params);
+      const existingArgs = asRecord(paramsRecord?.arguments);
+      const requestedReferenceId = pickNonEmptyString(
+        req.query?.aglitReferenceId,
+        existingArgs?.aglitReferenceId
+      );
+      if (hasScopedReferenceMismatch(requestedReferenceId, scopedReferenceId)) {
+        return res.status(403).json({
+          success: false,
+          error: 'reference_scope_mismatch',
+          message: 'Requested reference does not match the active scoped workspace',
+        });
+      }
+      if (paramsRecord && scopedReferenceId) {
+        paramsRecord.arguments = {
+          ...(existingArgs ?? {}),
+          aglitReferenceId: scopedReferenceId,
+        };
       }
 
       console.log(`🔧 [UserChat] Direct tool execution for agent: ${agentId}`, {
