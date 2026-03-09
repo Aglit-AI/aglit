@@ -56,6 +56,19 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
 
+const getLatestVisualFramePathFromLiveStream = (
+  stream: LiveStream | null | undefined
+): string | null => {
+  const frames = Array.isArray(stream?.frames) ? stream.frames : [];
+  for (let index = frames.length - 1; index >= 0; index -= 1) {
+    const frame = frames[index];
+    if (frame && frame.type === 'visual' && typeof frame.path === 'string' && frame.path.trim()) {
+      return frame.path.trim();
+    }
+  }
+  return null;
+};
+
 const sanitizeRecoveryScaffoldContent = (value: string): string => {
   if (!value) {
     return value;
@@ -293,9 +306,6 @@ export class ChatHistoryService {
       return sortOrder === 'asc' ? comparison : -comparison;
     });
 
-    // Only take the sessions we need (plus some buffer for empty session filtering)
-    const metadataToProcess = orderedMetadata.slice(0, Math.min(limit * 2, orderedMetadata.length));
-
     // Reconstruct conversations in parallel for better performance
     const startReconstruct = Date.now();
     const PARALLEL_BATCH_SIZE = 10;
@@ -303,10 +313,10 @@ export class ChatHistoryService {
 
     for (
       let i = 0;
-      i < metadataToProcess.length && conversations.length < limit;
+      i < orderedMetadata.length && conversations.length < limit;
       i += PARALLEL_BATCH_SIZE
     ) {
-      const batch = metadataToProcess.slice(i, i + PARALLEL_BATCH_SIZE);
+      const batch = orderedMetadata.slice(i, i + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map(async metadata => {
           try {
@@ -326,7 +336,11 @@ export class ChatHistoryService {
       );
 
       for (const conversation of batchResults) {
-        if (conversation && conversations.length < limit) {
+        if (
+          conversation &&
+          this.isMeaningfulRecentConversation(conversation) &&
+          conversations.length < limit
+        ) {
           conversations.push(conversation);
         }
       }
@@ -735,6 +749,8 @@ export class ChatHistoryService {
       const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
       const hiddenUntilUserMessage =
         extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage;
+      const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+      const recentPreviewFramePath = this.resolveRecentPreviewFramePath(liveStreamSnapshots);
       const sessionContext = {
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
@@ -766,6 +782,7 @@ export class ChatHistoryService {
         ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
         ...(lastDialogKind ? { lastDialogKind } : {}),
         ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
+        ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
         ...(logScan.hasHiddenPrewarmGreeting && !logScan.hasUserMessage
           ? { hiddenUntilUserMessage: true }
           : {}),
@@ -778,6 +795,7 @@ export class ChatHistoryService {
           ? { prewarmExamplePhrases: extractedInfo.prewarmExamplePhrases }
           : {}),
       };
+      const preview = logScan.recentPreviewLatestMessage ?? logScan.firstUserMessage ?? undefined;
       return {
         id: sessionId,
         agentId,
@@ -790,7 +808,10 @@ export class ChatHistoryService {
         toolExecutions: [],
         pausedAction: null,
         sessionContext,
-      };
+        ...(preview ? { preview } : {}),
+        messageCount: logScan.hasUserMessage ? 1 : 0,
+        toolExecutionCount: logScan.totalToolCalls,
+      } as SessionConversation;
     }
 
     // For paged window requests, avoid parsing history that's not requested.
@@ -1262,6 +1283,50 @@ ${toolsList}
     };
   }
 
+  private isMeaningfulRecentConversation(conversation: SessionConversation): boolean {
+    const conversationRecord = conversation as SessionConversation & {
+      preview?: string;
+      messageCount?: number;
+      toolExecutionCount?: number;
+    };
+    const sessionContext =
+      conversation.sessionContext && typeof conversation.sessionContext === 'object'
+        ? (conversation.sessionContext as Record<string, unknown>)
+        : undefined;
+    const preview =
+      (typeof conversationRecord.preview === 'string' && conversationRecord.preview.trim()) ||
+      (typeof sessionContext?.recentPreviewLatestMessage === 'string' &&
+        sessionContext.recentPreviewLatestMessage.trim()) ||
+      (typeof sessionContext?.recentPreviewFirstMessage === 'string' &&
+        sessionContext.recentPreviewFirstMessage.trim()) ||
+      (typeof sessionContext?.firstUserMessage === 'string' &&
+        sessionContext.firstUserMessage.trim()) ||
+      (typeof sessionContext?.lastDialogContent === 'string' &&
+        sessionContext.lastDialogContent.trim()) ||
+      '';
+    if (preview.length > 0) {
+      return true;
+    }
+
+    const messageCount =
+      typeof conversationRecord.messageCount === 'number'
+        ? conversationRecord.messageCount
+        : typeof sessionContext?.totalMessages === 'number'
+          ? sessionContext.totalMessages
+          : conversation.messages.length;
+    if (messageCount > 0) {
+      return true;
+    }
+
+    const toolExecutionCount =
+      typeof conversationRecord.toolExecutionCount === 'number'
+        ? conversationRecord.toolExecutionCount
+        : typeof sessionContext?.totalToolCalls === 'number'
+          ? sessionContext.totalToolCalls
+          : conversation.toolExecutions.length;
+    return toolExecutionCount > 0;
+  }
+
   private stripFullToolDataForProjection(
     toolExecutions: ToolExecutionRecord[],
     includeFullToolData: boolean
@@ -1569,6 +1634,19 @@ ${toolsList}
       );
       return {};
     }
+  }
+
+  private resolveRecentPreviewFramePath(
+    liveStreamSnapshots: Record<string, LiveStream>
+  ): string | undefined {
+    const streams = Object.values(liveStreamSnapshots);
+    for (let index = streams.length - 1; index >= 0; index -= 1) {
+      const framePath = getLatestVisualFramePathFromLiveStream(streams[index]);
+      if (framePath) {
+        return framePath;
+      }
+    }
+    return undefined;
   }
 
   /**
