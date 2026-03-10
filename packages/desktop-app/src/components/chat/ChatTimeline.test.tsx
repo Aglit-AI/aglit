@@ -17,6 +17,15 @@ jest.mock('../../utils/debugFlags', () => ({
   sessionDebugLog: () => undefined,
 }));
 
+jest.mock('../../analytics', () => ({
+  __esModule: true,
+  default: {
+    track: () => undefined,
+    identify: () => undefined,
+    reset: () => undefined,
+  },
+}));
+
 jest.mock('../MarkdownRenderer', () => ({
   __esModule: true,
   default: ({ content }: { content: string }) => <div>{content}</div>,
@@ -60,7 +69,11 @@ jest.mock('../../stores/providerSettingsStore', () => ({
 
 jest.mock('../../stores/sessionStreamingStore', () => ({
   useSessionStreamingStore: (selector?: (state: any) => any) =>
-    createSelectorMock({ activeSessions: {}, endedSessions: {} })(selector),
+    createSelectorMock({
+      activeSessions: {},
+      endedSessions: {},
+      isActive: () => false,
+    })(selector),
 }));
 
 jest.mock('../../stores/voiceSessionStore', () => ({
@@ -353,6 +366,84 @@ describe('ChatTimeline', () => {
     const thoughtClamped = host.querySelector('.line-clamp-3');
     expect(thoughtClamped).toBeNull();
     expect(host.textContent).toContain('Final answer line two.');
+
+    await cleanup();
+  });
+
+  it('hides synthetic filler text when an assistant thought is already visible', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'help',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Thinking about the next step.',
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+          messageType: 'thought',
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        sessionProp={session as any}
+        isRequestInFlight={true}
+        streamingText="Give me a second..."
+        isStreamingTextSyntheticFiller={true}
+      />
+    );
+
+    expect(host.textContent).toContain('Thinking about the next step.');
+    expect(host.textContent).not.toContain('Give me a second...');
+
+    await cleanup();
+  });
+
+  it('keeps the latest assistant thought expanded and glowing while the turn is still active', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'help',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Thinking through the plan.\nChecking the next tool step.',
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+          messageType: 'thought',
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} isRequestInFlight={true} />
+    );
+
+    expect(host.textContent).toContain('Checking the next tool step.');
+    expect(host.querySelector('.assistant-text-glow')).not.toBeNull();
 
     await cleanup();
   });

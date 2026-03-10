@@ -723,9 +723,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const isSessionActive = useSessionStreamingStore(state => state.isActive);
-  const timelineStreamingText =
+  const rawTimelineStreamingText =
     streamingOutput && streamingOutput.length > 0 ? streamingOutput : slowTextFillerText;
-  const timelineStreamingTextIsSyntheticFiller =
+  const rawTimelineStreamingTextIsSyntheticFiller =
     (!streamingOutput || streamingOutput.length === 0) && slowTextFillerText.length > 0
       ? true
       : isStreamingOutputSyntheticFiller;
@@ -2733,6 +2733,40 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       })
     );
   }, [agent?.name, agentId, conversationFromStore, currentSession, initialSession]);
+  const hasAssistantThoughtAfterLastUser = useMemo(() => {
+    const visibleMessages = (sessionForTimeline.messages ?? []).filter(
+      message => message.hidden !== true
+    );
+    for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
+      const message = visibleMessages[i];
+      if (message.role === 'user') {
+        break;
+      }
+      if (message.role !== 'assistant') {
+        continue;
+      }
+      const metadata =
+        message.metadata && typeof message.metadata === 'object'
+          ? (message.metadata as Record<string, unknown>)
+          : null;
+      const metadataMessageType =
+        typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+      const isFinalAssistantMessage =
+        message.messageType === 'message' ||
+        metadataMessageType === 'message' ||
+        metadata?.fromRespondToUserTool === true;
+      if (!isFinalAssistantMessage) {
+        return true;
+      }
+    }
+    return false;
+  }, [sessionForTimeline.messages]);
+  const timelineStreamingText =
+    rawTimelineStreamingTextIsSyntheticFiller && hasAssistantThoughtAfterLastUser
+      ? ''
+      : rawTimelineStreamingText;
+  const timelineStreamingTextIsSyntheticFiller =
+    rawTimelineStreamingTextIsSyntheticFiller && !hasAssistantThoughtAfterLastUser;
 
   // Keep all voiceSessionStore reads/writes on the same stable key so mic toggles
   // don't dead-end when session identifiers are still transitioning (e.g. hidden/prewarm).
@@ -6151,6 +6185,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       isStreamingTextSyntheticFiller={timelineStreamingTextIsSyntheticFiller}
                       pendingToolApprovalOverride={visiblePendingApproval}
                       isRequestInFlight={loading}
+                      isChatActiveOverride={isChatActive}
                       showHiddenMessages={showHiddenMessages}
                       userMessageSentCounter={userMessageSentCounter}
                       onExamplePhraseSelect={onExamplePhraseSelect}
@@ -6207,6 +6242,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   isStreamingTextSyntheticFiller={timelineStreamingTextIsSyntheticFiller}
                   pendingToolApprovalOverride={visiblePendingApproval}
                   isRequestInFlight={loading}
+                  isChatActiveOverride={isChatActive}
                   showHiddenMessages={showHiddenMessages}
                   userMessageSentCounter={userMessageSentCounter}
                   // Optional callbacks and dialog state

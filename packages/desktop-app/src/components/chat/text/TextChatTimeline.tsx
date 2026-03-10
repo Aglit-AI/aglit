@@ -1061,6 +1061,7 @@ interface TextChatTimelineProps {
   showHiddenMessages?: boolean;
   userMessageSentCounter?: number;
   isRequestInFlight?: boolean;
+  isChatActiveOverride?: boolean;
   isSessionHydrating?: boolean;
   hasOlderHistory?: boolean;
   loadingOlderHistory?: boolean;
@@ -1463,6 +1464,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   showHiddenMessages = false,
   userMessageSentCounter,
   isRequestInFlight = false,
+  isChatActiveOverride,
   isSessionHydrating = false,
   hasOlderHistory = false,
   loadingOlderHistory = false,
@@ -1859,12 +1861,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       : '';
   const hasUserMessage = hasVisibleUserMessage;
   const hasLocalPendingRequest = isRequestInFlight && hasUserMessage;
+  const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
   // Show the thinking banner when session is active but no messages have arrived yet
   const showStreamingBanner =
-    (isSessionActive || hasLocalPendingRequest) &&
+    (sessionActivityActive || hasLocalPendingRequest) &&
     !wasSessionManuallyStopped &&
     !isAwaitingUserMessage &&
     (hasUserMessage || Boolean(streamingText?.trim().length));
+  const isAssistantTurnActive =
+    !wasSessionManuallyStopped &&
+    (sessionActivityActive ||
+      hasLocalPendingRequest ||
+      shouldShowPendingApprovalBanner ||
+      Boolean(streamingText?.trim().length));
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const timelineMessagePaddingClass = compactSizing ? 'px-1' : 'px-1 sm:px-3';
@@ -2255,10 +2264,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const scrollToTimelineEnd = useCallback(
     (behavior: 'smooth' | 'auto' = 'smooth') => {
-      if (!displayItems.length) {
-        return;
-      }
-
       const container = scrollContainerRef.current;
       if (!container) {
         return;
@@ -2439,7 +2444,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   ): React.JSX.Element | null => {
     const messageData = item.data as AssistantMessageWithChain;
     const isAssistant = messageData?.role === 'assistant';
-    const isLastTimelineEntry = index === displayItems.length - 1;
     const isLatest = Boolean(
       isAssistant &&
       latestAssistantMessage &&
@@ -2449,7 +2453,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       )
     );
     const isFinalAnswer = isAssistantFinalMessage(messageData as SessionMessage);
-    const isActivelyStreaming = isLatest && isSessionActive && isLastTimelineEntry;
+    const isActivelyStreaming = isLatest && !isFinalAnswer && isAssistantTurnActive;
     const shouldTruncate =
       isAssistant && !isFinalAnswer && !isActivelyStreaming && !showHiddenMessages;
 
@@ -2464,7 +2468,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         formatTimestamp={formatTimestamp}
         onToolBadgeClick={handleToolBadgeClick}
         onAssistantCardClick={handleAssistantCardClick}
-        isSessionActive={isSessionActive}
+        isSessionActive={isAssistantTurnActive}
         wasSessionManuallyStopped={wasSessionManuallyStopped}
         truncateToOneLine={shouldTruncate}
         agentName={agentName}
@@ -2607,13 +2611,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     -1
   );
   const hasAssistantAfterLastUser = lastAssistantIndex > lastUserIndex;
+  const shouldSuppressStreamingPreview =
+    hasAssistantAfterLastUser && !isStreamingTextSyntheticFiller;
   const hasStreamingText = Boolean(
     streamingText &&
     streamingText.trim().length > 0 &&
     !streamingText.trim().startsWith('{') &&
     !streamingText.trim().startsWith('[') &&
     !hidePrewarmStreaming &&
-    !hasAssistantAfterLastUser
+    !shouldSuppressStreamingPreview
   );
 
   // Strip TTS formatting and substitute knowledge variables for clean display
@@ -2621,13 +2627,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     ? stripAllTTSFormatting(streamingText, userInfoForSubstitution)
     : '';
 
-  const streamingPreviewVisible = Boolean(hasStreamingText && cleanStreamingText);
-
-  // Keep hook order stable across empty/non-empty timeline renders.
-  const showThinkingBanner =
-    showStreamingBanner &&
-    !shouldShowPendingApprovalBanner &&
-    (!streamingPreviewVisible || isStreamingTextSyntheticFiller);
   const latestRenderedAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i -= 1) {
       const item = displayItems[i];
@@ -2637,6 +2636,46 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return null;
   }, [displayItems]);
+  const latestRenderedAssistantIsThought = Boolean(
+    latestRenderedAssistantMessage &&
+    isAssistantThoughtMessage(latestRenderedAssistantMessage as SessionMessage)
+  );
+  const shouldHideSyntheticStreamingPreview =
+    isStreamingTextSyntheticFiller && latestRenderedAssistantIsThought;
+  const streamingPreviewVisible = Boolean(
+    hasStreamingText && cleanStreamingText && !shouldHideSyntheticStreamingPreview
+  );
+
+  // Keep hook order stable across empty/non-empty timeline renders.
+  const showThinkingBanner =
+    showStreamingBanner &&
+    !shouldShowPendingApprovalBanner &&
+    (!streamingPreviewVisible || isStreamingTextSyntheticFiller);
+  useLayoutEffect(() => {
+    if (!scrollContainerRef.current || !isAtBottom || loadingOlderHistory) {
+      return;
+    }
+    if (!displayItems.length && !showThinkingBanner && !streamingPreviewVisible) {
+      return;
+    }
+
+    const raf = requestAnimationFrame(() => {
+      scrollToTimelineEnd(
+        showThinkingBanner || streamingPreviewVisible || isStreaming ? 'auto' : 'smooth'
+      );
+    });
+
+    return () => cancelAnimationFrame(raf);
+  }, [
+    cleanStreamingText.length,
+    displayItems.length,
+    isAtBottom,
+    isStreaming,
+    loadingOlderHistory,
+    scrollToTimelineEnd,
+    showThinkingBanner,
+    streamingPreviewVisible,
+  ]);
   const latestRenderedAssistantKey = useMemo(() => {
     if (!latestRenderedAssistantMessage) {
       return null;

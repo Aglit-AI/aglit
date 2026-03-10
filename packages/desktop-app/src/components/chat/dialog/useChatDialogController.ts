@@ -419,6 +419,48 @@ const normalizeTextChatFillerPhrase = (phrase: string): string => {
 const areEquivalentTextChatFillerPhrases = (left: string, right: string): boolean =>
   normalizeTextChatFillerPhrase(left) === normalizeTextChatFillerPhrase(right);
 
+const hasAssistantThoughtAfterLastUser = (
+  messages:
+    | Array<{
+        role?: string;
+        hidden?: boolean;
+        messageType?: string;
+        metadata?: unknown;
+      }>
+    | null
+    | undefined
+): boolean => {
+  const visibleMessages = Array.isArray(messages)
+    ? messages.filter(message => message?.hidden !== true)
+    : [];
+  for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
+    const message = visibleMessages[i];
+    if (!message) {
+      continue;
+    }
+    if (message.role === 'user') {
+      break;
+    }
+    if (message.role !== 'assistant') {
+      continue;
+    }
+    const metadata =
+      message.metadata && typeof message.metadata === 'object'
+        ? (message.metadata as Record<string, unknown>)
+        : null;
+    const metadataMessageType =
+      typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+    const isFinalAssistantMessage =
+      message.messageType === 'message' ||
+      metadataMessageType === 'message' ||
+      metadata?.fromRespondToUserTool === true;
+    if (!isFinalAssistantMessage) {
+      return true;
+    }
+  }
+  return false;
+};
+
 type QueuedTodoSnapshot = {
   items: SessionTodoItem[];
   pendingCount: number;
@@ -5128,6 +5170,26 @@ export function useChatDialogController({
     }
 
     const currentOutput = streamingOutputRef.current;
+    const sessionAlreadyHasAssistantThought = hasAssistantThoughtAfterLastUser(
+      currentSession?.messages as
+        | Array<{
+            role?: string;
+            hidden?: boolean;
+            messageType?: string;
+            metadata?: unknown;
+          }>
+        | undefined
+    );
+
+    if (sessionAlreadyHasAssistantThought) {
+      syntheticFillerTextRef.current = null;
+      if (isSyntheticFillerOutput(currentOutput)) {
+        setStreamingOutput('');
+      }
+      setSlowTextFillerText('');
+      fillerRotationIndexRef.current = 0;
+      return;
+    }
 
     if (!shouldRunSlowFillers && isSyntheticFillerOutput(currentOutput)) {
       syntheticFillerTextRef.current = null;
