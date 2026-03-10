@@ -4487,6 +4487,34 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const ORPHANED_EXECUTION_MIN_AGE_MS = 90_000;
+    const normalizeBrowserTarget = (value: unknown): string | null => {
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(Math.trunc(value));
+      }
+      return null;
+    };
+    const buildCustomWebFallbackHint = (params: {
+      toolName: string;
+      tabId: string | null;
+      windowId: string | null;
+    }): string | null => {
+      if (!/^custom_web_/i.test(params.toolName)) {
+        return null;
+      }
+      if (params.tabId) {
+        return `Fallback hint: use p1_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
+      }
+      if (params.windowId) {
+        return `Fallback hint: use p1_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
+      }
+      return 'Fallback hint: use p1_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of retrying the same custom tool immediately.';
+    };
+
     const toolExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;
     const toolExecutionId = typeof toolExecutionIdRaw === 'string' ? toolExecutionIdRaw.trim() : '';
     if (!toolExecutionId) {
@@ -4607,12 +4635,62 @@ export class SystemToolsProvider {
         : typeof metadata.resolvedToolId === 'string'
           ? metadata.resolvedToolId
           : 'unknown';
+    const requestArgs =
+      request.arguments && typeof request.arguments === 'object'
+        ? (request.arguments as Record<string, unknown>)
+        : {};
+    const tabId = normalizeBrowserTarget(requestArgs.tabId);
+    const windowId = normalizeBrowserTarget(requestArgs.windowId);
+    const fallbackHint = buildCustomWebFallbackHint({ toolName, tabId, windowId });
+    const toolRecordAgeMs = Math.max(0, Date.now() - latestMatch.mtimeMs);
+    const isToolExecutionStillActive =
+      typeof (this.agentService as any)?.isToolExecutionActiveForSession === 'function'
+        ? (this.agentService as any).isToolExecutionActiveForSession(sessionId, toolExecutionId)
+        : null;
+
+    const orphanedExecutionDetected =
+      isExecuting &&
+      isToolExecutionStillActive === false &&
+      toolRecordAgeMs >= ORPHANED_EXECUTION_MIN_AGE_MS;
+
+    if (orphanedExecutionDetected) {
+      const orphanedMessage = [
+        `Execution appears orphaned after ${(toolRecordAgeMs / 1000).toFixed(1)}s (isExecuting=true but no active execution is registered).`,
+        `toolExecutionId: ${toolExecutionId}`,
+        `tool: ${toolName}`,
+        fallbackHint || null,
+        'Treat this as a terminal failure and recover now.',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      try {
+        const nextMetadata = {
+          ...metadata,
+          isExecuting: false,
+          orphanedExecution: true,
+          completedAt: new Date().toISOString(),
+        };
+        const nextRecord = {
+          ...parsed,
+          isError: true,
+          response: {
+            isError: true,
+            content: [{ type: 'text', text: orphanedMessage }],
+          },
+          metadata: nextMetadata,
+        };
+        await fs.promises.writeFile(toolUseFilePath, JSON.stringify(nextRecord, null, 2), 'utf-8');
+      } catch {
+        // Best effort only: surface the orphaned hint even if persistence fails.
+      }
+    }
 
     const stillRunningNotice = isExecuting
       ? [
           'Tool is still executing. This is not a completed result.',
           'Next step: call p1_system action="wait" with the same tool_execution_id, then call action="view_tool_result" again after wait returns.',
           'Do not start a duplicate fallback for the same user request unless this tool later finishes with an actual error or the user asks for an alternate approach.',
+          fallbackHint || null,
         ].join(' ')
       : null;
 
@@ -4623,11 +4701,24 @@ export class SystemToolsProvider {
       sessionId,
       toolExecutionId,
       toolName,
-      isExecuting,
-      isError,
+      isExecuting: orphanedExecutionDetected ? false : isExecuting,
+      isError: orphanedExecutionDetected ? true : isError,
       toolUseFilePath,
-      responsePreview: isExecuting ? stillRunningNotice : previewText,
+      responsePreview: orphanedExecutionDetected
+        ? `Execution appears orphaned and has been marked as failed. ${fallbackHint ?? ''}`.trim()
+        : isExecuting
+          ? stillRunningNotice
+          : previewText,
       ...(stillRunningNotice ? { nextStepHint: stillRunningNotice } : {}),
+      ...(orphanedExecutionDetected
+        ? {
+            orphanedExecution: true,
+            nextStepHint:
+              `Treat this execution as failed and recover now.` +
+              (fallbackHint ? ` ${fallbackHint}` : ''),
+          }
+        : {}),
+      ...(fallbackHint ? { fallbackHint } : {}),
       ...(assistantMessage ? { assistantMessage } : {}),
       ...(parsedPayload ? { responsePayload: parsedPayload } : {}),
     };

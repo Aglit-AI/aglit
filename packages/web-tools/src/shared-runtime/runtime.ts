@@ -27,8 +27,24 @@ type IpcResponse =
   | { id: string; ok: boolean; result?: unknown; error?: string };
 
 const HANDSHAKE_TYPE = 'handshake';
-const IPC_CONNECT_TIMEOUT_MS = 10_000;
-const IPC_HANDSHAKE_TIMEOUT_MS = 10_000;
+const parseTimeoutMs = (value: string | undefined, fallbackMs: number): number => {
+  if (!value || !value.trim()) {
+    return fallbackMs;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallbackMs;
+  }
+  return Math.max(1_000, Math.floor(parsed));
+};
+const IPC_CONNECT_TIMEOUT_MS = parseTimeoutMs(
+  process.env.AGLIT_LOCAL_SDK_IPC_CONNECT_TIMEOUT_MS,
+  15_000
+);
+const IPC_HANDSHAKE_TIMEOUT_MS = parseTimeoutMs(
+  process.env.AGLIT_LOCAL_SDK_IPC_HANDSHAKE_TIMEOUT_MS,
+  15_000
+);
 
 const defaultUserDataPath = (): string => {
   const isDevMode =
@@ -743,6 +759,15 @@ const buildContinuationHint = (windowId?: string, tabId?: string): string => {
   return 'Debug using the existing tab/window context and continue where the failure happened. Do not restart from scratch.';
 };
 
+const buildBrowserFallbackHint = (windowId?: string, tabId?: string): string => {
+  const target = tabId
+    ? `tabId="${tabId}"`
+    : windowId
+      ? `windowId="${windowId}"`
+      : 'the current provider tab';
+  return `Fallback: use p1_browser on ${target} to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of restarting the same custom tool call.`;
+};
+
 export const getWebToolRuntimeState = (): {
   windowId?: string;
   tabId?: string;
@@ -845,6 +870,8 @@ export const finalizeWebToolOutput = <T extends object>(
   tabId?: string;
   childToolErrors?: WebToolChildError[];
   continuationHint?: string;
+  browserFallbackHint?: string;
+  nextStepHint?: string;
   recoveryContextFile?: WebToolRecoveryContextFileRef;
 } => {
   const normalized: Record<string, unknown> = { ...(output as Record<string, unknown>) };
@@ -871,6 +898,8 @@ export const finalizeWebToolOutput = <T extends object>(
   if (webToolExecutionState.childToolErrors.length > 0) {
     normalized.childToolErrors = [...webToolExecutionState.childToolErrors];
     normalized.continuationHint = buildContinuationHint(resolvedWindowId, resolvedTabId);
+    normalized.browserFallbackHint = buildBrowserFallbackHint(resolvedWindowId, resolvedTabId);
+    normalized.nextStepHint = normalized.browserFallbackHint;
 
     const latest =
       webToolExecutionState.childToolErrors[webToolExecutionState.childToolErrors.length - 1];
@@ -879,13 +908,21 @@ export const finalizeWebToolOutput = <T extends object>(
     const latestAction = latest.action ? ` (${latest.action})` : '';
     const childSummary = `Child tool failure: ${latest.toolName}${latestAction}${latestTabId ? ` on tabId="${latestTabId}"` : latestWindowId ? ` on windowId="${latestWindowId}"` : ''}: ${latest.message}`;
     const existingError = toNonEmptyString(normalized.error);
+    const browserFallbackHint = buildBrowserFallbackHint(
+      latestWindowId,
+      latestTabId || resolvedTabId
+    );
     if (existingError && !existingError.includes('Child tool failure:')) {
-      normalized.error = `${existingError}\n${childSummary}\n${buildContinuationHint(latestWindowId, latestTabId || resolvedTabId)}`;
+      normalized.error = `${existingError}\n${childSummary}\n${buildContinuationHint(latestWindowId, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
     } else if (!existingError && normalized.success === false) {
-      normalized.error = `${childSummary}\n${buildContinuationHint(latestWindowId, latestTabId || resolvedTabId)}`;
+      normalized.error = `${childSummary}\n${buildContinuationHint(latestWindowId, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
     }
   } else if (normalized.success === false) {
     normalized.continuationHint = buildContinuationHint(resolvedWindowId, resolvedTabId);
+    normalized.browserFallbackHint = buildBrowserFallbackHint(resolvedWindowId, resolvedTabId);
+    if (!toNonEmptyString(normalized.nextStepHint)) {
+      normalized.nextStepHint = normalized.browserFallbackHint;
+    }
   }
 
   const recoveryContext = buildRecoveryContext(
@@ -903,6 +940,8 @@ export const finalizeWebToolOutput = <T extends object>(
     tabId?: string;
     childToolErrors?: WebToolChildError[];
     continuationHint?: string;
+    browserFallbackHint?: string;
+    nextStepHint?: string;
     recoveryContextFile?: WebToolRecoveryContextFileRef;
   };
 };

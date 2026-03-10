@@ -123,6 +123,17 @@ const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
   p1_device: 'use device tools',
   p1_camera: 'use the camera',
 };
+type LocalCodingProvider = 'codex' | 'claude' | 'gemini';
+const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
+  codex: 'Codex CLI',
+  claude: 'Claude Code CLI',
+  gemini: 'Gemini CLI',
+};
+const LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS = [
+  'Use {provider} (not another provider) to create a website about potatoes in a fresh local project folder, build a polished homepage with a hero section and potato fact cards, then launch the local dev server, open localhost in a browser, and keep it running so I can preview it.',
+  'Use {provider} to scaffold and implement a potato-themed website with a modern layout, at least three interactive sections, and clean styling, then run it locally, open the localhost URL in the browser for me, and leave the dev server active.',
+] as const;
+const ROOT_AGENT_DYNAMIC_LOCAL_DEV_PROMPT_TAGS = ['hero', 'local_dev', 'provider_cli_suggestion'];
 
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
@@ -637,6 +648,9 @@ const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
   parsedDeferredRecoveryTimeout ?? DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS;
 const GEMINI_MIN_TOOL_DURATION_MS = 2_000;
 const GEMINI_PRO_STATUS_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS = 15_000;
+const DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 120_000;
+const MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 180_000;
 
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
@@ -901,34 +915,11 @@ export class AgentManagementService {
     if (toolId === 'p1_custom' && action === 'invoke') {
       const targetToolId =
         typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name.trim() : '';
-      const payload =
-        toolArgs?.payload && typeof toolArgs.payload === 'object'
-          ? (toolArgs.payload as Record<string, unknown>)
-          : null;
-
-      const parsePositiveNumber = (value: unknown): number | null => {
-        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-          return null;
-        }
-        return Math.floor(value);
-      };
-
-      const hintedLongWaitMs =
-        parsePositiveNumber(toolArgs?.timeoutMs) ??
-        parsePositiveNumber(payload?.timeoutMs) ??
-        parsePositiveNumber(payload?.resultWaitMs) ??
-        parsePositiveNumber(payload?.generationTimeoutMs) ??
-        parsePositiveNumber(payload?.downloadResultTimeoutMs) ??
-        parsePositiveNumber(payload?.maxWaitMs);
 
       if (/^custom_web_/i.test(targetToolId)) {
-        // Website-backed custom tools routinely need longer than 10s for browser startup,
-        // auth redirects, and first-page readiness. Returning a deferred error that quickly
-        // makes agents treat healthy runs as failures.
-        if (hintedLongWaitMs !== null) {
-          return Math.max(90_000, Math.min(hintedLongWaitMs + 30_000, 5 * 60_000));
-        }
-        return 120_000;
+        // Keep web custom tools responsive: return deferred status quickly and let the
+        // background execution continue while the agent polls/checks progress.
+        return DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS;
       }
     }
 
@@ -974,8 +965,16 @@ export class AgentManagementService {
       parsePositiveNumber(toolArgs?.timeoutMs) ??
       parsePositiveNumber(payload?.timeoutMs) ??
       parsePositiveNumber(payload?.generationTimeoutMs) ??
+      parsePositiveNumber(payload?.downloadResultTimeoutMs) ??
+      parsePositiveNumber(payload?.resultWaitMs) ??
       parsePositiveNumber(payload?.maxWaitMs);
     if (explicitLongTimeoutMs !== null && explicitLongTimeoutMs >= 120_000) {
+      if (/^custom_web_/i.test(targetToolId)) {
+        return Math.min(
+          MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS,
+          Math.max(DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS, explicitLongTimeoutMs + 15_000)
+        );
+      }
       return null;
     }
 
@@ -984,7 +983,7 @@ export class AgentManagementService {
       return null;
     }
     if (/^custom_web_/i.test(targetToolId)) {
-      return null;
+      return DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS;
     }
 
     return Math.max(5_000, DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS * 1000);
@@ -2666,7 +2665,64 @@ try {
       );
     });
 
-    return { ...agent, examplePhrases: patchedPhrases };
+    const patchedWithDynamic = this.appendDynamicRootAgentLocalDevPrompt(patchedPhrases);
+    return { ...agent, examplePhrases: patchedWithDynamic };
+  }
+
+  private appendDynamicRootAgentLocalDevPrompt(
+    phrases: AgentExamplePhrase[]
+  ): AgentExamplePhrase[] {
+    if (!Array.isArray(phrases) || phrases.length === 0) {
+      return phrases;
+    }
+
+    const installedProviders = this.detectInstalledLocalCodingProviders();
+    if (installedProviders.length === 0) {
+      return phrases;
+    }
+
+    const providerIndex = crypto.randomInt(installedProviders.length);
+    const selectedProvider = installedProviders[providerIndex];
+    const providerLabel = LOCAL_CODING_PROVIDER_LABELS[selectedProvider];
+    const variantIndex = crypto.randomInt(LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS.length);
+    const phrase = LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS[variantIndex]
+      .replace('{provider}', providerLabel)
+      .trim();
+
+    if (!phrase) {
+      return phrases;
+    }
+
+    const normalized = phrase.toLowerCase();
+    const exists = phrases.some(entry => {
+      const value = typeof entry?.phrase === 'string' ? entry.phrase.trim().toLowerCase() : '';
+      return value.length > 0 && value === normalized;
+    });
+    if (exists) {
+      return phrases;
+    }
+
+    return [{ phrase, tags: [...ROOT_AGENT_DYNAMIC_LOCAL_DEV_PROMPT_TAGS] }, ...phrases];
+  }
+
+  private detectInstalledLocalCodingProviders(): LocalCodingProvider[] {
+    const providers: LocalCodingProvider[] = [];
+    const pushIfInstalled = (provider: LocalCodingProvider, resolver: () => string) => {
+      try {
+        const resolved = resolver();
+        if (typeof resolved === 'string' && resolved.trim().length > 0) {
+          providers.push(provider);
+        }
+      } catch {
+        // Provider CLI path unresolved; treat as not installed.
+      }
+    };
+
+    pushIfInstalled('codex', () => PathManager.getCodexCliPath());
+    pushIfInstalled('claude', () => PathManager.getClaudeCliPath());
+    pushIfInstalled('gemini', () => PathManager.getGeminiCliPath());
+
+    return providers;
   }
 
   private async purgeSystemAgentVersionsFromHistory(): Promise<void> {
@@ -5708,6 +5764,16 @@ try {
       }
     }
     return false;
+  }
+
+  public isToolExecutionActiveForSession(
+    sessionId: string | undefined,
+    toolExecutionId: string | null
+  ): boolean {
+    if (!sessionId || !toolExecutionId) {
+      return false;
+    }
+    return this.activeToolExecutions.get(sessionId)?.has(toolExecutionId) === true;
   }
 
   public cancelActiveToolExecutions(

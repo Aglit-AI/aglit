@@ -14,6 +14,7 @@ const DEFAULT_WAIT_SECONDS = 5;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const MIN_POLL_INTERVAL_MS = 25;
 const MAX_POLL_INTERVAL_MS = 5000;
+const ORPHANED_EXECUTION_MIN_AGE_MS = 90_000;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -53,6 +54,77 @@ function summarizeToolResponse(response: unknown, maxChars: number = 2000): stri
     return String(response).slice(0, maxChars);
   }
 }
+
+const normalizeIdentifier = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(Math.trunc(value));
+  }
+  return null;
+};
+
+const buildCustomWebFallbackHint = (params: {
+  toolName: string | null;
+  tabId: string | null;
+  windowId: string | null;
+}): string | null => {
+  if (!params.toolName || !/^custom_web_/i.test(params.toolName)) {
+    return null;
+  }
+  if (params.tabId) {
+    return `Fallback hint: use p1_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
+  }
+  if (params.windowId) {
+    return `Fallback hint: use p1_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
+  }
+  return 'Fallback hint: use p1_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of re-running the same custom_web tool blindly.';
+};
+
+const resolveToolRecordAgeMs = (
+  parsed: Record<string, unknown>,
+  toolUseFilePath: string | null
+): number | null => {
+  const timestamp = typeof parsed.timestamp === 'string' ? Date.parse(parsed.timestamp) : NaN;
+  if (Number.isFinite(timestamp)) {
+    return Math.max(0, Date.now() - timestamp);
+  }
+  if (!toolUseFilePath) {
+    return null;
+  }
+  try {
+    const stat = fs.statSync(toolUseFilePath);
+    return Math.max(0, Date.now() - stat.mtimeMs);
+  } catch {
+    return null;
+  }
+};
+
+const markToolExecutionOrphaned = async (
+  parsed: Record<string, unknown>,
+  toolUseFilePath: string,
+  message: string
+): Promise<void> => {
+  const metadata =
+    parsed.metadata && typeof parsed.metadata === 'object'
+      ? ({ ...(parsed.metadata as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+  metadata.isExecuting = false;
+  metadata.orphanedExecution = true;
+  metadata.completedAt = new Date().toISOString();
+  const nextRecord = {
+    ...parsed,
+    isError: true,
+    response: {
+      isError: true,
+      content: [{ type: 'text', text: message }],
+    },
+    metadata,
+  };
+  await fs.promises.writeFile(toolUseFilePath, JSON.stringify(nextRecord, null, 2), 'utf-8');
+};
 
 async function findToolUseFilePath(params: {
   sessionPath: string;
@@ -157,6 +229,8 @@ export class WaitTool extends BaseTool {
       let lastKnownIsExecuting: boolean | null = null;
       let lastKnownIsError: boolean | null = null;
       let lastKnownToolName: string | null = null;
+      let lastKnownTabId: string | null = null;
+      let lastKnownWindowId: string | null = null;
 
       while (Date.now() < deadline) {
         if (!toolUseFilePath) {
@@ -180,6 +254,10 @@ export class WaitTool extends BaseTool {
               parsed?.metadata && typeof parsed.metadata === 'object' ? parsed.metadata : {};
             const isExecuting = metadata?.isExecuting === true;
             const isError = parsed?.isError === true || parsed?.response?.isError === true;
+            const requestArgs =
+              parsed?.request?.arguments && typeof parsed.request.arguments === 'object'
+                ? (parsed.request.arguments as Record<string, unknown>)
+                : {};
             const resolvedToolName =
               typeof parsed?.request?.toolName === 'string'
                 ? parsed.request.toolName
@@ -190,6 +268,63 @@ export class WaitTool extends BaseTool {
             lastKnownIsExecuting = isExecuting;
             lastKnownIsError = isError;
             lastKnownToolName = resolvedToolName;
+            lastKnownTabId = normalizeIdentifier(requestArgs.tabId) || lastKnownTabId;
+            lastKnownWindowId = normalizeIdentifier(requestArgs.windowId) || lastKnownWindowId;
+
+            if (isExecuting) {
+              const agentService =
+                (container.isRegistered('AgentManagementService')
+                  ? (container.resolve('AgentManagementService') as {
+                      isToolExecutionActiveForSession?: (
+                        sessionId: string,
+                        toolExecutionId: string
+                      ) => boolean;
+                    })
+                  : null) ?? null;
+              const isStillActive =
+                typeof agentService?.isToolExecutionActiveForSession === 'function'
+                  ? agentService.isToolExecutionActiveForSession(sessionId, toolExecutionId)
+                  : null;
+              const ageMs = resolveToolRecordAgeMs(
+                parsed as Record<string, unknown>,
+                toolUseFilePath
+              );
+              if (
+                isStillActive === false &&
+                ageMs !== null &&
+                ageMs >= ORPHANED_EXECUTION_MIN_AGE_MS
+              ) {
+                const fallbackHint =
+                  buildCustomWebFallbackHint({
+                    toolName: resolvedToolName,
+                    tabId: lastKnownTabId,
+                    windowId: lastKnownWindowId,
+                  }) ?? '';
+                const orphanedMessage = [
+                  `Tool execution appears orphaned after ${(ageMs / 1000).toFixed(1)}s (isExecuting=true but no active execution is registered).`,
+                  `tool_execution_id: ${toolExecutionId}`,
+                  resolvedToolName ? `tool: ${resolvedToolName}` : null,
+                  fallbackHint || null,
+                  'Treat this execution as failed and continue with recovery.',
+                ]
+                  .filter(Boolean)
+                  .join('\n');
+                if (toolUseFilePath) {
+                  await markToolExecutionOrphaned(
+                    parsed as Record<string, unknown>,
+                    toolUseFilePath,
+                    orphanedMessage
+                  ).catch(() => undefined);
+                }
+                return this.createErrorResult(orphanedMessage, {
+                  windowId: 'system',
+                  toolExecutionId,
+                  toolUseFilePath,
+                  isExecuting: false,
+                  orphanedExecution: true,
+                });
+              }
+            }
 
             if (metadata?.isExecuting === false) {
               const actualWaitMs = Date.now() - startTime;
@@ -289,6 +424,11 @@ export class WaitTool extends BaseTool {
         `isExecuting: ${lastKnownIsExecuting === null ? 'unknown' : String(lastKnownIsExecuting)}`,
         lastKnownIsError === null ? null : `lastKnownIsError: ${String(lastKnownIsError)}`,
         toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
+        buildCustomWebFallbackHint({
+          toolName: lastKnownToolName,
+          tabId: lastKnownTabId,
+          windowId: lastKnownWindowId,
+        }) || null,
         `Call p1_system wait again (or use a larger seconds) to keep waiting.`,
       ].filter(Boolean) as string[];
 

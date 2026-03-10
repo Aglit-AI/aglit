@@ -526,6 +526,70 @@ describe('SystemToolsProvider voice helpers', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('marks stale isExecuting records as orphaned failures with browser fallback guidance', async () => {
+    const provider = createProviderWithStubs({
+      agentService: {
+        isToolExecutionActiveForSession: jest.fn().mockReturnValue(false) as any,
+      } as any,
+    });
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `tool-result-orphaned-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-tool-orphaned';
+    const toolExecutionId = 'exec-orphaned';
+    const toolUseDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    const toolUseFilePath = path.join(toolUseDir, `2026-02-18T00-00-00Z_${toolExecutionId}.json`);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        toolUseFilePath,
+        JSON.stringify(
+          {
+            request: {
+              toolName: 'custom_web_chatgpt',
+              arguments: { action: 'edit_image', tabId: 'tab-123' },
+            },
+            response: {
+              content: [{ type: 'text', text: '{}' }],
+              isError: false,
+            },
+            isError: false,
+            metadata: { isExecuting: true },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+      const staleDate = new Date(Date.now() - 5 * 60 * 1000);
+      fs.utimesSync(toolUseFilePath, staleDate, staleDate);
+
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'view_tool_result', toolExecutionId },
+        { id: 'exec-view-orphaned', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.action).toBe('view_tool_result');
+      expect(payload.isExecuting).toBe(false);
+      expect(payload.isError).toBe(true);
+      expect(payload.orphanedExecution).toBe(true);
+      expect(payload.nextStepHint).toContain('Treat this execution as failed');
+      expect(payload.fallbackHint).toContain('p1_browser');
+
+      const updated = JSON.parse(fs.readFileSync(toolUseFilePath, 'utf-8'));
+      expect(updated.metadata.isExecuting).toBe(false);
+      expect(updated.metadata.orphanedExecution).toBe(true);
+      expect(updated.isError).toBe(true);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('SystemToolsProvider approval gating', () => {

@@ -22,6 +22,42 @@ const IMAGE_TO_3D_MESHY_BOOST = 900;
 const stripToolExecutionIdSuffix = (value: string): string =>
   value.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
 
+const normalizeBrowserTarget = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(Math.trunc(value));
+  }
+  return null;
+};
+
+const buildCustomWebBrowserFallbackHint = (params: {
+  toolName: string;
+  tabId: string | null;
+  windowId: string | null;
+  continuationHint: string | null;
+  browserFallbackHint: string | null;
+}): string | null => {
+  if (!/^custom_web_/i.test(params.toolName)) {
+    return null;
+  }
+  if (params.browserFallbackHint) {
+    return params.browserFallbackHint;
+  }
+  if (params.tabId) {
+    return `Fallback: use p1_browser on tabId="${params.tabId}" to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of immediately retrying the same custom tool call.`;
+  }
+  if (params.windowId) {
+    return `Fallback: use p1_browser on windowId="${params.windowId}" to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of immediately retrying the same custom tool call.`;
+  }
+  if (params.continuationHint) {
+    return `${params.continuationHint} Then use p1_browser to finish from the current page rather than restarting.`;
+  }
+  return 'Fallback: use p1_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of immediately retrying the same custom tool call.';
+};
+
 interface ParameterInfo {
   name: string;
   type: string;
@@ -425,6 +461,27 @@ export class CustomTool {
         hasAgentToolError ||
         (hasNonZeroExitCode && !recoveredFromNonZeroExit) ||
         parsedSuccessFalse;
+      const parsedResultRecord =
+        parsedResult && typeof parsedResult === 'object'
+          ? (parsedResult as Record<string, unknown>)
+          : null;
+      const tabId = normalizeBrowserTarget(parsedResultRecord?.tabId);
+      const windowId = normalizeBrowserTarget(parsedResultRecord?.windowId);
+      const continuationHint =
+        typeof parsedResultRecord?.continuationHint === 'string'
+          ? parsedResultRecord.continuationHint.trim()
+          : null;
+      const browserFallbackHint =
+        typeof parsedResultRecord?.browserFallbackHint === 'string'
+          ? parsedResultRecord.browserFallbackHint.trim()
+          : null;
+      const recoveryHint = buildCustomWebBrowserFallbackHint({
+        toolName,
+        tabId,
+        windowId,
+        continuationHint: continuationHint || null,
+        browserFallbackHint: browserFallbackHint || null,
+      });
 
       const invokeOutput: Record<string, unknown> = {
         action: 'invoke',
@@ -434,6 +491,11 @@ export class CustomTool {
       };
       if (invokeFailed) {
         invokeOutput.error = resultText;
+        if (recoveryHint) {
+          invokeOutput.nextStepHint = recoveryHint;
+        }
+      } else if (recoveryHint) {
+        invokeOutput.nextStepHint = recoveryHint;
       }
 
       return {
