@@ -9,6 +9,11 @@ import { TestHarness } from '@aglit-ai/testing';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import {
+  cleanupTrackedBrowserTabs,
+  createBrowserTabCleanupTracker,
+  trackBrowserResult,
+} from '../shared/e2e-tab-cleanup.js';
 
 const harness = new TestHarness();
 
@@ -19,6 +24,18 @@ const TOOL_WAIT_SECONDS = 300;
 const DEFERRED_WAIT_MAX_ATTEMPTS = 4;
 const DEFERRED_WAIT_RETRY_DELAY_MS = 5000;
 const SESSION_ID = `chatgpt-to-grok-video-e2e-${Date.now().toString(36)}`;
+const tabCleanupTracker = createBrowserTabCleanupTracker();
+let testAgentId = 'root-agent';
+
+async function cleanupHarness(): Promise<void> {
+  await cleanupTrackedBrowserTabs({
+    harness,
+    tracker: tabCleanupTracker,
+    agentId: testAgentId,
+    sessionId: SESSION_ID,
+  });
+  await harness.cleanup();
+}
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -336,7 +353,9 @@ async function invokeCustomTool(
     const errorText = result.error || 'Invoke failed';
     const deferredExecutionId = extractToolExecutionId(errorText);
     if (deferredExecutionId) {
-      return await waitForDeferredToolResult(testAgentId, deferredExecutionId);
+      const deferredResult = await waitForDeferredToolResult(testAgentId, deferredExecutionId);
+      trackBrowserResult(tabCleanupTracker, deferredResult);
+      return deferredResult;
     }
     throw new Error(errorText);
   }
@@ -348,10 +367,13 @@ async function invokeCustomTool(
       typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
     const deferredExecutionId = extractToolExecutionId(errorText);
     if (deferredExecutionId) {
-      return await waitForDeferredToolResult(testAgentId, deferredExecutionId);
+      const deferredResult = await waitForDeferredToolResult(testAgentId, deferredExecutionId);
+      trackBrowserResult(tabCleanupTracker, deferredResult);
+      return deferredResult;
     }
     throw new Error(errorText);
   }
+  trackBrowserResult(tabCleanupTracker, parsedResult);
   return parsedResult;
 }
 
@@ -362,7 +384,7 @@ async function main() {
   const available = await harness.ensureServerAvailable({ attempts: 10, delayMs: 1000 });
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
-    await harness.cleanup();
+    await cleanupHarness();
     process.exit(1);
   }
 
@@ -371,7 +393,7 @@ async function main() {
     toolIds: ['p1_custom', 'p1_browser', 'p1_desktop', 'p1_file', 'p1_system'],
     hidden: true,
   });
-  const testAgentId = agent.id;
+  testAgentId = agent.id;
 
   try {
     const chatgptOpen = await invokeCustomTool(testAgentId, 'custom_web_chatgpt', {
@@ -475,12 +497,12 @@ async function main() {
     console.log('='.repeat(40));
     console.log('✅ PASS');
   } finally {
-    await harness.cleanup();
+    await cleanupHarness();
   }
 }
 
 main().catch(async error => {
   console.error('❌ FAIL:', error instanceof Error ? error.message : String(error));
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(1);
 });

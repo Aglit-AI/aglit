@@ -6,9 +6,34 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  cleanupTrackedBrowserTabs,
+  createBrowserTabCleanupTracker,
+  trackBrowserResult,
+} from '../shared/e2e-tab-cleanup.js';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 45000;
+const TOOL_TIMEOUT_MS = Number(process.env.AGLIT_E2E_TOOL_TIMEOUT_MS || 60_000);
+const TOOL_WAIT_SECONDS = Number(process.env.AGLIT_E2E_WAIT_SECONDS || 90);
+const DEFERRED_WAIT_RETRY_DELAY_MS = 1000;
+const TRANSIENT_INVOKE_MAX_RETRIES = 2;
+const TRANSIENT_INVOKE_RETRY_DELAY_MS = 400;
+const SESSION_ID = `custom-suno-e2e-${Date.now().toString(36)}`;
+const tabCleanupTracker = createBrowserTabCleanupTracker();
+let testAgentId = 'root-agent';
+
+async function cleanupHarness(): Promise<void> {
+  await cleanupTrackedBrowserTabs({
+    harness,
+    tracker: tabCleanupTracker,
+    agentId: testAgentId,
+    sessionId: SESSION_ID,
+  });
+  await harness.cleanup();
+}
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -62,26 +87,250 @@ function unwrapNestedResult(parsed: any): any {
   return normalizeParsedResult(typeof value === 'string' ? stripExecutionIdSuffix(value) : value);
 }
 
+function extractToolExecutionId(text: string): string | undefined {
+  const directMatch = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (directMatch?.[1]) return directMatch[1];
+  const inlineMatch = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  if (inlineMatch?.[1]) return inlineMatch[1];
+  return undefined;
+}
+
+function isToolTimeoutText(text: string): boolean {
+  return /timed out after \d+ms/i.test(text || '');
+}
+
+function getUserDataPath(): string {
+  const home = os.homedir();
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'Aglit AI (Dev)');
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    return path.join(appData, 'Aglit AI (Dev)');
+  }
+  return path.join(home, '.config', 'Aglit AI (Dev)');
+}
+
+function extractExecutionIdFromToolUseFileName(fileName: string): string | undefined {
+  const match = fileName.match(/_([0-9a-f-]{36})\.json$/i);
+  return match?.[1];
+}
+
+function findLatestPendingCustomExecutionId(): string | undefined {
+  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  if (!fs.existsSync(toolUseDir)) return undefined;
+  const files = fs
+    .readdirSync(toolUseDir)
+    .filter(name => name.endsWith('.json'))
+    .map(name => {
+      const filePath = path.join(toolUseDir, name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs.statSync(filePath).mtimeMs;
+      } catch {
+        mtimeMs = 0;
+      }
+      return { name, filePath, mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  for (const file of files) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file.filePath, 'utf-8')) as any;
+      const toolName = parsed?.request?.arguments?.x_aglit_tool_name;
+      if (toolName !== 'custom_web_suno') continue;
+      const responseText = parsed?.response?.content?.[0]?.text;
+      const isPending =
+        responseText === 'PENDING_EXECUTION' || parsed?.metadata?.isExecuting === true;
+      if (!isPending) continue;
+      const executionId =
+        extractToolExecutionId(String(responseText || '')) ||
+        parsed?.response?._meta?.executionId ||
+        extractExecutionIdFromToolUseFileName(file.name);
+      if (typeof executionId === 'string' && executionId.trim()) {
+        return executionId.trim();
+      }
+    } catch {
+      // Ignore malformed tool-use files.
+    }
+  }
+  return undefined;
+}
+
+async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
+  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  const startedAt = Date.now();
+  const maxWaitMs = TOOL_WAIT_SECONDS * 1000;
+  let lastObservedMtimeMs = 0;
+  let lastObservedAtMs = startedAt;
+
+  while (Date.now() - startedAt <= maxWaitMs) {
+    if (fs.existsSync(toolUseDir)) {
+      const files = fs
+        .readdirSync(toolUseDir)
+        .filter(name => name.endsWith('.json') && name.includes(toolExecutionId))
+        .map(name => path.join(toolUseDir, name));
+
+      for (const filePath of files) {
+        try {
+          const stat = fs.statSync(filePath);
+          const currentMtimeMs = Number.isFinite(stat.mtimeMs) ? stat.mtimeMs : 0;
+          if (currentMtimeMs > lastObservedMtimeMs) {
+            lastObservedMtimeMs = currentMtimeMs;
+            lastObservedAtMs = Date.now();
+          }
+
+          const raw = fs.readFileSync(filePath, 'utf-8');
+          const record = JSON.parse(raw) as any;
+          const responseText = record?.response?.content?.[0]?.text;
+          const isExecuting = record?.metadata?.isExecuting === true;
+
+          if (typeof responseText === 'string' && responseText.trim().length > 0) {
+            if (responseText === 'PENDING_EXECUTION' || isExecuting) {
+              continue;
+            }
+            return unwrapNestedResult(responseText);
+          }
+        } catch {
+          // Ignore transient parse/read errors while the tool-use file is still being written.
+        }
+      }
+    }
+
+    if (Date.now() - lastObservedAtMs >= 20_000) {
+      throw new Error(
+        `Deferred tool execution ${toolExecutionId} appears stalled (no session updates for 20s).`
+      );
+    }
+    await new Promise(resolve => setTimeout(resolve, DEFERRED_WAIT_RETRY_DELAY_MS));
+  }
+
+  throw new Error(`Deferred tool execution ${toolExecutionId} timed out after ${TOOL_WAIT_SECONDS}s`);
+}
+
+function parseBooleanLike(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'string') return value.trim().toLowerCase() === 'true';
+  return false;
+}
+
+async function ensureSunoLogin(windowId?: string): Promise<void> {
+  let activeWindowId = windowId && windowId.trim() ? windowId.trim() : undefined;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const loginPayload: Record<string, unknown> = {
+      action: 'google_login_assist',
+      continueUrl: 'https://suno.com/create',
+      waitMs: 700,
+      forceRelogin: false,
+    };
+    if (activeWindowId) {
+      loginPayload.windowId = activeWindowId;
+    }
+    const loginResult = await invokeTool(loginPayload);
+    if (typeof loginResult?.windowId === 'string' && loginResult.windowId.trim()) {
+      activeWindowId = loginResult.windowId.trim();
+    }
+    const loginData =
+      loginResult?.data && typeof loginResult.data === 'object' && !Array.isArray(loginResult.data)
+        ? (loginResult.data as Record<string, unknown>)
+        : {};
+    const loggedOut = parseBooleanLike(loginData.loggedOut);
+    const needsUserAction = parseBooleanLike(loginData.needsUserAction);
+    const loginReason =
+      typeof loginData.loginReason === 'string' ? loginData.loginReason : 'unknown_login_reason';
+    if (!loggedOut && !needsUserAction) {
+      return;
+    }
+    if (attempt >= 3) {
+      throw new Error(
+        `Suno login assist did not complete (loggedOut=${String(loggedOut)}, needsUserAction=${String(needsUserAction)}, reason=${loginReason}, attempts=${attempt}).`
+      );
+    }
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+}
+
 async function invokeTool(payload: Record<string, unknown>) {
-  const result = await harness.executeCustomTool(
-    'p1_custom',
-    { action: 'invoke', x_aglit_tool_name: 'custom_web_suno', payload },
-    'root-agent',
-    { timeout: TOOL_TIMEOUT_MS }
+  const invokeOnce = async (): Promise<any> => {
+    let result:
+      | {
+          success: boolean;
+          error?: string;
+          response: string;
+          rawResult?: any;
+        }
+      | undefined;
+    try {
+      result = await harness.executeCustomTool(
+        'p1_custom',
+        { action: 'invoke', x_aglit_tool_name: 'custom_web_suno', payload },
+        testAgentId,
+        { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
+      );
+    } catch (error) {
+      const errorText = error instanceof Error ? error.message : String(error);
+      if (isToolTimeoutText(errorText)) {
+        const pendingExecutionId = findLatestPendingCustomExecutionId();
+        if (pendingExecutionId) {
+          const deferredResult = await waitForDeferredToolResult(pendingExecutionId);
+          trackBrowserResult(tabCleanupTracker, deferredResult);
+          return deferredResult;
+        }
+      }
+      throw error;
+    }
+
+    if (!result.success) {
+      const errorText = result.error || 'Invoke failed';
+      const deferredExecutionId =
+        extractToolExecutionId(errorText) ||
+        (isToolTimeoutText(errorText) ? findLatestPendingCustomExecutionId() : undefined);
+      if (deferredExecutionId) {
+        const deferredResult = await waitForDeferredToolResult(deferredExecutionId);
+        trackBrowserResult(tabCleanupTracker, deferredResult);
+        return deferredResult;
+      }
+      throw new Error(errorText);
+    }
+
+    const parsed = normalizeParsedResult(parseToolResultJson(result));
+    const parsedResult = unwrapNestedResult(parsed);
+    if (parsedResult?.success === false) {
+      const errorText =
+        typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
+      throw new Error(errorText);
+    }
+    trackBrowserResult(tabCleanupTracker, result.rawResult);
+    trackBrowserResult(tabCleanupTracker, parsed);
+    trackBrowserResult(tabCleanupTracker, parsedResult);
+    return parsedResult;
+  };
+
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= TRANSIENT_INVOKE_MAX_RETRIES + 1; attempt += 1) {
+    try {
+      return await invokeOnce();
+    } catch (error) {
+      lastError = error;
+      const errorText = error instanceof Error ? error.message : String(error);
+      if (!isTransientInvokeErrorText(errorText) || attempt > TRANSIENT_INVOKE_MAX_RETRIES) {
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, TRANSIENT_INVOKE_RETRY_DELAY_MS));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError || 'Invoke failed'));
+}
+
+function isTransientInvokeErrorText(errorText: string): boolean {
+  const lower = (errorText || '').toLowerCase();
+  return (
+    lower.includes('navigation did not resolve a target tab') ||
+    lower.includes('browser windowid missing after navigation') ||
+    lower.includes('no active browser session found for windowid') ||
+    lower.includes('target tab not found') ||
+    lower.includes('tab not found')
   );
-
-  if (!result.success) {
-    throw new Error(result.error || 'Invoke failed');
-  }
-
-  const parsed = normalizeParsedResult(parseToolResultJson(result));
-  const parsedResult = unwrapNestedResult(parsed);
-  if (parsedResult?.success === false) {
-    const errorText =
-      typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
-    throw new Error(errorText);
-  }
-  return parsedResult;
 }
 
 async function main() {
@@ -91,14 +340,30 @@ async function main() {
   const available = await harness.ensureServerAvailable();
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
-    await harness.cleanup();
+    await cleanupHarness();
     process.exit(1);
   }
+
+  const agent = await harness.createTestAgent({
+    name: 'custom_suno_e2e',
+    toolIds: ['p1_custom', 'p1_browser', 'p1_desktop', 'p1_file', 'p1_system'],
+    hidden: true,
+  });
+  testAgentId = agent.id;
 
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    let result = await invokeTool({ action: 'open', waitMs: 0 });
+    const data =
+      result?.data && typeof result.data === 'object' && !Array.isArray(result.data)
+        ? (result.data as Record<string, unknown>)
+        : {};
+    const loggedOut = parseBooleanLike(data.loggedOut) || parseBooleanLike(data.needsLogin);
+    if (loggedOut) {
+      await ensureSunoLogin(typeof result?.windowId === 'string' ? result.windowId : undefined);
+      result = await invokeTool({ action: 'open', waitMs: 0 });
+    }
     const ok =
       typeof result?.url === 'string' &&
       (result?.success === undefined || result?.success === true);
@@ -121,12 +386,12 @@ async function main() {
   }
   console.log('\n   ' + passed + '/' + total + ' tests passed');
 
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(passed === total ? 0 : 1);
 }
 
 main().catch(async error => {
   console.error('Fatal error:', error);
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(1);
 });

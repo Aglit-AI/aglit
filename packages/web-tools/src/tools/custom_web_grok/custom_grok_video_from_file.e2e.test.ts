@@ -20,6 +20,9 @@ const TOOL_TIMEOUT_MS = 12 * 60_000;
 const TOOL_WAIT_SECONDS = 300;
 const TOOL_WAIT_TIMEOUT_MS = 360_000;
 const SESSION_ID = `grok-video-e2e-${Date.now().toString(36)}`;
+const touchedWindowIds = new Set<string>();
+const touchedTabIdsByWindowId = new Map<string, Set<number>>();
+const baselineTabIdsByWindowId = new Map<string, Set<number>>();
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -196,12 +199,138 @@ function findRepoFallbackImage(): string | null {
   return null;
 }
 
-async function invokeTool(payload: Record<string, unknown>) {
+type BrowserTabSnapshot = {
+  tabId?: number;
+  tabIndex?: number;
+};
+
+function ensureNumericTabId(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const normalized = Math.trunc(value);
+    return normalized >= 0 ? normalized : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || !/^\d+$/.test(trimmed)) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function extractTabsFromListResult(result: any): BrowserTabSnapshot[] {
+  const meta = result?.rawResult?._meta;
+  const tabsRaw = Array.isArray(meta?.tabs)
+    ? meta.tabs
+    : Array.isArray(meta?.result?.tabs)
+      ? meta.result.tabs
+      : [];
+  return tabsRaw
+    .filter((tab: unknown) => tab && typeof tab === 'object')
+    .map((tab: any) => ({
+      tabId: ensureNumericTabId(tab.tabId),
+      tabIndex:
+        typeof tab.index === 'number' && Number.isFinite(tab.index) ? Math.trunc(tab.index) : undefined,
+    }));
+}
+
+async function listTabs(windowId: string): Promise<BrowserTabSnapshot[]> {
+  try {
+    const result = await harness.executeTool(
+      'p1_browser',
+      { action: 'list_tabs', windowId },
+      testAgentId,
+      {
+        timeout: 15_000,
+        sessionId: SESSION_ID,
+        reason: `List tabs for cleanup (${windowId})`,
+      }
+    );
+    return extractTabsFromListResult(result);
+  } catch {
+    return [];
+  }
+}
+
+function trackWindowAndTab(result: any) {
+  const windowId = typeof result?.windowId === 'string' ? result.windowId.trim() : '';
+  if (!windowId) return;
+  touchedWindowIds.add(windowId);
+  const tabId = ensureNumericTabId(
+    result?.tabId ??
+      (result?.data && typeof result.data === 'object' && !Array.isArray(result.data)
+        ? (result.data as Record<string, unknown>).tabId
+        : undefined)
+  );
+  if (tabId === undefined) return;
+  const existing = touchedTabIdsByWindowId.get(windowId) ?? new Set<number>();
+  existing.add(tabId);
+  touchedTabIdsByWindowId.set(windowId, existing);
+}
+
+async function closeTab(windowId: string, tab: BrowserTabSnapshot): Promise<void> {
+  const closeArgs =
+    typeof tab.tabId === 'number'
+      ? { action: 'close_tab', windowId, tabId: tab.tabId }
+      : typeof tab.tabIndex === 'number'
+        ? { action: 'close_tab', windowId, tabIndex: tab.tabIndex }
+        : null;
+  if (!closeArgs) return;
+
+  try {
+    await harness.executeTool('p1_browser', closeArgs as any, testAgentId, {
+      timeout: 8_000,
+      sessionId: SESSION_ID,
+      reason: `Close Grok video E2E tab for window ${windowId}`,
+    });
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+async function cleanupTestTabs(): Promise<void> {
+  for (const windowId of touchedWindowIds) {
+    const tabs = await listTabs(windowId);
+    if (!tabs.length) continue;
+
+    const baselineTabIds = baselineTabIdsByWindowId.get(windowId);
+    const observedTabIds = touchedTabIdsByWindowId.get(windowId);
+    let tabsToClose: BrowserTabSnapshot[] = [];
+
+    if (baselineTabIds) {
+      tabsToClose = tabs.filter(
+        tab => typeof tab.tabId === 'number' && !baselineTabIds.has(tab.tabId)
+      );
+    } else if (observedTabIds && observedTabIds.size) {
+      tabsToClose = tabs.filter(
+        tab => typeof tab.tabId === 'number' && observedTabIds.has(tab.tabId)
+      );
+    }
+
+    if (!tabsToClose.length && !baselineTabIds && tabs.length === 1) {
+      tabsToClose = [tabs[0]];
+    }
+
+    for (const tab of tabsToClose) {
+      await closeTab(windowId, tab);
+    }
+  }
+}
+
+async function cleanupHarness(): Promise<void> {
+  await cleanupTestTabs();
+  await harness.cleanup();
+}
+
+async function invokeTool(
+  payload: Record<string, unknown>,
+  options?: { timeoutMs?: number }
+) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_web_grok', payload },
     testAgentId,
-    { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
+    { timeout: options?.timeoutMs ?? TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
   );
 
   if (!result.success) {
@@ -224,6 +353,7 @@ async function invokeTool(payload: Record<string, unknown>) {
     }
     throw new Error(errorText);
   }
+  trackWindowAndTab(parsedResult);
   return parsedResult;
 }
 
@@ -236,7 +366,7 @@ async function main() {
   const available = await harness.ensureServerAvailable({ attempts: 10, delayMs: 1000 });
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
-    await harness.cleanup();
+    await cleanupHarness();
     process.exit(1);
   }
 
@@ -264,11 +394,23 @@ async function main() {
 
   // Reuse an already logged-in Grok tab if available (helps avoid login/CAPTCHA flakiness).
   const windowIdEnv = process.env.GROK_WINDOW_ID && process.env.GROK_WINDOW_ID.trim();
+  if (windowIdEnv) {
+    touchedWindowIds.add(windowIdEnv);
+    const baselineTabs = await listTabs(windowIdEnv);
+    baselineTabIdsByWindowId.set(
+      windowIdEnv,
+      new Set(
+        baselineTabs
+          .map(tab => (typeof tab.tabId === 'number' ? tab.tabId : undefined))
+          .filter((tabId): tabId is number => tabId !== undefined)
+      )
+    );
+  }
   const opened = await invokeTool({
     action: 'open',
     waitMs: 0,
     ...(windowIdEnv ? { windowId: windowIdEnv } : {}),
-  });
+  }, { timeoutMs: 120_000 });
   console.log(typeof opened?.url === 'string' ? '✅ open' : '❌ open');
 
   const result = await invokeTool({
@@ -306,7 +448,7 @@ async function main() {
       console.log('⚠️ download unavailable; using generated result URL fallback:', generatedUrl);
       console.log('='.repeat(40));
       console.log('✅ PASS (URL fallback)');
-      await harness.cleanup();
+      await cleanupHarness();
       return;
     }
     if (errText) {
@@ -326,11 +468,11 @@ async function main() {
 
   console.log('='.repeat(40));
   console.log('✅ PASS');
-  await harness.cleanup();
+  await cleanupHarness();
 }
 
 main().catch(async error => {
   console.error('❌ FAIL:', error instanceof Error ? error.message : String(error));
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(1);
 });

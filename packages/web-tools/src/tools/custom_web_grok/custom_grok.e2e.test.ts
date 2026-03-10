@@ -6,6 +6,12 @@
  */
 
 import * as fs from 'fs';
+import * as path from 'path';
+import * as crypto from 'crypto';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 import { TestHarness } from '@aglit-ai/testing';
 const harness = new TestHarness();
@@ -15,7 +21,126 @@ const TOOL_WAIT_TIMEOUT_MS = 360_000;
 const SESSION_ID = `grok-e2e-${Date.now().toString(36)}`;
 const SKIP_IMAGINE = process.env.AGLIT_E2E_GROK_SKIP_IMAGINE === '1';
 
+// Resolve a test image for local file upload tests
+const TEST_IMAGE_PATH =
+  (process.env.GROK_TEST_IMAGE_PATH && process.env.GROK_TEST_IMAGE_PATH.trim()) ||
+  path.resolve(__dirname, '../custom_web_gemini/test_blue_square.png');
+
 let testAgentId = 'root-agent';
+const touchedWindowIds = new Set<string>();
+const touchedTabIdsByWindowId = new Map<string, Set<number>>();
+
+type BrowserTabSnapshot = {
+  tabId?: number;
+  tabIndex?: number;
+};
+
+function ensureNumericTabId(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const normalized = Math.trunc(value);
+    return normalized >= 0 ? normalized : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || !/^\d+$/.test(trimmed)) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function trackWindowAndTab(result: any) {
+  const windowId = typeof result?.windowId === 'string' ? result.windowId.trim() : '';
+  if (!windowId) return;
+  touchedWindowIds.add(windowId);
+  const tabId = ensureNumericTabId(
+    result?.tabId ??
+      (result?.data && typeof result.data === 'object' && !Array.isArray(result.data)
+        ? (result.data as Record<string, unknown>).tabId
+        : undefined)
+  );
+  if (tabId === undefined) return;
+  const existing = touchedTabIdsByWindowId.get(windowId) ?? new Set<number>();
+  existing.add(tabId);
+  touchedTabIdsByWindowId.set(windowId, existing);
+}
+
+function extractTabsFromListResult(result: any): BrowserTabSnapshot[] {
+  const meta = result?.rawResult?._meta;
+  const tabsRaw = Array.isArray(meta?.tabs)
+    ? meta.tabs
+    : Array.isArray(meta?.result?.tabs)
+      ? meta.result.tabs
+      : [];
+  return tabsRaw
+    .filter((tab: unknown) => tab && typeof tab === 'object')
+    .map((tab: any) => ({
+      tabId: ensureNumericTabId(tab.tabId),
+      tabIndex:
+        typeof tab.index === 'number' && Number.isFinite(tab.index) ? Math.trunc(tab.index) : undefined,
+    }));
+}
+
+async function listTabs(windowId: string): Promise<BrowserTabSnapshot[]> {
+  try {
+    const result = await harness.executeTool(
+      'p1_browser',
+      { action: 'list_tabs', windowId },
+      testAgentId,
+      {
+        timeout: 15_000,
+        sessionId: SESSION_ID,
+        reason: `List tabs for cleanup (${windowId})`,
+      }
+    );
+    return extractTabsFromListResult(result);
+  } catch {
+    return [];
+  }
+}
+
+async function closeTab(windowId: string, tab: BrowserTabSnapshot): Promise<void> {
+  const closeArgs =
+    typeof tab.tabId === 'number'
+      ? { action: 'close_tab', windowId, tabId: tab.tabId }
+      : typeof tab.tabIndex === 'number'
+        ? { action: 'close_tab', windowId, tabIndex: tab.tabIndex }
+        : null;
+  if (!closeArgs) return;
+
+  try {
+    await harness.executeTool('p1_browser', closeArgs as any, testAgentId, {
+      timeout: 8_000,
+      sessionId: SESSION_ID,
+      reason: `Close Grok E2E tab for window ${windowId}`,
+    });
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+async function cleanupTestTabs(): Promise<void> {
+  for (const windowId of touchedWindowIds) {
+    const tabs = await listTabs(windowId);
+    if (!tabs.length) continue;
+    const observedTabIds = touchedTabIdsByWindowId.get(windowId);
+    let tabsToClose: BrowserTabSnapshot[] = [];
+    if (observedTabIds && observedTabIds.size) {
+      tabsToClose = tabs.filter(tab => typeof tab.tabId === 'number' && observedTabIds.has(tab.tabId));
+    }
+    if (!tabsToClose.length && tabs.length === 1) {
+      tabsToClose = [tabs[0]];
+    }
+    for (const tab of tabsToClose) {
+      await closeTab(windowId, tab);
+    }
+  }
+}
+
+async function cleanupHarness(): Promise<void> {
+  await cleanupTestTabs();
+  await harness.cleanup();
+}
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -99,6 +224,11 @@ function extractToolUseFilePath(waitResult: {
   return undefined;
 }
 
+function sha256File(filePath: string): string {
+  const buf = fs.readFileSync(filePath);
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
 async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
   const waitResult = await harness.executeTool(
     'p1_system',
@@ -164,6 +294,7 @@ async function invokeTool(payload: Record<string, unknown>) {
     }
     throw new Error(errorText);
   }
+  trackWindowAndTab(parsedResult);
   return parsedResult;
 }
 
@@ -174,7 +305,7 @@ async function main() {
   const available = await harness.ensureServerAvailable();
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
-    await harness.cleanup();
+    await cleanupHarness();
     process.exit(1);
   }
 
@@ -230,9 +361,11 @@ async function main() {
     results.push({ name: 'imagine (skipped by env)', passed: true });
   } else {
     try {
+      const startedAt = Date.now();
       const result = await invokeTool({
         action: 'imagine',
-        prompt: 'Use the provided start image. Make the cat do kung fu, with dynamic action poses.',
+        prompt:
+          'Use the provided start image. Turn the subject into a playful potato hero with bright rainbow lighting.',
         imagineType: 'image',
         generationTimeoutMs: 120000,
         waitMs: 800,
@@ -246,6 +379,14 @@ async function main() {
         console.log('⚠️ imagine skipped (not logged in / blocked by Grok)');
         results.push({ name: 'imagine (skipped)', passed: true });
       } else {
+        const downloadedPath =
+          typeof result?.data?.downloadedResult?.filePath === 'string'
+            ? result.data.downloadedResult.filePath
+            : '';
+        const downloadedFresh =
+          downloadedPath && fs.existsSync(downloadedPath)
+            ? fs.statSync(downloadedPath).mtimeMs >= startedAt - 1000
+            : true;
         const ok =
           typeof result?.windowId === 'string' &&
           (typeof result?.screenshotPath === 'string' ||
@@ -253,7 +394,8 @@ async function main() {
           // We now best-effort download the generated output into the session folder.
           (typeof result?.data?.downloadedResult?.filePath === 'string' ||
             typeof result?.data?.downloadedResult === 'undefined' ||
-            result?.data?.downloadedResult === null);
+            result?.data?.downloadedResult === null) &&
+          downloadedFresh;
         results.push({ name: 'imagine', passed: ok });
         console.log(ok ? '✅ imagine' : '❌ imagine');
         if (!ok) {
@@ -272,6 +414,69 @@ async function main() {
     }
   }
 
+  // Test: imagine with a local file upload (startImageFilePath)
+  if (SKIP_IMAGINE) {
+    results.push({ name: 'imagine (file upload, skipped)', passed: true });
+  } else if (!fs.existsSync(TEST_IMAGE_PATH)) {
+    console.log(`⚠️ imagine (file upload) skipped — test image not found: ${TEST_IMAGE_PATH}`);
+    results.push({ name: 'imagine (file upload, skipped)', passed: true });
+  } else {
+    try {
+      const startedAt = Date.now();
+      const result = await invokeTool({
+        action: 'imagine',
+        prompt:
+          'Use the provided start image. Keep the large blue background visible, add a smiling potato, and recolor it into a sweet potato style.',
+        imagineType: 'image',
+        generationTimeoutMs: 120000,
+        waitMs: 800,
+        startImageFilePath: TEST_IMAGE_PATH,
+        downloadResult: true,
+        downloadResultTimeoutMs: 60000,
+      });
+
+      const maybeError = typeof result?.error === 'string' ? result.error : null;
+      if (maybeError && maybeError.includes('not_logged_in_or_blocked')) {
+        console.log('⚠️ imagine (file upload) skipped (not logged in / blocked by Grok)');
+        results.push({ name: 'imagine (file upload, skipped)', passed: true });
+      } else {
+        const uploadEvidence =
+          result?.data?.startImage?.filePath === TEST_IMAGE_PATH ||
+          typeof result?.data?.startImage?.source === 'string';
+        const downloadedPath =
+          typeof result?.data?.downloadedResult?.filePath === 'string'
+            ? result.data.downloadedResult.filePath
+            : '';
+        const downloadedExists = downloadedPath.length > 0 && fs.existsSync(downloadedPath);
+        const downloadedFresh = downloadedExists
+          ? fs.statSync(downloadedPath).mtimeMs >= startedAt - 1000
+          : false;
+        const transformedFromSource =
+          downloadedExists && sha256File(downloadedPath) !== sha256File(TEST_IMAGE_PATH);
+        const ok =
+          typeof result?.windowId === 'string' &&
+          uploadEvidence &&
+          downloadedExists &&
+          downloadedFresh &&
+          transformedFromSource;
+        results.push({ name: 'imagine (file upload)', passed: ok });
+        console.log(ok ? '✅ imagine (file upload)' : '❌ imagine (file upload)');
+        if (!ok) {
+          console.log('❌ imagine (file upload) result:', JSON.stringify(result, null, 2).slice(0, 1500));
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('not_logged_in_or_blocked')) {
+        console.log('⚠️ imagine (file upload) skipped (not logged in / blocked by Grok)');
+        results.push({ name: 'imagine (file upload, skipped)', passed: true });
+      } else {
+        console.error('❌ imagine (file upload) threw:', error);
+        results.push({ name: 'imagine (file upload)', passed: false });
+      }
+    }
+  }
+
   const passed = results.filter(r => r.passed).length;
   const total = results.length;
 
@@ -281,12 +486,12 @@ async function main() {
   }
   console.log('\n   ' + passed + '/' + total + ' tests passed');
 
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(passed === total ? 0 : 1);
 }
 
 main().catch(async error => {
   console.error('Fatal error:', error);
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(1);
 });

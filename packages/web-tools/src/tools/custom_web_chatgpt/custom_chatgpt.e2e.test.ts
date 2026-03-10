@@ -8,14 +8,19 @@
 import { TestHarness } from '@aglit-ai/testing';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
+import {
+  cleanupTrackedBrowserTabs,
+  createBrowserTabCleanupTracker,
+  trackBrowserResult,
+} from '../shared/e2e-tab-cleanup.js';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 360000;
-const IMAGE_WAIT_MS = 180000;
-const TOOL_WAIT_SECONDS = 300;
-const DEFERRED_WAIT_MAX_ATTEMPTS = 4;
-const DEFERRED_WAIT_RETRY_DELAY_MS = 5000;
+const TOOL_TIMEOUT_MS = Number(process.env.AGLIT_E2E_TOOL_TIMEOUT_MS || 90_000);
+const IMAGE_WAIT_MS = Number(process.env.AGLIT_E2E_IMAGE_WAIT_MS || 90_000);
+const TOOL_WAIT_SECONDS = Number(process.env.AGLIT_E2E_WAIT_SECONDS || 120);
+const DEFERRED_WAIT_RETRY_DELAY_MS = 1000;
 const SESSION_ID = `custom-chatgpt-e2e-${Date.now().toString(36)}`;
 
 function normalizeFilePath(value: string): string {
@@ -199,26 +204,110 @@ function extractToolExecutionId(text: string): string | undefined {
   return undefined;
 }
 
-function extractToolUseFilePath(waitResult: {
-  rawResult?: any;
-  response?: string;
-}): string | undefined {
-  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
-  if (typeof metaPath === 'string' && metaPath.trim()) {
-    return metaPath.trim();
-  }
+function isToolTimeoutText(text: string): boolean {
+  return /timed out after \d+ms/i.test(text || '');
+}
 
-  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
-  const textPathMatch = responseText.match(/toolUseFile:\s*(.+)/i);
-  if (textPathMatch?.[1]) {
-    return textPathMatch[1].trim();
+function getUserDataPath(): string {
+  const home = os.homedir();
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'Aglit AI (Dev)');
   }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    return path.join(appData, 'Aglit AI (Dev)');
+  }
+  return path.join(home, '.config', 'Aglit AI (Dev)');
+}
 
+function extractExecutionIdFromToolUseFileName(fileName: string): string | undefined {
+  const match = fileName.match(/_([0-9a-f-]{36})\.json$/i);
+  return match?.[1];
+}
+
+function findLatestPendingCustomExecutionId(): string | undefined {
+  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  if (!fs.existsSync(toolUseDir)) return undefined;
+  const files = fs
+    .readdirSync(toolUseDir)
+    .filter(name => name.endsWith('.json'))
+    .map(name => {
+      const filePath = path.join(toolUseDir, name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs.statSync(filePath).mtimeMs;
+      } catch {
+        mtimeMs = 0;
+      }
+      return { name, filePath, mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  for (const file of files) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file.filePath, 'utf-8')) as any;
+      const toolName = parsed?.request?.arguments?.x_aglit_tool_name;
+      if (toolName !== 'custom_web_chatgpt') continue;
+      const responseText = parsed?.response?.content?.[0]?.text;
+      const isPending = responseText === 'PENDING_EXECUTION' || parsed?.metadata?.isExecuting === true;
+      if (!isPending) continue;
+      const executionId =
+        extractToolExecutionId(String(responseText || '')) ||
+        parsed?.response?._meta?.executionId ||
+        extractExecutionIdFromToolUseFileName(file.name);
+      if (typeof executionId === 'string' && executionId.trim()) {
+        return executionId.trim();
+      }
+    } catch {
+      // ignore malformed tool-use files
+    }
+  }
   return undefined;
 }
 
 async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
-  let waitResult:
+  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  const startedAt = Date.now();
+  const maxWaitMs = TOOL_WAIT_SECONDS * 1000;
+
+  while (Date.now() - startedAt <= maxWaitMs) {
+    if (fs.existsSync(toolUseDir)) {
+      const files = fs
+        .readdirSync(toolUseDir)
+        .filter(name => name.endsWith('.json') && name.includes(toolExecutionId))
+        .map(name => path.join(toolUseDir, name));
+
+      for (const filePath of files) {
+        try {
+          const raw = fs.readFileSync(filePath, 'utf-8');
+          const record = JSON.parse(raw) as any;
+          const responseText = record?.response?.content?.[0]?.text;
+          const isExecuting = record?.metadata?.isExecuting === true;
+
+          if (typeof responseText === 'string' && responseText.trim().length > 0) {
+            if (responseText === 'PENDING_EXECUTION' || isExecuting) {
+              continue;
+            }
+            return unwrapNestedResult(responseText);
+          }
+
+          if (!isExecuting && responseText == null) {
+            throw new Error(`Deferred tool execution ${toolExecutionId} finished without response text.`);
+          }
+        } catch {
+          // Ignore transient parse/read errors while files are being written.
+        }
+      }
+    }
+
+    await new Promise(resolve => setTimeout(resolve, DEFERRED_WAIT_RETRY_DELAY_MS));
+  }
+
+  throw new Error(`Deferred tool execution ${toolExecutionId} timed out after ${TOOL_WAIT_SECONDS}s`);
+}
+
+async function invokeTool(payload: Record<string, unknown>) {
+  let result:
     | {
         success: boolean;
         error?: string;
@@ -226,72 +315,34 @@ async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> 
         rawResult?: any;
       }
     | undefined;
-
-  for (let attempt = 1; attempt <= DEFERRED_WAIT_MAX_ATTEMPTS; attempt += 1) {
-    waitResult = await harness.executeTool(
-      'p1_system',
-      {
-        action: 'wait',
-        seconds: TOOL_WAIT_SECONDS,
-        tool_execution_id: toolExecutionId,
-        poll_interval_ms: 1000,
-      } as any,
+  try {
+    result = await harness.executeCustomTool(
+      'p1_custom',
+      { action: 'invoke', x_aglit_tool_name: 'custom_web_chatgpt', payload },
       testAgentId,
-      {
-        timeout: TOOL_TIMEOUT_MS,
-        sessionId: SESSION_ID,
-        reason: `Wait for deferred custom tool execution ${toolExecutionId} (attempt ${attempt}/${DEFERRED_WAIT_MAX_ATTEMPTS})`,
+      { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
+    );
+  } catch (error) {
+    const errorText = error instanceof Error ? error.message : String(error || '');
+    if (isToolTimeoutText(errorText)) {
+      const pendingExecutionId = findLatestPendingCustomExecutionId();
+      if (pendingExecutionId) {
+        const deferredResult = await waitForDeferredToolResult(pendingExecutionId);
+        trackBrowserResult(tabCleanupTracker, deferredResult);
+        return deferredResult;
       }
-    );
-
-    if (waitResult.success) {
-      break;
     }
-
-    const waitError = waitResult.error || waitResult.response || 'wait failed';
-    const retryable =
-      /deferred tool execution exceeded recovery timeout/i.test(waitError) ||
-      /still running in the background/i.test(waitError);
-    if (!retryable || attempt >= DEFERRED_WAIT_MAX_ATTEMPTS) {
-      throw new Error(waitError);
-    }
-    console.log(
-      `⚠️ deferred wait retry ${attempt}/${DEFERRED_WAIT_MAX_ATTEMPTS} for ${toolExecutionId}: ${waitError}`
-    );
-    await new Promise(resolve => setTimeout(resolve, DEFERRED_WAIT_RETRY_DELAY_MS));
+    throw error;
   }
 
-  if (!waitResult?.success) {
-    throw new Error(waitResult?.error || waitResult?.response || 'wait failed');
-  }
-
-  const toolUseFilePath = extractToolUseFilePath(waitResult);
-  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
-    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
-  }
-
-  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
-  const record = JSON.parse(rawFile) as any;
-  const responseText = record?.response?.content?.[0]?.text;
-  if (typeof responseText !== 'string') {
-    throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
-  }
-  return unwrapNestedResult(responseText);
-}
-
-async function invokeTool(payload: Record<string, unknown>) {
-  const result = await harness.executeCustomTool(
-    'p1_custom',
-    { action: 'invoke', x_aglit_tool_name: 'custom_web_chatgpt', payload },
-    testAgentId,
-    { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
-  );
-
-  if (!result.success) {
+  if (!result?.success) {
     const errorText = result.error || 'Invoke failed';
     const deferredExecutionId = extractToolExecutionId(errorText);
-    if (deferredExecutionId) {
-      return await waitForDeferredToolResult(deferredExecutionId);
+    const pendingExecutionId = deferredExecutionId || (isToolTimeoutText(errorText) ? findLatestPendingCustomExecutionId() : undefined);
+    if (pendingExecutionId) {
+      const deferredResult = await waitForDeferredToolResult(pendingExecutionId);
+      trackBrowserResult(tabCleanupTracker, deferredResult);
+      return deferredResult;
     }
     throw new Error(errorText);
   }
@@ -301,14 +352,28 @@ async function invokeTool(payload: Record<string, unknown>) {
     const errorText = typeof parsed?.error === 'string' ? parsed.error : 'Unknown error';
     const deferredExecutionId = extractToolExecutionId(errorText);
     if (deferredExecutionId) {
-      return await waitForDeferredToolResult(deferredExecutionId);
+      const deferredResult = await waitForDeferredToolResult(deferredExecutionId);
+      trackBrowserResult(tabCleanupTracker, deferredResult);
+      return deferredResult;
     }
     throw new Error(errorText);
   }
+  trackBrowserResult(tabCleanupTracker, parsed);
   return parsed;
 }
 
 let testAgentId = 'root-agent';
+const tabCleanupTracker = createBrowserTabCleanupTracker();
+
+async function cleanupHarness(): Promise<void> {
+  await cleanupTrackedBrowserTabs({
+    harness,
+    tracker: tabCleanupTracker,
+    agentId: testAgentId,
+    sessionId: SESSION_ID,
+  });
+  await harness.cleanup();
+}
 
 async function waitForFile(path: string, timeoutMs = 10000): Promise<boolean> {
   const normalizedPath = normalizeFilePath(path);
@@ -325,6 +390,15 @@ function sha256File(filePath: string): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+function isFileFresh(filePath: string, startedAtMs: number): boolean {
+  try {
+    const stat = fs.statSync(filePath);
+    return stat.mtimeMs >= startedAtMs - 1000;
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   console.log('🧪 custom_web_chatgpt E2E Tests');
   console.log('='.repeat(40));
@@ -336,7 +410,7 @@ async function main() {
   });
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
-    await harness.cleanup();
+    await cleanupHarness();
     process.exit(1);
   }
 
@@ -382,7 +456,9 @@ async function main() {
       waitMs: 0,
     });
     const filePath = extractDownloadedImagePath(result) || '';
-    const ok = !!filePath && (await waitForFile(filePath, 60000));
+    const exists = !!filePath && (await waitForFile(filePath, 60000));
+    const fresh = exists ? isFileFresh(filePath, startedAt) : false;
+    const ok = exists && fresh;
     results.push({ name: 'generate_image_download', passed: ok });
     console.log(ok ? '✅ generate_image_download' : '❌ generate_image_download');
     console.log('   elapsed_ms:', Date.now() - startedAt);
@@ -421,7 +497,9 @@ async function main() {
     });
     const filePath = extractDownloadedImagePath(result) || '';
     // Image-edit downloads can be slower (larger artifacts + auth-bound fetches). Give it more time.
-    const ok = !!filePath && (await waitForFile(filePath, 180000));
+    const exists = !!filePath && (await waitForFile(filePath, 180000));
+    const fresh = exists ? isFileFresh(filePath, startedAt) : false;
+    const ok = exists && fresh;
     results.push({ name: 'edit_image_download', passed: ok });
     console.log(ok ? '✅ edit_image_download' : '❌ edit_image_download');
     console.log('   elapsed_ms:', Date.now() - startedAt);
@@ -463,12 +541,12 @@ async function main() {
   }
   console.log('\n   ' + passed + '/' + total + ' tests passed');
 
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(passed === total ? 0 : 1);
 }
 
 main().catch(async error => {
   console.error('Fatal error:', error);
-  await harness.cleanup();
+  await cleanupHarness();
   process.exit(1);
 });
