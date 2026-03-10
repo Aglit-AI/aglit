@@ -8,6 +8,7 @@ jest.mock('@aglit-ai/types', () => ({
 
 import {
   doesExecutionMatchPendingApproval,
+  isTaskToolName,
   isTodoToolName,
   resolveToolAppIcon,
   resolveToolDisplayName,
@@ -28,6 +29,8 @@ describe('toolDisplay utilities', () => {
   it('detects todo tool identifiers used in chat UI', () => {
     expect(isTodoToolName('p1_todo')).toBe(true);
     expect(isTodoToolName('p1_system_add_todos')).toBe(true);
+    expect(isTodoToolName('p1_task')).toBe(false);
+    expect(isTaskToolName('p1_task')).toBe(true);
     expect(isTodoToolName('p1_system_wait')).toBe(false);
   });
 
@@ -53,6 +56,17 @@ describe('toolDisplay utilities', () => {
 
     expect(icon).toContain('google.com/s2/favicons');
     expect(icon).toContain(encodeURIComponent('https://yelp.com'));
+  });
+
+  it('uses website favicon for browser tools when a target url is available', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_browser',
+      metadata: { appIcon: 'chrome-icon-data' },
+      arguments: { action: 'navigate', url: 'https://docs.google.com/spreadsheets' },
+    } as any);
+
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://docs.google.com'));
   });
 
   it('resolves tool icon from execution meta or resolved custom tool schema', () => {
@@ -109,6 +123,44 @@ describe('toolDisplay utilities', () => {
     ).toBe('schema-suno-icon');
   });
 
+  it('resolves icon from running execution context resolvedToolId', () => {
+    expect(
+      resolveToolAppIcon({
+        toolName: 'p1_custom',
+        arguments: {},
+        toolExecutionContext: {
+          status: 'executing',
+          resolvedToolId: 'custom_web_suno',
+        },
+      } as any)
+    ).toBe('schema-suno-icon');
+  });
+
+  it('resolves icon from nested payload tool name while running', () => {
+    expect(
+      resolveToolAppIcon({
+        toolName: 'p1_custom',
+        arguments: {
+          action: 'invoke',
+          payload: {
+            toolName: 'custom_web_suno',
+          },
+        },
+      } as any)
+    ).toBe('schema-suno-icon');
+  });
+
+  it('falls back to known provider icon when only display name is available', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'custom_web_chatgpt',
+      displayName: 'ChatGPT',
+      metadata: {},
+    } as any);
+
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://chatgpt.com'));
+  });
+
   it('prefers display name sources in priority order', () => {
     // Metadata display name should win, otherwise execution or pending tool names.
     const execution = {
@@ -141,6 +193,39 @@ describe('toolDisplay utilities', () => {
     expect(resolveToolDisplayName(cnnExecution)).toBe('CNN');
   });
 
+  it('prefers website name for browser tool display labels', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      arguments: { action: 'click' },
+      result: {
+        _meta: {
+          url: 'https://www.google.com/search?q=aglit',
+        },
+      },
+    } as any);
+
+    expect(displayName).toBe('Google');
+  });
+
+  it('maps reddit browser actions to Reddit label and favicon', () => {
+    const execution = {
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      arguments: { action: 'type_text' },
+      result: {
+        _meta: {
+          url: 'https://www.reddit.com/r/programming/',
+        },
+      },
+    } as any;
+
+    expect(resolveToolDisplayName(execution)).toBe('Reddit');
+    const icon = resolveToolAppIcon(execution);
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://www.reddit.com'));
+  });
+
   it('matches pending approvals by id or tool name', () => {
     // Executions should match pending approvals through multiple identifiers.
     const execution = { id: 'exec-123', toolName: 'p1_system_wait' } as any;
@@ -154,5 +239,26 @@ describe('toolDisplay utilities', () => {
         tool: { name: 'system_wait' },
       } as any)
     ).toBe(true);
+  });
+
+  it('does not match unrelated pending p1_custom tools by gateway name alone', () => {
+    const execution = {
+      id: 'exec-chatgpt',
+      toolName: 'p1_custom',
+      metadata: { resolvedToolId: 'custom_web_chatgpt' },
+      arguments: { x_aglit_tool_name: 'custom_web_chatgpt' },
+    } as any;
+
+    const pending = {
+      id: 'pending-grok',
+      status: 'pending',
+      tool: {
+        name: 'p1_custom',
+        resolvedId: 'custom_web_grok',
+        arguments: { x_aglit_tool_name: 'custom_web_grok' },
+      },
+    } as any;
+
+    expect(doesExecutionMatchPendingApproval(execution, pending)).toBe(false);
   });
 });

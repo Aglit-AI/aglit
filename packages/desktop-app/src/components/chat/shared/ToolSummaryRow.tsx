@@ -4,6 +4,7 @@ import { memo, useState } from 'react';
 
 import {
   Bot,
+  CalendarClock,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -14,7 +15,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import { isTodoToolName } from '../utils/toolDisplay';
+import { isTaskToolName, isTodoToolName } from '../utils/toolDisplay';
 
 export interface ToolSummaryItem {
   name: string;
@@ -51,6 +52,9 @@ const getSpecialSystemIcon = (toolId: string): SpecialSystemIcon | null => {
   const normalized = toolId.toLowerCase();
   if (isTodoToolName(normalized)) {
     return { icon: <ListChecks className="h-4 w-4" />, bare: true };
+  }
+  if (isTaskToolName(normalized)) {
+    return { icon: <CalendarClock className="h-4 w-4" />, bare: true };
   }
   if (!normalized.startsWith('p1_system_')) {
     return null;

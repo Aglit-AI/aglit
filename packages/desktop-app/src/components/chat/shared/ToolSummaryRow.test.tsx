@@ -104,6 +104,35 @@ describe('ToolSummaryRow', () => {
 
     await cleanup();
   });
+
+  it('renders todo tools with the plain checklist icon container', async () => {
+    const { host, cleanup } = await renderSummary(
+      <ToolSummaryRow
+        item={{ name: 'p1_system_add_todos', displayName: 'Add Todos', icon: null, count: 1 }}
+      />
+    );
+
+    const checklistIcon = host.querySelector('svg.lucide-list-checks');
+    expect(checklistIcon).not.toBeNull();
+    expect(checklistIcon?.parentElement?.className).toBe(
+      'h-6 w-6 flex items-center justify-center flex-shrink-0'
+    );
+
+    await cleanup();
+  });
+
+  it('renders task tools with the dashboard calendar icon (not todo icon)', async () => {
+    const { host, cleanup } = await renderSummary(
+      <ToolSummaryRow item={{ name: 'p1_task', displayName: 'Task', icon: null, count: 1 }} />
+    );
+
+    const calendarIcon = host.querySelector('svg.lucide-calendar-clock');
+    const checklistIcon = host.querySelector('svg.lucide-list-checks');
+    expect(calendarIcon).not.toBeNull();
+    expect(checklistIcon).toBeNull();
+
+    await cleanup();
+  });
 });
 
 describe('ToolSummaryList', () => {

@@ -9,13 +9,18 @@ export const isTodoToolName = (toolName?: string | null): boolean => {
   if (!normalized) {
     return false;
   }
-  return (
-    normalized === 'p1_todo' ||
-    normalized.includes('todo') ||
-    normalized.endsWith('_task') ||
-    normalized.includes('_task_') ||
-    normalized.includes('task')
-  );
+  return normalized === 'p1_todo' || normalized.startsWith('p1_todo_') || normalized.includes('todo');
+};
+
+export const isTaskToolName = (toolName?: string | null): boolean => {
+  if (typeof toolName !== 'string') {
+    return false;
+  }
+  const normalized = toolName.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return normalized === 'p1_task' || normalized.startsWith('p1_task_');
 };
 
 /**
@@ -161,6 +166,196 @@ const extractString = (
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const WEBSITE_VALUE_KEYS = ['url', 'website', 'domain', 'currentUrl', 'href'] as const;
+const WEBSITE_NAME_OVERRIDES: Array<{ suffix: string; label: string }> = [
+  { suffix: 'chatgpt.com', label: 'ChatGPT' },
+  { suffix: 'openai.com', label: 'OpenAI' },
+  { suffix: 'gemini.google.com', label: 'Gemini' },
+  { suffix: 'google.com', label: 'Google' },
+  { suffix: 'github.com', label: 'GitHub' },
+  { suffix: 'youtube.com', label: 'YouTube' },
+  { suffix: 'linkedin.com', label: 'LinkedIn' },
+  { suffix: 'doordash.com', label: 'DoorDash' },
+  { suffix: 'x.com', label: 'X' },
+  { suffix: 'twitter.com', label: 'X' },
+];
+
+const isWebsiteBackedToolId = (value?: string | null): boolean => {
+  if (!value || typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized === 'p1_browser' ||
+    normalized.startsWith('p1_browser_') ||
+    normalized.startsWith('custom_web_')
+  );
+};
+
+const extractHostFromWebsiteValue = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^(about|chrome|edge|safari|moz-extension|extension|file|data|blob):/i.test(trimmed)) {
+    return null;
+  }
+  const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const url = new URL(withScheme);
+    const host = url.hostname.trim().toLowerCase();
+    if (!host) {
+      return null;
+    }
+    return host;
+  } catch {
+    return null;
+  }
+};
+
+const extractWebsiteHostFromRecord = (
+  record: Record<string, unknown> | null | undefined
+): string | null => {
+  if (!record) {
+    return null;
+  }
+  for (const key of WEBSITE_VALUE_KEYS) {
+    const host = extractHostFromWebsiteValue(record[key]);
+    if (host) {
+      return host;
+    }
+  }
+  return null;
+};
+
+const collectWebsiteHosts = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string[] => {
+  const hosts: string[] = [];
+  const seen = new Set<string>();
+  const pushHost = (host: string | null) => {
+    if (!host || seen.has(host)) {
+      return;
+    }
+    seen.add(host);
+    hosts.push(host);
+  };
+
+  const args = execution.arguments as Record<string, unknown> | undefined;
+  const metadata = execution.metadata as Record<string, unknown> | undefined;
+  const executionContext = execution.toolExecutionContext as Record<string, unknown> | undefined;
+  const payload =
+    args?.payload && typeof args.payload === 'object'
+      ? (args.payload as Record<string, unknown>)
+      : undefined;
+  const executionMeta =
+    (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })._meta &&
+    typeof (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })._meta ===
+      'object'
+      ? ((execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })._meta as Record<
+          string,
+          unknown
+        >)
+      : null;
+  const resultMeta =
+    execution.result &&
+    typeof execution.result === 'object' &&
+    (execution.result as any)?._meta &&
+    typeof (execution.result as any)._meta === 'object'
+      ? ((execution.result as any)._meta as Record<string, unknown>)
+      : null;
+  const pendingArgs = pendingApproval?.tool?.arguments as Record<string, unknown> | undefined;
+  const pendingPayload =
+    pendingArgs?.payload && typeof pendingArgs.payload === 'object'
+      ? (pendingArgs.payload as Record<string, unknown>)
+      : undefined;
+
+  for (const source of [
+    args,
+    payload,
+    metadata,
+    executionContext,
+    executionMeta,
+    resultMeta,
+    pendingArgs,
+    pendingPayload,
+  ]) {
+    pushHost(extractWebsiteHostFromRecord(source));
+  }
+
+  return hosts;
+};
+
+const formatWebsiteToken = (token: string): string => {
+  return token
+    .split('-')
+    .filter(Boolean)
+    .map(part => {
+      if (part.length <= 3) {
+        return part.toUpperCase();
+      }
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join(' ');
+};
+
+const resolveDefaultWebsiteLabel = (host: string): string => {
+  const noPrefix = host.replace(/^(www|m)\./, '');
+  const parts = noPrefix.split('.').filter(Boolean);
+  if (parts.length === 0) {
+    return 'Browser';
+  }
+  if (parts.length === 1) {
+    return formatWebsiteToken(parts[0]);
+  }
+  const secondLevel = parts[parts.length - 2];
+  const tokenIndex = parts.length >= 3 && secondLevel.length <= 3 ? parts.length - 3 : parts.length - 2;
+  const token = parts[tokenIndex] ?? parts[0];
+  return formatWebsiteToken(token);
+};
+
+const resolveWebsiteDisplayNameFromHost = (host: string): string => {
+  for (const entry of WEBSITE_NAME_OVERRIDES) {
+    if (host === entry.suffix || host.endsWith(`.${entry.suffix}`)) {
+      return entry.label;
+    }
+  }
+  return resolveDefaultWebsiteLabel(host);
+};
+
+const resolveExecutionWebsiteHost = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
+  const toolIdentifiers = [
+    resolvedToolId,
+    execution.toolName,
+    pendingApproval?.tool?.resolvedId,
+    pendingApproval?.tool?.name,
+  ];
+  if (!toolIdentifiers.some(value => isWebsiteBackedToolId(value ?? null))) {
+    return null;
+  }
+  const hosts = collectWebsiteHosts(execution, pendingApproval);
+  return hosts[0] ?? null;
+};
+
+const resolveExecutionWebsiteDisplayName = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const host = resolveExecutionWebsiteHost(execution, pendingApproval);
+  return host ? resolveWebsiteDisplayNameFromHost(host) : null;
+};
+
 const resolveWebsiteFaviconUrl = (website?: string | null): string | null => {
   if (!website) {
     return null;
@@ -178,6 +373,23 @@ const resolveWebsiteFaviconUrl = (website?: string | null): string | null => {
   }
 };
 
+const resolveKnownProviderIcon = (value?: string | null): string | null => {
+  if (!value || typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized.includes('chatgpt')) {
+    return resolveWebsiteFaviconUrl('chatgpt.com');
+  }
+  if (normalized.includes('gemini')) {
+    return resolveWebsiteFaviconUrl('gemini.google.com');
+  }
+  return null;
+};
+
 const resolveExecutionToolId = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
@@ -186,13 +398,47 @@ const resolveExecutionToolId = (
     ._meta;
   const metadata = execution.metadata as Record<string, unknown> | undefined;
   const args = execution.arguments as Record<string, unknown> | undefined;
+  const payload =
+    args?.payload && typeof args.payload === 'object'
+      ? (args.payload as Record<string, unknown>)
+      : undefined;
+  const executionContext = execution.toolExecutionContext as Record<string, unknown> | undefined;
   const pendingArgs = pendingApproval?.tool?.arguments as Record<string, unknown> | undefined;
+  const pendingPayload =
+    pendingArgs?.payload && typeof pendingArgs.payload === 'object'
+      ? (pendingArgs.payload as Record<string, unknown>)
+      : undefined;
   const candidates = [
     metadata?.resolvedToolId,
     executionMeta?.resolvedToolId,
+    executionContext?.resolvedToolId,
+    metadata?.toolId,
+    executionMeta?.toolId,
+    executionContext?.toolId,
+    metadata?.toolName,
+    executionMeta?.toolName,
+    executionContext?.toolName,
     args?.x_aglit_tool_name,
+    args?.toolName,
+    args?.tool_name,
+    args?.toolId,
+    args?.tool_id,
+    payload?.x_aglit_tool_name,
+    payload?.toolName,
+    payload?.tool_name,
+    payload?.toolId,
+    payload?.tool_id,
     pendingApproval?.tool?.resolvedId,
     pendingArgs?.x_aglit_tool_name,
+    pendingArgs?.toolName,
+    pendingArgs?.tool_name,
+    pendingArgs?.toolId,
+    pendingArgs?.tool_id,
+    pendingPayload?.x_aglit_tool_name,
+    pendingPayload?.toolName,
+    pendingPayload?.tool_name,
+    pendingPayload?.toolId,
+    pendingPayload?.tool_id,
     pendingApproval?.tool?.name,
   ];
   for (const candidate of candidates) {
@@ -207,6 +453,14 @@ export const resolveToolAppIcon = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
+  const websiteHost = resolveExecutionWebsiteHost(execution, pendingApproval);
+  if (websiteHost) {
+    const websiteIcon = resolveWebsiteFaviconUrl(websiteHost);
+    if (websiteIcon) {
+      return websiteIcon;
+    }
+  }
+
   const pendingActionIcon = extractAppIcon(
     pendingApproval ? (pendingApproval as unknown as Record<string, unknown>) : null
   );
@@ -288,6 +542,17 @@ export const resolveToolAppIcon = (
     }
   }
 
+  const knownProviderIcon =
+    resolveKnownProviderIcon(resolvedToolId) ||
+    resolveKnownProviderIcon(execution.toolName) ||
+    resolveKnownProviderIcon(execution.displayName) ||
+    resolveKnownProviderIcon(extractString(execution.metadata as Record<string, unknown>, 'displayName')) ||
+    resolveKnownProviderIcon(pendingApproval?.tool?.displayName) ||
+    resolveKnownProviderIcon(pendingApproval?.tool?.name);
+  if (knownProviderIcon) {
+    return knownProviderIcon;
+  }
+
   const toolNameSchema =
     typeof execution.toolName === 'string' ? getToolSchema(execution.toolName.trim()) : null;
   const toolNameSchemaIcon = extractAppIcon(toolNameSchema as Record<string, unknown> | undefined);
@@ -303,6 +568,10 @@ export const resolveToolDisplayName = (
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
   const customToolName = resolveCustomToolDisplayName(execution, pendingApproval);
+  const websiteDisplayName = resolveExecutionWebsiteDisplayName(execution, pendingApproval);
+  if (websiteDisplayName) {
+    return websiteDisplayName;
+  }
   // Check execution.metadata.displayName first
   const metadata = execution.metadata as Record<string, unknown> | undefined;
   const metadataDisplayName =
@@ -374,11 +643,35 @@ export const resolveToolDisplayName = (
 };
 
 const resolveToolIdForApproval = (execution: ToolExecutionRecord): string => {
-  const resolvedId =
-    (typeof execution.metadata?.resolvedToolId === 'string'
-      ? execution.metadata.resolvedToolId
-      : '') || (typeof execution.toolName === 'string' ? execution.toolName : '');
-  return resolvedId.trim().toLowerCase();
+  const resolvedId = resolveExecutionToolId(execution);
+  return typeof resolvedId === 'string' ? resolvedId.trim().toLowerCase() : '';
+};
+
+const resolvePendingToolIdForApproval = (pending: SessionPausedAction): string => {
+  const args = pending.tool?.arguments as Record<string, unknown> | undefined;
+  const payload =
+    args?.payload && typeof args.payload === 'object'
+      ? (args.payload as Record<string, unknown>)
+      : undefined;
+  const candidates = [
+    pending.tool?.resolvedId,
+    args?.x_aglit_tool_name,
+    args?.toolName,
+    args?.tool_name,
+    args?.toolId,
+    args?.tool_id,
+    payload?.x_aglit_tool_name,
+    payload?.toolName,
+    payload?.tool_name,
+    payload?.toolId,
+    payload?.tool_id,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim().toLowerCase();
+    }
+  }
+  return '';
 };
 
 export const doesExecutionMatchPendingApproval = (
@@ -402,18 +695,37 @@ export const doesExecutionMatchPendingApproval = (
   }
 
   const executionResolvedId = resolveToolIdForApproval(execution);
-  const pendingResolvedId =
-    typeof pending.tool?.resolvedId === 'string'
-      ? pending.tool.resolvedId.trim().toLowerCase()
-      : '';
+  const pendingResolvedId = resolvePendingToolIdForApproval(pending);
   if (pendingResolvedId && executionResolvedId === pendingResolvedId) {
     return true;
+  }
+  if (pendingResolvedId && executionResolvedId && executionResolvedId !== pendingResolvedId) {
+    return false;
   }
 
   const pendingToolName =
     typeof pending.tool?.name === 'string' ? pending.tool.name.trim().toLowerCase() : '';
   const executionToolName =
     typeof execution.toolName === 'string' ? execution.toolName.trim().toLowerCase() : '';
+
+  const genericGatewayToolNames = new Set([
+    'p1_custom',
+    'p1_browser',
+    'p1_system',
+    'p1_terminal',
+    'p1_desktop',
+    'p1_profile',
+    'p1_task',
+    'p1_todo',
+  ]);
+  if (
+    pendingToolName &&
+    executionToolName &&
+    (genericGatewayToolNames.has(pendingToolName) || genericGatewayToolNames.has(executionToolName))
+  ) {
+    return false;
+  }
+
   if (pendingToolName && executionToolName && executionToolName.includes(pendingToolName)) {
     return true;
   }

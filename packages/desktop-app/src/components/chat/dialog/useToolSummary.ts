@@ -193,6 +193,7 @@ export function useToolSummary({
         schemaDisplayName ||
         toolId;
       const icon =
+        executionMeta?.icon ||
         (availableMeta?.appIcon as string | undefined) ||
         (availableMeta?.icon as string | undefined) ||
         resolveToolIcon(toolId, availableMeta as any);

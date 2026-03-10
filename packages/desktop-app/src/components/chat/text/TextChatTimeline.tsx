@@ -1738,7 +1738,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     sessionId,
     shouldShowPendingApprovalBanner,
   ]);
-  const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const isAtBottomRef = useRef(true);
   const scrollUpdateFrameRef = useRef<number | null>(null);
@@ -1778,8 +1777,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     assistantDialogOpenRef.current = isOpen;
   }, [assistantDialogPayload, onAssistantDialogOpen, trackTimelineEvent]);
-  const previousStreamingRef = useRef<boolean>(false);
-
   const selectedToolPreview = useMemo<ToolPreviewData | null>(() => {
     if (!selectedTool) {
       return null;
@@ -2354,17 +2351,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     };
   }, [displayItems.length, scrollToTimelineEnd]);
 
-  useEffect(() => {
-    if (!scrollContainerRef.current) {
-      previousItemCountRef.current = displayItems.length;
-      return;
-    }
-    if (displayItems.length > previousItemCountRef.current && isAtBottom && !loadingOlderHistory) {
-      scrollToTimelineEnd('auto');
-    }
-    previousItemCountRef.current = displayItems.length;
-  }, [displayItems.length, isAtBottom, loadingOlderHistory, scrollToTimelineEnd]);
-
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
     const container = scrollContainerRef.current;
@@ -2378,25 +2364,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     olderHistoryRestoreRef.current = null;
   }, [displayItems.length, loadingOlderHistory]);
-
-  useEffect(() => {
-    const wasStreaming = previousStreamingRef.current;
-    previousStreamingRef.current = isStreaming;
-
-    if (!isStreaming || wasStreaming || !isAtBottom) {
-      return;
-    }
-
-    if (!displayItems.length || !scrollContainerRef.current) {
-      return;
-    }
-
-    const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd('smooth');
-    });
-
-    return () => cancelAnimationFrame(raf);
-  }, [isStreaming, scrollToTimelineEnd]);
 
   // Scroll to bottom when dialog opens and has items
   useLayoutEffect(() => {
@@ -2807,6 +2774,18 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           </div>
         </div>
       ) : null;
+    const awaitingReplyBanner =
+      !isSessionHydrating &&
+      isAwaitingUserMessage &&
+      !prewarmGreeting &&
+      !pendingApprovalBanner &&
+      !thinkingBanner ? (
+        <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
+          <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+            Waiting for your reply.
+          </div>
+        </div>
+      ) : null;
 
     // Use swipeable mode for compact/narrow layouts and whenever more than one page exists.
     const useSwipeableCarousel = shouldUseSwipeableCarousel;
@@ -2830,6 +2809,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               </div>
             </div>
           ) : null}
+          {awaitingReplyBanner}
           {showExampleChipsInEmptyState &&
           !isSessionHydrating &&
           trimmedExamplePhrases.length > 0 ? (

@@ -878,13 +878,14 @@ export const MessageItem = memo(function MessageItem({
                         pendingToolApproval.tool.name,
                         'h-3.5 w-3.5 shrink-0 text-white'
                       );
-                      const syntheticIcon =
-                        pendingToolApproval.appIcon ||
-                        deriveToolIcon(pendingToolApproval.tool.name);
                       const syntheticExecution = {
                         toolName: pendingToolApproval.tool.name,
                         arguments: pendingToolApproval.tool.arguments,
                       } as ToolExecutionRecord;
+                      const syntheticIcon =
+                        resolveToolAppIcon(syntheticExecution, pendingToolApproval) ||
+                        pendingToolApproval.appIcon ||
+                        deriveToolIcon(pendingToolApproval.tool.name);
                       const resolvedDisplayName = resolveToolDisplayName(
                         syntheticExecution,
                         pendingToolApproval

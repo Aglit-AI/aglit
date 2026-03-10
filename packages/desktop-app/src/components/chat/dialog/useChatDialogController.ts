@@ -996,6 +996,13 @@ const buildPausedActionFromPendingExecution = ({
     appId: typeof metadata.appId === 'string' ? metadata.appId : undefined,
     appName: typeof metadata.appName === 'string' ? metadata.appName : undefined,
     windowId: typeof metadata.windowId === 'string' ? metadata.windowId : undefined,
+    tabId:
+      typeof metadata.tabId === 'string'
+        ? metadata.tabId
+        : typeof metadata.tabId === 'number' && Number.isFinite(metadata.tabId)
+          ? String(Math.trunc(metadata.tabId))
+          : undefined,
+    tabName: typeof metadata.tabName === 'string' ? metadata.tabName : undefined,
     windowName: typeof metadata.windowName === 'string' ? metadata.windowName : undefined,
     appIcon: typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined,
     message,
@@ -1878,7 +1885,12 @@ const snapshotToLiveStreamEvent = (
       : null) ??
     (typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0
       ? snapshot.windowId.trim()
-      : null);
+      : null) ??
+    (typeof snapshot.tabId === 'string' && snapshot.tabId.trim().length > 0
+      ? snapshot.tabId.trim()
+      : typeof snapshot.tabId === 'number' && Number.isFinite(snapshot.tabId)
+        ? String(Math.trunc(snapshot.tabId))
+        : null);
 
   if (!streamId) {
     // Skip snapshots without valid streamId or windowId
@@ -1930,8 +1942,22 @@ const snapshotToLiveStreamEvent = (
     appId: snapshot.appId,
     appName: snapshot.appName,
     appIcon: snapshot.appIcon ?? null,
-    windowId: snapshot.windowId ?? '',
-    windowName: snapshot.windowName ?? '',
+    windowId:
+      (typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0
+        ? snapshot.windowId
+        : typeof snapshot.tabId === 'string' && snapshot.tabId.trim().length > 0
+          ? snapshot.tabId
+          : typeof snapshot.tabId === 'number' && Number.isFinite(snapshot.tabId)
+            ? String(Math.trunc(snapshot.tabId))
+            : streamId) ?? '',
+    tabId:
+      typeof snapshot.tabId === 'string'
+        ? snapshot.tabId
+        : typeof snapshot.tabId === 'number' && Number.isFinite(snapshot.tabId)
+          ? String(Math.trunc(snapshot.tabId))
+          : undefined,
+    tabName: typeof snapshot.tabName === 'string' ? snapshot.tabName : undefined,
+    windowName: snapshot.windowName ?? snapshot.tabName ?? '',
     timestamp,
     sessionId,
     agentId,
@@ -4409,6 +4435,8 @@ export function useChatDialogController({
                       windowName:
                         preferValue(existing.windowName, entry.windowName, ['window']) ?? '',
                       windowId: preferValue(existing.windowId, entry.windowId) ?? '',
+                      tabId: preferValue(existing.tabId, entry.tabId) ?? undefined,
+                      tabName: preferValue(existing.tabName, entry.tabName) ?? undefined,
                       appName: preferValue(existing.appName, entry.appName, ['app']) ?? '',
                       appIcon: existing.appIcon || entry.appIcon,
                       // Use newer timestamp/status
@@ -7827,11 +7855,22 @@ export function useChatDialogController({
             (toolData.metadata && typeof toolData.metadata === 'object'
               ? (toolData.metadata as Record<string, unknown>)
               : {}) || {};
+          const eventExecutionContext =
+            toolData.toolExecutionContext && typeof toolData.toolExecutionContext === 'object'
+              ? (toolData.toolExecutionContext as Record<string, unknown>)
+              : null;
           metadata.isExecuting = true;
           const hiddenFromConversation =
             metadata.hiddenFromConversation === true || metadata.hidden_from_conversation === true;
           const toolNameWithFallback = resolvedToolName || previous?.toolName || 'tool';
           const displayNameWithFallback = previous?.displayName || resolvedDisplayName;
+          const resolvedToolId =
+            typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
+              ? metadata.resolvedToolId.trim()
+              : typeof eventExecutionContext?.resolvedToolId === 'string' &&
+                  eventExecutionContext.resolvedToolId.trim().length > 0
+                ? eventExecutionContext.resolvedToolId.trim()
+                : toolNameWithFallback;
           return {
             id: executionId,
             toolName: toolNameWithFallback,
@@ -7847,7 +7886,9 @@ export function useChatDialogController({
             },
             // Set toolExecutionContext.status to 'executing' so UI shows loading indicator
             toolExecutionContext: {
+              ...(eventExecutionContext ?? {}),
               ...(previous?.toolExecutionContext ?? {}),
+              ...(resolvedToolId ? { resolvedToolId } : {}),
               status: 'executing' as const,
             },
             hiddenFromConversation:
@@ -7908,6 +7949,10 @@ export function useChatDialogController({
             (toolData.metadata && typeof toolData.metadata === 'object'
               ? (toolData.metadata as Record<string, unknown>)
               : {}) || {};
+          const eventExecutionContext =
+            toolData.toolExecutionContext && typeof toolData.toolExecutionContext === 'object'
+              ? (toolData.toolExecutionContext as Record<string, unknown>)
+              : null;
 
           const mergedMetadata = {
             ...(previous?.metadata ?? {}),
@@ -7984,6 +8029,14 @@ export function useChatDialogController({
           });
           const nextToolStatus =
             nextApprovalStatus === 'pending' && !nextIsError ? ('pending' as const) : undefined;
+          const resolvedToolId =
+            typeof mergedMetadata.resolvedToolId === 'string' &&
+            mergedMetadata.resolvedToolId.trim().length > 0
+              ? mergedMetadata.resolvedToolId.trim()
+              : typeof eventExecutionContext?.resolvedToolId === 'string' &&
+                  eventExecutionContext.resolvedToolId.trim().length > 0
+                ? eventExecutionContext.resolvedToolId.trim()
+                : baseRecord.toolName;
 
           return {
             ...baseRecord,
@@ -7998,7 +8051,9 @@ export function useChatDialogController({
               hiddenFromConversation || baseRecord.hiddenFromConversation === true,
             // Set toolExecutionContext.status to 'completed' or 'error' so UI updates
             toolExecutionContext: {
+              ...(eventExecutionContext ?? {}),
               ...(baseRecord.toolExecutionContext ?? {}),
+              ...(resolvedToolId ? { resolvedToolId } : {}),
               status: nextToolStatus ?? (nextIsError ? ('error' as const) : ('completed' as const)),
             },
             requiresApproval: isUserInitiated
@@ -9052,6 +9107,8 @@ export function useChatDialogController({
               ...(attachment.appId ? { appId: attachment.appId } : {}),
               ...(attachment.appName ? { appName: attachment.appName } : {}),
               ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+              ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
+              ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
               ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
               ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
             }))
@@ -9220,6 +9277,8 @@ export function useChatDialogController({
                     ...(attachment.appId ? { appId: attachment.appId } : {}),
                     ...(attachment.appName ? { appName: attachment.appName } : {}),
                     ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+                    ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
+                    ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
                     ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
                     ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
                   })),

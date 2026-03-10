@@ -192,6 +192,13 @@ export const buildPendingApprovalFromToolStart = ({
     appId: typeof metadata.appId === 'string' ? metadata.appId : undefined,
     appName: typeof metadata.appName === 'string' ? metadata.appName : undefined,
     windowId: typeof metadata.windowId === 'string' ? metadata.windowId : undefined,
+    tabId:
+      typeof metadata.tabId === 'string'
+        ? metadata.tabId
+        : typeof metadata.tabId === 'number' && Number.isFinite(metadata.tabId)
+          ? String(Math.trunc(metadata.tabId))
+          : undefined,
+    tabName: typeof metadata.tabName === 'string' ? metadata.tabName : undefined,
     windowName: typeof metadata.windowName === 'string' ? metadata.windowName : undefined,
     appIcon: typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined,
     approvalRequest,
