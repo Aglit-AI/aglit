@@ -912,16 +912,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
-      const summaryContext =
-        summary.sessionContext && typeof summary.sessionContext === 'object'
-          ? (summary.sessionContext as Record<string, unknown>)
-          : undefined;
-      if (
-        summaryContext?.hiddenUntilUserMessage === true ||
-        summaryContext?.awaitingUserMessage === true
-      ) {
-        continue;
-      }
       const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
         title: sanitizeTitle(summary.title, t('common.sessionHistory.session')),
@@ -974,7 +964,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           pausedAction,
           preview: undefined,
           status: 'active',
-          ...(activeEntry?.title ? {} : { sessionContext: existing?.summary.sessionContext }),
+          sessionContext:
+            existing?.summary.sessionContext ??
+            (conversations[sessionId]
+              ?.sessionContext as P1ChatConversationSummary['sessionContext']),
         };
 
         const mergedSummary = existing
@@ -1451,7 +1444,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       ) : (
                         <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,rgba(51,65,85,0.8),rgba(15,23,42,0.98))]">
                           {summary.hasPendingApproval &&
-                          !summary.sessionContext?.autoApproveTools ? (
+                          summary.sessionContext?.autoApproveTools === false ? (
                             <AlertTriangle size={13} className="text-amber-300" />
                           ) : customTag === 'agent-test' ? (
                             <Bot size={13} className="text-emerald-300" />
@@ -1715,7 +1708,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       <div className="min-w-0 flex-1 flex flex-col gap-1">
                         <div className="flex items-start gap-2">
                           {summary.hasPendingApproval &&
-                          !summary.sessionContext?.autoApproveTools ? (
+                          summary.sessionContext?.autoApproveTools === false ? (
                             <AlertTriangle
                               size={14}
                               className="mt-[2px] flex-shrink-0 text-amber-300"

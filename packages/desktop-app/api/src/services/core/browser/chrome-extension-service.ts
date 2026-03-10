@@ -2051,7 +2051,13 @@ export class ChromeExtensionService {
   async openTab(
     url?: string,
     options?:
-      | ({ active?: boolean; windowId?: number; timeoutMs?: number } & ExtensionAvailabilityOptions)
+      | ({
+          active?: boolean;
+          windowId?: number;
+          timeoutMs?: number;
+          newWindow?: boolean;
+          waitForLoad?: boolean;
+        } & ExtensionAvailabilityOptions)
       | undefined
   ): Promise<{ success: boolean; tabId?: number; error?: string }> {
     const available = await this.ensureAvailable(options);
@@ -2062,15 +2068,20 @@ export class ChromeExtensionService {
       typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
         ? Math.max(options.timeoutMs, 0)
         : 10000;
+    // Give the outer native-host roundtrip a small buffer beyond the extension's
+    // internal tab-load timeout to avoid edge timeouts on successful but late replies.
+    const roundtripTimeoutMs = Math.max(timeoutMs + 2500, 1500);
     const response = await this.sendNativeMessage(
       {
         type: 'openTab',
         url,
         active: options?.active,
         windowId: options?.windowId,
+        newWindow: options?.newWindow,
+        waitForLoad: options?.waitForLoad === true,
         timeoutMs: options?.timeoutMs,
       },
-      Math.max(timeoutMs, 1000)
+      roundtripTimeoutMs
     );
     if (response.ok) {
       return { success: true, tabId: response.tabId };
@@ -2086,9 +2097,14 @@ export class ChromeExtensionService {
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
+    const timeoutMs =
+      typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+        ? Math.max(options.timeoutMs, 0)
+        : 12000;
+    const roundtripTimeoutMs = Math.max(timeoutMs + 2500, 1500);
     const response = await this.sendNativeMessage(
       { type: 'navigateTab', url, tabId: options?.tabId, timeoutMs: options?.timeoutMs },
-      Math.max(options?.timeoutMs ?? 12000, 1000)
+      roundtripTimeoutMs
     );
     if (response.ok) {
       return {

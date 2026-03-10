@@ -1329,6 +1329,22 @@ function waitForTabLoad(tabId, timeoutMs) {
 
     const timer = setTimeout(() => finish(lastTab), timeoutMs);
     chrome.tabs.onUpdated.addListener(onUpdated);
+
+    // If the tab already reached "complete" before we attached the listener,
+    // do not wait for the full timeout.
+    chrome.tabs.get(tabId, tab => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        finish(lastTab);
+        return;
+      }
+      if (tab) {
+        lastTab = tab;
+      }
+      if (tab?.status === 'complete') {
+        finish(tab);
+      }
+    });
   });
 }
 
@@ -2723,6 +2739,8 @@ async function handleListTabs() {
 async function handleOpenTab(message) {
   const url = message?.url || 'about:blank';
   const active = message?.active !== false;
+  const newWindow = message?.newWindow === true;
+  const waitForLoad = message?.waitForLoad === true;
   const windowId =
     typeof message?.windowId === 'number' && Number.isFinite(message.windowId)
       ? message.windowId
@@ -2732,13 +2750,20 @@ async function handleOpenTab(message) {
       ? Math.max(message.timeoutMs, 0)
       : 0;
 
-  const created = await chrome.tabs.create({
-    url,
-    active,
-    ...(typeof windowId === 'number' ? { windowId } : {}),
-  });
+  const created = newWindow
+    ? await chrome.windows
+        .create({
+          url,
+          focused: active,
+        })
+        .then(window => window?.tabs?.[0] || null)
+    : await chrome.tabs.create({
+        url,
+        active,
+        ...(typeof windowId === 'number' ? { windowId } : {}),
+      });
 
-  if (created?.id && timeoutMs > 0) {
+  if (created?.id && waitForLoad && timeoutMs > 0) {
     // Best-effort: wait for load so callers can immediately run scripts against the tab.
     await waitForTabLoad(created.id, timeoutMs).catch(() => null);
   }
