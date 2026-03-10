@@ -21,6 +21,7 @@ type MobileNewChatPageProps = {
   draft: string;
   onDraftChange: (value: string) => void;
   agentName: string;
+  placeholderText?: string;
   submitting: boolean;
   onOpenAttachments: () => void;
   onOpenVoice: () => void;
@@ -52,6 +53,7 @@ export function MobileNewChatPage({
   draft,
   onDraftChange,
   agentName,
+  placeholderText,
   submitting,
   onOpenAttachments,
   onOpenVoice,
@@ -94,6 +96,7 @@ export function MobileNewChatPage({
           draft={draft}
           onDraftChange={onDraftChange}
           agentName={agentName}
+          placeholderText={placeholderText}
           submitting={submitting}
           onOpenAttachments={onOpenAttachments}
           onOpenVoice={onOpenVoice}

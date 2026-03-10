@@ -14,12 +14,20 @@ import Svg, { Defs, Line, Pattern, RadialGradient, Rect, Stop } from 'react-nati
 import { LinearGradient } from 'expo-linear-gradient';
 import { MapPin, Sparkles, X } from 'lucide-react-native';
 
+import {
+  MobileHomeSourceInline,
+  MobileHomeSourceList,
+  type MobileHomePersonalizationSourceDescriptor,
+} from './homePersonalizationSourceDisplay';
+
 type ActiveBackgroundDetails = {
   title: string;
   prompt: string | null;
   locationLabel: string | null;
   specialEventLabel: string | null;
   imageGenProvider: string | null;
+  promptLabel?: string | null;
+  sources?: MobileHomePersonalizationSourceDescriptor[];
   originalImageUrl: string | null;
   hasDetails: boolean;
 };
@@ -43,6 +51,7 @@ export function MobileAppBackground({
   windowHeight,
 }: MobileAppBackgroundProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const primarySource = activeBackgroundDetails?.sources?.[0] ?? null;
   const showCaption = Boolean(activeBackgroundDetails?.prompt);
 
   return (
@@ -78,9 +87,12 @@ export function MobileAppBackground({
             }}
             style={styles.captionButton}
           >
-            <Text style={styles.captionText} numberOfLines={3}>
-              {activeBackgroundDetails?.prompt}
-            </Text>
+            <MobileHomeSourceInline
+              source={primarySource}
+              text={activeBackgroundDetails?.prompt ?? null}
+              textStyle={styles.captionText}
+              containerStyle={styles.captionInline}
+            />
           </TouchableOpacity>
         </View>
       ) : null}
@@ -153,11 +165,11 @@ export function MobileAppBackground({
                         </Text>
                       </View>
                     ) : null}
-                    {activeBackgroundDetails?.imageGenProvider ? (
-                      <Text style={styles.detailsMetaText}>
-                        Generated with {activeBackgroundDetails.imageGenProvider}
-                      </Text>
-                    ) : null}
+                    <MobileHomeSourceList
+                      sources={activeBackgroundDetails?.sources}
+                      textStyle={styles.detailsMetaText}
+                      containerStyle={styles.detailsSourceList}
+                    />
                   </View>
                   <TouchableOpacity
                     style={styles.detailsCloseButton}
@@ -182,7 +194,9 @@ export function MobileAppBackground({
                   <View style={styles.detailsPromptSection}>
                     <View style={styles.detailsPromptLabelRow}>
                       <Sparkles size={12} color="#7dd3fc" strokeWidth={2.2} />
-                      <Text style={styles.detailsPromptLabel}>Prompt</Text>
+                      <Text style={styles.detailsPromptLabel}>
+                        {activeBackgroundDetails?.promptLabel ?? 'Generation Prompt'}
+                      </Text>
                     </View>
                     <Text style={styles.detailsPromptText}>{activeBackgroundDetails.prompt}</Text>
                   </View>
@@ -226,7 +240,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     maxWidth: '100%',
   },
+  captionInline: {
+    alignItems: 'flex-start',
+    gap: 8,
+  },
   captionText: {
+    flexShrink: 1,
     color: 'rgba(255,255,255,0.9)',
     fontSize: 12,
     lineHeight: 19,
@@ -280,10 +299,12 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   detailsMetaText: {
-    marginTop: 6,
     color: 'rgba(203,213,225,0.9)',
     fontSize: 12,
     lineHeight: 16,
+  },
+  detailsSourceList: {
+    marginTop: 8,
   },
   detailsCloseButton: {
     width: 30,

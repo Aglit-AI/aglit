@@ -104,6 +104,7 @@ type PersonalizedSuggestionBuilderOptions = {
 };
 
 const PERSONALIZED_TASK_BATCH_LIMIT = 4;
+const PERSONALIZED_BACKGROUND_SAMPLE_POOL_LIMIT = 12;
 
 const IMAGE_STYLES: ImageStyleDefinition[] = [
   { id: 'ghibli', label: 'Studio Ghibli', prompt: 'Turn this photo into a Studio Ghibli scene.' },
@@ -992,12 +993,24 @@ export const buildPersonalizedChatLandingSuggestionItems = (
       } satisfies MobileChatLandingSuggestionItem;
     });
 
-  const backgroundItems = uniqueBy(options.personalization?.backgrounds ?? [], item =>
+  const rankedBackgrounds = uniqueBy(options.personalization?.backgrounds ?? [], item =>
     [normalizePrompt(item.assetUrl), normalizePrompt(item.filePath)].filter(Boolean).join('::')
   )
     .filter(
       item => Boolean(normalizePrompt(item.assetUrl)) && isStrongPersonalizedBackgroundItem(item)
     )
+    .slice(
+      0,
+      Math.max(
+        4,
+        Math.min(
+          PERSONALIZED_BACKGROUND_SAMPLE_POOL_LIMIT,
+          options.personalization?.backgrounds?.length ?? 0
+        )
+      )
+    );
+
+  const backgroundItems = shuffle(rankedBackgrounds)
     .slice(0, 4)
     .map((item, index) => {
       const previewUrl = resolveBackgroundPreviewUrl(item);

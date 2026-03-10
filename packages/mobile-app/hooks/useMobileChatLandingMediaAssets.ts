@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  buildGenerationPromptLabel,
+  collectBackgroundSourceDescriptors,
+} from '../components/home/homePersonalizationSourceDisplay';
+
 type ExpoFileSystemLegacyModule = typeof import('expo-file-system/legacy');
 
 const MOBILE_BACKGROUND_CACHE_DIR = 'mobile-chat-landing-backgrounds';
@@ -576,6 +581,8 @@ export function useMobileChatLandingMediaAssets(props: any) {
     if (!activeBackground) {
       return null;
     }
+    const sources = collectBackgroundSourceDescriptors(activeBackground);
+    const primarySource = sources[0] ?? null;
 
     return {
       title: buildBackgroundTitle(activeBackground),
@@ -583,12 +590,15 @@ export function useMobileChatLandingMediaAssets(props: any) {
       locationLabel: normalizeText(activeBackground.locationLabel) ?? null,
       specialEventLabel: normalizeText(activeBackground.specialEventLabel) ?? null,
       imageGenProvider: normalizeText(activeBackground.imageGenProvider) ?? null,
+      sources,
+      promptLabel: buildGenerationPromptLabel(primarySource),
       originalImageUrl: resolveDecodedAssetUrl(activeBackgroundOriginalUrl) ?? null,
       hasDetails: Boolean(
         normalizeText(activeBackground.prompt) ||
         normalizeText(activeBackground.locationLabel) ||
         normalizeText(activeBackground.specialEventLabel) ||
         normalizeText(activeBackground.imageGenProvider) ||
+        sources.length > 0 ||
         activeBackgroundOriginalUrl
       ),
     };

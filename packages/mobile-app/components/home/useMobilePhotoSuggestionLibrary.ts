@@ -2,12 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import type { HomeBackgroundPersonalization } from '@aglit-ai/types';
+import Constants from 'expo-constants';
 
 type MediaLibraryModule = typeof import('expo-media-library');
 
-const INITIAL_DEVICE_PHOTO_BATCH_SIZE = 6;
-const DEVICE_PHOTO_BATCH_SIZE = 4;
-const AUTOLOAD_DEVICE_PHOTOS = Platform.OS === 'android';
+const INITIAL_DEVICE_PHOTO_FETCH_SIZE = 72;
+const INITIAL_DEVICE_PHOTO_SAMPLE_SIZE = 18;
+const DEVICE_PHOTO_FETCH_SIZE = 48;
+const DEVICE_PHOTO_SAMPLE_SIZE = 12;
+const MAX_INITIAL_SCAN_PAGES = 6;
+
+const hasIosPhotoUsageDescription = (): boolean => {
+  const infoPlist = (Constants.expoConfig?.ios?.infoPlist as Record<string, unknown> | undefined) || {};
+  const usageDescription = infoPlist.NSPhotoLibraryUsageDescription;
+  return typeof usageDescription === 'string' && usageDescription.trim().length > 0;
+};
+
+const AUTOLOAD_DEVICE_PHOTOS =
+  Platform.OS === 'android' || (Platform.OS === 'ios' && hasIosPhotoUsageDescription());
 
 let cachedMediaLibrary: MediaLibraryModule | null | undefined;
 
@@ -57,6 +69,15 @@ const mergeUniquePhotos = (
     merged.set(key, photo);
   }
   return Array.from(merged.values());
+};
+
+const shuffle = <T,>(items: readonly T[]): T[] => {
+  const next = [...items];
+  for (let index = next.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [next[index], next[swapIndex]] = [next[swapIndex], next[index]];
+  }
+  return next;
 };
 
 const hasPhotoPermission = (permission: any): boolean =>
@@ -117,23 +138,56 @@ export const useMobilePhotoSuggestionLibrary = ({ enabled }: { enabled: boolean 
           hasNextPageRef.current = true;
         }
 
+        if (options?.reset) {
+          let scanCursor: string | undefined;
+          let hasNextPage = true;
+          const scanCandidates: HomeBackgroundPersonalization[] = [];
+          let pageCount = 0;
+
+          while (hasNextPage && pageCount < MAX_INITIAL_SCAN_PAGES) {
+            const page = await mediaLibrary.getAssetsAsync({
+              first: INITIAL_DEVICE_PHOTO_FETCH_SIZE,
+              after: scanCursor,
+              mediaType: mediaLibrary.MediaType.photo,
+              sortBy: [[mediaLibrary.SortBy.creationTime, false]],
+            });
+            const pagePhotos = page.assets
+              .map(toDevicePhotoSuggestion)
+              .filter((photo): photo is HomeBackgroundPersonalization => photo !== null);
+            scanCandidates.push(...pagePhotos);
+            scanCursor = page.endCursor || undefined;
+            hasNextPage = page.hasNextPage;
+            pageCount += 1;
+            if (!scanCursor) {
+              break;
+            }
+          }
+
+          const sampled = shuffle(mergeUniquePhotos([], scanCandidates)).slice(
+            0,
+            INITIAL_DEVICE_PHOTO_SAMPLE_SIZE
+          );
+          endCursorRef.current = scanCursor ?? null;
+          hasNextPageRef.current = hasNextPage;
+          setPhotos(mergeUniquePhotos([], sampled));
+          return sampled;
+        }
+
         const page = await mediaLibrary.getAssetsAsync({
-          first: options?.reset ? INITIAL_DEVICE_PHOTO_BATCH_SIZE : DEVICE_PHOTO_BATCH_SIZE,
-          after: options?.reset ? undefined : (endCursorRef.current ?? undefined),
+          first: DEVICE_PHOTO_FETCH_SIZE,
+          after: endCursorRef.current ?? undefined,
           mediaType: mediaLibrary.MediaType.photo,
           sortBy: [[mediaLibrary.SortBy.creationTime, false]],
         });
-        const nextPhotos = page.assets
-          .map(toDevicePhotoSuggestion)
-          .filter((photo): photo is HomeBackgroundPersonalization => photo !== null);
+        const nextPhotos = shuffle(
+          page.assets
+            .map(toDevicePhotoSuggestion)
+            .filter((photo): photo is HomeBackgroundPersonalization => photo !== null)
+        ).slice(0, DEVICE_PHOTO_SAMPLE_SIZE);
 
         endCursorRef.current = page.endCursor || null;
         hasNextPageRef.current = page.hasNextPage;
-        setPhotos(previous =>
-          options?.reset
-            ? mergeUniquePhotos([], nextPhotos)
-            : mergeUniquePhotos(previous, nextPhotos)
-        );
+        setPhotos(previous => mergeUniquePhotos(previous, nextPhotos));
         return nextPhotos;
       } catch (error) {
         console.warn('[mobile chat landing] Failed to load device photos', error);

@@ -14,6 +14,7 @@ type MobileChatLandingComposerProps = {
   draft: string;
   onDraftChange: (value: string) => void;
   agentName: string;
+  placeholderText?: string;
   submitting: boolean;
   onOpenAttachments: () => void;
   onOpenVoice: () => void;
@@ -27,6 +28,7 @@ export function MobileChatLandingComposer({
   draft,
   onDraftChange,
   agentName,
+  placeholderText,
   submitting,
   onOpenAttachments,
   onOpenVoice,
@@ -39,9 +41,14 @@ export function MobileChatLandingComposer({
         style={[styles.chatLandingComposerInput, themeStyles.subtitle]}
         value={draft}
         onChangeText={onDraftChange}
-        placeholder={`Message ${agentName}`}
+        placeholder={
+          placeholderText && placeholderText.trim().length > 0
+            ? placeholderText
+            : `Message ${agentName}`
+        }
         placeholderTextColor="#94a3b8"
         multiline
+        numberOfLines={2}
         textAlignVertical="top"
         editable={!submitting}
       />

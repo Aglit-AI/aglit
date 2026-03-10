@@ -106,7 +106,11 @@ import { MobileAccountDrawer } from './components/account/MobileAccountDrawer';
 import { MobileChatOverlay } from './components/chat/MobileChatOverlay';
 import { type MobileHomeWidgetItem } from './components/home/MobileHomeWidgetsSection';
 import { MobileUnauthenticatedHero } from './components/home/MobileUnauthenticatedHero';
-import { type MobileChatLandingTaskItem } from './components/home/chatLandingSuggestions';
+import type {
+  MobileChatLandingSuggestionItem,
+  MobileChatLandingTaskItem,
+} from './components/home/chatLandingSuggestions';
+import { normalizeHomePersonalizationSources } from './components/home/homePersonalizationSourceDisplay';
 import {
   MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
   runMobilePersonalizationRefresh,
@@ -157,6 +161,7 @@ import { useMobileProviderSettings } from './hooks/useMobileProviderSettings';
 import { useMobileRemoteAuthTransport } from './hooks/useMobileRemoteAuthTransport';
 import { useMobileRemoteDevicePickerHandlers } from './hooks/useMobileRemoteDevicePickerHandlers';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
+import { useIntervalRotation } from './hooks/useIntervalRotation';
 import { useMobileRemoteSessionDeviceActions } from './hooks/useMobileRemoteSessionDeviceActions';
 import { useMobileToolExecutors } from './hooks/useMobileToolExecutors';
 import { useTypedTranslation } from './i18n';
@@ -1436,8 +1441,35 @@ const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const CHAT_LANDING_SUGGESTION_LOOP_COPY_COUNT = 3;
 const CHAT_LANDING_SUGGESTION_SCROLL_SPEED_PX_PER_SECOND = 30;
 const MOBILE_HOME_BACKGROUND_ROTATE_INTERVAL_MS = 12000;
+const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
+const MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS = 6;
+const MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS = 72;
+const MAX_RAIL_EXAMPLE_PHRASE_CHARS = 80;
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
 const ANDROID_STATUS_BAR_HEIGHT = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+
+const truncatePhrase = (phrase: string, maxChars: number): string => {
+  const normalized = phrase.trim();
+  if (normalized.length <= maxChars) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
+};
+
+const buildTryPhraseLabel = (
+  prefix: 'Try asking' | 'Try saying',
+  phrase: string,
+  maxPhraseChars: number
+): string => `${prefix} "${truncatePhrase(phrase, maxPhraseChars).replace(/"/g, "'")}"`;
+
+const shuffleItems = <T,>(items: readonly T[]): T[] => {
+  const next = [...items];
+  for (let index = next.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [next[index], next[swapIndex]] = [next[swapIndex], next[index]];
+  }
+  return next;
+};
 
 type AuthPayload = {
   accessToken?: string | null;
@@ -2170,7 +2202,7 @@ const mergeHomePersonalizations = (
   const fallbackTheme =
     fallback?.theme && Object.keys(fallback.theme).length > 0 ? fallback.theme : undefined;
 
-  return {
+  return normalizeHomePersonalizationSources({
     version: primary?.version ?? fallback?.version ?? 1,
     updatedAt:
       [primary?.updatedAt, fallback?.updatedAt]
@@ -2180,7 +2212,7 @@ const mergeHomePersonalizations = (
     ...(resolvedBackgrounds ? { backgrounds: resolvedBackgrounds } : {}),
     ...(resolvedMusic ? { music: resolvedMusic } : {}),
     ...(primaryTheme || fallbackTheme ? { theme: primaryTheme ?? fallbackTheme } : {}),
-  };
+  });
 };
 
 const parseHomePersonalizationPayload = (value: unknown): HomePersonalization | null => {
@@ -2201,7 +2233,7 @@ const parseHomePersonalizationPayload = (value: unknown): HomePersonalization | 
   if (updatedAt === null && version === null && !Array.isArray(candidate.backgrounds)) {
     return null;
   }
-  return candidate as unknown as HomePersonalization;
+  return normalizeHomePersonalizationSources(candidate as unknown as HomePersonalization);
 };
 
 const parseHomePersonalizationText = (text: string): HomePersonalization | null => {
@@ -5793,6 +5825,8 @@ true;
     selectedChatLandingAglit,
     selectedChatLandingAgentId,
     selectedChatLandingAgentName,
+    selectedChatLandingAgentExamplePhrases,
+    selectedChatLandingAgentRotationExamplePhrases,
     chatLandingPersonalization,
     defaultChatLandingBackgroundPersonalization,
     chatLandingFeedTaskItems,
@@ -5851,6 +5885,20 @@ true;
     referenceMatchesManagedSource,
     firstNonEmptyString,
   });
+  const rotatingChatLandingExamplePhrase = useIntervalRotation(
+    selectedChatLandingAgentRotationExamplePhrases,
+    EXAMPLE_PHRASE_ROTATION_INTERVAL_MS
+  );
+  const chatLandingComposerPlaceholder = useMemo(() => {
+    if (rotatingChatLandingExamplePhrase) {
+      return buildTryPhraseLabel(
+        'Try asking',
+        rotatingChatLandingExamplePhrase,
+        MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS
+      );
+    }
+    return `Message ${selectedChatLandingAgentName}`;
+  }, [rotatingChatLandingExamplePhrase, selectedChatLandingAgentName]);
 
   const chatLandingTheme = chatLandingPersonalization?.theme;
   const chatLandingThemeStyles = useMemo(() => {
@@ -6808,6 +6856,26 @@ true;
     },
     [handleSubmitChatLanding]
   );
+  const chatLandingExamplePhraseSuggestionItems = useMemo<MobileChatLandingSuggestionItem[]>(
+    () =>
+      selectedChatLandingAgentExamplePhrases
+        .slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS)
+        .map((phrase, index) => ({
+          id: `chat-landing-example-phrase-${selectedChatLandingAgentId}-${index}`,
+          title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
+          icon: MessageSquare as LucideIcon,
+          compact: true,
+          variant: 'compact' as const,
+          onPress: () => {
+            handleSelectChatLandingSuggestionMessage(phrase);
+          },
+        })),
+    [
+      handleSelectChatLandingSuggestionMessage,
+      selectedChatLandingAgentExamplePhrases,
+      selectedChatLandingAgentId,
+    ]
+  );
   const {
     suggestionItems: chatLandingSuggestionItems,
     appendSuggestionBatch: appendChatLandingSuggestionBatch,
@@ -6838,6 +6906,18 @@ true;
     isProtectedSessionAssetUrl,
     firstNonEmptyString,
   });
+  const chatLandingDisplayedSuggestionItems = useMemo<MobileChatLandingSuggestionItem[]>(
+    () => {
+      if (chatLandingExamplePhraseSuggestionItems.length === 0) {
+        return renderableChatLandingSuggestionItems;
+      }
+      return shuffleItems([
+        ...renderableChatLandingSuggestionItems,
+        ...chatLandingExamplePhraseSuggestionItems,
+      ]);
+    },
+    [chatLandingExamplePhraseSuggestionItems, renderableChatLandingSuggestionItems]
+  );
   const hasActiveChatLandingPersonalizationRun = useMemo(
     () =>
       Array.from(activeSessions.values()).some(
@@ -7321,6 +7401,7 @@ true;
         draft={chatLandingDraft}
         onDraftChange={setChatLandingDraft}
         agentName={selectedChatLandingAgentName}
+        placeholderText={chatLandingComposerPlaceholder}
         submitting={chatLandingSubmitting}
         onOpenAttachments={() => openChatLandingAgent('text')}
         onOpenVoice={() => openChatLandingAgent('voice')}
@@ -7328,7 +7409,7 @@ true;
           void handleSubmitChatLanding();
         }}
         VoiceIconComponent={VoiceBarsIcon}
-        suggestionItems={renderableChatLandingSuggestionItems}
+        suggestionItems={chatLandingDisplayedSuggestionItems}
         imageRequestHeaders={chatLandingPreviewImageHeaders}
         ignorePressUntilRef={ignoreSuggestionPressUntilRef}
         onRailInteractionStart={() => setMainScrollEnabled(false)}

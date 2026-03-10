@@ -16,7 +16,7 @@ const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 const LAMBDA_TASK_METADATA_KEY = 'lambdaTask';
 const REFRESH_TASK_NAME = 'Refresh personalization';
 const REFRESH_TASK_DESCRIPTION =
-  'Ask Myra to refresh personalized backgrounds, music, and suggestions in one pass.';
+  'Ask Myra to generate wow-worthy personalized art backgrounds and music in one pass.';
 const LEGACY_PERSONALIZATION_REFRESH_KINDS = ['background', 'music', 'tasks'] as const;
 
 const formatTodayForPrompt = (): string =>
@@ -36,18 +36,23 @@ const buildTodaySignificanceHint = (): string => {
 };
 
 const buildPersonalizationRefreshPrompt = (agentId: string): string =>
-  `Refresh the full chat-page personalization for agent "${agentId}" in one serialized run. ` +
-  'Do not change theme, fonts, or colors. Do not split this into separate runs. ' +
-  'Work one slice at a time in this exact order: 1) backgrounds 2) music 3) proactive tasks. Do not work on multiple slices in parallel. ' +
-  'Keep a small working set and add or update one thing at a time so you do not overwhelm yourself or the UI with too many half-finished ideas. ' +
-  'Start signal collection with the fastest grounded sources only: current desktop app list, recent chats, and focused photo-directory search. Treat Spotify and weather as optional extras, and skip them immediately on auth, permission, missing-app, or tool-runtime errors. ' +
+  `Run one Myra personalization pass for agent "${agentId}" focused on wow-factor backgrounds and music. ` +
+  'Do not split the work into multiple runs. Do not change theme, fonts, or colors. ' +
+  'Output contract (strict): generate exactly 5 new home backgrounds and save each immediately via update_home_background; generate exactly 3 new home music items and save via update_home_music; do not create proactive tasks. ' +
+  'Background goals: use 5 clearly different art styles, keep recognizable subjects when personal photos exist, and prioritize strong transformations over subtle filters. ' +
+  'Photo-source path hint: macOS -> ~/Pictures/Photos Library.photoslibrary/originals, ~/Pictures, ~/Pictures/Photos Library.photoslibrary/resources/derivatives/masters, then ~/Pictures/Photos Library.photoslibrary/resources/derivatives/cvt; Windows -> Pictures\\\\iCloud Photos\\\\Photos, Pictures\\\\Camera Roll, Pictures, OneDrive\\\\Pictures, Pictures\\\\iCloud Photos\\\\Downloads, Pictures\\\\iCloud Photos\\\\Shared, LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\PhotoStorage, and LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\ImageCache. ' +
+  'Photo selection hint: use exactly 5 source photos total with 2 recent photos (newest capture/modified dates) plus 3 older photos from farther back in history. ' +
+  'For the 3 older photos, compute a deterministic date-seeded random number from today local date (YYYYMMDD) and use it to select older indices so picks rotate by day but remain stable within the same day. ' +
+  'Represent video/news/show/sports interests as visual background concepts instead of task cards. ' +
+  'Represent food or restaurant ideas as playful/funny visual scenes (for example a stylized user-with-dish moment) instead of DoorDash/Yelp tasks. ' +
+  'Include at least one animated background/video variant when motion improves the concept. ' +
+  'Avoid text overlays, CTA copy, logos, and watermark-like artifacts. ' +
+  'Generally avoid opening new browser windows/tabs; prefer existing provider context first. ' +
+  'If you open a provider tab/window for generation, close it after assets are saved. ' +
+  'If a file-search result looks malformed (for example command text instead of absolute image paths), retry focused path searches in those hint directories and open at least 3 concrete files with p1_file action=\"view\" before marking personal photos unavailable. ' +
+  'Music goals: align with the user taste profile and current interests, with at least one timely concept track (for example EDM + a live game they follow). Save meaningful titles and metadata. ' +
   buildTodaySignificanceHint() +
-  'Background slice: create exactly 5 NEW background items on each run and save them incrementally as they finish. ' +
-  'Use the user’s own meaningful photos first when available, prefer visibly transformed remixes over weak filter passes, and keep the results usable as backgrounds. ' +
-  'Music slice: generate or gather exactly 5 music items grounded in this user’s context and save album art/title metadata when available. ' +
-  'Task slice: create up to 10 strong proactive tasks, stopping early instead of filling with weak ideas. ' +
-  'Food suggestions must stay setup-only and never place an order. ' +
-  'Set source="personalization" on every proactive task so the UI can identify refreshed suggestions.';
+  'Quality bar: reject and retry weak/blurry/incoherent results. Finish only after 5 successful background saves and 3 successful music saves.';
 
 const hasCategory = (task: TaskRecord, category: string): boolean =>
   Array.isArray(task.categories) &&
