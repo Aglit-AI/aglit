@@ -97,6 +97,7 @@ describe('PersonalizationService', () => {
     expect(personalization?.backgrounds?.[0]).toMatchObject({
       mediaType: 'image',
       provider: 'chatgpt',
+      sourceTypes: ['chatgpt'],
       prompt: 'Migrated legacy wallpaper',
       assetUrl: expect.stringContaining(
         `/session-assets/${DEFAULT_SCOPE_ID}/home-personalization/`
@@ -175,6 +176,7 @@ describe('PersonalizationService', () => {
           assetUrl:
             '/session-assets/root-agent/home-personalization/home/background/edited-photo.png',
           provider: 'chatgpt',
+          sourceTypes: ['chatgpt'],
           prompt: 'Dreamy neon portrait from my camera roll',
           source: 'photo_edit',
         },
@@ -184,11 +186,13 @@ describe('PersonalizationService', () => {
           filePath: 'C:\\tmp\\suno-audio.m4a',
           assetUrl: '/session-assets/root-agent/home-personalization/home/music/suno-audio.m4a',
           provider: 'suno',
+          sourceTypes: ['suno'],
         },
         {
           filePath: 'C:\\tmp\\gift-track.m4a',
           assetUrl: '/session-assets/root-agent/home-personalization/home/music/gift-track.m4a',
           provider: 'suno',
+          sourceTypes: ['suno'],
           title: 'Late Night Debugger',
           albumArtAssetUrl:
             '/session-assets/root-agent/home-personalization/home/music/album-art/gift-track.png',
@@ -237,12 +241,14 @@ describe('PersonalizationService', () => {
         mediaType: 'image',
         prompt: 'Second sentimental wallpaper remix',
         provider: 'chatgpt',
+        sourceTypes: ['chatgpt'],
         source: 'photo_edit',
       });
       expect(secondWrite.backgrounds?.[1]).toMatchObject({
         mediaType: 'image',
         prompt: 'First sentimental wallpaper remix',
         provider: 'chatgpt',
+        sourceTypes: ['chatgpt'],
         source: 'photo_edit',
       });
     } finally {
@@ -281,6 +287,7 @@ describe('PersonalizationService', () => {
       expect(firstWrite.backgroundHistory?.[0]).toMatchObject({
         originalPhotoFilePath: expect.stringContaining('background-original-1-'),
         provider: 'chatgpt',
+        sourceTypes: ['chatgpt'],
         toolName: 'custom_web_chatgpt',
         source: 'photo_edit',
         mediaType: 'image',
@@ -368,6 +375,51 @@ describe('PersonalizationService', () => {
       expect(secondWrite.backgrounds ?? []).toHaveLength(0);
       expect(secondWrite.removedBackgroundFingerprints ?? []).toHaveLength(1);
       expect(secondWrite.backgroundHistory ?? []).toHaveLength(1);
+    } finally {
+      await fsPromises.rm(sourceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves explicit ordered source types for backgrounds and music', async () => {
+    const sourceDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-source-types-'));
+    const backgroundPath = path.join(sourceDir, 'background.png');
+    const musicPath = path.join(sourceDir, 'track.m4a');
+
+    await fsPromises.writeFile(backgroundPath, 'background', 'utf-8');
+    await fsPromises.writeFile(musicPath, 'music', 'utf-8');
+
+    try {
+      const backgroundWrite = await service.setHomeBackgrounds({
+        scopeId: 'root-agent',
+        items: [
+          {
+            filePath: backgroundPath,
+            mediaType: 'image',
+            prompt: 'Festival poster remix',
+            provider: 'chatgpt',
+            imageGenProvider: 'ChatGPT',
+            sourceTypes: ['ChatGPT', 'Grok', 'ChatGPT'],
+            source: 'generated',
+          },
+        ],
+      });
+
+      expect(backgroundWrite.backgrounds?.[0]?.sourceTypes).toEqual(['ChatGPT', 'Grok']);
+
+      const musicWrite = await service.setHomeMusic({
+        scopeId: 'root-agent',
+        items: [
+          {
+            filePath: musicPath,
+            prompt: 'Warm Sunday reset song',
+            title: 'Sunday Reset',
+            provider: 'suno',
+            sourceTypes: ['Suno', 'Spotify', 'Suno'],
+          },
+        ],
+      });
+
+      expect(musicWrite.music?.[0]?.sourceTypes).toEqual(['Suno', 'Spotify']);
     } finally {
       await fsPromises.rm(sourceDir, { recursive: true, force: true });
     }

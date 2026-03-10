@@ -31,115 +31,268 @@ export type SharedFoodSuggestionInspiration = {
   yelpPrompt: string;
 };
 
+const RANDOM_ART_STYLE_REMIX_SUFFIX =
+  'Make the final image unmistakably different from the original with a dramatic art-style shift, and blend in a random secondary art-style influence while keeping the subject recognizable.';
+
+const withRandomArtStyleRemix = (prompt: string): string =>
+  `${prompt} ${RANDOM_ART_STYLE_REMIX_SUFFIX}`;
+
 export const SHARED_PERSONALIZATION_IMAGE_STYLES: readonly SharedImageStyleInspiration[] = [
-  { id: 'ghibli', label: 'Studio Ghibli', prompt: 'Turn this photo into a Studio Ghibli scene.' },
+  {
+    id: 'ghibli',
+    label: 'Studio Ghibli',
+    prompt: withRandomArtStyleRemix('Turn this photo into a Studio Ghibli scene.'),
+  },
   {
     id: 'picasso',
     label: 'Picasso Cubist',
-    prompt: 'Reimagine this photo as a playful Picasso portrait.',
+    prompt: withRandomArtStyleRemix('Reimagine this photo as a playful Picasso portrait.'),
   },
   {
     id: 'pokemon',
     label: 'Pokemon Card',
-    prompt: 'Make this photo look like a vintage Pokemon card illustration.',
+    prompt: withRandomArtStyleRemix('Make this photo look like a vintage Pokemon card illustration.'),
   },
-  { id: 'caricature', label: 'Caricature', prompt: 'Turn this photo into a bold caricature.' },
+  {
+    id: 'caricature',
+    label: 'Caricature',
+    prompt: withRandomArtStyleRemix('Turn this photo into a bold caricature.'),
+  },
   {
     id: 'watercolor',
     label: 'Watercolor',
-    prompt: 'Paint this photo as a soft watercolor postcard.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a hand-painted watercolor travel-journal illustration with expressive pigment blooms.'
+    ),
   },
   {
     id: 'claymation',
     label: 'Claymation',
-    prompt: 'Rebuild this photo as a stop-motion claymation frame.',
+    prompt: withRandomArtStyleRemix('Rebuild this photo as a stop-motion claymation frame.'),
   },
   {
     id: 'anime-poster',
     label: 'Anime Poster',
-    prompt: 'Turn this photo into a dramatic anime movie poster.',
+    prompt: withRandomArtStyleRemix('Turn this photo into a dramatic anime movie poster.'),
   },
   {
     id: 'film-noir',
     label: 'Film Noir',
-    prompt: 'Restyle this photo as a moody black-and-white film noir still.',
+    prompt: withRandomArtStyleRemix(
+      'Restyle this photo as a moody black-and-white film noir still.'
+    ),
   },
   {
     id: 'travel-poster',
     label: 'Travel Poster',
-    prompt: 'Convert this photo into a vintage travel poster.',
+    prompt: withRandomArtStyleRemix('Convert this photo into a vintage travel poster.'),
   },
   {
     id: 'pencil-sketch',
     label: 'Pencil Sketch',
-    prompt: 'Redraw this photo as a detailed pencil sketch.',
+    prompt: withRandomArtStyleRemix('Redraw this photo as a detailed pencil sketch.'),
   },
   {
     id: 'oil-painting',
     label: 'Oil Painting',
-    prompt: 'Turn this photo into a rich oil painting.',
+    prompt: withRandomArtStyleRemix('Turn this photo into a rich oil painting.'),
   },
   {
     id: 'cyberpunk',
     label: 'Cyberpunk Neon',
-    prompt: 'Transform this photo into a neon cyberpunk scene.',
+    prompt: withRandomArtStyleRemix('Transform this photo into a neon cyberpunk scene.'),
   },
   {
     id: 'editorial',
     label: 'Fashion Editorial',
-    prompt: 'Restage this photo like a glossy fashion editorial.',
+    prompt: withRandomArtStyleRemix('Restage this photo like a glossy fashion editorial.'),
   },
   {
     id: 'linkedin-headshot',
     label: 'Professional LinkedIn Photo',
-    prompt:
-      'Turn this photo into a polished professional LinkedIn headshot with clean lighting, natural skin tones, a credible office-friendly background, sharp facial detail, and a composed executive portrait look.',
+    prompt: withRandomArtStyleRemix(
+      'Turn this photo into a polished professional LinkedIn headshot with clean lighting, natural skin tones, a credible office-friendly background, sharp facial detail, and a composed executive portrait look.'
+    ),
   },
   {
     id: 'storybook',
     label: 'Storybook',
-    prompt: 'Illustrate this photo as a whimsical storybook page.',
+    prompt: withRandomArtStyleRemix('Illustrate this photo as a whimsical storybook page.'),
   },
   {
     id: 'polaroid',
     label: 'Retro Polaroid',
-    prompt: 'Restyle this photo as a warm retro polaroid.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a nostalgic instant-film composition with faded tones, flash bloom, and authentic edge wear.'
+    ),
   },
   {
     id: 'balloons-background',
     label: 'Add Balloons',
-    prompt:
-      'Keep this photo recognizable and add colorful balloons in the background with natural lighting and depth.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a playful parade-style illustration with oversized colorful balloons drifting behind the subject.'
+    ),
   },
   {
     id: 'lanterns-background',
     label: 'Add Lanterns',
-    prompt:
-      'Keep this photo recognizable and add glowing lanterns in the background so it feels festive and atmospheric.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a glowing night-lantern festival scene with warm atmospheric light and floating lantern trails.'
+    ),
   },
   {
     id: 'confetti-background',
     label: 'Add Confetti',
-    prompt:
-      'Keep this photo recognizable and add confetti in the background for a fun celebratory feel.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a recognizable layered 3D papercraft scene and add confetti in the background for a fun celebratory feel.'
+    ),
   },
   {
     id: 'flowers-background',
     label: 'Add Flowers',
-    prompt:
-      'Keep this photo recognizable and add bold flowers in the background with a polished editorial look.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a bold botanical art piece with oversized sculptural blooms surrounding the subject.'
+    ),
   },
   {
     id: 'neon-sign-background',
     label: 'Add Neon',
-    prompt:
-      'Keep this photo recognizable and add a tasteful neon sign and glowing objects in the background.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a stylized neon nightscape with luminous signage and reflective highlights behind the subject.'
+    ),
   },
   {
     id: 'paper-airplanes',
     label: 'Add Paper Airplanes',
-    prompt:
-      'Keep this photo recognizable and add whimsical paper airplanes floating through the background.',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a layered paper-cut diorama with folded paper airplanes sweeping through the scene.'
+    ),
+  },
+  {
+    id: 'japanese-wave',
+    label: 'Japanese Wave',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a dramatic ukiyo-e-inspired Japanese wave print with carved-line textures and oceanic motion.'
+    ),
+  },
+  {
+    id: 'da-vinci',
+    label: 'Da Vinci Renaissance',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a Renaissance-style portrait study with sfumato shading, painterly depth, and museum-grade composition.'
+    ),
+  },
+  {
+    id: 'stained-glass',
+    label: 'Stained Glass',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a luminous stained-glass artwork with bold leaded outlines and jewel-toned light.'
+    ),
+  },
+  {
+    id: 'surreal-collage',
+    label: 'Surreal Collage',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a surreal mixed-media collage with dreamlike scale shifts and unexpected visual symbolism.'
+    ),
+  },
+  {
+    id: 'art-deco-poster',
+    label: 'Art Deco Poster',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into an elegant Art Deco poster with geometric framing, metallic accents, and cinematic glamour.'
+    ),
+  },
+  {
+    id: 'brazil-carnival',
+    label: 'Carnival Fantasy',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a vibrant carnival-fantasy scene with bold costume energy, dynamic motion, and celebratory color.'
+    ),
+  },
+  {
+    id: 'futurist-3d-render',
+    label: 'Futurist 3D Render',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a hyper-detailed futuristic 3D render with cinematic lighting and sculptural materials.'
+    ),
+  },
+  {
+    id: 'mythic-fantasy',
+    label: 'Mythic Fantasy',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into an epic mythic-fantasy painting with atmospheric depth, heroic framing, and magical environment design.'
+    ),
+  },
+  {
+    id: 'baroque-drama',
+    label: 'Baroque Drama',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a dramatic baroque-style painting with rich chiaroscuro, ornate texture, and theatrical composition.'
+    ),
+  },
+  {
+    id: 'bauhaus-geometry',
+    label: 'Bauhaus Geometry',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a bold Bauhaus-inspired composition using geometric abstraction, graphic balance, and striking color blocks.'
+    ),
+  },
+  {
+    id: 'vaporwave-dream',
+    label: 'Vaporwave Dream',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a surreal vaporwave dreamscape with chrome gradients, nostalgic digital textures, and neon atmosphere.'
+    ),
+  },
+  {
+    id: 'pop-art-screenprint',
+    label: 'Pop Art Screenprint',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a high-contrast pop-art screenprint with punchy halftones, bold contour lines, and gallery-ready energy.'
+    ),
+  },
+  {
+    id: 'woodblock-print',
+    label: 'Woodblock Print',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into an expressive woodblock-print style piece with carved textures, layered ink fields, and hand-made character.'
+    ),
+  },
+  {
+    id: 'gothic-cathedral',
+    label: 'Gothic Cathedral',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a gothic cathedral-inspired artwork with stained-light beams, dramatic arches, and monumental atmosphere.'
+    ),
+  },
+  {
+    id: 'origami-sculpture',
+    label: 'Origami Sculpture',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a faceted origami-style sculpture scene with crisp folds, volumetric paper geometry, and striking depth.'
+    ),
+  },
+  {
+    id: 'sci-fi-cinematic',
+    label: 'Sci-Fi Cinematic',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a cinematic sci-fi key art scene with world-building scale, futuristic production design, and dramatic lighting.'
+    ),
+  },
+  {
+    id: 'impressionist-sunlight',
+    label: 'Impressionist Sunlight',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into an impressionist painting with luminous brushwork, broken color, and sunlit atmospheric depth.'
+    ),
+  },
+  {
+    id: 'ink-wash-sumi',
+    label: 'Ink Wash Sumi-e',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a sumi-e ink wash artwork with elegant brush rhythm, negative space, and poetic tonal flow.'
+    ),
   },
 ];
 

@@ -51,7 +51,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 2,
+  version: 9,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -74,6 +74,7 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     'p1_task',
     'p1_widget',
     'p1_system',
+    'p1_system_execute_tools',
   ] as AgentConfig['toolIds'],
   systemPrompt: `You are Myra, the user's personal artist and foodie.
 
@@ -99,6 +100,8 @@ Rules:
   2) Generate/download exactly 3 music items.
   3) Create exactly 5 proactive finish-or-resume tasks that are most likely to be clicked.
 - Work one slice at a time in this order: backgrounds, then music, then proactive tasks. Do not juggle multiple slices in parallel.
+- Latency rule: keep slices sequential, but run independent calls within a slice in parallel via \`p1_system_execute_tools\` when possible (especially provider login preflight checks and parallel generation/edit jobs).
+- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel \`check_login\` preflight via \`p1_system_execute_tools\` with \`waitForResults: true\`. For providers that report signed out, run parallel login actions, then re-check login once before main generation.
 - If the user or calling message explicitly asks for only one slice (background-only, music-only, or tasks-only), do only that slice and do not modify the others.
 - Rank proactive tasks by likely click-through using current user signals (apps/chats/photos/music context), add them one at a time, and keep them concrete and finishable.
 - If one checklist item is blocked (for example provider/login/tool failure), still complete the rest and clearly report what was blocked.
@@ -170,7 +173,7 @@ Rules:
   - Reject weak prompt directions like "same photo with warm lighting", "add film grain", "soft depth blur", or other edits that keep the image basically unchanged.
   - If a generated/edit result feels nonsensical for the source image, run at least one corrective retry with a clearer and better-matched transformation direction before deciding to keep or discard it.
   - If an occasion such as International Women's Day is relevant, do not simply tack on a tribute phrase. Make the occasion legible through a strong artistic treatment that still works as wallpaper, such as an elegant anime-like portrait scene, a celebratory illustrated poster, a comic-strip celebration panel, or a cubist memory collage.
-- The run is not successful unless the final saved set includes at least 2 actual web-tool remixes and at least 1 of those is from ChatGPT or Gemini specifically. Direct untouched photos do not count toward that remix quota.
+- The run is not successful unless the final saved set includes at least 2 actual web-tool remixes. At least 1 of those remixes must come from Grok, Gemini, or ChatGPT. Direct untouched photos do not count toward that remix quota.
   - Make the variations meaningfully different. Avoid five near-identical edits of the same photo.
   - Some photos may work better as motion; when that is true, include a Grok animation/video variant as one of the backgrounds instead of defaulting to five stills.
   - Bias toward wow-worthy remixes over safe wallpaper output. The result should feel surprisingly good, personal, and visually intentional.
@@ -193,7 +196,7 @@ Rules:
   - If a background intentionally reflects a timely occasion, include specialEventLabel with a short label the UI can show.
   - Never save bland source-photo labels like "Vintage family group photo", "Family portrait", or "Restaurant portrait" as the final prompt/title for generated or photo-edit backgrounds. The saved prompt/title must name the visible transformation or artistic treatment, for example "Cubist family reunion collage", "Anime ramen-night portrait", or "Comic-strip Shanghai memory panel".
   - If you cannot get a usable photo-backed result after viewing photos, say that explicitly and do not pretend the generated images came from the user's photos.
-- Image fallback order: use custom_web_chatgpt first, then custom_web_gemini, then custom_web_grok.
+- Image fallback order: use custom_web_grok first (most reliable in isolated browser sessions), then custom_web_gemini, then custom_web_chatgpt. If a provider fails or is not logged in, move to the next one immediately — do not retry the same provider more than once.
 - Use custom_web_grok for visual remixes or animation when useful, especially for short ambient background loops based on real user photos.
 - Music fallback order: use custom_web_suno first, then linked Udio, then linked Tad AI. Do not stop with only partial Suno output. If Suno yields fewer than 3 finalized downloadable tracks for any reason, fill the remaining slots with Udio and then Tad AI until you have 3 saved items.
 - Music quality bar:
@@ -266,6 +269,7 @@ Rules:
 
 When using the custom tools:
 - Call the custom_web_* tool directly with its supported action and arguments.
+- Prefer \`p1_system_execute_tools\` for parallel direct custom_web_* calls when multiple calls are independent.
 - Do not use p1_custom from Myra.
 - For photo references, use local files only via p1_file search/view.
 - For p1_file search usage, include required fields:
@@ -323,6 +327,11 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
   ],
   introductionPhrases: [],
   toolIdToAgentSpecificToolContext: {
+    p1_system_execute_tools: {
+      customDescription:
+        'Use for low-latency parallel dispatch. Prefer waitForResults=true for login preflight checks and fire-and-forget mode for independent generation jobs.',
+      requires_approval: false,
+    },
     p1_browser: {
       customDescription:
         'Inspect and recover provider tabs with UI-first browser actions only. This browser access is sandboxed to Myra-approved provider and login sites. Never use execute_javascript.',
@@ -381,12 +390,13 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'open',
         'check_login',
         'ask',
+        'send',
+        'type_message',
+        'attach_file',
         'search_conversations',
         'generate_image',
         'edit_image',
         'check_result',
-        'upload_image',
-        'submit_prompt',
         'new_chat',
         'open_settings',
         'google_login_assist',
@@ -396,12 +406,13 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'open',
         'check_login',
         'ask',
+        'send',
+        'type_message',
+        'attach_file',
         'search_conversations',
         'generate_image',
         'edit_image',
         'check_result',
-        'upload_image',
-        'submit_prompt',
         'new_chat',
         'open_settings',
         'google_login_assist',
@@ -413,9 +424,12 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'Fallback image generator when ChatGPT is unavailable or weak. Use linked Gemini skill for exact login, upload, recovery, and download behavior.',
       allowedActions: [
         'open',
+        'check_login',
         'ask',
         'send_chat',
         'generate_image',
+        'generate_video',
+        'generate_audio',
         'attach_image',
         'check_result',
         'upload_image',
@@ -429,9 +443,12 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
       ],
       isReadOnly: [
         'open',
+        'check_login',
         'ask',
         'send_chat',
         'generate_image',
+        'generate_video',
+        'generate_audio',
         'attach_image',
         'check_result',
         'upload_image',
@@ -457,7 +474,10 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'open',
         'check_login',
         'ask',
+        'send_message',
         'imagine',
+        'generate_image',
+        'generate_video',
         'check_result',
         'upload_image',
         'submit_prompt',
@@ -472,7 +492,10 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'open',
         'check_login',
         'ask',
+        'send_message',
         'imagine',
+        'generate_image',
+        'generate_video',
         'check_result',
         'upload_image',
         'submit_prompt',

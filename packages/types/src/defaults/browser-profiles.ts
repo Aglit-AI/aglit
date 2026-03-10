@@ -4,6 +4,7 @@ import { SHARED_PERSONALIZATION_NEWS_PROVIDERS } from '../personalization-inspir
 export const DEFAULT_BROWSER_PROFILE_IDS = {
   LOCALHOST: 'browser-profile-localhost',
   NO_SANDBOX: 'browser-profile-no-sandbox',
+  LUCAS_REAL: 'browser-profile-lucas-real',
   AGLIT_CLOUDFLARE_RESTRICTED: 'browser-profile-aglit-cloudflare-restricted',
   AGLIT_REDDIT_RESTRICTED: 'browser-profile-aglit-reddit-restricted',
   MYRA_PERSONALIZATION_RESTRICTED: 'browser-profile-myra-personalization-restricted',
@@ -129,6 +130,23 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
     },
   },
   {
+    id: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
+    slug: 'lucas-real',
+    name: 'Lucas Real Browser',
+    description: 'Full internet access, but always use the real user browser.',
+    version: 1,
+    settings: {
+      securitySettings: {},
+      metadata: {
+        managed: true,
+        categories: ['System'],
+      },
+      sessionOptions: {
+        mode: 'real',
+      },
+    },
+  },
+  {
     id: DEFAULT_BROWSER_PROFILE_IDS.AGLIT_CLOUDFLARE_RESTRICTED,
     slug: 'aglit-cloudflare-restricted',
     name: 'Aglit Cloudflare + Linear Only',
@@ -221,6 +239,9 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
       metadata: {
         managed: true,
         categories: ['System', 'Personalization'],
+      },
+      sessionOptions: {
+        mode: 'real',
       },
     },
   },

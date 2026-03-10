@@ -288,6 +288,14 @@ const buildWebsiteActionDescription = (spec: BasicWebsiteSeedSpec, action: strin
       return `Generate image in ${spec.name}`;
     case 'attach_image':
       return `Attach image in ${spec.name}`;
+    case 'upload_image':
+      return `Upload image in ${spec.name}`;
+    case 'submit_prompt':
+      return `Submit prompt in ${spec.name}`;
+    case 'check_result':
+      return `Check latest result in ${spec.name}`;
+    case 'check_login':
+      return `Check login state in ${spec.name}`;
     case 'search_conversations':
       return `Search conversations in ${spec.name}`;
     case 'new_chat':
@@ -441,12 +449,28 @@ Search query templates:
     return `Open the sign-in surface, submit credentials only when provided, hand off to user for MFA/captcha, then confirm authenticated return page.`;
   }
 
+  if (action === 'check_login') {
+    return 'Check login/auth state only in the active tab and return loggedOut/loginReason/ready without running generation actions.';
+  }
+
+  if (action === 'upload_image') {
+    return 'Upload the provided image only, verify attachment evidence is visible, and stop before submitting any prompt.';
+  }
+
+  if (action === 'submit_prompt') {
+    return 'Submit the prompt only in the current composer and stop before waiting for full result rendering.';
+  }
+
+  if (action === 'check_result') {
+    return 'Inspect only the latest generation/response state and return ready vs inProgress plus best available result metadata.';
+  }
+
   if (action === 'download' || action === 'download_audio') {
     return `Use the download flow: open the target result, trigger Download/Export from page controls, then call p1_browser action="download_file" when a direct URL is known and poll p1_browser action="check_download_progress" until completed.`;
   }
 
   if (action === 'generate_image' || action === 'imagine') {
-    return `Submit one generation prompt in the active tab, wait for render completion, then collect result metadata and downloaded file path when the user asked for file output.`;
+    return `Submit one generation prompt in the active tab, wait for render completion, then collect result metadata and downloaded file path when the user asked for file output. For debuggable recovery, prefer granular steps when available: check_login -> upload_image -> submit_prompt -> check_result (poll check_result until ready).`;
   }
 
   if (action === 'attach_image') {
@@ -776,6 +800,8 @@ const YELP_SKILL_PRESET: SeedSkillPreset = {
       description: 'Search Yelp for strong restaurant candidates',
       content: [
         'Search for the requested cuisine, dish, or restaurant in Yelp and keep the search constrained to the intended city or neighborhood when that context is available.',
+        'For explicit "near me" or "nearby" requests, use available browser access to inspect the current Yelp/browser state first and infer the likely area before asking the user for manual location.',
+        'Then try Yelp first without forcing a location override so the existing browser/Yelp location context can resolve the area. Only ask the user for city/state/ZIP if Yelp fails to produce a usable nearby area or is clearly anchored to the wrong region.',
         'Return only results whose visible heading and URL slug plausibly match the query. Skip obviously wrong or low-signal results.',
         'Prefer results with strong review count, high rating, and clear dish evidence over random nearby listings.',
         'Return concise ranked candidates with enough dish context that DoorDash can reuse them later.',
@@ -1067,6 +1093,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
       CHATGPT_SHARED_GUIDANCE,
       'Prefer these page targets by action: `https://chatgpt.com/` for asking and image generation/editing, existing conversation URLs for follow-up work, and the ChatGPT sidebar or search UI for conversation lookup.',
       'If the current ChatGPT tab is already on the right conversation or workspace, continue there rather than opening a new tab.',
+      'Granular recovery flow: `check_login` -> `upload_image` -> `submit_prompt` -> `check_result` (repeat `check_result` until `ready=true`).',
     ].join('\n\n'),
     actions: [
       {
@@ -1082,6 +1109,16 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
         tags: ['chatgpt', 'open', 'workspace'],
       },
       {
+        id: 'action_check_login',
+        name: 'check_login',
+        description: 'Read ChatGPT login state without sending prompts',
+        content: [
+          'Stay on the current ChatGPT tab and inspect whether login controls are still visible.',
+          'Return `loggedOut`, `loginReason`, and readiness fields only; do not send prompts or trigger uploads.',
+        ].join('\n'),
+        tags: ['chatgpt', 'login', 'status'],
+      },
+      {
         id: 'action_ask',
         name: 'ask',
         description: 'Send a text prompt in ChatGPT and wait for the assistant response',
@@ -1090,6 +1127,36 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           'After submission, wait for the assistant turn to finish and then capture the latest visible assistant text or result artifact.',
         ].join('\n'),
         tags: ['chatgpt', 'prompt', 'response', 'chat'],
+      },
+      {
+        id: 'action_upload_image',
+        name: 'upload_image',
+        description: 'Upload an image in ChatGPT without submitting a prompt',
+        content: [
+          CHATGPT_IMAGE_UPLOAD_GUIDANCE,
+          'Stop after attachment verification succeeds; do not submit any prompt in this action.',
+        ].join('\n'),
+        tags: ['chatgpt', 'upload', 'image', 'attachment'],
+      },
+      {
+        id: 'action_submit_prompt',
+        name: 'submit_prompt',
+        description: 'Submit prompt text in ChatGPT without waiting for full render',
+        content: [
+          CHATGPT_PROMPT_GUIDANCE,
+          'This action ends after submit confirmation; use `check_result` to poll completion separately.',
+        ].join('\n'),
+        tags: ['chatgpt', 'prompt', 'submit'],
+      },
+      {
+        id: 'action_check_result',
+        name: 'check_result',
+        description: 'Check latest ChatGPT generation status and output readiness',
+        content: [
+          'Inspect the latest assistant turn and attached/generated image candidate.',
+          'Return `ready` only when the final image/result is stable; if still rendering, return `inProgress=true`.',
+        ].join('\n'),
+        tags: ['chatgpt', 'result', 'status', 'polling'],
       },
       {
         id: 'action_generate_image',
@@ -2854,10 +2921,16 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     tags: ['ai', 'assistant'],
     actions: [
       'open',
+      'check_login',
       'ask',
       'send_chat',
       'generate_image',
+      'generate_video',
+      'generate_audio',
       'attach_image',
+      'upload_image',
+      'submit_prompt',
+      'check_result',
       'cdp_click_demo',
       'check_status',
       'search_conversations',
@@ -2873,8 +2946,15 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     tags: ['ai', 'assistant'],
     actions: [
       'open',
+      'check_login',
       'ask',
+      'send_message',
       'imagine',
+      'generate_image',
+      'generate_video',
+      'upload_image',
+      'submit_prompt',
+      'check_result',
       'search_conversations',
       'new_chat',
       'open_settings',

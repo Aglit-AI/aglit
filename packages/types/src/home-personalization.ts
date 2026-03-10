@@ -23,6 +23,7 @@ export interface HomePersonalizationMediaAsset {
   assetUrl: string;
   prompt?: string;
   provider?: string;
+  sourceTypes?: string[];
 }
 
 export interface HomeBackgroundPersonalization extends HomePersonalizationMediaAsset {
@@ -51,6 +52,7 @@ export interface HomeBackgroundProcessingHistoryEntry {
   sourcePhotoFingerprint?: string;
   prompt?: string;
   provider?: string;
+  sourceTypes?: string[];
   toolName?: string;
   source?: 'generated' | 'photo_edit';
 }
@@ -62,6 +64,7 @@ export interface HomeMusicPersonalization {
   assetUrl?: string;
   prompt?: string;
   provider?: string;
+  sourceTypes?: string[];
   title?: string;
   artist?: string;
   source?: HomeMusicSource;

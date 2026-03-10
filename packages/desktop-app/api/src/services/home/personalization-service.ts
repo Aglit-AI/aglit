@@ -58,11 +58,57 @@ const normalizeOptionalString = (value: string | undefined): string | undefined 
   return trimmed || undefined;
 };
 
+const normalizeOptionalStringArray = (
+  values: readonly (string | null | undefined)[] | null | undefined,
+  limit = 8
+): string[] | undefined => {
+  if (!Array.isArray(values)) {
+    return undefined;
+  }
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    const nextValue = normalizeOptionalString(value ?? undefined);
+    if (!nextValue) {
+      continue;
+    }
+    const nextKey = nextValue.toLowerCase();
+    if (seen.has(nextKey)) {
+      continue;
+    }
+    seen.add(nextKey);
+    normalized.push(nextValue);
+    if (normalized.length >= limit) {
+      break;
+    }
+  }
+  return normalized.length > 0 ? normalized : undefined;
+};
+
+const mergeSourceTypes = (
+  ...candidates: Array<readonly (string | null | undefined)[] | string | null | undefined>
+): string[] | undefined => {
+  const flattened: Array<string | null | undefined> = [];
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) {
+      flattened.push(...candidate);
+      continue;
+    }
+    flattened.push(candidate as string | null | undefined);
+  }
+  return normalizeOptionalStringArray(flattened);
+};
+
+const hasMeaningfulSourceTypes = (sourceTypes: readonly string[] | null | undefined): boolean =>
+  Array.isArray(sourceTypes) &&
+  sourceTypes.some(sourceType => normalizeOptionalString(sourceType)?.toLowerCase() !== 'local');
+
 export interface PersonalizationBackgroundInputItem {
   filePath: string;
   mediaType: HomeBackgroundMediaType;
   prompt?: string;
   provider?: string;
+  sourceTypes?: string[];
   imageGenProvider?: string;
   toolName?: string;
   source?: 'generated' | 'photo_edit';
@@ -76,6 +122,7 @@ export interface PersonalizationMusicInputItem {
   filePath?: string;
   prompt?: string;
   provider?: string;
+  sourceTypes?: string[];
   title?: string;
   artist?: string;
   source?: 'generated' | 'spotify' | 'mixed' | 'local';
@@ -197,6 +244,7 @@ export class PersonalizationService {
           originalPhotoStats && Number.isFinite(originalPhotoStats.mtimeMs)
             ? new Date(originalPhotoStats.mtimeMs).toISOString()
             : undefined;
+        const sourceTypes = mergeSourceTypes(item.sourceTypes, item.imageGenProvider, item.provider);
 
         const nextItem: HomeBackgroundPersonalization = {
           mediaType: item.mediaType,
@@ -206,6 +254,7 @@ export class PersonalizationService {
           ...(copiedThumbnail ? { thumbnailAssetUrl: copiedThumbnail.assetUrl } : {}),
           ...(item.prompt ? { prompt: item.prompt } : {}),
           ...(item.provider ? { provider: item.provider } : {}),
+          ...(sourceTypes ? { sourceTypes } : {}),
           ...(item.imageGenProvider ? { imageGenProvider: item.imageGenProvider } : {}),
           ...(item.toolName ? { toolName: item.toolName } : {}),
           ...(item.locationLabel ? { locationLabel: item.locationLabel } : {}),
@@ -296,12 +345,18 @@ export class PersonalizationService {
                 `music-original-${index + 1}`
               )
             : null;
+        const sourceTypes = mergeSourceTypes(
+          item.sourceTypes,
+          item.provider,
+          normalizedSpotifyTrackUrl ? 'spotify' : undefined
+        );
 
         const nextItem: HomeMusicPersonalization = {
           filePath: copiedFile?.filePath ?? '',
           assetUrl: copiedFile?.assetUrl ?? '',
           ...(item.prompt ? { prompt: item.prompt } : {}),
           ...(item.provider ? { provider: item.provider } : {}),
+          ...(sourceTypes ? { sourceTypes } : {}),
           ...(sanitizeMusicTitle(item.title) ? { title: sanitizeMusicTitle(item.title) } : {}),
           ...(item.artist ? { artist: item.artist } : {}),
           ...(copiedAlbumArt ? { albumArtFilePath: copiedAlbumArt.filePath } : {}),
@@ -587,6 +642,7 @@ export class PersonalizationService {
     const originalPhotoTimestamp = normalizeOptionalString(item.originalPhotoTimestamp);
     const sourcePhotoFingerprint = normalizeOptionalString(item.sourcePhotoFingerprint);
     const provider = normalizeOptionalString(item.provider);
+    const sourceTypes = mergeSourceTypes(item.sourceTypes, item.imageGenProvider, item.provider);
     const imageGenProvider = normalizeOptionalString(compatibleItem.imageGenProvider);
     const toolName = normalizeOptionalString(item.toolName);
     const source =
@@ -604,6 +660,7 @@ export class PersonalizationService {
       Boolean(sourcePhotoFingerprint) ||
       Boolean(source) ||
       Boolean(imageGenProvider) ||
+      hasMeaningfulSourceTypes(sourceTypes) ||
       (Boolean(provider) && provider?.toLowerCase() !== 'local');
 
     if (!hasMeaningfulMetadata) {
@@ -616,6 +673,7 @@ export class PersonalizationService {
       ...(assetUrl ? { assetUrl } : {}),
       ...(prompt ? { prompt } : {}),
       ...(provider ? { provider } : {}),
+      ...(sourceTypes ? { sourceTypes } : {}),
       ...(imageGenProvider ? { imageGenProvider } : {}),
       ...(toolName ? { toolName } : {}),
       ...(locationLabel ? { locationLabel } : {}),
@@ -645,6 +703,8 @@ export class PersonalizationService {
     const sourcePhotoFingerprint = normalizeOptionalString(item.sourcePhotoFingerprint);
     const prompt = normalizeOptionalString(item.prompt);
     const provider = normalizeOptionalString(item.provider);
+    const sourceTypes = mergeSourceTypes(item.sourceTypes, item.imageGenProvider, item.provider);
+    const imageGenProvider = normalizeOptionalString(item.imageGenProvider);
     const toolName = normalizeOptionalString(item.toolName);
     const source =
       item.source === 'generated' || item.source === 'photo_edit' ? item.source : undefined;
@@ -665,6 +725,8 @@ export class PersonalizationService {
       ...(sourcePhotoFingerprint ? { sourcePhotoFingerprint } : {}),
       ...(prompt ? { prompt } : {}),
       ...(provider ? { provider } : {}),
+      ...(sourceTypes ? { sourceTypes } : {}),
+      ...(imageGenProvider ? { imageGenProvider } : {}),
       ...(toolName ? { toolName } : {}),
       ...(source ? { source } : {}),
     };
@@ -686,6 +748,11 @@ export class PersonalizationService {
     const prompt = normalizeOptionalString(item.prompt);
     const artist = normalizeOptionalString(item.artist);
     const provider = normalizeOptionalString(item.provider);
+    const sourceTypes = mergeSourceTypes(
+      item.sourceTypes,
+      item.provider,
+      item.source === 'spotify' || spotifyTrackUrl ? 'spotify' : undefined
+    );
     const albumArtFilePath = normalizeOptionalString(item.albumArtFilePath);
     const albumArtAssetUrl = normalizeOptionalString(item.albumArtAssetUrl);
     const albumArtUrl = normalizeOptionalString(item.albumArtUrl);
@@ -725,6 +792,7 @@ export class PersonalizationService {
       ...(assetUrl ? { assetUrl } : { assetUrl: '' }),
       ...(prompt ? { prompt } : {}),
       ...(provider ? { provider } : {}),
+      ...(sourceTypes ? { sourceTypes } : {}),
       ...(title ? { title } : {}),
       ...(artist ? { artist } : {}),
       ...(albumArtFilePath ? { albumArtFilePath } : {}),
@@ -1091,6 +1159,7 @@ export class PersonalizationService {
         : {}),
       ...(item.prompt ? { prompt: item.prompt } : {}),
       ...(item.provider ? { provider: item.provider } : {}),
+      ...(item.sourceTypes ? { sourceTypes: item.sourceTypes } : {}),
       ...(compatibleItem.imageGenProvider
         ? { imageGenProvider: compatibleItem.imageGenProvider }
         : {}),
