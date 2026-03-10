@@ -28,6 +28,14 @@ const createService = (): PrivateBrowserAutomationService => {
   service.extensionSessionsByWindowId = new Map();
   service.desktopSessions = new Map();
   service.desktopSessionsByWindowId = new Map();
+  service.getSessionByWindowIdentifier = jest.fn().mockReturnValue(null);
+  service.storageManagerRef = {
+    get: jest.fn().mockResolvedValue({}),
+  };
+  service.desktopProvider = {
+    hasSession: jest.fn().mockReturnValue(false),
+    executeJavaScript: jest.fn(),
+  };
   service.navigateWithChromeExtension = jest.fn();
   return service;
 };
@@ -569,6 +577,57 @@ describe('BrowserAutomationService browser profile session modes', () => {
         tabId: 42,
       }),
       15000
+    );
+  });
+
+  it('disables AppleScript fallback by default when no desktop session is tracked', async () => {
+    const service = createService();
+
+    const result = await service.executeJavaScript('window-42', 'return 1 + 1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('AppleScript browser fallback is disabled');
+    expect(service.desktopProvider.executeJavaScript).not.toHaveBeenCalled();
+  });
+
+  it('allows AppleScript fallback when browser control setting explicitly enables it', async () => {
+    const service = createService();
+    service.storageManagerRef.get.mockResolvedValue({
+      browserControlSettings: {
+        appleScriptFallbackEnabled: true,
+      },
+    });
+    service.desktopProvider.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: 2,
+    });
+
+    const result = await service.executeJavaScript('window-42', 'return 1 + 1');
+
+    expect(result.success).toBe(true);
+    expect(result.returnValue).toBe(2);
+    expect(service.desktopProvider.executeJavaScript).toHaveBeenCalledWith(
+      'window-42',
+      'return 1 + 1'
+    );
+  });
+
+  it('allows desktop AppleScript execution for tracked desktop sessions even with fallback disabled', async () => {
+    const service = createService();
+    service.desktopSessionsByWindowId.set('window-42', 'session-42');
+    service.desktopProvider.hasSession.mockReturnValue(true);
+    service.desktopProvider.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: 2,
+    });
+
+    const result = await service.executeJavaScript('window-42', 'return 1 + 1');
+
+    expect(result.success).toBe(true);
+    expect(result.returnValue).toBe(2);
+    expect(service.desktopProvider.executeJavaScript).toHaveBeenCalledWith(
+      'window-42',
+      'return 1 + 1'
     );
   });
 

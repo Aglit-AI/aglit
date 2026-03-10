@@ -1809,6 +1809,7 @@ export function createSystemRouter(
         const voiceBasedApprovalsEnabled =
           await systemSettingsService.isVoiceBasedApprovalsEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
+        const browserControlSettings = systemSettings.browserControlSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
         try {
@@ -1853,6 +1854,7 @@ export function createSystemRouter(
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
               voiceBasedApprovalsEnabled,
+              browserControlSettings,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -1875,6 +1877,7 @@ export function createSystemRouter(
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
               voiceBasedApprovalsEnabled,
+              browserControlSettings,
             },
           } as any);
         }
@@ -1905,6 +1908,7 @@ export function createSystemRouter(
           biometricToolApprovalEnabled,
           speakReasoningEnabled,
           voiceBasedApprovalsEnabled,
+          browserControlSettings,
           providerSettings,
         } = req.body as DeveloperAwareUserSettingsRequest;
 
@@ -1919,6 +1923,19 @@ export function createSystemRouter(
             success: false,
             error: 'developerModeEnabled must be a boolean value',
           });
+        }
+        if (browserControlSettings !== undefined) {
+          if (
+            typeof browserControlSettings !== 'object' ||
+            browserControlSettings === null ||
+            (browserControlSettings.appleScriptFallbackEnabled !== undefined &&
+              typeof browserControlSettings.appleScriptFallbackEnabled !== 'boolean')
+          ) {
+            return res.status(400).json({
+              success: false,
+              error: 'browserControlSettings.appleScriptFallbackEnabled must be a boolean value',
+            });
+          }
         }
 
         const normalizeProvider = (val?: string | null) =>
@@ -2012,6 +2029,14 @@ export function createSystemRouter(
         if (typeof voiceBasedApprovalsEnabled === 'boolean') {
           settingsUpdate.voiceBasedApprovalsEnabled = voiceBasedApprovalsEnabled;
         }
+        if (browserControlSettings && typeof browserControlSettings === 'object') {
+          settingsUpdate.browserControlSettings = {
+            appleScriptFallbackEnabled:
+              typeof browserControlSettings.appleScriptFallbackEnabled === 'boolean'
+                ? browserControlSettings.appleScriptFallbackEnabled
+                : undefined,
+          };
+        }
         if (Object.keys(settingsUpdate).length > 0) {
           await systemSettingsService.updateSettings(settingsUpdate);
         }
@@ -2055,6 +2080,7 @@ export function createSystemRouter(
             biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled !== false,
             speakReasoningEnabled: systemSettings.speakReasoningEnabled === true,
             voiceBasedApprovalsEnabled: systemSettings.voiceBasedApprovalsEnabled === true,
+            browserControlSettings: systemSettings.browserControlSettings ?? {},
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,
@@ -2190,6 +2216,7 @@ export function createSystemRouter(
         success: true,
         settings: {
           providerSettings: systemSettings.providerSettings ?? {},
+          browserControlSettings: systemSettings.browserControlSettings ?? {},
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           requireTwoFactor: twoFactorRequired,
           toolApprovalMode,
@@ -2750,6 +2777,7 @@ export function createSystemRouter(
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
         agentLearningEnabled,
+        browserControlSettings,
         providerSettings,
       } = req.body as {
         toolApprovalMode?: 'all' | 'read_only' | 'none';
@@ -2759,6 +2787,9 @@ export function createSystemRouter(
         interactiveLearningEnabled?: boolean;
         interactiveLearningDiarizationEnabled?: boolean;
         agentLearningEnabled?: boolean;
+        browserControlSettings?: {
+          appleScriptFallbackEnabled?: boolean;
+        };
         providerSettings?: ProviderModelSettings;
       };
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -2784,6 +2815,14 @@ export function createSystemRouter(
       }
       if (typeof agentLearningEnabled === 'boolean') {
         updates.agentLearningEnabled = agentLearningEnabled;
+      }
+      if (
+        browserControlSettings &&
+        typeof browserControlSettings.appleScriptFallbackEnabled === 'boolean'
+      ) {
+        updates.browserControlSettings = {
+          appleScriptFallbackEnabled: browserControlSettings.appleScriptFallbackEnabled,
+        };
       }
       if (providerSettings && typeof providerSettings === 'object') {
         updates.providerSettings = providerSettings;
@@ -2819,6 +2858,7 @@ export function createSystemRouter(
           interactiveLearningDiarizationEnabled:
             settings.interactiveLearningDiarizationEnabled ?? false,
           agentLearningEnabled: settings.agentLearningEnabled === true,
+          browserControlSettings: settings.browserControlSettings ?? {},
           providerSettings: settings.providerSettings ?? {},
         },
       } as any);

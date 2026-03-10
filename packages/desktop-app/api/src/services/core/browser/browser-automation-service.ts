@@ -5,6 +5,7 @@ import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserProfileService } from '../../profile/browser-profile-service';
 import { MANAGED_BROWSER_PROFILE_DEFINITIONS } from '../../profile/defaults/browser-profile-defaults';
+import type { SystemSettings } from '../../system-settings-service';
 import { FileStorageManager } from '../file-storage-manager';
 import { SessionManager } from '../session-manager';
 import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
@@ -641,6 +642,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId?: string
   ): boolean {
     return this.findDesktopSession(sessionId, agentId, windowId) !== null;
+  }
+
+  private isKnownDesktopSessionWindow(windowId: string): boolean {
+    const sessionId = this.desktopSessionsByWindowId.get(windowId);
+    if (!sessionId) {
+      return false;
+    }
+    return this.desktopProvider.hasSession(sessionId);
+  }
+
+  private async isBrowserAppleScriptFallbackEnabled(): Promise<boolean> {
+    try {
+      const settings =
+        (await this.storageManagerRef.get<SystemSettings>('systemSettings', 'settings')) || {};
+      return settings?.browserControlSettings?.appleScriptFallbackEnabled === true;
+    } catch {
+      return false;
+    }
   }
 
   private isElectronAutomationWindowTarget(windowId?: string): boolean {
@@ -3033,8 +3052,29 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     if (process.platform === 'darwin') {
+      const knownDesktopWindow =
+        trimmedWindowId.length > 0 && this.isKnownDesktopSessionWindow(trimmedWindowId);
+      const fallbackEnabled =
+        knownDesktopWindow || (await this.isBrowserAppleScriptFallbackEnabled());
+      if (!fallbackEnabled) {
+        return {
+          success: false,
+          error:
+            'AppleScript browser fallback is disabled. Enable system setting ' +
+            '`browserControlSettings.appleScriptFallbackEnabled` to allow fallback browser control.',
+        };
+      }
+
       try {
-        console.log('🍎 [BrowserAutomationService] Falling back to AppleScript');
+        if (knownDesktopWindow) {
+          console.log(
+            '🍎 [BrowserAutomationService] Executing JavaScript via known desktop browser session'
+          );
+        } else {
+          console.log(
+            '🍎 [BrowserAutomationService] Falling back to AppleScript (enabled by system setting)'
+          );
+        }
         return await this.desktopProvider.executeJavaScript(windowId, code);
       } catch {
         // Fall through to generic fallback below.
