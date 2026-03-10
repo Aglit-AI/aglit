@@ -1038,10 +1038,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [selectedWorkspace.id]);
 
   React.useEffect(() => {
-    void ensureDraftSession();
-  }, [ensureDraftSession]);
-
-  React.useEffect(() => {
     if (!draftSessionId) {
       return;
     }
@@ -1211,7 +1207,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 void loadRecentConversations();
               }, 1500);
             }
-            void ensureDraftSession();
           } catch (error) {
             console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
             showError('Failed to start a new chat session.');
@@ -1264,7 +1259,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           setDraft('');
           setQueuedMessages([]);
           setDraftSessionId(null);
-          void ensureDraftSession();
         } finally {
           setLaunchingText(false);
         }
@@ -1338,7 +1332,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             void loadRecentConversations();
           }, 1500);
         }
-        void ensureDraftSession();
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote chat:', error);
         showError('Failed to start a new chat session.');
@@ -1378,7 +1371,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setDraft('');
       setQueuedMessages([]);
       setDraftSessionId(null);
-      void ensureDraftSession();
     } finally {
       setLaunchingText(false);
     }

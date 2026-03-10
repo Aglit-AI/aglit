@@ -345,13 +345,16 @@ export class ChatHistoryService {
       );
 
       for (const conversation of batchResults) {
-        if (!conversation || !this.isMeaningfulRecentConversation(conversation)) {
+        if (!conversation) {
           continue;
         }
-        if (!includeHidden && this.isHiddenRecentConversation(conversation)) {
+        if (
+          !includeHidden &&
+          (this.isHiddenSessionConversation(conversation) ||
+            !this.hasRealUserMessageForRecents(conversation))
+        ) {
           continue;
         }
-
         matchedConversationCount += 1;
         if (matchedConversationCount <= normalizedOffset) {
           continue;
@@ -388,6 +391,57 @@ export class ChatHistoryService {
       scannedPaths: sessionMetadata.map(s => s.sessionPath),
       lastScanTime: this.lastScanTime,
     };
+  }
+
+  private hasRealUserMessageForRecents(conversation: SessionConversation): boolean {
+    const sessionContext =
+      conversation.sessionContext && typeof conversation.sessionContext === 'object'
+        ? (conversation.sessionContext as Record<string, unknown>)
+        : undefined;
+
+    if (
+      (conversation.messages ?? []).some(
+        message => message.role === 'user' && message.hidden !== true
+      )
+    ) {
+      return true;
+    }
+
+    if (
+      sessionContext?.hiddenUntilUserMessage === true ||
+      sessionContext?.awaitingUserMessage === true
+    ) {
+      return false;
+    }
+
+    const firstUserMessage =
+      typeof sessionContext?.firstUserMessage === 'string'
+        ? sessionContext.firstUserMessage.trim()
+        : '';
+    if (firstUserMessage.length > 0) {
+      return true;
+    }
+
+    return false;
+  }
+
+  private isHiddenSessionConversation(conversation: SessionConversation): boolean {
+    const sessionContext =
+      conversation.sessionContext && typeof conversation.sessionContext === 'object'
+        ? (conversation.sessionContext as Record<string, unknown>)
+        : undefined;
+    if (sessionContext?.hidden === true) {
+      return true;
+    }
+
+    const sessionPath =
+      typeof conversation.sessionPath === 'string' ? conversation.sessionPath : '';
+    if (!sessionPath) {
+      return false;
+    }
+
+    const hiddenToken = `${path.sep}hidden${path.sep}`;
+    return sessionPath.includes(hiddenToken) || sessionPath.endsWith(`${path.sep}hidden`);
   }
 
   /**
