@@ -67,7 +67,7 @@ const DEFAULT_WAIT_MS = 1200;
 const DEFAULT_RESULT_WAIT_MS = 60000;
 const MAX_RESULT_WAIT_MS = 300000;
 const INTERNAL_TOOL_CALL_HIDDEN = true;
-let lastRequestedAction: ChatgptAction | 'open' = 'open';
+let lastRequestedAction: ChatgptAction | 'unknown' = 'unknown';
 const trackedTabIdsByWindowId = new Map<string, number>();
 
 type BrowserTabSummary = {
@@ -88,7 +88,7 @@ const canonicalizeChatgptAction = (action: ChatgptAction): CanonicalChatgptActio
   return action as CanonicalChatgptAction;
 };
 
-const withChatgptFailureHints = (message: unknown, action?: ChatgptAction | 'open'): string => {
+const withChatgptFailureHints = (message: unknown): string => {
   const base = String(message ?? 'unknown_error').trim() || 'unknown_error';
   let result = base;
   const loginLowered = result.toLowerCase();
@@ -3729,10 +3729,7 @@ run().catch(error => {
   const output: ChatgptToolOutput = {
     success: false,
     action: lastRequestedAction,
-    error: withChatgptFailureHints(
-      error instanceof Error ? error.message : String(error),
-      lastRequestedAction
-    ),
+    error: withChatgptFailureHints(error instanceof Error ? error.message : String(error)),
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
   process.exit(1);

@@ -1,6 +1,13 @@
 type CheckResponseStatus = (
   windowId: string
-) => Promise<{ loading: boolean; response?: string; images?: string[]; error?: string }>;
+) => Promise<{
+  loading: boolean;
+  response?: string;
+  images?: string[];
+  videos?: string[];
+  audio?: string[];
+  error?: string;
+}>;
 
 type CheckAttachmentStatus = (windowId: string) => Promise<Record<string, unknown>>;
 
@@ -19,7 +26,13 @@ export const runCheckResultAction = async (
     action: 'check_result',
     ...responseStatus,
     attachmentStatus,
-    ready: !responseStatus.loading && Boolean(responseStatus.response || responseStatus.images),
+    ready: !responseStatus.loading &&
+      Boolean(
+        responseStatus.response ||
+          responseStatus.images?.length ||
+          responseStatus.videos?.length ||
+          responseStatus.audio?.length
+      ),
     inProgress: responseStatus.loading,
   };
 };

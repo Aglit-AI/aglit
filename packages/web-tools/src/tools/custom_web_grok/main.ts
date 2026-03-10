@@ -2514,31 +2514,45 @@ const waitForImagineResult = async (params: {
 }) => {
   const pollMs = params.pollMs ? Math.max(250, Math.min(params.pollMs, 5000)) : 1500;
   const deadline = Date.now() + Math.max(1000, params.timeoutMs);
+  // Wait up to 30s for generation to start (inProgress=true).
+  // Only accept a result after we've seen the loading phase begin, so we don't
+  // accidentally return a stale historical image that was already on the page.
+  const inProgressWindow = Date.now() + 30_000;
 
-  let lastUrl: string | null = null;
+  let generationSeenInProgress = false;
   let lastDesiredResult: any = null;
 
   while (Date.now() < deadline) {
-    const result = await findImagineResult(params.windowId, params.imagineType);
-    if (result && typeof result === 'object' && (result as any).found) {
-      const url = (result as any).url as string | null;
-      // Skip URLs that existed before the new prompt was submitted (stale previous-session results).
+    const status = await checkImagineResultStatus({
+      windowId: params.windowId,
+      imagineType: params.imagineType,
+    });
+
+    if (status.inProgress) {
+      generationSeenInProgress = true;
+    }
+
+    // Once we're past the inProgress window without seeing a loading phase,
+    // allow results through (handles edge case where generation was near-instant).
+    const canAcceptResult = generationSeenInProgress || Date.now() > inProgressWindow;
+
+    if (canAcceptResult && status.desiredFound) {
+      const url = status.url;
+      // Skip URLs that existed before the new prompt was submitted (stale history).
       if (url && params.skipUrls?.has(url)) {
         await sleep(pollMs);
         continue;
       }
-      if (url && url !== lastUrl) {
-        lastUrl = url;
-        if (isDesiredImagineResult(result, params.imagineType)) {
-          lastDesiredResult = result;
-          return result;
-        }
+      // When inProgress is still true, keep waiting for the final result.
+      if (status.inProgress) {
+        lastDesiredResult = status;
+        await sleep(pollMs);
+        continue;
       }
-      if (url && isDesiredImagineResult(result, params.imagineType)) {
-        lastDesiredResult = result;
-        return result;
-      }
+      // inProgress===false and desiredFound===true after generation lifecycle — this is our result.
+      return status;
     }
+
     await sleep(pollMs);
   }
 
@@ -2643,17 +2657,30 @@ const run = async () => {
         startImagine
       )) as any;
     } else if (input.action === 'imagine') {
-      // Capture any pre-existing result URLs on the page before submitting the new prompt.
-      // This prevents waitForImagineResult from returning stale results from a prior session.
-      const preExistingResult = await findImagineResult(
-        nav.windowId,
-        input.imagineType ?? 'image'
-      ).catch(() => null);
-      const preExistingUrl =
-        typeof (preExistingResult as any)?.url === 'string' ? (preExistingResult as any).url : null;
-      const preExistingUrls: ReadonlySet<string> = preExistingUrl
-        ? new Set([preExistingUrl])
-        : new Set();
+      // Capture ALL pre-existing image/video URLs on the page before submitting.
+      // The /imagine page shows full history, so every old generation is in the DOM.
+      // We must ignore all of them and only return a URL that appears AFTER we submit.
+      const preExistingUrls: ReadonlySet<string> = await (async () => {
+        try {
+          const snap = await runBrowserScript(
+            nav.windowId,
+            `(() => {
+              const imgs = Array.from(document.querySelectorAll('img'))
+                .map(img => img.currentSrc || img.src || '')
+                .filter(u => u && !u.startsWith('data:'));
+              const vids = Array.from(document.querySelectorAll('video'))
+                .map(v => v.currentSrc || v.src || '')
+                .filter(u => u && !u.startsWith('blob:') && !u.startsWith('data:'));
+              return { urls: [...new Set([...imgs, ...vids])] };
+            })()`,
+            'Snapshot pre-existing imagine URLs'
+          );
+          const urls: string[] = Array.isArray((snap as any)?.urls) ? (snap as any).urls : [];
+          return new Set(urls.filter(Boolean)) as ReadonlySet<string>;
+        } catch {
+          return new Set<string>() as ReadonlySet<string>;
+        }
+      })();
       const imagine = await runImagineAction(
         {
           prompt: input.prompt,

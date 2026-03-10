@@ -16,5 +16,16 @@ export const runAskAction = async (
   }
   await deps.ensureActiveConversation(windowId);
   await deps.sleep(waitMs);
-  return deps.sendPrompt(windowId, prompt, appId);
+  const sendResult = await deps.sendPrompt(windowId, prompt, appId);
+  if (!sendResult || typeof sendResult !== 'object') {
+    throw new Error('Grok ask could not confirm prompt submission (unexpected_send_result).');
+  }
+  const sent = (sendResult as Record<string, unknown>).sent;
+  if (sent === false) {
+    const err = (sendResult as Record<string, unknown>).error;
+    throw new Error(
+      `Grok ask could not confirm prompt submission (${typeof err === 'string' ? err : 'send_failed'}).`
+    );
+  }
+  return sendResult;
 };

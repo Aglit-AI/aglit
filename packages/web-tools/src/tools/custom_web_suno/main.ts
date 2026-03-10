@@ -59,6 +59,7 @@ const trackedTabIdsByWindowId = new Map<string, number>();
 const AUDIO_UPLOAD_SELECT_TIMEOUT_MS = 10000;
 const AUDIO_UPLOAD_SELECTOR_BUDGET_MS = 25000;
 const AUDIO_UPLOAD_MAX_SELECTOR_ATTEMPTS = 3;
+let lastRequestedAction: SunoAction | 'unknown' = 'unknown';
 
 type BrowserTabSummary = {
   url?: string;
@@ -272,7 +273,13 @@ type NormalizedInput = SunoToolInput & {
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
-  const action = (parseString(raw.action) || 'generate_song') as SunoAction;
+  const actionRaw = parseString(raw.action);
+  if (!actionRaw) {
+    throw new Error(
+      'Missing required "action" in Suno input. Provide payload.action using one of the Suno schema action values.'
+    );
+  }
+  const action = actionRaw as SunoAction;
   const allowed: SunoAction[] = [
     'open',
     'generate_song',
@@ -3148,6 +3155,7 @@ const run = async () => {
   trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
+  lastRequestedAction = input.action;
 
   const targetUrl = resolveTargetUrl(input, BASE_URL, buildSongUrl as any);
 
@@ -3300,10 +3308,10 @@ run().catch(error => {
       return {};
     }
   })();
-  const actionGuess = parseString((rawInput as any).action) || 'generate_song';
+  const actionGuess = parseString((rawInput as any).action) || lastRequestedAction;
   const output: SunoToolOutput = {
     success: false,
-    action: actionGuess as any,
+    action: (actionGuess || 'unknown') as any,
     error: errorMessage,
     data: {
       errorDetails: JSON.stringify({

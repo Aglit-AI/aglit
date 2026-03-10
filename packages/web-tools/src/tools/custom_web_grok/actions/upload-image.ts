@@ -33,7 +33,7 @@ export const runUploadImageAction = async (
     windowId,
     filePath: startImage.filePath,
   });
-  await deps.waitForImagineComposerReady(windowId, 8000);
+  await deps.waitForImagineComposerReady(windowId, 3000);
   return {
     action: 'upload_image',
     startImage,

@@ -56,14 +56,17 @@ export const waitForStartImageReady = async (
   await deps.returnToImagine(nav.windowId);
   await deps.sleep(Math.max(200, Math.min(input.waitMs, 2000)));
   await deps.uploadStartImage({ windowId: nav.windowId, filePath: startImage.filePath });
-  await deps.waitForImagineComposerReady(nav.windowId, 8000);
+  await deps.waitForImagineComposerReady(nav.windowId, 3000);
   await deps.sleep(500);
 };
 
 export const ensureImagineStarted = (started: unknown) => {
-  if (started && typeof started === 'object' && (started as any).started === false) {
+  if (!started || typeof started !== 'object') {
+    throw new Error('Grok imagine could not confirm prompt submission.');
+  }
+  if ((started as any).started !== true) {
     const reason =
-      typeof (started as any).reason === 'string' ? (started as any).reason : 'unknown';
+      typeof (started as any).reason === 'string' ? (started as any).reason : 'submit_not_confirmed';
     throw new Error(`Grok imagine could not start (${reason}).`);
   }
 };
