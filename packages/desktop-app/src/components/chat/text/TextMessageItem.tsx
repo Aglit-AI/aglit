@@ -8,17 +8,18 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { deriveToolIcon } from '@aglit-ai/types';
-import { Bot, ListChecks, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
+import { Bot, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
+import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
   doesExecutionMatchPendingApproval,
-  isTodoToolName,
   resolveToolAppIcon,
   resolveToolDisplayName,
   resolveToolOperationLabel,
@@ -540,14 +541,10 @@ export const MessageItem = memo(function MessageItem({
       messageMetadata?.fromRespondToUserTool === true);
   const suppressThinkingStyle = isAssistantMessage && isLatestAssistant && hasPendingRespondToUser;
   const isThought = isAssistantMessage && !isFinalMessage && !suppressThinkingStyle;
-
-  const shouldGlow = Boolean(isThought && isLatestAssistant && isSessionActive && !isFinalMessage);
-  const showAssistantThinkingStyle =
-    isThought &&
-    !isFinalMessage &&
-    (wasSessionManuallyStopped ||
-      (isSessionActive && !isLatestAssistant) ||
-      (!isSessionActive && !shouldGlow));
+  const isActiveThinkingAssistant = Boolean(
+    isThought && isLatestAssistant && isSessionActive && !wasSessionManuallyStopped
+  );
+  const showAssistantThinkingStyle = Boolean(isThought && !isActiveThinkingAssistant);
   const thoughtClampClass = isThought ? 'line-clamp-3' : '';
   const assistantMessageTextClass = compactSpacing ? 'text-sm leading-relaxed' : 'text-sm';
   const userMessageTextClass = compactSpacing
@@ -560,12 +557,12 @@ export const MessageItem = memo(function MessageItem({
       : `text-slate-100 ${assistantMessageTextClass}`;
   const assistantTextClass = [
     assistantTextBaseClass,
-    shouldGlow ? 'assistant-text-glow italic' : '',
+    isActiveThinkingAssistant ? 'assistant-text-glow italic' : '',
   ]
     .filter(Boolean)
     .join(' ');
   const assistantTruncatedTextClass = assistantTextBaseClass;
-  const isThinkingAssistant = isAssistantMessage && (shouldGlow || showAssistantThinkingStyle);
+  const isThinkingAssistant = isAssistantMessage && isThought;
 
   const truncatedMessageText = truncateToOneLine
     ? messageText.split('\n')[0] || messageText
@@ -752,7 +749,7 @@ export const MessageItem = memo(function MessageItem({
                   isAssistantMessage ? assistantTruncatedTextClass : userMessageTextClass
                 }`}
               >
-                {isAssistantMessage && shouldGlow ? (
+                {isAssistantMessage && isActiveThinkingAssistant ? (
                   <span className="assistant-text-glow inline-block">{truncatedDisplayText}</span>
                 ) : (
                   truncatedDisplayText
@@ -822,8 +819,11 @@ export const MessageItem = memo(function MessageItem({
                   const toolLabel = operationLabel
                     ? `${displayName}: ${operationLabel}`
                     : displayName;
-                  const isTodoTool = isTodoToolName(normalizedToolId);
-                  const toolIcon = resolveToolAppIcon(tool);
+                  const coreToolGlyph = resolveCoreToolPillGlyph(
+                    normalizedToolId,
+                    'h-3.5 w-3.5 shrink-0 text-white'
+                  );
+                  const toolIcon = resolveToolAppIcon(tool, pendingToolApproval);
                   const isPendingApproval = doesExecutionMatchPendingApproval(
                     tool,
                     pendingToolApproval
@@ -853,17 +853,10 @@ export const MessageItem = memo(function MessageItem({
                       }}
                       className={pillClass}
                     >
-                      {isTodoTool ? (
-                        <ListChecks size={14} className="shrink-0" aria-hidden="true" />
+                      {coreToolGlyph ? (
+                        coreToolGlyph
                       ) : toolIcon ? (
-                        <img
-                          src={toolIcon}
-                          alt=""
-                          className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
-                          onError={e => {
-                            (e.target as HTMLImageElement).style.display = 'none';
-                          }}
-                        />
+                        <ToolPillIcon src={toolIcon} className="rounded-sm" />
                       ) : null}
                       <span className="font-medium">
                         {toolLabel.length > 32 ? `${toolLabel.slice(0, 29)}…` : toolLabel}
@@ -881,7 +874,10 @@ export const MessageItem = memo(function MessageItem({
                 {showSyntheticPill && pendingToolApproval?.tool && (
                   <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
                     {(() => {
-                      const isTodoTool = isTodoToolName(pendingToolApproval.tool.name);
+                      const coreToolGlyph = resolveCoreToolPillGlyph(
+                        pendingToolApproval.tool.name,
+                        'h-3.5 w-3.5 shrink-0 text-white'
+                      );
                       const syntheticIcon =
                         pendingToolApproval.appIcon ||
                         deriveToolIcon(pendingToolApproval.tool.name);
@@ -918,17 +914,10 @@ export const MessageItem = memo(function MessageItem({
                         fullLabel.length > 32 ? `${fullLabel.slice(0, 29)}…` : fullLabel;
                       return (
                         <>
-                          {isTodoTool ? (
-                            <ListChecks size={14} className="shrink-0" aria-hidden="true" />
+                          {coreToolGlyph ? (
+                            coreToolGlyph
                           ) : syntheticIcon ? (
-                            <img
-                              src={syntheticIcon}
-                              alt=""
-                              className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
-                              onError={e => {
-                                (e.target as HTMLImageElement).style.display = 'none';
-                              }}
-                            />
+                            <ToolPillIcon src={syntheticIcon} className="rounded-sm" />
                           ) : null}
                           <span className="font-medium">{truncatedLabel}</span>
                         </>

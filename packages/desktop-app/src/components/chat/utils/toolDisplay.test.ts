@@ -45,6 +45,16 @@ describe('toolDisplay utilities', () => {
     expect(resolveToolAppIcon(base)).toBe('icon:p1_system_wait');
   });
 
+  it('falls back to a favicon when only website metadata is available', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'custom_web_yelp',
+      metadata: { website: 'yelp.com' },
+    } as any);
+
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://yelp.com'));
+  });
+
   it('resolves tool icon from execution meta or resolved custom tool schema', () => {
     expect(
       resolveToolAppIcon({
@@ -59,6 +69,43 @@ describe('toolDisplay utilities', () => {
         metadata: { resolvedToolId: 'custom_web_suno' },
         arguments: { x_aglit_tool_name: 'custom_web_suno' },
       } as any)
+    ).toBe('schema-suno-icon');
+  });
+
+  it('uses pending approval appIcon while execution is still pending', () => {
+    expect(
+      resolveToolAppIcon(
+        {
+          toolName: 'p1_custom',
+          arguments: {},
+        } as any,
+        {
+          id: 'pending-approval-1',
+          status: 'pending',
+          appIcon: 'pending-action-icon',
+          tool: { name: 'p1_custom', arguments: {} },
+        } as any
+      )
+    ).toBe('pending-action-icon');
+  });
+
+  it('resolves icon from pending custom tool id when execution metadata is not populated yet', () => {
+    expect(
+      resolveToolAppIcon(
+        {
+          toolName: 'p1_custom',
+          arguments: {},
+        } as any,
+        {
+          id: 'pending-approval-2',
+          status: 'pending',
+          tool: {
+            name: 'p1_custom',
+            resolvedId: 'custom_web_suno',
+            arguments: { x_aglit_tool_name: 'custom_web_suno' },
+          },
+        } as any
+      )
     ).toBe('schema-suno-icon');
   });
 

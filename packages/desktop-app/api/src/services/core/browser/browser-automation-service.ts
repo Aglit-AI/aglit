@@ -900,10 +900,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     console.warn(
-      '⚠️ [BrowserAutomationService] Chrome extension execution failed; falling back:',
+      '⚠️ [BrowserAutomationService] Chrome extension execution failed; AppleScript fallback disabled:',
       extensionResult.error || 'unknown error'
     );
-    return null;
+    return {
+      success: false,
+      error:
+        (extensionResult.error || 'Chrome extension execution failed.') +
+        ' Skipped AppleScript fallback because Chrome extension automation is active for this target.',
+    };
   }
 
   private async tryExecuteViaExtension(
@@ -2946,7 +2951,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       options?.tabId
     );
     if (extensionResult) {
-      console.log('✅ [BrowserAutomationService] JavaScript executed via extension backend');
+      if (extensionResult.success) {
+        console.log('✅ [BrowserAutomationService] JavaScript executed via extension backend');
+      } else {
+        console.warn(
+          '⚠️ [BrowserAutomationService] Extension backend execution failed:',
+          extensionResult.error || 'unknown error'
+        );
+      }
       return extensionResult;
     }
 

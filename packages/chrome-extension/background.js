@@ -24,7 +24,93 @@ let nextNetworkPolicyRuleId = 1;
 const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
 const SCRIPT_BADGE_COLOR = '#2563EB';
 const DEBUGGER_IDLE_MS = 15000;
+const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
+const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 28000;
 let debuggerDetachTimer = null;
+
+function withTimeout(promise, timeoutMs, timeoutMessage) {
+  if (!(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
+    return promise;
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+
+    Promise.resolve(promise)
+      .then(value => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(error => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
+}
+
+function clampNativeMessageTimeout(timeoutMs) {
+  if (!(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
+    return NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS;
+  }
+  return Math.min(Math.max(Math.floor(timeoutMs), 500), NATIVE_MESSAGE_TIMEOUT_MAX_MS);
+}
+
+function resolveNativeMessageTimeoutMs(message) {
+  const type = typeof message?.type === 'string' ? message.type : '';
+  const requestedTimeoutMs =
+    typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
+      ? Math.max(message.timeoutMs, 0)
+      : null;
+
+  switch (type) {
+    case 'ping':
+    case 'status':
+      return 2000;
+    case 'captureScreenshot':
+      return 4500;
+    case 'executeScript':
+    case 'evalRuntime':
+      return 9000;
+    case 'setFileInputFiles':
+      return 14000;
+    case 'download':
+      return 28000;
+    case 'openTab':
+    case 'navigateTab':
+      if (requestedTimeoutMs !== null) {
+        return clampNativeMessageTimeout(requestedTimeoutMs + 2000);
+      }
+      return 14000;
+    default:
+      return NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS;
+  }
+}
+
+function postNativeMessage(port, payload) {
+  if (!port) {
+    return;
+  }
+  try {
+    port.postMessage(payload);
+  } catch (error) {
+    const message = error?.message || String(error);
+    console.warn('[Aglit] Failed to post native response:', message);
+  }
+}
 
 function pushNetworkLog(entry) {
   state.networkLogs.push(entry);
@@ -3277,6 +3363,7 @@ function connectToNativeHost() {
     nativePort = chrome.runtime.connectNative(nativeHostName);
 
     nativePort.onMessage.addListener(async message => {
+      const responsePort = nativePort;
       if (message?.requestId && sharedScriptRequests.has(message.requestId)) {
         const resolver = sharedScriptRequests.get(message.requestId);
         sharedScriptRequests.delete(message.requestId);
@@ -3284,16 +3371,29 @@ function connectToNativeHost() {
         return;
       }
       try {
-        const response = await handleNativeMessage(message);
+        const timeoutMs = resolveNativeMessageTimeoutMs(message);
+        const response = await withTimeout(
+          handleNativeMessage(message),
+          timeoutMs,
+          `Native message "${message?.type || 'unknown'}" timed out after ${timeoutMs}ms`
+        );
         // Include requestId in response for request routing
         if (message.requestId) {
           response.requestId = message.requestId;
         }
-        nativePort.postMessage(response);
+        postNativeMessage(responsePort, response);
       } catch (error) {
-        nativePort.postMessage({
+        const errorMessage = error?.message || String(error);
+        if (errorMessage.toLowerCase().includes('timed out')) {
+          console.warn('[Aglit] Native message timed out:', {
+            type: message?.type || 'unknown',
+            requestId: message?.requestId || null,
+            error: errorMessage,
+          });
+        }
+        postNativeMessage(responsePort, {
           ok: false,
-          error: error.message,
+          error: errorMessage,
           requestId: message.requestId,
         });
       }

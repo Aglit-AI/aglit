@@ -13,7 +13,6 @@ import {
   Clock,
   ExternalLink,
   Globe,
-  ListChecks,
   Loader2,
   Settings,
   Terminal,
@@ -24,9 +23,10 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
+import { resolveCoreToolPillGlyph } from './shared/ToolPillGlyph';
+import { ToolPillIcon } from './shared/ToolPillIcon';
 import {
   doesExecutionMatchPendingApproval,
-  isTodoToolName,
   resolveToolAppIcon,
   resolveToolOperationLabel,
 } from './utils/toolDisplay';
@@ -57,7 +57,7 @@ const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
   if (!normalized.startsWith('p1_system_')) {
     return null;
   }
-  const iconClass = 'h-3.5 w-3.5 text-sky-300';
+  const iconClass = 'h-3.5 w-3.5 text-white';
   if (
     normalized.includes('create_or_update_tool') ||
     normalized.includes('publish_local_agent_tool') ||
@@ -149,12 +149,15 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   const truncatedDisplayName =
     row.toolDisplayName.length > 26 ? `${row.toolDisplayName.slice(0, 23)}…` : row.toolDisplayName;
   const toolName = typeof row.tool?.toolName === 'string' ? row.tool.toolName : '';
-  const todoTool = isTodoToolName(toolName);
   const specialSystemIcon = toolName ? getSpecialSystemIcon(toolName) : null;
+  const coreToolGlyph = resolveCoreToolPillGlyph(toolName);
   const toolIcon =
-    specialSystemIcon || todoTool
+    specialSystemIcon || coreToolGlyph
       ? null
-      : resolveToolAppIcon(row.tool) || row.streamIcon || row.stream?.appIcon || null;
+      : resolveToolAppIcon(row.tool, pendingToolApproval) ||
+        row.streamIcon ||
+        row.stream?.appIcon ||
+        null;
   const actionLabel = resolveToolOperationLabel(row.tool);
 
   // Check if this tool matches the current pending approval
@@ -191,19 +194,14 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const pillContent = (
     <>
-      {todoTool ? (
-        <ListChecks size={14} aria-hidden="true" />
-      ) : specialSystemIcon ? (
+      {specialSystemIcon ? (
         specialSystemIcon
+      ) : coreToolGlyph ? (
+        coreToolGlyph
       ) : toolIcon ? (
-        <img
-          src={toolIcon}
-          alt=""
-          className="h-3.5 w-3.5 rounded-[3px] object-contain"
-          loading="lazy"
-        />
+        <ToolPillIcon src={toolIcon} className="rounded-[3px]" />
       ) : (
-        <Wrench size={12} className="text-slate-400" aria-hidden="true" />
+        <Wrench size={12} className="text-white" aria-hidden="true" />
       )}
       <span className="font-medium">{truncatedDisplayName}</span>
       {actionLabel && <span className="text-slate-400 font-normal">· {actionLabel}</span>}

@@ -146,15 +146,54 @@ const extractAppIcon = (record?: Record<string, unknown> | null): string | null 
   return null;
 };
 
-const resolveExecutionToolId = (execution: ToolExecutionRecord): string | null => {
+const extractString = (
+  record: Record<string, unknown> | null | undefined,
+  key: string
+): string | null => {
+  if (!record) {
+    return null;
+  }
+  const rawValue = record[key];
+  if (typeof rawValue !== 'string') {
+    return null;
+  }
+  const trimmed = rawValue.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const resolveWebsiteFaviconUrl = (website?: string | null): string | null => {
+  if (!website) {
+    return null;
+  }
+  const withScheme = /^[a-z]+:\/\//i.test(website) ? website : `https://${website}`;
+  try {
+    const url = new URL(withScheme);
+    const domain = url.hostname.trim().toLowerCase();
+    if (!domain) {
+      return null;
+    }
+    return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
+  } catch {
+    return null;
+  }
+};
+
+const resolveExecutionToolId = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
   const executionMeta = (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })
     ._meta;
   const metadata = execution.metadata as Record<string, unknown> | undefined;
   const args = execution.arguments as Record<string, unknown> | undefined;
+  const pendingArgs = pendingApproval?.tool?.arguments as Record<string, unknown> | undefined;
   const candidates = [
     metadata?.resolvedToolId,
     executionMeta?.resolvedToolId,
     args?.x_aglit_tool_name,
+    pendingApproval?.tool?.resolvedId,
+    pendingArgs?.x_aglit_tool_name,
+    pendingApproval?.tool?.name,
   ];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
@@ -168,9 +207,26 @@ export const resolveToolAppIcon = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
+  const pendingActionIcon = extractAppIcon(
+    pendingApproval ? (pendingApproval as unknown as Record<string, unknown>) : null
+  );
+  if (pendingActionIcon) {
+    return pendingActionIcon;
+  }
+
   const metadataIcon = extractAppIcon(execution.metadata as Record<string, unknown> | undefined);
   if (metadataIcon) {
     return metadataIcon;
+  }
+  const metadataWebsite = extractString(
+    execution.metadata as Record<string, unknown> | undefined,
+    'website'
+  );
+  if (metadataWebsite) {
+    const websiteIcon = resolveWebsiteFaviconUrl(metadataWebsite);
+    if (websiteIcon) {
+      return websiteIcon;
+    }
   }
 
   const executionMeta =
@@ -198,19 +254,26 @@ export const resolveToolAppIcon = (
   if (resultIcon) {
     return resultIcon;
   }
+  const resultWebsite = extractString(resultMeta, 'website');
+  if (resultWebsite) {
+    const websiteIcon = resolveWebsiteFaviconUrl(resultWebsite);
+    if (websiteIcon) {
+      return websiteIcon;
+    }
+  }
 
-  const pendingIcon =
+  const pendingToolIcon =
     pendingApproval &&
     pendingApproval.tool &&
     typeof pendingApproval.tool === 'object' &&
     'appIcon' in pendingApproval.tool
       ? extractAppIcon(pendingApproval.tool as Record<string, unknown>)
       : null;
-  if (pendingIcon) {
-    return pendingIcon;
+  if (pendingToolIcon) {
+    return pendingToolIcon;
   }
 
-  const resolvedToolId = resolveExecutionToolId(execution);
+  const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
   if (resolvedToolId) {
     const resolvedSchema = getToolSchema(resolvedToolId);
     const resolvedSchemaIcon = extractAppIcon(
@@ -223,6 +286,13 @@ export const resolveToolAppIcon = (
     if (resolvedDerivedIcon) {
       return resolvedDerivedIcon;
     }
+  }
+
+  const toolNameSchema =
+    typeof execution.toolName === 'string' ? getToolSchema(execution.toolName.trim()) : null;
+  const toolNameSchemaIcon = extractAppIcon(toolNameSchema as Record<string, unknown> | undefined);
+  if (toolNameSchemaIcon) {
+    return toolNameSchemaIcon;
   }
 
   return deriveToolIcon(execution.toolName);

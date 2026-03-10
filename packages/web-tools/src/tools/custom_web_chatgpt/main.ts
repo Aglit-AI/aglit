@@ -11,6 +11,7 @@ import {
 import { resolveDownloadStreamId } from './download-stream';
 import { resolveChatgptDownloadCandidates } from './download-url';
 import { assistantTextLooksInProgress, shouldAbortForInProgressState } from './status-heuristics';
+import { browserFileSelectResultLooksSuccessful } from './upload-submit-heuristics';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
@@ -107,6 +108,27 @@ const normalizeUrlForTabMatch = (value?: string): string => {
   } catch {
     return '';
   }
+};
+
+const extractToolFailureText = (value: unknown): string | undefined => {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const directError = parseString(record.error);
+  if (directError) {
+    return directError;
+  }
+  const content = record.content;
+  if (!Array.isArray(content)) {
+    return undefined;
+  }
+  for (const entry of content) {
+    if (!entry || typeof entry !== 'object') continue;
+    const text = parseString((entry as Record<string, unknown>).text);
+    if (text) {
+      return text;
+    }
+  }
+  return undefined;
 };
 
 const getUrlPathname = (value?: string): string => {
@@ -449,7 +471,15 @@ const navigateTo = async (
   });
 
   const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = navResult.windowId || input.windowId;
+  if (navResult && typeof navResult === 'object') {
+    const navRecord = navResult as Record<string, unknown>;
+    if (navRecord.isError === true || navRecord.success === false) {
+      const failureMessage = extractToolFailureText(navRecord) || 'ChatGPT navigation failed.';
+      throw new Error(failureMessage);
+    }
+  }
+
+  const windowId = parseString((navResult as any)?.windowId) || input.windowId;
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
@@ -458,15 +488,23 @@ const navigateTo = async (
     preferNewestMatch: !explicitBrowserTargetProvided,
   });
   const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
+  if (typeof tabId !== 'number') {
+    throw new Error('ChatGPT navigation did not resolve a target tab.');
+  }
+  if (!matchesContinueUrlHost(trackedTab?.url, url)) {
+    throw new Error(
+      `ChatGPT navigation landed on an unexpected tab (${trackedTab?.url || 'unknown URL'}).`
+    );
+  }
 
   return {
     windowId,
-    ...(typeof tabId === 'number' ? { tabId } : {}),
-    appId: navResult.appId,
-    url: navResult.url || url,
-    title: navResult.title,
-    capturePath: navResult.capturePath,
-    screenshotPath: navResult.screenshotPath,
+    tabId,
+    appId: parseString((navResult as any)?.appId),
+    url: parseString((navResult as any)?.url) || trackedTab?.url || url,
+    title: parseString((navResult as any)?.title) || trackedTab?.title,
+    capturePath: parseString((navResult as any)?.capturePath),
+    screenshotPath: parseString((navResult as any)?.screenshotPath),
   };
 };
 
@@ -639,7 +677,7 @@ const getComposerState = async (windowId: string): Promise<ComposerState> => {
     )
   );
   const duplicateUploadWarning = warningNodes.some(node =>
-    /already uploaded this image|already uploaded/i.test((node.textContent || '').trim())
+    /already uploaded this image|already uploaded|try uploading something new/i.test((node.textContent || '').trim())
   );
 
   const userTurns = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
@@ -826,6 +864,44 @@ const sendPrompt = async (windowId: string, prompt: string) => {
   const attemptLimit = 3;
   let lastState: ComposerState | null = null;
   const promptNeedle = normalizeForMatch(prompt).slice(0, 48);
+  const verifyPromptSubmission = async (
+    baseline: ComposerState,
+    timeoutMs: number
+  ): Promise<ComposerState | null> => {
+    const verifyDeadline = Date.now() + timeoutMs;
+    while (Date.now() < verifyDeadline) {
+      const state = await getComposerState(windowId);
+      lastState = state;
+      if (didPromptSubmit(prompt, baseline, state)) {
+        return state;
+      }
+      await sleep(650);
+    }
+    return null;
+  };
+
+  const submitPromptWithBrowserEnter = async () => {
+    try {
+      await runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'type_text',
+          ...buildBrowserTargetArgs(windowId),
+          text: '',
+          submit_command: true,
+        },
+        reason: 'Submit ChatGPT prompt with browser keyboard fallback',
+        timeoutMs: 30000,
+        hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+      });
+      return { sent: true, method: 'browser-submit-command' as const };
+    } catch (error) {
+      return {
+        sent: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
 
   for (let attempt = 1; attempt <= attemptLimit; attempt += 1) {
     const baseline = await getComposerState(windowId);
@@ -872,21 +948,40 @@ const sendPrompt = async (windowId: string, prompt: string) => {
       continue;
     }
 
-    const verifyDeadline = Date.now() + 12_000;
-    while (Date.now() < verifyDeadline) {
-      const state = await getComposerState(windowId);
-      lastState = state;
-      if (didPromptSubmit(prompt, baseline, state)) {
-        return {
-          sent: true,
-          method: (sendResult as any).method || 'unknown',
-          attempts: attempt,
-          verified: true,
-          baselineUserTurnCount: baseline.userTurnCount,
-          finalUserTurnCount: state.userTurnCount,
-        };
+    const verifiedState = await verifyPromptSubmission(baseline, 12_000);
+    if (verifiedState) {
+      return {
+        sent: true,
+        method: (sendResult as any).method || 'unknown',
+        attempts: attempt,
+        verified: true,
+        baselineUserTurnCount: baseline.userTurnCount,
+        finalUserTurnCount: verifiedState.userTurnCount,
+      };
+    }
+
+    const fallbackState = await getComposerState(windowId).catch(() => lastState);
+    if (
+      fallbackState &&
+      fallbackState.hasInput &&
+      !fallbackState.pendingUpload &&
+      fallbackState.inputLength > 0 &&
+      normalizeForMatch(fallbackState.inputText).includes(promptNeedle)
+    ) {
+      const browserFallback = await submitPromptWithBrowserEnter();
+      if (browserFallback.sent) {
+        const browserVerifiedState = await verifyPromptSubmission(baseline, 12_000);
+        if (browserVerifiedState) {
+          return {
+            sent: true,
+            method: `${(sendResult as any).method || 'unknown'}+${browserFallback.method}`,
+            attempts: attempt,
+            verified: true,
+            baselineUserTurnCount: baseline.userTurnCount,
+            finalUserTurnCount: browserVerifiedState.userTurnCount,
+          };
+        }
       }
-      await sleep(650);
     }
   }
 
@@ -1207,16 +1302,10 @@ const uploadFile = async (windowId: string, filePath: string, selector?: string 
 };
 
 const uploadSelectionLooksValid = (
-  uploadResult: Record<string, unknown> | null | undefined
+  uploadResult: Record<string, unknown> | null | undefined,
+  expectedFileName?: string | null
 ): boolean => {
-  if (!uploadResult || typeof uploadResult !== 'object') return false;
-  const verify =
-    uploadResult.verify && typeof uploadResult.verify === 'object'
-      ? (uploadResult.verify as Record<string, unknown>)
-      : null;
-  if (!verify) return false;
-  if (verify.matchesExpected === true) return true;
-  return typeof verify.fileCount === 'number' && verify.fileCount > 0;
+  return browserFileSelectResultLooksSuccessful(uploadResult, expectedFileName);
 };
 
 type MediaExtraction = {
@@ -3184,7 +3273,8 @@ const run = async () => {
       const beforeUploadAttachmentCount = beforeUploadState.attachmentCount;
       const uploadResult = await uploadFile(nav.windowId, input.imageFilePath, uploadSelector);
       const uploadSelectionVerified = uploadSelectionLooksValid(
-        uploadResult as Record<string, unknown>
+        uploadResult as Record<string, unknown>,
+        path.basename(input.imageFilePath)
       );
       const uploadQueue = await waitForUploadQueue(
         nav.windowId,
@@ -3200,15 +3290,17 @@ const run = async () => {
           acceptedViaFileSelection: uploadSelectionVerified && !uploadQueue.ok,
         },
       };
-      if (!uploadQueue.ok && !uploadSelectionVerified) {
+      if (!uploadQueue.ok) {
         if (uploadQueue.duplicateUploadWarning) {
           throw new Error(
-            'ChatGPT rejected the uploaded image as a duplicate. Cleared existing attachments but upload was still not accepted.'
+            'ChatGPT rejected the uploaded image as a duplicate (for example: "Try uploading something new."). Cleared existing attachments but upload was still not accepted.'
           );
         }
-        throw new Error(
-          `ChatGPT did not queue the uploaded image (baseline=${uploadQueue.baselineAttachmentCount}, final=${uploadQueue.finalAttachmentCount}, pending=${uploadQueue.sawPendingUpload}).`
-        );
+        if (!uploadSelectionVerified) {
+          throw new Error(
+            `ChatGPT did not queue the uploaded image (baseline=${uploadQueue.baselineAttachmentCount}, final=${uploadQueue.finalAttachmentCount}, pending=${uploadQueue.sawPendingUpload}).`
+          );
+        }
       }
       await sleep(400);
     }
