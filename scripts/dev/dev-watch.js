@@ -878,6 +878,18 @@ async function main() {
     await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
     await runCommand(
       'pnpm',
+      ['--filter', '@aglit-ai/template-aglit', 'run', 'build'],
+      ROOT_DIR,
+      'TEMPLATE-AGLIT-BUILD'
+    );
+    await runCommand(
+      'pnpm',
+      ['--filter', '@aglit-ai/aglit-aglit', 'run', 'build'],
+      ROOT_DIR,
+      'AGLIT-AGLIT-BUILD'
+    );
+    await runCommand(
+      'pnpm',
       ['--filter', '@aglit-ai/published-agents', 'run', 'build'],
       ROOT_DIR,
       'PUBLISHED-AGENTS-BUILD'
@@ -904,6 +916,26 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'watch'], ROOT_DIR, 'CRYPTO-WATCH'));
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    watchers.push(
+      runCommandBackground(
+        'pnpm',
+        ['--filter', '@aglit-ai/template-aglit', 'run', 'watch'],
+        ROOT_DIR,
+        'TEMPLATE-AGLIT-WATCH'
+      )
+    );
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    watchers.push(
+      runCommandBackground(
+        'pnpm',
+        ['--filter', '@aglit-ai/aglit-aglit', 'run', 'watch'],
+        ROOT_DIR,
+        'AGLIT-AGLIT-WATCH'
+      )
+    );
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     ensureApiEmitReadiness();

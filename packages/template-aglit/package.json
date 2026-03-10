@@ -8,6 +8,7 @@
   "types": "dist/src/index.d.ts",
   "scripts": {
     "build": "tsc",
+    "watch": "tsc --watch --preserveWatchOutput",
     "type-check": "tsc --noEmit",
     "validate:configs": "node --experimental-strip-types scripts/validate-configs.ts",
     "export:defaults": "node --experimental-strip-types scripts/export-defaults.ts"

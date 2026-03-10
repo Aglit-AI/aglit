@@ -226,6 +226,7 @@ const serverPort = env.SERVER_PORT || env.PORT || '49217';
 
 const commands = [
   'pnpm run dev:update-server',
+  'pnpm run dev:aglit-packages',
   'pnpm run dev:electron',
   `wait-on tcp:${serverPort} && pnpm run dev:web`,
   'pnpm run dev:interfaces',
