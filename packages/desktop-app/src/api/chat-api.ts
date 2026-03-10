@@ -1046,11 +1046,18 @@ export class ChatAPI {
     );
   }
 
-  async getHomePersonalization(referenceId?: string | null): Promise<HomePersonalizationResponse> {
+  async getHomePersonalization(
+    referenceId?: string | null,
+    options?: { scopeId?: string | null }
+  ): Promise<HomePersonalizationResponse> {
     const query = new URLSearchParams();
     const normalizedReferenceId = (referenceId ?? '').trim();
     if (normalizedReferenceId) {
       query.set('referenceId', normalizedReferenceId);
+    }
+    const normalizedScopeId = (options?.scopeId ?? '').trim();
+    if (normalizedScopeId) {
+      query.set('scopeId', normalizedScopeId);
     }
     const queryString = query.toString();
     const path = queryString
@@ -1659,8 +1666,11 @@ export const chatAPI = {
     return getChatAPI().getProactiveExamplePhrases(sessionId, options);
   },
 
-  getHomePersonalization(referenceId?: string | null): Promise<HomePersonalizationResponse> {
-    return getChatAPI().getHomePersonalization(referenceId);
+  getHomePersonalization(
+    referenceId?: string | null,
+    options?: { scopeId?: string | null }
+  ): Promise<HomePersonalizationResponse> {
+    return getChatAPI().getHomePersonalization(referenceId, options);
   },
 
   // Tool execution

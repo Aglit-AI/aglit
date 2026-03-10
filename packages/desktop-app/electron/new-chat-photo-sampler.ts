@@ -51,17 +51,66 @@ const directoryExists = (targetPath: string): boolean => {
   }
 };
 
+const listDirectoriesByPrefix = (parentPath: string, prefix: string): string[] => {
+  try {
+    return fs
+      .readdirSync(parentPath, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix))
+      .map(entry => path.join(parentPath, entry.name));
+  } catch {
+    return [];
+  }
+};
+
+const uniquePaths = (paths: readonly string[]): string[] =>
+  paths
+    .map(candidate => path.resolve(candidate))
+    .filter((candidate, index, items) => items.indexOf(candidate) === index);
+
+const resolveMacGooglePhotosRoots = (home: string): string[] => {
+  const cloudStorageRoots = listDirectoriesByPrefix(
+    path.join(home, 'Library', 'CloudStorage'),
+    'GoogleDrive'
+  );
+  const volumeRoots = listDirectoriesByPrefix('/Volumes', 'GoogleDrive');
+  const driveRoots = [...cloudStorageRoots, ...volumeRoots];
+
+  const googlePhotosRoots = driveRoots.flatMap(root => [
+    path.join(root, 'My Drive', 'Google Photos'),
+    path.join(root, 'Google Photos'),
+  ]);
+
+  return uniquePaths(googlePhotosRoots);
+};
+
+const resolveWindowsGooglePhotosRoots = (home: string): string[] => {
+  const configuredRoots = [
+    path.join(home, 'My Drive', 'Google Photos'),
+    path.join(home, 'Google Drive', 'My Drive', 'Google Photos'),
+    path.join(home, 'Google Drive', 'Google Photos'),
+  ];
+
+  const streamedDriveRoots: string[] = [];
+  for (const driveLetter of 'DEFGHIJKLMNOPQRSTUVWXYZ') {
+    streamedDriveRoots.push(`${driveLetter}:\\My Drive\\Google Photos`);
+    streamedDriveRoots.push(`${driveLetter}:\\Google Photos`);
+  }
+
+  return uniquePaths([...configuredRoots, ...streamedDriveRoots]);
+};
+
 const buildPhotoRoots = (): string[] => {
   const home = os.homedir();
   if (process.platform === 'win32') {
     const picturesRoot = path.join(home, 'Pictures');
     const oneDriveRoot = path.join(home, 'OneDrive', 'Pictures');
     const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
-    return [
+    return uniquePaths([
       path.join(picturesRoot, 'iCloud Photos', 'Photos'),
       path.join(picturesRoot, 'Camera Roll'),
       picturesRoot,
       oneDriveRoot,
+      ...resolveWindowsGooglePhotosRoots(home),
       path.join(
         localAppData,
         'Packages',
@@ -82,11 +131,16 @@ const buildPhotoRoots = (): string[] => {
         'iCloudPhotoLibrary',
         'ThumbsLow'
       ),
-    ];
+    ]);
   }
 
   if (process.platform === 'darwin') {
-    return [path.join(home, 'Pictures')];
+    return uniquePaths([
+      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'originals'),
+      path.join(home, 'Pictures'),
+      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'resources', 'proxies'),
+      ...resolveMacGooglePhotosRoots(home),
+    ]);
   }
 
   return [path.join(home, 'Pictures')];
@@ -99,7 +153,36 @@ const isPhotoFile = (filePath: string): boolean => {
 
 const isHiddenEntryName = (name: string): boolean => name.startsWith('.');
 
-const isExcludedDirectoryPath = (directoryPath: string): boolean => {
+const isWithinAllowedRoot = (directoryPath: string, allowedRoots: readonly string[]): boolean => {
+  const resolvedDirectoryPath = path.resolve(directoryPath);
+  return allowedRoots.some(root => {
+    const resolvedRoot = path.resolve(root);
+    return (
+      resolvedDirectoryPath === resolvedRoot ||
+      resolvedDirectoryPath.startsWith(`${resolvedRoot}${path.sep}`)
+    );
+  });
+};
+
+const shouldAllowHiddenRoot = (directoryPath: string): boolean => {
+  const normalizedParts = path
+    .resolve(directoryPath)
+    .split(path.sep)
+    .map(part => part.trim().toLowerCase())
+    .filter(Boolean);
+  return normalizedParts.some(
+    part =>
+      isHiddenEntryName(part) || HIDDEN_DIRECTORY_SUFFIXES.some(suffix => part.endsWith(suffix))
+  );
+};
+
+const isExcludedDirectoryPath = (
+  directoryPath: string,
+  allowedRoots: readonly string[] = []
+): boolean => {
+  if (isWithinAllowedRoot(directoryPath, allowedRoots)) {
+    return false;
+  }
   const normalizedParts = path
     .resolve(directoryPath)
     .split(path.sep)
@@ -114,10 +197,11 @@ const isExcludedDirectoryPath = (directoryPath: string): boolean => {
 const collectPhotoCandidates = (roots: readonly string[]): PhotoCandidate[] => {
   const results: PhotoCandidate[] = [];
   const seenPaths = new Set<string>();
+  const allowedRoots = roots.map(root => path.resolve(root)).filter(shouldAllowHiddenRoot);
   const stack = shuffle(
     roots
       .filter(directoryExists)
-      .filter(root => !isExcludedDirectoryPath(root))
+      .filter(root => !isExcludedDirectoryPath(root, allowedRoots))
       .map(root => path.resolve(root))
       .filter((root, index, items) => items.indexOf(root) === index)
   ).map(root => ({ dir: root, depth: 0 }));
@@ -148,7 +232,7 @@ const collectPhotoCandidates = (roots: readonly string[]): PhotoCandidate[] => {
       }
       const entryPath = path.join(current.dir, entry.name);
       if (entry.isDirectory()) {
-        if (current.depth < MAX_DEPTH && !isExcludedDirectoryPath(entryPath)) {
+        if (current.depth < MAX_DEPTH && !isExcludedDirectoryPath(entryPath, allowedRoots)) {
           stack.push({ dir: entryPath, depth: current.depth + 1 });
         }
         continue;

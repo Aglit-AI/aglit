@@ -1310,8 +1310,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       typeof req.query?.referenceId === 'string' ? req.query.referenceId : undefined;
     const bodyReferenceId =
       typeof req.body?.referenceId === 'string' ? req.body.referenceId : undefined;
+    const queryScopeId = typeof req.query?.scopeId === 'string' ? req.query.scopeId : undefined;
+    const bodyScopeId = typeof req.body?.scopeId === 'string' ? req.body.scopeId : undefined;
     const referenceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
-    const scopeId = buildHomePersonalizationScopeId(referenceId || undefined);
+    const explicitScopeId = (bodyScopeId ?? queryScopeId ?? '').trim();
+    const scopeId = explicitScopeId || buildHomePersonalizationScopeId(referenceId || undefined);
 
     try {
       const personalization = await personalizationService.read(scopeId);

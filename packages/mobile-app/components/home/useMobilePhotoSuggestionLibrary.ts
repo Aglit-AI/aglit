@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 
 import type { HomeBackgroundPersonalization } from '@aglit-ai/types';
 
@@ -6,7 +7,7 @@ type MediaLibraryModule = typeof import('expo-media-library');
 
 const INITIAL_DEVICE_PHOTO_BATCH_SIZE = 6;
 const DEVICE_PHOTO_BATCH_SIZE = 4;
-const AUTOLOAD_DEVICE_PHOTOS = false;
+const AUTOLOAD_DEVICE_PHOTOS = Platform.OS === 'android';
 
 let cachedMediaLibrary: MediaLibraryModule | null | undefined;
 

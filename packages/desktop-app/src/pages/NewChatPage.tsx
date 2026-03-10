@@ -25,10 +25,13 @@ import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspa
 import React from 'react';
 
 import type {
+  HomeBackgroundPersonalization,
+  HomeMusicPersonalization,
   HomePersonalization,
   HomePersonalizationTheme,
   LiveStream,
   SessionTodoItem,
+  TimeBasedTrigger,
 } from '@aglit-ai/types';
 import { ListTodo, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 
@@ -112,8 +115,10 @@ const getLocalIsoDate = (value = new Date()): string => {
   return `${year}-${month}-${day}`;
 };
 
-const getTimeTrigger = (task: UITask) =>
-  task.trigger.find(trigger => trigger.type === 'time') ?? null;
+const isTimeTrigger = (trigger: UITask['trigger'][number]): trigger is TimeBasedTrigger =>
+  trigger.type === 'time';
+
+const getTimeTrigger = (task: UITask) => task.trigger.find(isTimeTrigger) ?? null;
 const getNonTimeTriggers = (task: UITask) =>
   task.trigger.filter(trigger => trigger.type !== 'time');
 
@@ -445,10 +450,77 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace.kind === 'reference' ? selectedWorkspace.referenceId : null;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(personalizationReferenceId);
-  const combinedPersonalization = React.useMemo<HomePersonalization | null>(
-    () => homePersonalization,
-    [homePersonalization]
-  );
+  const { personalization: myraPersonalization } = useHomePersonalization(undefined, {
+    scopeId:
+      selectedWorkspace.kind === 'default' && agentId !== MYRA_PERSONALIZATION_AGENT_ID
+        ? MYRA_PERSONALIZATION_AGENT_ID
+        : undefined,
+  });
+  const combinedPersonalization = React.useMemo<HomePersonalization | null>(() => {
+    const primary = homePersonalization;
+    const fallback =
+      selectedWorkspace.kind === 'default' && agentId !== MYRA_PERSONALIZATION_AGENT_ID
+        ? myraPersonalization
+        : null;
+
+    if (!primary && !fallback) {
+      return null;
+    }
+
+    const pickRicherList = <T,>(
+      first: readonly T[] | undefined,
+      second: readonly T[] | undefined,
+      score: (item: T) => number
+    ): T[] | undefined => {
+      if (!first?.length) {
+        return second ? [...second] : undefined;
+      }
+      if (!second?.length) {
+        return [...first];
+      }
+      const firstScore = first.reduce((total, item) => total + score(item), 0);
+      const secondScore = second.reduce((total, item) => total + score(item), 0);
+      return firstScore >= secondScore ? [...first] : [...second];
+    };
+
+    const backgroundScore = (item: HomeBackgroundPersonalization): number =>
+      (typeof item.originalPhotoAssetUrl === 'string' &&
+      item.originalPhotoAssetUrl.trim().length > 0
+        ? 3
+        : 0) +
+      (typeof item.prompt === 'string' && item.prompt.trim().length > 0 ? 2 : 0) +
+      (typeof item.locationLabel === 'string' && item.locationLabel.trim().length > 0 ? 1 : 0);
+    const musicScore = (item: HomeMusicPersonalization): number =>
+      (typeof item.title === 'string' && item.title.trim().length > 0 ? 3 : 0) +
+      (typeof item.prompt === 'string' && item.prompt.trim().length > 0 ? 2 : 0) +
+      ((typeof item.albumArtAssetUrl === 'string' && item.albumArtAssetUrl.trim().length > 0) ||
+      (typeof item.albumArtUrl === 'string' && item.albumArtUrl.trim().length > 0)
+        ? 1
+        : 0);
+
+    const resolvedBackgrounds = pickRicherList(
+      primary?.backgrounds,
+      fallback?.backgrounds,
+      backgroundScore
+    );
+    const resolvedMusic = pickRicherList(primary?.music, fallback?.music, musicScore);
+    const primaryTheme =
+      primary?.theme && Object.keys(primary.theme).length > 0 ? primary.theme : undefined;
+    const fallbackTheme =
+      fallback?.theme && Object.keys(fallback.theme).length > 0 ? fallback.theme : undefined;
+
+    return {
+      version: primary?.version ?? fallback?.version ?? 1,
+      updatedAt:
+        [primary?.updatedAt, fallback?.updatedAt]
+          .filter((value): value is string => Boolean(value))
+          .sort()
+          .at(-1) ?? new Date().toISOString(),
+      ...(resolvedBackgrounds ? { backgrounds: resolvedBackgrounds } : {}),
+      ...(resolvedMusic ? { music: resolvedMusic } : {}),
+      ...(primaryTheme || fallbackTheme ? { theme: primaryTheme ?? fallbackTheme } : {}),
+    };
+  }, [agentId, homePersonalization, myraPersonalization, selectedWorkspace.kind]);
   const activeDailyGlintSessionEntry = React.useMemo(() => {
     if (agentId !== ROOT_AGENT_ID) {
       return null;
@@ -567,115 +639,28 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => resolveWorkspaceTaskIconUrl(selectedWorkspace),
     [selectedWorkspace]
   );
-  const handleToggleTaskDailyAtSix = React.useCallback(
-    async (task: UITask, enabled: boolean) => {
-      try {
-        if (enabled) {
-          await updateTaskMutation.mutateAsync({
-            taskId: task.id,
-            updates: {
-              status: 'active',
-              trigger: buildDailySixAmTrigger(task),
-              nextRunAt: null,
-            },
-          });
-          showSuccess(`Scheduled ${task.name} for daily 6AM runs.`);
-          return;
-        }
-
-        await updateTaskMutation.mutateAsync({
-          taskId: task.id,
-          updates: {
-            status: 'paused',
-            nextRunAt: null,
-          },
-        });
-        showSuccess(`Paused the daily schedule for ${task.name}.`);
-      } catch (error) {
-        console.error('[NewChatPage] Failed to update task cadence:', error);
-        showError(`Failed to update ${task.name}`);
-      }
-    },
-    [showError, showSuccess, updateTaskMutation]
-  );
-  const handleToggleTaskRunOnNextAvailability = React.useCallback(
-    async (task: UITask, enabled: boolean) => {
-      const timeTrigger = getTimeTrigger(task);
-      if (!timeTrigger) {
-        return;
-      }
-      try {
-        await updateTaskMutation.mutateAsync({
-          taskId: task.id,
-          updates: {
-            trigger: [
-              {
-                ...timeTrigger,
-                runOnNextAvailability: enabled,
-              },
-            ],
-            nextRunAt: null,
-          },
-        });
-        showSuccess(
-          enabled
-            ? `${task.name} will catch up when this laptop is available.`
-            : `${task.name} will wait for its next scheduled run.`
-        );
-      } catch (error) {
-        console.error('[NewChatPage] Failed to update task availability fallback:', error);
-        showError(`Failed to update ${task.name}`);
-      }
-    },
-    [showError, showSuccess, updateTaskMutation]
-  );
   const taskRailItems = React.useMemo(
     () =>
       homeTasks
         .map(task => {
           const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
           const taskName = preview.title || task.name?.trim() || 'Untitled Task';
-          const taskSubtitle = preview.subtitle || task.description?.trim() || undefined;
           const suggestionTitle = toTaskSuggestionPrompt(taskName);
           const title = useWorkspaceTaskRailOnly ? taskName : suggestionTitle || '';
           const previewImageUrl = preview.imageUrl
             ? (resolveSessionAssetSrc([preview.imageUrl]) ??
               (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
             : undefined;
-          const timeTrigger = getTimeTrigger(task);
-          const hasTimeTrigger = Boolean(timeTrigger);
-          const dailyAtSixEnabled = task.status === 'active' && isDailySixAmTrigger(task);
           return {
             id: `task-${task.id}`,
             title,
-            description: taskSubtitle,
-            imageUrl: previewImageUrl,
+            backgroundImageUrl: previewImageUrl,
             thumbUrl: workspaceTaskIconUrl,
             icon: ListTodo,
             centerContent: false,
             compact: true,
             isPersonalized: (task as Record<string, unknown>).source === 'personalization',
             disabled: runTaskMutation.isPending || updateTaskMutation.isPending,
-            taskControls: {
-              dailyAtSixEnabled,
-              hasTimeTrigger,
-              runOnNextAvailabilityEnabled: timeTrigger?.runOnNextAvailability === true,
-              disableControls: updateTaskMutation.isPending,
-              onToggleDailyAtSix: (nextValue: boolean) => {
-                void handleToggleTaskDailyAtSix(task, nextValue);
-              },
-              onToggleRunOnNextAvailability: (nextValue: boolean) => {
-                void handleToggleTaskRunOnNextAvailability(
-                  dailyAtSixEnabled
-                    ? task
-                    : {
-                        ...task,
-                        trigger: buildDailySixAmTrigger(task),
-                      },
-                  nextValue
-                );
-              },
-            },
             onClick: async () => {
               try {
                 await runTaskMutation.mutateAsync({ taskId: task.id, triggerSource: 'manual' });
@@ -698,8 +683,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }),
     [
       homeTasks,
-      handleToggleTaskDailyAtSix,
-      handleToggleTaskRunOnNextAvailability,
       runTaskMutation,
       showError,
       showSuccess,

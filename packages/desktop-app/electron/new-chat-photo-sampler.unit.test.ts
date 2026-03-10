@@ -69,4 +69,24 @@ describe('sampleLibraryPhotosFromRoots', () => {
     expect(sampledFileNames).not.toContain('hidden-library-photo.jpg');
     expect(sampledFileNames).not.toContain('hidden-dot-photo.jpg');
   });
+
+  it('allows explicit Apple Photos roots even though the package itself is hidden', () => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'new-chat-photo-sampler-'));
+    const explicitPhotosRoot = path.join(
+      tempRoot,
+      'Pictures',
+      'Photos Library.photoslibrary',
+      'originals',
+      '2026'
+    );
+    fs.mkdirSync(explicitPhotosRoot, { recursive: true });
+
+    const libraryPhotoPath = path.join(explicitPhotosRoot, 'library-photo.jpg');
+    fs.writeFileSync(libraryPhotoPath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+
+    const batch = sampleLibraryPhotosFromRoots([explicitPhotosRoot], { count: 12 });
+    const sampledFileNames = batch.map(photo => path.basename(photo.filePath));
+
+    expect(sampledFileNames).toContain('library-photo.jpg');
+  });
 });
