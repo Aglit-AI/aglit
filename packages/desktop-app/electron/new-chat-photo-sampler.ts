@@ -18,12 +18,14 @@ type PhotoCandidate = {
   mtimeMs: number;
 };
 
-const PHOTO_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const PHOTO_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']);
 const PHOTO_MIME_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
 };
 const GENERIC_FOLDER_NAMES = new Set([
   'photos',
@@ -42,6 +44,30 @@ const MAX_DIRECTORY_VISITS = 1200;
 const MAX_CANDIDATES = 320;
 const MAX_DEPTH = 8;
 const HIDDEN_DIRECTORY_SUFFIXES = ['.photoslibrary'];
+const RECENCY_HALF_LIFE_DAYS = 45;
+const MIN_RECENCY_WEIGHT = 0.45;
+const MAX_RECENCY_WEIGHT = 1;
+const MAX_CANDIDATE_MULTIPLIER = 4;
+const EXCLUDED_MAC_PHOTOS_SCOPE_HINTS = ['locked', 'hidden'];
+const SENSITIVE_PATH_HINTS = [
+  'funeral',
+  'memorial',
+  'obituary',
+  'cemetery',
+  'cremation',
+  'casket',
+  'grave',
+  'private',
+  'intimate',
+  'boudoir',
+  'nude',
+  'nudes',
+  'nsfw',
+  'explicit',
+  'secret',
+  'confidential',
+  'hidden',
+];
 
 const directoryExists = (targetPath: string): boolean => {
   try {
@@ -56,6 +82,17 @@ const listDirectoriesByPrefix = (parentPath: string, prefix: string): string[] =
     return fs
       .readdirSync(parentPath, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix))
+      .map(entry => path.join(parentPath, entry.name));
+  } catch {
+    return [];
+  }
+};
+
+const listChildDirectories = (parentPath: string): string[] => {
+  try {
+    return fs
+      .readdirSync(parentPath, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
       .map(entry => path.join(parentPath, entry.name));
   } catch {
     return [];
@@ -83,6 +120,30 @@ const resolveMacGooglePhotosRoots = (home: string): string[] => {
   return uniquePaths(googlePhotosRoots);
 };
 
+const resolveMacPhotosLibraryScopedOriginalRoots = (home: string): string[] => {
+  const scopesRoot = path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'scopes');
+  const roots: string[] = [];
+  try {
+    const scopeEntries = fs.readdirSync(scopesRoot, { withFileTypes: true });
+    for (const entry of scopeEntries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const scopeName = entry.name.trim().toLowerCase();
+      if (EXCLUDED_MAC_PHOTOS_SCOPE_HINTS.some(hint => scopeName.includes(hint))) {
+        continue;
+      }
+      const scopedOriginals = path.join(scopesRoot, entry.name, 'originals');
+      if (directoryExists(scopedOriginals)) {
+        roots.push(scopedOriginals);
+      }
+    }
+  } catch {
+    return [];
+  }
+  return uniquePaths(roots);
+};
+
 const resolveWindowsGooglePhotosRoots = (home: string): string[] => {
   const configuredRoots = [
     path.join(home, 'My Drive', 'Google Photos'),
@@ -91,12 +152,63 @@ const resolveWindowsGooglePhotosRoots = (home: string): string[] => {
   ];
 
   const streamedDriveRoots: string[] = [];
-  for (const driveLetter of 'DEFGHIJKLMNOPQRSTUVWXYZ') {
+  for (const driveLetter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
     streamedDriveRoots.push(`${driveLetter}:\\My Drive\\Google Photos`);
     streamedDriveRoots.push(`${driveLetter}:\\Google Photos`);
   }
 
   return uniquePaths([...configuredRoots, ...streamedDriveRoots]);
+};
+
+const resolveWindowsMobilePhotoRoots = (home: string): string[] => {
+  const picturesRoot = path.join(home, 'Pictures');
+  const oneDrivePicturesRoot = path.join(home, 'OneDrive', 'Pictures');
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  return uniquePaths([
+    path.join(picturesRoot, 'Saved Pictures'),
+    path.join(picturesRoot, 'Imports'),
+    path.join(picturesRoot, 'Imported'),
+    path.join(picturesRoot, 'iCloud Photos', 'Downloads'),
+    path.join(picturesRoot, 'iCloud Photos', 'Shared'),
+    path.join(picturesRoot, 'Apple Photos'),
+    path.join(oneDrivePicturesRoot, 'Saved Pictures'),
+    path.join(oneDrivePicturesRoot, 'Camera Roll'),
+    path.join(oneDrivePicturesRoot, 'iCloud Photos', 'Downloads'),
+    path.join(oneDrivePicturesRoot, 'iCloud Photos', 'Shared'),
+    path.join(oneDrivePicturesRoot, 'Android'),
+    path.join(oneDrivePicturesRoot, 'iPhone'),
+    path.join(
+      localAppData,
+      'Packages',
+      'Microsoft.YourPhone_8wekyb3d8bbwe',
+      'LocalCache',
+      'PhotoStorage'
+    ),
+    path.join(
+      localAppData,
+      'Packages',
+      'Microsoft.YourPhone_8wekyb3d8bbwe',
+      'LocalCache',
+      'ImageCache'
+    ),
+  ]);
+};
+
+const resolveChromeOsPhotoRoots = (home: string): string[] => {
+  const removableRoots = listChildDirectories('/mnt/chromeos/removable').flatMap(deviceRoot => [
+    path.join(deviceRoot, 'DCIM'),
+    path.join(deviceRoot, 'Pictures'),
+  ]);
+  return uniquePaths([
+    path.join(home, 'Pictures'),
+    path.join(home, 'DCIM'),
+    path.join(home, 'Pictures', 'DCIM'),
+    '/mnt/chromeos/MyFiles/DCIM',
+    '/mnt/chromeos/MyFiles/Camera',
+    '/mnt/chromeos/MyFiles/Pictures',
+    '/mnt/chromeos/GoogleDrive/MyDrive/Google Photos',
+    ...removableRoots,
+  ]);
 };
 
 const buildPhotoRoots = (): string[] => {
@@ -110,6 +222,7 @@ const buildPhotoRoots = (): string[] => {
       path.join(picturesRoot, 'Camera Roll'),
       picturesRoot,
       oneDriveRoot,
+      ...resolveWindowsMobilePhotoRoots(home),
       ...resolveWindowsGooglePhotosRoots(home),
       path.join(
         localAppData,
@@ -138,12 +251,20 @@ const buildPhotoRoots = (): string[] => {
     return uniquePaths([
       path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'originals'),
       path.join(home, 'Pictures'),
-      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'resources', 'proxies'),
+      path.join(
+        home,
+        'Pictures',
+        'Photos Library.photoslibrary',
+        'resources',
+        'derivatives',
+        'masters'
+      ),
+      ...resolveMacPhotosLibraryScopedOriginalRoots(home),
       ...resolveMacGooglePhotosRoots(home),
     ]);
   }
 
-  return [path.join(home, 'Pictures')];
+  return uniquePaths(resolveChromeOsPhotoRoots(home));
 };
 
 const isPhotoFile = (filePath: string): boolean => {
@@ -194,6 +315,18 @@ const isExcludedDirectoryPath = (
   );
 };
 
+const includesPathHint = (targetPath: string, hints: readonly string[]): boolean => {
+  const normalizedParts = path
+    .resolve(targetPath)
+    .split(path.sep)
+    .map(part => part.trim().toLowerCase())
+    .filter(Boolean);
+  return normalizedParts.some(part => hints.some(hint => part.includes(hint)));
+};
+
+const isLikelySensitivePhotoPath = (filePath: string): boolean =>
+  includesPathHint(filePath, SENSITIVE_PATH_HINTS);
+
 const collectPhotoCandidates = (roots: readonly string[]): PhotoCandidate[] => {
   const results: PhotoCandidate[] = [];
   const seenPaths = new Set<string>();
@@ -240,6 +373,9 @@ const collectPhotoCandidates = (roots: readonly string[]): PhotoCandidate[] => {
       if (!entry.isFile() || !isPhotoFile(entryPath)) {
         continue;
       }
+      if (isLikelySensitivePhotoPath(entryPath)) {
+        continue;
+      }
       const normalizedPath = path.resolve(entryPath);
       if (seenPaths.has(normalizedPath)) {
         continue;
@@ -278,6 +414,46 @@ const shuffle = <T>(items: readonly T[]): T[] => {
   return next;
 };
 
+const computeRecencyWeight = (mtimeMs: number, nowMs: number): number => {
+  if (!Number.isFinite(mtimeMs) || mtimeMs <= 0) {
+    return MIN_RECENCY_WEIGHT;
+  }
+  const ageDays = Math.max(0, (nowMs - mtimeMs) / (1000 * 60 * 60 * 24));
+  const decay = Math.exp(-ageDays / RECENCY_HALF_LIFE_DAYS);
+  return MIN_RECENCY_WEIGHT + (MAX_RECENCY_WEIGHT - MIN_RECENCY_WEIGHT) * decay;
+};
+
+const sampleCandidatesWithRecencyBias = (
+  candidates: readonly PhotoCandidate[],
+  targetCount: number
+): PhotoCandidate[] => {
+  if (targetCount >= candidates.length) {
+    return shuffle(candidates);
+  }
+  const remaining = [...candidates];
+  const sampled: PhotoCandidate[] = [];
+  const nowMs = Date.now();
+  while (remaining.length > 0 && sampled.length < targetCount) {
+    const weights = remaining.map(candidate => computeRecencyWeight(candidate.mtimeMs, nowMs));
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    if (!Number.isFinite(totalWeight) || totalWeight <= 0) {
+      sampled.push(remaining.pop()!);
+      continue;
+    }
+    let cursor = Math.random() * totalWeight;
+    let chosenIndex = weights.length - 1;
+    for (let index = 0; index < weights.length; index += 1) {
+      cursor -= weights[index]!;
+      if (cursor <= 0) {
+        chosenIndex = index;
+        break;
+      }
+    }
+    sampled.push(remaining.splice(chosenIndex, 1)[0]!);
+  }
+  return sampled;
+};
+
 const buildLocationLabel = (filePath: string): string | undefined => {
   const parts = filePath
     .split(path.sep)
@@ -302,12 +478,73 @@ const buildCaption = (filePath: string): string => {
 const toPreviewDataUrl = (filePath: string): string | null => {
   try {
     const extension = path.extname(filePath).toLowerCase();
+    if (extension === '.heic' || extension === '.heif') {
+      const jpegPreview = toJpegDataUrlWithNativeImage(filePath);
+      if (jpegPreview) {
+        return jpegPreview;
+      }
+    }
     const mimeType = PHOTO_MIME_TYPES[extension];
     if (!mimeType) {
+      const jpegPreview = toJpegDataUrlWithNativeImage(filePath);
+      if (jpegPreview) {
+        return jpegPreview;
+      }
       return null;
     }
     const fileBuffer = fs.readFileSync(filePath);
     return `data:${mimeType};base64,${fileBuffer.toString('base64')}`;
+  } catch {
+    return null;
+  }
+};
+
+let cachedNativeImage:
+  | { createFromPath: (filePath: string) => { isEmpty: () => boolean; toJPEG: (quality: number) => Buffer } }
+  | null
+  | undefined;
+
+const resolveNativeImage = (): typeof cachedNativeImage => {
+  if (cachedNativeImage !== undefined) {
+    return cachedNativeImage;
+  }
+  try {
+    // This module is also tested in pure Node where Electron APIs are unavailable.
+    const electronModule = require('electron') as {
+      nativeImage?: {
+        createFromPath: (
+          filePath: string
+        ) => { isEmpty: () => boolean; toJPEG: (quality: number) => Buffer };
+      };
+    };
+    cachedNativeImage =
+      electronModule &&
+      typeof electronModule === 'object' &&
+      electronModule.nativeImage &&
+      typeof electronModule.nativeImage.createFromPath === 'function'
+        ? electronModule.nativeImage
+        : null;
+  } catch {
+    cachedNativeImage = null;
+  }
+  return cachedNativeImage;
+};
+
+const toJpegDataUrlWithNativeImage = (filePath: string): string | null => {
+  const nativeImage = resolveNativeImage();
+  if (!nativeImage) {
+    return null;
+  }
+  try {
+    const image = nativeImage.createFromPath(filePath);
+    if (!image || image.isEmpty()) {
+      return null;
+    }
+    const jpegBuffer = image.toJPEG(85);
+    if (!jpegBuffer || jpegBuffer.length === 0) {
+      return null;
+    }
+    return `data:image/jpeg;base64,${jpegBuffer.toString('base64')}`;
   } catch {
     return null;
   }
@@ -324,7 +561,16 @@ export function sampleLibraryPhotosFromRoots(
   }
 
   const sampled: SampledPhoto[] = [];
-  for (const candidate of shuffle(candidates).slice(0, count)) {
+  const prioritizedCandidates = sampleCandidatesWithRecencyBias(
+    candidates,
+    Math.min(candidates.length, count * MAX_CANDIDATE_MULTIPLIER)
+  );
+  const prioritizedPaths = new Set(prioritizedCandidates.map(candidate => candidate.filePath));
+  const fallbackCandidates = shuffle(
+    candidates.filter(candidate => !prioritizedPaths.has(candidate.filePath))
+  );
+
+  for (const candidate of [...prioritizedCandidates, ...fallbackCandidates]) {
     const assetUrl = toPreviewDataUrl(candidate.filePath);
     if (!assetUrl) {
       continue;
@@ -335,6 +581,9 @@ export function sampleLibraryPhotosFromRoots(
       locationLabel: buildLocationLabel(candidate.filePath),
       caption: buildCaption(candidate.filePath),
     });
+    if (sampled.length >= count) {
+      break;
+    }
   }
   return sampled;
 }

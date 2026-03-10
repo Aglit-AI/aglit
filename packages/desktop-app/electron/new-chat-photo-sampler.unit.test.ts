@@ -89,4 +89,31 @@ describe('sampleLibraryPhotosFromRoots', () => {
 
     expect(sampledFileNames).toContain('library-photo.jpg');
   });
+
+  it('filters likely sensitive photos by path hints', () => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'new-chat-photo-sampler-'));
+    const picturesRoot = path.join(tempRoot, 'Pictures');
+    const everydayAlbum = path.join(picturesRoot, 'Trips');
+    const funeralAlbum = path.join(picturesRoot, 'Funeral');
+    const privateAlbum = path.join(picturesRoot, 'Private');
+    const sharedAlbum = path.join(picturesRoot, 'Shared');
+
+    fs.mkdirSync(everydayAlbum, { recursive: true });
+    fs.mkdirSync(funeralAlbum, { recursive: true });
+    fs.mkdirSync(privateAlbum, { recursive: true });
+    fs.mkdirSync(sharedAlbum, { recursive: true });
+
+    fs.writeFileSync(path.join(everydayAlbum, 'visible-photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    fs.writeFileSync(path.join(funeralAlbum, 'funeral-photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    fs.writeFileSync(path.join(privateAlbum, 'private-photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    fs.writeFileSync(path.join(sharedAlbum, 'shared-photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+
+    const batch = sampleLibraryPhotosFromRoots([picturesRoot], { count: 12 });
+    const sampledFileNames = batch.map(photo => path.basename(photo.filePath));
+
+    expect(sampledFileNames).toContain('visible-photo.jpg');
+    expect(sampledFileNames).toContain('shared-photo.jpg');
+    expect(sampledFileNames).not.toContain('funeral-photo.jpg');
+    expect(sampledFileNames).not.toContain('private-photo.jpg');
+  });
 });
