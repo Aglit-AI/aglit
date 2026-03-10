@@ -400,25 +400,6 @@ const buildRecentConversationPreview = (
     }
   }
 
-  const sessionLatestMessage = normalizePreviewSnippet(sessionContext?.lastDialogContent);
-  const sessionLatestKind = pickNonEmptyString(sessionContext?.lastDialogKind);
-  if (sessionLatestMessage) {
-    const sessionCandidate: RecentPreviewCandidate = {
-      text: sessionLatestMessage,
-      timestamp: toTimestampMs(sessionContext?.lastDialogUpdatedAt) ?? Number.NEGATIVE_INFINITY,
-      kind: sessionLatestKind ?? 'assistant',
-      isReasoning: isReasoningPreviewKind(sessionLatestKind),
-    };
-    if (sessionCandidate.isReasoning) {
-      latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, sessionCandidate);
-    } else {
-      latestAssistantResponse = pickLatestPreviewCandidate(
-        latestAssistantResponse,
-        sessionCandidate
-      );
-    }
-  }
-
   const latestCandidate =
     latestAssistantResponse ?? latestAssistantThought ?? latestAssistantFallback;
 

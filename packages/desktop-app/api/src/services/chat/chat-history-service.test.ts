@@ -48,7 +48,6 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     const now = new Date('2026-02-09T00:00:00.000Z').toISOString();
     const toolStart = {
       role: 'tool',
@@ -70,11 +69,10 @@ describe('ChatHistoryService', () => {
       timestamp: now,
       metadata: { provider: 'mcp', isExecuting: false },
     };
-    fs.writeFileSync(
-      conversationLogPath,
-      `${JSON.stringify(toolStart)}\n${JSON.stringify(toolDone)}\n`,
-      'utf-8'
-    );
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, toolStart);
+    appendSessionTimelineEntry(sessionPath, toolDone);
 
     const service = await createService(tmpRoot);
     const conversation = await service.getConversationById(sessionId, agentId);
@@ -108,9 +106,9 @@ describe('ChatHistoryService', () => {
       metadata: { source: 'resume_user_message' },
     });
 
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    const lines = fs.readFileSync(conversationLogPath, 'utf-8').split('\n').filter(Boolean);
-    const lastEntry = JSON.parse(lines[lines.length - 1]) as {
+    const { readAllSessionTimelineEntries } = await import('./session-timeline-log');
+    const entries = readAllSessionTimelineEntries(sessionPath);
+    const lastEntry = entries[entries.length - 1] as {
       role?: string;
       metadata?: { source?: string; excludeFromLLM?: boolean };
     };
@@ -118,5 +116,50 @@ describe('ChatHistoryService', () => {
     expect(lastEntry.role).toBe('user');
     expect(lastEntry.metadata?.source).toBe('resume_user_message');
     expect(lastEntry.metadata?.excludeFromLLM).toBe(false);
+  });
+
+  it('excludes recent sessions that only have lastDialogContent and hidden timeline entries', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-empty-recent';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+          updatedAt: '2026-03-09T23:04:03.851Z',
+          lastDialogContent: 'Hey! Ready when you are.',
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_todo',
+      tool_use_id: 'tool-hidden',
+      content: 'Todo List:\n(No todos matching filter)',
+      arguments: { action: 'view' },
+      is_error: false,
+      timestamp: '2026-03-09T23:04:12.839Z',
+      hiddenFromConversation: true,
+      metadata: {
+        hiddenFromConversation: true,
+        isExecuting: false,
+      },
+    });
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(result.conversations.map(conversation => conversation.id)).not.toContain(sessionId);
   });
 });

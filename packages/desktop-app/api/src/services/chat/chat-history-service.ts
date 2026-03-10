@@ -1043,60 +1043,17 @@ export class ChatHistoryService {
         awaitingUserMessage: effectiveAwaitingUserMessage,
       });
     }
-    const shouldHideUntilUserMessage = effectiveHiddenUntilUserMessage && !hasUserMessages;
-    if (shouldHideUntilUserMessage && !options.includeMessages && !options.includeToolExecutions) {
-      return null;
-    }
-
-    const firstUserTimestamp =
-      shouldLoadMessages && hasUserMessages
-        ? Math.min(
-            ...allMessages
-              .filter(message => message.role === 'user')
-              .map(message => message.timestamp.getTime())
-          )
-        : null;
-
-    if (firstUserTimestamp !== null && Number.isFinite(firstUserTimestamp)) {
-      allMessages = allMessages.map(message => {
-        if (message.role !== 'user' && message.timestamp.getTime() < firstUserTimestamp) {
-          return { ...message, hidden: true };
-        }
-        return message;
-      });
-      allToolExecutions = allToolExecutions.map(execution => {
-        if (execution.timestamp.getTime() < firstUserTimestamp) {
-          return { ...execution, hiddenFromConversation: true };
-        }
-        return execution;
-      });
-    }
-
-    // Filter out sessions that only have UI-initiated tool calls (e.g., p1_todo view on chat open)
-    // These are blank sessions created by the UI, not actual user conversations
-    if (
-      allMessages.length === 0 &&
-      allToolExecutions.length > 0 &&
-      allToolExecutions.every(exec => exec.arguments?.__userInitiated === true)
-    ) {
-      return null;
-    }
-
-    const totalToolExecutions = shouldHideUntilUserMessage ? 0 : allToolExecutions.length;
-    const pagedToolExecutions = paginateFromNewest(
-      shouldHideUntilUserMessage ? [] : allToolExecutions,
-      {
-        limit: options.toolExecutionLimit,
-        offset: options.toolExecutionOffset,
-      }
-    );
-    const toolExecutions =
-      options.includeToolExecutions && !shouldHideUntilUserMessage
-        ? this.stripFullToolDataForProjection(
-            pagedToolExecutions.items,
-            options.includeFullToolData
-          )
-        : [];
+    const totalToolExecutions = allToolExecutions.length;
+    const pagedToolExecutions = paginateFromNewest(allToolExecutions, {
+      limit: options.toolExecutionLimit,
+      offset: options.toolExecutionOffset,
+    });
+    const toolExecutions = options.includeToolExecutions
+      ? this.stripFullToolDataForProjection(
+          pagedToolExecutions.items,
+          options.includeFullToolData
+        )
+      : [];
 
     // Always check allToolExecutions for paused action, even when not including full tool data
     // This ensures status is accurate for summary views that don't need full tool execution details
@@ -1151,13 +1108,12 @@ export class ChatHistoryService {
     }
 
     // Use messages based on options
-    const totalMessages = shouldHideUntilUserMessage ? 0 : allMessages.length;
-    const pagedMessages = paginateFromNewest(shouldHideUntilUserMessage ? [] : allMessages, {
+    const totalMessages = allMessages.length;
+    const pagedMessages = paginateFromNewest(allMessages, {
       limit: options.messageLimit,
       offset: options.messageOffset,
     });
-    let messages =
-      options.includeMessages && !shouldHideUntilUserMessage ? pagedMessages.items : [];
+    let messages = options.includeMessages ? pagedMessages.items : [];
 
     // Treat both "unknown" and explicit MCP providers as external MCP
     const providerKey = providerSettings?.chatProvider
@@ -1268,9 +1224,7 @@ ${toolsList}
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
-    const finalizationMetadata = this.extractFinalizationMetadata(
-      shouldHideUntilUserMessage ? allMessages : messages
-    );
+    const finalizationMetadata = this.extractFinalizationMetadata(messages);
 
     const conversation: SessionConversation = {
       id: sessionId,
@@ -1355,60 +1309,6 @@ ${toolsList}
         nextToolExecutionOffset: options.includeToolExecutions ? pagedTools.nextOffset : 0,
       },
     };
-  }
-
-  private isMeaningfulRecentConversation(conversation: SessionConversation): boolean {
-    const conversationRecord = conversation as SessionConversation & {
-      preview?: string;
-      messageCount?: number;
-      toolExecutionCount?: number;
-    };
-    const sessionContext =
-      conversation.sessionContext && typeof conversation.sessionContext === 'object'
-        ? (conversation.sessionContext as Record<string, unknown>)
-        : undefined;
-    const preview =
-      (typeof conversationRecord.preview === 'string' && conversationRecord.preview.trim()) ||
-      (typeof sessionContext?.recentPreviewLatestMessage === 'string' &&
-        sessionContext.recentPreviewLatestMessage.trim()) ||
-      (typeof sessionContext?.recentPreviewFirstMessage === 'string' &&
-        sessionContext.recentPreviewFirstMessage.trim()) ||
-      (typeof sessionContext?.firstUserMessage === 'string' &&
-        sessionContext.firstUserMessage.trim()) ||
-      '';
-    if (preview.length > 0) {
-      return true;
-    }
-
-    const messageCount =
-      typeof conversationRecord.messageCount === 'number'
-        ? conversationRecord.messageCount
-        : typeof sessionContext?.totalMessages === 'number'
-          ? sessionContext.totalMessages
-          : conversation.messages.length;
-    if (messageCount > 0) {
-      return true;
-    }
-
-    const toolExecutionCount =
-      typeof conversationRecord.toolExecutionCount === 'number'
-        ? conversationRecord.toolExecutionCount
-        : typeof sessionContext?.totalToolCalls === 'number'
-          ? sessionContext.totalToolCalls
-          : conversation.toolExecutions.length;
-    return toolExecutionCount > 0;
-  }
-
-  private isHiddenRecentConversation(conversation: SessionConversation): boolean {
-    const sessionContext =
-      conversation.sessionContext && typeof conversation.sessionContext === 'object'
-        ? (conversation.sessionContext as Record<string, unknown>)
-        : undefined;
-
-    return (
-      sessionContext?.hiddenUntilUserMessage === true ||
-      sessionContext?.awaitingUserMessage === true
-    );
   }
 
   private stripFullToolDataForProjection(
