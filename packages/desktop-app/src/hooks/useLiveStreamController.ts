@@ -157,7 +157,7 @@ export { getLatestFileFrame, getLatestTerminalText, getLatestVisualPath };
  * Get derived title for a stream
  */
 export function getStreamTitle(event: LiveStream): string {
-  return deriveStreamTitle(event.appName, event.windowName);
+  return deriveStreamTitle(event.appName, event.windowName, event.tabName);
 }
 
 /**

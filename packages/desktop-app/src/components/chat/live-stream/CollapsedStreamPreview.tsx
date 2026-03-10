@@ -32,9 +32,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   if (!liveEntry) return null;
 
-  const { appName, windowName } = liveEntry;
+  const { appName, windowName, tabName } = liveEntry;
   const displayAppName = appName || 'Live Stream';
-  const displayWindowName = windowName && windowName !== appName ? windowName : null;
+  const secondaryLabel = tabName || windowName;
+  const displayWindowName = secondaryLabel && secondaryLabel !== appName ? secondaryLabel : null;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);

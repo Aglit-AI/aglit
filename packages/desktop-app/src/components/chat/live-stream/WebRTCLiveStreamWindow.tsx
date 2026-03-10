@@ -85,6 +85,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     appId,
     appName,
     windowId,
+    tabId,
+    tabName,
     windowName,
     frames,
     annotations,
@@ -106,7 +108,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
   const footerText = useMemo(() => formatFooterText(latestAnnotation), [latestAnnotation]);
-  const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
+  const title = useMemo(
+    () => deriveStreamTitle(appName, windowName, tabName),
+    [appName, windowName, tabName]
+  );
   const shouldUseDedicatedWebRtc = shouldUseDedicatedWebRtcVisualStream({
     appId,
     variant,
@@ -122,9 +127,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         appId,
         streamId,
         windowId,
+        tabId,
         streamType,
       }),
-    [appId, streamId, streamType, windowId]
+    [appId, streamId, streamType, windowId, tabId]
   );
   const desktopDisplayId = useMemo(
     () =>

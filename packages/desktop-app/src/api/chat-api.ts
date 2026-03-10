@@ -214,6 +214,8 @@ export interface SendMessageAttachmentInput {
   appId?: string;
   appName?: string;
   windowId?: string;
+  tabId?: string;
+  tabName?: string;
   windowName?: string;
   appIcon?: string | null;
 }
@@ -1405,6 +1407,8 @@ export class ChatAPI {
         ...(attachment.appId ? { appId: attachment.appId } : {}),
         ...(attachment.appName ? { appName: attachment.appName } : {}),
         ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+        ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
+        ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
         ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
         ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
       }));

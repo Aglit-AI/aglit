@@ -1079,6 +1079,7 @@ class SSESubscriptionManager {
     }
 
     if (eventType === 'tool_complete' || eventType === 'tool_error') {
+      let shouldRefreshRecentHistory = false;
       if (session) {
         const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
         const { executionId, toolName, toolAction, hasFinalMessage } = resolveToolData(toolPayload);
@@ -1105,12 +1106,16 @@ class SSESubscriptionManager {
           this.syncToolExecutionState(session, sessionId);
         }
         session.lastActivity = Date.now();
+        shouldRefreshRecentHistory =
+          session.status !== 'active' &&
+          session.messageStreamActive !== true &&
+          session.toolExecutionActive !== true;
         this.notifyListeners(true);
       }
-      // Keep recent-chat metadata (including toolExecutionCount) in sync while the
-      // session is still open. Without this, counts can lag until session end or chat open.
-      this.requestRecentHistoryRefresh(true);
-      this.scheduleRecentHistoryFollowUpRefresh(true);
+      if (shouldRefreshRecentHistory) {
+        this.requestRecentHistoryRefresh(true);
+        this.scheduleRecentHistoryFollowUpRefresh(true);
+      }
       if (!hasSessionSubscription) {
         sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }

@@ -341,6 +341,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     appId,
     appName,
     windowId,
+    tabId,
+    tabName,
     windowName,
     frames,
     annotations,
@@ -355,9 +357,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         appId,
         streamId,
         windowId,
+        tabId,
         streamType,
       }),
-    [appId, streamId, streamType, windowId]
+    [appId, streamId, streamType, windowId, tabId]
   );
 
   const isPreview = variant === 'preview';
@@ -467,7 +470,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const [, setThumbnailSizeVersion] = useState(0);
 
   // Derive display title
-  const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
+  const title = useMemo(
+    () => deriveStreamTitle(appName, windowName, tabName),
+    [appName, windowName, tabName]
+  );
 
   // Get visual frames
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);

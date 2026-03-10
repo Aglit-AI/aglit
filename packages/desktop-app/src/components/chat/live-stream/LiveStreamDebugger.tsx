@@ -162,6 +162,8 @@ const OverviewTab = memo(function OverviewTab({ stream }: { stream: LiveStream }
       <CopyableField label={t('liveStream.debugger.overview.appId')} value={stream.appId} />
       <CopyableField label={t('liveStream.debugger.overview.appName')} value={stream.appName} />
       <CopyableField label={t('liveStream.debugger.overview.windowId')} value={stream.windowId} />
+      <CopyableField label="Tab ID" value={stream.tabId ?? null} />
+      <CopyableField label="Tab Name" value={stream.tabName ?? null} />
       <CopyableField
         label={t('liveStream.debugger.overview.windowName')}
         value={stream.windowName}

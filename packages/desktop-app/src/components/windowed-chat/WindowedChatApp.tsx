@@ -120,6 +120,11 @@ export function WindowedChatApp() {
     setSessionBootstrapPending(true);
     setPreloadedSession(prev => (prev?.id === sessionId ? prev : null));
 
+    console.log('[RecentChatDebug][WindowedChat] Preloading conversation', {
+      sessionId,
+      targetAgentId: agentId,
+      executionAgentId: 'root-agent',
+    });
     void executeTool({
       toolName: 'p1_chat',
       agentId: 'root-agent',
@@ -132,6 +137,16 @@ export function WindowedChatApp() {
         }
         const conversation = (result.data as { conversation?: P1ChatConversation } | undefined)
           ?.conversation;
+        console.log('[RecentChatDebug][WindowedChat] Preload result', {
+          sessionId,
+          targetAgentId: agentId,
+          success: result.success,
+          hasConversation: Boolean(conversation),
+          conversationId: conversation?.id ?? null,
+          messageCount: conversation?.messages?.length ?? 0,
+          toolExecutionCount: conversation?.toolExecutions?.length ?? 0,
+          error: result.error,
+        });
         if (result.success && conversation?.id === sessionId) {
           setPreloadedSession(conversation);
         }

@@ -7,6 +7,7 @@ import type { CallToolResult } from './api';
  * - appId: unique app identifier (appId for native apps, or well-known IDs)
  * - appName: human-readable app name
  * - windowId: unique window identifier within the app
+ * - tabId/tabName: optional browser tab identity
  * - windowName: human-readable window name/title
  *
  * Well-known appIds:
@@ -69,6 +70,18 @@ export interface WindowIdentity {
    * - For desktop: displayId (as string)
    */
   windowId: string;
+
+  /**
+   * Optional browser tab identifier when available.
+   * Primarily used for extension-backed browser streams where a tab can move between windows.
+   */
+  tabId?: string;
+
+  /**
+   * Optional browser tab title/name when available.
+   * Kept separate from windowName so tab-level identity does not overwrite native window titles.
+   */
+  tabName?: string;
 
   /**
    * Human-readable window name/title.
@@ -166,31 +179,37 @@ export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
 export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
 
 /**
- * Derive display title from appName and windowName.
- * Returns "AppName: WindowName" or just one if they're the same or one is missing.
+ * Derive display title from appName and windowName/tabName.
+ * Returns "AppName: Name" or just one if they're the same or one is missing.
  */
-export const deriveStreamTitle = (appName?: string | null, windowName?: string | null): string => {
+export const deriveStreamTitle = (
+  appName?: string | null,
+  windowName?: string | null,
+  tabName?: string | null
+): string => {
   const app = appName?.trim() || null;
+  const tab = tabName?.trim() || null;
   const window = windowName?.trim() || null;
+  const detail = tab || window;
 
-  if (!app && !window) {
+  if (!app && !detail) {
     return 'Stream';
   }
 
-  if (!window || app?.toLowerCase() === window?.toLowerCase()) {
+  if (!detail || app?.toLowerCase() === detail?.toLowerCase()) {
     return app || 'Stream';
   }
 
   if (!app) {
-    return window;
+    return detail;
   }
 
   // Avoid "Finder: Finder - Documents" - if windowName starts with appName, just use windowName
-  if (window.toLowerCase().startsWith(app.toLowerCase())) {
-    return window;
+  if (detail.toLowerCase().startsWith(app.toLowerCase())) {
+    return detail;
   }
 
-  return `${app}: ${window}`;
+  return `${app}: ${detail}`;
 };
 
 /**
@@ -305,6 +324,10 @@ export type BrowserAnnotationFields = BaseAnnotationFields & {
   type: 'browser';
   /** Browser context/profile ID */
   windowId?: string;
+  /** Browser tab ID when available */
+  tabId?: string;
+  /** Browser tab title when available */
+  tabName?: string;
   /** Current page URL */
   url?: string;
   /** Page title */
@@ -931,6 +954,18 @@ export interface LiveStream {
    * - For desktop: displayId (as string)
    */
   windowId: string;
+
+  /**
+   * Optional browser tab identifier when available.
+   * For extension-backed browser automation this is the canonical tab identity.
+   */
+  tabId?: string;
+
+  /**
+   * Optional browser tab title/name when available.
+   * Kept distinct from windowName so tab identity and native window identity can both be preserved.
+   */
+  tabName?: string;
 
   /**
    * Human-readable window name/title.

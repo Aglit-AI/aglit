@@ -83,8 +83,9 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           streamId: event.streamId,
           appId: event.appId,
           windowId: event.windowId,
+          tabId: event.tabId,
         }),
-      [event.appId, event.sessionId, event.streamId, event.windowId]
+      [event.appId, event.sessionId, event.streamId, event.windowId, event.tabId]
     )
   );
   const effectiveLiveEvent = liveTargetEvent ?? event;
