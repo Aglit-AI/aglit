@@ -965,7 +965,6 @@ export function buildRandomSuggestionRailItems(
         onSelect({
           message: withBackgroundAppendInstruction(style.prompt),
           photo,
-          enableAutopilot: true,
           targetAgentId: MYRA_AGENT_ID,
         }),
     };
@@ -977,7 +976,6 @@ export function buildRandomSuggestionRailItems(
         message: variant.id.includes('listen')
           ? withSingingRecordingInstruction(variant.prompt)
           : variant.prompt,
-        enableAutopilot: true,
         targetAgentId: MYRA_AGENT_ID,
       }),
   }));
@@ -998,7 +996,6 @@ export function buildRandomSuggestionRailItems(
       onClick: () =>
         onSelect({
           message: withFoodProviderInstruction(task.doordashPrompt, 'doordash'),
-          enableAutopilot: true,
           targetAgentId: MYRA_AGENT_ID,
         }),
     }))
@@ -1015,7 +1012,6 @@ export function buildRandomSuggestionRailItems(
         onClick: () =>
           onSelect({
             message: withFoodProviderInstruction(task.yelpPrompt, 'yelp'),
-            enableAutopilot: true,
             targetAgentId: MYRA_AGENT_ID,
           }),
       }))
@@ -1025,7 +1021,6 @@ export function buildRandomSuggestionRailItems(
     onClick: () =>
       onSelect({
         message: task.prompt,
-        enableAutopilot: true,
         targetAgentId: MYRA_AGENT_ID,
       }),
   }));
@@ -1035,7 +1030,6 @@ export function buildRandomSuggestionRailItems(
     onClick: () =>
       onSelect({
         message: task.prompt,
-        enableAutopilot: true,
       }),
   }));
   const utilitySuggestionItems = shuffle(
@@ -1152,7 +1146,6 @@ export function buildPersonalizedSuggestionRailItems(
           onSelect({
             message: buildPersonalizedBackgroundRemixPrompt(item),
             ...(attachmentPhoto ? { photo: attachmentPhoto } : {}),
-            enableAutopilot: true,
             targetAgentId: MYRA_AGENT_ID,
           }),
       };

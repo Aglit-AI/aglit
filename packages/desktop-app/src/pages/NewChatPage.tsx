@@ -1302,8 +1302,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       try {
         const trimmedPhrase = selection.message.trim();
         const targetAgentId = selection.targetAgentId?.trim() || agentId;
-        const shouldEnableAutopilot =
-          selection.enableAutopilot === true || targetAgentId === MYRA_PERSONALIZATION_AGENT_ID;
+        const shouldEnableAutopilot = selection.enableAutopilot === true;
         if (!trimmedPhrase) {
           return;
         }

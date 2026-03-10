@@ -94,7 +94,6 @@ describe('newChatSuggestions', () => {
 
     expect(selections).toHaveLength(1);
     expect(selections[0]).toMatchObject({
-      enableAutopilot: true,
       targetAgentId: 'myra-personalization',
       photo: {
         filePath: 'C:\\photos\\source-photo.png',
@@ -137,7 +136,6 @@ describe('newChatSuggestions', () => {
 
     expect(selections).toHaveLength(1);
     expect(selections[0]).toMatchObject({
-      enableAutopilot: true,
       targetAgentId: 'myra-personalization',
       photo: photos[0],
     });
