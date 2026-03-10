@@ -17,9 +17,15 @@ export const WEBSITE_TOOL_INPUT_SCHEMA: Record<string, unknown> = {
       type: 'string',
       description: 'Path appended to the base URL (e.g., "/login").',
     },
+    tabId: {
+      oneOf: [{ type: 'string' }, { type: 'number' }],
+      description:
+        'Primary browser target identifier. Reuse this tab ID to continue in the same web context.',
+    },
     windowId: {
       type: 'string',
-      description: 'Reuse an existing browser session window ID.',
+      description:
+        'Optional legacy browser window ID fallback when tabId is not available from the provider.',
     },
     browserType: {
       type: 'string',
@@ -52,6 +58,10 @@ export const WEBSITE_TOOL_OUTPUT_SCHEMA: Record<string, unknown> = {
     website: { type: 'string' },
     url: { type: 'string' },
     title: { type: 'string' },
+    tabId: {
+      type: 'string',
+      description: 'Primary browser tab ID for continuing the same web context.',
+    },
     windowId: { type: 'string' },
     capturePath: { type: 'string' },
     screenshotPath: { type: 'string' },

@@ -1,5 +1,5 @@
 import { resolveToolInput } from './args';
-import { runTool, sleep, unwrapToolResult } from './runtime';
+import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './runtime';
 
 export type WebsiteToolConfig = {
   toolId: string;
@@ -14,11 +14,24 @@ type WebsiteToolInput = {
   website?: string;
   path?: string;
   windowId?: string;
+  tabId?: number | string;
   browserType?: string;
   displayNumber?: number;
   javascript?: string;
   waitMs?: number;
   skipInspect?: boolean;
+};
+
+const normalizeTabId = (value: unknown): number | string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    return /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed;
+  }
+  return undefined;
 };
 
 const DEFAULT_INSPECT_SCRIPT = `(() => {
@@ -54,6 +67,7 @@ const resolveWebsiteInput = (raw: Record<string, unknown>): WebsiteToolInput => 
   website: typeof raw.website === 'string' ? raw.website : undefined,
   path: typeof raw.path === 'string' ? raw.path : undefined,
   windowId: typeof raw.windowId === 'string' ? raw.windowId : undefined,
+  tabId: normalizeTabId(raw.tabId),
   browserType: typeof raw.browserType === 'string' ? raw.browserType : undefined,
   displayNumber:
     typeof raw.displayNumber === 'number' && Number.isFinite(raw.displayNumber)
@@ -107,6 +121,7 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
     url: targetUrl,
   };
   if (input.windowId) navArgs.windowId = input.windowId;
+  if (input.tabId !== undefined) navArgs.tabId = input.tabId;
   if (input.browserType) navArgs.browserType = input.browserType;
   if (input.displayNumber !== undefined) navArgs.displayNumber = input.displayNumber;
 
@@ -117,9 +132,11 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
   });
 
   const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = navResult.windowId || input.windowId;
-  if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
+  const resolvedTabId = normalizeTabId(navResult.tabId) ?? input.tabId;
+  const windowId =
+    (typeof navResult.windowId === 'string' ? navResult.windowId : undefined) || input.windowId;
+  if (!windowId && resolvedTabId === undefined) {
+    throw new Error('Browser target missing after navigation (tabId/windowId unavailable).');
   }
 
   if (input.waitMs) {
@@ -132,7 +149,8 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
       toolName: 'p1_browser',
       args: {
         action: 'execute_javascript',
-        windowId,
+        ...(windowId ? { windowId } : {}),
+        ...(resolvedTabId !== undefined ? { tabId: resolvedTabId } : {}),
         code: input.javascript || DEFAULT_INSPECT_SCRIPT,
       },
       reason: `Inspect ${config.siteName}`,
@@ -148,11 +166,12 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
     website,
     url: navResult.url || targetUrl,
     title: navResult.title || pageInfo?.title || null,
-    windowId,
+    ...(windowId ? { windowId } : {}),
+    tabId: resolvedTabId !== undefined ? String(resolvedTabId) : undefined,
     capturePath: navResult.capturePath || null,
     screenshotPath: navResult.screenshotPath || null,
     pageInfo,
   };
 
-  console.log(JSON.stringify(output, null, 2));
+  console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
 }

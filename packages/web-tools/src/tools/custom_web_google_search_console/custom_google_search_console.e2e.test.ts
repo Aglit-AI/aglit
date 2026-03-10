@@ -25,6 +25,15 @@ function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }
 
+function asBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function getSubmitAttempt(result: Record<string, unknown>): Record<string, unknown> {
+  const data = asObject(result.data);
+  return asObject(data.submitAttempt);
+}
+
 function parseToolResultJson(result: ToolExecutionResult): unknown {
   const rawContent = result.rawResult?.content?.[0];
   let textToParse = '';
@@ -151,19 +160,20 @@ async function main() {
         dryRun: true,
         waitMs: 500,
       });
+      const submitAttempt = getSubmitAttempt(submitResult);
 
       const loginRequired = Boolean(
-        submitResult?.loginRequired || submitResult?.data?.submitAttempt?.loginRequired
+        asBoolean(submitResult.loginRequired) || asBoolean(submitAttempt.loginRequired)
       );
       if (loginRequired) {
         console.log('ℹ️ submit_sitemap dry-run skipped: login required in browser session.');
         results.push({ name: 'submit_sitemap_dry_run', passed: true, skipped: true });
       } else {
         const dryRunPassed =
-          submitResult?.success === true &&
-          submitResult?.dryRun === true &&
-          (submitResult?.data?.submitAttempt?.inputFound === true ||
-            submitResult?.data?.submitAttempt?.submitButtonFound === true);
+          asBoolean(submitResult.success) === true &&
+          asBoolean(submitResult.dryRun) === true &&
+          (asBoolean(submitAttempt.inputFound) === true ||
+            asBoolean(submitAttempt.submitButtonFound) === true);
 
         results.push({ name: 'submit_sitemap_dry_run', passed: dryRunPassed });
         console.log(dryRunPassed ? '✅ submit_sitemap_dry_run' : '❌ submit_sitemap_dry_run');
