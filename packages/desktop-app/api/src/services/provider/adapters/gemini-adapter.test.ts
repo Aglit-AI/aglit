@@ -229,3 +229,38 @@ describe('GeminiAdapter no-tool hardening', () => {
     fs.rmSync(configDir, { recursive: true, force: true });
   });
 });
+
+describe('GeminiAdapter image prompt delivery', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('sends image-backed prompts via stdin instead of argv', () => {
+    const adapter = new GeminiAdapter();
+    const userDataPath = makeTempDir('gemini-adapter-userdata-');
+    const sessionPath = path.join(userDataPath, 'agents', 'root-agent', 'sessions', 'session-test');
+    const attachmentsDir = path.join(sessionPath, 'attachments');
+    const imagePath = path.join(attachmentsDir, 'photo.jpg');
+
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    fs.writeFileSync(imagePath, 'image-bytes');
+
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataPath);
+
+    const sanitized = adapter.sanitizeArgs(['--model', 'gemini-3-flash-preview'], 'Make it noir');
+    const attached = adapter.attachImage(imagePath, 'image/jpeg', sanitized);
+    const stdinContent = adapter.buildStdinContent(attached.imageAttachment!);
+
+    expect(attached.cliArgs.some(arg => arg.includes('Image: @'))).toBe(false);
+    expect(attached.imageAttachment).toEqual(
+      expect.objectContaining({
+        mimeType: 'image/jpeg',
+      })
+    );
+    expect(attached.imageAttachment?.prompt).toContain('Make it noir');
+    expect(attached.imageAttachment?.prompt).toContain(`Image: @${attached.imageAttachment?.path}`);
+    expect(stdinContent).toBe(attached.imageAttachment?.prompt);
+
+    fs.rmSync(userDataPath, { recursive: true, force: true });
+  });
+});

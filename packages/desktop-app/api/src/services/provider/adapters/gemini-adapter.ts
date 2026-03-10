@@ -1745,10 +1745,10 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     }
 
-    // Gemini CLI uses @filepath syntax to reference files in prompts
-    // Add the image reference to the prompt as a positional argument
+    // Gemini CLI uses @filepath syntax to reference files in prompts.
+    // Send the combined prompt through stdin instead of argv so Windows
+    // image-backed runs do not trip CreateProcess ENAMETOOLONG limits.
     const imagePrompt = `${promptText || 'Analyze this image'}\n\nImage: @${imageRefPath}`;
-    cliArgs.push(imagePrompt);
 
     console.log(
       `[GeminiAdapter] attachImage: imagePath="${imagePath}", imageRefPath="${imageRefPath}"`
@@ -1757,19 +1757,20 @@ export class GeminiAdapter implements ProviderAdapter {
     return {
       ...sanitizedArgs,
       cliArgs,
-      // Don't set imageAttachment since we're using positional args instead of stdin
+      imageAttachment: {
+        path: imageRefPath,
+        mimeType,
+        prompt: imagePrompt,
+      },
     };
   }
 
-  buildStdinContent(_imageAttachment: {
+  buildStdinContent(imageAttachment: {
     path: string;
     mimeType: string;
     prompt?: string;
   }): string | null {
-    // Gemini CLI uses @filepath syntax in the prompt, not stdin
-    // Image is handled in attachImage() by setting positionalPrompt
-    // Return null since we don't need stdin content
-    return null;
+    return imageAttachment.prompt ?? null;
   }
 
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {

@@ -612,7 +612,7 @@ export const resolveToolDisplayName = (
 
   const executionDisplayName =
     typeof execution.displayName === 'string'
-      ? normalizeDisplayName(execution.displayName, customToolName)
+      ? normalizeDisplayName(execution.displayName as string, customToolName)
       : null;
   if (executionDisplayName) {
     return executionDisplayName;

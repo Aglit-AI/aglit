@@ -94,6 +94,18 @@ export interface WindowIdentity {
   windowName: string;
 
   /**
+   * Optional browser tab identifier for browser-backed streams.
+   * Distinct from windowId when a single browser window hosts multiple tabs.
+   */
+  tabId?: string;
+
+  /**
+   * Optional browser tab title for browser-backed streams.
+   * Preserved separately so the UI can target the active tab accurately.
+   */
+  tabName?: string;
+
+  /**
    * App icon as a base64 data URL (e.g., "data:image/png;base64,...")
    */
   appIcon?: string | null;
@@ -976,6 +988,18 @@ export interface LiveStream {
    * - For desktop: "Display #N"
    */
   windowName: string;
+
+  /**
+   * Optional browser tab identifier for browser-backed streams.
+   * Distinct from windowId when a single browser window hosts multiple tabs.
+   */
+  tabId?: string;
+
+  /**
+   * Optional browser tab title for browser-backed streams.
+   * Preserved separately so the UI can target the active tab accurately.
+   */
+  tabName?: string;
 
   // ---- Timestamps ----
 

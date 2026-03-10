@@ -31,6 +31,7 @@ export interface HomeBackgroundPersonalization extends HomePersonalizationMediaA
   thumbnailAssetUrl?: string;
   thumbnailFilePath?: string;
   imageGenProvider?: string;
+  sourceTypes?: string[];
   locationLabel?: string;
   specialEventLabel?: string;
   originalPhotoAssetUrl?: string;
