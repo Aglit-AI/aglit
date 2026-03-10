@@ -14,6 +14,7 @@ import { LiveStreamControllerService } from '../../../../live-stream/live-stream
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
 import { DesktopAppSecurityService } from '../../../../core/desktop/desktop-app-security-service';
+import { GlobalToolLock } from '../../desktop/utils/app-focus-lock';
 // Legacy call/message tools removed; call transcription is handled by CallTool.
 import { PhotosTool } from './tools/photos';
 import { CallTool } from './tools/phone';
@@ -25,7 +26,6 @@ import { MailTool } from './tools/mail/mail';
 import { FindMyFriendsTool } from './tools/find-my-friends/find-my-friends';
 
 import { REQUIRED_PERMISSIONS } from './constants';
-import { GlobalToolLock } from '../../desktop/utils/app-focus-lock';
 
 const APPLE_BUNDLE_ALIAS_MAP: Record<string, string> = {
   notes: 'com.apple.Notes',

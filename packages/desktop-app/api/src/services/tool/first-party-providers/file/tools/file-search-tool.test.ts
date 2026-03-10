@@ -75,4 +75,31 @@ describe('FileSearchTool', () => {
     expect(matcher('clip.webp')).toBe(true);
     expect(matcher('notes.txt')).toBe(false);
   });
+
+  it('filters echoed ripgrep commands from terminal output', () => {
+    const tool = new FileSearchTool();
+    const command =
+      "RIPGREP_CONFIG_PATH= rg --files --glob '*.{jpg,jpeg,png,webp,heic}' --glob '!.git/' '/Users/allen/Pictures'";
+
+    const lines = [
+      command,
+      '/Users/allen/Pictures/vacation/photo-01.jpg',
+      '__AGLIT_RG_STATUS__=0',
+    ];
+
+    const filtered = (tool as any).stripTerminalCommandArtifacts(lines, command);
+
+    expect(filtered).toEqual(['/Users/allen/Pictures/vacation/photo-01.jpg']);
+  });
+
+  it('treats command-only terminal output as no file matches', () => {
+    const tool = new FileSearchTool();
+    const command =
+      "RIPGREP_CONFIG_PATH= rg --files --glob '*.jpg' --glob '!.git/' '/Users/allen/Pictures'";
+
+    const lines = [command, '__AGLIT_RG_STATUS__=0'];
+    const filtered = (tool as any).stripTerminalCommandArtifacts(lines, command);
+
+    expect(filtered).toEqual([]);
+  });
 });

@@ -248,7 +248,7 @@ export class FileSearchTool {
       );
     }
 
-    const lines = cleanedOutput.split('\n').filter(line => line.trim());
+    const lines = this.stripTerminalCommandArtifacts(cleanedOutput.split('\n'), command);
     const trimmedLines = lines.slice(0, maxResults);
     const matchCount = trimmedLines.filter(line => !line.startsWith('--')).length;
     const truncated = lines.length > trimmedLines.length;
@@ -380,10 +380,10 @@ export class FileSearchTool {
       );
     }
 
-    const files = cleanedOutput
-      .split('\n')
-      .filter(line => line.trim())
-      .slice(0, maxResults);
+    const files = this.stripTerminalCommandArtifacts(cleanedOutput.split('\n'), command).slice(
+      0,
+      maxResults
+    );
 
     const fileCount = files.length;
     const summary = [
@@ -797,6 +797,51 @@ export class FileSearchTool {
     const cleanedOutput = match ? rawOutput.replace(match[0], '').trim() : rawOutput.trim();
 
     return { cleanedOutput, exitCode };
+  }
+
+  private stripTerminalCommandArtifacts(lines: string[], command: string): string[] {
+    const normalizedCommand = this.normalizeWhitespace(command);
+    const artifactPrefixes = [
+      'RIPGREP_CONFIG_PATH=',
+      '$ErrorActionPreference',
+      '$job = Start-Job',
+      'powershell -NoProfile -Command',
+    ];
+
+    return lines
+      .map(line => line.trim())
+      .filter(line => {
+        if (!line) {
+          return false;
+        }
+
+        if (line.includes('__AGLIT_RG_STATUS__=')) {
+          return false;
+        }
+
+        if (artifactPrefixes.some(prefix => line.startsWith(prefix))) {
+          return false;
+        }
+
+        if (!normalizedCommand) {
+          return true;
+        }
+
+        const normalizedLine = this.normalizeWhitespace(line);
+        if (!normalizedLine) {
+          return false;
+        }
+
+        if (normalizedLine.includes(normalizedCommand)) {
+          return false;
+        }
+
+        return true;
+      });
+  }
+
+  private normalizeWhitespace(value: string): string {
+    return value.replace(/\s+/g, ' ').trim();
   }
 
   private buildErrorResult(

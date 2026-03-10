@@ -14,7 +14,6 @@ import {
 } from '../../tool-provider-types';
 import { buildDefaultToolReason } from '../../tool-reason';
 import { DesktopTool } from './types';
-import { GlobalToolLock } from './utils/app-focus-lock';
 // Import desktop-level tools (not app-specific)
 import { ScreenVisionService } from '../../../vision/screen-vision-service';
 import { DesktopWindowTool } from './tools/window';
@@ -274,32 +273,7 @@ export class DesktopProvider {
         );
       }
 
-      // Only acquire the global lock for actions that mutate desktop/input state.
-      // Read-only actions (view, screenshot, list, etc.) run without locking.
-      const DESKTOP_LOCKED_ACTIONS = new Set([
-        'click',
-        'key',
-        'type',
-        'scroll',
-        'move_cursor',
-        'open',
-        'close',
-        'focus',
-        'select_menu',
-      ]);
-      const action = (args as any)?.action as string | undefined;
-      const isUserInitiatedInput =
-        action !== undefined &&
-        ['click', 'key', 'type', 'scroll', 'drag', 'move_cursor'].includes(action) &&
-        ((args as any)?.__userInitiated === true ||
-          (args as any)?.initiatedBy === 'user' ||
-          (args as any)?.source === 'user');
-      const needsLock = action ? DESKTOP_LOCKED_ACTIONS.has(action) && !isUserInitiatedInput : true;
-
-      const execute = () => tool.execute(args, context);
-      const result = needsLock
-        ? await GlobalToolLock.runWithLock(`DesktopProvider:${toolName}`, execute)
-        : await execute();
+      const result = await tool.execute(args, context);
 
       await this.annotateDesktopAction(toolName, result, args, context);
 
