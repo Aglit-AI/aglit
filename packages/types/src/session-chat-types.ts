@@ -680,6 +680,7 @@ export interface SystemFinalizeArguments {
 export interface SessionHistoryQuery {
   agentId?: string; // Filter by specific agent
   limit?: number; // Max number of conversations to return
+  offset?: number; // Number of newest matching conversations to skip
   sortBy?: 'startTime' | 'lastActivity' | 'title';
   sortOrder?: 'asc' | 'desc';
   includeMessages?: boolean; // Whether to include full message history
@@ -693,6 +694,7 @@ export interface SessionHistoryQuery {
 export interface SessionHistoryResponse {
   conversations: SessionConversation[] | ConversationSummary[];
   totalCount: number;
+  hasMore: boolean;
   scannedPaths: string[]; // Session directories scanned
   lastScanTime: Date;
 }

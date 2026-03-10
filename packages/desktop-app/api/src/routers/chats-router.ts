@@ -1087,6 +1087,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const parsedLimit = typeof limitParam === 'string' ? parseInt(limitParam, 10) : NaN;
       const limit =
         Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
+      const offsetParam = req.query.offset;
+      const parsedOffset = typeof offsetParam === 'string' ? parseInt(offsetParam, 10) : NaN;
+      const offset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
       const agentId =
         typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
           ? req.query.agentId.trim()
@@ -1096,6 +1099,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const result = await chatHistoryService.getRecentConversations({
         ...(agentId ? { agentId } : {}),
         limit,
+        offset,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
         includeMessages: false,
@@ -1165,7 +1169,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         summaries,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime?.toISOString(),
-        hasMore: result.totalCount > summaries.length,
+        hasMore: result.hasMore,
       });
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to list chats:', error);

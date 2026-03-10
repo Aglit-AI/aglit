@@ -144,6 +144,9 @@ const toNonNegativeInt = (value: unknown, fallback = 0): number => {
   return normalized >= 0 ? normalized : fallback;
 };
 
+const buildScopedSessionKey = (agentId: string, sessionId: string): string =>
+  `${agentId}:${sessionId}`;
+
 const paginateFromNewest = <T>(
   items: T[],
   options: { limit?: number; offset?: number }
@@ -278,6 +281,7 @@ export class ChatHistoryService {
     const {
       agentId,
       limit = 20,
+      offset = 0,
       sortBy = 'lastActivity',
       sortOrder = 'desc',
       includeMessages = false,
@@ -310,10 +314,15 @@ export class ChatHistoryService {
     const startReconstruct = Date.now();
     const PARALLEL_BATCH_SIZE = 10;
     const conversations: SessionConversation[] = [];
+    const normalizedOffset = Math.max(0, toNonNegativeInt(offset, 0));
+    const targetMatchCount = normalizedOffset + Math.max(0, limit) + 1;
+    let matchedConversationCount = 0;
 
     for (
       let i = 0;
-      i < orderedMetadata.length && conversations.length < limit;
+      i < orderedMetadata.length &&
+      matchedConversationCount < targetMatchCount &&
+      conversations.length < limit;
       i += PARALLEL_BATCH_SIZE
     ) {
       const batch = orderedMetadata.slice(i, i + PARALLEL_BATCH_SIZE);
@@ -336,19 +345,28 @@ export class ChatHistoryService {
       );
 
       for (const conversation of batchResults) {
-        if (
-          conversation &&
-          this.isMeaningfulRecentConversation(conversation) &&
-          conversations.length < limit
-        ) {
+        if (!conversation || !this.isMeaningfulRecentConversation(conversation)) {
+          continue;
+        }
+        if (!includeHidden && this.isHiddenRecentConversation(conversation)) {
+          continue;
+        }
+
+        matchedConversationCount += 1;
+        if (matchedConversationCount <= normalizedOffset) {
+          continue;
+        }
+
+        if (conversations.length < limit) {
           conversations.push(conversation);
         }
       }
     }
     const reconstructTime = Date.now() - startReconstruct;
+    const hasMore = matchedConversationCount > normalizedOffset + conversations.length;
 
     console.log(
-      `⏱️  [ChatHistory] getRecentConversations: scan=${scanTime}ms, reconstruct=${reconstructTime}ms (${conversations.length} sessions), total=${Date.now() - startTotal}ms`
+      `⏱️  [ChatHistory] getRecentConversations: scan=${scanTime}ms, reconstruct=${reconstructTime}ms (${conversations.length} sessions, offset=${normalizedOffset}), total=${Date.now() - startTotal}ms`
     );
 
     // Re-sort by reconstructed lastActivity to ensure consistency with displayed values
@@ -366,6 +384,7 @@ export class ChatHistoryService {
     return {
       conversations,
       totalCount: dedupedMetadata.size,
+      hasMore,
       scannedPaths: sessionMetadata.map(s => s.sessionPath),
       lastScanTime: this.lastScanTime,
     };
@@ -689,7 +708,8 @@ export class ChatHistoryService {
 
     // Check conversation cache first (based on file mtime)
     const currentMtime = this.getSessionLastModified(sessionPath);
-    const cached = this.conversationCache.get(sessionId);
+    const cacheKey = buildScopedSessionKey(agentId, sessionId);
+    const cached = this.conversationCache.get(cacheKey);
     if (
       cached &&
       cached.version === ChatHistoryService.CONVERSATION_CACHE_VERSION &&
@@ -1234,7 +1254,7 @@ ${toolsList}
           this.conversationCache.delete(firstKey);
         }
       }
-      this.conversationCache.set(sessionId, {
+      this.conversationCache.set(cacheKey, {
         conversation,
         mtime: currentMtime,
         version: ChatHistoryService.CONVERSATION_CACHE_VERSION,
@@ -1301,8 +1321,6 @@ ${toolsList}
         sessionContext.recentPreviewFirstMessage.trim()) ||
       (typeof sessionContext?.firstUserMessage === 'string' &&
         sessionContext.firstUserMessage.trim()) ||
-      (typeof sessionContext?.lastDialogContent === 'string' &&
-        sessionContext.lastDialogContent.trim()) ||
       '';
     if (preview.length > 0) {
       return true;
@@ -1325,6 +1343,18 @@ ${toolsList}
           ? sessionContext.totalToolCalls
           : conversation.toolExecutions.length;
     return toolExecutionCount > 0;
+  }
+
+  private isHiddenRecentConversation(conversation: SessionConversation): boolean {
+    const sessionContext =
+      conversation.sessionContext && typeof conversation.sessionContext === 'object'
+        ? (conversation.sessionContext as Record<string, unknown>)
+        : undefined;
+
+    return (
+      sessionContext?.hiddenUntilUserMessage === true ||
+      sessionContext?.awaitingUserMessage === true
+    );
   }
 
   private stripFullToolDataForProjection(

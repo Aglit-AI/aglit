@@ -183,9 +183,41 @@ const toTimestampMs = (value: unknown): number | null => {
   return null;
 };
 
+const getConversationLastVisibleMessageActivityMs = (
+  conversation?: SessionConversation | null
+): number | null => {
+  if (
+    !conversation ||
+    !Array.isArray(conversation.messages) ||
+    conversation.messages.length === 0
+  ) {
+    return null;
+  }
+
+  let latest: number | null = null;
+  for (const message of conversation.messages) {
+    if (message.hidden === true) {
+      continue;
+    }
+    if (message.role !== 'user' && message.role !== 'assistant') {
+      continue;
+    }
+    const timestamp = toTimestampMs(message.timestamp);
+    if (timestamp === null) {
+      continue;
+    }
+    if (latest === null || timestamp > latest) {
+      latest = timestamp;
+    }
+  }
+
+  return latest;
+};
+
 const getLastMessageActivityMs = (
   summary: P1ChatConversationSummary,
-  activeEntry?: ActiveSessionEntry
+  activeEntry?: ActiveSessionEntry,
+  conversation?: SessionConversation | null
 ): number => {
   const summaryRecord = summary as unknown as Record<string, unknown>;
   const summaryContext =
@@ -200,12 +232,17 @@ const getLastMessageActivityMs = (
     return fromSummary;
   }
 
-  const fallback =
-    toTimestampMs(activeEntry?.lastActivity) ??
+  const fromConversation = getConversationLastVisibleMessageActivityMs(conversation);
+  if (fromConversation !== null) {
+    return fromConversation;
+  }
+
+  return (
     toTimestampMs(summary.lastActivity) ??
+    toTimestampMs(summaryContext?.lastDialogUpdatedAt) ??
     toTimestampMs(activeEntry?.startedAt) ??
-    Date.now();
-  return fallback;
+    0
+  );
 };
 
 const HIGHLIGHT_START = '__AGLIT_HIGHLIGHT_START__';
@@ -522,12 +559,7 @@ const resolveRecentConversationPreviewParts = (
       : null;
 
   let firstMessage = pickNonEmptyString(sessionContextRecord?.recentPreviewFirstMessage);
-  let latestMessage = pickNonEmptyString(
-    sessionContextRecord?.recentPreviewLatestMessage,
-    typeof sessionContextRecord?.lastDialogContent === 'string'
-      ? sessionContextRecord.lastDialogContent
-      : undefined
-  );
+  let latestMessage = pickNonEmptyString(sessionContextRecord?.recentPreviewLatestMessage);
   const fallbackText = pickNonEmptyString(summary.preview);
 
   let latestIsReasoning = sessionContextRecord?.recentPreviewLatestIsReasoning === true;
@@ -677,7 +709,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const { connectionState } = useActiveSessionsConnectionState();
   const sseConnected = connectionState === 'connected';
   const summaries = useSessionHistoryStore(state => state.summaries);
-  const totalCount = useSessionHistoryStore(state => state.totalCount);
   const hasMore = useSessionHistoryStore(state => state.hasMore);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -685,11 +716,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const conversationListRef = React.useRef<HTMLDivElement>(null);
   const historyFetchInFlightRef = React.useRef(false);
   const fetchSummaries = React.useCallback(
-    async (limit: number) => {
-      setRequestedLimit(prev => (prev === limit ? prev : limit));
+    async (limit: number, offset = 0) => {
+      const normalizedOffset = Math.max(0, offset);
+      const nextLoadedCount = normalizedOffset + limit;
+      setRequestedLimit(prev => (prev === nextLoadedCount ? prev : nextLoadedCount));
       historyFetchInFlightRef.current = true;
       try {
-        await loadRecentConversations(limit);
+        await loadRecentConversations(limit, undefined, normalizedOffset);
       } finally {
         historyFetchInFlightRef.current = false;
       }
@@ -999,13 +1032,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     });
 
     const sorted = Array.from(entries.values()).sort((a, b) => {
-      const aTime = getLastMessageActivityMs(a.summary, a.activeEntry);
-      const bTime = getLastMessageActivityMs(b.summary, b.activeEntry);
-      return bTime - aTime;
+      const aTime = getLastMessageActivityMs(a.summary, a.activeEntry, conversations[a.summary.id]);
+      const bTime = getLastMessageActivityMs(b.summary, b.activeEntry, conversations[b.summary.id]);
+      if (bTime !== aTime) {
+        return bTime - aTime;
+      }
+      return a.summary.id.localeCompare(b.summary.id);
     });
 
     return sorted;
   }, [
+    conversations,
     customEntries,
     includeActiveSessions,
     includeRecentHistory,
@@ -1047,11 +1084,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
-    const totalKnown = totalCount > 0;
-    const moreAvailable =
-      hasMore ?? (totalKnown ? summaries.length < totalCount : summaries.length >= requestedLimit);
-
-    if (!moreAvailable) {
+    if (!hasMore) {
       return;
     }
 
@@ -1059,29 +1092,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
-    const nextLimit = totalKnown
-      ? Math.min(totalCount, requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE)
-      : requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE;
-
-    if (nextLimit <= requestedLimit) {
+    const nextOffset = summaries.length;
+    if (nextOffset < 0) {
       return;
     }
 
     setIsLoadingMoreHistory(true);
     try {
-      await fetchSummaries(nextLimit);
+      await fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, nextOffset);
     } finally {
       setIsLoadingMoreHistory(false);
     }
-  }, [
-    fetchSummaries,
-    includeRecentHistory,
-    isLoadingMoreHistory,
-    requestedLimit,
-    summaries.length,
-    totalCount,
-    hasMore,
-  ]);
+  }, [fetchSummaries, includeRecentHistory, isLoadingMoreHistory, summaries.length, hasMore]);
 
   const runHistoryScrollChecks = React.useCallback(() => {
     const element = conversationListRef.current;
@@ -1091,6 +1113,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     const { scrollTop, scrollHeight, clientHeight } = element;
     const remaining = scrollHeight - scrollTop - clientHeight;
+
+    if (scrollHeight <= clientHeight + 16) {
+      return;
+    }
 
     if (remaining <= 160) {
       void handleLoadMoreHistory();
@@ -1113,7 +1139,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }, HISTORY_SCROLL_DEBOUNCE_MS);
     };
 
-    runHistoryScrollChecks();
     element.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       if (historyScrollDebounceRef.current) {
@@ -1123,41 +1148,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       element.removeEventListener('scroll', onScroll);
     };
   }, [runHistoryScrollChecks]);
-
-  React.useEffect(() => {
-    if (!includeRecentHistory) {
-      return;
-    }
-
-    if (historyFetchInFlightRef.current || isLoadingMoreHistory) {
-      return;
-    }
-
-    const element = conversationListRef.current;
-    if (!element) {
-      return;
-    }
-
-    const totalKnown = totalCount > 0;
-    const moreAvailable =
-      hasMore ?? (totalKnown ? summaries.length < totalCount : summaries.length >= requestedLimit);
-
-    if (!moreAvailable) {
-      return;
-    }
-
-    if (element.scrollHeight <= element.clientHeight + 16) {
-      void handleLoadMoreHistory();
-    }
-  }, [
-    handleLoadMoreHistory,
-    includeRecentHistory,
-    isLoadingMoreHistory,
-    requestedLimit,
-    summaries.length,
-    totalCount,
-  ]);
-
   /*
   const pendingApprovals = React.useMemo<PendingApprovalRow[]>(() => {
     const rows: PendingApprovalRow[] = [];
@@ -1486,6 +1476,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 <div className="flex justify-center py-1">
                   <div className="h-3.5 w-3.5 rounded-full border border-slate-500 border-t-transparent animate-spin" />
                 </div>
+              ) : hasMore ? (
+                <div className="flex justify-center py-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleLoadMoreHistory();
+                    }}
+                    className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-medium text-slate-300 transition hover:bg-white/10"
+                  >
+                    Load more
+                  </button>
+                </div>
               ) : null}
             </div>
           )}
@@ -1761,7 +1763,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         </div>
                         <div className="flex items-center gap-2 text-[10px] text-slate-400">
                           <span className="flex-shrink-0">
-                            {formatRelativeTime(getLastMessageActivityMs(summary, activeEntry))}
+                            {formatRelativeTime(
+                              getLastMessageActivityMs(summary, activeEntry, sessionConversation)
+                            )}
                           </span>
                           <span className="flex-shrink-0">•</span>
                           <span className="flex-shrink-0">{toolExecutionCountLabel}</span>
@@ -1803,6 +1807,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               {isLoadingMoreHistory ? (
                 <div className="py-2 text-center text-xs text-slate-400">
                   {t('chat.loadingMore')}
+                </div>
+              ) : hasMore ? (
+                <div className="flex justify-center py-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleLoadMoreHistory();
+                    }}
+                    className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/10"
+                  >
+                    Load more
+                  </button>
                 </div>
               ) : null}
             </div>

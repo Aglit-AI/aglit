@@ -17,7 +17,7 @@ interface SessionHistoryState {
   lastScanTime: Date | null;
   totalCount: number;
   hasMore: boolean;
-  loadRecentConversations: (limit?: number, agentId?: string) => Promise<void>;
+  loadRecentConversations: (limit?: number, agentId?: string, offset?: number) => Promise<void>;
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
   clearCurrentConversation: () => void;
@@ -99,7 +99,8 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
 
 const loadRecentConversationSummaries = async (
   limit: number,
-  agentId?: string
+  agentId?: string,
+  offset: number = 0
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   totalCount: number;
@@ -110,6 +111,7 @@ const loadRecentConversationSummaries = async (
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   const query = new URLSearchParams({
     limit: String(limit),
+    offset: String(Math.max(0, offset)),
     ...(agentId ? { agentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(aglitReferenceId ? { aglitReferenceId } : {}),
@@ -145,16 +147,21 @@ const loadRecentConversationSummaries = async (
       typeof data.hasMore === 'boolean'
         ? data.hasMore
         : typeof data.totalCount === 'number'
-          ? summaries.length < data.totalCount
+          ? offset + summaries.length < data.totalCount
           : false,
   };
 };
 
-const buildRecentConversationRequestKey = (limit: number, agentId?: string): string => {
+const buildRecentConversationRequestKey = (
+  limit: number,
+  agentId?: string,
+  offset: number = 0
+): string => {
   const aglitReferenceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
     limit,
+    offset,
     agentId: agentId ?? null,
     showHiddenChats,
     aglitReferenceId: aglitReferenceId ?? null,
@@ -169,12 +176,13 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   totalCount: 0,
   hasMore: true,
 
-  loadRecentConversations: async (limit = 10, agentId?: string) => {
+  loadRecentConversations: async (limit = 10, agentId?: string, offset = 0) => {
     if (recentConversationsLoadPromise) {
       return recentConversationsLoadPromise;
     }
 
-    const requestKey = buildRecentConversationRequestKey(limit, agentId);
+    const normalizedOffset = Math.max(0, Math.trunc(offset));
+    const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset);
     const now = Date.now();
     if (
       recentConversationsLastRequestKey === requestKey &&
@@ -188,13 +196,25 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     recentConversationsLoadPromise = (async () => {
       set({ loading: true });
       try {
-        const data = await loadRecentConversationSummaries(limit, agentId);
-        set({
-          summaries: data.summaries,
-          totalCount: data.totalCount,
-          lastScanTime: data.lastScanTime,
-          hasMore: data.hasMore,
-          loading: false,
+        const data = await loadRecentConversationSummaries(limit, agentId, normalizedOffset);
+        set(state => {
+          const mergedSummaries =
+            normalizedOffset > 0
+              ? [
+                  ...state.summaries,
+                  ...data.summaries.filter(
+                    summary => !state.summaries.some(existing => existing.id === summary.id)
+                  ),
+                ]
+              : data.summaries;
+
+          return {
+            summaries: mergedSummaries,
+            totalCount: data.totalCount,
+            lastScanTime: data.lastScanTime,
+            hasMore: data.hasMore,
+            loading: false,
+          };
         });
       } catch (error) {
         console.error('Failed to load recent conversations:', error);
