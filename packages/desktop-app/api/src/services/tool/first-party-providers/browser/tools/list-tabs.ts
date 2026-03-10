@@ -34,7 +34,20 @@ export class ListTabsTool extends BaseBrowserTool {
   }
 
   validateArgs(_args: any): void {
-    // No arguments to validate
+    if (
+      _args?.browserWindowId !== undefined &&
+      !(
+        (typeof _args.browserWindowId === 'number' && Number.isFinite(_args.browserWindowId)) ||
+        (typeof _args.browserWindowId === 'string' &&
+          _args.browserWindowId.trim().length > 0 &&
+          /^\d+$/.test(_args.browserWindowId.trim()))
+      )
+    ) {
+      throw new Error('browserWindowId must be a numeric browser window id');
+    }
+    if (_args?.includeAllWindows !== undefined && typeof _args.includeAllWindows !== 'boolean') {
+      throw new Error('includeAllWindows must be a boolean when provided');
+    }
   }
 
   protected async executeWithBrowser(
@@ -44,13 +57,30 @@ export class ListTabsTool extends BaseBrowserTool {
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);
+      const parsedBrowserWindowId =
+        typeof args?.browserWindowId === 'number' && Number.isFinite(args.browserWindowId)
+          ? Math.trunc(args.browserWindowId)
+          : typeof args?.browserWindowId === 'string' &&
+              args.browserWindowId.trim().length > 0 &&
+              /^\d+$/.test(args.browserWindowId.trim())
+            ? Number(args.browserWindowId.trim())
+            : undefined;
+      const includeAllWindows = args?.includeAllWindows === true;
       const windowId = this.getBrowserTabOrWindowId(args, context);
       const session = this.getSessionForAgent(agentId, windowId, context);
       sessionId = session?.sessionId;
       if (!sessionId) {
+        const contextSessionId =
+          typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
+            ? context.sessionId.trim()
+            : undefined;
+        const preferredBrowserSessionId =
+          contextSessionId && this.browserService.getSessionInfo(contextSessionId)
+            ? contextSessionId
+            : undefined;
         sessionId = this.browserService.resolveSessionIdForAgent(
           agentId,
-          context?.sessionId,
+          preferredBrowserSessionId,
           windowId
         );
       }
@@ -72,7 +102,10 @@ export class ListTabsTool extends BaseBrowserTool {
         return { result, skipAutomaticCapture: true };
       }
 
-      const tabs = await this.browserService.getAllPages(sessionId);
+      const tabs = await this.browserService.getAllPages(sessionId, {
+        browserWindowId: parsedBrowserWindowId,
+        includeAllWindows,
+      });
 
       if (tabs.length === 0) {
         const result: CallToolResult = {
@@ -95,6 +128,10 @@ No tabs are currently open in this browser session.`,
             tabs: [],
             totalTabs: 0,
             activeTabIndex: -1,
+            ...(typeof parsedBrowserWindowId === 'number'
+              ? { browserWindowId: parsedBrowserWindowId }
+              : {}),
+            includeAllWindows,
           },
         };
         return {
@@ -107,18 +144,41 @@ No tabs are currently open in this browser session.`,
       const activeTabIndex = tabs.findIndex(tab => tab.isActive);
 
       // Format tabs list with clear indicators
+      const windowsSummary = includeAllWindows
+        ? (() => {
+            const counts = new Map<number, number>();
+            for (const tab of tabs) {
+              if (typeof tab.windowId !== 'number') {
+                continue;
+              }
+              counts.set(tab.windowId, (counts.get(tab.windowId) ?? 0) + 1);
+            }
+            if (counts.size === 0) {
+              return '';
+            }
+            return `\n**Windows**:\n${[...counts.entries()]
+              .sort((a, b) => a[0] - b[0])
+              .map(
+                ([browserWindowId, tabCount]) => `- Window ${browserWindowId}: ${tabCount} tab(s)`
+              )
+              .join('\n')}\n`;
+          })()
+        : '';
+
       const tabsList = tabs
         .map(tab => {
           const activeIndicator = tab.isActive ? '👉 **ACTIVE**' : '   ';
           const title = tab.title || 'Untitled';
           const url = tab.url || 'about:blank';
           const tabIdLabel = typeof tab.tabId === 'number' ? ` (tabId ${tab.tabId})` : '';
+          const tabWindowLabel =
+            typeof tab.windowId === 'number' ? ` [window ${tab.windowId}]` : '';
 
           // Truncate long titles and URLs for readability
           const truncatedTitle = title.length > 50 ? title.substring(0, 47) + '...' : title;
           const truncatedUrl = url.length > 60 ? url.substring(0, 57) + '...' : url;
 
-          return `**${tab.index}**${tabIdLabel}: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
+          return `**${tab.index}**${tabIdLabel}${tabWindowLabel}: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
         })
         .join('\n\n');
 
@@ -133,6 +193,9 @@ Browser ID: ${windowId}
 
 **Total Tabs**: ${tabs.length}
 **Active Tab**: ${activeTabIndex >= 0 ? activeTabIndex : 'None'}
+${typeof parsedBrowserWindowId === 'number' ? `\n**Filtered Window**: ${parsedBrowserWindowId}` : ''}
+${includeAllWindows ? '\n**Mode**: All browser windows' : ''}
+${windowsSummary}
 
 ${tabsList}
 
@@ -152,6 +215,10 @@ ${tabsList}
           tabs,
           totalTabs: tabs.length,
           activeTabIndex,
+          ...(typeof parsedBrowserWindowId === 'number'
+            ? { browserWindowId: parsedBrowserWindowId }
+            : {}),
+          includeAllWindows,
         },
       };
       return {
