@@ -1,0 +1,10 @@
+{
+  "name": "@aglit-ai/safari-extension",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Safari Web Extension package for background tabs, synthetic interaction, and page-level network observation",
+  "scripts": {
+    "convert:safari": "mkdir -p ../../.generated && xcrun safari-web-extension-converter . --project-location ../../.generated/safari-extension --app-name \"Aglit Safari\" --bundle-identifier \"ai.agli.Aglit-Safari\" --macos-only --swift --no-open --no-prompt --force",
+    "test:webdriver": "node run-safaridriver-test.js"
+  }
+}

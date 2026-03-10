@@ -1,0 +1,60 @@
+body {
+  margin: 0;
+  min-width: 420px;
+  background: #f3f4f6;
+  color: #111827;
+  font:
+    13px/1.45 Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+}
+
+.app {
+  padding: 14px;
+}
+
+h1,
+h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.subtitle,
+.note {
+  margin: 0 0 12px;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  background: #111827;
+  color: #f9fafb;
+  cursor: pointer;
+  text-align: left;
+}
+
+button:hover {
+  background: #1f2937;
+}
+
+pre {
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #ffffff;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 360px;
+}
