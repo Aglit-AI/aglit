@@ -26,9 +26,11 @@ const SCRIPT_BADGE_COLOR = '#2563EB';
 const DEBUGGER_IDLE_MS = 15000;
 const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
 const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 120000;
+const SAFE_SCRIPT_FALLBACK_URL = 'https://example.com/';
 const debuggerDetachTimers = new Map(); // Map<tabId, timer> for per-tab idle detach
 const debuggerOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger action serialization
 const debuggerActiveOperationCounts = new Map(); // Map<tabId, number> active debugger operations
+const fileInputOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab file input sequencing
 const NATIVE_SERIAL_QUEUE_MAX_DEPTH = 64;
 const NATIVE_SERIALIZED_MESSAGE_TYPES = new Set([
   'openTab',
@@ -36,7 +38,6 @@ const NATIVE_SERIALIZED_MESSAGE_TYPES = new Set([
   'closeTab',
   'switchTab',
   'setNetworkPolicy',
-  'setFileInputFiles',
 ]);
 let nativeMessageSerialTail = Promise.resolve();
 let nativeMessageSerialQueueDepth = 0;
@@ -2084,13 +2085,13 @@ function clearDebuggerDetachTimer(tabId) {
   }
 }
 
-async function withTabOperationLock(tabId, fn) {
-  const previous = debuggerOperationLocks.get(tabId) || Promise.resolve();
+async function withKeyedLock(lockMap, key, fn) {
+  const previous = lockMap.get(key) || Promise.resolve();
   let releaseCurrent;
   const current = new Promise(resolve => {
     releaseCurrent = resolve;
   });
-  debuggerOperationLocks.set(tabId, current);
+  lockMap.set(key, current);
 
   await previous.catch(() => undefined);
 
@@ -2098,10 +2099,18 @@ async function withTabOperationLock(tabId, fn) {
     return await fn();
   } finally {
     releaseCurrent();
-    if (debuggerOperationLocks.get(tabId) === current) {
-      debuggerOperationLocks.delete(tabId);
+    if (lockMap.get(key) === current) {
+      lockMap.delete(key);
     }
   }
+}
+
+async function withTabOperationLock(tabId, fn) {
+  return withKeyedLock(debuggerOperationLocks, tabId, fn);
+}
+
+async function withFileInputOperationLock(tabId, fn) {
+  return withKeyedLock(fileInputOperationLocks, tabId, fn);
 }
 
 function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
@@ -2334,6 +2343,19 @@ async function ensureDebugger(tabId) {
   });
 }
 
+async function openScriptFallbackTab() {
+  const created = await chrome.tabs.create({ url: SAFE_SCRIPT_FALLBACK_URL, active: false });
+  if (!created?.id) {
+    return null;
+  }
+  try {
+    await waitForTabLoad(created.id, 8000);
+  } catch {
+    // Best effort: executeScriptWithFallback will still return a concrete error if not ready.
+  }
+  return created;
+}
+
 async function handleAttach(message) {
   const tab = message.tabId ? { id: message.tabId } : await getActiveTab();
   if (!tab || !tab.id) {
@@ -2353,6 +2375,7 @@ async function handleDetach(message) {
   state.attachedTabIds.delete(tabId);
   clearDebuggerDetachTimer(tabId);
   debuggerActiveOperationCounts.delete(tabId);
+  fileInputOperationLocks.delete(tabId);
   return { ok: true, tabId };
 }
 
@@ -2365,11 +2388,14 @@ async function handleExecuteScript(message) {
   const url = tab.url || '';
   const isRestricted = isRestrictedUrl(url);
   if (isRestricted) {
-    const created = await chrome.tabs.create({ url: 'about:blank', active: false });
+    const created = await openScriptFallbackTab();
     if (created?.id) {
       tab = created;
     } else {
-      return { ok: false, error: 'Cannot access a chrome:// URL and failed to create new tab.' };
+      return {
+        ok: false,
+        error: 'Cannot access restricted URL and failed to create a script-capable tab.',
+      };
     }
   }
 
@@ -2389,12 +2415,10 @@ async function handleSetFileInputFiles(message) {
   const url = tab.url || '';
   const isRestricted = isRestrictedUrl(url);
   if (isRestricted) {
-    const created = await chrome.tabs.create({ url: 'about:blank', active: false });
-    if (created?.id) {
-      tab = created;
-    } else {
-      return { ok: false, error: 'Cannot access a chrome:// URL and failed to create new tab.' };
-    }
+    return {
+      ok: false,
+      error: 'Cannot set file input on restricted URL. Navigate to a web page first.',
+    };
   }
 
   const selector =
@@ -2414,10 +2438,11 @@ async function handleSetFileInputFiles(message) {
   }
 
   try {
-    await withDebugger(tab.id, async () => {
-      await sendDebuggerCommand(tab.id, 'DOM.enable');
-      await sendDebuggerCommand(tab.id, 'Runtime.enable');
-      await sendDebuggerCommand(tab.id, 'Page.enable');
+    await withFileInputOperationLock(tab.id, async () => {
+      await withDebugger(tab.id, async () => {
+        await sendDebuggerCommand(tab.id, 'DOM.enable');
+        await sendDebuggerCommand(tab.id, 'Runtime.enable');
+        await sendDebuggerCommand(tab.id, 'Page.enable');
 
       const doc = await sendDebuggerCommand(tab.id, 'DOM.getDocument', { depth: 1 });
       const rootNodeId = doc?.root?.nodeId;
@@ -2737,6 +2762,7 @@ async function handleSetFileInputFiles(message) {
           return { ok: true };
         })()`,
         returnByValue: true,
+      });
       });
     });
 
@@ -3293,6 +3319,7 @@ chrome.debugger.onDetach.addListener(source => {
     state.attachedTabIds.delete(source.tabId);
     clearDebuggerDetachTimer(source.tabId);
     debuggerActiveOperationCounts.delete(source.tabId);
+    fileInputOperationLocks.delete(source.tabId);
   }
 });
 
@@ -3381,6 +3408,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   state.scriptRuns.delete(tabId);
   state.networkPolicies.delete(tabId);
   debuggerActiveOperationCounts.delete(tabId);
+  fileInputOperationLocks.delete(tabId);
   void applyNetworkPolicyRulesForTab(tabId, []).catch(error => {
     console.warn(`Failed to clear network policy rules for removed tab ${tabId}:`, error);
   });
@@ -3774,13 +3802,13 @@ async function handleNativeMessageCore(message) {
       const url = tab.url || '';
       const isRestricted = isRestrictedUrl(url);
       if (isRestricted) {
-        const created = await chrome.tabs.create({ url: 'about:blank', active: false });
+        const created = await openScriptFallbackTab();
         if (created?.id) {
           tab = created;
         } else {
           return {
             ok: false,
-            error: 'Cannot access a chrome:// URL and failed to create new tab.',
+            error: 'Cannot access restricted URL and failed to create a script-capable tab.',
           };
         }
       }

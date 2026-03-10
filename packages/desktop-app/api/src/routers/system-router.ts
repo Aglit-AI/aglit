@@ -25,6 +25,10 @@ import { formatShellInvocation } from '../services/core/terminal/terminal-shell-
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
+import {
+  SafariExtensionBridgeService,
+  type SafariBridgeCommandType,
+} from '../services/core/browser/safari-extension-bridge-service';
 import { ComputerMetricsService } from '../services/core/computer-metrics-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
@@ -4614,6 +4618,127 @@ export function createSystemRouter(
     path: '/chrome-extension-install-native-host',
     method: 'POST',
     handler: chromeExtensionInstallNativeHostHandler,
+  });
+
+  const safariExtensionBridgeStatusHandler = async (_req: Request, res: Response) => {
+    try {
+      const safariBridgeService = container.resolve(SafariExtensionBridgeService);
+      return res.json({
+        ok: true,
+        status: safariBridgeService.getStatus(),
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Safari bridge status failed:', error);
+      return res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to read Safari bridge status',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/safari-extension/bridge/status',
+    method: 'GET',
+    handler: safariExtensionBridgeStatusHandler,
+  });
+
+  const safariExtensionBridgeEnqueueHandler = async (req: Request, res: Response) => {
+    try {
+      const safariBridgeService = container.resolve(SafariExtensionBridgeService);
+      const type = typeof req.body?.type === 'string' ? req.body.type.trim() : '';
+      const payload =
+        req.body?.payload && typeof req.body.payload === 'object' && !Array.isArray(req.body.payload)
+          ? (req.body.payload as Record<string, unknown>)
+          : {};
+      const timeoutMs =
+        typeof req.body?.timeoutMs === 'number' && Number.isFinite(req.body.timeoutMs)
+          ? Math.max(1000, Math.min(60_000, Math.trunc(req.body.timeoutMs)))
+          : 20_000;
+
+      if (!type) {
+        return res.status(400).json({ ok: false, error: 'type is required' });
+      }
+
+      const result = await safariBridgeService.enqueueCommand(
+        type as SafariBridgeCommandType,
+        payload,
+        timeoutMs
+      );
+      return res.json({
+        ok: result.ok,
+        commandId: result.id,
+        result: result.result,
+        error: result.error,
+        completedAt: result.completedAt,
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Safari bridge enqueue failed:', error);
+      return res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to enqueue Safari bridge command',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/safari-extension/bridge/enqueue',
+    method: 'POST',
+    handler: safariExtensionBridgeEnqueueHandler,
+  });
+
+  const safariExtensionBridgeDrainHandler = async (req: Request, res: Response) => {
+    try {
+      const safariBridgeService = container.resolve(SafariExtensionBridgeService);
+      const limit =
+        typeof req.body?.limit === 'number' && Number.isFinite(req.body.limit)
+          ? Math.max(1, Math.min(10, Math.trunc(req.body.limit)))
+          : 4;
+      return res.json({
+        ok: true,
+        commands: safariBridgeService.drainCommands(limit),
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Safari bridge drain failed:', error);
+      return res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to drain Safari bridge commands',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/safari-extension/bridge/drain',
+    method: 'POST',
+    handler: safariExtensionBridgeDrainHandler,
+  });
+
+  const safariExtensionBridgeCompleteHandler = async (req: Request, res: Response) => {
+    try {
+      const safariBridgeService = container.resolve(SafariExtensionBridgeService);
+      const commandId = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+      if (!commandId) {
+        return res.status(400).json({ ok: false, error: 'id is required' });
+      }
+      const result = safariBridgeService.completeCommand({
+        id: commandId,
+        ok: req.body?.ok === true,
+        result: req.body?.result,
+        error: typeof req.body?.error === 'string' ? req.body.error : undefined,
+      });
+      return res.json({ ok: true, completed: result });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Safari bridge complete failed:', error);
+      return res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to complete Safari bridge command',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/safari-extension/bridge/complete',
+    method: 'POST',
+    handler: safariExtensionBridgeCompleteHandler,
   });
 
   // TTS Preview - synthesize text and return audio file path

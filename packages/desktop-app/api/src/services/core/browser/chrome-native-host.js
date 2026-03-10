@@ -481,7 +481,7 @@ let lastExtensionMessageAt = Date.now();
 let requestIdCounter = 0;
 const FORWARDED_REQUEST_TIMEOUT_DEFAULT_MS = 20_000;
 const FORWARDED_REQUEST_TIMEOUT_MIN_MS = 1500;
-const FORWARDED_REQUEST_TIMEOUT_MAX_MS = 45_000;
+const FORWARDED_REQUEST_TIMEOUT_MAX_MS = 120_000;
 const NATIVE_HOST_PENDING_REQUESTS_MAX = 96;
 const NATIVE_HOST_DISCONNECT_GRACE_MS = 15000;
 let stdinDisconnected = false;
@@ -506,17 +506,35 @@ function resolveForwardedRequestTimeoutMs(message) {
       : null;
 
   if (requestedTimeoutMs !== null) {
-    return clampForwardedRequestTimeout(requestedTimeoutMs + 5000);
+    switch (type) {
+      case 'dispatchMouseClick':
+      case 'dispatchMouseWheel':
+      case 'dispatchKeyEvent':
+      case 'sendDebuggerCommand':
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 30_000);
+      case 'setFileInputFiles':
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 12_000);
+      case 'openTab':
+      case 'navigateTab':
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 8_000);
+      default:
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 5000);
+    }
   }
 
   switch (type) {
     case 'download':
       return FORWARDED_REQUEST_TIMEOUT_MAX_MS;
     case 'setFileInputFiles':
-      return 25_000;
+      return 30_000;
+    case 'dispatchMouseClick':
+    case 'dispatchMouseWheel':
+    case 'dispatchKeyEvent':
+    case 'sendDebuggerCommand':
+      return 45_000;
     case 'openTab':
     case 'navigateTab':
-      return 20_000;
+      return 22_000;
     default:
       return FORWARDED_REQUEST_TIMEOUT_DEFAULT_MS;
   }
