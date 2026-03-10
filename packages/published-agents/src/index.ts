@@ -32,6 +32,12 @@ export {
   OSWORLD_BENCHMARK_PROMPTS,
   OSWORLD_STATS,
 } from './agents/root-agent.js';
+export {
+  MYRA_PERSONALIZATION_AGENT,
+  MYRA_PERSONALIZATION_AGENT_ID,
+  MYRA_LINKED_GLOBAL_SKILL_IDS,
+  MYRA_PERSONALIZATION_PROFILES,
+} from './agents/myra-personalization.js';
 
 // Re-export the agent archive builder and utilities
 export {
@@ -62,6 +68,11 @@ import {
   ROOT_PUBLISHED_AGENT_ID,
   ROOT_AGENT_PROFILES,
 } from './agents/root-agent.js';
+import {
+  MYRA_PERSONALIZATION_AGENT,
+  MYRA_PERSONALIZATION_AGENT_ID,
+  MYRA_PERSONALIZATION_PROFILES,
+} from './agents/myra-personalization.js';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools.js';
 
 // Re-export custom tools
@@ -117,5 +128,9 @@ export const PUBLISHED_AGENTS: Record<string, PublishedAgent> = {
     profiles: ROOT_AGENT_PROFILES,
     customTools: ROOT_AGENT_CUSTOM_TOOLS,
     scenarios: ROOT_PUBLISHED_SCENARIOS,
+  },
+  [MYRA_PERSONALIZATION_AGENT_ID]: {
+    agent: MYRA_PERSONALIZATION_AGENT,
+    profiles: MYRA_PERSONALIZATION_PROFILES,
   },
 };
