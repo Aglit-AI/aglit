@@ -496,9 +496,16 @@ export class BrowserProvider {
         toolArgs.tabId !== undefined &&
         toolArgs.tabId !== null &&
         String(toolArgs.tabId).trim() !== '';
+      const syntheticWebToolBrowserId =
+        typeof suppliedBrowserId === 'string' && suppliedBrowserId.startsWith('web-auto-');
+      const hasConcreteConversationSession =
+        typeof context.sessionId === 'string' &&
+        context.sessionId.trim().length > 0 &&
+        context.sessionId.trim() !== 'hidden';
       const shouldStartFreshNavigationContext =
         isBrowserSessionTool &&
         sessionOperation === 'navigate' &&
+        !hasConcreteConversationSession &&
         !suppliedBrowserId &&
         !suppliedTabId;
       const conversationKey = this.getConversationKey(context);
@@ -544,9 +551,26 @@ export class BrowserProvider {
         typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
           ? toolArgs.sessionId.trim()
           : undefined;
-      const resolvedSessionId = shouldStartFreshNavigationContext
-        ? explicitToolSessionId || this.browserService.generateSessionId()
-        : explicitToolSessionId || context.sessionId;
+      const windowScopedSessionId =
+        !explicitToolSessionId && resolvedBrowserId
+          ? this.browserService.resolveSessionIdForAgent(
+              context.agentId,
+              undefined,
+              resolvedBrowserId
+            )
+          : undefined;
+      const shouldStartFreshSyntheticBrowserSession =
+        isBrowserSessionTool &&
+        syntheticWebToolBrowserId &&
+        !explicitToolSessionId &&
+        !windowScopedSessionId;
+      const resolvedSessionId =
+        explicitToolSessionId ||
+        (shouldStartFreshNavigationContext || shouldStartFreshSyntheticBrowserSession
+          ? this.browserService.generateSessionId()
+          : undefined) ||
+        windowScopedSessionId ||
+        context.sessionId;
       const shouldEnsureSession =
         Boolean(resolvedSessionId) &&
         !shouldStartFreshNavigationContext &&
@@ -562,6 +586,10 @@ export class BrowserProvider {
           agentId: context.agentId,
           windowId: resolvedBrowserId,
           browserProfileId,
+          browserType:
+            typeof toolArgs.browserType === 'string'
+              ? (toolArgs.browserType as 'chrome' | 'safari' | 'firefox' | 'edge')
+              : undefined,
         });
         const shouldKeepPinnedElectronWindow =
           this.isElectronAutomationWindowId(resolvedBrowserId) &&

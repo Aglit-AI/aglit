@@ -91,6 +91,13 @@ const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
 const PROACTIVE_PHRASE_FETCH_DELAY_MS = 2200;
 const PROACTIVE_PHRASE_CACHE_VERSION = 'v3';
 const PROACTIVE_PHRASE_TARGET_COUNT = 6;
+const DEFAULT_QUEUED_MESSAGE_PHRASES = [
+  "Got it, I'll get to that next.",
+  "Noted, I'll handle that shortly.",
+  'Added to my queue.',
+  "I'll address that in a moment.",
+  'Queued up, one moment.',
+];
 type CachedProactivePhraseEntry = {
   updatedAt: number;
   phrases: Array<{ phrase: string; tags?: string[] }>;
@@ -4695,9 +4702,12 @@ export function useChatDialogController({
             toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             toolExecutionOffset: 0,
           },
-          'UI: Hydrate recent tool history'
+          'UI: Hydrate recent tool history',
+          {
+            agentId: 'root-agent',
+            sessionId: targetSessionId,
+          }
         );
-
         if (!toolResult.success || !toolResult.data) {
           return;
         }
@@ -4811,6 +4821,12 @@ export function useChatDialogController({
       // Note: Don't activate stop latch here. Historical sessions don't need a stop button,
       // and active sessions will get stopAvailable=true from isChatActive or SSE state.
       // Calling activateStopLatch() here caused a momentary flash of the stop button when
+      console.log('[RecentChatDebug][Controller] Hydrating session history', {
+        sessionId: targetSessionId,
+        targetAgentId: agentId,
+        includeToolExecutions: !shouldHydrateToolsInBackground,
+        executionAgentId: 'root-agent',
+      });
       // reopening any session (including historical ones).
 
       try {
@@ -4832,7 +4848,11 @@ export function useChatDialogController({
                 }
               : {}),
           },
-          'UI: Hydrate session history'
+          'UI: Hydrate session history',
+          {
+            agentId: 'root-agent',
+            sessionId: targetSessionId,
+          }
         );
         if (result.success && result.data) {
           const conversation = (result.data as any).conversation as SessionConversation | undefined;
@@ -4916,6 +4936,13 @@ export function useChatDialogController({
       return;
     }
 
+    console.log('[RecentChatDebug][Controller] Loading older history', {
+      sessionId: targetSessionId,
+      targetAgentId,
+      shouldLoadMessages,
+      shouldLoadTools,
+      executionAgentId: 'root-agent',
+    });
     setHistoryPaginationBySession(prev => ({
       ...prev,
       [targetSessionId]: {
@@ -4946,9 +4973,12 @@ export function useChatDialogController({
               }
             : {}),
         },
-        'UI: Load older session history'
+        'UI: Load older session history',
+        {
+          agentId: 'root-agent',
+          sessionId: targetSessionId,
+        }
       );
-
       if (!result.success || !result.data) {
         return;
       }
@@ -7526,7 +7556,6 @@ export function useChatDialogController({
                   .map((phrase: unknown) => (typeof phrase === 'string' ? phrase.trim() : ''))
                   .filter((phrase: string) => phrase.length > 0);
             updateLocalSessionContext(trackedSessionId, {
-              autoApproveTools: false,
               awaitingUserMessage: true,
               hiddenUntilUserMessage: hideConversation,
               prewarmGreeting: greeting ?? null,
@@ -8455,6 +8484,27 @@ export function useChatDialogController({
         });
       }
       storeState.appendMessage(activeSessionId, queuedMessage);
+      const voiceSessionState = useVoiceSessionStore.getState().sessions[activeSessionId];
+      if (voiceSessionState?.isVoiceMode) {
+        const queuedPhraseSource =
+          (activeAgentId
+            ? useAgentStore.getState().agents.find(candidate => candidate.id === activeAgentId)
+            : null) ?? resolvedApiAgent;
+        const rawQueuedPhrases = (queuedPhraseSource as { queuedMessagePhrases?: unknown } | null)
+          ?.queuedMessagePhrases;
+        const configuredQueuedPhrases = Array.isArray(rawQueuedPhrases)
+          ? rawQueuedPhrases.filter(
+              (phrase: unknown): phrase is string =>
+                typeof phrase === 'string' && phrase.trim().length > 0
+            )
+          : [];
+        const phrasePool =
+          configuredQueuedPhrases.length > 0
+            ? configuredQueuedPhrases
+            : DEFAULT_QUEUED_MESSAGE_PHRASES;
+        const filler = phrasePool[Math.floor(Math.random() * phrasePool.length)];
+        useVoiceSessionStore.getState().triggerQueuedMessageFiller(activeSessionId, filler);
+      }
       console.log('[ChatDialogController] Queued message locally', {
         sessionId: activeSessionId,
         clientMessageId,
@@ -8538,6 +8588,7 @@ export function useChatDialogController({
       info,
       sessionId,
       setMessage,
+      resolvedApiAgent,
       setCurrentSession,
       showError,
       markSessionActive,
