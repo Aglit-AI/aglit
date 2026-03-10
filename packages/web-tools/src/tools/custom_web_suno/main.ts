@@ -55,7 +55,6 @@ const NAVIGATION_TIMEOUT_MS = 8000;
 const NAVIGATION_TOOL_TIMEOUT_MS = 60000;
 // Login/account-assist actions should fail fast so recovery can continue.
 const LOGIN_ASSIST_MAX_ATTEMPTS = 2;
-const trackedTabIdsByWindowId = new Map<string, number>();
 const AUDIO_UPLOAD_SELECT_TIMEOUT_MS = 10000;
 const AUDIO_UPLOAD_SELECTOR_BUDGET_MS = 25000;
 const AUDIO_UPLOAD_MAX_SELECTOR_ATTEMPTS = 3;
@@ -104,22 +103,11 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
-const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefined => {
-  if (typeof tabId === 'number' && Number.isFinite(tabId)) {
-    trackedTabIdsByWindowId.set(windowId, tabId);
-    return tabId;
-  }
-  return trackedTabIdsByWindowId.get(windowId);
-};
-
-const forgetTrackedTabId = (windowId: string): void => {
-  trackedTabIdsByWindowId.delete(windowId);
-};
-
-const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: number } => {
-  const tabId = trackedTabIdsByWindowId.get(windowId);
-  return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
-};
+const buildBrowserTargetArgs = (
+  windowId: string,
+  tabId?: number
+): { windowId: string; tabId?: number } =>
+  typeof tabId === 'number' && Number.isFinite(tabId) ? { windowId, tabId } : { windowId };
 
 const normalizeUrlForTabMatch = (value?: string): string => {
   if (!value) return '';
@@ -247,18 +235,6 @@ const isTimeoutError = (error: unknown): boolean => {
   return normalized.includes('timed out') || normalized.includes('timeout');
 };
 
-const isMissingTabTargetError = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error || '');
-  const normalized = message.toLowerCase();
-  return (
-    normalized.includes('no tab with id') ||
-    normalized.includes('tab not found') ||
-    normalized.includes('invalid tab id') ||
-    normalized.includes('target closed') ||
-    normalized.includes('no tab available')
-  );
-};
-
 type NormalizedInput = SunoToolInput & {
   action: SunoAction;
   waitMs: number;
@@ -339,11 +315,12 @@ const navigateTo = async (
   allowTimeout: boolean
 ): Promise<NavigationResult> => {
   const trackedTarget =
-    input.windowId && trackedTabIdsByWindowId.has(input.windowId)
-      ? buildBrowserTargetArgs(input.windowId)
-      : input.windowId
-        ? { windowId: input.windowId }
-        : {};
+    input.windowId || typeof input.tabId === 'number'
+      ? {
+          ...(input.windowId ? { windowId: input.windowId } : {}),
+          ...(typeof input.tabId === 'number' ? { tabId: input.tabId } : {}),
+        }
+      : {};
   let navResponse: unknown;
   try {
     navResponse = await runTool({
@@ -369,27 +346,7 @@ const navigateTo = async (
         url,
       };
     }
-    if (input.windowId && isMissingTabTargetError(error)) {
-      forgetTrackedTabId(input.windowId);
-      navResponse = await runTool({
-        toolName: 'p1_browser',
-        args: {
-          action: 'navigate',
-          url,
-          timeout_ms: NAVIGATION_TIMEOUT_MS,
-          openInBackground: true,
-          background: true,
-          active: false,
-          windowId: input.windowId,
-          ...(input.browserType ? { browserType: input.browserType } : {}),
-          ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-        },
-        reason: `${reason}: recover from stale tab target`,
-        timeoutMs: 90000,
-      });
-    } else {
-      throw error;
-    }
+    throw error;
   }
 
   const navResult = unwrapToolResult(navResponse) || {};
@@ -402,7 +359,7 @@ const navigateTo = async (
   const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
     preferNewestMatch: !Object.keys(trackedTarget).length,
   });
-  const tabId = rememberTrackedTabId(windowId, navTabId ?? trackedTab?.tabId);
+  const tabId = navTabId ?? trackedTab?.tabId;
 
   let resolvedUrl = navResult.url || url;
   let resolvedTitle = navResult.title;
@@ -454,39 +411,19 @@ const navigateTo = async (
 };
 
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
-  let response: unknown;
-  try {
-    response = await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'execute_javascript',
-        ...buildBrowserTargetArgs(windowId),
-        // Keep per-script timeouts bounded; callers can always retry.
-        timeout: 20000,
-        code,
-      },
-      reason,
-      // Hard cap the tool call as well (covers transport / extension stalls).
-      timeoutMs: 60000,
-    });
-  } catch (error) {
-    if (trackedTabIdsByWindowId.has(windowId) && isMissingTabTargetError(error)) {
-      forgetTrackedTabId(windowId);
-      response = await runTool({
-        toolName: 'p1_browser',
-        args: {
-          action: 'execute_javascript',
-          windowId,
-          timeout: 20000,
-          code,
-        },
-        reason: `${reason}: recover from stale tab target`,
-        timeoutMs: 60000,
-      });
-    } else {
-      throw error;
-    }
-  }
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      ...buildBrowserTargetArgs(windowId),
+      // Keep per-script timeouts bounded; callers can always retry.
+      timeout: 20000,
+      code,
+    },
+    reason,
+    // Hard cap the tool call as well (covers transport / extension stalls).
+    timeoutMs: 60000,
+  });
   const result = unwrapToolResult(response);
   // Prefer returnValue when present (extension mode), fall back to structured result.
   if (result && typeof result === 'object') {
@@ -568,39 +505,18 @@ const runBrowserScriptFull = async (
   params: { code: string; downloadFileName?: string; timeoutMs?: number },
   reason: string
 ) => {
-  let response: unknown;
-  try {
-    response = await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'execute_javascript',
-        ...buildBrowserTargetArgs(windowId),
-        code: params.code,
-        auto_download_data_url: true,
-        ...(params.downloadFileName ? { download_file_name: params.downloadFileName } : {}),
-      },
-      reason,
-      timeoutMs: params.timeoutMs ?? 120000,
-    });
-  } catch (error) {
-    if (trackedTabIdsByWindowId.has(windowId) && isMissingTabTargetError(error)) {
-      forgetTrackedTabId(windowId);
-      response = await runTool({
-        toolName: 'p1_browser',
-        args: {
-          action: 'execute_javascript',
-          windowId,
-          code: params.code,
-          auto_download_data_url: true,
-          ...(params.downloadFileName ? { download_file_name: params.downloadFileName } : {}),
-        },
-        reason: `${reason}: recover from stale tab target`,
-        timeoutMs: params.timeoutMs ?? 120000,
-      });
-    } else {
-      throw error;
-    }
-  }
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      ...buildBrowserTargetArgs(windowId),
+      code: params.code,
+      auto_download_data_url: true,
+      ...(params.downloadFileName ? { download_file_name: params.downloadFileName } : {}),
+    },
+    reason,
+    timeoutMs: params.timeoutMs ?? 120000,
+  });
   return unwrapToolResult(response) || {};
 };
 
@@ -3152,7 +3068,6 @@ const downloadAudio = async (
 
 const run = async () => {
   resetWebToolRuntimeState();
-  trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
   lastRequestedAction = input.action;

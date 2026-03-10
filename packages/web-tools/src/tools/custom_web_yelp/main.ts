@@ -92,7 +92,6 @@ const BASE_URL = 'https://www.yelp.com';
 const DEFAULT_WAIT_MS = 1500;
 const NAVIGATION_TIMEOUT_MS = 8000;
 const NAVIGATION_TOOL_TIMEOUT_MS = 15000;
-const trackedTabIdsByWindowId = new Map<string, number>();
 
 type BrowserTabSummary = {
   url?: string;
@@ -118,24 +117,32 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
+const parseTabId = (value: unknown): number | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) {
+      return Math.trunc(parsed);
+    }
+  }
+  return undefined;
+};
+
 const isTimeoutError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
   const normalized = message.toLowerCase();
   return normalized.includes('timed out') || normalized.includes('timeout');
 };
 
-const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefined => {
-  if (typeof tabId === 'number' && Number.isFinite(tabId)) {
-    trackedTabIdsByWindowId.set(windowId, tabId);
-    return tabId;
-  }
-  return trackedTabIdsByWindowId.get(windowId);
-};
-
-const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: number } => {
-  const tabId = trackedTabIdsByWindowId.get(windowId);
-  return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
-};
+const buildBrowserTargetArgs = (
+  windowId: string,
+  tabId?: number
+): { windowId: string; tabId?: number } =>
+  typeof tabId === 'number' && Number.isFinite(tabId) ? { windowId, tabId } : { windowId };
 
 const normalizeUrlForTabMatch = (value?: string): string => {
   if (!value) return '';
@@ -293,12 +300,7 @@ const navigateTo = async (
   allowTimeout: boolean = false
 ): Promise<NavigationResult> => {
   const explicitBrowserTargetProvided = Boolean(input.windowId);
-  const trackedTarget =
-    input.windowId && trackedTabIdsByWindowId.has(input.windowId)
-      ? buildBrowserTargetArgs(input.windowId)
-      : input.windowId
-        ? { windowId: input.windowId }
-        : {};
+  const trackedTarget = input.windowId ? { windowId: input.windowId } : {};
   let navResponse: unknown;
   try {
     navResponse = await runTool({
@@ -334,10 +336,11 @@ const navigateTo = async (
   }
 
   const tabs = await listBrowserTabs(windowId);
+  const navTabId = parseTabId((navResult as any)?.tabId);
   const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
     preferNewestMatch: !explicitBrowserTargetProvided,
   });
-  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
+  const tabId = navTabId ?? trackedTab?.tabId;
 
   return {
     windowId,

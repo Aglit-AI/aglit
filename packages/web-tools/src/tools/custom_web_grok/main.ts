@@ -69,7 +69,6 @@ const BASE_URL = 'https://grok.com';
 const GOOGLE_ACCOUNT_CHOOSER_URL = 'https://accounts.google.com/AccountChooser';
 const DEFAULT_WAIT_MS = 1200;
 const INTERNAL_TOOL_CALL_HIDDEN = true;
-const trackedTabIdsByWindowId = new Map<string, number>();
 
 type BrowserTabSummary = {
   url?: string;
@@ -114,22 +113,12 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
-const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefined => {
-  if (typeof tabId === 'number' && Number.isFinite(tabId)) {
-    trackedTabIdsByWindowId.set(windowId, tabId);
-    return tabId;
-  }
-  return trackedTabIdsByWindowId.get(windowId);
-};
-
 const buildBrowserTargetArgs = (
   windowId: string,
   tabIdOverride?: number
 ): { windowId: string; tabId?: number } => {
   const tabId =
-    typeof tabIdOverride === 'number' && Number.isFinite(tabIdOverride)
-      ? tabIdOverride
-      : trackedTabIdsByWindowId.get(windowId);
+    typeof tabIdOverride === 'number' && Number.isFinite(tabIdOverride) ? tabIdOverride : undefined;
   return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
 };
 
@@ -326,10 +315,13 @@ const navigateTo = async (
   input: NormalizedInput,
   reason: string
 ): Promise<NavigationResult> => {
-  if (input.windowId) {
-    rememberTrackedTabId(input.windowId, input.tabId);
-  }
-  const trackedTarget = input.windowId ? buildBrowserTargetArgs(input.windowId, input.tabId) : {};
+  const trackedTarget =
+    input.windowId || typeof input.tabId === 'number'
+      ? {
+          ...(input.windowId ? { windowId: input.windowId } : {}),
+          ...(typeof input.tabId === 'number' ? { tabId: input.tabId } : {}),
+        }
+      : {};
   const navResponse = await runTool({
     toolName: 'p1_browser',
     args: {
@@ -363,7 +355,7 @@ const navigateTo = async (
     tabs.find(tab => tab.tabId === navResultTabId)?.tabId ??
     tabs.find(tab => tab.tabId === explicitTabId)?.tabId ??
     trackedTab?.tabId;
-  const tabId = rememberTrackedTabId(windowId, resolvedTabId);
+  const tabId = resolvedTabId;
 
   return {
     windowId,
@@ -499,7 +491,6 @@ const switchBackToContinueTab = async (windowId: string, continueUrl: string): P
     reason: 'Grok login assist: switch back to provider tab',
     timeoutMs: 60000,
   }).catch(() => null);
-  rememberTrackedTabId(windowId, targetTab.tabId);
   await sleep(900);
   return true;
 };
@@ -2350,6 +2341,65 @@ const startImagine = async (params: {
   };
 };
 
+/**
+ * Inject a MutationObserver into the page that records all img/video URLs added to the DOM
+ * after this call. Use getNewImagineUrls() to retrieve them, cleanupImagineObserver() to teardown.
+ */
+const injectImagineObserver = async (windowId: string): Promise<void> => {
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      if (window.__aglitImagineObs) return;
+      window.__aglitNewUrls = new Set();
+      window.__aglitImagineObs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          for (const node of Array.from(m.addedNodes)) {
+            if (!(node instanceof Element)) continue;
+            const imgs = node.nodeName === 'IMG' ? [node] : Array.from(node.querySelectorAll('img'));
+            for (const img of imgs) {
+              const url = img.currentSrc || img.src || '';
+              if (url && !url.startsWith('data:') && !url.startsWith('blob:')) window.__aglitNewUrls.add(url);
+            }
+            const vids = node.nodeName === 'VIDEO' ? [node] : Array.from(node.querySelectorAll('video'));
+            for (const v of vids) {
+              const url = v.currentSrc || v.src || '';
+              if (url && !url.startsWith('data:') && !url.startsWith('blob:')) window.__aglitNewUrls.add(url);
+            }
+          }
+          // Also check attribute changes on existing img elements (src change = new URL)
+          if (m.type === 'attributes' && m.target instanceof HTMLImageElement) {
+            const url = m.target.currentSrc || m.target.src || '';
+            if (url && !url.startsWith('data:') && !url.startsWith('blob:')) window.__aglitNewUrls.add(url);
+          }
+        }
+      });
+      window.__aglitImagineObs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+    })()`,
+    'Inject imagine mutation observer'
+  ).catch(() => {});
+};
+
+const getNewImagineUrls = async (windowId: string): Promise<string[]> => {
+  try {
+    const result = await runBrowserScript(
+      windowId,
+      `(() => ({ urls: Array.from(window.__aglitNewUrls || []) }))()`,
+      'Get new imagine URLs'
+    );
+    return Array.isArray((result as any)?.urls) ? (result as any).urls : [];
+  } catch {
+    return [];
+  }
+};
+
+const cleanupImagineObserver = async (windowId: string): Promise<void> => {
+  await runBrowserScript(
+    windowId,
+    `(() => { if (window.__aglitImagineObs) { window.__aglitImagineObs.disconnect(); delete window.__aglitImagineObs; delete window.__aglitNewUrls; } })()`,
+    'Cleanup imagine observer'
+  ).catch(() => {});
+};
+
 const findImagineResult = async (windowId: string, imagineType: 'image' | 'video') => {
   const script = `(() => {
   const preferVideo = ${imagineType === 'video' ? 'true' : 'false'};
@@ -2364,21 +2414,22 @@ const findImagineResult = async (windowId: string, imagineType: 'image' | 'video
     }
   };
 
+  // Keep elements in DOM order (querySelectorAll returns document order = top of page first).
+  // Grok shows newest generation first, so the first element is the most recent result.
+  // Do NOT sort by area — all history thumbnails have identical sizes which would cause
+  // a random/stale selection instead of the newest generated item.
   const videos = Array.from(document.querySelectorAll('video'))
     .map(v => ({ url: v.currentSrc || v.src || '', score: scoreEl(v), tag: 'video' }))
-    .filter(x => x.url && !x.url.startsWith('blob:') && !x.url.startsWith('data:'))
-    .sort((a, b) => b.score - a.score);
+    .filter(x => x.url && !x.url.startsWith('blob:') && !x.url.startsWith('data:'));
 
   const images = Array.from(document.querySelectorAll('img'))
     .map(img => ({ url: img.currentSrc || img.src || '', score: scoreEl(img), tag: 'img' }))
     .filter(x => x.url && !x.url.startsWith('data:'))
-    .filter(x => x.score >= 200 * 200)
-    .sort((a, b) => b.score - a.score);
+    .filter(x => x.score >= 100 * 100);
 
   const links = Array.from(document.querySelectorAll('a[href]'))
     .map(a => ({ url: a.href || '', text: (a.textContent || '').trim().toLowerCase(), score: scoreEl(a), tag: 'a' }))
-    .filter(x => x.url && (x.url.includes('.mp4') || x.url.includes('.mov') || x.text.includes('download')))
-    .sort((a, b) => b.score - a.score);
+    .filter(x => x.url && (x.url.includes('.mp4') || x.url.includes('.mov') || x.text.includes('download')));
 
   const candidates = [];
   if (preferVideo) {
@@ -2514,46 +2565,70 @@ const waitForImagineResult = async (params: {
 }) => {
   const pollMs = params.pollMs ? Math.max(250, Math.min(params.pollMs, 5000)) : 1500;
   const deadline = Date.now() + Math.max(1000, params.timeoutMs);
-  // Wait up to 30s for generation to start (inProgress=true).
-  // Only accept a result after we've seen the loading phase begin, so we don't
-  // accidentally return a stale historical image that was already on the page.
+  // Wait up to 30s to see inProgress=true; after that accept any result (fallback for fast generation).
   const inProgressWindow = Date.now() + 30_000;
 
   let generationSeenInProgress = false;
+  let observerInjected = false;
   let lastDesiredResult: any = null;
 
-  while (Date.now() < deadline) {
-    const status = await checkImagineResultStatus({
-      windowId: params.windowId,
-      imagineType: params.imagineType,
-    });
-
-    if (status.inProgress) {
-      generationSeenInProgress = true;
-    }
-
-    // Once we're past the inProgress window without seeing a loading phase,
-    // allow results through (handles edge case where generation was near-instant).
-    const canAcceptResult = generationSeenInProgress || Date.now() > inProgressWindow;
-
-    if (canAcceptResult && status.desiredFound) {
-      const url = status.url;
-      // Skip URLs that existed before the new prompt was submitted (stale history).
-      if (url && params.skipUrls?.has(url)) {
-        await sleep(pollMs);
-        continue;
+  try {
+    while (Date.now() < deadline) {
+      // Inject DOM mutation observer on first iteration so we track all new img/video URLs.
+      if (!observerInjected) {
+        await injectImagineObserver(params.windowId);
+        observerInjected = true;
       }
-      // When inProgress is still true, keep waiting for the final result.
+
+      const [status, observerUrls] = await Promise.all([
+        checkImagineResultStatus({ windowId: params.windowId, imagineType: params.imagineType }),
+        getNewImagineUrls(params.windowId),
+      ]);
+
       if (status.inProgress) {
-        lastDesiredResult = status;
-        await sleep(pollMs);
-        continue;
+        generationSeenInProgress = true;
       }
-      // inProgress===false and desiredFound===true after generation lifecycle — this is our result.
-      return status;
-    }
 
-    await sleep(pollMs);
+      const canAcceptResult = generationSeenInProgress || Date.now() > inProgressWindow;
+
+      if (canAcceptResult && !status.inProgress) {
+        // Prefer URLs that were newly added to the DOM after we started (mutation observer).
+        // These are guaranteed to be from the current generation, not stale history.
+        const freshUrls = observerUrls.filter(
+          u =>
+            !params.skipUrls?.has(u) &&
+            isDesiredImagineResult(
+              { found: true, url: u, tag: u.match(/\.(mp4|mov|webm)/i) ? 'video' : 'img' },
+              params.imagineType
+            )
+        );
+        if (freshUrls.length > 0) {
+          return {
+            found: true,
+            url: freshUrls[0],
+            tag: freshUrls[0].match(/\.(mp4|mov|webm)/i) ? 'video' : 'img',
+            candidates: freshUrls.slice(0, 5).map(u => ({ url: u })),
+          };
+        }
+
+        // Fallback: use checkImagineResultStatus result if it's not a known-stale URL.
+        if (status.desiredFound) {
+          const url = status.url;
+          if (!url || !params.skipUrls?.has(url)) {
+            lastDesiredResult = status;
+            return status;
+          }
+        }
+      }
+
+      if (status.inProgress && status.desiredFound) {
+        lastDesiredResult = status;
+      }
+
+      await sleep(pollMs);
+    }
+  } finally {
+    await cleanupImagineObserver(params.windowId);
   }
 
   return lastDesiredResult ?? { found: false, url: null, timeoutMs: params.timeoutMs };
@@ -2581,7 +2656,6 @@ const resolveActionHardTimeoutMs = (input: NormalizedInput): number => {
 
 const run = async () => {
   resetWebToolRuntimeState();
-  trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
   const hardTimeoutMs = resolveActionHardTimeoutMs(input);

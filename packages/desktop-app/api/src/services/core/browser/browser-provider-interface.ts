@@ -29,6 +29,7 @@ export interface BrowserProviderClickResult {
   success: boolean;
   error?: string;
   clickedAt?: { x: number; y: number };
+  tabId?: number;
 }
 
 /**
@@ -38,6 +39,7 @@ export interface BrowserProviderTypeResult {
   success: boolean;
   error?: string;
   typedText?: string;
+  tabId?: number;
 }
 
 /**
@@ -47,6 +49,7 @@ export interface BrowserProviderScrollResult {
   success: boolean;
   error?: string;
   scrolledBy?: { deltaX: number; deltaY: number };
+  tabId?: number;
 }
 
 /**

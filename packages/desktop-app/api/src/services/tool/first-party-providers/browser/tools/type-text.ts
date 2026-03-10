@@ -506,6 +506,10 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     }
 
     let typeResult: any;
+    const resolveResultTabId = (candidate: any): number | undefined =>
+      typeof candidate?.tabId === 'number' && Number.isFinite(candidate.tabId)
+        ? candidate.tabId
+        : resolvedTabId;
     try {
       typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
         pressEnter,
@@ -575,7 +579,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             action: 'type_text',
             agentId,
             windowId: resolvedWindowId,
-            tabId: resolvedTabId,
+            tabId: resolveResultTabId(typeResult),
             text,
             typingMethod,
             recoveredByAutoFocus: true,
@@ -610,7 +614,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           action: 'type_text',
           agentId,
           windowId: resolvedWindowId,
-          tabId: resolvedTabId,
+          tabId: resolveResultTabId(typeResult),
           text,
           ...(focusedBySelector
             ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
@@ -625,6 +629,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       };
       return { result, sessionId, skipAutomaticCapture: true };
     }
+    const actionTabId = resolveResultTabId(typeResult);
 
     if (typeResult?.success === false) {
       const errorMessage =
@@ -641,7 +646,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           action: 'type_text',
           agentId,
           windowId: resolvedWindowId,
-          tabId: resolvedTabId,
+          tabId: actionTabId,
           text,
           ...(focusedBySelector
             ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
@@ -668,7 +673,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         action: 'type_text',
         agentId,
         windowId: resolvedWindowId,
-        tabId: resolvedTabId,
+        tabId: actionTabId,
         text,
         typingMethod,
         ...(focusedBySelector

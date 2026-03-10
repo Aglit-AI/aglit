@@ -68,7 +68,6 @@ const DEFAULT_RESULT_WAIT_MS = 60000;
 const MAX_RESULT_WAIT_MS = 300000;
 const INTERNAL_TOOL_CALL_HIDDEN = true;
 let lastRequestedAction: ChatgptAction | 'unknown' = 'unknown';
-const trackedTabIdsByWindowId = new Map<string, number>();
 
 type BrowserTabSummary = {
   url?: string;
@@ -105,22 +104,11 @@ const withChatgptFailureHints = (message: unknown): string => {
   return result;
 };
 
-const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefined => {
-  if (typeof tabId === 'number' && Number.isFinite(tabId)) {
-    trackedTabIdsByWindowId.set(windowId, tabId);
-    return tabId;
-  }
-  return trackedTabIdsByWindowId.get(windowId);
-};
-
-const forgetTrackedTabId = (windowId: string): void => {
-  trackedTabIdsByWindowId.delete(windowId);
-};
-
-const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: number } => {
-  const tabId = trackedTabIdsByWindowId.get(windowId);
-  return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
-};
+const buildBrowserTargetArgs = (
+  windowId: string,
+  tabId?: number
+): { windowId: string; tabId?: number } =>
+  typeof tabId === 'number' && Number.isFinite(tabId) ? { windowId, tabId } : { windowId };
 
 const normalizeUrlForTabMatch = (value?: string): string => {
   if (!value) return '';
@@ -152,18 +140,6 @@ const extractToolFailureText = (value: unknown): string | undefined => {
     }
   }
   return undefined;
-};
-
-const isMissingTabTargetError = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error || '');
-  const normalized = message.toLowerCase();
-  return (
-    normalized.includes('no tab with id') ||
-    normalized.includes('tab not found') ||
-    normalized.includes('invalid tab id') ||
-    normalized.includes('target closed') ||
-    normalized.includes('no tab available')
-  );
 };
 
 const getUrlPathname = (value?: string): string => {
@@ -516,56 +492,29 @@ const navigateTo = async (
 ): Promise<NavigationResult> => {
   const explicitBrowserTargetProvided = Boolean(input.windowId || input.tabId !== undefined);
   const trackedTarget =
-    input.windowId && trackedTabIdsByWindowId.has(input.windowId)
-      ? buildBrowserTargetArgs(input.windowId)
-      : input.windowId || input.tabId !== undefined
-        ? {
-            ...(input.windowId ? { windowId: input.windowId } : {}),
-            ...(input.tabId !== undefined ? { tabId: input.tabId } : {}),
-          }
-        : {};
-  let navResponse: unknown;
-  try {
-    navResponse = await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        url,
-        openInBackground: true,
-        background: true,
-        active: false,
-        ...trackedTarget,
-        ...(input.browserType ? { browserType: input.browserType } : {}),
-        ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-      },
-      reason,
-      // Ensure we never hang indefinitely on a navigation.
-      timeoutMs: 90000,
-      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-    });
-  } catch (error) {
-    if (input.windowId && isMissingTabTargetError(error)) {
-      forgetTrackedTabId(input.windowId);
-      navResponse = await runTool({
-        toolName: 'p1_browser',
-        args: {
-          action: 'navigate',
-          url,
-          openInBackground: true,
-          background: true,
-          active: false,
-          windowId: input.windowId,
-          ...(input.browserType ? { browserType: input.browserType } : {}),
-          ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-        },
-        reason: `${reason}: recover from stale tab target`,
-        timeoutMs: 90000,
-        hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-      });
-    } else {
-      throw error;
-    }
-  }
+    input.windowId || input.tabId !== undefined
+      ? {
+          ...(input.windowId ? { windowId: input.windowId } : {}),
+          ...(input.tabId !== undefined ? { tabId: input.tabId } : {}),
+        }
+      : {};
+  const navResponse = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'navigate',
+      url,
+      openInBackground: true,
+      background: true,
+      active: false,
+      ...trackedTarget,
+      ...(input.browserType ? { browserType: input.browserType } : {}),
+      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+    },
+    reason,
+    // Ensure we never hang indefinitely on a navigation.
+    timeoutMs: 90000,
+    hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+  });
 
   let navResult = unwrapToolResult(navResponse) || {};
   if (navResult && typeof navResult === 'object') {
@@ -683,7 +632,7 @@ const navigateTo = async (
     selectTrackedTab(tabs, parseString(navResult.url) || url, {
       preferNewestMatch: !explicitBrowserTargetProvided,
     });
-  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId ?? navTabId ?? input.tabId);
+  const tabId = trackedTab?.tabId ?? navTabId ?? input.tabId;
   if (typeof tabId !== 'number') {
     throw new Error('ChatGPT navigation did not resolve a target tab.');
   }
@@ -706,46 +655,20 @@ const navigateTo = async (
 };
 
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
-  let response;
-  try {
-    response = await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'execute_javascript',
-        ...buildBrowserTargetArgs(windowId),
-        // Keep per-script timeouts bounded; callers can always retry.
-        timeout: 20000,
-        code,
-      },
-      reason,
-      // Hard cap the tool call as well (covers transport / extension / playwright stalls).
-      timeoutMs: 60000,
-      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error || '');
-    if (
-      (/No available browser automation backend/i.test(message) ||
-        isMissingTabTargetError(error)) &&
-      trackedTabIdsByWindowId.has(windowId)
-    ) {
-      forgetTrackedTabId(windowId);
-      response = await runTool({
-        toolName: 'p1_browser',
-        args: {
-          action: 'execute_javascript',
-          windowId,
-          timeout: 20000,
-          code,
-        },
-        reason,
-        timeoutMs: 60000,
-        hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-      });
-    } else {
-      throw error;
-    }
-  }
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      ...buildBrowserTargetArgs(windowId),
+      // Keep per-script timeouts bounded; callers can always retry.
+      timeout: 20000,
+      code,
+    },
+    reason,
+    // Hard cap the tool call as well (covers transport / extension / playwright stalls).
+    timeoutMs: 60000,
+    hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+  });
   const result = unwrapToolResult(response);
   // p1_browser returns JS output in `returnValue` (and sometimes mirrors it in `structuredResponse.result`).
   // The tool result object itself does not include a top-level `result`, so always prefer `returnValue`.
@@ -2299,7 +2222,6 @@ const switchBackToContinueTab = async (windowId: string, continueUrl: string): P
     timeoutMs: 60000,
     hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
   }).catch(() => null);
-  rememberTrackedTabId(windowId, targetTab.tabId);
   await sleep(900);
   return true;
 };
@@ -2475,9 +2397,6 @@ const performViewportClick = async (
     return { clicked: true, detached: false };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || '');
-    if (/Detached while handling command/i.test(message)) {
-      forgetTrackedTabId(windowId);
-    }
     return {
       clicked: false,
       detached: /Detached while handling command/i.test(message),
@@ -2523,7 +2442,6 @@ const switchToGoogleAuthTabIfPresent = async (
     timeoutMs: 60000,
     hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
   }).catch(() => null);
-  rememberTrackedTabId(windowId, newGoogleTab.tabId);
   await sleep(900);
   return true;
 };
@@ -3505,7 +3423,6 @@ const runSendAction = async (windowId: string, input: NormalizedInput) => {
 
 const run = async () => {
   resetWebToolRuntimeState();
-  trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
   lastRequestedAction = input.action;

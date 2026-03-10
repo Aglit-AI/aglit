@@ -433,6 +433,10 @@ export class BrowserClickTool extends BaseBrowserTool {
       };
       return { result, sessionId, skipAutomaticCapture: true };
     }
+    const actionTabId =
+      typeof clickResult?.tabId === 'number' && Number.isFinite(clickResult.tabId)
+        ? clickResult.tabId
+        : resolvedTabId;
 
     if (clickResult?.success === false) {
       const errorMessage =
@@ -449,7 +453,7 @@ export class BrowserClickTool extends BaseBrowserTool {
           action: 'click',
           agentId,
           windowId: resolvedWindowId,
-          tabId: resolvedTabId,
+          tabId: actionTabId,
           clickType,
           x,
           y,
@@ -476,7 +480,7 @@ export class BrowserClickTool extends BaseBrowserTool {
         action: 'click',
         agentId,
         windowId: resolvedWindowId,
-        tabId: resolvedTabId,
+        tabId: actionTabId,
         clickType,
         x,
         y,
