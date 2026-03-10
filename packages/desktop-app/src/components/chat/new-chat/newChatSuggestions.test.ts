@@ -6,12 +6,59 @@ import {
   buildPersonalizedSuggestionRailItems,
   buildRandomSuggestionRailItems,
   buildSuggestionFeedBatch,
+  sampleLibraryPhotos,
   type SampledLibraryPhoto,
 } from './newChatSuggestions';
+import { executeTool } from '@/hooks/useToolsAPI';
+
+jest.mock('@/hooks/useToolsAPI', () => ({
+  executeTool: jest.fn(),
+}));
 
 describe('newChatSuggestions', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+    (executeTool as jest.Mock).mockReset();
+  });
+
+  it('samples photo suggestions through p1_office get_random_photos_thumbnails', async () => {
+    (executeTool as jest.Mock).mockResolvedValue({
+      success: true,
+      data: {
+        photos: [
+          {
+            filePath: 'C:\\photos\\city.jpg',
+            assetUrl: 'data:image/jpeg;base64,AAA',
+            caption: 'City skyline',
+            locationLabel: 'Seattle',
+          },
+        ],
+      },
+    });
+
+    const sampled = await sampleLibraryPhotos(3);
+
+    expect(executeTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolName: 'p1_office',
+        args: {
+          tool: 'app',
+          app: 'photos',
+          action: 'get_random_photos_thumbnails',
+          args: {
+            limit: 3,
+          },
+        },
+      })
+    );
+    expect(sampled).toEqual([
+      {
+        filePath: 'C:\\photos\\city.jpg',
+        assetUrl: 'data:image/jpeg;base64,AAA',
+        caption: 'City skyline',
+        locationLabel: 'Seattle',
+      },
+    ]);
   });
 
   it('launches personalized background cards with a Myra remix prompt and attached source image', () => {
@@ -97,6 +144,66 @@ describe('newChatSuggestions', () => {
     expect(selections[0].message).toContain(
       'After the final image is generated, immediately add that finished result to my app backgrounds.'
     );
+  });
+
+  it('samples personalized background cards from the non-hidden pool instead of always taking the first scored items', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+
+    const personalization: HomePersonalization = {
+      backgrounds: [
+        {
+          assetUrl: 'https://cdn.aglit.ai/background-1.png',
+          filePath: 'C:\\photos\\background-1.png',
+          prompt: 'One',
+          mediaType: 'image',
+          source: 'generated',
+        },
+        {
+          assetUrl: 'https://cdn.aglit.ai/background-2.png',
+          filePath: 'C:\\photos\\background-2.png',
+          prompt: 'Two',
+          mediaType: 'image',
+          source: 'generated',
+        },
+        {
+          assetUrl: 'https://cdn.aglit.ai/background-3.png',
+          filePath: 'C:\\photos\\background-3.png',
+          prompt: 'Three',
+          mediaType: 'image',
+          source: 'generated',
+        },
+        {
+          assetUrl: 'https://cdn.aglit.ai/background-4.png',
+          filePath: 'C:\\photos\\background-4.png',
+          prompt: 'Four',
+          mediaType: 'image',
+          source: 'generated',
+        },
+        {
+          assetUrl: 'https://cdn.aglit.ai/background-5.png',
+          filePath: 'C:\\photos\\background-5.png',
+          prompt: 'Five',
+          mediaType: 'image',
+          source: 'generated',
+        },
+      ] as any,
+    } as HomePersonalization;
+
+    const items = buildPersonalizedSuggestionRailItems(
+      {
+        personalization,
+        taskItems: [],
+      },
+      () => {},
+      'test-batch'
+    );
+
+    const backgroundTitles = items
+      .filter(item => item.id.includes('personalized-background-'))
+      .map(item => item.title);
+
+    expect(backgroundTitles).toContain('Five');
+    expect(backgroundTitles).not.toContain('One');
   });
 
   it('injects personalized task cards into the suggestion feed and launches them with their title', () => {

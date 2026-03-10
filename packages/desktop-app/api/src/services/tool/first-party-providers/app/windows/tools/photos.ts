@@ -6,6 +6,7 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { BaseTool } from '../../../base-tool';
 import { ToolExecutionContext } from '../../../../tool-provider-types';
+import { sampleRandomPhotos } from '../../shared/random-photo-sampler';
 
 const execFileAsync = promisify(execFile);
 
@@ -76,6 +77,10 @@ export class WindowsPhotosTool extends BaseTool {
         return this.addToAlbum(args.photo_name, args.album_name);
       case 'get_recent_photos':
         return this.getRecentPhotos(args.limit);
+      case 'get_random_photos':
+        return this.getRandomPhotos(args.limit, false, args.thumbnail_max_size, args.thumbnail_quality);
+      case 'get_random_photos_thumbnails':
+        return this.getRandomPhotos(args.limit, true, args.thumbnail_max_size, args.thumbnail_quality);
       case 'search_photos':
         return this.searchPhotos(args.query, args.date_range, args.limit);
       case 'get_photo_info':
@@ -84,7 +89,7 @@ export class WindowsPhotosTool extends BaseTool {
         return this.exportPhoto(args.photo_name, args.export_path);
       default:
         return this.createErrorResult(
-          `Unsupported action: ${action}. Available actions: list_albums, create_album, add_to_album, get_recent_photos, search_photos, get_photo_info, export_photo.`
+          `Unsupported action: ${action}. Available actions: list_albums, create_album, add_to_album, get_recent_photos, get_random_photos, get_random_photos_thumbnails, search_photos, get_photo_info, export_photo.`
         );
     }
   }
@@ -198,6 +203,51 @@ export class WindowsPhotosTool extends BaseTool {
       return this.createSuccessResult(
         { photos: recent, success: true, operation: 'get_recent_photos' },
         message
+      );
+    } catch (error) {
+      return this.createErrorResult(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async getRandomPhotos(
+    limit?: number,
+    thumbnails = false,
+    thumbnailMaxSize?: number,
+    thumbnailQuality?: number
+  ): Promise<CallToolResult> {
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 5, 20));
+    try {
+      const photos = await sampleRandomPhotos({
+        count: safeLimit,
+        thumbnails,
+        thumbnailMaxSize:
+          typeof thumbnailMaxSize === 'number' && Number.isFinite(thumbnailMaxSize)
+            ? thumbnailMaxSize
+            : undefined,
+        thumbnailQuality:
+          typeof thumbnailQuality === 'number' && Number.isFinite(thumbnailQuality)
+            ? thumbnailQuality
+            : undefined,
+        preferRecent: true,
+      });
+
+      const operation = thumbnails ? 'get_random_photos_thumbnails' : 'get_random_photos';
+      if (photos.length === 0) {
+        return this.createSuccessResult(
+          { photos: [], success: true, operation },
+          thumbnails
+            ? 'No random photos found for thumbnail sampling.'
+            : 'No random photos found.'
+        );
+      }
+
+      const messagePrefix = thumbnails
+        ? `🖼️ Sampled ${photos.length} random photos with compressed thumbnails`
+        : `🖼️ Sampled ${photos.length} random photos`;
+
+      return this.createSuccessResult(
+        { photos, success: true, operation },
+        `${messagePrefix} (slight recency preference).`
       );
     } catch (error) {
       return this.createErrorResult(error instanceof Error ? error.message : String(error));

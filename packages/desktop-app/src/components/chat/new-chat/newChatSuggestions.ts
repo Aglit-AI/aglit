@@ -7,6 +7,7 @@ import {
   type HomePersonalization,
 } from '@aglit-ai/types';
 import { CalendarDays, Music4, Newspaper, Sparkles, Terminal, UtensilsCrossed } from 'lucide-react';
+import { executeTool } from '@/hooks/useToolsAPI';
 
 export type SampledLibraryPhoto = {
   filePath: string;
@@ -41,6 +42,7 @@ type SuggestionFeedBatchOptions = {
 
 const PERSONALIZED_TASK_BATCH_LIMIT = 10;
 const PERSONALIZED_TASK_REPEAT_INTERVAL = 5;
+const PERSONALIZED_BACKGROUND_SAMPLE_POOL_LIMIT = 12;
 
 type ImageStyleDefinition = {
   id: string;
@@ -645,7 +647,7 @@ const createImageRailItem = (
 });
 
 const withBackgroundAppendInstruction = (prompt: string): string =>
-  `${prompt.trim()}\n\nUse Myra for this. Read the linked provider skill first. Prefer ChatGPT for the image, then fall back to Gemini, then Grok if the earlier provider is signed out, blocked, weak, or unavailable. After the final image is generated, immediately add that finished result to my app backgrounds.`;
+  `${prompt.trim()}\n\nRead the linked provider skill first. Prefer ChatGPT for the image, then fall back to Gemini, then Grok if the earlier provider is signed out, blocked, weak, or unavailable. After the final image is generated, immediately add that finished result to my app backgrounds.`;
 
 const buildPersonalizedBackgroundRemixPrompt = (
   background: NonNullable<HomePersonalization['backgrounds']>[number]
@@ -694,12 +696,12 @@ const buildPersonalizedBackgroundAttachment = (
 };
 
 const withSingingRecordingInstruction = (prompt: string): string =>
-  `Use Myra for this. Read the linked music-provider skill first. Call p1_system action="start_audio_recording" first. Then call p1_system action="request_clarification" to tell me to sing now and say "stop recording" when I am done. After I finish, call p1_system action="end_audio_recording", use that captured clip as the source audio, try Suno first, and if Suno cannot produce a finalized downloadable song, fall back to Udio and then Tad AI until one provider succeeds. Then ${prompt.trim()}`;
+  `Read the linked music-provider skill first. Call p1_system action="start_audio_recording" first. Immediately create or keep unresolved todos that explicitly cover waiting for me to say "stop recording", ending the recording, generating the song, and saving the result. Then call p1_system action="request_clarification" to ask me to perform/play the audio now and say "stop recording" when done. After that, call p1_system action="wait_for_message" so the session waits for my actual reply. Do not use action buttons for this stop-recording step. Do not call p1_system action="end_audio_recording" until I actually reply "stop recording". Never infer that I am done from silence, elapsed time, or a guess. Once I actually stop, call p1_system action="end_audio_recording", use that captured clip as the source audio, try Suno first, and if Suno cannot produce a finalized downloadable song, fall back to Udio and then Tad AI until one provider succeeds. Then ${prompt.trim()}`;
 
 const withFoodProviderInstruction = (prompt: string, mode: 'yelp' | 'doordash'): string =>
   mode === 'yelp'
-    ? `Use Myra for this. Read the linked Yelp skill first, keep the work on Yelp, and rank the strongest real nearby restaurant options with dish evidence before suggesting anything. ${prompt.trim()}`
-    : `Use Myra for this. Read the linked Yelp and DoorDash skills first. Use Yelp to narrow the restaurant choice, then use DoorDash only for a setup-only cart or checklist. Never place an order or claim cart success unless real items were actually added. ${prompt.trim()}`;
+    ? `Read the linked Yelp skill first, keep the work on Yelp, and rank the strongest real nearby restaurant options with dish evidence before suggesting anything. ${prompt.trim()}`
+    : `Read the linked Yelp and DoorDash skills first. Use Yelp to narrow the restaurant choice, then use DoorDash only for a setup-only cart or checklist. Never place an order or claim cart success unless real items were actually added. ${prompt.trim()}`;
 
 const createMusicRailItem = (
   style: MusicStyleDefinition,
@@ -792,12 +794,104 @@ export const DEFAULT_MUSIC_TASK_TEXT = MUSIC_STYLES.slice(0, 3).flatMap(item =>
 export const NEWS_SOURCE_TASK_TEXT = UTILITY_TASKS.map(item => item.prompt);
 export const TERMINAL_TASK_TEXT = TERMINAL_UTILITY_TASKS.map(item => item.prompt);
 
-export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhoto[]> {
-  const response = await window.electronAPI?.invoke?.('new-chat:sample-photo-library', { count });
-  if (!response || response.success !== true || !Array.isArray(response.items)) {
+const asNonEmptyString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const toSampledLibraryPhoto = (value: unknown): SampledLibraryPhoto | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  const filePath = asNonEmptyString(record.filePath);
+  const assetUrl = asNonEmptyString(record.assetUrl);
+  if (!filePath || !assetUrl) {
+    return null;
+  }
+  const locationLabel = asNonEmptyString(record.locationLabel);
+  const caption = asNonEmptyString(record.caption);
+
+  return {
+    filePath,
+    assetUrl,
+    ...(locationLabel ? { locationLabel } : {}),
+    ...(caption ? { caption } : {}),
+  };
+};
+
+const extractPhotoCandidatesFromToolData = (value: unknown): unknown[] => {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (!value || typeof value !== 'object') {
     return [];
   }
-  return response.items as SampledLibraryPhoto[];
+
+  const record = value as Record<string, unknown>;
+  if (Array.isArray(record.photos)) {
+    return record.photos;
+  }
+
+  const nestedData = record.data;
+  if (
+    nestedData &&
+    typeof nestedData === 'object' &&
+    Array.isArray((nestedData as Record<string, unknown>).photos)
+  ) {
+    return (nestedData as Record<string, unknown>).photos as unknown[];
+  }
+
+  const nestedResult = record.result;
+  if (
+    nestedResult &&
+    typeof nestedResult === 'object' &&
+    Array.isArray((nestedResult as Record<string, unknown>).photos)
+  ) {
+    return (nestedResult as Record<string, unknown>).photos as unknown[];
+  }
+
+  return [];
+};
+
+export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhoto[]> {
+  const safeCount = Math.max(1, Math.min(Number(count) || 5, 20));
+
+  try {
+    const result = await executeTool({
+      toolName: 'p1_office',
+      args: {
+        tool: 'app',
+        app: 'photos',
+        action: 'get_random_photos_thumbnails',
+        args: {
+          limit: safeCount,
+        },
+      },
+      x_aglit_ai_tool_reason:
+        'New chat: sample random photo thumbnails for suggestion rails with slight recency preference.',
+      userHidden: true,
+      hiddenFromConversation: true,
+    });
+
+    if (result.success) {
+      const candidates = extractPhotoCandidatesFromToolData(result.data);
+      return candidates
+        .map(candidate => toSampledLibraryPhoto(candidate))
+        .filter((photo): photo is SampledLibraryPhoto => Boolean(photo))
+        .slice(0, safeCount);
+    }
+
+    if (typeof result.error === 'string' && result.error.trim().length > 0) {
+      console.warn(
+        '[newChatSuggestions] p1_office get_random_photos_thumbnails failed:',
+        result.error
+      );
+    }
+  } catch (error) {
+    console.warn('[newChatSuggestions] p1_office get_random_photos_thumbnails threw:', error);
+  }
+
+  return [];
 }
 
 export function buildRandomSuggestionRailItems(
@@ -1014,7 +1108,7 @@ export function buildPersonalizedSuggestionRailItems(
       };
     });
 
-  const backgroundItems = uniqueBy(options.personalization?.backgrounds ?? [], item =>
+  const rankedBackgrounds = uniqueBy(options.personalization?.backgrounds ?? [], item =>
     [normalizePrompt(item.assetUrl), normalizePrompt(item.filePath)].filter(Boolean).join('::')
   )
     .filter(
@@ -1030,7 +1124,12 @@ export function buildPersonalizedSuggestionRailItems(
     .sort(
       (left, right) =>
         scorePersonalizedBackgroundItem(right) - scorePersonalizedBackgroundItem(left)
-    )
+    );
+  const backgroundSelectionPool = rankedBackgrounds.slice(
+    0,
+    Math.max(4, Math.min(PERSONALIZED_BACKGROUND_SAMPLE_POOL_LIMIT, rankedBackgrounds.length))
+  );
+  const backgroundItems = shuffle(backgroundSelectionPool)
     .slice(0, 4)
     .map((item, index) => {
       const attachmentPhoto = buildPersonalizedBackgroundAttachment(item);

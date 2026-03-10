@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../base-apple-tool';
 import { AppleScriptContext } from '../types';
 import { EXECUTION_TIMEOUTS } from '../constants';
+import { sampleRandomPhotos } from '../../shared/random-photo-sampler';
 
 /**
  * Tool for managing photos via macOS Photos app
@@ -55,6 +56,8 @@ export class PhotosTool extends BaseAppleTool {
         date_range = 'this_month',
         export_path,
         limit = 20,
+        thumbnail_max_size,
+        thumbnail_quality,
       } = args;
 
       if (!action) {
@@ -72,6 +75,20 @@ export class PhotosTool extends BaseAppleTool {
           return await this.addPhotoToAlbum(photo_name, album_name);
         case 'get_recent_photos':
           return await this.getRecentPhotos(limit);
+        case 'get_random_photos':
+          return await this.getRandomPhotos({
+            limit,
+            thumbnails: false,
+            thumbnailMaxSize: thumbnail_max_size,
+            thumbnailQuality: thumbnail_quality,
+          });
+        case 'get_random_photos_thumbnails':
+          return await this.getRandomPhotos({
+            limit,
+            thumbnails: true,
+            thumbnailMaxSize: thumbnail_max_size,
+            thumbnailQuality: thumbnail_quality,
+          });
         case 'export_photo':
           return await this.exportPhoto(photo_name, export_path);
         case 'get_photo_info':
@@ -432,6 +449,53 @@ export class PhotosTool extends BaseAppleTool {
     }
 
     return this.formatSuccessResult(`**Recent Photos**\n\n${result.output}`);
+  }
+
+  private async getRandomPhotos(options: {
+    limit: number;
+    thumbnails: boolean;
+    thumbnailMaxSize?: number;
+    thumbnailQuality?: number;
+  }): Promise<CallToolResult> {
+    const safeLimit = Math.max(1, Math.min(Number(options.limit) || 5, 20));
+    const photos = await sampleRandomPhotos({
+      count: safeLimit,
+      thumbnails: options.thumbnails,
+      thumbnailMaxSize:
+        typeof options.thumbnailMaxSize === 'number' && Number.isFinite(options.thumbnailMaxSize)
+          ? options.thumbnailMaxSize
+          : undefined,
+      thumbnailQuality:
+        typeof options.thumbnailQuality === 'number' && Number.isFinite(options.thumbnailQuality)
+          ? options.thumbnailQuality
+          : undefined,
+      preferRecent: true,
+    });
+
+    if (photos.length === 0) {
+      return this.createSuccessResult(
+        {
+          photos: [],
+          success: true,
+          operation: options.thumbnails ? 'get_random_photos_thumbnails' : 'get_random_photos',
+        },
+        options.thumbnails
+          ? 'No random photos found for thumbnail sampling.'
+          : 'No random photos found.'
+      );
+    }
+
+    const messagePrefix = options.thumbnails
+      ? `Sampled ${photos.length} random photos with compressed thumbnails`
+      : `Sampled ${photos.length} random photos`;
+    return this.createSuccessResult(
+      {
+        photos,
+        success: true,
+        operation: options.thumbnails ? 'get_random_photos_thumbnails' : 'get_random_photos',
+      },
+      `${messagePrefix} (slight recency preference).`
+    );
   }
 
   private async exportPhoto(photoName: string, exportPath: string): Promise<CallToolResult> {

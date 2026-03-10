@@ -34,7 +34,6 @@ import {
 } from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
-import { sampleRecentLibraryPhotos } from './new-chat-photo-sampler';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
@@ -3558,18 +3557,6 @@ const registerAppLevelIpcHandlers = () => {
       return app.getVersion();
     }
   });
-
-  ipcMain.handle(
-    'new-chat:sample-photo-library',
-    async (_event: IpcMainInvokeEvent, args: { count?: number } | undefined) => {
-      const requestedCount =
-        args && typeof args === 'object' && typeof args.count === 'number' ? args.count : undefined;
-      return {
-        success: true,
-        items: sampleRecentLibraryPhotos({ count: requestedCount }),
-      };
-    }
-  );
 
   // Focus handler (for OAuth success page)
   ipcMain.removeHandler('app:focus');
