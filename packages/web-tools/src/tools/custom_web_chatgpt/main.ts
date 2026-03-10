@@ -12,6 +12,10 @@ import { resolveDownloadStreamId } from './download-stream';
 import { resolveChatgptDownloadCandidates } from './download-url';
 import { assistantTextLooksInProgress, shouldAbortForInProgressState } from './status-heuristics';
 import { browserFileSelectResultLooksSuccessful } from './upload-submit-heuristics';
+import { runCheckLoginAction } from './actions/check-login';
+import { runCheckResultAction } from './actions/check-result';
+import { runUploadImageAction } from './actions/upload-image';
+import { runSubmitPromptAction } from './actions/submit-prompt';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
@@ -20,7 +24,27 @@ import * as os from 'os';
 
 const execFileAsync = promisify(execFile);
 
-type ChatgptAction = ChatgptToolInput['action'] | 'google_login_assist' | 'list_google_accounts';
+type ChatgptAction =
+  | ChatgptToolInput['action']
+  | 'google_login_assist'
+  | 'list_google_accounts'
+  | 'check_login'
+  | 'check_result'
+  | 'attach_file'
+  | 'type_message'
+  | 'send'
+  | 'upload_image'
+  | 'submit_prompt'
+  | 'upload_image_only'
+  | 'submit_prompt_only'
+  | 'generate_image'
+  | 'edit_image';
+type LegacyChatgptActionAlias =
+  | 'upload_image'
+  | 'submit_prompt'
+  | 'upload_image_only'
+  | 'submit_prompt_only';
+type CanonicalChatgptAction = Exclude<ChatgptAction, LegacyChatgptActionAlias>;
 
 type NavigationResult = {
   windowId: string;
@@ -56,8 +80,12 @@ type BrowserTabSummary = {
 
 const CHATGPT_LOGIN_HINT =
   'Hint: make sure you are logged in to chatgpt.com in the opened browser window.';
-const THREE_JS_3D_FALLBACK_HINT =
-  'Fallback hint: if 3D web tools keep failing, create the model directly in Three.js (legacy fallback).';
+
+const canonicalizeChatgptAction = (action: ChatgptAction): CanonicalChatgptAction => {
+  if (action === 'upload_image' || action === 'upload_image_only') return 'attach_file';
+  if (action === 'submit_prompt' || action === 'submit_prompt_only') return 'type_message';
+  return action as CanonicalChatgptAction;
+};
 
 const withChatgptFailureHints = (message: unknown, action?: ChatgptAction | 'open'): string => {
   const base = String(message ?? 'unknown_error').trim() || 'unknown_error';
@@ -72,12 +100,6 @@ const withChatgptFailureHints = (message: unknown, action?: ChatgptAction | 'ope
     )
   ) {
     result = `${result} ${CHATGPT_LOGIN_HINT}`;
-  }
-  if (action === 'edit_image') {
-    const fallbackLowered = result.toLowerCase();
-    if (!(fallbackLowered.includes('three.js') || fallbackLowered.includes('3js'))) {
-      result = `${result} ${THREE_JS_3D_FALLBACK_HINT}`;
-    }
   }
   return result;
 };
@@ -382,21 +404,49 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
 };
-type NormalizedInput = ChatgptToolInput & {
-  action: ChatgptAction;
+type NormalizedInput = Omit<ChatgptToolInput, 'action'> & {
+  action: CanonicalChatgptAction;
   waitMs: number;
   resultWaitMs: number;
   returnView: boolean;
   openFirst: boolean;
   continueUrl?: string;
   forceRelogin: boolean;
+  tabId?: number;
+};
+
+const parseTabId = (value: unknown): number | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (/^browser-tab:(\d+)$/i.test(trimmed)) {
+      return Number(trimmed.replace(/^browser-tab:/i, ''));
+    }
+    if (/^\d+$/.test(trimmed)) {
+      return Number(trimmed);
+    }
+  }
+  return undefined;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
-  const action = (parseString(raw.action) || 'open') as ChatgptAction;
+  const parsedAction = (parseString(raw.action) || 'open') as ChatgptAction;
   const allowed: ChatgptAction[] = [
     'open',
     'ask',
+    'send',
+    'type_message',
+    'attach_file',
+    'check_login',
+    'check_result',
+    // Legacy aliases retained for backward compatibility and normalized below.
+    'upload_image',
+    'submit_prompt',
+    'upload_image_only',
+    'submit_prompt_only',
     'generate_image',
     'edit_image',
     'search_conversations',
@@ -405,9 +455,10 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'google_login_assist',
     'list_google_accounts',
   ];
-  if (!allowed.includes(action)) {
-    throw new Error(`Unsupported action "${action}".`);
+  if (!allowed.includes(parsedAction)) {
+    throw new Error(`Unsupported action "${parsedAction}".`);
   }
+  const action = canonicalizeChatgptAction(parsedAction);
 
   const waitMs = parseNumber(raw.waitMs);
   const resultWaitMs = parseNumber(raw.resultWaitMs);
@@ -428,6 +479,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     continueUrl: parseString((raw as any).continueUrl),
     forceRelogin: parseBoolean((raw as any).forceRelogin) ?? false,
     windowId: parseString(raw.windowId),
+    tabId: parseTabId((raw as any).tabId),
     browserType: parseString(raw.browserType) as ChatgptToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
@@ -445,12 +497,15 @@ const navigateTo = async (
   input: NormalizedInput,
   reason: string
 ): Promise<NavigationResult> => {
-  const explicitBrowserTargetProvided = Boolean(input.windowId);
+  const explicitBrowserTargetProvided = Boolean(input.windowId || input.tabId !== undefined);
   const trackedTarget =
     input.windowId && trackedTabIdsByWindowId.has(input.windowId)
       ? buildBrowserTargetArgs(input.windowId)
-      : input.windowId
-        ? { windowId: input.windowId }
+      : input.windowId || input.tabId !== undefined
+        ? {
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.tabId !== undefined ? { tabId: input.tabId } : {}),
+          }
         : {};
   const navResponse = await runTool({
     toolName: 'p1_browser',
@@ -479,21 +534,29 @@ const navigateTo = async (
     }
   }
 
-  const windowId = parseString((navResult as any)?.windowId) || input.windowId;
+  const windowId =
+    parseString((navResult as any)?.windowId) ||
+    input.windowId ||
+    (input.tabId !== undefined ? String(input.tabId) : undefined);
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
   const tabs = await listBrowserTabs(windowId);
-  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
-    preferNewestMatch: !explicitBrowserTargetProvided,
-  });
-  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
+  const explicitTab =
+    input.tabId !== undefined ? tabs.find(tab => tab.tabId === input.tabId) : undefined;
+  const trackedTab =
+    explicitTab ||
+    selectTrackedTab(tabs, parseString(navResult.url) || url, {
+      preferNewestMatch: !explicitBrowserTargetProvided,
+    });
+  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId ?? input.tabId);
   if (typeof tabId !== 'number') {
     throw new Error('ChatGPT navigation did not resolve a target tab.');
   }
-  if (!matchesContinueUrlHost(trackedTab?.url, url)) {
+  const resolvedTab = trackedTab ?? tabs.find(tab => tab.tabId === tabId);
+  if (resolvedTab && !matchesContinueUrlHost(resolvedTab.url, url)) {
     throw new Error(
-      `ChatGPT navigation landed on an unexpected tab (${trackedTab?.url || 'unknown URL'}).`
+      `ChatGPT navigation landed on an unexpected tab (${resolvedTab.url || 'unknown URL'}).`
     );
   }
 
@@ -501,8 +564,8 @@ const navigateTo = async (
     windowId,
     tabId,
     appId: parseString((navResult as any)?.appId),
-    url: parseString((navResult as any)?.url) || trackedTab?.url || url,
-    title: parseString((navResult as any)?.title) || trackedTab?.title,
+    url: parseString((navResult as any)?.url) || resolvedTab?.url || url,
+    title: parseString((navResult as any)?.title) || resolvedTab?.title,
     capturePath: parseString((navResult as any)?.capturePath),
     screenshotPath: parseString((navResult as any)?.screenshotPath),
   };
@@ -857,7 +920,41 @@ const didPromptSubmit = (
   if (baseline.inputLength > 0 && current.inputLength === 0) {
     return true;
   }
+  if (current.inputLength === 0 && prompt.trim().length > 0) {
+    return true;
+  }
   return false;
+};
+
+const detectAssistantResponseActive = async (windowId: string): Promise<boolean> => {
+  const script = `(() => {
+  const selectors = [
+    'button[aria-label*="Stop" i]',
+    'button[aria-label*="Cancel" i]',
+    'button[data-testid*="stop" i]',
+    '[data-testid*="typing" i]',
+    '[data-testid*="stream" i]',
+    '[aria-live="polite"] [data-testid*="cursor" i]',
+    '[role="progressbar"]'
+  ];
+  for (const sel of selectors) {
+    const node = document.querySelector(sel);
+    if (!node) continue;
+    if (!(node instanceof HTMLElement)) return true;
+    const style = window.getComputedStyle(node);
+    if (style.display !== 'none' && style.visibility !== 'hidden') {
+      const rect = node.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return true;
+    }
+  }
+  return false;
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Detect active ChatGPT assistant response'
+  );
+  return result === true;
 };
 
 const sendPrompt = async (windowId: string, prompt: string) => {
@@ -866,6 +963,7 @@ const sendPrompt = async (windowId: string, prompt: string) => {
   const promptNeedle = normalizeForMatch(prompt).slice(0, 48);
   const verifyPromptSubmission = async (
     baseline: ComposerState,
+    baselineResponseActive: boolean,
     timeoutMs: number
   ): Promise<ComposerState | null> => {
     const verifyDeadline = Date.now() + timeoutMs;
@@ -873,6 +971,10 @@ const sendPrompt = async (windowId: string, prompt: string) => {
       const state = await getComposerState(windowId);
       lastState = state;
       if (didPromptSubmit(prompt, baseline, state)) {
+        return state;
+      }
+      const responseActive = await detectAssistantResponseActive(windowId).catch(() => false);
+      if (!baselineResponseActive && responseActive) {
         return state;
       }
       await sleep(650);
@@ -905,6 +1007,7 @@ const sendPrompt = async (windowId: string, prompt: string) => {
 
   for (let attempt = 1; attempt <= attemptLimit; attempt += 1) {
     const baseline = await getComposerState(windowId);
+    const baselineResponseActive = await detectAssistantResponseActive(windowId).catch(() => false);
     lastState = baseline;
     if (!baseline.hasInput) {
       await sleep(600);
@@ -948,7 +1051,7 @@ const sendPrompt = async (windowId: string, prompt: string) => {
       continue;
     }
 
-    const verifiedState = await verifyPromptSubmission(baseline, 12_000);
+    const verifiedState = await verifyPromptSubmission(baseline, baselineResponseActive, 14_000);
     if (verifiedState) {
       return {
         sent: true,
@@ -970,7 +1073,11 @@ const sendPrompt = async (windowId: string, prompt: string) => {
     ) {
       const browserFallback = await submitPromptWithBrowserEnter();
       if (browserFallback.sent) {
-        const browserVerifiedState = await verifyPromptSubmission(baseline, 12_000);
+        const browserVerifiedState = await verifyPromptSubmission(
+          baseline,
+          baselineResponseActive,
+          14_000
+        );
         if (browserVerifiedState) {
           return {
             sent: true,
@@ -1838,6 +1945,24 @@ const waitForGeneratedImage = async (
       };
     }
 
+    // If generation and assistant are both idle but no new candidate or fresh URL has appeared,
+    // the baseline already contains the final image URL. Return early so the outer flow can
+    // fall back to the pre-confirmation candidate instead of timing out.
+    if (
+      readyForDownload &&
+      !lastCandidateSignature &&
+      !urlsSignature &&
+      now - startedAt >= settleMs + idleMs
+    ) {
+      return {
+        media: lastMedia,
+        candidate: undefined,
+        assistantText: lastAssistantText,
+        assistantPending: currentAssistantPending,
+        generationActive: currentGenerationActive,
+      };
+    }
+
     // Helpful for debugging CI/dev hangs without being too spammy.
     if (now - lastLogAt > 12000) {
       lastLogAt = now;
@@ -2396,7 +2521,7 @@ const dispatchDomClick = async (
 
 const clickLoginButton = async (
   windowId: string
-): Promise<{ clicked: boolean; label?: string | null }> => {
+): Promise<{ clicked: boolean; label: string | null }> => {
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
   const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
@@ -2504,7 +2629,7 @@ const clickLoginButton = async (
     }
     await sleep(700);
   }
-  return { clicked: false };
+  return { clicked: false, label: null };
 };
 
 const clickContinueWithProvider = async (
@@ -3174,6 +3299,39 @@ const runListGoogleAccounts = async (
   };
 };
 
+const runSendAction = async (windowId: string, input: NormalizedInput) => {
+  if (!input.prompt) {
+    throw new Error('prompt is required for send action.');
+  }
+
+  const result: Record<string, unknown> = {
+    action: 'send',
+  };
+
+  await ensureImagesMode(windowId);
+  await sleep(600);
+
+  if (input.imageFilePath) {
+    const attachResult = await runUploadImageAction(windowId, input.imageFilePath, {
+      ensureImagesMode,
+      sleep,
+      ensureFileInputVisible,
+      clearComposerAttachments,
+      getComposerState,
+      uploadFile,
+      uploadSelectionLooksValid,
+      waitForUploadQueue,
+    });
+    result.attachFileResult = attachResult;
+    await sleep(300);
+  }
+
+  const typeMessageResult = await runSubmitPromptAction(windowId, input.prompt, sendPrompt);
+  result.typeMessageResult = typeMessageResult;
+  result.responseStarted = await detectAssistantResponseActive(windowId).catch(() => false);
+  return result;
+};
+
 const run = async () => {
   resetWebToolRuntimeState();
   trackedTabIdsByWindowId.clear();
@@ -3186,7 +3344,12 @@ const run = async () => {
   const targetUrl =
     input.action === 'open_settings'
       ? `${BASE_URL}/settings`
-      : input.action === 'generate_image' || input.action === 'edit_image'
+      : input.action === 'generate_image' ||
+          input.action === 'edit_image' ||
+          input.action === 'send' ||
+          input.action === 'type_message' ||
+          input.action === 'attach_file' ||
+          input.action === 'check_result'
         ? `${BASE_URL}/images`
         : BASE_URL;
   const nav = await navigateTo(targetUrl, input, 'Open ChatGPT');
@@ -3202,17 +3365,8 @@ const run = async () => {
   let downloadedImagePath: string | undefined;
   let downloadedImageSource: string | undefined;
 
-  if (input.action === 'open') {
-    const loginState = await checkChatgptLoginState(nav.windowId).catch(() => ({
-      loggedOut: false,
-      reason: 'login_state_unavailable',
-    }));
-    data = {
-      loggedOut: loginState.loggedOut,
-      loginReason: loginState.reason || null,
-      ready: !loginState.loggedOut,
-      needsLogin: loginState.loggedOut,
-    };
+  if (input.action === 'open' || input.action === 'check_login') {
+    data = await runCheckLoginAction(nav.windowId, checkChatgptLoginState);
   } else if (input.action === 'new_chat') {
     data = await openNewChat(nav.windowId);
   } else if (input.action === 'ask') {
@@ -3225,6 +3379,38 @@ const run = async () => {
         `Failed to submit prompt in ChatGPT ask flow: ${JSON.stringify(data || {}).slice(0, 500)}`
       );
     }
+  } else if (input.action === 'check_result') {
+    const result = await runCheckResultAction(nav.windowId, {
+      extractMedia: async windowId =>
+        (await extractMedia(windowId)) as { imageUrls: string[]; assistantText?: string },
+      extractLatestAssistantImageCandidate: async windowId =>
+        (await extractLatestAssistantImageCandidate(windowId)) as {
+          assistantText?: string;
+          assistantPending?: boolean;
+          generationActive?: boolean;
+          candidate?: { src?: string; href?: string; width?: number; height?: number };
+        },
+      shouldAbortForInProgressState,
+      assistantTextLooksInProgress,
+    });
+    imageUrls = result.imageUrls;
+    assistantText = result.assistantText;
+    data = result.data as any;
+  } else if (input.action === 'attach_file') {
+    data = (await runUploadImageAction(nav.windowId, input.imageFilePath, {
+      ensureImagesMode,
+      sleep,
+      ensureFileInputVisible,
+      clearComposerAttachments,
+      getComposerState,
+      uploadFile,
+      uploadSelectionLooksValid,
+      waitForUploadQueue,
+    })) as any;
+  } else if (input.action === 'type_message') {
+    data = (await runSubmitPromptAction(nav.windowId, input.prompt, sendPrompt)) as any;
+  } else if (input.action === 'send') {
+    data = await runSendAction(nav.windowId, input);
   } else if (input.action === 'generate_image' || input.action === 'edit_image') {
     if (!input.prompt && !resumeExistingEdit) {
       throw new Error('prompt is required for generate_image/edit_image actions.');
@@ -3254,54 +3440,26 @@ const run = async () => {
     await ensureImagesMode(nav.windowId);
     await sleep(750);
 
-    phase = 'ensure_image_generator_ui';
-    const imageUi = await ensureFileInputVisible(nav.windowId);
-    data = { ...(data || {}), imageUi };
-    const uploadSelector =
-      imageUi && typeof imageUi === 'object' && typeof (imageUi as any).selector === 'string'
-        ? ((imageUi as any).selector as string)
-        : null;
-    await sleep(250);
-
     if (usesReferenceImage) {
-      phase = 'upload_file';
-      const clearedAttachments = await clearComposerAttachments(nav.windowId);
-      if (clearedAttachments.removed > 0) {
-        await sleep(350);
+      phase = 'attach_file';
+      const referenceImagePath = input.imageFilePath;
+      if (!referenceImagePath) {
+        throw new Error('Reference image path missing for edit_image upload flow.');
       }
-      const beforeUploadState = await getComposerState(nav.windowId);
-      const beforeUploadAttachmentCount = beforeUploadState.attachmentCount;
-      const uploadResult = await uploadFile(nav.windowId, input.imageFilePath, uploadSelector);
-      const uploadSelectionVerified = uploadSelectionLooksValid(
-        uploadResult as Record<string, unknown>,
-        path.basename(input.imageFilePath)
-      );
-      const uploadQueue = await waitForUploadQueue(
-        nav.windowId,
-        beforeUploadAttachmentCount,
-        25000
-      );
+      const attachFileResult = await runUploadImageAction(nav.windowId, referenceImagePath, {
+        ensureImagesMode,
+        sleep,
+        ensureFileInputVisible,
+        clearComposerAttachments,
+        getComposerState,
+        uploadFile,
+        uploadSelectionLooksValid,
+        waitForUploadQueue,
+      });
       data = {
         ...(data || {}),
-        clearedAttachments,
-        uploadResult: JSON.stringify(uploadResult),
-        uploadQueue: {
-          ...uploadQueue,
-          acceptedViaFileSelection: uploadSelectionVerified && !uploadQueue.ok,
-        },
+        attachFileResult,
       };
-      if (!uploadQueue.ok) {
-        if (uploadQueue.duplicateUploadWarning) {
-          throw new Error(
-            'ChatGPT rejected the uploaded image as a duplicate (for example: "Try uploading something new."). Cleared existing attachments but upload was still not accepted.'
-          );
-        }
-        if (!uploadSelectionVerified) {
-          throw new Error(
-            `ChatGPT did not queue the uploaded image (baseline=${uploadQueue.baselineAttachmentCount}, final=${uploadQueue.finalAttachmentCount}, pending=${uploadQueue.sawPendingUpload}).`
-          );
-        }
-      }
       await sleep(400);
     }
 
@@ -3314,14 +3472,9 @@ const run = async () => {
     if (resumeExistingEdit) {
       data = { ...(data || {}), resumeExistingEdit: true };
     } else {
-      phase = 'send_prompt';
-      const sendResult = await sendPrompt(nav.windowId, input.prompt || '');
-      data = { ...(data || {}), sendResult: JSON.stringify(sendResult) };
-      if (!sendResult || typeof sendResult !== 'object' || (sendResult as any).sent !== true) {
-        throw new Error(
-          `Failed to submit prompt in ChatGPT ${input.action} flow: ${JSON.stringify(sendResult || {}).slice(0, 500)}`
-        );
-      }
+      phase = 'type_message';
+      const typeMessageResult = await runSubmitPromptAction(nav.windowId, input.prompt, sendPrompt);
+      data = { ...(data || {}), typeMessageResult };
     }
 
     const remainingForGeneration = Math.max(0, overallDeadline - Date.now());
@@ -3393,12 +3546,14 @@ const run = async () => {
           confirmBaseline,
           { settleMs: 10_000, idleMs: 4000, requireGenerationIdle: true }
         );
+        // Always update generation/assistant state from the confirmation wait, even if no new
+        // candidate appeared — the outer flow uses the original candidate in that case.
+        generationActive = Boolean(confirmed.generationActive);
+        assistantPending = Boolean(confirmed.assistantPending);
         if (confirmed.candidate?.src) {
           candidate = confirmed.candidate;
           imageUrls = confirmed.media.imageUrls;
           assistantText = confirmed.assistantText || confirmed.media.assistantText;
-          generationActive = Boolean(confirmed.generationActive);
-          assistantPending = Boolean(confirmed.assistantPending);
         }
       }
     }
@@ -3558,6 +3713,7 @@ const run = async () => {
     url: nav.url,
     title: nav.title,
     windowId: nav.windowId,
+    tabId: nav.tabId !== undefined ? String(nav.tabId) : undefined,
     appId: nav.appId,
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,

@@ -14,6 +14,13 @@
  */
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { runViewAction } from './actions/view';
+import { runLaunchAgentAction } from './actions/launch-agent';
+import { runExecuteJsAction } from './actions/execute-js';
+import { runViewLogsAction } from './actions/view-logs';
+import { runClickAction } from './actions/click';
+import { runTypeAction } from './actions/type';
+import { runOpenAction } from './actions/open';
 
 type AglitAction = 'view' | 'launch_agent' | 'execute_js' | 'view_logs' | 'click' | 'type' | 'open';
 
@@ -477,86 +484,44 @@ async function main(): Promise<void> {
   try {
     switch (input.action) {
       case 'open': {
-        const openResult = await openApp(input);
-        output = {
-          ...output,
-          success: true,
-          windowId: openResult.windowId,
-        };
+        const actionOutput = await runOpenAction({ input, openApp });
+        output = { ...output, ...actionOutput };
         break;
       }
 
       case 'view': {
-        const viewResult = await viewApp(input);
-        output = {
-          ...output,
-          success: true,
-          windowId: viewResult.windowId,
-          elements: viewResult.elements.slice(0, 50), // Limit output size
-          agents: viewResult.agents,
-          indexPath: viewResult.indexPath,
-          indexUri: viewResult.indexUri,
-          elementCount: viewResult.elements.length,
-        };
+        const actionOutput = await runViewAction({ input, viewApp });
+        output = { ...output, ...actionOutput };
         break;
       }
 
       case 'launch_agent': {
-        const launchResult = await launchAgent(input);
-        output = {
-          ...output,
-          success: launchResult.success,
-          launchedAgent: launchResult.success
-            ? { name: launchResult.name, id: launchResult.id }
-            : undefined,
-          error: launchResult.error,
-        };
+        const actionOutput = await runLaunchAgentAction({ input, launchAgent });
+        output = { ...output, ...actionOutput };
         break;
       }
 
       case 'execute_js': {
-        const jsResult = await executeJs(input);
-        output = {
-          ...output,
-          success: !jsResult.error,
-          jsResult: jsResult.result,
-          consoleLogs: jsResult.consoleLogs,
-          error: jsResult.error,
-        };
+        const actionOutput = await runExecuteJsAction({ input, executeJs });
+        output = { ...output, ...actionOutput };
         break;
       }
 
       case 'view_logs': {
-        const logsResult = await viewLogs(input);
-        output = {
-          ...output,
-          success: !logsResult.error,
-          logs: logsResult.logs,
-          rawText: logsResult.rawText,
-          error: logsResult.error,
-        };
+        const actionOutput = await runViewLogsAction({ input, viewLogs });
+        output = { ...output, ...actionOutput };
         break;
       }
 
       case 'click': {
-        const clickResult = await clickElement(input);
-        output = {
-          ...output,
-          success: !clickResult.error,
-          clickedElement: clickResult.clicked,
-          error: clickResult.error,
-        };
+        const actionOutput = await runClickAction({ input, clickElement });
+        output = { ...output, ...actionOutput };
         break;
       }
 
       case 'type': {
-        const typeResult = await typeText(input);
-        output = {
-          ...output,
-          success: !typeResult.error,
-          typedText: typeResult.typed,
-          error: typeResult.error,
-        };
+        const actionOutput = await runTypeAction({ input, typeText });
+        output = { ...output, ...actionOutput };
         break;
       }
 

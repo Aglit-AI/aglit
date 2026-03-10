@@ -2,6 +2,18 @@
 import type { GoogleToolInput, GoogleToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runSearchImagesAction } from './actions/search-images';
+import { runSearchNewsAction } from './actions/search-news';
+import { runLatestNewsAction } from './actions/latest-news';
+import { runSearchMapsAction } from './actions/search-maps';
+import { runOpenGmailAction } from './actions/open-gmail';
+import { runOpenCalendarAction } from './actions/open-calendar';
+import { runSwitchAccountAction } from './actions/switch-account';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
+import { runClickContinueWithGoogleAction } from './actions/click-continue-with-google';
 
 type GoogleAction =
   | GoogleToolInput['action']
@@ -67,6 +79,14 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
 };
+
+const stringifyRecord = (value: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      typeof entry === 'string' ? entry : JSON.stringify(entry),
+    ])
+  );
 
 type NormalizedInput = Omit<GoogleToolInput, 'action'> & {
   action: GoogleAction;
@@ -376,41 +396,18 @@ const run = async () => {
   logs.push(`Action: ${input.action}`);
   if (input.query) logs.push(`Query: ${input.query}`);
 
-  let targetUrl = BASE_URL;
-  if (
-    input.action === 'search' ||
-    input.action === 'search_images' ||
-    input.action === 'search_news'
-  ) {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    if (input.action === 'search_images') {
-      targetUrl = buildImageSearchUrl(input.query);
-    } else if (input.action === 'search_news') {
-      targetUrl = buildNewsSearchUrl(input.query);
-    } else {
-      targetUrl = buildSearchUrl(input.query);
-    }
-  } else if (input.action === 'latest_news') {
-    targetUrl = NEWS_TOP_STORIES_URL;
-  } else if (input.action === 'search_maps') {
-    if (!input.query) {
-      throw new Error('query is required for search_maps action.');
-    }
-    targetUrl = buildMapsSearchUrl(input.query);
-  } else if (input.action === 'open_gmail') {
-    targetUrl = 'https://mail.google.com';
-  } else if (input.action === 'open_calendar') {
-    targetUrl = 'https://calendar.google.com';
-  } else if (input.action === 'switch_account') {
-    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(BASE_URL)}`;
-  } else if (input.action === 'google_login_assist') {
-    const continueUrl = input.continueUrl || BASE_URL;
-    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`;
-  } else if (input.action === 'click_continue_with_google' && !input.windowId) {
+  if (input.action === 'click_continue_with_google' && !input.windowId) {
     throw new Error('windowId is required for click_continue_with_google action.');
   }
+  const targetUrl = resolveTargetUrl(
+    input,
+    BASE_URL,
+    NEWS_TOP_STORIES_URL,
+    buildSearchUrl,
+    buildImageSearchUrl,
+    buildNewsSearchUrl,
+    buildMapsSearchUrl
+  );
 
   let nav: NavigationResult;
   if (input.action === 'click_continue_with_google' && input.windowId) {
@@ -433,22 +430,39 @@ const run = async () => {
     await sleep(input.waitMs);
     logs.push(`Waited ${input.waitMs}ms for page settle.`);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
+  if (input.action === 'search_images') await runSearchImagesAction();
+  if (input.action === 'search_news') await runSearchNewsAction();
+  if (input.action === 'latest_news') await runLatestNewsAction();
+  if (input.action === 'search_maps') await runSearchMapsAction();
+  if (input.action === 'open_gmail') await runOpenGmailAction();
+  if (input.action === 'open_calendar') await runOpenCalendarAction();
+  if (input.action === 'switch_account') await runSwitchAccountAction();
+  if (input.action === 'google_login_assist') await runGoogleLoginAssistAction();
 
   if (input.action === 'click_continue_with_google') {
-    const clickResult = await clickContinueWithGoogleButton(nav.windowId);
+    const clickResultRaw = await runClickContinueWithGoogleAction(
+      nav.windowId,
+      clickContinueWithGoogleButton
+    );
+    const clickResult =
+      clickResultRaw && typeof clickResultRaw === 'object'
+        ? (clickResultRaw as Record<string, unknown>)
+        : {};
     data.googleLoginClick = clickResult;
-    if (!clickResult?.ok) {
+    if (clickResult.ok !== true) {
       throw new Error(
-        clickResult?.reason || 'Unable to find a visible "Continue with Google" button.'
+        String(clickResult.reason || 'Unable to find a visible "Continue with Google" button.')
       );
     }
     logs.push(
-      `Clicked Google login button (${String(clickResult?.label || clickResult?.selector || 'unknown')}).`
+      `Clicked Google login button (${String(clickResult.label || clickResult.selector || 'unknown')}).`
     );
-    if (typeof clickResult?.url === 'string' && clickResult.url.trim().length > 0) {
+    if (typeof clickResult.url === 'string' && clickResult.url.trim().length > 0) {
       outputUrl = clickResult.url;
     }
-    if (typeof clickResult?.title === 'string' && clickResult.title.trim().length > 0) {
+    if (typeof clickResult.title === 'string' && clickResult.title.trim().length > 0) {
       outputTitle = clickResult.title;
     }
 
@@ -499,7 +513,21 @@ const run = async () => {
   data.elapsedMs = Date.now() - startedAt;
   logs.push(`Completed action in ${Number(data.elapsedMs || 0)}ms.`);
 
-  const output: GoogleToolOutput & { data?: Record<string, unknown>; debugHint?: string } = {
+  const outputData: Record<string, unknown> = {
+    ...data,
+    logs: logs.join('\n'),
+    windowId: nav.windowId,
+    actionUrl: outputUrl,
+    ...(input.action === 'google_login_assist'
+      ? {
+          loginAssist: 'google_account_chooser_opened',
+          continueUrl: input.continueUrl || BASE_URL,
+          needsUserAction: true,
+        }
+      : {}),
+  };
+
+  const output: GoogleToolOutput & { data?: Record<string, string>; debugHint?: string } = {
     success: true,
     action: input.action,
     query: input.query,
@@ -510,19 +538,7 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
-    data: {
-      ...data,
-      logs,
-      windowId: nav.windowId,
-      actionUrl: outputUrl,
-      ...(input.action === 'google_login_assist'
-        ? {
-            loginAssist: 'google_account_chooser_opened',
-            continueUrl: input.continueUrl || BASE_URL,
-            needsUserAction: true,
-          }
-        : {}),
-    },
+    data: stringifyRecord(outputData),
     debugHint:
       'Treat pageHint.htmlHint as a navigation/context hint only; avoid brittle full-HTML parsing for final answers.',
   };

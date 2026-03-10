@@ -1,6 +1,8 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runAskAction } from './actions/ask';
 
 type BrowserType = 'chrome' | 'safari' | 'firefox' | 'edge';
 type GoogleAnalyticsAction = 'ask';
@@ -1506,7 +1508,7 @@ const pollAdvisorResponse = async (
 const run = async () => {
   const runStartedAt = Date.now();
   const input = normalizeInput(resolveToolInput());
-  const targetUrl = buildTargetUrl(input.propertyId);
+  const targetUrl = resolveTargetUrl(input.propertyId, buildTargetUrl);
 
   let nav: NavigationResult | null = null;
   try {
@@ -1526,6 +1528,7 @@ const run = async () => {
 
   // Wait for the page to fully load (GA is a heavy SPA)
   await sleep(input.waitMs);
+  await runAskAction();
 
   // Submit the user query directly to Analytics Advisor.
   const submitResult = await openAndSubmitQuery(nav.windowId, input.query);

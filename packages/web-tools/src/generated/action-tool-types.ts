@@ -9,6 +9,8 @@ export interface AmazonToolInput {
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -26,6 +28,8 @@ export interface AmazonToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -48,6 +52,8 @@ export interface BlockchainExplorerInput {
   limit?: number;
   /** Reuse existing browser window. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Keep browser open after scraping (default: false). */
   keepOpen?: boolean;
 }
@@ -62,6 +68,8 @@ export interface BlockchainExplorerOutput {
   transactions?: ExplorerTransaction[];
   total?: number;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   explorerUrl?: string;
   error?: string;
 }
@@ -81,17 +89,22 @@ export interface ChatgptToolInput {
   /** Action to perform on ChatGPT. */
   action:
     | 'open'
+    | 'check_login'
     | 'ask'
+    | 'send'
+    | 'type_message'
+    | 'attach_file'
     | 'generate_image'
     | 'edit_image'
+    | 'check_result'
     | 'search_conversations'
     | 'new_chat'
     | 'open_settings'
     | 'google_login_assist'
     | 'list_google_accounts';
-  /** Prompt to send for ask/generate_image/edit_image actions. If a reference image is provided, generate_image and edit_image both use the image-editing flow. For image-to-3D prep, include explicit instructions to remove background (transparent PNG), isolate only the subject, remove non-subject accessories (e.g., lanyards/straps), keep full body visible and centered, and normalize to a neutral front-facing T-pose-like stance when applicable. */
+  /** Prompt to send for ask/send/type_message/generate_image/edit_image actions. If a reference image is provided, generate_image and edit_image both use the image-editing flow. For image-to-3D prep, include explicit instructions to remove background (transparent PNG), isolate only the subject, remove non-subject accessories (e.g., lanyards/straps), keep full body visible and centered, and normalize to a neutral front-facing T-pose-like stance when applicable. */
   prompt?: string;
-  /** Absolute file path to an image to upload for generate_image/edit_image. Optional when resuming an in-progress edit in the same ChatGPT Images session. */
+  /** Absolute file path to an image to upload for attach_file/send/generate_image/edit_image. Optional when resuming an in-progress edit in the same ChatGPT Images session. */
   imageFilePath?: string;
   /** Optional list of absolute file paths to reference images. The first usable path is treated the same as imageFilePath. */
   referenceImagePaths?: string[];
@@ -103,6 +116,8 @@ export interface ChatgptToolInput {
   continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -123,6 +138,8 @@ export interface ChatgptToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -164,6 +181,8 @@ export interface ClaudeToolInput {
   continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -182,6 +201,8 @@ export interface ClaudeToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -216,6 +237,8 @@ export interface CloudflareToolInput {
   domain?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -234,6 +257,8 @@ export interface CloudflareToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -250,6 +275,8 @@ export interface CnnToolInput {
   action: 'open' | 'latest_news';
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -266,6 +293,8 @@ export interface CnnToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -293,6 +322,8 @@ export interface ConfluenceToolInput {
   pagePath?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -314,6 +345,8 @@ export interface ConfluenceToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -332,6 +365,8 @@ export interface CrunchyrollToolInput {
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -363,6 +398,8 @@ export interface CrunchyrollToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -432,6 +469,8 @@ export interface DatadogToolInput {
   keyScopes?: string[];
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -483,6 +522,8 @@ export interface DoordashToolInput {
   page?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -498,6 +539,8 @@ export interface DoordashToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -563,6 +606,8 @@ export interface FacebookToolInput {
   maxResults?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -584,6 +629,8 @@ export interface FacebookToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -605,6 +652,8 @@ export interface FacebookFriendsInput {
   maxResults?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -628,6 +677,8 @@ export interface FacebookFriendsOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -656,6 +707,8 @@ export interface FacebookMessageInput {
   messageText?: string;
   /** Dedicated Facebook tab window ID. Required for send_message; obtain it from open_profile. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -676,6 +729,8 @@ export interface FacebookMessageOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -693,6 +748,8 @@ export interface FoxnewsToolInput {
   action: 'open' | 'latest_news';
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -709,6 +766,8 @@ export interface FoxnewsToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -725,19 +784,23 @@ export interface GeminiToolInput {
   /** Action to perform on Gemini. */
   action:
     | 'open'
+    | 'check_login'
     | 'ask'
     | 'send_chat'
     | 'generate_image'
     | 'attach_image'
+    | 'check_result'
+    | 'upload_image'
+    | 'submit_prompt'
     | 'cdp_click_demo'
     | 'check_status'
     | 'search_conversations'
     | 'new_chat'
     | 'open_settings'
     | 'google_login_assist';
-  /** Prompt to send for ask/send_chat/generate_image/attach_image actions. */
+  /** Prompt to send for ask/send_chat/generate_image/attach_image/submit_prompt actions. */
   prompt?: string;
-  /** Path to image file to attach (for attach_image action). */
+  /** Path to image file to attach (for attach_image/upload_image actions). */
   imagePath?: string;
   /** Conversation name query for search_conversations. */
   query?: string;
@@ -753,6 +816,8 @@ export interface GeminiToolInput {
   responseTimeoutMs?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -771,6 +836,8 @@ export interface GeminiToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -846,6 +913,8 @@ export interface GmailToolInput {
   accountIndex?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -898,6 +967,8 @@ export interface GoogleToolInput {
   continueUrl?: string;
   /** Reuse an existing browser window ID. Required for click_continue_with_google. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -915,6 +986,8 @@ export interface GoogleToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -938,6 +1011,8 @@ export interface GoogleAnalyticsToolInput {
   propertyId?: string;
   /** Existing browser window ID to reuse. Strongly recommended for retries/follow-ups so polling stays on the same tab. If omitted, the tool may navigate in a different or newly opened Analytics tab. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1017,6 +1092,8 @@ export interface GoogleCalendarToolInput {
   accountIndex?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1063,6 +1140,8 @@ export interface SearchConsoleToolInput {
   dryRun?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1082,6 +1161,8 @@ export interface SearchConsoleToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1207,8 +1288,12 @@ export interface GrokToolInput {
   /** Action to perform on Grok. */
   action:
     | 'open'
+    | 'check_login'
     | 'ask'
     | 'imagine'
+    | 'check_result'
+    | 'upload_image'
+    | 'submit_prompt'
     | 'search_conversations'
     | 'new_chat'
     | 'open_settings'
@@ -1227,9 +1312,9 @@ export interface GrokToolInput {
   password?: string;
   /** For sign_in_assist password mode: click/submit the sign-in form after prefilling. Defaults to true. */
   submitSignIn?: boolean;
-  /** Prompt to send for ask action. */
+  /** Prompt to send for ask/imagine/submit_prompt actions. */
   prompt?: string;
-  /** For action=imagine, which kind of media to generate. */
+  /** For action=imagine, which kind of media to generate. Use imagineType=video for animated output. */
   imagineType?: 'image' | 'video';
   /** For action=imagine, how long to wait for the generated media to appear. */
   generationTimeoutMs?: number;
@@ -1239,9 +1324,9 @@ export interface GrokToolInput {
   downloadResultTimeoutMs?: number;
   /** For action=imagine + imagineType=video, automatically play the downloaded video in the UI (emits play_media). Defaults to true. */
   autoPlayResult?: boolean;
-  /** For action=imagine, optional start image URL to upload (image-to-image / image-to-video). */
+  /** For action=imagine/upload_image, optional start image URL to upload. Use this for photo-based image-to-image or image-to-video generations. */
   startImageUrl?: string;
-  /** For action=imagine, optional absolute file path to upload as the start image. */
+  /** For action=imagine/upload_image, optional absolute file path to upload as the start image. For photo-based video generation, pass this together with imagineType=video. */
   startImageFilePath?: string;
   /** For google_login_assist/list_google_accounts/sign_in_assist: where Google should return after account selection. Defaults to https://grok.com. */
   continueUrl?: string;
@@ -1251,6 +1336,8 @@ export interface GrokToolInput {
   openFirst?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Managed browser profile ID to use for the session. */
   browserProfileId?: string;
   /** Browser type override. */
@@ -1271,6 +1358,8 @@ export interface GrokToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1294,6 +1383,8 @@ export interface JiraToolInput {
   issueKey?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1313,6 +1404,8 @@ export interface JiraToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1343,6 +1436,8 @@ export interface LinearToolInput {
   projectId?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1363,6 +1458,8 @@ export interface LinearToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1408,6 +1505,8 @@ export interface LinkedinToolInput {
   confirmDelete?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1432,6 +1531,8 @@ export interface LinkedinToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1453,6 +1554,8 @@ export interface MeridianToolInput {
   password?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1469,6 +1572,8 @@ export interface MeridianToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1546,6 +1651,8 @@ export interface MeshyWebToolInput {
   timeoutMs?: number;
   /** Explicit browser window ID override. If omitted, Meshy uses a dedicated automation window to avoid interfering with user browsing tabs. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** If true (and windowId is omitted), reuse the previously saved Meshy window for this chat session. Default false keeps Meshy isolated from user tabs. */
   reuseWindowId?: boolean;
   /** Browser type override. */
@@ -1570,6 +1677,8 @@ export interface MeshyWebToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1594,6 +1703,8 @@ export interface NetflixToolInput {
   monitorId?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1611,6 +1722,8 @@ export interface NetflixToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1642,6 +1755,8 @@ export interface NotionToolInput {
   continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1661,6 +1776,8 @@ export interface NotionToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1680,6 +1797,8 @@ export interface OpenEvidenceToolInput {
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1697,6 +1816,8 @@ export interface OpenEvidenceToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1717,6 +1838,8 @@ export interface RedditToolInput {
   subreddit?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1735,6 +1858,8 @@ export interface RedditToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1757,6 +1882,8 @@ export interface SlackToolInput {
   channelId?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1876,6 +2003,8 @@ export interface SunoToolInput {
   continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1905,6 +2034,8 @@ export interface SunoToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1952,6 +2083,8 @@ export interface VercelToolInput {
   expectedText?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1970,6 +2103,8 @@ export interface VercelToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -1997,6 +2132,8 @@ export interface WeatherToolInput {
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -2014,6 +2151,8 @@ export interface WeatherToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -2033,6 +2172,8 @@ export interface WikipediaToolInput {
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -2050,6 +2191,8 @@ export interface WikipediaToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -2068,6 +2211,8 @@ export interface YahooToolInput {
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -2085,6 +2230,8 @@ export interface YahooToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -2110,6 +2257,8 @@ export interface YelpToolInput {
   page?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -2126,6 +2275,8 @@ export interface YelpToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
@@ -2177,6 +2328,8 @@ export interface YoutubeToolInput {
   continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
+  tabId?: string | number;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -2194,6 +2347,8 @@ export interface YoutubeToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  /** Browser tab ID associated with this result when available. Use with windowId to continue in the same tab. */
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;

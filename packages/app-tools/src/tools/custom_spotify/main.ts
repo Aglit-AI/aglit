@@ -3,6 +3,12 @@ import { execSync } from 'child_process';
 import type { SpotifyToolInput, SpotifyToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runPlayAction } from './actions/play';
+import { runSearchPlaylistsAction } from './actions/search-playlists';
+import { runPlayDiscoveryWeeklyAction } from './actions/play-discovery-weekly';
+import { runListDiscoveryWeeklyTracksAction } from './actions/list-discovery-weekly-tracks';
 
 type SpotifyAction = SpotifyToolInput['action'];
 
@@ -570,115 +576,38 @@ const run = async () => {
   }
 
   if (input.action === 'play') {
-    if (input.query) {
-      // Search and play the query
-      const result = await searchAndPlay(input.query);
-      data = {
-        ...result,
-        method: 'native-app',
-        playMethod: result.method,
-        query: input.query,
-      };
-    } else {
-      // Just play/resume current track
-      playSpotify();
-      data = {
-        played: true,
-        method: 'native-app',
-        resumed: true,
-      };
-    }
-
-    // Get current track info
-    await sleep(500);
-    const track = getCurrentTrack();
-    data.currentTrack = track;
-    data.matchedQuery = trackMatchesQuery(track, input.query ?? '');
-
-    if (input.query && data.matchedQuery === false) {
-      const retry = await playViaSearchField(input.query);
-      data.playMethod = retry.method;
-      data.played = retry.played;
-      const retryTrack = getCurrentTrack();
-      data.currentTrack = retryTrack;
-      data.matchedQuery = trackMatchesQuery(retryTrack, input.query);
-    }
-
-    const currentTrack = data.currentTrack as { isPlaying?: boolean } | undefined;
-    if (currentTrack?.isPlaying) {
-      await triggerAvatarDance();
-    }
+    data = await runPlayAction({
+      query: input.query,
+      searchAndPlay,
+      playSpotify,
+      sleep,
+      getCurrentTrack,
+      trackMatchesQuery,
+      playViaSearchField,
+      triggerAvatarDance,
+    });
   } else if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    searchOnly(input.query);
-    data = {
-      searched: true,
-      method: 'native-app',
-      query: input.query,
-    };
+    data = await runSearchAction({ query: input.query, searchOnly });
   } else if (input.action === 'open') {
-    data = {
-      opened: true,
-      method: 'native-app',
-      wasAlreadyRunning: wasRunning,
-    };
+    data = await runOpenAction({ wasRunning });
   } else if (input.action === 'search_playlists') {
-    if (!input.query) {
-      throw new Error('query is required for search_playlists action.');
-    }
-    const playlists = await searchPlaylistsViaWeb(input.query, input.limit);
-    data = {
-      searched: true,
-      method: 'spotify-web-playlists',
+    data = await runSearchPlaylistsAction({
       query: input.query,
-      playlistCount: playlists.length,
-      playlistsJson: JSON.stringify(playlists),
-    };
+      limit: input.limit,
+      searchPlaylistsViaWeb,
+    });
   } else if (input.action === 'list_discovery_weekly_tracks') {
-    const playlist = await findDiscoveryWeeklyPlaylist();
-    if (!playlist) {
-      data = {
-        foundDiscoveryWeekly: false,
-        method: 'spotify-web-playlists',
-        trackCount: 0,
-        tracksJson: '[]',
-      };
-    } else {
-      const tracks = await listPlaylistTracksViaWeb(playlist.url, input.limit);
-      data = {
-        foundDiscoveryWeekly: true,
-        method: 'spotify-web-playlists',
-        playlistUrl: playlist.url,
-        playlistName: playlist.name || 'Discover Weekly',
-        playlistImageUrl: playlist.imageUrl,
-        trackCount: tracks.length,
-        tracksJson: JSON.stringify(tracks),
-      };
-    }
+    data = await runListDiscoveryWeeklyTracksAction({
+      limit: input.limit,
+      findDiscoveryWeeklyPlaylist,
+      listPlaylistTracksViaWeb,
+    });
   } else if (input.action === 'play_discovery_weekly') {
-    const playlist = await findDiscoveryWeeklyPlaylist();
-    if (!playlist) {
-      data = {
-        foundDiscoveryWeekly: false,
-        played: false,
-        method: 'spotify-web-playlists',
-      };
-    } else {
-      const played = await playPlaylistInSpotifyApp(playlist.url);
-      data = {
-        foundDiscoveryWeekly: true,
-        played,
-        method: 'native-app-playlist',
-        playlistUrl: playlist.url,
-        playlistName: playlist.name || 'Discover Weekly',
-        playlistImageUrl: playlist.imageUrl,
-      };
-      if (played) {
-        await triggerAvatarDance();
-      }
-    }
+    data = await runPlayDiscoveryWeeklyAction({
+      findDiscoveryWeeklyPlaylist,
+      playPlaylistInSpotifyApp,
+      triggerAvatarDance,
+    });
   }
 
   if (input.waitMs) {

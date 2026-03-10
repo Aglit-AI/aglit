@@ -1,6 +1,10 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args';
 import { finalizeWebToolOutput, runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runListFriendsAction } from './actions/list-friends';
+import { runSearchFriendsAction } from './actions/search-friends';
 
 type FacebookFriendsAction = 'open' | 'list_friends' | 'search_friends';
 
@@ -401,15 +405,7 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  let targetUrl = BASE_URL;
-  if (input.action === 'list_friends') {
-    targetUrl = FRIENDS_URL;
-  } else if (input.action === 'search_friends') {
-    if (!input.query) {
-      throw new Error('query is required for search_friends action.');
-    }
-    targetUrl = buildPeopleSearchUrl(input.query);
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, FRIENDS_URL, buildPeopleSearchUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open Facebook friends tool');
 
@@ -426,13 +422,24 @@ const run = async () => {
 
   let data: FacebookFriendsOutput['data'];
   if (input.action === 'list_friends' || input.action === 'search_friends') {
-    const rawPeople = await collectPeople(
-      nav.windowId,
-      input.action === 'search_friends' ? input.query : undefined,
-      input.maxResults
-    );
-    data = normalizePeopleResult(rawPeople);
+    const collect = () =>
+      collectPeople(
+        nav.windowId,
+        input.action === 'search_friends' ? input.query : undefined,
+        input.maxResults
+      );
+    data =
+      input.action === 'list_friends'
+        ? ((await runListFriendsAction(
+            collect,
+            normalizePeopleResult
+          )) as FacebookFriendsOutput['data'])
+        : ((await runSearchFriendsAction(
+            collect,
+            normalizePeopleResult
+          )) as FacebookFriendsOutput['data']);
   }
+  if (input.action === 'open') await runOpenAction();
 
   const refreshedPage = await getPageInfo(nav.windowId);
   const view = input.returnView

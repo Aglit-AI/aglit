@@ -1,6 +1,11 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runOpenSubredditAction } from './actions/open-subreddit';
+import { runViewPopularAction } from './actions/view-popular';
 
 type BrowserType = 'chrome' | 'safari' | 'firefox' | 'edge';
 
@@ -202,21 +207,7 @@ const ACTION_REASONS: Record<RedditAction, string> = {
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = ACTION_URLS[input.action as keyof typeof ACTION_URLS] || BASE_URL;
-  if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
-
-  if (input.action === 'open_subreddit') {
-    if (!input.subreddit) {
-      throw new Error('subreddit is required for open_subreddit action.');
-    }
-    targetUrl = buildSubredditUrl(input.subreddit);
-  }
+  const targetUrl = resolveTargetUrl(input, ACTION_URLS, buildSearchUrl, buildSubredditUrl);
 
   const reason = ACTION_REASONS[input.action] || 'Open Reddit';
   const nav = await navigateTo(targetUrl, input, reason, input.action === 'open');
@@ -224,6 +215,11 @@ const run = async () => {
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
+  if (input.action === 'open_subreddit') await runOpenSubredditAction();
+  if (input.action === 'view_popular') await runViewPopularAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Reddit view') : undefined;
 

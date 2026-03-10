@@ -2,6 +2,20 @@
 import type { CloudflareToolInput, CloudflareToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runViewDomainsAction } from './actions/view-domains';
+import { runRegisterDomainAction } from './actions/register-domain';
+import { runViewDnsAction } from './actions/view-dns';
+import { runViewWafAction } from './actions/view-waf';
+import { runViewFirewallRulesAction } from './actions/view-firewall-rules';
+import { runViewAnalyticsAction } from './actions/view-analytics';
+import { runViewSecurityAnalyticsAction } from './actions/view-security-analytics';
+import { runViewSslAction } from './actions/view-ssl';
+import { runViewWorkersAction } from './actions/view-workers';
+import { runViewPagesAction } from './actions/view-pages';
+import { runViewR2Action } from './actions/view-r2';
+import { runViewZeroTrustAction } from './actions/view-zero-trust';
 
 type CloudflareAction = CloudflareToolInput['action'];
 
@@ -154,88 +168,6 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
-/** Actions that require both accountId and domain. */
-const DOMAIN_ACTIONS: CloudflareAction[] = [
-  'view_dns',
-  'view_waf',
-  'view_firewall_rules',
-  'view_analytics',
-  'view_security_analytics',
-  'view_ssl',
-];
-
-/** Actions that use accountId but not domain (graceful fallback to dashboard home). */
-const ACCOUNT_ACTIONS: CloudflareAction[] = [
-  'view_domains',
-  'view_workers',
-  'view_pages',
-  'view_r2',
-  'view_zero_trust',
-];
-
-const buildTargetUrl = (input: NormalizedInput): string => {
-  const { action, accountId, domain } = input;
-
-  if (action === 'open') {
-    return BASE_URL;
-  }
-
-  // Domain-specific actions require both accountId and domain
-  if (DOMAIN_ACTIONS.includes(action)) {
-    if (!domain) {
-      throw new Error(`"domain" is required for action "${action}".`);
-    }
-    if (!accountId) {
-      throw new Error(`"accountId" is required for action "${action}".`);
-    }
-  }
-
-  // register_domain requires accountId and domain
-  if (action === 'register_domain') {
-    if (!domain) {
-      throw new Error('"domain" is required for action "register_domain".');
-    }
-    if (!accountId) {
-      throw new Error('"accountId" is required for action "register_domain".');
-    }
-    return `${BASE_URL}/${accountId}/domains/register/${domain}`;
-  }
-
-  // Account-level actions: fallback to dashboard home if no accountId
-  if (ACCOUNT_ACTIONS.includes(action) && !accountId) {
-    return BASE_URL;
-  }
-
-  const acct = accountId || '';
-
-  switch (action) {
-    case 'view_domains':
-      return `${BASE_URL}/${acct}/domains`;
-    case 'view_dns':
-      return `${BASE_URL}/${acct}/${domain}/dns/records`;
-    case 'view_waf':
-      return `${BASE_URL}/${acct}/${domain}/security/waf`;
-    case 'view_firewall_rules':
-      return `${BASE_URL}/${acct}/${domain}/security/waf/firewall-rules`;
-    case 'view_analytics':
-      return `${BASE_URL}/${acct}/${domain}/analytics/traffic`;
-    case 'view_security_analytics':
-      return `${BASE_URL}/${acct}/${domain}/security/analytics`;
-    case 'view_ssl':
-      return `${BASE_URL}/${acct}/${domain}/ssl-tls`;
-    case 'view_workers':
-      return `${BASE_URL}/${acct}/workers`;
-    case 'view_pages':
-      return `${BASE_URL}/${acct}/pages`;
-    case 'view_r2':
-      return `${BASE_URL}/${acct}/r2`;
-    case 'view_zero_trust':
-      return `${BASE_URL}/${acct}/access`;
-    default:
-      return BASE_URL;
-  }
-};
-
 const ACTION_REASONS: Record<string, string> = {
   open: 'Open Cloudflare',
   view_domains: 'View Cloudflare domains',
@@ -256,13 +188,27 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const targetUrl = buildTargetUrl(input);
+  const targetUrl = resolveTargetUrl(input, BASE_URL);
   const reason = ACTION_REASONS[input.action] || 'Open Cloudflare';
   const nav = await navigateTo(targetUrl, input, reason, input.action === 'open');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'view_domains') await runViewDomainsAction();
+  if (input.action === 'register_domain') await runRegisterDomainAction();
+  if (input.action === 'view_dns') await runViewDnsAction();
+  if (input.action === 'view_waf') await runViewWafAction();
+  if (input.action === 'view_firewall_rules') await runViewFirewallRulesAction();
+  if (input.action === 'view_analytics') await runViewAnalyticsAction();
+  if (input.action === 'view_security_analytics') await runViewSecurityAnalyticsAction();
+  if (input.action === 'view_ssl') await runViewSslAction();
+  if (input.action === 'view_workers') await runViewWorkersAction();
+  if (input.action === 'view_pages') await runViewPagesAction();
+  if (input.action === 'view_r2') await runViewR2Action();
+  if (input.action === 'view_zero_trust') await runViewZeroTrustAction();
 
   const view = input.returnView
     ? await captureView(nav.appId, 'Capture Cloudflare view')

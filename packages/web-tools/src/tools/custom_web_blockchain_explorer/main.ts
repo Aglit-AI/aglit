@@ -6,6 +6,8 @@ import type {
 } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { runGetTransactionsAction } from './actions/get-transactions';
+import { runGetAddressInfoAction } from './actions/get-address-info';
 
 type ExplorerAction = BlockchainExplorerInput['action'];
 
@@ -329,9 +331,9 @@ const main = async () => {
     let result: BlockchainExplorerOutput;
 
     if (input.action === 'get_transactions') {
-      result = await getTransactions(input);
+      result = await runGetTransactionsAction(() => getTransactions(input));
     } else if (input.action === 'get_address_info') {
-      result = await getAddressInfo(input);
+      result = await runGetAddressInfoAction(() => getAddressInfo(input));
     } else {
       throw new Error(`Unknown action: ${input.action}`);
     }

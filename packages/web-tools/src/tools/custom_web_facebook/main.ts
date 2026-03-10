@@ -1,6 +1,14 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args';
 import { finalizeWebToolOutput, runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runViewTimelineAction } from './actions/view-timeline';
+import { runListFriendsAction } from './actions/list-friends';
+import { runSearchPeopleAction } from './actions/search-people';
+import { runOpenProfileAction } from './actions/open-profile';
+import { runViewMessagesAction } from './actions/view-messages';
+import { runSendMessageAction } from './actions/send-message';
 
 type FacebookAction =
   | 'open'
@@ -530,40 +538,14 @@ const requiresAuth = (action: FacebookAction): boolean => {
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = BASE_URL;
-
-  if (input.action === 'view_timeline') {
-    targetUrl = TIMELINE_URL;
-  } else if (input.action === 'list_friends') {
-    targetUrl = FRIENDS_URL;
-  } else if (input.action === 'view_messages') {
-    targetUrl = input.threadUrl || MESSAGES_URL;
-  } else if (input.action === 'search_people') {
-    if (!input.query) {
-      throw new Error('query is required for search_people action.');
-    }
-    targetUrl = buildSearchPeopleUrl(input.query);
-  } else if (input.action === 'open_profile') {
-    if (input.recipientProfileUrl) {
-      targetUrl = input.recipientProfileUrl;
-    } else if (input.recipientName) {
-      targetUrl = buildSearchPeopleUrl(input.recipientName);
-    } else {
-      throw new Error('recipientProfileUrl or recipientName is required for open_profile action.');
-    }
-  } else if (input.action === 'send_message') {
-    if (!input.messageText) {
-      throw new Error('messageText is required for send_message action.');
-    }
-    if (input.threadUrl) {
-      targetUrl = input.threadUrl;
-    } else if (input.recipientProfileUrl) {
-      targetUrl = input.recipientProfileUrl;
-    } else {
-      targetUrl = MESSAGES_URL;
-    }
-  }
+  const targetUrl = resolveTargetUrl(
+    input,
+    BASE_URL,
+    TIMELINE_URL,
+    FRIENDS_URL,
+    MESSAGES_URL,
+    buildSearchPeopleUrl
+  );
 
   const nav = await navigateTo(targetUrl, input, 'Open Facebook');
 
@@ -581,7 +563,9 @@ const run = async () => {
   let data: FacebookToolOutput['data'] | undefined;
 
   if (input.action === 'view_timeline') {
-    const posts = await collectTimelinePosts(nav.windowId, input.maxResults);
+    const posts = await runViewTimelineAction(() =>
+      collectTimelinePosts(nav.windowId, input.maxResults)
+    );
     data = (posts && typeof posts === 'object' ? (posts as Record<string, unknown>) : {}) as Record<
       string,
       unknown
@@ -589,10 +573,8 @@ const run = async () => {
   }
 
   if (input.action === 'list_friends') {
-    const friends = await collectNamedProfileLinks(
-      nav.windowId,
-      'Collect Facebook friends',
-      input.maxResults
+    const friends = await runListFriendsAction(() =>
+      collectNamedProfileLinks(nav.windowId, 'Collect Facebook friends', input.maxResults)
     );
     data =
       friends && typeof friends === 'object'
@@ -601,20 +583,22 @@ const run = async () => {
   }
 
   if (input.action === 'search_people') {
-    const people = await collectNamedProfileLinks(
-      nav.windowId,
-      'Collect Facebook people search results',
-      input.maxResults,
-      input.query
+    const people = await runSearchPeopleAction(() =>
+      collectNamedProfileLinks(
+        nav.windowId,
+        'Collect Facebook people search results',
+        input.maxResults,
+        input.query
+      )
     );
     data =
       people && typeof people === 'object' ? (people as Record<string, unknown>) : { people: [] };
   }
 
   if (input.action === 'open_profile' && input.recipientName && !input.recipientProfileUrl) {
-    const opened = input.openFirstProfile
-      ? await openFirstSearchProfile(nav.windowId, input.recipientName)
-      : { opened: false, reason: 'openFirstProfile_disabled' };
+    const opened = await runOpenProfileAction(input.openFirstProfile, () =>
+      openFirstSearchProfile(nav.windowId, input.recipientName)
+    );
     if ((opened as any)?.opened) {
       await sleep(900);
     }
@@ -622,7 +606,9 @@ const run = async () => {
   }
 
   if (input.action === 'view_messages') {
-    const threads = await collectMessageThreads(nav.windowId, input.maxResults);
+    const threads = await runViewMessagesAction(() =>
+      collectMessageThreads(nav.windowId, input.maxResults)
+    );
     data =
       threads && typeof threads === 'object'
         ? (threads as Record<string, unknown>)
@@ -630,6 +616,7 @@ const run = async () => {
   }
 
   if (input.action === 'send_message') {
+    await runSendMessageAction();
     const sendData: Record<string, unknown> = {};
 
     if (input.threadUrl) {
@@ -672,6 +659,7 @@ const run = async () => {
     Object.assign(sendData, sent && typeof sent === 'object' ? sent : {});
     data = sendData;
   }
+  if (input.action === 'open') await runOpenAction();
 
   const refreshedPageInfo = await getPageInfo(nav.windowId, 'Read Facebook page info');
 

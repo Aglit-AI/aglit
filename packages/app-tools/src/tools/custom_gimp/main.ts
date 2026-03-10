@@ -6,6 +6,10 @@ import path from 'node:path';
 
 import { resolveToolInput } from './shared/args';
 import { runTool, unwrapToolResult } from './shared/runtime';
+import { runInstallAction } from './actions/install';
+import { runStatusAction } from './actions/status';
+import { runOpenAppAction } from './actions/open-app';
+import { runSetupMcpAction } from './actions/setup-mcp';
 
 type GimpAction = 'install' | 'status' | 'open_app' | 'setup_mcp';
 
@@ -338,88 +342,41 @@ const run = async () => {
   try {
     const repoPath = resolveRepoPath(rawInput);
     const repoUrl = parseString(rawInput.repoUrl) || DEFAULT_REPO_URL;
+    let actionOutput: Record<string, unknown> | undefined;
 
     if (action === 'status') {
-      const executablePath = resolveGimpExecutable();
-      const pluginPath = resolvePluginPath();
-      const providers = await listMcpProviders();
-      const gimpProvider = providers.find(provider => {
-        const id = String(provider.id || '').toLowerCase();
-        const name = String(provider.name || '').toLowerCase();
-        return id.includes('gimp') || name.includes('gimp');
+      actionOutput = await runStatusAction({
+        repoPath,
+        resolveGimpExecutable,
+        resolvePluginPath,
+        pluginExists: pluginPath => fs.existsSync(pluginPath),
+        listMcpProviders,
       });
-
-      output.installed = Boolean(executablePath);
-      output.executablePath = executablePath;
-      output.pluginInstalled = fs.existsSync(pluginPath);
-      output.pluginPath = pluginPath;
-      output.providerId = gimpProvider?.id ? String(gimpProvider.id) : undefined;
-      output.repoPath = repoPath;
-      output.message = executablePath ? 'GIMP status retrieved.' : 'GIMP is not installed yet.';
-      output.details = {
-        providerStatus: gimpProvider?.status,
-      };
     } else if (action === 'open_app') {
-      const executablePath = resolveGimpExecutable();
-      if (!executablePath) {
-        throw new Error('GIMP is not installed. Run action=install first.');
-      }
-
-      await openGimpApp(executablePath);
-      output.installed = true;
-      output.executablePath = executablePath;
-      output.message = 'Opened GIMP application.';
+      actionOutput = await runOpenAppAction({ resolveGimpExecutable, openGimpApp });
     } else if (action === 'setup_mcp') {
-      if (!fs.existsSync(repoPath)) {
-        throw new Error(`gimp-mcp repo not found at ${repoPath}. Run action=install first.`);
-      }
-
-      const providerId = await ensureGimpProvider(repoPath);
-      output.providerId = providerId;
-      output.repoPath = repoPath;
-      output.message = providerId
-        ? `Configured GIMP MCP provider (${providerId}).`
-        : 'GIMP MCP provider setup attempted.';
+      actionOutput = await runSetupMcpAction({
+        repoPath,
+        repoExists: currentRepoPath => fs.existsSync(currentRepoPath),
+        ensureGimpProvider,
+      });
     } else if (action === 'install') {
-      const installGimp = parseBoolean(rawInput.installGimp) ?? true;
-      const installMcpBundle = parseBoolean(rawInput.installMcpBundle) ?? true;
-      const setupMcp = parseBoolean(rawInput.setupMcp) ?? true;
+      actionOutput = await runInstallAction({
+        rawInput,
+        repoPath,
+        repoUrl,
+        resolveGimpExecutable,
+        installGimpBinary,
+        ensureRepo,
+        installRepoDeps,
+        installPlugin,
+        ensureGimpProvider,
+        parseBoolean,
+      });
+    }
 
-      const attempts: string[] = [];
-
-      if (installGimp) {
-        const gimpInstall = installGimpBinary();
-        attempts.push(...gimpInstall.attempts);
-        output.installed = gimpInstall.installed;
-      } else {
-        output.installed = Boolean(resolveGimpExecutable());
-      }
-
-      output.executablePath = resolveGimpExecutable();
-
-      if (installMcpBundle) {
-        const repo = ensureRepo(repoPath, repoUrl);
-        const depMethod = installRepoDeps(repoPath);
-        const pluginPath = installPlugin(repoPath);
-
-        output.repoPath = repoPath;
-        output.pluginInstalled = true;
-        output.pluginPath = pluginPath;
-        output.details = {
-          cloned: repo.cloned,
-          updated: repo.updated,
-          dependencyInstall: depMethod,
-        };
-      }
-
-      if (setupMcp) {
-        output.providerId = await ensureGimpProvider(repoPath);
-      }
-
-      output.attempts = attempts;
-      output.message = output.installed
-        ? 'GIMP and MCP integration installed.'
-        : 'MCP bundle installed, but GIMP binary install did not complete automatically.';
+    if (actionOutput) {
+      Object.assign(output, actionOutput);
     }
   } catch (error) {
     output.success = false;

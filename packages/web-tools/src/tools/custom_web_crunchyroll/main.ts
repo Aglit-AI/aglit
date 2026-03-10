@@ -2,6 +2,11 @@
 import type { CrunchyrollToolInput, CrunchyrollToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runPlayAction } from './actions/play';
+import { runPlayOnTvAction } from './actions/play-on-tv';
 
 type CrunchyrollAction = CrunchyrollToolInput['action'];
 
@@ -371,16 +376,13 @@ const run = async () => {
   const input = normalizeInput(rawInput);
 
   if (input.action === 'play_on_tv') {
-    const tvResult = await playOnTv(input);
-    const output: CrunchyrollToolOutput = {
-      success: true,
-      action: input.action,
-      query: input.query,
-      tvDeviceId: tvResult.deviceId,
-      tvEpisodeNumber: input.episodeNumber,
-      tvSeasonNumber: input.seasonNumber,
-      steps: tvResult.steps,
-    };
+    const output = await runPlayOnTvAction(
+      () => playOnTv(input),
+      input.query,
+      input.action,
+      input.episodeNumber,
+      input.seasonNumber
+    );
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(0);
     return;
@@ -402,13 +404,7 @@ const run = async () => {
   //   return;
   // }
 
-  let targetUrl = BASE_URL;
-  if (input.action === 'search' || input.action === 'play') {
-    if (!input.query) {
-      throw new Error('query is required for search or play actions.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open Crunchyroll');
 
@@ -418,8 +414,10 @@ const run = async () => {
 
   let data: CrunchyrollToolOutput['data'] | undefined;
   if (input.action === 'play') {
-    data = await clickFirstResult(nav.windowId);
+    data = await runPlayAction(nav.windowId, clickFirstResult);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
 
   const view = input.returnView
     ? await captureView(nav.appId, 'Capture Crunchyroll view')

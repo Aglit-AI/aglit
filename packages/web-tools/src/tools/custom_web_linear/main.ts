@@ -2,6 +2,13 @@
 import type { LinearToolInput, LinearToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runOpenWorkspaceAction } from './actions/open-workspace';
+import { runViewMyIssuesAction } from './actions/view-my-issues';
+import { runSearchIssuesAction } from './actions/search-issues';
+import { runOpenIssueAction } from './actions/open-issue';
+import { runOpenProjectAction } from './actions/open-project';
 
 type LinearAction = LinearToolInput['action'];
 
@@ -125,48 +132,23 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
-const requireWorkspace = (input: NormalizedInput): string => {
-  if (!input.workspaceSlug) {
-    throw new Error('workspaceSlug is required for this action.');
-  }
-  return input.workspaceSlug;
-};
-
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = BASE_URL;
-  if (input.action !== 'open') {
-    const slug = requireWorkspace(input);
-
-    if (input.action === 'open_workspace') {
-      targetUrl = `${BASE_URL}/${slug}`;
-    } else if (input.action === 'view_my_issues') {
-      targetUrl = `${BASE_URL}/${slug}/my-issues`;
-    } else if (input.action === 'search_issues') {
-      if (!input.query) {
-        throw new Error('query is required for search_issues action.');
-      }
-      targetUrl = `${BASE_URL}/${slug}/search?query=${encodeURIComponent(input.query)}`;
-    } else if (input.action === 'open_issue') {
-      if (!input.issueId) {
-        throw new Error('issueId is required for open_issue action.');
-      }
-      targetUrl = `${BASE_URL}/${slug}/issue/${encodeURIComponent(input.issueId)}`;
-    } else if (input.action === 'open_project') {
-      if (!input.projectId) {
-        throw new Error('projectId is required for open_project action.');
-      }
-      targetUrl = `${BASE_URL}/${slug}/project/${encodeURIComponent(input.projectId)}`;
-    }
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL);
 
   const nav = await navigateTo(targetUrl, input, 'Open Linear');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'open_workspace') await runOpenWorkspaceAction();
+  if (input.action === 'view_my_issues') await runViewMyIssuesAction();
+  if (input.action === 'search_issues') await runSearchIssuesAction();
+  if (input.action === 'open_issue') await runOpenIssueAction();
+  if (input.action === 'open_project') await runOpenProjectAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Linear view') : undefined;
 

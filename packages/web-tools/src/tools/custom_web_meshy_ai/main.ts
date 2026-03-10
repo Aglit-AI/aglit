@@ -14,6 +14,17 @@ import {
   unwrapToolResult,
   finalizeWebToolOutput,
 } from './shared/runtime';
+import { runOpenAction } from './actions/open';
+import { runLoginAction } from './actions/login';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
+import { runOpenAssetAction } from './actions/open-asset';
+import { runCreate3dFromTextAction } from './actions/create-3d-from-text';
+import { runListAssetsAction } from './actions/list-assets';
+import { runCreate3dFromImageAction } from './actions/create-3d-from-image';
+import { runTextureWithImagesAction } from './actions/texture-with-images';
+import { runDownloadAssetAction } from './actions/download-asset';
+import { runDownloadAllAssetsAction } from './actions/download-all-assets';
+import { runRigHumanoidAction } from './actions/rig-humanoid';
 
 type MeshyAction = MeshyWebToolInput['action'] | 'google_login_assist';
 
@@ -59,6 +70,13 @@ const DOWNLOAD_PROGRESS_TIMEOUT_MS = 3 * 60 * 1000;
 const NEW_ASSET_DISCOVERY_TIMEOUT_MS = 25 * 1000;
 const ACCOUNT_COMPLETION_CLARIFICATION_HINT =
   'Meshy onboarding/survey is still blocking generation after automatic completion attempts. Ask the user to finish Meshy account setup in the open browser tab, then continue. Use p1_system action="request_clarification" to ask for that confirmation.';
+
+const buildAccountCompletionError = (detail?: string): Error => {
+  const suffix = detail ? ` ${detail}` : '';
+  return new Error(
+    `Meshy account setup is still blocking generation.${suffix} ${ACCOUNT_COMPLETION_CLARIFICATION_HINT}`.trim()
+  );
+};
 
 type MeshySessionState = {
   version: 1;
@@ -4551,6 +4569,18 @@ const run = async () => {
     };
   };
 
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'login') await runLoginAction();
+  if (input.action === 'google_login_assist') await runGoogleLoginAssistAction();
+  if (input.action === 'open_asset') await runOpenAssetAction();
+  if (input.action === 'create_3d_from_text') await runCreate3dFromTextAction();
+  if (input.action === 'list_assets') await runListAssetsAction();
+  if (input.action === 'create_3d_from_image') await runCreate3dFromImageAction();
+  if (input.action === 'texture_with_images') await runTextureWithImagesAction();
+  if (input.action === 'download_asset') await runDownloadAssetAction();
+  if (input.action === 'download_all_assets') await runDownloadAllAssetsAction();
+  if (input.action === 'rig_humanoid') await runRigHumanoidAction();
+
   if (input.action === 'open') {
     // Navigate to a stable page within the same origin as the selected base URL.
     const origin = getOrigin(nav.url);
@@ -4637,7 +4667,8 @@ const run = async () => {
     const signOutResult = forceRelogin
       ? await clickSignOutButton(opened.windowId).catch(() => ({ clicked: false, label: '' }))
       : { clicked: false, label: '' };
-    if (signOutResult.clicked) {
+    const safeSignOutResult = signOutResult || { clicked: false, label: '' };
+    if (safeSignOutResult.clicked) {
       await sleep(900);
       before = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
     }
@@ -4712,8 +4743,8 @@ const run = async () => {
         loginReason: typeof (after as any)?.reason === 'string' ? (after as any).reason : undefined,
         beforeLoginOk: Boolean((before as any)?.ok),
         forcedRelogin: forceRelogin,
-        clickedSignOut: Boolean(signOutResult.clicked),
-        clickedSignOutLabel: signOutResult.label || '',
+        clickedSignOut: Boolean(safeSignOutResult.clicked),
+        clickedSignOutLabel: safeSignOutResult.label || '',
         clickedLogin,
         clickedGoogle: providerClicks.google,
         clickedApple: providerClicks.apple,

@@ -5,6 +5,20 @@ import type {
 } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { runOpenAction } from './actions/open';
+import { runOpenSheetAction } from './actions/open-sheet';
+import { runEnableGeminiAction } from './actions/enable-gemini';
+import { runUpdateSheetAction } from './actions/update-sheet';
+import { runAppendRowsAction } from './actions/append-rows';
+import { runInsertRowsAction } from './actions/insert-rows';
+import { runDeleteRowsAction } from './actions/delete-rows';
+import { runCreateChartAction } from './actions/create-chart';
+import { runOpenGeminiAction } from './actions/open-gemini';
+import { runSwitchAccountAction } from './actions/switch-account';
+import { runAskGeminiAction } from './actions/ask-gemini';
+import { runFormatSheetAction } from './actions/format-sheet';
+import { runAnalyzeSheetAction } from './actions/analyze-sheet';
+import { runModifySheetAction } from './actions/modify-sheet';
 
 type GoogleSheetsGeminiAction =
   | GoogleSheetsGeminiToolInput['action']
@@ -1965,6 +1979,21 @@ const run = async () => {
     return navigateTo(targetSheetUrl, input, navigateReason, input.sheetWindowId);
   };
 
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'open_sheet') await runOpenSheetAction();
+  if (input.action === 'enable_gemini') await runEnableGeminiAction();
+  if (input.action === 'update_sheet') await runUpdateSheetAction();
+  if (input.action === 'append_rows') await runAppendRowsAction();
+  if (input.action === 'insert_rows') await runInsertRowsAction();
+  if (input.action === 'delete_rows') await runDeleteRowsAction();
+  if (input.action === 'create_chart') await runCreateChartAction();
+  if (input.action === 'open_gemini') await runOpenGeminiAction();
+  if (input.action === 'switch_account') await runSwitchAccountAction();
+  if (input.action === 'ask_gemini') await runAskGeminiAction();
+  if (input.action === 'format_sheet') await runFormatSheetAction();
+  if (input.action === 'analyze_sheet') await runAnalyzeSheetAction();
+  if (input.action === 'modify_sheet') await runModifySheetAction();
+
   if (input.action === 'open' || input.action === 'open_sheet') {
     const targetSheetUrl = await requireSheetUrl();
     if (input.sheetWindowId) {
@@ -2249,7 +2278,7 @@ const run = async () => {
       if (input.action !== 'modify_sheet' || !input.fallbackToDirectEdit) return false;
       if (!hasDirectEditPlan(input)) return false;
       if (!isLikelyGeminiAvailabilityError(sourceError)) return false;
-      const directUpdate = await applyDirectSheetUpdate(input, sheetNav.windowId);
+      const directUpdate = await applyDirectSheetUpdate(input, sheetNav!.windowId);
       geminiResult = {
         mode: 'modify_sheet_direct_fallback',
         fallbackUsed: true,

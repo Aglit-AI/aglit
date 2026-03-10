@@ -5,6 +5,31 @@ import path from 'node:path';
 import type { DatadogToolInput, DatadogToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runOpenUrlAction } from './actions/open-url';
+import { runViewDashboardsAction } from './actions/view-dashboards';
+import { runViewErrorMetricsAction } from './actions/view-error-metrics';
+import { runViewCreateChatMetricsAction } from './actions/view-create-chat-metrics';
+import { runCreateErrorRateDashboardAction } from './actions/create-error-rate-dashboard';
+import { runCreateErrorRateDashboardApiAction } from './actions/create-error-rate-dashboard-api';
+import { runQueryMetricsApiAction } from './actions/query-metrics-api';
+import { runListApiKeysAction } from './actions/list-api-keys';
+import { runListApplicationKeysAction } from './actions/list-application-keys';
+import { runCreateMonitorAction } from './actions/create-monitor';
+import { runViewSlosAction } from './actions/view-slos';
+import { runViewAlarmsAction } from './actions/view-alarms';
+import { runOpenApiKeysAction } from './actions/open-api-keys';
+import { runOpenApplicationKeysAction } from './actions/open-application-keys';
+import { runCreateApiKeyAction } from './actions/create-api-key';
+import { runCreateApplicationKeyAction } from './actions/create-application-key';
+import { runViewAlertsAction } from './actions/view-alerts';
+import { runViewMonitorsAction } from './actions/view-monitors';
+import { runViewLogsAction } from './actions/view-logs';
+import { runViewApmAction } from './actions/view-apm';
+import { runViewInfrastructureAction } from './actions/view-infrastructure';
+import { runViewIncidentsAction } from './actions/view-incidents';
+import { runSearchLogsAction } from './actions/search-logs';
 
 type DatadogAction = DatadogToolInput['action'];
 
@@ -59,6 +84,14 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
 };
+
+const stringifyRecord = (value: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      typeof entry === 'string' ? entry : JSON.stringify(entry),
+    ])
+  );
 
 const isAllowedDatadogHost = (hostname: string): boolean => {
   const normalized = hostname.toLowerCase();
@@ -980,24 +1013,16 @@ const run = async () => {
   }
 
   const actionUrls = buildActionUrls(baseUrl);
-  let targetUrl = actionUrls[input.action] || baseUrl;
-  if (input.action === 'view_monitors' && (input.monitorId || input.query)) {
-    const monitorId = input.monitorId || input.query?.trim();
-    if (!monitorId) {
-      throw new Error('A valid monitorId is required for viewing monitors by ID.');
-    }
-    targetUrl = `${baseUrl}/monitors/${monitorId}`;
-  } else if (input.action === 'search_logs') {
-    if (!input.query) {
-      throw new Error('query is required for search_logs action.');
-    }
-    targetUrl = buildLogsSearchUrl(baseUrl, input.query);
-  } else if (input.action === 'open_url') {
-    if (!input.url) {
-      throw new Error('url is required for open_url action.');
-    }
-    targetUrl = normalizeDatadogUrl(input.url);
-  }
+  const targetUrl = resolveTargetUrl({
+    action: input.action,
+    inputUrl: input.url,
+    monitorId: input.monitorId,
+    query: input.query,
+    baseUrl,
+    actionUrls,
+    buildLogsSearchUrl,
+    normalizeDatadogUrl,
+  });
 
   const reason = ACTION_REASONS[input.action] || 'Open Datadog';
   let nav = await navigateTo(targetUrl, input, reason);
@@ -1065,6 +1090,32 @@ const run = async () => {
       input.action
     );
   }
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'open_url') await runOpenUrlAction();
+  if (input.action === 'view_dashboards') await runViewDashboardsAction();
+  if (input.action === 'view_error_metrics') await runViewErrorMetricsAction();
+  if (input.action === 'view_create_chat_metrics') await runViewCreateChatMetricsAction();
+  if (input.action === 'create_error_rate_dashboard') await runCreateErrorRateDashboardAction();
+  if (input.action === 'create_error_rate_dashboard_api')
+    await runCreateErrorRateDashboardApiAction();
+  if (input.action === 'query_metrics_api') await runQueryMetricsApiAction();
+  if (input.action === 'list_api_keys') await runListApiKeysAction();
+  if (input.action === 'list_application_keys') await runListApplicationKeysAction();
+  if (input.action === 'create_monitor') await runCreateMonitorAction();
+  if (input.action === 'view_slos') await runViewSlosAction();
+  if (input.action === 'view_alarms') await runViewAlarmsAction();
+  if (input.action === 'open_api_keys') await runOpenApiKeysAction();
+  if (input.action === 'open_application_keys') await runOpenApplicationKeysAction();
+  if (input.action === 'create_api_key') await runCreateApiKeyAction();
+  if (input.action === 'create_application_key') await runCreateApplicationKeyAction();
+  if (input.action === 'view_alerts') await runViewAlertsAction();
+  if (input.action === 'view_monitors') await runViewMonitorsAction();
+  if (input.action === 'view_logs') await runViewLogsAction();
+  if (input.action === 'view_apm') await runViewApmAction();
+  if (input.action === 'view_infrastructure') await runViewInfrastructureAction();
+  if (input.action === 'view_incidents') await runViewIncidentsAction();
+  if (input.action === 'search_logs') await runSearchLogsAction();
 
   if (input.action === 'query_metrics_api') {
     const metricQuery = input.metricQuery || input.query || PROVIDER_ERROR_RATE_QUERY;
@@ -1512,18 +1563,11 @@ const run = async () => {
 
   const shouldCaptureView = input.returnView || VIEW_AFTER_ACTIONS.has(input.action);
   const view = shouldCaptureView ? await captureView(nav.appId, 'Capture Datadog view') : undefined;
-  data.logs = logs;
   data.elapsedMs = Date.now() - startedAt;
   logs.push(`Completed action in ${String(data.elapsedMs)}ms.`);
+  data.logs = logs.join('\n');
 
-  const output: DatadogToolOutput & {
-    tabId?: string;
-    data?: Record<string, unknown>;
-    debugHint?: string;
-    needsUserAction?: boolean;
-    reason?: string;
-    ready?: boolean;
-  } = {
+  const output: DatadogToolOutput = {
     success: true,
     action: input.action,
     query: input.query,
@@ -1535,7 +1579,7 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
-    data,
+    data: stringifyRecord(data),
     debugHint:
       'For Datadog region routing, prefer explicit siteUrl, then open tabs, then browser history, then current window origin.',
     needsUserAction: data.needsUserAction === true,
@@ -1549,13 +1593,13 @@ const run = async () => {
 
 run().catch(error => {
   console.error('[custom_web_datadog] Failed:', error);
-  const output: DatadogToolOutput & { data?: Record<string, unknown> } = {
+  const output: DatadogToolOutput = {
     success: false,
     action: lastAction,
     error: error instanceof Error ? error.message : String(error),
-    data: {
-      logs: [error instanceof Error ? error.message : String(error)],
-    },
+    data: stringifyRecord({
+      logs: error instanceof Error ? error.message : String(error),
+    }),
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
   process.exitCode = 1;

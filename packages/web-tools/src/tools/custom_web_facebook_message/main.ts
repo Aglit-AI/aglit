@@ -1,6 +1,9 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args';
 import { finalizeWebToolOutput, runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenProfileAction } from './actions/open-profile';
+import { runSendMessageAction } from './actions/send-message';
 
 type FacebookMessageAction = 'open_profile' | 'send_message';
 
@@ -793,10 +796,6 @@ const run = async () => {
   try {
     const exactProfileUrl = resolveTargetProfileUrl(input);
 
-    if (!exactProfileUrl && !input.searchQuery) {
-      throw new Error('Provide exactUserId/profileUrl or searchQuery.');
-    }
-
     if (input.action === 'send_message' && !input.messageText) {
       throw new Error('messageText is required for send_message action.');
     }
@@ -809,7 +808,10 @@ const run = async () => {
       data.dedicatedTabMarker = await requireDedicatedTabMarker(input.windowId);
     }
 
-    const initialUrl = exactProfileUrl || buildPeopleSearchUrl(input.searchQuery || '');
+    const initialUrl = resolveTargetUrl(
+      { exactProfileUrl, searchQuery: input.searchQuery },
+      buildPeopleSearchUrl
+    );
     nav = await navigateTo(initialUrl, input, 'Open Facebook profile/message flow');
     if (input.action === 'open_profile') {
       data.dedicatedTabMarker = await ensureDedicatedTabMarker(nav.windowId);
@@ -826,7 +828,10 @@ const run = async () => {
 
     if (input.action === 'open_profile') {
       if (!exactProfileUrl && input.searchQuery) {
-        const openedProfile = await openFirstSearchProfile(nav.windowId, input.searchQuery);
+        const profileWindowId = nav.windowId;
+        const openedProfile = await runOpenProfileAction(true, () =>
+          openFirstSearchProfile(profileWindowId, input.searchQuery)
+        );
         data.openedProfile = openedProfile;
         if ((openedProfile as any)?.opened === true) {
           await sleep(1000);
@@ -835,6 +840,7 @@ const run = async () => {
     }
 
     if (input.action === 'send_message') {
+      await runSendMessageAction();
       if (exactProfileUrl) {
         const threadUserId = normalizePotentialUserId(input.exactUserId);
         if (threadUserId) {

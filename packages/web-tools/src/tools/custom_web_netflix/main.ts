@@ -2,6 +2,12 @@
 import type { NetflixToolInput, NetflixToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runPlayAction } from './actions/play';
+import { runAlwaysPlayAction } from './actions/always-play';
+import { runStopAlwaysPlayAction } from './actions/stop-always-play';
 
 type NetflixAction = NetflixToolInput['action'];
 
@@ -273,25 +279,19 @@ const run = async () => {
 
   // Handle ADB-based always_play actions
   if (input.action === 'always_play') {
-    const output = await startAlwaysPlay(input);
+    const output = await runAlwaysPlayAction(() => startAlwaysPlay(input));
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(0);
   }
 
   if (input.action === 'stop_always_play') {
-    const output = await stopAlwaysPlay(input);
+    const output = await runStopAlwaysPlayAction(() => stopAlwaysPlay(input));
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(0);
   }
 
   // Browser-based actions
-  let targetUrl = BASE_URL;
-  if (input.action === 'search' || input.action === 'play') {
-    if (!input.query) {
-      throw new Error('query is required for search or play actions.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open Netflix');
 
@@ -301,8 +301,10 @@ const run = async () => {
 
   let data: NetflixToolOutput['data'] | undefined;
   if (input.action === 'play') {
-    data = await clickFirstTitle(nav.windowId);
+    data = await runPlayAction(nav.windowId, clickFirstTitle);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Netflix view') : undefined;
 

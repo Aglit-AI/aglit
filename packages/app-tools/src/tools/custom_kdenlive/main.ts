@@ -4,6 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { runCheckInstallAction } from './actions/check-install';
+import { runOpenAppAction } from './actions/open-app';
+import { runOpenProjectAction } from './actions/open-project';
+import { runRenderProjectAction } from './actions/render-project';
+import { runStitchClipsAction } from './actions/stitch-clips';
+import { runAddAudioAction } from './actions/add-audio';
+import { runAddSubtitlesAction } from './actions/add-subtitles';
+import { runSimpleEditAction } from './actions/simple-edit';
 
 const execFileAsync = promisify(execFile);
 
@@ -408,7 +416,7 @@ const ensureOutputReady = (outputPath, overwrite) => {
   fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
 };
 
-const runExecutable = async (command, args, options = {}) => {
+const runExecutable = async (command, args, options: { timeoutMs?: number } = {}) => {
   try {
     return await execFileAsync(command, args, {
       windowsHide: true,
@@ -860,7 +868,7 @@ const run = async () => {
   let ffmpegPath = resolveFfmpegExecutable(input.ffmpegPath, kdenlivePath);
   let ffprobePath = resolveFfprobeExecutable(input.ffprobePath, ffmpegPath, kdenlivePath);
 
-  const output = {
+  const output: Record<string, any> = {
     success: true,
     action: input.action,
     appId: input.appId,
@@ -885,32 +893,26 @@ const run = async () => {
     }
 
     if (input.action === 'check_install') {
-      output.message = kdenlivePath
-        ? 'Kdenlive detected.'
-        : 'Kdenlive not found. Install Kdenlive or set kdenlivePath/KDENLIVE_PATH.';
-      output.warnings = [];
-      if (!ffmpegPath) {
-        output.warnings.push(
-          'FFmpeg not found. stitch_clips/add_audio/add_subtitles/simple_edit require FFmpeg.'
-        );
-      }
-      if (!ffprobePath) {
-        output.warnings.push(
-          'FFprobe not found. Some media probing and fallback logic will be limited.'
-        );
-      }
+      const actionOutput = await runCheckInstallAction({
+        installed: Boolean(kdenlivePath),
+        ffmpegPath,
+        ffprobePath,
+      });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'open_app') {
       if (!kdenlivePath) {
         throw new Error('Kdenlive not found. Install Kdenlive or set kdenlivePath/KDENLIVE_PATH.');
       }
-      const pid = await openKdenlive(
-        kdenlivePath,
-        input.noWelcome ? ['--no-welcome'] : [],
-        input.waitMs
-      );
-      output.opened = true;
-      output.pid = pid;
-      output.message = 'Opened Kdenlive.';
+      const actionOutput = await runOpenAppAction({
+        openApp: async () => ({
+          pid: await openKdenlive(
+            kdenlivePath!,
+            input.noWelcome ? ['--no-welcome'] : [],
+            input.waitMs
+          ),
+        }),
+      });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'open_project') {
       if (!kdenlivePath) {
         throw new Error('Kdenlive not found. Install Kdenlive or set kdenlivePath/KDENLIVE_PATH.');
@@ -919,41 +921,46 @@ const run = async () => {
         throw new Error('open_project requires projectPath.');
       }
       ensureFileExists(input.projectPath, 'Project');
-      const args = [];
-      if (input.noWelcome) args.push('--no-welcome');
-      args.push(input.projectPath);
-      const pid = await openKdenlive(kdenlivePath, args, input.waitMs);
-      output.opened = true;
-      output.pid = pid;
-      output.message = `Opened project in Kdenlive: ${input.projectPath}`;
+      const actionOutput = await runOpenProjectAction({
+        openProject: async () => {
+          const args = [];
+          if (input.noWelcome) args.push('--no-welcome');
+          args.push(input.projectPath!);
+          return {
+            pid: await openKdenlive(kdenlivePath!, args, input.waitMs),
+            projectPath: input.projectPath,
+          };
+        },
+      });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'render_project') {
       if (!kdenlivePath) {
         throw new Error('Kdenlive not found. Install Kdenlive or set kdenlivePath/KDENLIVE_PATH.');
       }
-      const rendered = await renderProject(input, kdenlivePath);
-      output.rendered = rendered.rendered;
-      output.outputPath = rendered.outputPath;
-      output.message = rendered.message;
+      const actionOutput = await runRenderProjectAction({
+        renderProject: async () => await renderProject(input, kdenlivePath!),
+      });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'stitch_clips') {
-      const stitched = await stitchClipsInternal(input, { ffmpegPath, ffprobePath });
-      output.outputPath = stitched.outputPath;
-      output.message = stitched.message;
-      output.warnings = stitched.warnings;
+      const actionOutput = await runStitchClipsAction({
+        stitchClips: async () => await stitchClipsInternal(input, { ffmpegPath, ffprobePath }),
+      });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'add_audio') {
-      const audio = await addAudioInternal(input, { ffmpegPath, ffprobePath });
-      output.outputPath = audio.outputPath;
-      output.message = audio.message;
-      output.warnings = audio.warnings;
+      const actionOutput = await runAddAudioAction({
+        addAudio: async () => await addAudioInternal(input, { ffmpegPath, ffprobePath }),
+      });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'add_subtitles') {
-      const subtitles = await addSubtitlesInternal(input, { ffmpegPath, ffprobePath });
-      output.outputPath = subtitles.outputPath;
-      output.message = subtitles.message;
+      const actionOutput = await runAddSubtitlesAction({
+        addSubtitles: async () => await addSubtitlesInternal(input, { ffmpegPath, ffprobePath }),
+      });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'simple_edit') {
-      const edited = await simpleEditInternal(input, { ffmpegPath, ffprobePath });
-      output.outputPath = edited.outputPath;
-      output.message = edited.message;
-      output.steps = edited.steps;
-      output.warnings = edited.warnings;
+      const actionOutput = await runSimpleEditAction({
+        simpleEdit: async () => await simpleEditInternal(input, { ffmpegPath, ffprobePath }),
+      });
+      Object.assign(output, actionOutput);
     }
   } catch (error) {
     output.success = false;

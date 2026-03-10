@@ -2,6 +2,11 @@
 import type { ConfluenceToolInput, ConfluenceToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runOpenSpaceAction } from './actions/open-space';
+import { runOpenPageAction } from './actions/open-page';
 
 type ConfluenceAction = ConfluenceToolInput['action'];
 
@@ -77,8 +82,6 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   };
 };
 
-const normalizeSiteUrl = (siteUrl: string): string => siteUrl.replace(/\/$/, '');
-
 const navigateTo = async (
   url: string,
   input: NormalizedInput,
@@ -147,40 +150,18 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = FALLBACK_URL;
-  if (input.action !== 'open') {
-    if (!input.siteUrl) {
-      throw new Error('siteUrl is required for Confluence workspace actions.');
-    }
-    const siteUrl = normalizeSiteUrl(input.siteUrl);
-
-    if (input.action === 'search') {
-      if (!input.query) {
-        throw new Error('query is required for search action.');
-      }
-      targetUrl = `${siteUrl}/wiki/search?text=${encodeURIComponent(input.query)}`;
-    } else if (input.action === 'open_space') {
-      if (!input.spaceKey) {
-        throw new Error('spaceKey is required for open_space action.');
-      }
-      targetUrl = `${siteUrl}/wiki/spaces/${encodeURIComponent(input.spaceKey)}`;
-    } else if (input.action === 'open_page') {
-      if (input.pagePath) {
-        targetUrl = `${siteUrl}/wiki/${input.pagePath.replace(/^\//, '')}`;
-      } else if (input.pageId) {
-        targetUrl = `${siteUrl}/wiki/pages/${encodeURIComponent(input.pageId)}`;
-      } else {
-        throw new Error('pageId or pagePath is required for open_page action.');
-      }
-    }
-  }
+  const targetUrl = resolveTargetUrl(input, FALLBACK_URL);
 
   const nav = await navigateTo(targetUrl, input, 'Open Confluence');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
+  if (input.action === 'open_space') await runOpenSpaceAction();
+  if (input.action === 'open_page') await runOpenPageAction();
 
   const view = input.returnView
     ? await captureView(nav.appId, 'Capture Confluence view')

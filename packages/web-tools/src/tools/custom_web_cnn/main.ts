@@ -2,6 +2,9 @@
 import type { CnnToolInput, CnnToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runLatestNewsAction } from './actions/latest-news';
 
 type CnnAction = CnnToolInput['action'];
 
@@ -168,8 +171,8 @@ const collectHeadlines = async (windowId: string) => {
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  const nav = await navigateTo(BASE_URL, input, 'Open CNN');
+  const targetUrl = resolveTargetUrl(BASE_URL);
+  const nav = await navigateTo(targetUrl, input, 'Open CNN');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
@@ -177,7 +180,10 @@ const run = async () => {
 
   let data: CnnToolOutput['data'] | undefined;
   if (input.action === 'latest_news') {
-    data = await collectHeadlines(nav.windowId);
+    data = (await runLatestNewsAction(nav.windowId, collectHeadlines)) as any;
+  }
+  if (input.action === 'open') {
+    data = (await runOpenAction()) as any;
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture CNN view') : undefined;

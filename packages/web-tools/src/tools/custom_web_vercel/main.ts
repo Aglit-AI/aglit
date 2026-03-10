@@ -2,6 +2,17 @@
 import type { VercelToolInput, VercelToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runNewProjectAction } from './actions/new-project';
+import { runViewProjectsAction } from './actions/view-projects';
+import { runViewProjectAction } from './actions/view-project';
+import { runViewDeploymentsAction } from './actions/view-deployments';
+import { runViewDomainsAction } from './actions/view-domains';
+import { runDeployAction } from './actions/deploy';
+import { runOpenLinkAction } from './actions/open-link';
+import { runVerifyDeploymentAction } from './actions/verify-deployment';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
 
 type VercelAction = VercelToolInput['action'] | 'google_login_assist' | 'verify_deployment';
 
@@ -61,6 +72,14 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
 };
+
+const stringifyRecord = (value: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      typeof entry === 'string' ? entry : JSON.stringify(entry),
+    ])
+  );
 
 type NormalizedInput = VercelToolInput & {
   action: VercelAction;
@@ -379,13 +398,6 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
-const requireTeam = (input: NormalizedInput): string => {
-  if (!input.team) {
-    throw new Error('team is required for this action.');
-  }
-  return input.team;
-};
-
 const deployToVercel = async (input: NormalizedInput): Promise<DeployResult> => {
   // Open a terminal, optionally at the project path
   const openResponse = await runTool({
@@ -447,19 +459,12 @@ const run = async () => {
 
   // --- Deploy action: uses terminal CLI ---
   if (input.action === 'deploy') {
-    const deploy = await deployToVercel(input);
-
-    const output: VercelToolOutput = {
-      success: deploy.exitCode === 0 || deploy.exitCode === undefined,
-      action: input.action,
-      team: input.team,
-      projectName: input.projectName,
-      terminalWindowId: deploy.terminalWindowId,
-      deployOutput: deploy.deployOutput,
-      deployUrl: deploy.deployUrl,
-      exitCode: deploy.exitCode,
-      url: deploy.deployUrl,
-    };
+    const output = await runDeployAction(
+      () => deployToVercel(input),
+      input.action,
+      input.team,
+      input.projectName
+    );
 
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(output.success ? 0 : 1);
@@ -484,8 +489,9 @@ const run = async () => {
 
     const verification =
       input.action === 'verify_deployment'
-        ? await verifyDeployment(nav.windowId, input.expectedText)
+        ? await runVerifyDeploymentAction(nav.windowId, input.expectedText, verifyDeployment)
         : undefined;
+    if (input.action === 'open_link') await runOpenLinkAction();
     const needsUserAction =
       input.action === 'verify_deployment' ? verification?.authWallDetected === true : undefined;
     const verified =
@@ -528,7 +534,7 @@ const run = async () => {
       await sleep(input.waitMs);
     }
 
-    const data = await runGoogleLoginAssist(nav.windowId, continueUrl);
+    const data = await runGoogleLoginAssistAction(nav.windowId, continueUrl, runGoogleLoginAssist);
     const loggedIn = data.loggedIn === true;
     const currentUrl = parseString(data.currentUrl);
 
@@ -558,7 +564,7 @@ const run = async () => {
       screenshotPath: nav.screenshotPath,
       continueUrl,
       needsUserAction: data.needsUserAction === true,
-      data,
+      data: stringifyRecord(data),
       view,
     };
 
@@ -567,36 +573,19 @@ const run = async () => {
   }
 
   // --- Browser-based actions ---
-  let targetUrl = `${BASE_URL}/dashboard`;
-
-  if (input.action === 'open') {
-    targetUrl = `${BASE_URL}/dashboard`;
-  } else if (input.action === 'new_project') {
-    targetUrl = `${BASE_URL}/new`;
-  } else if (input.action === 'view_projects') {
-    targetUrl = `${BASE_URL}/dashboard`;
-  } else if (input.action === 'view_project') {
-    const team = requireTeam(input);
-    if (!input.projectName) {
-      throw new Error('projectName is required for view_project action.');
-    }
-    targetUrl = `${BASE_URL}/${encodeURIComponent(team)}/${encodeURIComponent(input.projectName)}`;
-  } else if (input.action === 'view_deployments') {
-    const team = requireTeam(input);
-    if (!input.projectName) {
-      throw new Error('projectName is required for view_deployments action.');
-    }
-    targetUrl = `${BASE_URL}/${encodeURIComponent(team)}/${encodeURIComponent(input.projectName)}/deployments`;
-  } else if (input.action === 'view_domains') {
-    const team = requireTeam(input);
-    targetUrl = `${BASE_URL}/${encodeURIComponent(team)}/~/domains`;
-  }
+  const targetUrl = resolveTargetUrl(input as any, BASE_URL);
 
   const nav = await navigateTo(targetUrl, input, 'Open Vercel');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'new_project') await runNewProjectAction();
+  if (input.action === 'view_projects') await runViewProjectsAction();
+  if (input.action === 'view_project') await runViewProjectAction();
+  if (input.action === 'view_deployments') await runViewDeploymentsAction();
+  if (input.action === 'view_domains') await runViewDomainsAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Vercel view') : undefined;
 

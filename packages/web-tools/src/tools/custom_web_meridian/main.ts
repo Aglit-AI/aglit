@@ -6,6 +6,10 @@ import type {
 } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runLoginAction } from './actions/login';
+import { runDownloadAction } from './actions/download';
 
 type MeridianAction = MeridianToolInput['action'];
 
@@ -350,7 +354,8 @@ const main = async () => {
   const isBudgetExceeded = () => Date.now() - startedAt > MAX_DURATION_MS;
 
   if (action === 'open') {
-    const nav = await navigateTo(BASE_URL, input, 'Open Meridian AI');
+    await runOpenAction();
+    const nav = await navigateTo(resolveTargetUrl(action, BASE_URL), input, 'Open Meridian AI');
     const view =
       input.returnView && !isBudgetExceeded()
         ? await captureView(nav.appId, 'Capture Meridian AI view')
@@ -378,8 +383,11 @@ const main = async () => {
 
   if (action === 'login') {
     // Navigate to login page
-    const loginUrl = `${BASE_URL}/login`;
-    const nav = await navigateTo(loginUrl, input, 'Open Meridian AI login page');
+    const nav = await navigateTo(
+      resolveTargetUrl(action, BASE_URL),
+      input,
+      'Open Meridian AI login page'
+    );
 
     if (isBudgetExceeded()) {
       const output: MeridianToolOutput = {
@@ -395,7 +403,7 @@ const main = async () => {
     }
 
     await sleep(input.waitMs);
-    const { trace, loggedIn } = await performLogin(nav, input);
+    const { trace, loggedIn } = await runLoginAction(() => performLogin(nav, input));
 
     const view =
       input.returnView && !isBudgetExceeded()
@@ -429,7 +437,11 @@ const main = async () => {
 
   if (action === 'download') {
     // First navigate to the app (assuming already logged in or public download)
-    const nav = await navigateTo(BASE_URL, input, 'Open Meridian AI for download');
+    const nav = await navigateTo(
+      resolveTargetUrl(action, BASE_URL),
+      input,
+      'Open Meridian AI for download'
+    );
 
     if (isBudgetExceeded()) {
       const output: MeridianToolOutput = {
@@ -445,7 +457,7 @@ const main = async () => {
     }
 
     await sleep(input.waitMs);
-    const { trace, downloadStarted } = await performDownload(nav, input);
+    const { trace, downloadStarted } = await runDownloadAction(() => performDownload(nav, input));
 
     const view =
       input.returnView && !isBudgetExceeded()

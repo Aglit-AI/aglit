@@ -2,6 +2,13 @@
 import type { ClaudeToolInput, ClaudeToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runOpenSettingsAction } from './actions/open-settings';
+import { runNewChatAction } from './actions/new-chat';
+import { runAskAction } from './actions/ask';
+import { runSearchConversationsAction } from './actions/search-conversations';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
 
 type ClaudeAction = ClaudeToolInput['action'] | 'google_login_assist';
 
@@ -499,12 +506,7 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const targetUrl =
-    input.action === 'open_settings'
-      ? `${BASE_URL}/settings`
-      : input.action === 'google_login_assist'
-        ? LOGIN_URL
-        : `${BASE_URL}/new`;
+  const targetUrl = resolveTargetUrl(input.action, BASE_URL, LOGIN_URL);
   const nav = await navigateTo(targetUrl, input, 'Open Claude');
 
   if (input.waitMs) {
@@ -513,20 +515,25 @@ const run = async () => {
 
   let data: ClaudeToolOutput['data'] | undefined;
   if (input.action === 'new_chat') {
-    data = await openNewChat(nav.windowId);
+    data = await runNewChatAction(() => openNewChat(nav.windowId));
   } else if (input.action === 'ask') {
-    if (!input.prompt) {
-      throw new Error('prompt is required for ask action.');
-    }
-    data = await sendPrompt(nav.windowId, input.prompt);
+    data = await runAskAction(nav.windowId, input.prompt, sendPrompt);
   } else if (input.action === 'search_conversations') {
-    if (!input.query) {
-      throw new Error('query is required for search_conversations action.');
-    }
-    data = await searchConversations(nav.windowId, input.query, input.openFirst);
+    data = await runSearchConversationsAction(
+      nav.windowId,
+      input.query,
+      input.openFirst,
+      searchConversations
+    );
   } else if (input.action === 'google_login_assist') {
-    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
+    data = await runGoogleLoginAssistAction(
+      nav.windowId,
+      input.continueUrl || BASE_URL,
+      runGoogleLoginAssist
+    );
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'open_settings') await runOpenSettingsAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Claude view') : undefined;
 

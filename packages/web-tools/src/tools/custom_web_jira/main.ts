@@ -2,6 +2,11 @@
 import type { JiraToolInput, JiraToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runViewProjectsAction } from './actions/view-projects';
+import { runSearchIssuesAction } from './actions/search-issues';
+import { runOpenIssueAction } from './actions/open-issue';
 
 type JiraAction = JiraToolInput['action'];
 
@@ -67,8 +72,6 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   };
 };
 
-const normalizeSiteUrl = (siteUrl: string): string => siteUrl.replace(/\/$/, '');
-
 const navigateTo = async (
   url: string,
   input: NormalizedInput,
@@ -122,34 +125,18 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = FALLBACK_URL;
-  if (input.action !== 'open') {
-    if (!input.siteUrl) {
-      throw new Error('siteUrl is required for Jira workspace actions.');
-    }
-    const siteUrl = normalizeSiteUrl(input.siteUrl);
-
-    if (input.action === 'view_projects') {
-      targetUrl = `${siteUrl}/jira/projects`;
-    } else if (input.action === 'search_issues') {
-      if (!input.query) {
-        throw new Error('query is required for search_issues action.');
-      }
-      targetUrl = `${siteUrl}/jira/issues/?jql=${encodeURIComponent(input.query)}`;
-    } else if (input.action === 'open_issue') {
-      if (!input.issueKey) {
-        throw new Error('issueKey is required for open_issue action.');
-      }
-      targetUrl = `${siteUrl}/browse/${encodeURIComponent(input.issueKey)}`;
-    }
-  }
+  const targetUrl = resolveTargetUrl(input, FALLBACK_URL);
 
   const nav = await navigateTo(targetUrl, input, 'Open Jira');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'view_projects') await runViewProjectsAction();
+  if (input.action === 'search_issues') await runSearchIssuesAction();
+  if (input.action === 'open_issue') await runOpenIssueAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Jira view') : undefined;
 

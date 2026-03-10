@@ -2,6 +2,11 @@
 import type { SlackToolInput, SlackToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runOpenWorkspaceAction } from './actions/open-workspace';
+import { runOpenChannelAction } from './actions/open-channel';
+import { runSearchAction } from './actions/search';
 
 type SlackAction = SlackToolInput['action'];
 
@@ -179,6 +184,16 @@ const buildSearchUrl = (workspaceId: string | undefined, query: string): string 
 const buildChannelUrl = (workspaceId: string, channelId: string): string =>
   `${BASE_URL}/${workspaceId}/${channelId}`;
 
+const runSearchRedirect = async (windowId: string, tabId: number | undefined, query: string) => {
+  const searchScript = `(() => {
+  const origin = window.location.origin || 'https://app.slack.com';
+  const url = origin + '/search?query=' + encodeURIComponent(${JSON.stringify(query)});
+  window.location.href = url;
+  return { navigated: true, url };
+})()`;
+  return runBrowserScript(windowId, tabId, searchScript, 'Search Slack');
+};
+
 let lastAction: SlackAction = 'open';
 
 const run = async () => {
@@ -187,29 +202,13 @@ const run = async () => {
   const input = normalizeInput(rawInput);
   lastAction = input.action;
   const logs: string[] = [];
-  const data: Record<string, unknown> = {};
+  const data: Record<string, string> = {};
   logs.push(`Action: ${input.action}`);
   if (input.workspaceId) logs.push(`workspaceId: ${input.workspaceId}`);
   if (input.channelId) logs.push(`channelId: ${input.channelId}`);
   if (input.query) logs.push(`query: ${input.query}`);
 
-  let targetUrl = BASE_URL;
-  if (input.action === 'open_workspace') {
-    if (!input.workspaceId) {
-      throw new Error('workspaceId is required for open_workspace action.');
-    }
-    targetUrl = `${BASE_URL}/${input.workspaceId}`;
-  } else if (input.action === 'open_channel') {
-    if (!input.workspaceId || !input.channelId) {
-      throw new Error('workspaceId and channelId are required for open_channel action.');
-    }
-    targetUrl = buildChannelUrl(input.workspaceId, input.channelId);
-  } else if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = buildSearchUrl(input.workspaceId, input.query);
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl, buildChannelUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open Slack');
   logs.push(
@@ -217,31 +216,32 @@ const run = async () => {
   );
   data.actionUrl = nav.url || targetUrl;
   data.windowId = nav.windowId;
-  data.tabId = nav.tabId !== undefined ? String(nav.tabId) : undefined;
+  if (nav.tabId !== undefined) data.tabId = String(nav.tabId);
 
   if (input.waitMs) {
     await sleep(input.waitMs);
     logs.push(`Waited ${input.waitMs}ms for page settle.`);
   }
 
-  if (input.action === 'search' && input.query && !input.workspaceId) {
-    const searchScript = `(() => {
-  const query = ${JSON.stringify(input.query)};
-  const origin = window.location.origin || 'https://app.slack.com';
-  const url = origin + '/search?query=' + encodeURIComponent(query);
-  window.location.href = url;
-  return { navigated: true, url };
-})()`;
-    const searchRedirect = await runBrowserScript(
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'open_workspace') await runOpenWorkspaceAction();
+  if (input.action === 'open_channel') await runOpenChannelAction();
+  if (input.action === 'search') {
+    const searchRedirect = await runSearchAction(
       nav.windowId,
       nav.tabId,
-      searchScript,
-      'Search Slack'
+      input.query,
+      input.workspaceId,
+      runSearchRedirect
     );
-    data.searchRedirect = searchRedirect;
+    const searchRedirectRecord =
+      searchRedirect && typeof searchRedirect === 'object'
+        ? (searchRedirect as Record<string, unknown>)
+        : {};
+    data.searchRedirect = JSON.stringify(searchRedirectRecord);
     logs.push(
-      searchRedirect?.navigated
-        ? `Issued search redirect to ${String(searchRedirect?.url || '')}.`
+      searchRedirectRecord.navigated === true
+        ? `Issued search redirect to ${String(searchRedirectRecord.url || '')}.`
         : 'Search redirect script did not confirm navigation.'
     );
   }
@@ -266,7 +266,7 @@ const run = async () => {
     })()`,
     'Capture Slack page state'
   );
-  data.pageState = pageState;
+  data.pageState = JSON.stringify(pageState || {});
   if (pageState?.isWorkspaceSignin) {
     logs.push('Slack is showing workspace-signin. User may need to sign in/select workspace.');
   } else {
@@ -275,15 +275,11 @@ const run = async () => {
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Slack view') : undefined;
 
-  data.logs = logs;
-  data.elapsedMs = Date.now() - startedAt;
+  data.logs = logs.join('\n');
+  data.elapsedMs = String(Date.now() - startedAt);
   logs.push(`Completed action in ${String(data.elapsedMs)}ms.`);
 
-  const output: SlackToolOutput & {
-    tabId?: string;
-    data?: Record<string, unknown>;
-    debugHint?: string;
-  } = {
+  const output: SlackToolOutput & { tabId?: string } = {
     success: true,
     action: input.action,
     query: input.query,
@@ -308,12 +304,12 @@ const run = async () => {
 
 run().catch(error => {
   console.error('[custom_web_slack] Failed:', error);
-  const output: SlackToolOutput & { data?: Record<string, unknown> } = {
+  const output: SlackToolOutput = {
     success: false,
     action: lastAction,
     error: error instanceof Error ? error.message : String(error),
     data: {
-      logs: [error instanceof Error ? error.message : String(error)],
+      logs: error instanceof Error ? error.message : String(error),
     },
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));

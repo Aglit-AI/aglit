@@ -2,6 +2,13 @@
 import type { AmazonToolInput, AmazonToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runViewCartAction } from './actions/view-cart';
+import { runTrackOrdersAction } from './actions/track-orders';
+import { runViewDealsAction } from './actions/view-deals';
+import { runViewListsAction } from './actions/view-lists';
 
 type AmazonAction = AmazonToolInput['action'];
 
@@ -151,7 +158,7 @@ const buildSearchUrl = (query: string): string => {
   return url.toString();
 };
 
-const ACTION_URLS: Record<string, string> = {
+const ACTION_URLS: Record<Exclude<AmazonAction, 'search'>, string> = {
   open: BASE_URL,
   view_cart: `${BASE_URL}/gp/cart/view.html`,
   track_orders: `${BASE_URL}/gp/your-account/order-history`,
@@ -171,14 +178,7 @@ const ACTION_REASONS: Record<string, string> = {
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = ACTION_URLS[input.action] || BASE_URL;
-  if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
+  const targetUrl = resolveTargetUrl(input, ACTION_URLS, buildSearchUrl);
 
   const reason = ACTION_REASONS[input.action] || 'Open Amazon';
   const nav = await navigateTo(targetUrl, input, reason, input.action === 'open');
@@ -186,6 +186,13 @@ const run = async () => {
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
+  if (input.action === 'view_cart') await runViewCartAction();
+  if (input.action === 'track_orders') await runTrackOrdersAction();
+  if (input.action === 'view_deals') await runViewDealsAction();
+  if (input.action === 'view_lists') await runViewListsAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Amazon view') : undefined;
 

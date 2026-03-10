@@ -1,6 +1,10 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runFindFoodAction } from './actions/find-food';
+import { runMakeCartAction } from './actions/make-cart';
 
 type BrowserType = 'chrome' | 'safari' | 'firefox' | 'edge';
 type DoordashAction = 'open' | 'find_food' | 'make_cart';
@@ -969,23 +973,7 @@ const buildChecklist = (
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = BASE_URL;
-  if (input.action === 'find_food') {
-    if (!input.query) {
-      throw new Error('query is required for find_food action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
-  if (input.action === 'make_cart' && input.restaurantUrl) {
-    targetUrl = input.restaurantUrl;
-  }
-  if (input.action === 'make_cart' && !input.restaurantUrl) {
-    if (!input.query) {
-      throw new Error('query or restaurantUrl is required for make_cart action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl);
 
   let nav = await navigateTo(targetUrl, input, 'Open DoorDash', input.action === 'open');
   await sleep(DEFAULT_WAIT_MS);
@@ -993,106 +981,32 @@ const run = async () => {
   let data: DoorDashToolOutput['data'] | undefined;
 
   if (input.action === 'find_food') {
-    if (input.page > 1) {
-      for (let currentPage = 2; currentPage <= input.page; currentPage += 1) {
-        const advanced = await clickNextPage(nav.windowId, currentPage);
-        if (!advanced) {
-          throw new Error(`Unable to move to page ${currentPage}.`);
-        }
-        await sleep(PAGE_WAIT_MS);
-      }
-    }
-    data = {
-      page: input.page,
-      restaurants: await collectRestaurants(nav.windowId),
-    };
+    data = (await runFindFoodAction(nav.windowId, input.page, PAGE_WAIT_MS, {
+      clickNextPage,
+      sleep,
+      collectRestaurants,
+    })) as any;
   }
 
   if (input.action === 'make_cart') {
-    let selectedRestaurant = input.restaurantUrl
-      ? {
-          title: input.restaurantName || '',
-          url: input.restaurantUrl,
-        }
-      : undefined;
+    const result = await runMakeCartAction(nav, input, {
+      collectRestaurants,
+      selectRestaurant,
+      navigateTo,
+      sleep,
+      detectLoginState,
+      collectRestaurantMenu,
+      restaurantTitlesLikelyMatch,
+      buildDesiredItems,
+      buildChecklist,
+      addItemsToCart,
+    });
+    nav = result.nav;
+    data = result.data as any;
+  }
 
-    if (!selectedRestaurant) {
-      const restaurants = await collectRestaurants(nav.windowId);
-      const picked = selectRestaurant(restaurants, input);
-      if (!picked?.url) {
-        throw new Error('Unable to resolve a DoorDash restaurant for make_cart.');
-      }
-      selectedRestaurant = {
-        title: picked.title,
-        url: picked.url,
-      };
-      nav = await navigateTo(
-        picked.url,
-        { ...input, windowId: nav.windowId },
-        'Open DoorDash restaurant'
-      );
-      await sleep(DEFAULT_WAIT_MS);
-    }
-
-    if (!selectedRestaurant) {
-      throw new Error('Unable to resolve a DoorDash restaurant for make_cart.');
-    }
-
-    const loginState = await detectLoginState(nav.windowId);
-    const menu = await collectRestaurantMenu(nav.windowId);
-    const restaurantMismatch = !restaurantTitlesLikelyMatch(
-      selectedRestaurant.title,
-      menu.restaurant?.title
-    );
-    const desiredItems = buildDesiredItems(
-      input.items,
-      menu.topDishes,
-      menu.menuItems,
-      input.maxItems
-    );
-    const cartChecklist = buildChecklist(
-      input.items,
-      menu.topDishes,
-      menu.menuItems,
-      input.maxItems
-    );
-    let mode: CartMode = loginState === 'signed_in' ? 'checklist_only' : 'top_dishes_only';
-    let note =
-      loginState === 'signed_in'
-        ? 'Attempted to add suggested items to the DoorDash cart without placing any order.'
-        : 'Signed-in DoorDash session not detected. Returning top dishes/checklist only and not attempting any order flow.';
-    let itemsAdded: DoorDashCartItemResult[] = [];
-    let itemsSkipped: DoorDashCartItemResult[] = [];
-
-    if (restaurantMismatch) {
-      note =
-        'DoorDash opened a restaurant page that does not plausibly match the intended place. Returning checklist context only and not attempting any add-to-cart flow.';
-    } else if (loginState === 'signed_in' && desiredItems.length > 0) {
-      const cartResults = await addItemsToCart(nav.windowId, desiredItems);
-      itemsAdded = cartResults.itemsAdded;
-      itemsSkipped = cartResults.itemsSkipped;
-      mode = itemsAdded.length > 0 ? 'cart_created' : 'checklist_only';
-      if (itemsAdded.length === 0) {
-        note =
-          'DoorDash sign-in was detected, but no items could be confidently added. Returning a checklist only and not placing any order.';
-      }
-    }
-
-    data = {
-      restaurant: {
-        title: menu.restaurant?.title || selectedRestaurant.title,
-        url: menu.restaurant?.url || selectedRestaurant.url,
-        imageUrl: menu.restaurant?.imageUrl || null,
-      },
-      loginState,
-      mode,
-      menuItems: menu.menuItems,
-      topDishes: menu.topDishes,
-      cartChecklist,
-      itemsAdded,
-      itemsSkipped,
-      note,
-    };
+  if (input.action === 'open') {
+    data = (await runOpenAction()) as any;
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture DoorDash view') : undefined;

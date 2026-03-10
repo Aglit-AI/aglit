@@ -2,6 +2,16 @@
 import type { LinkedinToolInput, LinkedinToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runViewFeedAction } from './actions/view-feed';
+import { runViewPostAction } from './actions/view-post';
+import { runViewMessagesAction } from './actions/view-messages';
+import { runMakePostAction } from './actions/make-post';
+import { runDeletePostAction } from './actions/delete-post';
+import { runSendMessageAction } from './actions/send-message';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
 
 type LinkedinAction = LinkedinToolInput['action'] | 'google_login_assist';
 
@@ -598,41 +608,11 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  let targetUrl = BASE_URL;
-  let shouldOpenMessageOverlay = false;
+  const resolvedTarget = resolveTargetUrl(input, BASE_URL, LOGIN_URL, buildSearchUrl, () =>
+    buildPostUrl(input)
+  );
 
-  if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  } else if (input.action === 'view_feed' || input.action === 'make_post') {
-    targetUrl = `${BASE_URL}/feed/`;
-  } else if (input.action === 'view_post' || input.action === 'delete_post') {
-    const postUrl = buildPostUrl(input);
-    if (!postUrl) {
-      throw new Error('postUrl, postId, or postUrn is required for post actions.');
-    }
-    targetUrl = postUrl;
-  } else if (input.action === 'view_messages') {
-    targetUrl = input.threadUrl || `${BASE_URL}/messaging/`;
-  } else if (input.action === 'send_message') {
-    if (!input.messageText) {
-      throw new Error('messageText is required for send_message action.');
-    }
-    if (input.threadUrl) {
-      targetUrl = input.threadUrl;
-    } else if (input.recipientProfileUrl) {
-      targetUrl = input.recipientProfileUrl;
-      shouldOpenMessageOverlay = true;
-    } else {
-      targetUrl = `${BASE_URL}/messaging/`;
-    }
-  } else if (input.action === 'google_login_assist') {
-    targetUrl = LOGIN_URL;
-  }
-
-  const nav = await navigateTo(targetUrl, input, 'Open LinkedIn');
+  const nav = await navigateTo(resolvedTarget.targetUrl, input, 'Open LinkedIn');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
@@ -641,41 +621,50 @@ const run = async () => {
   let data: LinkedinToolOutput['data'] | undefined;
 
   if (input.action === 'make_post') {
-    if (!input.postText) {
-      throw new Error('postText is required for make_post action.');
-    }
-    const opened = await openPostComposer(nav.windowId);
-    await sleep(POST_COMPOSER_WAIT_MS);
-    const submitted = await submitPost(nav.windowId, input.postText);
-    data = { ...opened, ...submitted };
+    data = (await runMakePostAction(
+      nav.windowId,
+      input.postText,
+      openPostComposer,
+      submitPost,
+      sleep,
+      POST_COMPOSER_WAIT_MS
+    )) as LinkedinToolOutput['data'];
   }
 
   if (input.action === 'delete_post') {
-    const menu = await openPostMenu(nav.windowId);
-    await sleep(700);
-    const deleteClick = await clickDeletePost(nav.windowId);
-    let confirm = undefined;
-    if (input.confirmDelete) {
-      await sleep(700);
-      confirm = await confirmDeletePost(nav.windowId);
-    }
-    data = { ...menu, ...deleteClick, ...(confirm ? confirm : {}) };
+    data = (await runDeletePostAction(
+      nav.windowId,
+      input.confirmDelete,
+      openPostMenu,
+      clickDeletePost,
+      confirmDeletePost,
+      sleep
+    )) as LinkedinToolOutput['data'];
   }
 
   if (input.action === 'send_message') {
-    if (shouldOpenMessageOverlay) {
-      const opened = await openMessageOverlay(nav.windowId);
-      await sleep(MESSAGE_OVERLAY_WAIT_MS);
-      const sent = await sendMessage(nav.windowId, input.messageText || '');
-      data = { ...opened, ...sent };
-    } else {
-      const sent = await sendMessage(nav.windowId, input.messageText || '');
-      data = sent;
-    }
+    data = (await runSendMessageAction(
+      nav.windowId,
+      input.messageText,
+      resolvedTarget.shouldOpenMessageOverlay,
+      openMessageOverlay,
+      sendMessage,
+      sleep,
+      MESSAGE_OVERLAY_WAIT_MS
+    )) as LinkedinToolOutput['data'];
   }
   if (input.action === 'google_login_assist') {
-    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
+    data = await runGoogleLoginAssistAction(
+      nav.windowId,
+      input.continueUrl || BASE_URL,
+      runGoogleLoginAssist
+    );
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
+  if (input.action === 'view_feed') await runViewFeedAction();
+  if (input.action === 'view_post') await runViewPostAction();
+  if (input.action === 'view_messages') await runViewMessagesAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture LinkedIn view') : undefined;
 

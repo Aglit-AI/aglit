@@ -5,6 +5,24 @@ import * as path from 'path';
 import type { GmailToolInput, GmailToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runOpenInboxAction } from './actions/open-inbox';
+import { runOpenSentAction } from './actions/open-sent';
+import { runOpenDraftsAction } from './actions/open-drafts';
+import { runOpenStarredAction } from './actions/open-starred';
+import { runComposeAction } from './actions/compose';
+import { runComposeEmailAction } from './actions/compose-email';
+import { runSendEmailAction } from './actions/send-email';
+import { runAttachFileAction } from './actions/attach-file';
+import { runListMessagesAction } from './actions/list-messages';
+import { runSearchAction } from './actions/search';
+import { runSearchMessagesAction } from './actions/search-messages';
+import { runReadThreadAction } from './actions/read-thread';
+import { runDraftReplyAction } from './actions/draft-reply';
+import { runSwitchAccountAction } from './actions/switch-account';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
+import { runLoginWithEmailAction } from './actions/login-with-email';
 
 type LegacyGmailAction = GmailToolInput['action'];
 type GmailAction =
@@ -110,6 +128,14 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
 };
+
+const stringifyRecord = (value: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      typeof entry === 'string' ? entry : JSON.stringify(entry),
+    ])
+  );
 
 const parseStringArray = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
@@ -1090,51 +1116,14 @@ const run = async () => {
   logs.push(`Account index: ${input.accountIndex}`);
 
   const baseUrl = buildBaseUrl(input.accountIndex);
-  let targetUrl = `${baseUrl}/#inbox`;
   const loginContinueUrl = input.continueUrl || `${baseUrl}/#inbox`;
-
-  if (input.action === 'open_sent') {
-    targetUrl = `${baseUrl}/#sent`;
-  } else if (input.action === 'open_drafts') {
-    targetUrl = `${baseUrl}/#drafts`;
-  } else if (input.action === 'open_starred') {
-    targetUrl = `${baseUrl}/#starred`;
-  } else if (
-    input.action === 'compose' ||
-    input.action === 'compose_email' ||
-    input.action === 'send_email' ||
-    input.action === 'attach_file' ||
-    input.action === 'draft_reply'
-  ) {
-    targetUrl = `${baseUrl}/#compose`;
-  } else if (
-    input.action === 'search' ||
-    input.action === 'search_messages' ||
-    input.action === 'read_thread'
-  ) {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = `${baseUrl}/#search/${encodeURIComponent(input.query)}`;
-  } else if (input.action === 'switch_account') {
-    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(
-      `${baseUrl}/#inbox`
-    )}`;
-  } else if (input.action === 'google_login_assist') {
-    targetUrl = input.loginEmail
-      ? `https://accounts.google.com/signin/v2/identifier?continue=${encodeURIComponent(loginContinueUrl)}`
-      : `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(loginContinueUrl)}`;
-  } else if (input.action === 'login_with_email') {
+  const targetUrl = resolveTargetUrl(input, baseUrl);
+  if (input.action === 'login_with_email') {
     if (!input.loginEmail) {
       throw new Error('loginEmail/emailAddress is required for login_with_email action.');
     }
     if (!looksLikeEmailAddress(input.loginEmail)) {
       throw new Error('loginEmail must be a valid email address.');
-    }
-    if (!input.windowId) {
-      targetUrl = `https://accounts.google.com/signin/v2/identifier?continue=${encodeURIComponent(
-        loginContinueUrl
-      )}`;
     }
   }
 
@@ -1155,6 +1144,23 @@ const run = async () => {
   if (input.waitMs > 0) {
     await sleep(input.waitMs);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'open_inbox') await runOpenInboxAction();
+  if (input.action === 'open_sent') await runOpenSentAction();
+  if (input.action === 'open_drafts') await runOpenDraftsAction();
+  if (input.action === 'open_starred') await runOpenStarredAction();
+  if (input.action === 'compose') await runComposeAction();
+  if (input.action === 'compose_email') await runComposeEmailAction();
+  if (input.action === 'send_email') await runSendEmailAction();
+  if (input.action === 'attach_file') await runAttachFileAction();
+  if (input.action === 'list_messages') await runListMessagesAction();
+  if (input.action === 'search') await runSearchAction();
+  if (input.action === 'search_messages') await runSearchMessagesAction();
+  if (input.action === 'read_thread') await runReadThreadAction();
+  if (input.action === 'draft_reply') await runDraftReplyAction();
+  if (input.action === 'switch_account') await runSwitchAccountAction();
+  if (input.action === 'google_login_assist') await runGoogleLoginAssistAction();
+  if (input.action === 'login_with_email') await runLoginWithEmailAction();
 
   if (
     input.action === 'compose' ||
@@ -1339,8 +1345,14 @@ const run = async () => {
   const view = input.returnView ? await captureView(nav.appId, 'Capture Gmail view') : undefined;
   data.elapsedMs = Date.now() - startedAt;
   logs.push(`Completed action in ${Number(data.elapsedMs || 0)}ms.`);
+  const outputData: Record<string, unknown> = {
+    ...data,
+    logs: logs.join('\n'),
+    windowId: nav.windowId,
+    tabId: nav.tabId || nav.windowId,
+  };
 
-  const output: GmailToolOutput & { data?: Record<string, unknown>; debugHint?: string } = {
+  const output: GmailToolOutput & { data?: Record<string, string>; debugHint?: string } = {
     success: true,
     action: input.action,
     query: input.query,
@@ -1352,12 +1364,7 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
-    data: {
-      ...data,
-      logs,
-      windowId: nav.windowId,
-      tabId: nav.tabId || nav.windowId,
-    },
+    data: stringifyRecord(outputData),
     debugHint:
       'Reuse this windowId for retries; prefer exact recipient email and absolute filePath for attachments.',
   };
@@ -1368,12 +1375,12 @@ const run = async () => {
 
 run().catch(error => {
   console.error('[custom_web_gmail] Failed:', error);
-  const output: GmailToolOutput & { data?: Record<string, unknown> } = {
+  const output: GmailToolOutput = {
     success: false,
     action: lastAction,
     error: error instanceof Error ? error.message : String(error),
     data: {
-      logs: [error instanceof Error ? error.message : String(error)],
+      logs: error instanceof Error ? error.message : String(error),
     },
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));

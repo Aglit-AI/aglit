@@ -20,6 +20,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { runViewAction } from './actions/view';
+import { runOpenAction } from './actions/open';
+import { runAskMeridianAction } from './actions/ask-meridian';
+import { runSendMessageAction } from './actions/send-message';
+import { runClickAction } from './actions/click';
+import { runTypeAction } from './actions/type';
+import { runExportCsvAction } from './actions/export-csv';
+import { runGetChatHistoryAction } from './actions/get-chat-history';
 
 type MeridianAppAction =
   | 'view'
@@ -718,96 +726,50 @@ async function main(): Promise<void> {
   try {
     switch (input.action) {
       case 'open': {
-        const openResult = await openApp(input);
-        output = {
-          ...output,
-          success: true,
-          windowId: openResult.windowId,
-        };
+        const actionOutput = await runOpenAction({ input, openApp });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 
       case 'view': {
-        const viewResult = await viewApp(input);
-        output = {
-          ...output,
-          success: true,
-          windowId: viewResult.windowId,
-          elements: viewResult.elements.slice(0, 50), // Limit output size
-          chatInput: viewResult.chatInput,
-          sendButton: viewResult.sendButton,
-          indexPath: viewResult.indexPath,
-          indexUri: viewResult.indexUri,
-          elementCount: viewResult.elements.length,
-        };
+        const actionOutput = await runViewAction({ input, viewApp });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 
       case 'send_message': {
-        const sendResult = await sendMessage(input);
-        output = {
-          ...output,
-          success: sendResult.sent,
-          sentMessage: sendResult.message,
-          aiReply: sendResult.aiReply,
-          error: sendResult.error,
-        };
+        const actionOutput = await runSendMessageAction({ input, sendMessage });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 
       case 'ask_meridian': {
-        const askResult = await askMeridian(input);
-        output = {
-          ...output,
-          success: askResult.sent,
-          sentMessage: askResult.message,
-          error: askResult.error,
-        };
+        const actionOutput = await runAskMeridianAction({ input, askMeridian });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 
       case 'get_chat_history': {
-        const historyResult = await getChatHistory(input);
-        output = {
-          ...output,
-          success: true,
-          chatHistory: historyResult.history,
-          error: historyResult.error,
-        };
+        const actionOutput = await runGetChatHistoryAction({ input, getChatHistory });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 
       case 'export_csv': {
-        const exportResult = await exportCsv(input);
-        output = {
-          ...output,
-          success: !!exportResult.csvPath && !exportResult.error?.includes('failed'),
-          csvData: exportResult.csvData,
-          csvPath: exportResult.csvPath,
-          error: exportResult.error,
-        };
+        const actionOutput = await runExportCsvAction({ input, exportCsv });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 
       case 'click': {
-        const clickResult = await clickElement(input);
-        output = {
-          ...output,
-          success: !clickResult.error,
-          clickedElement: clickResult.clicked,
-          error: clickResult.error,
-        };
+        const actionOutput = await runClickAction({ input, clickElement });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 
       case 'type': {
-        const typeResult = await typeText(input);
-        output = {
-          ...output,
-          success: !typeResult.error,
-          typedText: typeResult.typed,
-          error: typeResult.error,
-        };
+        const actionOutput = await runTypeAction({ input, typeText });
+        output = { ...output, ...(actionOutput as MeridianAppOutput) };
         break;
       }
 

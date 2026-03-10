@@ -6,6 +6,16 @@ import path from 'node:path';
 
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { runCheckInstallAction } from './actions/check-install';
+import { runInstallMusescoreAction } from './actions/install-musescore';
+import { runInstallMcpPluginAction } from './actions/install-mcp-plugin';
+import { runOpenAppAction } from './actions/open-app';
+import { runViewAppAction } from './actions/view-app';
+import { runCreateCMajorScaleAction } from './actions/create-c-major-scale';
+import { runExportPdfAction } from './actions/export-pdf';
+import { runExportAudioAction } from './actions/export-audio';
+import { runExportMusicxmlAction } from './actions/export-musicxml';
+import { runRenderCMajorScaleAction } from './actions/render-c-major-scale';
 
 type MuseScoreAction =
   | 'check_install'
@@ -903,6 +913,160 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
+  const exportPdf = async (actionInput: MuseScoreInput): Promise<Record<string, unknown>> => {
+    if (!actionInput.inputPath) {
+      throw new Error('inputPath is required for export_pdf');
+    }
+    const inputPath = path.resolve(actionInput.inputPath);
+    assertFileExists(inputPath, 'inputPath');
+    const executablePath = resolveMuseScoreExecutable();
+    if (!executablePath) {
+      throw new Error(
+        `MuseScore is not installed. Run action=install_musescore or install manually from ${MUSESCORE_DOWNLOAD_URL}`
+      );
+    }
+    const outputPath = path.resolve(
+      actionInput.outputPath ||
+        path.join(path.dirname(inputPath), `${stripExtension(inputPath)}.pdf`)
+    );
+    await runMuseScoreExport({
+      executablePath,
+      inputPath,
+      outputPath,
+      force: actionInput.force ?? false,
+    });
+    return {
+      installed: true,
+      executablePath,
+      pdfPath: outputPath,
+      exported: true,
+      message: `Exported PDF to ${outputPath}`,
+    };
+  };
+
+  const exportAudio = async (actionInput: MuseScoreInput): Promise<Record<string, unknown>> => {
+    if (!actionInput.inputPath) {
+      throw new Error('inputPath is required for export_audio');
+    }
+    const inputPath = path.resolve(actionInput.inputPath);
+    assertFileExists(inputPath, 'inputPath');
+    const executablePath = resolveMuseScoreExecutable();
+    if (!executablePath) {
+      throw new Error(
+        `MuseScore is not installed. Run action=install_musescore or install manually from ${MUSESCORE_DOWNLOAD_URL}`
+      );
+    }
+    const audioFormat = (actionInput.audioFormat || DEFAULT_AUDIO_FORMAT).toLowerCase();
+    const outputPath = path.resolve(
+      actionInput.outputPath ||
+        path.join(path.dirname(inputPath), `${stripExtension(inputPath)}.${audioFormat}`)
+    );
+    await runMuseScoreExport({
+      executablePath,
+      inputPath,
+      outputPath,
+      force: actionInput.force ?? false,
+      bitrateKbps: actionInput.bitrateKbps,
+    });
+    return {
+      installed: true,
+      executablePath,
+      audioPath: outputPath,
+      exported: true,
+      message: `Exported audio to ${outputPath}`,
+    };
+  };
+
+  const exportMusicXmlAction = async (
+    actionInput: MuseScoreInput
+  ): Promise<Record<string, unknown>> => {
+    const result = await exportMusicXml(actionInput);
+    return {
+      installed: true,
+      executablePath: resolveMuseScoreExecutable(),
+      musicXmlPath: result.musicXmlPath,
+      exported: true,
+      message: `Exported MusicXML to ${result.musicXmlPath}`,
+    };
+  };
+
+  const renderCMajorScale = async (
+    actionInput: MuseScoreInput
+  ): Promise<Record<string, unknown>> => {
+    const executablePath = resolveMuseScoreExecutable();
+    if (!executablePath) {
+      throw new Error(
+        `MuseScore is not installed. Run action=install_musescore or install manually from ${MUSESCORE_DOWNLOAD_URL}`
+      );
+    }
+
+    const outDir = path.resolve(actionInput.outputDir || defaultOutputDir());
+    const baseName = sanitizeBaseName(actionInput.baseName || DEFAULT_OUTPUT_BASENAME);
+    const audioFormat = (actionInput.audioFormat || DEFAULT_AUDIO_FORMAT).toLowerCase();
+    const scorePath = path.resolve(
+      actionInput.scorePath || path.join(outDir, `${baseName}.musicxml`)
+    );
+    const pdfPath = path.resolve(path.join(outDir, `${baseName}.pdf`));
+    const audioPath = path.resolve(path.join(outDir, `${baseName}.${audioFormat}`));
+
+    createCmajorScale({ ...actionInput, outputDir: outDir, baseName, scorePath });
+    await runMuseScoreExport({
+      executablePath,
+      inputPath: scorePath,
+      outputPath: pdfPath,
+      force: actionInput.force ?? false,
+    });
+    await runMuseScoreExport({
+      executablePath,
+      inputPath: scorePath,
+      outputPath: audioPath,
+      force: actionInput.force ?? false,
+      bitrateKbps: actionInput.bitrateKbps,
+    });
+
+    return {
+      installed: true,
+      executablePath,
+      scorePath,
+      pdfPath,
+      audioPath,
+      exported: true,
+      message: `Rendered C major scale to ${pdfPath} and ${audioPath}`,
+    };
+  };
+
+  const installMuseScoreAction = async (
+    actionInput: MuseScoreInput
+  ): Promise<Record<string, unknown>> => {
+    const installResult = await installMuseScore(actionInput);
+    if (!installResult.installed) {
+      throw new Error(
+        installResult.error ||
+          `Failed to install MuseScore automatically. Tried: ${installResult.attempts.join(', ') || 'none'}. ` +
+            `Install manually from ${MUSESCORE_DOWNLOAD_URL}`
+      );
+    }
+
+    let pluginInstalled: boolean | undefined;
+    let pluginPath: string | undefined;
+    if (actionInput.installPlugin) {
+      const plugin = await installMcpPlugin(actionInput);
+      pluginInstalled = plugin.pluginInstalled;
+      pluginPath = plugin.pluginPath;
+    }
+
+    return {
+      installed: installResult.installed,
+      executablePath: installResult.executablePath,
+      installMethod: installResult.installMethod,
+      attempts: installResult.attempts,
+      nextSteps: nextSteps(),
+      pluginInstalled,
+      pluginPath,
+      message: 'MuseScore installation complete.',
+    };
+  };
+
   const output: MuseScoreOutput = {
     success: true,
     action: input.action,
@@ -913,158 +1077,38 @@ const run = async () => {
 
   try {
     if (input.action === 'check_install') {
-      const status = checkInstall(input);
-      Object.assign(output, status);
+      const actionOutput = await runCheckInstallAction({ input, checkInstall });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'create_c_major_scale') {
-      const { scorePath } = createCmajorScale(input);
-      output.scorePath = scorePath;
-      output.message = `Generated C major scale MusicXML at ${scorePath}`;
+      const actionOutput = await runCreateCMajorScaleAction({ input, createCmajorScale });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'install_mcp_plugin') {
-      const plugin = await installMcpPlugin(input);
-      output.pluginInstalled = plugin.pluginInstalled;
-      output.pluginPath = plugin.pluginPath;
-      output.message = `MuseScore MCP plugin installed from ${plugin.source}`;
-      output.nextSteps = nextSteps();
+      const actionOutput = await runInstallMcpPluginAction({ input, installMcpPlugin, nextSteps });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'export_pdf') {
-      if (!input.inputPath) {
-        throw new Error('inputPath is required for export_pdf');
-      }
-      const inputPath = path.resolve(input.inputPath);
-      assertFileExists(inputPath, 'inputPath');
-      const executablePath = resolveMuseScoreExecutable();
-      if (!executablePath) {
-        throw new Error(
-          `MuseScore is not installed. Run action=install_musescore or install manually from ${MUSESCORE_DOWNLOAD_URL}`
-        );
-      }
-      const outputPath = path.resolve(
-        input.outputPath || path.join(path.dirname(inputPath), `${stripExtension(inputPath)}.pdf`)
-      );
-      await runMuseScoreExport({
-        executablePath,
-        inputPath,
-        outputPath,
-        force: input.force ?? false,
-      });
-      output.installed = true;
-      output.executablePath = executablePath;
-      output.pdfPath = outputPath;
-      output.exported = true;
-      output.message = `Exported PDF to ${outputPath}`;
+      const actionOutput = await runExportPdfAction({ input, exportPdf });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'export_audio') {
-      if (!input.inputPath) {
-        throw new Error('inputPath is required for export_audio');
-      }
-      const inputPath = path.resolve(input.inputPath);
-      assertFileExists(inputPath, 'inputPath');
-      const executablePath = resolveMuseScoreExecutable();
-      if (!executablePath) {
-        throw new Error(
-          `MuseScore is not installed. Run action=install_musescore or install manually from ${MUSESCORE_DOWNLOAD_URL}`
-        );
-      }
-      const audioFormat = (input.audioFormat || DEFAULT_AUDIO_FORMAT).toLowerCase();
-      const outputPath = path.resolve(
-        input.outputPath ||
-          path.join(path.dirname(inputPath), `${stripExtension(inputPath)}.${audioFormat}`)
-      );
-      await runMuseScoreExport({
-        executablePath,
-        inputPath,
-        outputPath,
-        force: input.force ?? false,
-        bitrateKbps: input.bitrateKbps,
-      });
-      output.installed = true;
-      output.executablePath = executablePath;
-      output.audioPath = outputPath;
-      output.exported = true;
-      output.message = `Exported audio to ${outputPath}`;
+      const actionOutput = await runExportAudioAction({ input, exportAudio });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'export_musicxml') {
-      const result = await exportMusicXml(input);
-      output.installed = true;
-      output.executablePath = resolveMuseScoreExecutable();
-      output.musicXmlPath = result.musicXmlPath;
-      output.exported = true;
-      output.message = `Exported MusicXML to ${result.musicXmlPath}`;
+      const actionOutput = await runExportMusicxmlAction({ input, exportMusicXmlAction });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'render_c_major_scale') {
-      const executablePath = resolveMuseScoreExecutable();
-      if (!executablePath) {
-        throw new Error(
-          `MuseScore is not installed. Run action=install_musescore or install manually from ${MUSESCORE_DOWNLOAD_URL}`
-        );
-      }
-
-      const outDir = path.resolve(input.outputDir || defaultOutputDir());
-      const baseName = sanitizeBaseName(input.baseName || DEFAULT_OUTPUT_BASENAME);
-      const audioFormat = (input.audioFormat || DEFAULT_AUDIO_FORMAT).toLowerCase();
-      const scorePath = path.resolve(input.scorePath || path.join(outDir, `${baseName}.musicxml`));
-      const pdfPath = path.resolve(path.join(outDir, `${baseName}.pdf`));
-      const audioPath = path.resolve(path.join(outDir, `${baseName}.${audioFormat}`));
-
-      // Generate the score first.
-      createCmajorScale({ ...input, outputDir: outDir, baseName, scorePath });
-
-      await runMuseScoreExport({
-        executablePath,
-        inputPath: scorePath,
-        outputPath: pdfPath,
-        force: input.force ?? false,
-      });
-
-      await runMuseScoreExport({
-        executablePath,
-        inputPath: scorePath,
-        outputPath: audioPath,
-        force: input.force ?? false,
-        bitrateKbps: input.bitrateKbps,
-      });
-
-      output.installed = true;
-      output.executablePath = executablePath;
-      output.scorePath = scorePath;
-      output.pdfPath = pdfPath;
-      output.audioPath = audioPath;
-      output.exported = true;
-      output.message = `Rendered C major scale to ${pdfPath} and ${audioPath}`;
+      const actionOutput = await runRenderCMajorScaleAction({ input, renderCMajorScale });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'install_musescore') {
-      const installResult = await installMuseScore(input);
-      output.installed = installResult.installed;
-      output.executablePath = installResult.executablePath;
-      output.installMethod = installResult.installMethod;
-      output.attempts = installResult.attempts;
-      if (installResult.nextSteps) {
-        output.nextSteps = installResult.nextSteps;
-      }
-
-      if (!installResult.installed) {
-        throw new Error(
-          installResult.error ||
-            `Failed to install MuseScore automatically. Tried: ${installResult.attempts.join(', ') || 'none'}. ` +
-              `Install manually from ${MUSESCORE_DOWNLOAD_URL}`
-        );
-      }
-
-      if (input.installPlugin) {
-        const plugin = await installMcpPlugin(input);
-        output.pluginInstalled = plugin.pluginInstalled;
-        output.pluginPath = plugin.pluginPath;
-      }
-
-      output.message = 'MuseScore installation complete.';
-      output.nextSteps = nextSteps();
+      const actionOutput = await runInstallMusescoreAction({ input, installMuseScoreAction });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'open_app') {
-      const result = await openMuseScore(input);
-      output.installed = true;
-      output.executablePath = result.executablePath;
-      output.message = result.message;
+      const actionOutput = await runOpenAppAction({ input, openMuseScore });
+      Object.assign(output, actionOutput);
     } else if (input.action === 'view_app') {
-      handledViewAction = true;
-      const view = await viewMuseScore(input);
-      output.view = view.view;
-      output.streamUpdated = Boolean(view.view);
-      output.streamMessage = view.message;
-      output.message = view.message || 'MuseScore view captured.';
+      const actionOutput = await runViewAppAction({ input, viewMuseScore });
+      handledViewAction = actionOutput.handledViewAction === true;
+      const rest = { ...actionOutput };
+      delete (rest as Record<string, unknown>).handledViewAction;
+      Object.assign(output, rest);
     }
   } catch (error) {
     output.success = false;

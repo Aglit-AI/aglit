@@ -2,6 +2,9 @@
 import type { OpenEvidenceToolInput, OpenEvidenceToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
 
 type OpenEvidenceAction = OpenEvidenceToolInput['action'];
 
@@ -188,16 +191,14 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  // Always navigate to the homepage first
-  const nav = await navigateTo(BASE_URL, input, 'Open Open Evidence');
+  const targetUrl = resolveTargetUrl(BASE_URL);
+  const nav = await navigateTo(targetUrl, input, 'Open Open Evidence');
 
   if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    // Wait for page to load before interacting
-    await sleep(1500);
-    await submitSearch(nav.windowId, input.query);
+    await runSearchAction(nav.windowId, input.query, { sleep, submitSearch });
+  }
+  if (input.action === 'open') {
+    await runOpenAction();
   }
 
   if (input.waitMs) {

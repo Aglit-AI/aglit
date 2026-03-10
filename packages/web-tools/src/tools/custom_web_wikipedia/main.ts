@@ -2,6 +2,9 @@
 import type { WikipediaToolInput, WikipediaToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
 
 type WikipediaAction = WikipediaToolInput['action'];
 
@@ -147,14 +150,7 @@ const buildSearchUrl = (query: string): string => {
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = BASE_URL;
-  if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open Wikipedia');
 
@@ -165,6 +161,9 @@ const run = async () => {
   const view = input.returnView
     ? await captureView(nav.appId, 'Capture Wikipedia view')
     : undefined;
+
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
 
   const output: WikipediaToolOutput = {
     success: true,

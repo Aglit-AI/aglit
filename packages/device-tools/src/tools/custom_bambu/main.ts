@@ -6,6 +6,19 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { resolveToolInput } from './shared/args';
 import { runTool, unwrapToolResult } from './shared/runtime';
+import { runListPrintersAction } from './actions/list-printers';
+import { runGetStatusAction } from './actions/get-status';
+import { runLightOnAction } from './actions/light-on';
+import { runLightOffAction } from './actions/light-off';
+import { runPausePrintAction } from './actions/pause-print';
+import { runResumePrintAction } from './actions/resume-print';
+import { runStopPrintAction } from './actions/stop-print';
+import { runGetCameraUrlAction } from './actions/get-camera-url';
+import { runOpenCameraAction } from './actions/open-camera';
+import { runGetCameraSnapshotAction } from './actions/get-camera-snapshot';
+import { runEmitLiveStreamAction } from './actions/emit-live-stream';
+import { runSendPrintAction } from './actions/send-print';
+import { runImageToStampAction } from './actions/image-to-stamp';
 
 // ESM-compatible __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -1209,6 +1222,20 @@ const run = async (): Promise<ToolOutput> => {
   };
 
   const action = input.action || 'list_printers';
+
+  if (action === 'list_printers') await runListPrintersAction();
+  if (action === 'get_status') await runGetStatusAction();
+  if (action === 'light_on') await runLightOnAction();
+  if (action === 'light_off') await runLightOffAction();
+  if (action === 'pause_print') await runPausePrintAction();
+  if (action === 'resume_print') await runResumePrintAction();
+  if (action === 'stop_print') await runStopPrintAction();
+  if (action === 'get_camera_url') await runGetCameraUrlAction();
+  if (action === 'open_camera') await runOpenCameraAction();
+  if (action === 'get_camera_snapshot') await runGetCameraSnapshotAction();
+  if (action === 'emit_live_stream') await runEmitLiveStreamAction();
+  if (action === 'send_print') await runSendPrintAction();
+  if (action === 'image_to_stamp') await runImageToStampAction();
 
   try {
     if (action === 'list_printers') {

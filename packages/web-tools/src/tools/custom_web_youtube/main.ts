@@ -7,6 +7,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runPlayAction } from './actions/play';
+import { runGetTranscriptionAction } from './actions/get-transcription';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
 
 type YoutubeAction = YoutubeToolInput['action'] | 'google_login_assist';
 
@@ -890,39 +896,21 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  let targetUrl = BASE_URL;
-
-  if (input.action === 'get_transcription') {
-    // For transcription, support direct URL or videoId
-    if (input.videoUrl) {
-      targetUrl = input.videoUrl;
-    } else if (input.videoId) {
-      targetUrl = buildVideoUrl(input.videoId);
-    } else if (input.query) {
-      targetUrl = buildSearchUrl(input.query);
-    } else {
-      throw new Error('get_transcription requires either videoUrl, videoId, or query parameter.');
-    }
-  } else if (input.action === 'search' || input.action === 'play') {
-    if (!input.query) {
-      throw new Error('query is required for search or play actions.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  } else if (input.action === 'google_login_assist') {
-    targetUrl = BASE_URL;
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl, buildVideoUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open YouTube');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
 
   let data: YoutubeToolOutput['data'] | undefined;
   if (input.action === 'play') {
-    data = await clickFirstVideo(nav.windowId);
+    data = await runPlayAction(nav.windowId, clickFirstVideo);
   } else if (input.action === 'get_transcription') {
-    try {
+    data = await runGetTranscriptionAction(async () => {
       let transcription: CaptionEntry[] = [];
       let transcriptionTotal = 0;
       let transcriptionPath: string | undefined;
@@ -998,7 +986,7 @@ const run = async () => {
         videoTitle = pageTitle.split(' - YouTube')[0];
       }
 
-      data = {
+      return {
         title: videoTitle,
         ...(transcription.length > 0 ? { transcription: safeStringify(transcription) } : {}),
         ...(transcriptionTotal ? { transcriptionTotal: String(transcriptionTotal) } : {}),
@@ -1008,13 +996,13 @@ const run = async () => {
         ...(transcriptionPath ? { transcriptionPath } : {}),
         _debug: safeStringify(debugInfo),
       };
-    } catch (error) {
-      throw new Error(
-        `Failed to extract transcription: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
+    });
   } else if (input.action === 'google_login_assist') {
-    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
+    data = await runGoogleLoginAssistAction(
+      nav.windowId,
+      input.continueUrl || BASE_URL,
+      runGoogleLoginAssist
+    );
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture YouTube view') : undefined;

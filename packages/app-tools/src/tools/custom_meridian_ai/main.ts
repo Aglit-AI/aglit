@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { resolveToolInput } from '../custom_meridian_app/shared/args';
 import { runTool, sleep, unwrapToolResult } from '../custom_meridian_app/shared/runtime';
+import { runAskMeridianAction } from './actions/ask-meridian';
 
 type MeridianAiAction = 'ask_meridian';
 
@@ -300,7 +301,7 @@ async function main(): Promise<void> {
   const input = normalizeInput(rawInput);
 
   try {
-    const output = await askMeridian(input);
+    const output = await runAskMeridianAction({ input, askMeridian });
     outputJson(output);
     process.exit(output.success ? 0 : 1);
   } catch (error) {

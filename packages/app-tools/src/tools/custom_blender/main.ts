@@ -8,6 +8,29 @@ import { promisify } from 'node:util';
 import type { BlenderToolInput, BlenderToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { runOpenAppAction } from './actions/open-app';
+import { runViewAppAction } from './actions/view-app';
+import { runOpenFileAction } from './actions/open-file';
+import { runViewFileAction } from './actions/view-file';
+import { runDownloadAssetAction } from './actions/download-asset';
+import { runNewSceneAction } from './actions/new-scene';
+import { runAddPrimitiveAction } from './actions/add-primitive';
+import { runAddGroundPlaneAction } from './actions/add-ground-plane';
+import { runAddAglitAvatarSceneAction } from './actions/add-aglit-avatar-scene';
+import { runListBlendAssetsAction } from './actions/list-blend-assets';
+import { runImportBlendAssetAction } from './actions/import-blend-asset';
+import { runImportMeshAction } from './actions/import-mesh';
+import { runSetWorldBackgroundAction } from './actions/set-world-background';
+import { runSetViewportShadingAction } from './actions/set-viewport-shading';
+import { runAddLightAction } from './actions/add-light';
+import { runAddLightPresetAction } from './actions/add-light-preset';
+import { runRemoveMaterialFacesAction } from './actions/remove-material-faces';
+import { runTransformAction } from './actions/transform';
+import { runDeleteObjectAction } from './actions/delete-object';
+import { runBooleanAction } from './actions/boolean';
+import { runListObjectsAction } from './actions/list-objects';
+import { runSaveProjectAction } from './actions/save-project';
+import { runExportMeshAction } from './actions/export-mesh';
 
 const execFileAsync = promisify(execFile);
 
@@ -619,6 +642,30 @@ const viewFile = async (input: NormalizedInput): Promise<BlenderToolOutput['file
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
+
+  if (input.action === 'open_app') await runOpenAppAction();
+  if (input.action === 'view_app') await runViewAppAction();
+  if (input.action === 'open_file') await runOpenFileAction();
+  if (input.action === 'view_file') await runViewFileAction();
+  if (input.action === 'download_asset') await runDownloadAssetAction();
+  if (input.action === 'new_scene') await runNewSceneAction();
+  if (input.action === 'add_primitive') await runAddPrimitiveAction();
+  if (input.action === 'add_ground_plane') await runAddGroundPlaneAction();
+  if (input.action === 'add_aglit_avatar_scene') await runAddAglitAvatarSceneAction();
+  if (input.action === 'list_blend_assets') await runListBlendAssetsAction();
+  if (input.action === 'import_blend_asset') await runImportBlendAssetAction();
+  if (input.action === 'import_mesh') await runImportMeshAction();
+  if (input.action === 'set_world_background') await runSetWorldBackgroundAction();
+  if (input.action === 'set_viewport_shading') await runSetViewportShadingAction();
+  if (input.action === 'add_light') await runAddLightAction();
+  if (input.action === 'add_light_preset') await runAddLightPresetAction();
+  if (input.action === 'remove_material_faces') await runRemoveMaterialFacesAction();
+  if (input.action === 'transform') await runTransformAction();
+  if (input.action === 'delete_object') await runDeleteObjectAction();
+  if (input.action === 'boolean') await runBooleanAction();
+  if (input.action === 'list_objects') await runListObjectsAction();
+  if (input.action === 'save_project') await runSaveProjectAction();
+  if (input.action === 'export_mesh') await runExportMeshAction();
 
   const output: BlenderToolOutput = {
     success: true,

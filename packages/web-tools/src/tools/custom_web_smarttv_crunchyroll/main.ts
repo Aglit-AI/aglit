@@ -2,6 +2,10 @@
 import dgram from 'node:dgram';
 import { setTimeout as delay } from 'node:timers/promises';
 import { finalizeWebToolOutput } from './shared/runtime';
+import { runDiscoverAction } from './actions/discover';
+import { runMacroAction } from './actions/macro';
+import { runLaunchAction } from './actions/launch';
+import { runPlayAction } from './actions/play';
 
 const SSDP_ADDRESS = '239.255.255.250';
 const SSDP_PORT = 1900;
@@ -374,12 +378,14 @@ const run = async () => {
   const steps: string[] = [];
 
   if (input.action === 'discover') {
-    const discovered = await discoverRoku(input.ssdpTimeoutMs || DEFAULT_SSDP_TIMEOUT_MS);
-    const devices = await Promise.all(discovered.map(device => hydrateDeviceInfo(device)));
+    const discovery = await runDiscoverAction(async () => {
+      const discovered = await discoverRoku(input.ssdpTimeoutMs || DEFAULT_SSDP_TIMEOUT_MS);
+      return Promise.all(discovered.map(device => hydrateDeviceInfo(device)));
+    });
     const output: ToolOutput = {
       success: true,
       action: input.action,
-      devices,
+      devices: discovery.devices as RokuDevice[],
     };
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(0);
@@ -405,14 +411,14 @@ const run = async () => {
       await sendText(baseUrl, input.text, input.keyDelayMs || DEFAULT_KEY_DELAY_MS);
     }
 
-    const output: ToolOutput = {
+    const output = (await runMacroAction(async () => ({
       success: true,
       action: input.action,
       deviceName: device.name,
       deviceIp,
       steps,
       devices,
-    };
+    }))) as ToolOutput;
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(0);
     return;
@@ -434,7 +440,7 @@ const run = async () => {
   }
 
   if (input.action === 'launch') {
-    const output: ToolOutput = {
+    const output = (await runLaunchAction(async () => ({
       success: true,
       action: input.action,
       deviceName: device.name,
@@ -443,7 +449,7 @@ const run = async () => {
       appId,
       steps,
       devices,
-    };
+    }))) as ToolOutput;
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(0);
     return;
@@ -465,7 +471,7 @@ const run = async () => {
     await runMacro(baseUrl, confirmPlayMacro, input.keyDelayMs || DEFAULT_KEY_DELAY_MS, steps);
   }
 
-  const output: ToolOutput = {
+  const output = (await runPlayAction(async () => ({
     success: true,
     action: input.action,
     deviceName: device.name,
@@ -475,7 +481,7 @@ const run = async () => {
     query,
     steps,
     devices,
-  };
+  }))) as ToolOutput;
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
   process.exit(0);

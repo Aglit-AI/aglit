@@ -1,6 +1,11 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runOpenSitemapsAction } from './actions/open-sitemaps';
+import { runInspectUrlAction } from './actions/inspect-url';
+import { runSubmitSitemapAction } from './actions/submit-sitemap';
 
 type SearchConsoleAction = 'open' | 'open_sitemaps' | 'submit_sitemap' | 'inspect_url';
 
@@ -172,22 +177,6 @@ const buildInspectionUrl = (propertyUrl: string, inspectionUrl: string): string 
   url.searchParams.set('resource_id', propertyUrl);
   url.searchParams.set('inspection_url', inspectionUrl);
   return url.toString();
-};
-
-const resolveTargetUrl = (input: NormalizedInput): string => {
-  if (input.action === 'open') {
-    return SEARCH_CONSOLE_HOME_URL;
-  }
-
-  if (input.action === 'open_sitemaps' || input.action === 'submit_sitemap') {
-    return buildSitemapsUrl(input.propertyUrl!);
-  }
-
-  if (input.action === 'inspect_url') {
-    return buildInspectionUrl(input.propertyUrl!, input.inspectionUrl!);
-  }
-
-  return SEARCH_CONSOLE_HOME_URL;
 };
 
 const normalizeSitemapFieldValue = (sitemapUrl: string, propertyUrl: string): string => {
@@ -497,12 +486,20 @@ const run = async () => {
   const input = normalizeInput(rawInput);
   lastAction = input.action;
 
-  const targetUrl = resolveTargetUrl(input);
+  const targetUrl = resolveTargetUrl(
+    input,
+    SEARCH_CONSOLE_HOME_URL,
+    buildSitemapsUrl,
+    buildInspectionUrl
+  );
   const nav = await navigateTo(targetUrl, input, 'Open Google Search Console');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'open_sitemaps') await runOpenSitemapsAction();
+  if (input.action === 'inspect_url') await runInspectUrlAction();
 
   const data: Record<string, unknown> = {
     targetUrl,
@@ -520,7 +517,9 @@ const run = async () => {
     );
     data.normalizedSitemapValue = normalizedSitemapValue;
 
-    const submitAttempt = await submitSitemap(nav.windowId, normalizedSitemapValue, input.dryRun);
+    const submitAttempt = (await runSubmitSitemapAction(() =>
+      submitSitemap(nav.windowId, normalizedSitemapValue, input.dryRun)
+    )) as SubmitAttemptResult;
     data.submitAttempt = submitAttempt;
 
     loginRequired = submitAttempt.loginRequired;

@@ -3,6 +3,10 @@ import type { GeminiToolInput, GeminiToolOutput } from './shared/action-tool-typ
 import { resolveToolInput } from './shared/args.js';
 import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime.js';
+import { runCheckLoginAction } from './actions/check-login.js';
+import { runCheckResultAction } from './actions/check-result.js';
+import { runUploadImageAction } from './actions/upload-image.js';
+import { runSubmitPromptAction } from './actions/submit-prompt.js';
 
 type GeminiAction =
   | GeminiToolInput['action']
@@ -10,8 +14,16 @@ type GeminiAction =
   | 'generate_image'
   | 'attach_image'
   | 'check_status'
+  | 'check_login'
+  | 'check_result'
+  | 'upload_image'
+  | 'submit_prompt'
+  | 'upload_image_only'
+  | 'submit_prompt_only'
   | 'cdp_click_demo'
   | 'google_login_assist';
+type LegacyGeminiActionAlias = 'upload_image_only' | 'submit_prompt_only';
+type CanonicalGeminiAction = Exclude<GeminiAction, LegacyGeminiActionAlias>;
 
 type NavigationResult = {
   windowId: string;
@@ -91,8 +103,8 @@ const runToolWithTimeout = async <T>(promise: Promise<T>, timeoutMs: number): Pr
   }
 };
 
-type NormalizedInput = GeminiToolInput & {
-  action: GeminiAction;
+type NormalizedInput = Omit<GeminiToolInput, 'action'> & {
+  action: CanonicalGeminiAction;
   waitMs: number;
   returnView: boolean;
   openFirst: boolean;
@@ -112,7 +124,7 @@ type NormalizedInput = GeminiToolInput & {
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
-  const action = (parseString(raw.action) || 'open') as GeminiAction;
+  const parsedAction = (parseString(raw.action) || 'open') as GeminiAction;
   const allowed: GeminiAction[] = [
     'open',
     'ask',
@@ -121,14 +133,26 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'generate_image',
     'attach_image',
     'check_status',
+    'check_login',
+    'check_result',
+    'upload_image',
+    'submit_prompt',
+    'upload_image_only',
+    'submit_prompt_only',
     'new_chat',
     'open_settings',
     'cdp_click_demo',
     'google_login_assist',
   ];
-  if (!allowed.includes(action)) {
-    throw new Error(`Unsupported action "${action}".`);
+  if (!allowed.includes(parsedAction)) {
+    throw new Error(`Unsupported action "${parsedAction}".`);
   }
+  const action: CanonicalGeminiAction =
+    parsedAction === 'upload_image_only'
+      ? 'upload_image'
+      : parsedAction === 'submit_prompt_only'
+        ? 'submit_prompt'
+        : (parsedAction as CanonicalGeminiAction);
 
   const waitMs = parseNumber(raw.waitMs) ?? parseNumber(raw.wait_ms) ?? parseNumber(raw.waitMS);
   const waitForResponse =
@@ -189,7 +213,10 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     openFirst: parseBoolean(raw.openFirst) ?? parseBoolean(raw.open_first) ?? false,
     waitForResponse: waitForResponse ?? false,
     responseTimeoutMs: responseTimeoutMs ?? 30000,
-    imagePath: parseString(raw.imagePath) ?? parseString(raw.image_path),
+    imagePath:
+      parseString(raw.imagePath) ??
+      parseString(raw.image_path) ??
+      parseString((raw as any).imageFilePath),
     continueUrl: parseString((raw as any).continueUrl),
     useBrowserActions,
     demoSkipSetup,
@@ -756,6 +783,95 @@ const checkResponseStatus = async (
   return result;
 };
 
+const checkAttachmentStatus = async (windowId: string) => {
+  const script = `(() => {
+    const root =
+      document.querySelector('form') ||
+      document.querySelector('main') ||
+      document.body;
+    const chips = Array.from(
+      root.querySelectorAll(
+        '[data-testid*="attachment" i], [aria-label*="attachment" i], [class*="attachment" i], [class*="chip" i]'
+      )
+    )
+      .map(el => (el.getAttribute('aria-label') || el.textContent || '').trim())
+      .filter(Boolean)
+      .slice(0, 12);
+
+    const previewImages = Array.from(
+      root.querySelectorAll('img[src^="blob:"], img[src^="data:image"], img[alt*="attachment" i]')
+    )
+      .map(img => img.currentSrc || img.src || '')
+      .filter(Boolean)
+      .slice(0, 12);
+
+    const fileInputs = Array.from(root.querySelectorAll('input[type="file"]'));
+    const fileInputHasSelection = fileInputs.some(input => {
+      try {
+        return !!input.files && input.files.length > 0;
+      } catch {
+        return false;
+      }
+    });
+
+    const pendingUpload = Array.from(
+      root.querySelectorAll(
+        '[aria-busy="true"], [role="progressbar"], [data-testid*="upload" i], [class*="upload" i], [class*="spinner" i], [class*="loading" i]'
+      )
+    ).some(el => {
+      const text = (el.textContent || '').toLowerCase();
+      if (!text) return true;
+      return /\\b(upload|attach|processing|loading|preparing)\\b/i.test(text);
+    });
+
+    return {
+      attachmentCount: chips.length,
+      attachmentLabels: chips,
+      previewImageCount: previewImages.length,
+      previewImages,
+      fileInputCount: fileInputs.length,
+      fileInputHasSelection,
+      pendingUpload,
+    };
+  })()`;
+
+  const result = await runBrowserScript(windowId, script, 'Check Gemini attachment status');
+  if (!result || typeof result !== 'object') {
+    return {
+      attachmentCount: 0,
+      attachmentLabels: [],
+      previewImageCount: 0,
+      previewImages: [],
+      fileInputCount: 0,
+      fileInputHasSelection: false,
+      pendingUpload: false,
+    };
+  }
+  const record = result as Record<string, unknown>;
+  return {
+    attachmentCount:
+      typeof record.attachmentCount === 'number' ? Math.max(0, record.attachmentCount) : 0,
+    attachmentLabels: Array.isArray(record.attachmentLabels)
+      ? record.attachmentLabels
+          .filter(value => typeof value === 'string')
+          .map(value => value.trim())
+          .filter(Boolean)
+      : [],
+    previewImageCount:
+      typeof record.previewImageCount === 'number' ? Math.max(0, record.previewImageCount) : 0,
+    previewImages: Array.isArray(record.previewImages)
+      ? record.previewImages
+          .filter(value => typeof value === 'string')
+          .map(value => value.trim())
+          .filter(Boolean)
+      : [],
+    fileInputCount:
+      typeof record.fileInputCount === 'number' ? Math.max(0, record.fileInputCount) : 0,
+    fileInputHasSelection: record.fileInputHasSelection === true,
+    pendingUpload: record.pendingUpload === true,
+  };
+};
+
 const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {
   const script = `(() => {
   const normalized = ${JSON.stringify(query.toLowerCase())};
@@ -931,7 +1047,27 @@ const run = async () => {
 
   let data: GeminiToolOutput['data'] | undefined;
 
-  if (navInput.action === 'attach_image') {
+  if (navInput.action === 'open' || navInput.action === 'check_login') {
+    data = await runCheckLoginAction(nav.windowId, checkGeminiLoginState);
+  } else if (navInput.action === 'check_result') {
+    data = await runCheckResultAction(nav.windowId, {
+      checkResponseStatus,
+      checkAttachmentStatus,
+    });
+  } else if (navInput.action === 'upload_image') {
+    data = await runUploadImageAction(nav.windowId, navInput.imagePath, {
+      attachImage,
+      sleep,
+      checkAttachmentStatus,
+    });
+  } else if (navInput.action === 'submit_prompt') {
+    data = await runSubmitPromptAction(
+      nav.windowId,
+      navInput.prompt,
+      navInput.useBrowserActions,
+      sendPrompt
+    );
+  } else if (navInput.action === 'attach_image') {
     if (!navInput.imagePath) {
       throw new Error('imagePath is required for attach_image action.');
     }

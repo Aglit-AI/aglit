@@ -1,6 +1,8 @@
 #!/usr/bin/env -S npx ts-node
 import { spawn } from 'child_process';
 import { resolveToolInput } from './shared/args';
+import { runStatusAction } from './actions/status';
+import { runOpenUiAction } from './actions/open-ui';
 
 type ComfyUiAction = 'status' | 'open_ui';
 
@@ -76,27 +78,20 @@ const run = async () => {
 
   try {
     if (action === 'open_ui') {
-      openUrl(uiUrl);
-      output.result = { opened: true, url: uiUrl, port };
-      output.message = `Opened ComfyUI UI: ${uiUrl}`;
+      const actionResult = await runOpenUiAction({ uiUrl, port, openUrl });
+      output.success = actionResult.success;
+      output.result = actionResult.result;
+      output.message = actionResult.message;
       console.log(JSON.stringify(output, null, 2));
       process.exit(0);
       return;
     }
 
-    const statsUrl = `${uiUrl}/system_stats`;
-    const response = await fetchWithTimeout(statsUrl, timeoutMs);
-    if (!response.ok) {
-      output.success = false;
-      output.error = `HTTP ${response.status} from ${statsUrl}`;
-      output.result = { healthy: false, url: uiUrl, port };
-      console.log(JSON.stringify(output, null, 2));
-      process.exit(1);
-      return;
-    }
-
-    output.result = { healthy: true, url: uiUrl, port };
-    output.message = `ComfyUI appears to be running: ${uiUrl}`;
+    const actionResult = await runStatusAction({ uiUrl, port, timeoutMs, fetchWithTimeout });
+    output.success = actionResult.success;
+    output.result = actionResult.result;
+    output.message = actionResult.message;
+    output.error = actionResult.error;
   } catch (error) {
     output.success = false;
     output.error = error instanceof Error ? error.message : String(error);

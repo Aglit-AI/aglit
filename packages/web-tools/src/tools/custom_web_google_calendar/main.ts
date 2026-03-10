@@ -2,6 +2,14 @@
 import type { GoogleCalendarToolInput, GoogleCalendarToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runViewDayAction } from './actions/view-day';
+import { runViewWeekAction } from './actions/view-week';
+import { runViewMonthAction } from './actions/view-month';
+import { runSearchEventsAction } from './actions/search-events';
+import { runCreateEventAction } from './actions/create-event';
+import { runSwitchAccountAction } from './actions/switch-account';
 
 type GoogleCalendarAction = GoogleCalendarToolInput['action'];
 
@@ -109,6 +117,14 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   }
   return undefined;
 };
+
+const stringifyRecord = (value: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      typeof entry === 'string' ? entry : JSON.stringify(entry),
+    ])
+  );
 
 const parseStringArray = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
@@ -1037,27 +1053,7 @@ const run = async () => {
   const logs: string[] = [];
   logs.push(`Action: ${input.action}`);
   if (input.query) logs.push(`Query: ${input.query}`);
-
-  const baseUrl = buildBaseUrl(input.accountIndex);
-  let targetUrl = baseUrl;
-
-  if (input.action === 'view_day') {
-    targetUrl = `${baseUrl}/day`;
-  } else if (input.action === 'view_week') {
-    targetUrl = `${baseUrl}/week`;
-  } else if (input.action === 'view_month') {
-    targetUrl = `${baseUrl}/month`;
-  } else if (input.action === 'search_events') {
-    if (!input.query) {
-      throw new Error('query is required for search_events action.');
-    }
-    targetUrl = `${baseUrl}/search?q=${encodeURIComponent(input.query)}`;
-  } else if (input.action === 'create_event') {
-    targetUrl = `${baseUrl}/eventedit`;
-  } else if (input.action === 'switch_account') {
-    const continueUrl = baseUrl;
-    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`;
-  }
+  const targetUrl = resolveTargetUrl(input, buildBaseUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open Google Calendar');
   logs.push(
@@ -1068,6 +1064,12 @@ const run = async () => {
     await sleep(input.waitMs);
     logs.push(`Waited ${input.waitMs}ms for page settle.`);
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'view_day') await runViewDayAction();
+  if (input.action === 'view_week') await runViewWeekAction();
+  if (input.action === 'view_month') await runViewMonthAction();
+  if (input.action === 'search_events') await runSearchEventsAction();
+  if (input.action === 'switch_account') await runSwitchAccountAction();
 
   const data: Record<string, unknown> = {
     logs,
@@ -1084,8 +1086,11 @@ const run = async () => {
       input.addGoogleMeet ||
       input.addDriveAttachment ||
       input.saveEvent;
-    if (hasAutomationInput) {
-      data.createEvent = await runCreateEventAutomation(input, nav, logs);
+    const createEventData = await runCreateEventAction(hasAutomationInput, () =>
+      runCreateEventAutomation(input, nav, logs)
+    );
+    if (createEventData) {
+      Object.assign(data, createEventData);
     } else {
       logs.push('No create-event automation inputs provided; opened event editor only.');
     }
@@ -1097,9 +1102,16 @@ const run = async () => {
   data.elapsedMs = Date.now() - startedAt;
   logs.push(`Completed action in ${String(data.elapsedMs)}ms.`);
 
+  const outputData: Record<string, unknown> = {
+    ...data,
+    logs: logs.join('\n'),
+    windowId: nav.windowId,
+    actionUrl: nav.url || targetUrl,
+  };
+
   const output: GoogleCalendarToolOutput & {
     tabId?: string;
-    data?: Record<string, unknown>;
+    data?: Record<string, string>;
     debugHint?: string;
   } = {
     success: true,
@@ -1114,7 +1126,7 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
-    data,
+    data: stringifyRecord(outputData),
     debugHint:
       'Prefer `data.createEvent.steps` diagnostics for reliability; treat page HTML/DOM dumps as hints, not final truth. For guests, prefer `guestEmails` with full email addresses.',
   };

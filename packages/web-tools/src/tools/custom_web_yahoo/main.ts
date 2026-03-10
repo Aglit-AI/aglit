@@ -2,6 +2,10 @@
 import type { YahooToolInput, YahooToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runNewsAction } from './actions/news';
 
 type YahooAction = YahooToolInput['action'] | 'search_news';
 
@@ -182,20 +186,13 @@ const collectHeadlines = async (windowId: string) => {
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = BASE_URL;
-  if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
-  if (input.action === 'latest_news') {
-    targetUrl = NEWS_URL;
-  }
-  if (input.action === 'search_news') {
-    targetUrl = input.query ? buildNewsSearchUrl(input.query) : NEWS_URL;
-  }
+  const targetUrl = resolveTargetUrl(
+    input as any,
+    BASE_URL,
+    NEWS_URL,
+    buildSearchUrl,
+    buildNewsSearchUrl
+  );
 
   const nav = await navigateTo(targetUrl, input, 'Open Yahoo');
 
@@ -205,7 +202,13 @@ const run = async () => {
 
   let data: YahooToolOutput['data'] | undefined;
   if (input.action === 'latest_news' || input.action === 'search_news') {
-    data = await collectHeadlines(nav.windowId);
+    data = (await runNewsAction(nav.windowId, collectHeadlines)) as any;
+  }
+  if (input.action === 'open') {
+    data = (await runOpenAction()) as any;
+  }
+  if (input.action === 'search') {
+    data = (await runSearchAction()) as any;
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Yahoo view') : undefined;

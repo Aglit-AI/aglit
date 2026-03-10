@@ -6,6 +6,11 @@ import {
   unwrapToolResult,
   finalizeWebToolOutput,
 } from '../custom_web_doordash/shared/runtime';
+import { inferFindFoodQuery } from './query-inference';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runFindFoodAction } from './actions/find-food';
+import { runGetRestaurantDetailsAction } from './actions/get-restaurant-details';
 
 type BrowserType = 'chrome' | 'safari' | 'firefox' | 'edge';
 type YelpAction = 'open' | 'find_food' | 'get_restaurant_details';
@@ -79,6 +84,8 @@ type NormalizedInput = {
   browserType?: BrowserType;
   displayNumber?: number;
   returnView: boolean;
+  toolReason?: string;
+  parentToolReason?: string;
 };
 
 const BASE_URL = 'https://www.yelp.com';
@@ -274,6 +281,8 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     browserType: parseString(raw.browserType) as BrowserType | undefined,
     displayNumber: parseNumber(raw.displayNumber),
     returnView: parseBoolean(raw.returnView) ?? false,
+    toolReason: parseString(raw.x_aglit_ai_tool_reason) ?? parseString(raw.reason),
+    parentToolReason: parseString(process.env.AGLIT_PARENT_TOOL_REASON),
   };
 };
 
@@ -583,35 +592,28 @@ const collectRestaurantDetails = async (
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  let targetUrl = BASE_URL;
+  const resolvedQuery = inferFindFoodQuery({
+    query: input.query,
+    toolReason: input.toolReason,
+    parentToolReason: input.parentToolReason,
+  });
   if (input.action === 'find_food') {
-    if (!input.query) {
-      throw new Error('query is required for find_food action.');
-    }
-    targetUrl = buildSearchUrl(input.query, input.location, input.page);
+    input.query = resolvedQuery;
   }
-  if (input.action === 'get_restaurant_details') {
-    if (!input.restaurantUrl) {
-      throw new Error('restaurantUrl is required for get_restaurant_details action.');
-    }
-    targetUrl = input.restaurantUrl;
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl);
 
   const nav = await navigateTo(targetUrl, input, 'Open Yelp', input.action === 'open');
   await sleep(DEFAULT_WAIT_MS);
 
   let data: YelpToolOutput['data'] | undefined;
   if (input.action === 'find_food') {
-    data = {
-      page: input.page,
-      restaurants: await collectSearchResults(nav.windowId),
-    };
+    data = (await runFindFoodAction(nav.windowId, input.page, collectSearchResults)) as any;
   }
   if (input.action === 'get_restaurant_details') {
-    data = {
-      restaurant: await collectRestaurantDetails(nav.windowId),
-    };
+    data = (await runGetRestaurantDetailsAction(nav.windowId, collectRestaurantDetails)) as any;
+  }
+  if (input.action === 'open') {
+    data = (await runOpenAction()) as any;
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Yelp view') : undefined;

@@ -2,6 +2,12 @@
 import type { NotionToolInput, NotionToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
+import { runOpenPageAction } from './actions/open-page';
+import { runNewPageAction } from './actions/new-page';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
 
 type NotionAction = NotionToolInput['action'] | 'google_login_assist';
 
@@ -420,25 +426,7 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  let targetUrl = BASE_URL;
-  if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    targetUrl = `${BASE_URL}/search?query=${encodeURIComponent(input.query)}`;
-  } else if (input.action === 'open_page') {
-    if (input.pagePath) {
-      targetUrl = `${BASE_URL}/${input.pagePath.replace(/^\//, '')}`;
-    } else if (input.pageId) {
-      targetUrl = `${BASE_URL}/${encodeURIComponent(input.pageId)}`;
-    } else {
-      throw new Error('pageId or pagePath is required for open_page action.');
-    }
-  } else if (input.action === 'new_page') {
-    targetUrl = `${BASE_URL}/new`;
-  } else if (input.action === 'google_login_assist') {
-    targetUrl = LOGIN_URL;
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, LOGIN_URL);
 
   const nav = await navigateTo(targetUrl, input, 'Open Notion');
 
@@ -448,8 +436,16 @@ const run = async () => {
 
   let data: Record<string, string> | undefined;
   if (input.action === 'google_login_assist') {
-    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
+    data = await runGoogleLoginAssistAction(
+      nav.windowId,
+      input.continueUrl || BASE_URL,
+      runGoogleLoginAssist
+    );
   }
+  if (input.action === 'open') await runOpenAction();
+  if (input.action === 'search') await runSearchAction();
+  if (input.action === 'open_page') await runOpenPageAction();
+  if (input.action === 'new_page') await runNewPageAction();
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Notion view') : undefined;
 

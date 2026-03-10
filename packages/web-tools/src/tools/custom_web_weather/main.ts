@@ -2,6 +2,8 @@
 import type { WeatherToolInput, WeatherToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { runOpenAction } from './actions/open';
+import { runSearchAction } from './actions/search';
 
 type WeatherAction = WeatherToolInput['action'];
 
@@ -210,19 +212,15 @@ const run = async () => {
 
   let data: WeatherToolOutput['data'] | undefined;
   if (input.action === 'search') {
-    if (!input.query) {
-      throw new Error('query is required for search action.');
-    }
-    data = await submitWeatherSearch(nav.windowId, input.query);
-    await sleep(1200);
-    data = {
-      ...(data || {}),
-      ...(await collectForecast(nav.windowId)),
-    };
+    data = (await runSearchAction(nav.windowId, input.query, {
+      submitWeatherSearch,
+      sleep,
+      collectForecast,
+    })) as any;
   }
 
   if (input.action === 'open') {
-    data = await collectForecast(nav.windowId);
+    data = (await runOpenAction(nav.windowId, collectForecast)) as any;
   }
 
   const view = input.returnView

@@ -2,6 +2,9 @@
 import type { FoxnewsToolInput, FoxnewsToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { runLatestNewsAction } from './actions/latest-news';
 
 type FoxnewsAction = FoxnewsToolInput['action'];
 
@@ -168,8 +171,8 @@ const collectHeadlines = async (windowId: string) => {
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
-
-  const nav = await navigateTo(BASE_URL, input, 'Open Fox News', input.action === 'open');
+  const targetUrl = resolveTargetUrl(BASE_URL);
+  const nav = await navigateTo(targetUrl, input, 'Open Fox News', input.action === 'open');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
@@ -177,7 +180,10 @@ const run = async () => {
 
   let data: FoxnewsToolOutput['data'] | undefined;
   if (input.action === 'latest_news') {
-    data = await collectHeadlines(nav.windowId);
+    data = (await runLatestNewsAction(nav.windowId, collectHeadlines)) as any;
+  }
+  if (input.action === 'open') {
+    data = (await runOpenAction()) as any;
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Fox News view') : undefined;

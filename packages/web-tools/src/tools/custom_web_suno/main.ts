@@ -13,6 +13,18 @@ import {
   finalizeWebToolOutput,
   resetWebToolRuntimeState,
 } from './shared/runtime';
+import { resolveTargetUrl } from './actions/resolve-target-url';
+import { runOpenAction } from './actions/open';
+import { assertCreationLoginReady } from './actions/check-creation-login';
+import { runGenerateSongAction } from './actions/generate-song';
+import { runGenerateFromAudioAction } from './actions/generate-from-audio';
+import { runSongTransformAction } from './actions/song-transform';
+import { runListSongsAction } from './actions/list-songs';
+import { runSearchSongsAction } from './actions/search-songs';
+import { runPlaySongAction } from './actions/play-song';
+import { runDownloadAudioAction } from './actions/download-audio';
+import { runListGoogleAccountsAction } from './actions/list-google-accounts';
+import { runGoogleLoginAssistAction } from './actions/google-login-assist';
 
 type SunoAction =
   | SunoToolInput['action']
@@ -1340,7 +1352,10 @@ const runGoogleLoginAssist = async (
     googleButtonVisible: false,
     chooserVisible: false,
   }));
-  let clickedLogin = { clicked: false, label: null as string | null };
+  let clickedLogin: { clicked: boolean; label?: string | null } = {
+    clicked: false,
+    label: null,
+  };
   if (!surfaceState.providerButtonVisible && !surfaceState.chooserVisible) {
     clickedLogin = await clickLoginButton(windowId);
     await sleep(900);
@@ -3292,51 +3307,7 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  let targetUrl = BASE_URL;
-  if (input.action === 'generate_song' || input.action === 'generate_from_audio') {
-    if (input.action === 'generate_song' && !input.prompt && !input.lyrics) {
-      throw new Error('prompt or lyrics is required for generate_song action.');
-    }
-    if (input.action === 'generate_from_audio' && !input.audioPath) {
-      throw new Error('audioPath is required for generate_from_audio action.');
-    }
-    targetUrl = `${BASE_URL}/create`;
-  } else if (
-    input.action === 'extend_song' ||
-    input.action === 'remix_song' ||
-    input.action === 'edit_song'
-  ) {
-    const songUrl = buildSongUrl(input);
-    if (!songUrl) {
-      throw new Error('songUrl or songId is required for extend/remix/edit actions.');
-    }
-    targetUrl = songUrl;
-  } else if (input.action === 'list_songs') {
-    targetUrl = `${BASE_URL}/library`;
-  } else if (input.action === 'search_songs') {
-    targetUrl = `${BASE_URL}/library`;
-  } else if (input.action === 'play_song') {
-    const songUrl = buildSongUrl(input);
-    if (!songUrl) {
-      throw new Error('songUrl or songId is required for play_song action.');
-    }
-    targetUrl = songUrl;
-  } else if (input.action === 'download_audio') {
-    const songUrl = buildSongUrl(input);
-    if (songUrl) {
-      targetUrl = songUrl;
-    } else if (input.query) {
-      targetUrl = `${BASE_URL}/library`;
-    } else {
-      throw new Error(
-        'songUrl or songId is required for download_audio action (or provide query to search songs first).'
-      );
-    }
-  } else if (input.action === 'list_google_accounts') {
-    targetUrl = BASE_URL;
-  } else if (input.action === 'google_login_assist') {
-    targetUrl = BASE_URL;
-  }
+  const targetUrl = resolveTargetUrl(input, BASE_URL, buildSongUrl as any);
 
   const nav = await navigateTo(targetUrl, input, 'Open Suno', false);
 
@@ -3347,27 +3318,10 @@ const run = async () => {
   let data: SunoToolOutput['data'] | undefined;
 
   if (input.action === 'open') {
-    const loginState = await checkSunoLoginState(nav.windowId).catch(() => ({
-      loggedOut: false,
-      reason: 'login_state_unavailable',
-    }));
-    data = {
-      loggedOut: loginState.loggedOut,
-      loginReason: loginState.reason || null,
-      ready: !loginState.loggedOut,
-      needsLogin: loginState.loggedOut,
-    } as any;
+    data = (await runOpenAction(nav.windowId, checkSunoLoginState)) as any;
   }
 
-  if (input.action === 'generate_song' || input.action === 'generate_from_audio') {
-    const loginState = await checkSunoLoginState(nav.windowId).catch(() => ({
-      loggedOut: false,
-      reason: undefined,
-    }));
-    if (loginState.loggedOut) {
-      throw new Error(`not_logged_in_or_blocked:${loginState.reason || 'suno_login_required'}`);
-    }
-  }
+  await assertCreationLoginReady(input.action, nav.windowId, checkSunoLoginState);
 
   let resultSongUrl: string | undefined;
   let resultSongId: string | undefined;
@@ -3376,187 +3330,89 @@ const run = async () => {
   let downloadedAlbumArtUrl: string | undefined;
 
   if (input.action === 'generate_song') {
-    const baselineSongIds = await collectVisibleSongIds(nav.windowId);
-    const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 15000);
-    if (!submitAttempt.submitted) {
-      throw new Error(buildSubmitBlockedError('generate_song', submitAttempt));
-    }
-    validateSongSubmitAttempt(input, 'generate_song', submitAttempt);
-    await sleep(1200);
-
-    const waitMs = input.maxWaitMs ?? 180000;
-    const song = await waitForSongResult(nav.windowId, waitMs, baselineSongIds);
-    resultSongUrl = song.songUrl || undefined;
-    resultSongId = song.songId || parseSongIdFromUrl(resultSongUrl);
-    if (!resultSongUrl || !resultSongId) {
-      throw new Error(
-        'Suno did not surface a newly generated song link after create. ' +
-          `The create request may still be processing or the new song card may not have rendered yet. Check the returned Suno tab/windowId (${nav.windowId}) and the My Workspace area before retrying a separate flow.`
-      );
-    }
-    const expectTitleMatch =
-      submitAttempt.lastResult &&
-      typeof submitAttempt.lastResult === 'object' &&
-      (submitAttempt.lastResult as Record<string, unknown>).titleSet === true;
-    const resultMetadata = await verifyGeneratedSongResult(
-      nav.windowId,
-      input,
-      resultSongUrl,
-      expectTitleMatch
-    );
-
-    data = {
-      submitResult: JSON.stringify(submitAttempt.lastResult || {}),
-      submitAttempts: String(submitAttempt.attempts),
-      submitWaitedMs: String(submitAttempt.waitedMs),
-      baselineSongCount: String(baselineSongIds.size),
-      waitedMs: String(waitMs),
-      resultUrl: resultSongUrl || '',
-      resultSongTitle: resultMetadata.songTitle || '',
-    } as any;
+    const result = await runGenerateSongAction(nav.windowId, input, {
+      collectVisibleSongIds,
+      waitForSubmitReadyAndClick,
+      buildSubmitBlockedError,
+      validateSongSubmitAttempt,
+      sleep,
+      waitForSongResult,
+      parseSongIdFromUrl,
+      verifyGeneratedSongResult,
+    });
+    resultSongUrl = result.resultSongUrl;
+    resultSongId = result.resultSongId;
+    data = result.data as any;
   } else if (input.action === 'generate_from_audio') {
-    const originalAudioPath = input.audioPath || '';
-    const prepared = maybeCompressAudioForUpload(originalAudioPath);
-    const audioPath = prepared.path;
-    const baselineSongIds = await collectVisibleSongIds(nav.windowId);
-
-    const selected = await selectAudioInputFile(nav.windowId, audioPath);
-    if (!selected.selected) {
-      throw new Error(
-        `Failed to select audio input file on Suno create page.\n` +
-          `Tried generic selectors (input[type=file]).\n` +
-          `Error: ${selected.lastError || 'unknown'}\n` +
-          `Hint: If you're uploading a large file, re-encode/compress it to mp3 first; Suno may also reject .mov files.`
-      );
-    }
-
-    await sleep(800);
-    const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 20000);
-    if (!submitAttempt.submitted) {
-      throw new Error(buildSubmitBlockedError('generate_from_audio', submitAttempt));
-    }
-    validateSongSubmitAttempt(input, 'generate_from_audio', submitAttempt);
-    await sleep(1200);
-
-    const waitMs = input.maxWaitMs ?? 180000;
-    const song = await waitForSongResult(nav.windowId, waitMs, baselineSongIds);
-    resultSongUrl = song.songUrl || undefined;
-    resultSongId = song.songId || parseSongIdFromUrl(resultSongUrl);
-    if (!resultSongUrl || !resultSongId) {
-      throw new Error(
-        'Suno did not surface a newly generated song link after upload. ' +
-          `The upload may still be processing or failed. Check the returned Suno tab/windowId (${nav.windowId}) and My Workspace before retrying. Retry with a cropped music-only clip that excludes spoken commands if needed.`
-      );
-    }
-    const expectTitleMatch =
-      submitAttempt.lastResult &&
-      typeof submitAttempt.lastResult === 'object' &&
-      (submitAttempt.lastResult as Record<string, unknown>).titleSet === true;
-    const resultMetadata = await verifyGeneratedSongResult(
+    const result = await runGenerateFromAudioAction(
       nav.windowId,
-      input,
-      resultSongUrl,
-      expectTitleMatch
+      { audioPath: input.audioPath || '', maxWaitMs: input.maxWaitMs },
+      {
+        maybeCompressAudioForUpload,
+        collectVisibleSongIds,
+        selectAudioInputFile,
+        sleep,
+        waitForSubmitReadyAndClick,
+        buildSubmitBlockedError,
+        validateSongSubmitAttempt,
+        waitForSongResult,
+        parseSongIdFromUrl,
+        verifyGeneratedSongResult,
+      }
     );
-
-    data = {
-      selectedInput: JSON.stringify(selected),
-      submitResult: JSON.stringify(submitAttempt.lastResult || {}),
-      submitAttempts: String(submitAttempt.attempts),
-      submitWaitedMs: String(submitAttempt.waitedMs),
-      baselineSongCount: String(baselineSongIds.size),
-      uploadPrep: prepared.note
-        ? prepared.note
-        : prepared.changed
-          ? 'audio_compressed'
-          : 'audio_original',
-      uploadAudioPath: audioPath,
-      waitedMs: String(waitMs),
-      resultUrl: resultSongUrl || '',
-      resultSongTitle: resultMetadata.songTitle || '',
-    } as any;
+    resultSongUrl = result.resultSongUrl;
+    resultSongId = result.resultSongId;
+    data = result.data as any;
   } else if (
     input.action === 'extend_song' ||
     input.action === 'remix_song' ||
     input.action === 'edit_song'
   ) {
-    if (!input.prompt && !input.lyrics) {
-      throw new Error('prompt or lyrics is required for extend/remix/edit actions.');
-    }
-    const clickResult = await clickSongAction(nav.windowId, input.action);
-    await sleep(800);
-    const submitResult = await fillAndSubmitSongForm(nav.windowId, input);
-    await sleep(1200);
-    const pageInfo = await getPageInfo(nav.windowId, 'Read Suno result page');
-    resultSongUrl = pageInfo.url;
-    resultSongId = parseSongIdFromUrl(resultSongUrl);
-
-    // Keep data as a simple key/value object (tool schema is loose, but action-tool-types are stricter).
-    data = {
-      clickResult: JSON.stringify(clickResult),
-      submitResult: JSON.stringify(submitResult),
-      resultUrl: resultSongUrl || '',
-    };
+    const result = await runSongTransformAction(input.action, nav.windowId, input, {
+      clickSongAction,
+      fillAndSubmitSongForm,
+      sleep,
+      getPageInfo,
+      parseSongIdFromUrl,
+    });
+    resultSongUrl = result.resultSongUrl;
+    resultSongId = result.resultSongId;
+    data = result.data as any;
   } else if (input.action === 'list_songs') {
-    data = await listSongs(nav.windowId);
+    data = (await runListSongsAction(nav.windowId, listSongs)) as any;
   } else if (input.action === 'search_songs') {
-    data = await searchSongs(nav.windowId, input.query, input.maxResults ?? 10);
-  } else if (input.action === 'play_song') {
-    data = await playSong(nav.windowId);
-  } else if (input.action === 'download_audio') {
-    const explicitSongUrl = buildSongUrl(input);
-    let downloadWindowId = nav.windowId;
-    let selectedSongUrl = explicitSongUrl;
-    let searchSelection:
-      | {
-          query: string;
-          count: number;
-          totalCandidates: number;
-          songs: Array<{ title?: string; url?: string }>;
-        }
-      | undefined;
-
-    if (!selectedSongUrl && input.query) {
-      searchSelection = await searchSongs(nav.windowId, input.query, input.maxResults ?? 10);
-      const firstMatch = searchSelection.songs.find(
-        song => typeof song?.url === 'string' && song.url.trim().length > 0
-      );
-      if (!firstMatch?.url) {
-        throw new Error(`No Suno songs matched query "${input.query}".`);
-      }
-      selectedSongUrl = firstMatch.url.trim();
-    }
-
-    if (selectedSongUrl) {
-      const songNav = await navigateTo(
-        selectedSongUrl,
-        { ...input, windowId: nav.windowId },
-        'Open Suno song page for download',
-        false
-      );
-      downloadWindowId = songNav.windowId;
-    }
-
-    const downloaded = await downloadAudio(downloadWindowId, input.downloadFileName);
-    data = {
-      ...(downloaded.audioSrc ? { audioSrc: downloaded.audioSrc } : {}),
-      ...(downloaded.message ? { message: downloaded.message } : {}),
-      ...(downloaded.songTitle ? { songTitle: downloaded.songTitle } : {}),
-      ...(downloaded.albumArtUrl ? { albumArtUrl: downloaded.albumArtUrl } : {}),
-      ...(selectedSongUrl ? { selectedSongUrl } : {}),
-      ...(searchSelection ? { searchSelection: JSON.stringify(searchSelection) } : {}),
-    } as any;
-    downloadedFilePath = downloaded.downloadedFilePath;
-    downloadedSongTitle = downloaded.songTitle;
-    downloadedAlbumArtUrl = downloaded.albumArtUrl;
-  } else if (input.action === 'list_google_accounts') {
-    data = await runListGoogleAccounts(nav.windowId, input.continueUrl || `${BASE_URL}`);
-  } else if (input.action === 'google_login_assist') {
-    data = await runGoogleLoginAssist(
+    data = (await runSearchSongsAction(
       nav.windowId,
-      input.continueUrl || `${BASE_URL}`,
-      input.forceRelogin
-    );
+      input.query,
+      input.maxResults ?? 10,
+      searchSongs
+    )) as any;
+  } else if (input.action === 'play_song') {
+    data = (await runPlaySongAction(nav.windowId, playSong)) as any;
+  } else if (input.action === 'download_audio') {
+    const result = await runDownloadAudioAction(nav.windowId, input, {
+      buildSongUrl: buildSongUrl as any,
+      searchSongs,
+      navigateTo,
+      downloadAudio,
+    });
+    data = result.data as any;
+    downloadedFilePath = result.downloaded.downloadedFilePath;
+    downloadedSongTitle = result.downloaded.songTitle;
+    downloadedAlbumArtUrl = result.downloaded.albumArtUrl;
+  } else if (input.action === 'list_google_accounts') {
+    data = (await runListGoogleAccountsAction(
+      nav.windowId,
+      input.continueUrl,
+      runListGoogleAccounts
+    )) as any;
+  } else if (input.action === 'google_login_assist') {
+    data = (await runGoogleLoginAssistAction(
+      nav.windowId,
+      input.continueUrl,
+      input.forceRelogin,
+      runGoogleLoginAssist
+    )) as any;
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Suno view') : undefined;
