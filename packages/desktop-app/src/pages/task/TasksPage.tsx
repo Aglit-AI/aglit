@@ -1173,6 +1173,21 @@ const buildLambdaRuntimeCode = (
       typeof meta.sessionId === 'string' && meta.sessionId.trim().length > 0
         ? meta.sessionId.trim()
         : workflowSessionId || 'hidden';
+    const isCreateChatSend =
+      toolName === 'p1_chat' &&
+      args &&
+      typeof args.action === 'string' &&
+      args.action.trim().toLowerCase() === 'send_message' &&
+      typeof args.session_id !== 'string' &&
+      typeof args.sessionId !== 'string' &&
+      typeof args.create_session_id !== 'string' &&
+      typeof args.createSessionId !== 'string';
+    const createSessionId = isCreateChatSend && sessionId !== 'hidden' ? sessionId : null;
+    const effectiveArgs =
+      createSessionId && args && typeof args === 'object'
+        ? { ...args, create_session_id: createSessionId }
+        : { ...(args || {}) };
+    const effectiveSessionId = createSessionId ? 'hidden' : sessionId;
     const requestId = 'lambda:' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     const request = {
       jsonrpc: '2.0',
@@ -1180,20 +1195,20 @@ const buildLambdaRuntimeCode = (
       params: {
         name: toolName,
         arguments: {
-          ...(args || {}),
+          ...effectiveArgs,
           x_aglit_ai_tool_reason:
             (typeof meta.reason === 'string' && meta.reason) || 'Task lambda execution',
           __userInitiated: true,
         },
       },
       context: {
-        sessionId,
+        sessionId: effectiveSessionId,
         agentId,
         userHidden: true,
       },
       _meta: {
-        sessionId,
-        conversationSessionId: sessionId,
+        sessionId: effectiveSessionId,
+        conversationSessionId: createSessionId || effectiveSessionId,
         stream: false,
         source: 'user',
         hiddenFromConversation: true,
@@ -1399,6 +1414,7 @@ const buildChatToolNode = (
         action: 'send_message',
         agent_id: config.agentId.trim() || DEFAULT_CHAT_AGENT_ID,
         message: config.message,
+        create_session_id: '{{workflow.runId}}',
         ...(config.attachments.length > 0 ? { attachments: config.attachments } : {}),
       },
       metadata,

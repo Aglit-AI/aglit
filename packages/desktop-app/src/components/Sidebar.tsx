@@ -286,12 +286,22 @@ export const Sidebar = memo(function Sidebar({
       }
 
       try {
-        console.log('[Sidebar] Loading conversation:', { sessionId, agentId });
+        console.log('[RecentChatDebug][Sidebar] Loading conversation', {
+          sessionId,
+          targetAgentId: agentId,
+          executionAgentId: 'root-agent',
+        });
         const result = await p1_chatTools.chat(
           { action: 'get', sessionId, agentId },
-          'UI: Load conversation from history'
+          'UI: Load conversation from history',
+          {
+            agentId: 'root-agent',
+            sessionId,
+          }
         );
-        console.log('[Sidebar] p1_chatTools.chat result:', {
+        console.log('[RecentChatDebug][Sidebar] Load conversation result', {
+          sessionId,
+          targetAgentId: agentId,
           success: result.success,
           hasData: !!result.data,
           hasConversation: result.data && 'conversation' in result.data,
@@ -300,10 +310,11 @@ export const Sidebar = memo(function Sidebar({
 
         if (result.success && result.data && 'conversation' in result.data) {
           const conversation = result.data.conversation as unknown as SessionConversation;
-          console.log('[Sidebar] Loaded conversation:', {
+          console.log('[RecentChatDebug][Sidebar] Loaded conversation payload', {
             id: conversation.id,
             title: conversation.title,
             messageCount: conversation.messages?.length,
+            toolExecutionCount: conversation.toolExecutions?.length,
             agentId: conversation.agentId,
           });
           const normalizedProvider = normalizeSessionProvider(
@@ -319,13 +330,18 @@ export const Sidebar = memo(function Sidebar({
           return;
         }
 
-        console.warn(
-          'âš ï¸ [Sidebar] Failed to load conversation from history, falling back to synthetic session.',
-          { result }
-        );
+        console.warn('[RecentChatDebug][Sidebar] Falling back to synthetic session', {
+          sessionId,
+          targetAgentId: agentId,
+          result,
+        });
         await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
       } catch (error) {
-        console.error('Failed to load conversation:', error);
+        console.error('[RecentChatDebug][Sidebar] Failed to load conversation', {
+          sessionId,
+          targetAgentId: agentId,
+          error,
+        });
         await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
       }
     },

@@ -53,14 +53,6 @@ export interface AglitCardRailItem {
     audioUrl: string;
     albumArtUrl?: string;
   };
-  taskControls?: {
-    dailyAtSixEnabled: boolean;
-    hasTimeTrigger: boolean;
-    runOnNextAvailabilityEnabled: boolean;
-    disableControls?: boolean;
-    onToggleDailyAtSix: (nextValue: boolean) => void;
-    onToggleRunOnNextAvailability: (nextValue: boolean) => void;
-  };
   surfaceStyle?: 'default' | 'terminal';
   isPersonalized?: boolean;
   onClick?: () => void;
@@ -192,7 +184,6 @@ const renderCompactCardVisual = (
               alt=""
               className="h-full w-full object-cover"
               loading="lazy"
-              onError={() => setImageFailed(true)}
             />
           ) : FallbackIcon ? (
             <FallbackIcon className="h-4 w-4 text-sky-100" />
@@ -222,6 +213,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     () => resolveCardMediaUrl(item.backgroundImageUrl),
     [item.backgroundImageUrl]
   );
+  const hasPrimaryImageAsset = Boolean(resolvedBackgroundImageUrl || resolvedImageUrl);
   const hasImage = !imageFailed && Boolean(resolvedImageUrl);
   const shouldCenterContent = item.centerContent === true;
   const isCompact = item.compact === true;
@@ -238,7 +230,6 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   const isImagePill = item.variant === 'image-pill';
   const isMusicWave = item.variant === 'music-wave';
   const isNewsTile = item.variant === 'news-tile';
-  const hasTaskControls = Boolean(item.taskControls);
   const isTerminalSurface = item.surfaceStyle === 'terminal';
   const defaultSurfaceClassName = isTerminalSurface
     ? 'bg-white/[0.07] shadow-[0_18px_44px_-30px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.07)] backdrop-blur-[18px] hover:bg-white/[0.10]'
@@ -264,6 +255,11 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
       <Sparkles className="h-3 w-3" />
     </div>
   ) : null;
+
+  // Hide cards when their primary visual asset fails, rather than rendering a broken placeholder.
+  if (imageFailed && hasPrimaryImageAsset) {
+    return null;
+  }
 
   React.useEffect(() => {
     if (!isMusicPreviewOpen) {
@@ -565,96 +561,6 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   }
 
   if (isImagePill || isNewsTile || isCompact) {
-    if (hasTaskControls) {
-      const contentBlock = (
-        <div
-          className={`relative flex w-[15.5rem] flex-col overflow-hidden rounded-[16px] text-slate-100 ${glassCardSurfaceClassName}`}
-        >
-          {personalizedBadge}
-          <div className={`absolute inset-0 ${glassCardOverlayClassName}`} />
-          {resolvedBackgroundImageUrl && !imageFailed ? (
-            <>
-              <SecureImage
-                src={resolvedBackgroundImageUrl}
-                alt=""
-                className="absolute inset-0 h-full w-full object-cover opacity-18"
-                loading="lazy"
-                onError={() => setImageFailed(true)}
-              />
-              <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(2,6,23,0.52),rgba(2,6,23,0.82))]" />
-            </>
-          ) : null}
-          {item.onClick ? (
-            <button
-              type="button"
-              onClick={event => handleItemClick(event, item.onClick)}
-              disabled={item.disabled}
-              className="relative flex min-w-0 items-start gap-2 px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <div className={compactBadgeClassName}>
-                {resolvedImageUrl && !imageFailed ? (
-                  <SecureImage
-                    src={resolvedImageUrl}
-                    alt=""
-                    className="h-full w-full object-cover"
-                    loading="lazy"
-                    onError={() => setImageFailed(true)}
-                  />
-                ) : Icon ? (
-                  <Icon className="h-4 w-4 text-sky-100" />
-                ) : null}
-              </div>
-              <div className="min-w-0 flex-1 pr-3">
-                <p className="line-clamp-2 text-[11px] font-semibold leading-4 text-slate-100">
-                  {item.title}
-                </p>
-                {item.description ? (
-                  <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-slate-300/92">
-                    {item.description}
-                  </p>
-                ) : null}
-              </div>
-            </button>
-          ) : (
-            <div className="relative flex min-w-0 items-start gap-2 px-3 py-2 text-left">
-              <div className={compactBadgeClassName}>
-                {resolvedImageUrl && !imageFailed ? (
-                  <SecureImage
-                    src={resolvedImageUrl}
-                    alt=""
-                    className="h-full w-full object-cover"
-                    loading="lazy"
-                    onError={() => setImageFailed(true)}
-                  />
-                ) : Icon ? (
-                  <Icon className="h-4 w-4 text-sky-100" />
-                ) : null}
-              </div>
-              <div className="min-w-0 flex-1 pr-3">
-                <p className="line-clamp-2 text-[11px] font-semibold leading-4 text-slate-100">
-                  {item.title}
-                </p>
-                {item.description ? (
-                  <p className="mt-1 line-clamp-2 text-[10px] leading-4 text-slate-300/92">
-                    {item.description}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          )}
-        </div>
-      );
-
-      return (
-        <div
-          key={`${item.id}-${index}`}
-          className="inline-flex shrink-0 bg-transparent p-0 text-left"
-        >
-          {contentBlock}
-        </div>
-      );
-    }
-
     const compactContent = renderCompactCardVisual(item, {
       resolvedImageUrl,
       resolvedBackgroundImageUrl,
@@ -833,20 +739,37 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   const useLoopCopies =
     isAnimatedCarousel && autoScrollMode === 'loop' && typeof onNeedMoreItems !== 'function';
   const loopCopyCount = useLoopCopies ? LOOP_COPY_COUNT : 1;
+  const keyedVisibleItems = React.useMemo(
+    () => {
+      const idOccurrences = new Map<string, number>();
+      return visibleItems.map(item => {
+        const normalizedId = item.id.trim() || 'item';
+        const duplicateIndex = idOccurrences.get(normalizedId) ?? 0;
+        idOccurrences.set(normalizedId, duplicateIndex + 1);
+        const stableKey = duplicateIndex === 0 ? normalizedId : `${normalizedId}__${duplicateIndex}`;
+        return { item, stableKey };
+      });
+    },
+    [visibleItems]
+  );
   const renderedItems = React.useMemo<RenderedRailItem[]>(() => {
     if (!useLoopCopies) {
-      return visibleItems.map((item, index) => ({
+      return keyedVisibleItems.map(({ item, stableKey }) => ({
         item,
-        key: `${item.id}-${index}`,
+        key: stableKey,
       }));
     }
     return Array.from({ length: loopCopyCount }, (_, copyIndex) =>
-      visibleItems.map((item, itemIndex) => ({
+      keyedVisibleItems.map(({ item, stableKey }) => ({
         item,
-        key: `${item.id}-${copyIndex}-${itemIndex}`,
+        key: `${stableKey}--copy-${copyIndex}`,
       }))
     ).flat();
-  }, [loopCopyCount, useLoopCopies, visibleItems]);
+  }, [keyedVisibleItems, loopCopyCount, useLoopCopies]);
+  const renderedItemsSignature = React.useMemo(
+    () => renderedItems.map(item => item.key).join('|'),
+    [renderedItems]
+  );
   const [layoutVersion, setLayoutVersion] = React.useState(0);
 
   React.useEffect(() => {
@@ -868,7 +791,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       window.cancelAnimationFrame(frameId);
       observer.disconnect();
     };
-  }, [renderedItems.length]);
+  }, [renderedItemsSignature]);
 
   React.useEffect(() => {
     if (!isAnimatedCarousel) {
@@ -1022,7 +945,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     layoutVersion,
     loopCopyCount,
     useLoopCopies,
-    renderedItems.length,
+    renderedItemsSignature,
     onNeedMoreItems,
   ]);
   const beginInteraction = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {

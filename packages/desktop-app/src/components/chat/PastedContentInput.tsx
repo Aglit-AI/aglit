@@ -25,6 +25,7 @@ interface PastedContentInputProps {
   onInputLatencySample?: (sample: { latencyMs: number; textLength: number }) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   placeholder?: string;
+  placeholderMaxLines?: number;
   className?: string;
   style?: CSSProperties;
   disabled?: boolean;
@@ -60,6 +61,7 @@ export const PastedContentInput = memo(function PastedContentInput({
   onInputLatencySample,
   onKeyDown,
   placeholder,
+  placeholderMaxLines,
   className,
   style,
   disabled,
@@ -185,6 +187,13 @@ export const PastedContentInput = memo(function PastedContentInput({
           .pasted-content-input:focus {
             outline: none;
           }
+          .pasted-content-input--clamped:empty::before {
+            display: -webkit-box;
+            -webkit-line-clamp: var(--pasted-placeholder-lines, 2);
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
         `}
       </style>
       <div
@@ -195,8 +204,11 @@ export const PastedContentInput = memo(function PastedContentInput({
         onKeyDown={handleKeyDown}
         onClick={handleClick}
         data-placeholder={placeholder}
-        className={`pasted-content-input ${className || ''}`}
+        className={`pasted-content-input ${placeholderMaxLines && placeholderMaxLines > 1 ? 'pasted-content-input--clamped ' : ''}${className || ''}`}
         style={{
+          ...(placeholderMaxLines && placeholderMaxLines > 1
+            ? ({ ['--pasted-placeholder-lines' as string]: String(placeholderMaxLines) } as CSSProperties)
+            : {}),
           whiteSpace: 'pre-wrap',
           wordBreak: 'break-word',
           overflowY: 'auto',

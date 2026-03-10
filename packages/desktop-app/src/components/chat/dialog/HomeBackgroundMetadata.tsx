@@ -108,7 +108,7 @@ export function HomeBackgroundDetails({
         <div className="rounded-[22px] border border-slate-800/85 bg-slate-950 px-4 py-4">
           <div className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-sky-300/90">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>ChatGPT Prompt</span>
+            <span>Generation Prompt</span>
           </div>
           <p className="text-[12px] leading-5 text-slate-200">{prompt}</p>
         </div>

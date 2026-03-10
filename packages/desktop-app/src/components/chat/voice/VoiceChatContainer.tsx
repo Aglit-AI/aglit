@@ -374,6 +374,7 @@ interface VoiceChatContainerProps {
     name?: string;
     picture?: string | null;
     introductionPhrases?: string[];
+    fillerPhrases?: string[];
     providerSettings?: {
       avatarModel?: string | null;
       avatarScene?: string | null;
@@ -432,10 +433,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     () => agent?.introductionPhrases ?? [],
     [agent?.introductionPhrases]
   );
-  const fillerPhrases = useMemo(
-    () => agentFromStore?.fillerPhrases ?? [],
-    [agentFromStore?.fillerPhrases]
-  );
+  const fillerPhrases = useMemo(() => agent?.fillerPhrases ?? [], [agent?.fillerPhrases]);
   // Voice mode doesn't show example phrases - they're only shown in chat mode
   // This is intentionally empty to match desktop app behavior
   const suggestedFollowUps: string[] = [];

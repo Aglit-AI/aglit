@@ -13,6 +13,7 @@ import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 
 interface NewChatComposerProps {
   agentDisplayName: string;
+  placeholderText?: string;
   attachmentSessionId: string;
   draft: string;
   onDraftChange: (value: string) => void;
@@ -28,6 +29,7 @@ interface NewChatComposerProps {
 
 export const NewChatComposer = React.memo(function NewChatComposer({
   agentDisplayName,
+  placeholderText,
   attachmentSessionId,
   draft,
   onDraftChange,
@@ -157,8 +159,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             onSubmit();
           }
         }}
-        placeholder={`Message ${agentDisplayName}`}
-        className="min-h-[64px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[16px] leading-7 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
+        placeholder={placeholderText && placeholderText.trim().length > 0 ? placeholderText : `Message ${agentDisplayName}`}
+        placeholderMaxLines={2}
+        className="h-[92px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[15px] leading-6 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
         style={inputStyle}
       />
 

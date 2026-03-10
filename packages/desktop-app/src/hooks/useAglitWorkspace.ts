@@ -250,9 +250,12 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
 
   for (const baseUrl of candidateBases) {
     try {
-      const queryString = aglitReferenceId
-        ? `?referenceId=${encodeURIComponent(aglitReferenceId)}`
-        : '';
+      const searchParams = new URLSearchParams();
+      searchParams.set('includeInternal', '1');
+      if (aglitReferenceId) {
+        searchParams.set('referenceId', aglitReferenceId);
+      }
+      const queryString = `?${searchParams.toString()}`;
       const response = await fetch(
         `${baseUrl.replace(/\/$/, '')}/system/package-resources/references${queryString}`,
         {
@@ -348,7 +351,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
         (
           await typedApi.call<AglitReferencesResponse>({
             method: 'GET',
-            path: '/system/package-resources/references',
+            path: '/system/package-resources/references?includeInternal=1',
           })
         )?.references
       );
