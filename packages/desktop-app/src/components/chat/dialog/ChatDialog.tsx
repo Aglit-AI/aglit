@@ -5413,13 +5413,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const streamSessionActive =
     streamKeySessionEntry?.status === 'active' ||
     streamKeySessionEntry?.hasPendingApproval === true;
-  // `awaitingUserMessage` can remain stale during prewarm/adopted-session transitions.
-  // Stop visibility must follow active execution and pending approvals.
-  const hasActiveRunSignals = Boolean(
-    loading ||
-    hasPendingApprovalHint ||
-    (!awaitingUserMessage && (sessionIsActive || streamSessionActive || isChatActive))
-  );
+  // When a session is explicitly waiting on the user, never keep surfacing Stop
+  // just because a stale loading or active-session signal is still settling in.
+  const hasActiveRunSignals =
+    !awaitingUserMessage &&
+    Boolean(
+      loading || hasPendingApprovalHint || sessionIsActive || streamSessionActive || isChatActive
+    );
   const stopAvailable = !wasManuallyStoppedSession && hasActiveRunSignals;
 
   useEffect(() => {

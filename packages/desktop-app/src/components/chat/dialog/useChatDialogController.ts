@@ -3343,7 +3343,8 @@ export function useChatDialogController({
   // It's returned separately so UI can decide when to show loading indicators
   // without affecting stop button visibility (which should only show for active sessions).
   const effectiveLoading =
-    loading || isStoreStreaming || stopLatchActive || hasExecutingToolExecution;
+    !awaitingUserMessage &&
+    (loading || isStoreStreaming || stopLatchActive || hasExecutingToolExecution);
   const effectiveLoadingRef = useRef(effectiveLoading);
   const loadingDebugTimerRef = useRef<number | null>(null);
   const loadingDebugLoggedRef = useRef(false);
@@ -10124,8 +10125,7 @@ export function useChatDialogController({
 
   // Keep the UI in "active" mode while a turn is genuinely in flight, even if
   // streaming flags momentarily drop between adjacent tool events.
-  const isChatActive =
-    storeSessionAlive || (effectiveLoading && !awaitingUserMessage && !storeSessionEnded);
+  const isChatActive = storeSessionAlive || (effectiveLoading && !storeSessionEnded);
   const isStreamingOutputSyntheticFiller = isSyntheticFillerOutput(streamingOutput);
 
   return {
