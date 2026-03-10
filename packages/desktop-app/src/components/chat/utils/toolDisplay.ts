@@ -1,6 +1,23 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { deriveToolIcon, getToolSchema } from '@aglit-ai/types';
 
+export const isTodoToolName = (toolName?: string | null): boolean => {
+  if (typeof toolName !== 'string') {
+    return false;
+  }
+  const normalized = toolName.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized === 'p1_todo' ||
+    normalized.includes('todo') ||
+    normalized.endsWith('_task') ||
+    normalized.includes('_task_') ||
+    normalized.includes('task')
+  );
+};
+
 /**
  * Convert snake_case or camelCase action names to Title Case labels
  * e.g., "execute_command" -> "Execute Command", "image_analyze" -> "Image Analyze"

@@ -8,7 +8,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { deriveToolIcon } from '@aglit-ai/types';
-import { Bot, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
+import { Bot, ListChecks, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -18,6 +18,7 @@ import { stripPastedTags } from '../PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
   doesExecutionMatchPendingApproval,
+  isTodoToolName,
   resolveToolAppIcon,
   resolveToolDisplayName,
   resolveToolOperationLabel,
@@ -815,12 +816,13 @@ export const MessageItem = memo(function MessageItem({
                 onWheelCapture={handleToolPillWheel}
               >
                 {toolDisplayList.map((tool, toolIdx) => {
-                  const normalizedToolId = tool.toolId || tool.toolName || 'unknown_tool';
+                  const normalizedToolId = String(tool.toolId || tool.toolName || 'unknown_tool');
                   const displayName = String(resolveToolDisplayName(tool) || normalizedToolId);
                   const operationLabel = resolveToolOperationLabel(tool);
                   const toolLabel = operationLabel
                     ? `${displayName}: ${operationLabel}`
                     : displayName;
+                  const isTodoTool = isTodoToolName(normalizedToolId);
                   const toolIcon = resolveToolAppIcon(tool);
                   const isPendingApproval = doesExecutionMatchPendingApproval(
                     tool,
@@ -851,7 +853,9 @@ export const MessageItem = memo(function MessageItem({
                       }}
                       className={pillClass}
                     >
-                      {toolIcon && (
+                      {isTodoTool ? (
+                        <ListChecks size={14} className="shrink-0" aria-hidden="true" />
+                      ) : toolIcon ? (
                         <img
                           src={toolIcon}
                           alt=""
@@ -860,7 +864,7 @@ export const MessageItem = memo(function MessageItem({
                             (e.target as HTMLImageElement).style.display = 'none';
                           }}
                         />
-                      )}
+                      ) : null}
                       <span className="font-medium">
                         {toolLabel.length > 32 ? `${toolLabel.slice(0, 29)}…` : toolLabel}
                       </span>
@@ -877,6 +881,7 @@ export const MessageItem = memo(function MessageItem({
                 {showSyntheticPill && pendingToolApproval?.tool && (
                   <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
                     {(() => {
+                      const isTodoTool = isTodoToolName(pendingToolApproval.tool.name);
                       const syntheticIcon =
                         pendingToolApproval.appIcon ||
                         deriveToolIcon(pendingToolApproval.tool.name);
@@ -913,7 +918,9 @@ export const MessageItem = memo(function MessageItem({
                         fullLabel.length > 32 ? `${fullLabel.slice(0, 29)}…` : fullLabel;
                       return (
                         <>
-                          {syntheticIcon && (
+                          {isTodoTool ? (
+                            <ListChecks size={14} className="shrink-0" aria-hidden="true" />
+                          ) : syntheticIcon ? (
                             <img
                               src={syntheticIcon}
                               alt=""
@@ -922,7 +929,7 @@ export const MessageItem = memo(function MessageItem({
                                 (e.target as HTMLImageElement).style.display = 'none';
                               }}
                             />
-                          )}
+                          ) : null}
                           <span className="font-medium">{truncatedLabel}</span>
                         </>
                       );

@@ -8,10 +8,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe,
+  ListChecks,
   Settings,
   Terminal,
   Wrench,
 } from 'lucide-react';
+
+import { isTodoToolName } from '../utils/toolDisplay';
 
 export interface ToolSummaryItem {
   name: string;
@@ -39,8 +42,16 @@ export function shouldShowToolInSummary(toolName: string): boolean {
   return !FILTERED_TOOL_PATTERNS.some(pattern => pattern.test(toolName));
 }
 
-const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
+type SpecialSystemIcon = {
+  icon: React.ReactNode;
+  bare?: boolean;
+};
+
+const getSpecialSystemIcon = (toolId: string): SpecialSystemIcon | null => {
   const normalized = toolId.toLowerCase();
+  if (isTodoToolName(normalized)) {
+    return { icon: <ListChecks className="h-4 w-4" />, bare: true };
+  }
   if (!normalized.startsWith('p1_system_')) {
     return null;
   }
@@ -50,19 +61,19 @@ const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
     normalized.includes('publish_local_agent_tool') ||
     normalized.includes('unpublish_local_agent_tool')
   ) {
-    return <Wrench className={iconClass} />;
+    return { icon: <Wrench className={iconClass} /> };
   }
   if (normalized.includes('browser_profile')) {
-    return <Globe className={iconClass} />;
+    return { icon: <Globe className={iconClass} /> };
   }
   if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
-    return <Terminal className={iconClass} />;
+    return { icon: <Terminal className={iconClass} /> };
   }
   if (normalized.includes('agent')) {
-    return <Bot className={iconClass} />;
+    return { icon: <Bot className={iconClass} /> };
   }
   // Default settings icon for all other system tools (e.g., finalize, view_live_streams)
-  return <Settings className={iconClass} />;
+  return { icon: <Settings className={iconClass} /> };
 };
 
 /**
@@ -135,9 +146,15 @@ export const ToolCard = memo(function ToolCard({ item, onClick, onExpandChange }
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {specialSystemIcon ? (
-            <div className="h-6 w-6 rounded-md bg-slate-900/60 flex items-center justify-center flex-shrink-0">
-              {specialSystemIcon}
-            </div>
+            specialSystemIcon.bare ? (
+              <div className="h-6 w-6 flex items-center justify-center flex-shrink-0">
+                {specialSystemIcon.icon}
+              </div>
+            ) : (
+              <div className="h-6 w-6 rounded-md bg-slate-900/60 flex items-center justify-center flex-shrink-0">
+                {specialSystemIcon.icon}
+              </div>
+            )
           ) : item.icon ? (
             <img src={item.icon} alt="" className="h-6 w-6 rounded-md object-cover flex-shrink-0" />
           ) : (

@@ -13,6 +13,7 @@ import {
   Clock,
   ExternalLink,
   Globe,
+  ListChecks,
   Loader2,
   Settings,
   Terminal,
@@ -23,8 +24,12 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
-import { doesExecutionMatchPendingApproval } from './utils/toolDisplay';
-import { resolveToolAppIcon, resolveToolOperationLabel } from './utils/toolDisplay';
+import {
+  doesExecutionMatchPendingApproval,
+  isTodoToolName,
+  resolveToolAppIcon,
+  resolveToolOperationLabel,
+} from './utils/toolDisplay';
 
 export type ToolSegment = {
   key: string;
@@ -144,10 +149,12 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   const truncatedDisplayName =
     row.toolDisplayName.length > 26 ? `${row.toolDisplayName.slice(0, 23)}…` : row.toolDisplayName;
   const toolName = typeof row.tool?.toolName === 'string' ? row.tool.toolName : '';
+  const todoTool = isTodoToolName(toolName);
   const specialSystemIcon = toolName ? getSpecialSystemIcon(toolName) : null;
-  const toolIcon = specialSystemIcon
-    ? null
-    : resolveToolAppIcon(row.tool) || row.streamIcon || row.stream?.appIcon || null;
+  const toolIcon =
+    specialSystemIcon || todoTool
+      ? null
+      : resolveToolAppIcon(row.tool) || row.streamIcon || row.stream?.appIcon || null;
   const actionLabel = resolveToolOperationLabel(row.tool);
 
   // Check if this tool matches the current pending approval
@@ -184,7 +191,9 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const pillContent = (
     <>
-      {specialSystemIcon ? (
+      {todoTool ? (
+        <ListChecks size={14} aria-hidden="true" />
+      ) : specialSystemIcon ? (
         specialSystemIcon
       ) : toolIcon ? (
         <img

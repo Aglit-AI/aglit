@@ -8,6 +8,7 @@ jest.mock('@aglit-ai/types', () => ({
 
 import {
   doesExecutionMatchPendingApproval,
+  isTodoToolName,
   resolveToolAppIcon,
   resolveToolDisplayName,
   resolveToolOperationLabel,
@@ -22,6 +23,12 @@ describe('toolDisplay utilities', () => {
     } as any;
 
     expect(resolveToolOperationLabel(execution)).toBe('Create Task');
+  });
+
+  it('detects todo tool identifiers used in chat UI', () => {
+    expect(isTodoToolName('p1_todo')).toBe(true);
+    expect(isTodoToolName('p1_system_add_todos')).toBe(true);
+    expect(isTodoToolName('p1_system_wait')).toBe(false);
   });
 
   it('resolves tool icon from metadata, result meta, or fallback', () => {
