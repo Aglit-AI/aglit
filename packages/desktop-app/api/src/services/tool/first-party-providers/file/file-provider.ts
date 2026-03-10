@@ -1,5 +1,6 @@
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { CallToolResult, getToolSchema } from '@aglit-ai/types';
+import * as fs from 'fs';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { TerminalService } from '../../../core/terminal/terminal-automation-service';
@@ -38,6 +39,12 @@ export interface FileToolInterface {
     sessionId?: string
   ): Record<string, any> | null;
 }
+
+type LiveStreamReference = {
+  agentId: string;
+  sessionId: string;
+  streamId: string;
+};
 
 /**
  * File Provider - Provides file operation tools with live stream integration
@@ -202,6 +209,33 @@ export class FileProvider implements FirstPartyToolProvider {
             });
             continue;
           }
+          const liveStreamReference = this.resolveLiveStreamReferenceForFileView({
+            baseMeta: meta,
+            filePath: assetEntry.filePath,
+            assetEvent: assetEntry.assetEvent,
+          });
+          if (liveStreamReference) {
+            const redirected = await this.tryAnnotateReferencedLiveStream({
+              reference: liveStreamReference,
+              context,
+            });
+            if (redirected) {
+              logger.log(`📁 [FileProvider] Redirected file view to existing live stream:`, {
+                filePath: assetEntry.filePath,
+                sourceStreamId: liveStreamReference.streamId,
+                sourceSessionId: liveStreamReference.sessionId,
+              });
+              if (
+                index === 0 &&
+                liveStreamReference.agentId === context.agentId &&
+                liveStreamReference.sessionId === context.sessionId
+              ) {
+                (result._meta as any).windowId = liveStreamReference.streamId;
+                (result._meta as any).streamId = liveStreamReference.streamId;
+              }
+              continue;
+            }
+          }
           const streamId = await this.publishFileAssetEvent({
             baseMeta: meta,
             filePath: assetEntry.filePath,
@@ -294,14 +328,7 @@ export class FileProvider implements FirstPartyToolProvider {
         ? (assetEvent.metadata as Record<string, unknown>)
         : {};
 
-    const operationCandidates = [assetMetadata.operation, baseMeta.action, baseMeta.operation];
-    const isFileView = operationCandidates.some(candidate => {
-      if (typeof candidate !== 'string') {
-        return false;
-      }
-      const normalized = candidate.trim().toLowerCase();
-      return normalized === 'file_view' || normalized === 'view';
-    });
+    const isFileView = this.isFileViewOperation(assetMetadata, baseMeta);
     if (!isFileView) {
       return false;
     }
@@ -322,6 +349,164 @@ export class FileProvider implements FirstPartyToolProvider {
     return candidatePaths.some(candidate =>
       terminalPathHints.some(hint => candidate.includes(hint))
     );
+  }
+
+  private isFileViewOperation(
+    metadata: Record<string, unknown> | undefined,
+    baseMeta: Record<string, unknown>
+  ): boolean {
+    const operationCandidates = [metadata?.operation, baseMeta.action, baseMeta.operation];
+    return operationCandidates.some(candidate => {
+      if (typeof candidate !== 'string') {
+        return false;
+      }
+      const normalized = candidate.trim().toLowerCase();
+      return normalized === 'file_view' || normalized === 'view';
+    });
+  }
+
+  private resolveLiveStreamReferenceForFileView(params: {
+    baseMeta: Record<string, unknown>;
+    filePath: string;
+    assetEvent: Record<string, unknown>;
+  }): LiveStreamReference | null {
+    const { baseMeta, filePath, assetEvent } = params;
+    const assetMetadata =
+      assetEvent.metadata && typeof assetEvent.metadata === 'object'
+        ? (assetEvent.metadata as Record<string, unknown>)
+        : undefined;
+
+    if (!this.isFileViewOperation(assetMetadata, baseMeta)) {
+      return null;
+    }
+
+    const candidatePaths = new Set<string>();
+    const addPath = (value: unknown) => {
+      if (typeof value !== 'string') {
+        return;
+      }
+      const trimmed = value.trim();
+      if (trimmed.length === 0) {
+        return;
+      }
+      candidatePaths.add(trimmed);
+      try {
+        if (fs.existsSync(trimmed)) {
+          const resolved = fs.realpathSync(trimmed);
+          if (resolved && typeof resolved === 'string') {
+            candidatePaths.add(resolved);
+          }
+        }
+      } catch {
+        // Best effort only; use original path when realpath fails.
+      }
+    };
+
+    addPath(filePath);
+    addPath(assetMetadata?.filePath);
+    addPath(assetMetadata?.sessionReadPath);
+    addPath(assetMetadata?.sharedPath);
+    addPath(baseMeta.filePath);
+    addPath(baseMeta.sessionReadPath);
+    addPath(baseMeta.sharedPath);
+
+    for (const candidate of candidatePaths) {
+      const reference = this.parseLiveStreamReferenceFromPath(candidate);
+      if (reference) {
+        return reference;
+      }
+    }
+    return null;
+  }
+
+  private parseLiveStreamReferenceFromPath(filePath: string): LiveStreamReference | null {
+    const normalized = filePath.replace(/\\/g, '/');
+    const match = normalized.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/i);
+    if (!match) {
+      return null;
+    }
+
+    const [, rawAgentId, rawSessionId, relativePath] = match;
+    const segments = relativePath.split('/').filter(Boolean);
+    if (segments.length < 2) {
+      return null;
+    }
+
+    if (segments[0].toLowerCase() !== 'browsers') {
+      return null;
+    }
+
+    const streamFolder = segments[1];
+    const hasLiveStreamFramePath = segments.some(segment => {
+      const lower = segment.toLowerCase();
+      return lower === 'live-stream' || lower === 'screenshots';
+    });
+    if (!streamFolder || !hasLiveStreamFramePath) {
+      return null;
+    }
+
+    const streamId = this.toBrowserStreamId(streamFolder);
+    return {
+      agentId: this.safeDecodeUriComponent(rawAgentId),
+      sessionId: this.safeDecodeUriComponent(rawSessionId),
+      streamId,
+    };
+  }
+
+  private toBrowserStreamId(streamFolder: string): string {
+    if (streamFolder.startsWith('browser-tab_')) {
+      return `browser-tab:${streamFolder.slice('browser-tab_'.length)}`;
+    }
+    return this.safeDecodeUriComponent(streamFolder);
+  }
+
+  private safeDecodeUriComponent(value: string): string {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+
+  private async tryAnnotateReferencedLiveStream(params: {
+    reference: LiveStreamReference;
+    context: ToolExecutionContext;
+  }): Promise<boolean> {
+    const { reference, context } = params;
+    try {
+      const state = this.liveStreamControllerService.getStreamState(
+        reference.agentId,
+        reference.sessionId
+      );
+      if (!state || !state[reference.streamId]) {
+        return false;
+      }
+
+      await this.liveStreamControllerService.annotateStreamAction({
+        agentId: reference.agentId,
+        sessionId: reference.sessionId,
+        streamId: reference.streamId,
+        streamType: 'app',
+        toolResult: {
+          _meta: {
+            action: 'view',
+            toolReason: 'View',
+            toolId: context.toolId,
+            toolName: context.toolId,
+            displayName: 'View',
+            executionId: context.id,
+          },
+        },
+      });
+      return true;
+    } catch (error) {
+      logger.warn(`⚠️ [FileProvider] Failed to annotate referenced live stream:`, {
+        streamId: reference.streamId,
+        sessionId: reference.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   private async publishFileAssetEvent(params: {
