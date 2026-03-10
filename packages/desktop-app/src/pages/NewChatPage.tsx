@@ -14,6 +14,7 @@ import { getScopedPackageResourceUrl } from '@/config/api';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
+import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
 import {
   MYRA_PERSONALIZATION_AGENT_ID,
@@ -108,6 +109,58 @@ const extractTaskPreviewMetadata = (
   };
 };
 
+const normalizeExamplePhraseText = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  return normalized.length > 0 ? normalized : null;
+};
+
+const collectExamplePhraseStrings = (...sources: unknown[]): string[] => {
+  const seen = new Set<string>();
+  const phrases: string[] = [];
+  for (const source of sources) {
+    if (!Array.isArray(source)) {
+      continue;
+    }
+    for (const entry of source) {
+      const phrase =
+        normalizeExamplePhraseText(entry) ??
+        (entry &&
+        typeof entry === 'object' &&
+        'phrase' in entry &&
+        typeof (entry as { phrase?: unknown }).phrase === 'string'
+          ? normalizeExamplePhraseText((entry as { phrase: string }).phrase)
+          : null);
+      if (!phrase) {
+        continue;
+      }
+      const dedupeKey = phrase.toLowerCase();
+      if (seen.has(dedupeKey)) {
+        continue;
+      }
+      seen.add(dedupeKey);
+      phrases.push(phrase);
+    }
+  }
+  return phrases;
+};
+
+const truncatePhrase = (phrase: string, maxChars: number): string => {
+  const normalized = phrase.trim();
+  if (normalized.length <= maxChars) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
+};
+
+const buildTryPhraseLabel = (
+  prefix: 'Try asking' | 'Try saying',
+  phrase: string,
+  maxPhraseChars: number
+): string => `${prefix} "${truncatePhrase(phrase, maxPhraseChars).replace(/"/g, "'")}"`;
+
 const getLocalIsoDate = (value = new Date()): string => {
   const year = value.getFullYear();
   const month = `${value.getMonth() + 1}`.padStart(2, '0');
@@ -172,6 +225,10 @@ const BANNED_SUGGESTION_TASK_TITLE_PATTERNS = [
 
 const INITIAL_SUGGESTION_BATCH_COUNT = 2;
 const SUGGESTION_BATCH_PHOTO_COUNT = 8;
+const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
+const MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS = 6;
+const MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS = 72;
+const MAX_RAIL_EXAMPLE_PHRASE_CHARS = 80;
 
 const REQUEST_STYLE_TASK_KEYWORDS = [
   'brief',
@@ -319,6 +376,28 @@ const mergeSampledPhotoLists = (
   return merged.slice(0, 40);
 };
 
+const hashStableSeed = (value: string): number => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+};
+
+const stableRandomizeRailItems = <T extends { id: string }>(
+  items: readonly T[],
+  seed: string
+): T[] =>
+  [...items].sort((left, right) => {
+    const leftHash = hashStableSeed(`${seed}:${left.id}`);
+    const rightHash = hashStableSeed(`${seed}:${right.id}`);
+    if (leftHash !== rightHash) {
+      return leftHash - rightHash;
+    }
+    return left.id.localeCompare(right.id);
+  });
+
 export const NewChatPage = React.memo(function NewChatPage() {
   const { error: showError, success: showSuccess } = useToast();
   useActiveSessionsStream(true);
@@ -363,6 +442,28 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const agentId = selectedAssistant?.id || selectedAssistantId || ROOT_AGENT_ID;
   const agentDisplayName = selectedWorkspace.primaryAssistantName;
+  const agentExamplePhrases = React.useMemo(
+    () =>
+      collectExamplePhraseStrings(
+        selectedWorkspace.primaryAssistantExamplePhrases,
+        selectedAssistant?.examplePhrases
+      ),
+    [selectedAssistant?.examplePhrases, selectedWorkspace.primaryAssistantExamplePhrases]
+  );
+  const rotatingComposerExamplePhrase = useIntervalRotation(
+    agentExamplePhrases,
+    EXAMPLE_PHRASE_ROTATION_INTERVAL_MS
+  );
+  const composerPlaceholder = React.useMemo(() => {
+    if (rotatingComposerExamplePhrase) {
+      return buildTryPhraseLabel(
+        'Try asking',
+        rotatingComposerExamplePhrase,
+        MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS
+      );
+    }
+    return `Message ${agentDisplayName}`;
+  }, [agentDisplayName, rotatingComposerExamplePhrase]);
   const agentDescription = selectedWorkspace.primaryAssistantShortDescription;
   const workspaceDisplayName = React.useMemo(
     () => toPrimaryWorkspaceName(selectedWorkspace),
@@ -537,6 +638,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
   const suggestionBatchCounterRef = React.useRef(0);
   const appendingSuggestionBatchRef = React.useRef(false);
+  const autoRefreshedWorkspaceIdRef = React.useRef<string | null>(null);
   const sampledLibraryPhotosRef = React.useRef<Awaited<ReturnType<typeof sampleLibraryPhotos>>>([]);
   const lastPersonalizationUpdateRef = React.useRef<string | null>(null);
   const handleExamplePhraseClickRef = React.useRef<
@@ -691,10 +793,36 @@ export const NewChatPage = React.memo(function NewChatPage() {
       workspaceTaskIconUrl,
     ]
   );
-  const displayedRailItems = React.useMemo(
-    () => (useWorkspaceTaskRailOnly ? taskRailItems : suggestionRailItems),
-    [suggestionRailItems, taskRailItems, useWorkspaceTaskRailOnly]
+  const agentExamplePhraseRailItems = React.useMemo<AglitCardRailItem[]>(
+    () =>
+      agentExamplePhrases.slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS).map((phrase, index) => ({
+        id: `agent-example-phrase-${agentId}-${index}`,
+        title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
+        icon: Sparkles,
+        compact: true,
+        onClick: () => {
+          handleExamplePhraseClickRef.current?.({ message: phrase });
+        },
+      })),
+    [agentExamplePhrases, agentId]
   );
+  const displayedRailItems = React.useMemo(() => {
+    const baseItems = useWorkspaceTaskRailOnly ? taskRailItems : suggestionRailItems;
+    if (agentExamplePhraseRailItems.length === 0) {
+      return baseItems;
+    }
+    return stableRandomizeRailItems(
+      [...baseItems, ...agentExamplePhraseRailItems],
+      `${selectedWorkspace.id}:${agentId}`
+    );
+  }, [
+    agentExamplePhraseRailItems,
+    agentId,
+    selectedWorkspace.id,
+    suggestionRailItems,
+    taskRailItems,
+    useWorkspaceTaskRailOnly,
+  ]);
   const nextSuggestionBatchKey = React.useCallback(
     (prefix: string) =>
       `${prefix}-${Date.now().toString(36)}-${suggestionBatchCounterRef.current++}`,
@@ -729,39 +857,49 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ),
     [taskRailItems]
   );
-  const refreshRandomSuggestions = React.useCallback(async () => {
-    if (useWorkspaceTaskRailOnly) {
-      setSuggestionRailItems([]);
-      return;
-    }
-    setRefreshingSuggestedTasks(true);
-    try {
-      const photoBatches = await Promise.all(
-        Array.from({ length: INITIAL_SUGGESTION_BATCH_COUNT }, () =>
-          sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT)
-        )
-      );
-      const mergedPhotos = mergeSampledPhotoLists(...photoBatches);
-      setSampledLibraryPhotos(mergedPhotos);
-      const nextItems = photoBatches.flatMap((batch, index) =>
-        index === 0
-          ? buildSuggestionBatch(
-              batch.length > 0 ? batch : mergedPhotos,
-              nextSuggestionBatchKey(`refresh-${index}`)
-            )
-          : buildRandomSuggestionBatch(
-              batch.length > 0 ? batch : mergedPhotos,
-              nextSuggestionBatchKey(`refresh-random-${index}`)
-            )
-      );
-      setSuggestionRailItems(nextItems);
-    } catch (error) {
-      console.error('[NewChatPage] Failed to sample library photos:', error);
-      showError(error instanceof Error ? error.message : 'Failed to load random photo tasks.');
-    } finally {
-      setRefreshingSuggestedTasks(false);
-    }
-  }, [buildSuggestionBatch, nextSuggestionBatchKey, showError, useWorkspaceTaskRailOnly]);
+  const refreshRandomSuggestions = React.useCallback(
+    async (options?: { prioritizeLibraryPhotos?: boolean }) => {
+      const prioritizeLibraryPhotos = options?.prioritizeLibraryPhotos === true;
+      if (useWorkspaceTaskRailOnly) {
+        setSuggestionRailItems([]);
+        return;
+      }
+      setRefreshingSuggestedTasks(true);
+      try {
+        const photoBatches = await Promise.all(
+          Array.from({ length: INITIAL_SUGGESTION_BATCH_COUNT }, () =>
+            sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT)
+          )
+        );
+        const mergedPhotos = mergeSampledPhotoLists(...photoBatches);
+        setSampledLibraryPhotos(mergedPhotos);
+        const nextItems = photoBatches.flatMap((batch, index) =>
+          index === 0 && !prioritizeLibraryPhotos
+            ? buildSuggestionBatch(
+                batch.length > 0 ? batch : mergedPhotos,
+                nextSuggestionBatchKey(`refresh-${index}`)
+              )
+            : buildRandomSuggestionBatch(
+                batch.length > 0 ? batch : mergedPhotos,
+                nextSuggestionBatchKey(`refresh-random-${index}`)
+              )
+        );
+        setSuggestionRailItems(nextItems);
+      } catch (error) {
+        console.error('[NewChatPage] Failed to sample library photos:', error);
+        showError(error instanceof Error ? error.message : 'Failed to load random photo tasks.');
+      } finally {
+        setRefreshingSuggestedTasks(false);
+      }
+    },
+    [
+      buildRandomSuggestionBatch,
+      buildSuggestionBatch,
+      nextSuggestionBatchKey,
+      showError,
+      useWorkspaceTaskRailOnly,
+    ]
+  );
 
   const appendSuggestionBatch = React.useCallback(async () => {
     if (useWorkspaceTaskRailOnly) {
@@ -1034,6 +1172,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setDraft('');
     setDraftSessionId(null);
     setQueuedMessages([]);
+    setSuggestionRailItems([]);
+    setSampledLibraryPhotos([]);
+    lastPersonalizationUpdateRef.current = null;
+    autoRefreshedWorkspaceIdRef.current = null;
     draftSessionPromiseRef.current = null;
   }, [selectedWorkspace.id]);
 
@@ -1049,6 +1191,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setSuggestionRailItems([]);
       return;
     }
+    if (autoRefreshedWorkspaceIdRef.current === selectedWorkspace.id) {
+      return;
+    }
+    autoRefreshedWorkspaceIdRef.current = selectedWorkspace.id;
     void refreshRandomSuggestionsRef.current?.();
   }, [selectedWorkspace.id, useWorkspaceTaskRailOnly]);
 
@@ -1636,6 +1782,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
           <NewChatComposer
             agentDisplayName={agentDisplayName}
+            placeholderText={composerPlaceholder}
             attachmentSessionId={attachmentSessionId}
             draft={draft}
             onDraftChange={setDraft}
@@ -1679,7 +1826,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         isOpen={personalizeDialogOpen}
                         onClose={() => setPersonalizeDialogOpen(false)}
                         title="Personalized Glint"
-                        description="Generate personalized music, backgrounds, task suggestions, and suggested meals based on your browser history, chat history, and opened apps."
+                        description="Generate personalized music, backgrounds, task suggestions, and suggested meals based on your browser history, chat history, and opened apps. Sensitive/private photos (for example funerals, intimate shots, or locked/hidden albums) are skipped by default."
                         headerExtra={
                           <label className="flex items-start gap-3 text-left">
                             <input
@@ -1718,7 +1865,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     <button
                       type="button"
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                      onClick={() => void refreshRandomSuggestions()}
+                      onClick={() =>
+                        void refreshRandomSuggestions({ prioritizeLibraryPhotos: true })
+                      }
                       disabled={refreshingSuggestedTasks}
                       title="Shuffle suggestions"
                       aria-label="Shuffle suggestions"

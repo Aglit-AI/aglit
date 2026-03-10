@@ -40,10 +40,9 @@ type TaskRecord = {
 const PERSONALIZATION_REFRESH_CATEGORY = 'personalization-refresh';
 const PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY = 'personalization-refresh';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
-const LAMBDA_TASK_METADATA_KEY = 'lambdaTask';
 const REFRESH_TASK_NAME = 'Refresh personalization';
 const REFRESH_TASK_DESCRIPTION =
-  'Ask Myra to refresh personalized backgrounds, music, and suggestions in one pass.';
+  'Ask the selected agent to refresh personalized backgrounds, music, and suggestions in one pass.';
 const LEGACY_PERSONALIZATION_REFRESH_KINDS = ['background', 'music', 'tasks'] as const;
 let ensureRefreshTaskPromise: Promise<string> | null = null;
 
@@ -129,12 +128,11 @@ const buildPersonalizationRefreshPrompt = (agentId: string): string =>
   'If you use p1_desktop for context, call action="list" first. Only call action="view" after you have a real appId or window target from list. Never call bare p1_desktop view with no resolved target. ' +
   'Before generating new backgrounds, call p1_system action="get_home_background_history" so you can see which photo/tool combinations were already used recently. Prefer fresh sentimental photos over repeating the same source image with the same tool. ' +
   'Background slice: create exactly 5 NEW background items on each run. Do not wait for all 5 to finish before saving. As soon as a strong image or video finishes downloading, call p1_system action="update_home_background" with that new addition so the background pack keeps improving during the run. Keep appending as each result lands until you have saved 5 total new additions, then move to music. Do not try to rebuild, replace, or erase the older background pack; the store should keep prior good backgrounds and append these new ones. ' +
-  "Default to the user's own content. Favor real local personal photos first from the normal dedicated pictures folders on the current OS. If usable personal photos exist, use them for the background set instead of scratch generation and instead of any downloaded/generated junk. Only fall back to non-photo generation if you genuinely cannot find usable personal photos after the dedicated photo-library search. On Windows, prioritize Pictures\\\\iCloud Photos\\\\Photos, Pictures\\\\Camera Roll, Pictures, and OneDrive\\\\Pictures. On macOS, prioritize ~/Pictures, ~/Pictures/Photos Library.photoslibrary/originals, and ~/Pictures/Photos Library.photoslibrary/resources/proxies. " +
-  'Do not use screenshots, photos of computer screens, UI captures, memes, receipts, random documents, or app imagery as personalization source photos unless the user explicitly asked for that. ' +
+  "Default to the user's own content. Favor real local personal photos first from the normal dedicated pictures folders on the current OS. If usable personal photos exist, use them for the background set instead of scratch generation and instead of any downloaded/generated junk. Only fall back to non-photo generation if you genuinely cannot find usable personal photos after the dedicated photo-library search. On Windows, prioritize Pictures\\\\iCloud Photos\\\\Photos, Pictures\\\\Camera Roll, Pictures, OneDrive\\\\Pictures, and iCloud Photos\\\\Downloads/Shared plus Phone Link photo caches when present. On macOS, prioritize ~/Pictures, ~/Pictures/Photos Library.photoslibrary/originals, and ~/Pictures/Photos Library.photoslibrary/resources/derivatives/masters. " +
   'If the original iCloud Photos files on Windows exist but a specific original fails to open/read, then and only then pivot to the matching local iCloud thumbnail caches at LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsHigh and then ThumbsLow for that same photo. Do not browse opaque GUID cache filenames as your primary candidate pool when human-readable originals are available. ' +
   'Do not use Downloads or Desktop as personal-photo sources unless the user explicitly asked for files from those folders. ' +
   'Use p1_file search with an explicit path for each photo directory, one directory at a time, with file_pattern `*.{jpg,jpeg,png,webp,heic}`. Do not do a broad working-directory search. ' +
-  'Search order must respect OS-specific dedicated picture folders first. Windows order: 1) Pictures\\\\iCloud Photos\\\\Photos 2) Pictures\\\\Camera Roll 3) Pictures 4) OneDrive\\\\Pictures 5) LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsHigh 6) LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsLow. macOS order: 1) ~/Pictures/Photos Library.photoslibrary/originals 2) ~/Pictures 3) ~/Pictures/Photos Library.photoslibrary/resources/proxies. ' +
+  'Search order must respect OS-specific dedicated picture folders first. Windows order: 1) Pictures\\\\iCloud Photos\\\\Photos 2) Pictures\\\\Camera Roll 3) Pictures 4) OneDrive\\\\Pictures 5) Pictures\\\\iCloud Photos\\\\Downloads 6) Pictures\\\\iCloud Photos\\\\Shared 7) LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\PhotoStorage 8) LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\ImageCache 9) LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsHigh 10) LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsLow. macOS order: 1) ~/Pictures/Photos Library.photoslibrary/originals 2) ~/Pictures 3) ~/Pictures/Photos Library.photoslibrary/resources/derivatives/masters. ' +
   'If personal photos are found in the real photo libraries, open at least 3 specific local files with p1_file action="view" before generating anything so you have stable session read paths for those photos. ' +
   'If built-in native image viewing is available in this session, use it on those session read paths. If it is unavailable or fails, do not get stuck trying to describe the unseen photo contents; continue by using the source photos directly in the image-generation tools. After you have viewed 3 strong original photos, stop discovery and immediately start provider generation. Do not open more than 2 extra candidate photos after that. Do not browse opaque iCloud cache GUID thumbnails unless a chosen original file truly fails to open or upload. ' +
   'If a human-readable original photo from Pictures or iCloud Photos opens successfully with p1_file view, keep using that original file as the source of truth for generation. Do not pivot to opaque iCloud thumbnail-cache JPGs just because preview attachment, session-read mirroring, or native image inspection is imperfect. The cache folders are fallback-only when the corresponding original truly cannot be opened or used. ' +
@@ -161,17 +159,17 @@ const buildPersonalizationRefreshPrompt = (agentId: string): string =>
   "When an occasion like International Women's Day is relevant, do not just add a generic tribute phrase to an otherwise weak prompt. Turn the real user photo into a strong artistic direction that still feels giftable as a background, for example a graceful anime-like portrait scene, a warm illustrated poster, a comic-strip celebration panel, or a cubist memory collage. " +
   'Quality bar: the background slice is not successful unless the final saved set includes at least 2 actual web-tool remixes and at least 1 of those is from ChatGPT specifically. Direct untouched photos do not count toward that remix quota. ' +
   'Image fallback order: ChatGPT first, then Gemini, then Grok. For ChatGPT or Gemini image generation, use action="generate_image". If you have a source photo, include the supported local image path field for that tool so it uses the photo-based flow automatically. Do not invent unsupported image-reference fields. Prefer higher-quality fullscreen-friendly results, reject blurry or low-detail renders, and download the sharpest result available before saving it. Aim for wow-worthy transformations that still feel grounded in the user photo. Avoid generic wallpaper aesthetics. ' +
-  'If the source image appears to be a screenshot, a display capture, or a photo of a monitor/laptop screen, reject it and pick a different source photo. ' +
+  'Generated-image quality gate (required before saving each generated background): verify the result is visually strong and technically clean at fullscreen scale. Reject and retry when you see blur, compression artifacts, malformed faces/hands, unreadable composition, obvious watermark/logo/text overlays, or outputs that are barely different from the source. Keep only images you would confidently set as your own wallpaper. ' +
   'When Grok is used for motion or alternate visual takes, prefer using it for short ambient background loops from real user photos, not generic news/video filler. Use custom_web_grok action="imagine" with imagineType="video" or imagineType="image" as appropriate. If you have a source still image, ALWAYS pass startImageFilePath with the best local still path. Never pass imageFilePath to Grok. If ChatGPT image generation fails on a good source photo, immediately retry that same photo with Grok instead of abandoning the remix. For video generation, allow a longer wait and pass generationTimeoutMs=300000 and downloadResultTimeoutMs=300000 unless the tool is already returning a faster successful result. Save finished Grok videos into update_home_background as soon as they are downloaded instead of waiting for the rest of the batch. ' +
   'Before using ChatGPT or Grok for generation, prefer a quick login-first pass when there is any sign the website might be signed out. If a provider action fails because of auth, permissions, blocked browser access, or a similar runtime error, resume the same provider tab if a continuation hint is given, complete the normal site sign-in flow there with the browser tools, and retry once. If the remix tool is still unavailable after one grounded retry, stop and report the specific blocker instead of filling the set with plain local photos. ' +
-  'For every saved background item, include provider when known. Also include imageGenProvider when you know the end-user-facing generator name, for example ChatGPT or Grok. Also include toolName when you know the tool that produced it, for example custom_web_chatgpt or custom_web_grok, so future runs can avoid repeating the same photo/tool combo. For every ChatGPT or Grok remix/edit, also include source="generated" or source="photo_edit" correctly. For any background derived from a real user photo, pass originalPhotoFilePath with the local source photo path to update_home_background. When you know a concise place name from the photo context, album/path context, visible landmark, or tool metadata, also pass locationLabel. When a background deliberately reflects today\'s significance, also pass specialEventLabel with a short user-facing label. Keep prompt concise because the UI may show it, and make it describe the final visual rather than internal tool chatter. Finish with downloaded local files only, not remote URLs. ' +
+  'For every saved background item, include provider when known. Also include imageGenProvider when you know the end-user-facing generator name, for example ChatGPT or Grok. When you know multiple provider/source labels worth surfacing in the UI, also include sourceTypes as an ordered list like ["ChatGPT","Grok"]. Also include toolName when you know the tool that produced it, for example custom_web_chatgpt or custom_web_grok, so future runs can avoid repeating the same photo/tool combo. For every ChatGPT or Grok remix/edit, also include source="generated" or source="photo_edit" correctly. For any background derived from a real user photo, pass originalPhotoFilePath with the local source photo path to update_home_background. When you know a concise place name from the photo context, album/path context, visible landmark, or tool metadata, also pass locationLabel. When a background deliberately reflects today\'s significance, also pass specialEventLabel with a short user-facing label. Keep prompt concise because the UI may show it, and make it describe the final visual rather than internal tool chatter. Finish with downloaded local files only, not remote URLs. ' +
   'Do not save bland labels that merely describe the source photo, such as "Vintage family group photo" or "Restaurant portrait". If a background is generated or photo-edited, the saved prompt/title must name the actual transformation or artistic treatment, for example "Cubist family reunion collage", "Anime ramen-night portrait", or "Comic-strip Shanghai memory panel". ' +
   'After applying backgrounds, inspect the visible Aglit chat page with p1_desktop and revise once if the background still looks generic, empty, or unreadable behind chat content. Do not claim visual verification succeeded unless the actual chat canvas was visible in the inspection. ' +
   'Music slice: after the backgrounds are saved, generate or download exactly 3 music items and finish that slice by calling p1_system action="update_home_music" with the full items list before starting proactive tasks. Music fallback order: Suno first, then Udio, then Tad AI. Do not stop with only partial Suno results. If Suno yields fewer than 3 finalized downloadable tracks for any reason, immediately fill the remaining slots with Udio and then Tad AI until you reach 3 total saved items. ' +
   'Use Suno search first, then generate only when search quality is weak or coverage is missing. All 3 final picks should feel like songs made specifically for this user rather than generic catalog filler. If Suno is signed out, out of credits, blocked, or only produces weak/generic results after one grounded retry, move on to Udio and Tad AI for the remaining slots instead of ending the slice early. ' +
   'Use Spotify only as a taste nudge when the supported tool actions help. Prefer playlist search and Discovery Weekly tracks when available. If Spotify reports the app is missing, unsupported, or unavailable, skip it immediately and continue with chat/app-context-driven music choices. Ground the picks in current user interests from recent chats and opened apps. Avoid generic tracks. ' +
   'Do not mine Downloads, Desktop, or generic filesystem audio caches for music picks unless the user explicitly asked for those folders or there is clear evidence they intentionally created or saved a specific track there for reuse. Do not treat random recent local audio files as personalization by default. Prefer named songs, playlists, artists, listening context, active media apps, or strong chat history signals first. ' +
-  'For generated Suno tracks, preserve the actual Suno song title and album art whenever available. Use albumArtFilePath or albumArtUrl, never thumbnailFilePath. Never save generic filenames like "suno-audio" as final titles. If Suno metadata is weak, regenerate or rename based on the actual concept before saving. ' +
+  'For generated Suno tracks, preserve the actual Suno song title and album art whenever available. Include provider when known, and include sourceTypes as an ordered list when multiple sources/providers should be shown in the UI, for example ["Suno","Spotify"]. Use albumArtFilePath or albumArtUrl, never thumbnailFilePath. Never save generic filenames like "suno-audio" as final titles. If Suno metadata is weak, regenerate or rename based on the actual concept before saving. ' +
   'The resulting music cards should read like gifts, for example "Play this late-night coding song I made for you" or "Play this Sunday reset song I made for you", not like file-management output. ' +
   'If no playable music can be produced, explicitly call update_home_music with items: []. After applying music, inspect the visible Aglit chat page with p1_desktop and revise once if the music area still looks empty or the saved metadata is weak. ' +
   'Task slice: after music is saved, create exactly 5 proactive finish-or-resume tasks that are most likely to be clicked right now. Add them one at a time using the older concrete task style. Make them things the user can actually finish, continue, resume, or click through today. ' +
@@ -207,122 +205,6 @@ const isConsolidatedRefreshTask = (task: TaskRecord): boolean =>
 const findExistingRefreshTasks = (tasks: TaskRecord[]): TaskRecord[] =>
   tasks.filter(task => isConsolidatedRefreshTask(task));
 
-const buildRefreshTaskLambdaCode = (agentId: string): string =>
-  `const personalizationAgentId = ${JSON.stringify(MYRA_PERSONALIZATION_AGENT_ID)};
-const targetAgentId = ${JSON.stringify(agentId)};
-const message = ${JSON.stringify(buildPersonalizationRefreshPrompt(agentId))};
-const summary = ${JSON.stringify(`${REFRESH_TASK_NAME} started.`)};
-
-const invokeApi = async (method, path, body) => {
-  if (!window?.electronAPI?.invoke) {
-    throw new Error('Electron IPC not available.');
-  }
-  return await window.electronAPI.invoke('api', {
-    method,
-    path,
-    body,
-  });
-};
-
-const executeRootTool = async (toolName, args, reason) => {
-  const requestId = 'lambda:' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-  const response = await invokeApi(
-    'POST',
-    '/agents/root-agent/tools/execute',
-    {
-      jsonrpc: '2.0',
-      id: requestId,
-      params: {
-        name: toolName,
-        arguments: {
-          ...(args || {}),
-          x_aglit_ai_tool_reason: reason,
-          __userInitiated: true,
-        },
-      },
-      context: {
-        sessionId: 'hidden',
-        agentId: 'root-agent',
-        userHidden: true,
-      },
-      _meta: {
-        sessionId: 'hidden',
-        conversationSessionId: 'hidden',
-        stream: false,
-        source: 'user',
-        hiddenFromConversation: true,
-      },
-    }
-  );
-  if (response?.error) {
-    throw new Error(response.error.message || 'Tool execution failed');
-  }
-  return response?.result?._meta?.result ?? response?.result?._meta ?? response?.result;
-};
-
-return (async () => {
-  const initResult = await invokeApi(
-    'POST',
-    '/agents/' + encodeURIComponent(personalizationAgentId) + '/sessions/init',
-    {
-      userInitiated: true,
-    }
-  );
-  const sessionId =
-    typeof initResult?.sessionId === 'string' && initResult.sessionId.trim().length > 0
-      ? initResult.sessionId.trim()
-      : null;
-  if (!sessionId) {
-    throw new Error('Failed to initialize Myra session.');
-  }
-
-  await executeRootTool(
-    'p1_chat',
-    {
-      action: 'set_agent_mode',
-      sessionId,
-      agentId: personalizationAgentId,
-      autoApproveTools: true,
-    },
-    'Enable autopilot for Myra personalization session'
-  );
-
-  const streamId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : 'personalization:' + Date.now().toString(36);
-
-  const executeOneShot = window?.electronAPI?.agentSessions?.executeOneShot;
-  if (typeof executeOneShot !== 'function') {
-    throw new Error('Provider invocation IPC is not available.');
-  }
-
-  if (window?.electronAPI?.avatarMode?.enable) {
-    void window.electronAPI.avatarMode.enable(personalizationAgentId, sessionId, 'text', {
-      skipMinimize: true,
-    });
-  }
-
-  void executeOneShot({
-    agentId: personalizationAgentId,
-    query: message,
-    sessionId,
-    streamId,
-    hidden: false,
-    autoApproveTools: true,
-  }).catch(error => {
-    console.warn('[personalizationRefresh] Failed to launch Myra executeOneShot stream:', error);
-  });
-
-  return {
-    success: true,
-    sessionId,
-    agentId: personalizationAgentId,
-    targetAgentId,
-    summary,
-  };
-})()`;
-
 const buildRefreshTaskSequence = (agentId: string) => ({
   tool: {
     id: 'personalization-refresh',
@@ -330,26 +212,22 @@ const buildRefreshTaskSequence = (agentId: string) => ({
     label: REFRESH_TASK_NAME,
     description: REFRESH_TASK_DESCRIPTION,
     config: {
-      toolId: 'p1_system',
+      toolId: 'p1_chat',
       arguments: {
-        action: 'execute_app_js',
-        code: buildRefreshTaskLambdaCode(agentId),
-        timeout: 12000,
+        action: 'send_message',
+        agent_id: agentId,
+        message: buildPersonalizationRefreshPrompt(agentId),
+        create_session_id: '{{workflow.runId}}',
+        await_response: false,
       },
       metadata: {
         [TASK_EXECUTION_METADATA_KEY]: {
-          openWindowedChat: false,
+          openWindowedChat: true,
           autoApproveTools: true,
-        },
-        [LAMBDA_TASK_METADATA_KEY]: {
-          mode: 'inline',
-          inlineCode: buildRefreshTaskLambdaCode(agentId),
-          env: {},
         },
         personalizationRefresh: {
           agentId,
-          mode: 'full',
-          autopilot: true,
+          mode: 'chat',
         },
       },
     },

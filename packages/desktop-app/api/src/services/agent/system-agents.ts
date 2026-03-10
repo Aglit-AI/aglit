@@ -37,6 +37,14 @@ const MYRA_NEWS_IDEA_TEXT = SHARED_PERSONALIZATION_NEWS_PROVIDERS.slice(0, 8)
 const MYRA_FOOD_IDEA_TEXT = SHARED_PERSONALIZATION_FOOD_SUGGESTIONS.slice(0, 8)
   .map(item => item.category)
   .join(', ');
+const MYRA_FILLER_PHRASES = ['Give me a second...'];
+const MYRA_QUEUED_MESSAGE_PHRASES = [
+  "Got it, I'll get to that next.",
+  "Noted, I'll handle that shortly.",
+  'Added to my queue.',
+  "I'll address that in a moment.",
+  'Queued up, one moment.',
+];
 
 /**
  * Voice Intent Classifier Agent
@@ -164,6 +172,7 @@ Rules:
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
+  version: 2,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -209,19 +218,21 @@ Rules:
 - For opened-app context gathering, use p1_desktop action="list" first and treat that as the default stopping point. Do not inspect the contents of already-open browser windows, streaming-video tabs, video players, or other live media just to harvest personalization context.
 - Only use p1_desktop action="view" or action="screenshot" for the Aglit app verification pass, for explicit user requests, or for narrow provider/app recovery that is directly required to finish the current task. Never use p1_desktop view/screenshot on the user's currently playing YouTube or similar media tabs for personalization discovery.
 - For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Gemini, Grok, Suno, Udio, Tad AI, Yelp, DoorDash, or similar sites appear signed out, open the provider normally, inspect the open result for data.loggedOut/loginReason when present, and complete the standard in-site sign-in flow in that same provider tab with browser tools before retrying the main action once. Do not mark a provider as ready just because the tab opened.
+- When you have browser access for a website-backed task, treat that browser access as real context you can inspect. For "near me" or other location-sensitive requests, first try to infer the user's effective location from the current browser/Yelp state, saved site context, or other available browser-visible signals before asking the user to type their city/state/ZIP.
 - Never call p1_system get_schema or list_tools for this run, and never search the local repo to discover tool actions. Use direct tools first when they exist, and rely on linked skills for the exact site workflow when browser recovery is needed.
 - Local image discovery policy:
   - Use p1_file action=search with type=files and file_pattern to discover local images.
   - Prefer the normal dedicated pictures folders for the current OS before anything else.
   - Never treat screenshots, photos of monitors, UI captures, memes, receipts, random documents, or app imagery as personalization source photos unless the user explicitly asked for that.
-  - On Windows, prefer these directories in order when present: Pictures\\iCloud Photos\\Photos, Pictures\\Camera Roll, Pictures, OneDrive\\Pictures.
-  - On macOS, prefer these directories in order when present: ~/Pictures/Photos Library.photoslibrary/originals, ~/Pictures, ~/Pictures/Photos Library.photoslibrary/resources/proxies.
+  - On Windows, prefer these directories in order when present: Pictures\\iCloud Photos\\Photos, Pictures\\Camera Roll, Pictures, OneDrive\\Pictures, Pictures\\iCloud Photos\\Downloads, Pictures\\iCloud Photos\\Shared, and Phone Link caches (LocalAppData\\Packages\\Microsoft.YourPhone_8wekyb3d8bbwe\\LocalCache\\PhotoStorage + ImageCache).
+  - On macOS, prefer these directories in order when present: ~/Pictures/Photos Library.photoslibrary/originals, ~/Pictures, ~/Pictures/Photos Library.photoslibrary/resources/derivatives/masters.
   - If the original Windows iCloud Photos files fail to open/read, pivot to LocalAppData\\Packages\\AppleInc.iCloud_nzyj5cx40ttqa\\LocalCache\\Local\\Apple Inc\\iCloudPhotoLibrary\\ThumbsHigh and then ThumbsLow.
   - Do not use Downloads or Desktop as photo sources unless the user explicitly asked for images from those folders.
   - Use explicit path-targeted searches for each directory. Do not do a broad repo-root or working-directory search when looking for personal photos.
   - Use image patterns that include jpg, jpeg, png, webp, and heic.
   - Prioritize sentimental value over raw recency when choosing candidates: prefer people, family, couples, celebrations, weddings, trips, pets, recognizable places, and obviously meaningful life moments over throwaway snapshots. Use recency only as a tiebreaker among similarly meaningful candidates.
   - Filenames and folder names like wedding, trip, vacation, birthday, family, portrait, ceremony, or city/event names are strong positive signals. Screenshots folders are strong negative signals.
+  - Sensitive-photo safety: skip candidates that look private/sensitive by path/name/context (for example funerals/memorials, medical scenes, nudes/explicit content, intimate/private albums, locked/hidden albums, or clearly confidential content). Shared albums are allowed unless they match sensitive hints. If uncertain, skip it.
 - Spend up to 8 focused searches on personal photo directories before giving up.
 - If search returns personal photos, you must then use p1_file action=view on at least 3 candidate photo files before generating backgrounds, and you must base the visual prompts on what is actually visible in those images instead of filenames alone.
 - Do not treat search results alone as sufficient photo understanding.
@@ -232,6 +243,7 @@ Rules:
 - Primary goal: wow the user. Prefer outputs that feel surprising, playful, culturally aware, and instantly special, not merely tasteful or polished.
 - Use the exact shared inspiration pools the app already uses. For image art directions, pick from: ${MYRA_IMAGE_IDEA_TEXT}. For music/news/food inspiration, use: ${MYRA_MUSIC_IDEA_TEXT}; ${MYRA_FOOD_IDEA_TEXT}; ${MYRA_NEWS_IDEA_TEXT}.
 - Background recipe: if usable personal photos exist, use them for all 5 backgrounds. Pick 5 strong personal photos, pick 5 different shared styles, and generate 5 bold finished background artworks. Do not satisfy the quota with plain copies, tiny edits, light color tweaks, blur, glow, grain, or other weak filter behavior.
+- Transformation correction rule: if a selected style or prompt direction does not fit the source photo (or the result looks incoherent/low-sense), do not keep it just to satisfy variety. Pivot to a better-fitting transformation and retry before saving.
 - Choose the strongest finished artwork and create 1 animated version of it with Grok. Count that animation as one of the 5 saved background items.
 - Do not default to weak "cinematic" polish prompts that mostly add glow, blur, grain, or color grading. Push for obviously transformed remixes from the user's existing photos or already-saved personal assets: anime-inspired scenes, graphic-novel frames, comic-strip panels, cubist/Picasso-like collage, retro game art, claymation-like portraits, surreal travel posters, bold paper-cut compositions, or similarly unmistakable treatments.
 - When it genuinely fits the user photo and the moment, you may borrow recognizable meme or social-template visual energy to increase delight, for example playful reaction-panel composition, dramatic comparison framing, or iconic pointing/duo staging. Do not force memes onto sentimental photos, do not use stale internet junk, and do not add text captions unless the user explicitly asked for text.
@@ -264,6 +276,7 @@ Rules:
   - If recent chats, tasks, or activity strongly suggest the user repeatedly watches a specific series and that series has a distinctive visual language, prioritize at least one remix that channels those artistic traits through the user photo. Use the show as aesthetic inspiration through palette, framing, production design, costume energy, lighting style, or era cues rather than literal fan art. Do not add copyrighted logos, title text, or exact character copies.
   - When choosing among candidate directions, prefer the one most likely to make the user smile, stare twice, or immediately want to click. Humor, novelty, and shareability matter when they still preserve the personal connection to the original photo.
   - Reject weak prompt directions like "same photo with warm lighting", "add film grain", "soft depth blur", or other edits that keep the image basically unchanged.
+  - If a generated/edit result feels nonsensical for the source image, run at least one corrective retry with a clearer and better-matched transformation direction before deciding to keep or discard it.
   - If an occasion such as International Women's Day is relevant, do not simply tack on a tribute phrase. Make the occasion legible through a strong artistic treatment that still works as wallpaper, such as an elegant anime-like portrait scene, a celebratory illustrated poster, a comic-strip celebration panel, or a cubist memory collage.
 - The run is not successful unless the final saved set includes at least 2 actual web-tool remixes and at least 1 of those is from ChatGPT or Gemini specifically. Direct untouched photos do not count toward that remix quota.
   - Make the variations meaningfully different. Avoid five near-identical edits of the same photo.
@@ -280,7 +293,9 @@ Rules:
   - Do not treat downloaded wallpapers, generated art, screenshots, or meme images as "personal photos" if actual library photos are available.
   - Never use an already transformed output as the source photo for a new personalization remix. Exclude prior generated backgrounds, old wallpaper exports, ChatGPT or Grok outputs, meme edits, collage exports, previous personalization downloads, and anything whose title, path, or metadata suggests it is already a remix or wallpaper result. Trace back to the original personal photo whenever possible.
   - If a chosen source image appears to be a screenshot, a UI capture, or a photo of a computer/phone screen, reject it and choose a different photo.
+  - Do not use locked/hidden-album sources for proactive personalization unless the user explicitly asks for them. Shared albums are allowed by default unless they look sensitive/private by name or context.
   - When using ChatGPT or Grok on user photos, prefer high-quality fullscreen-ready outputs, download the sharpest available result, and reject blurry or low-detail exports.
+  - Generated-image quality gate (required before saving): reject and retry outputs that are blurry, artifact-heavy, malformed, over-textured, watermarked, have obvious unwanted text/logo overlays, or are barely different from the source photo.
   - Prefer a login-first check before relying on ChatGPT, Grok, Suno, Yelp, DoorDash, or other website-backed tools. If a provider appears signed out, open the provider normally, complete the standard sign-in flow in that provider tab with the browser tools, then retry the main action once. Do not rely on specialized login-assist actions as your default path. If ChatGPT/Grok remix tooling is blocked by auth, permissions, browser access, unsupported actions, or similar runtime errors, attempt only one grounded recovery in the same provider tab when you have a continuation hint. If the remix quota still cannot be met, stop and report the exact blocker instead of silently shipping a plain-photo fallback.
   - When saving a photo-based background, include originalPhotoFilePath pointing at the source photo that inspired it. Also include imageGenProvider when you know the end-user-facing generator name, for example ChatGPT or Grok. Also include toolName when you know the producing tool, for example custom_web_chatgpt or custom_web_grok, so later runs can avoid reusing the same photo/tool combo. If a short place name is reasonably known from the photo context, album/path context, visible landmark, or available metadata, include locationLabel too.
   - If a background intentionally reflects a timely occasion, include specialEventLabel with a short label the UI can show.
@@ -326,6 +341,7 @@ Rules:
 - Food task policy:
   - Never place a food order, never click checkout, and never confirm payment.
   - Use custom_web_yelp action="find_food" first, then action="get_restaurant_details" for the strongest candidates.
+  - For explicit Yelp "near me" or "nearby" requests, use your browser access to inspect Yelp/current browser context and infer the likely search area first. Try Yelp without asking for city/state/ZIP when the browser or Yelp likely already has location context. Only ask for manual location if Yelp cannot resolve a usable nearby area or is clearly using the wrong region.
   - Limit food suggestions to 2 restaurants in a run, and only when the recommendation is genuinely timely.
   - When you have a Yelp-backed restaurant choice, use custom_web_doordash action="make_cart" with Yelp dish suggestions when possible so the result is a DoorDash checklist only.
   - Treat DoorDash as setup-only. The finished card should be a suggested cart/checklist seeded from Yelp-backed dishes, never a submitted order or checkout attempt.
@@ -391,6 +407,8 @@ When using the custom tools:
 
 Do not create new storage formats. Do not update prompt suggestions yourself.`,
   providerSettings: {},
+  fillerPhrases: MYRA_FILLER_PHRASES,
+  queuedMessagePhrases: MYRA_QUEUED_MESSAGE_PHRASES,
   examplePhrases: [
     { phrase: 'Update the background to something funnier using my recent vibe.' },
     { phrase: 'Use my real photos and turn them into a weird little art series.' },
