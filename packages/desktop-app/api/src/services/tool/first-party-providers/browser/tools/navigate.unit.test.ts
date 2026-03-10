@@ -186,4 +186,113 @@ describe('NavigateTool electron automation runtime', () => {
     });
     expect(browserService.navigateToUrl.mock.calls[0]?.[3]?.forkProfile).toBeUndefined();
   });
+
+  it('defaults navigate to opening a new tab when only windowId is provided', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: false,
+      error: 'expected test stop',
+      sessionId: 'session-1',
+      url: 'https://chatgpt.com',
+      title: '',
+    } as any);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://chatgpt.com',
+      windowId: '123',
+    });
+
+    expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
+      tabId: undefined,
+      openInNewTab: true,
+    });
+  });
+
+  it('reuses the tab when tabId is explicitly provided', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: false,
+      error: 'expected test stop',
+      sessionId: 'session-1',
+      url: 'https://chatgpt.com',
+      title: '',
+    } as any);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://chatgpt.com',
+      windowId: '123',
+      tabId: 123,
+    });
+
+    expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
+      tabId: 123,
+      openInNewTab: false,
+    });
+  });
+
+  it('reuses any non-hidden context session id to keep browser tabs in the same window', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: true,
+      sessionId: '8c0f5614-3acf-4fea-9a8d-7b5bc2516ea2',
+      windowId: '123',
+      url: 'https://chatgpt.com',
+      title: 'ChatGPT',
+    } as any);
+    (browserService as any).isExtensionSession = jest.fn(() => false);
+    (browserService as any).getLightweightMetadata = jest.fn().mockResolvedValue({
+      metadata: {
+        sessionStats: { consoleLogs: 0 },
+        pageOverview: { activity: { consoleLogs: [] } },
+        paths: { capture: {}, session: {} },
+      },
+      preview: null,
+    });
+    (browserService as any).toSharedPath = jest.fn((value: string) => value);
+    (browserService as any).normalizeWindowIdForDisplay = jest.fn((value: string) => value);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    await (tool as any).executeWithBrowser(
+      {
+        agentId: 'root-agent',
+        url: 'https://chatgpt.com',
+      },
+      {
+        agentId: 'root-agent',
+        sessionId: '8c0f5614-3acf-4fea-9a8d-7b5bc2516ea2',
+      }
+    );
+
+    expect(browserService.resolveSessionIdForAgent).toHaveBeenCalledWith(
+      'root-agent',
+      '8c0f5614-3acf-4fea-9a8d-7b5bc2516ea2',
+      undefined
+    );
+    expect(browserService.generateSessionId).not.toHaveBeenCalled();
+    expect(browserService.navigateToUrl).toHaveBeenCalled();
+    expect(browserService.navigateToUrl?.mock.calls[0]?.[0]).toBe(
+      '8c0f5614-3acf-4fea-9a8d-7b5bc2516ea2'
+    );
+  });
 });

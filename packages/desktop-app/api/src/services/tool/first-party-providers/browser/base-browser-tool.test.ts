@@ -67,7 +67,7 @@ class TestBrowserTool extends BaseBrowserTool {
 }
 
 describe('BaseBrowserTool extension stream metadata', () => {
-  it('namespaces streamId for extension sessions to avoid collisions', async () => {
+  it('uses plain tab-id stream identity for extension sessions', async () => {
     const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
     const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });
     const ensureDesktopStreamStarted = jest.fn().mockResolvedValue(undefined);
@@ -87,8 +87,9 @@ describe('BaseBrowserTool extension stream metadata', () => {
     const browserService = {
       isExtensionSession: jest.fn(() => true),
       resolveExtensionStreamWindowId: jest.fn(() => '644907453'),
-      getExtensionStreamId: jest.fn((windowId: string) => `browser-tab:${windowId}`),
+      getExtensionStreamId: jest.fn((windowId: string) => windowId),
       getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
+      getSession: jest.fn(() => undefined),
       toSharedPath: jest.fn(),
       triggerBackgroundCapture: jest.fn(),
       captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
@@ -99,33 +100,22 @@ describe('BaseBrowserTool extension stream metadata', () => {
 
     try {
       (getAppIconBase64 as jest.Mock).mockResolvedValue('chrome-icon-data');
-      await tool.execute({ agentId: 'agent-1', windowId: 'browser-tab:644907453' }, context);
+      await tool.execute({ agentId: 'agent-1', windowId: '644907453' }, context);
 
-      expect(browserService.triggerBackgroundCapture).toHaveBeenCalledTimes(1);
-      expect(browserService.triggerBackgroundCapture).toHaveBeenCalledWith(
-        'session-1',
-        undefined,
-        'TestBrowserTool',
-        'agent-1',
-        'browser-tab:644907453'
-      );
       expect(annotateStreamAction).toHaveBeenCalledTimes(1);
       const payload = annotateStreamAction.mock.calls[0]?.[0] as {
         streamId: string;
         toolResult: CallToolResult;
       };
 
-      expect(browserService.resolveExtensionStreamWindowId).toHaveBeenCalledWith(
-        'session-1',
-        '644907453'
-      );
-      expect(browserService.getExtensionStreamId).toHaveBeenCalledWith('644907453');
-      expect(payload.streamId).toBe('browser-tab:644907453');
-      expect(payload.toolResult._meta?.streamId).toBe('browser-tab:644907453');
+      expect(payload.streamId).toBe('644907453');
+      expect(payload.toolResult._meta?.streamId).toBe('644907453');
       expect(payload.toolResult._meta?.appId).toBe('com.google.Chrome');
       expect(payload.toolResult._meta?.appIcon).toBe('chrome-icon-data');
       expect(payload.toolResult._meta?.windowId).toBe('644907453');
+      expect(payload.toolResult._meta?.tabId).toBe('644907453');
       expect(payload.toolResult.metadata?.appIcon).toBe('chrome-icon-data');
+      expect(payload.toolResult.metadata?.tabId).toBe('644907453');
     } finally {
       resolveSpy.mockRestore();
     }

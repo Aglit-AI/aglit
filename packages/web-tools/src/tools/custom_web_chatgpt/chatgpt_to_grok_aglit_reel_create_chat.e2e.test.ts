@@ -125,7 +125,8 @@ function isUsableDownloadStreamId(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('browser-tab:')) return false;
+  if (/^\d+$/.test(trimmed)) return false;
+  if (/^(window|display):\d+(?::|$)/i.test(trimmed)) return false;
   if (trimmed.startsWith('desktop:')) return false;
   if (!/^download-/i.test(trimmed)) return false;
 

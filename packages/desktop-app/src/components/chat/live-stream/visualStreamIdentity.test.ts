@@ -35,9 +35,9 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
         variant: 'full',
         status: 'running',
         sessionId: 'session-1',
-        streamId: 'browser-tab:123',
+        streamId: '123',
         streamType: 'browser',
-        windowId: 'browser-tab:123',
+        windowId: '123',
       })
     ).toBe(false);
   });
@@ -49,7 +49,7 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
         variant: 'full',
         status: 'running',
         sessionId: 'session-1',
-        streamId: 'browser-tab:123',
+        streamId: '123',
         streamType: 'browser',
         windowId: 'window:456',
       })
@@ -63,10 +63,10 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
         variant: 'full',
         status: 'running',
         sessionId: 'session-1',
-        streamId: 'browser-tab:123',
+        streamId: '123',
         streamType: 'browser',
         appId: 'com.google.Chrome',
-        windowId: 'browser-tab:123',
+        windowId: '123',
       })
     ).toBe(true);
   });

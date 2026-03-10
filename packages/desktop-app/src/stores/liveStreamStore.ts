@@ -252,6 +252,10 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     existing.windowId,
     sanitizeIdentityValue(existing.streamId) ?? sanitizeIdentityValue(incoming.streamId) ?? ''
   );
+  const resolvedTabId =
+    sanitizeIdentityValue(incoming.tabId) ?? sanitizeIdentityValue(existing.tabId) ?? undefined;
+  const resolvedTabName =
+    sanitizeIdentityValue(incoming.tabName) ?? sanitizeIdentityValue(existing.tabName) ?? undefined;
   const resolvedWindowName = preferIdentityValue(
     incoming.windowName,
     existing.windowName,
@@ -302,6 +306,8 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
       ? incoming.appIcon
       : (existing.appIcon ?? incoming.appIcon ?? null),
     windowId: resolvedWindowId,
+    tabId: resolvedTabId,
+    tabName: resolvedTabName,
     windowName: resolvedWindowName,
 
     // Context - preserve from existing if not in incoming
@@ -338,6 +344,8 @@ const hasStreamChanged = (
     'appName',
     'appIcon',
     'windowId',
+    'tabId',
+    'tabName',
     'windowName',
     'sessionId',
     'agentId',
@@ -460,7 +468,7 @@ const GENERIC_WINDOW_TITLES = new Set([
  * indicate utility/popup windows rather than main content windows.
  */
 function hasMeaningfulTitle(event: LiveStream): boolean {
-  const title = (event.windowName || '').trim().toLowerCase();
+  const title = (event.tabName || event.windowName || '').trim().toLowerCase();
 
   // Empty title is generic
   if (!title) return false;
@@ -529,12 +537,14 @@ type LiveStreamMatchHints = {
   streamId?: string | null;
   appId?: string | null;
   windowId?: string | null;
+  tabId?: string | null;
 };
 
 const matchesLiveStreamHints = (event: LiveStream, hints: LiveStreamMatchHints): boolean => {
   const normalizedStreamId = sanitizeIdentityValue(hints.streamId);
   const normalizedAppId = sanitizeIdentityValue(hints.appId);
   const normalizedWindowId = sanitizeIdentityValue(hints.windowId);
+  const normalizedTabId = sanitizeIdentityValue(hints.tabId);
 
   if (normalizedStreamId && sanitizeIdentityValue(event.streamId) === normalizedStreamId) {
     return true;
@@ -545,6 +555,15 @@ const matchesLiveStreamHints = (event: LiveStream, hints: LiveStreamMatchHints):
     sanitizeIdentityValue(event.appId) === normalizedAppId &&
     normalizedWindowId &&
     sanitizeIdentityValue(event.windowId) === normalizedWindowId
+  ) {
+    return true;
+  }
+
+  if (
+    normalizedAppId &&
+    sanitizeIdentityValue(event.appId) === normalizedAppId &&
+    normalizedTabId &&
+    sanitizeIdentityValue(event.tabId) === normalizedTabId
   ) {
     return true;
   }
@@ -562,6 +581,7 @@ export function findBestMatchingLiveStreamAcrossSessions(
   const normalizedStreamId = sanitizeIdentityValue(hints.streamId);
   const normalizedAppId = sanitizeIdentityValue(hints.appId);
   const normalizedWindowId = sanitizeIdentityValue(hints.windowId);
+  const normalizedTabId = sanitizeIdentityValue(hints.tabId);
 
   for (const sessionStreams of Object.values(streamsBySession)) {
     for (const stream of Object.values(sessionStreams ?? {})) {
@@ -578,6 +598,14 @@ export function findBestMatchingLiveStreamAcrossSessions(
         sanitizeIdentityValue(stream.appId) === normalizedAppId &&
         normalizedWindowId &&
         sanitizeIdentityValue(stream.windowId) === normalizedWindowId
+      ) {
+        score += 4_000_000_000_000;
+      }
+      if (
+        normalizedAppId &&
+        sanitizeIdentityValue(stream.appId) === normalizedAppId &&
+        normalizedTabId &&
+        sanitizeIdentityValue(stream.tabId) === normalizedTabId
       ) {
         score += 4_000_000_000_000;
       }
@@ -915,6 +943,7 @@ export interface StreamTargetHints {
   streamId?: string;
   appId?: string | null;
   windowId?: string;
+  tabId?: string;
   windowName?: string | null;
   displayId?: string;
   screenIndex?: string | null;
@@ -964,6 +993,17 @@ const pickFirstIdentifier = (
     }
   }
   return undefined;
+};
+
+const normalizeTabOrWindowId = (value: string | undefined): string | undefined => {
+  if (!value) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed;
 };
 
 const pickFirstScreenIndex = (sources: Record<string, any>[]): string | undefined => {
@@ -1017,6 +1057,7 @@ export const deriveStreamTargetHints = (
     'window',
     'browserID',
   ]);
+  const tabId = pickFirstIdentifier(sources, ['tabId', 'tabID', 'tab_id', 'browserTabId']);
   const windowName = pickFirstString(sources, ['windowName', 'windowTitle', 'title']) || null;
   const displayId = pickFirstIdentifier(sources, [
     'displayId',
@@ -1032,7 +1073,8 @@ export const deriveStreamTargetHints = (
   return {
     streamId,
     appId,
-    windowId,
+    windowId: normalizeTabOrWindowId(windowId),
+    tabId: normalizeTabOrWindowId(tabId),
     windowName,
     displayId,
     screenIndex,
@@ -1043,15 +1085,34 @@ const matchAppStream = (
   streams: LiveStream[],
   appId: string | null,
   windowId?: string,
+  tabId?: string,
   windowName?: string | null
 ): LiveStream | null => {
   if (!appId) {
     return null;
   }
   const normalized = appId.toLowerCase();
-  if (windowId) {
+  const normalizedWindowId = normalizeTabOrWindowId(windowId);
+  const normalizedTabId = normalizeTabOrWindowId(tabId);
+
+  if (normalizedTabId) {
+    const byTabId = streams.find(stream => {
+      const streamTabId = normalizeTabOrWindowId(
+        toIdentifierString(stream.tabId) ??
+          toIdentifierString(stream.windowId) ??
+          toIdentifierString(stream.streamId)
+      );
+      return stream.appId?.toLowerCase() === normalized && streamTabId === normalizedTabId;
+    });
+    if (byTabId) {
+      return byTabId;
+    }
+  }
+  if (normalizedWindowId) {
     const byWindow = streams.find(
-      stream => stream.appId?.toLowerCase() === normalized && stream.windowId === windowId
+      stream =>
+        stream.appId?.toLowerCase() === normalized &&
+        normalizeTabOrWindowId(toIdentifierString(stream.windowId)) === normalizedWindowId
     );
     if (byWindow) {
       return byWindow;
@@ -1113,9 +1174,12 @@ export const findStreamForToolPreview = (
       const isNonVisualStream = isTerminalStream(byStreamId) || isFileStream(byStreamId);
       if (!isNonVisualStream && !hasVisualFrames) {
         // If the hinted stream has no frames, try to recover using window/app hints.
-        const fallbackWindow = hints.windowId
+        const normalizedHintWindowId = normalizeTabOrWindowId(hints.windowId);
+        const fallbackWindow = normalizedHintWindowId
           ? streams.find(
-              stream => stream.windowId === hints.windowId && getVisualFrames(stream).length > 0
+              stream =>
+                normalizeTabOrWindowId(toIdentifierString(stream.windowId)) ===
+                  normalizedHintWindowId && getVisualFrames(stream).length > 0
             )
           : null;
         if (fallbackWindow) {
@@ -1126,6 +1190,7 @@ export const findStreamForToolPreview = (
             streams,
             hints.appId.toLowerCase(),
             hints.windowId,
+            hints.tabId,
             hints.windowName
           );
           if (fallbackApp && getVisualFrames(fallbackApp).length > 0) {
@@ -1138,12 +1203,35 @@ export const findStreamForToolPreview = (
   }
 
   const normalizedAppId = hints.appId ? hints.appId.toLowerCase() : undefined;
-  const windowId = hints.windowId;
+  const windowId = normalizeTabOrWindowId(hints.windowId);
+  const tabId = normalizeTabOrWindowId(hints.tabId);
   const windowName = hints.windowName;
   const displayId = hints.displayId;
 
+  if (tabId) {
+    const byTabId = streams.find(stream => {
+      const streamTabId = normalizeTabOrWindowId(
+        toIdentifierString(stream.tabId) ??
+          toIdentifierString(stream.windowId) ??
+          toIdentifierString(stream.streamId)
+      );
+      if (streamTabId !== tabId) {
+        return false;
+      }
+      if (!normalizedAppId) {
+        return true;
+      }
+      return stream.appId?.toLowerCase() === normalizedAppId;
+    });
+    if (byTabId) {
+      return byTabId;
+    }
+  }
+
   if (windowId) {
-    const direct = streams.find(stream => stream.windowId === windowId);
+    const direct = streams.find(
+      stream => normalizeTabOrWindowId(toIdentifierString(stream.windowId)) === windowId
+    );
     if (direct) {
       if (!normalizedAppId || direct.appId?.toLowerCase() === normalizedAppId) {
         const hasVisualFrames = getVisualFrames(direct).length > 0;
@@ -1151,7 +1239,7 @@ export const findStreamForToolPreview = (
         if (!isNonVisualStream && !hasVisualFrames) {
           const fallbackWindow = streams.find(
             stream =>
-              stream.windowId === windowId &&
+              normalizeTabOrWindowId(toIdentifierString(stream.windowId)) === windowId &&
               getVisualFrames(stream).length > 0 &&
               (!normalizedAppId || stream.appId?.toLowerCase() === normalizedAppId)
           );
@@ -1166,7 +1254,7 @@ export const findStreamForToolPreview = (
 
   // Match any app by bundle ID (including browsers like com.google.Chrome)
   if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
-    const appStream = matchAppStream(streams, normalizedAppId, windowId, windowName);
+    const appStream = matchAppStream(streams, normalizedAppId, windowId, tabId, windowName);
     if (appStream) {
       return appStream;
     }
@@ -1185,14 +1273,16 @@ export const findStreamForToolPreview = (
 
   const isAppTool = normalizedToolId === 'p1_office' || normalizedToolId.startsWith('p1_office_');
   if (isAppTool && normalizedAppId) {
-    const appStream = matchAppStream(streams, normalizedAppId, windowId, windowName);
+    const appStream = matchAppStream(streams, normalizedAppId, windowId, tabId, windowName);
     if (appStream) {
       return appStream;
     }
   }
 
   if (!normalizedAppId && windowId) {
-    const fallbackWindow = streams.find(stream => stream.windowId === windowId);
+    const fallbackWindow = streams.find(
+      stream => normalizeTabOrWindowId(toIdentifierString(stream.windowId)) === windowId
+    );
     if (fallbackWindow) {
       return fallbackWindow;
     }
@@ -1204,6 +1294,7 @@ export const findStreamForToolPreview = (
       streams,
       WELL_KNOWN_APP_IDS.TERMINAL,
       windowId,
+      tabId,
       windowName
     );
     if (terminalStream) {
@@ -1212,7 +1303,7 @@ export const findStreamForToolPreview = (
   }
 
   if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
-    const fallbackApp = matchAppStream(streams, normalizedAppId, windowId, windowName);
+    const fallbackApp = matchAppStream(streams, normalizedAppId, windowId, tabId, windowName);
     if (fallbackApp) {
       return fallbackApp;
     }

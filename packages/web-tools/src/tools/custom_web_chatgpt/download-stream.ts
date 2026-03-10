@@ -7,7 +7,10 @@ const isUsableDownloadStreamId = (value: unknown): value is string => {
     return false;
   }
   // Browser/window stream IDs are not valid for check_download_progress.
-  if (trimmed.startsWith('browser-tab:')) {
+  if (/^\d+$/.test(trimmed)) {
+    return false;
+  }
+  if (/^(window|display):\d+(?::|$)/i.test(trimmed)) {
     return false;
   }
   if (trimmed.startsWith('desktop:')) {

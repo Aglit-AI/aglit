@@ -454,9 +454,6 @@ export class FileProvider implements FirstPartyToolProvider {
   }
 
   private toBrowserStreamId(streamFolder: string): string {
-    if (streamFolder.startsWith('browser-tab_')) {
-      return `browser-tab:${streamFolder.slice('browser-tab_'.length)}`;
-    }
     return this.safeDecodeUriComponent(streamFolder);
   }
 

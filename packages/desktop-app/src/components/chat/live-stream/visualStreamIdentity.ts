@@ -59,7 +59,7 @@ const hasNativeDesktopWindowTarget = (windowId: string | null | undefined): bool
   if (!trimmed) {
     return false;
   }
-  return /^\d+$/.test(trimmed) || /^window:\d+(?::|$)/i.test(trimmed);
+  return /^window:\d+(?::|$)/i.test(trimmed);
 };
 
 export const shouldUseDedicatedWebRtcVisualStream = ({
@@ -88,11 +88,13 @@ export const resolveBrowserStreamTarget = ({
   appId,
   streamId,
   windowId,
+  tabId,
   streamType,
 }: {
   appId?: string | null;
   streamId?: string | null;
   windowId?: string | null;
+  tabId?: string | number | null;
   streamType: VisualStreamType;
 }): {
   isExtensionBrowserStream: boolean;
@@ -101,14 +103,18 @@ export const resolveBrowserStreamTarget = ({
 } => {
   const normalizedStreamId = typeof streamId === 'string' ? streamId.trim() : '';
   const normalizedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
-  const isExtensionBrowserStream = normalizedStreamId.startsWith('browser-tab:');
-
-  let browserTabId: number | null = null;
-  if (isExtensionBrowserStream || appId === 'browser') {
-    browserTabId =
-      extractNumericId(normalizedWindowId || null) ??
-      extractNumericId(normalizedStreamId || null, { prefix: 'browser-tab' });
-  }
+  const normalizedTabId =
+    typeof tabId === 'number'
+      ? String(Math.trunc(tabId))
+      : typeof tabId === 'string'
+        ? tabId.trim()
+        : '';
+  const browserTabId =
+    extractNumericId(normalizedTabId || null) ??
+    extractNumericId(normalizedWindowId || null) ??
+    extractNumericId(normalizedStreamId || null);
+  const isExtensionBrowserStream =
+    streamType === 'browser' && (browserTabId != null || appId === 'browser');
 
   if (streamType !== 'browser') {
     return {
@@ -122,8 +128,8 @@ export const resolveBrowserStreamTarget = ({
     isExtensionBrowserStream,
     browserTabId,
     browserInteractionWindowId:
-      normalizedStreamId ||
       normalizedWindowId ||
+      normalizedStreamId ||
       (browserTabId != null ? String(browserTabId) : undefined),
   };
 };

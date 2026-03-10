@@ -29,6 +29,9 @@ import * as path from 'node:path';
 
 type GrokAction =
   | GrokToolInput['action']
+  | 'send_message'
+  | 'generate_image'
+  | 'generate_video'
   | 'google_login_assist'
   | 'list_google_accounts'
   | 'sign_in_assist'
@@ -38,7 +41,12 @@ type GrokAction =
   | 'submit_prompt'
   | 'upload_image_only'
   | 'submit_prompt_only';
-type LegacyGrokActionAlias = 'upload_image_only' | 'submit_prompt_only';
+type LegacyGrokActionAlias =
+  | 'upload_image_only'
+  | 'submit_prompt_only'
+  | 'send_message'
+  | 'generate_image'
+  | 'generate_video';
 type CanonicalGrokAction = Exclude<GrokAction, LegacyGrokActionAlias>;
 
 type NavigationResult = {
@@ -82,6 +90,25 @@ const parseNumber = (value: unknown): number | undefined => {
   return value;
 };
 
+const parseTabId = (value: unknown): number | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const normalized = Math.trunc(value);
+    return normalized >= 0 ? normalized : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || !/^\d+$/.test(trimmed)) {
+      return undefined;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      return undefined;
+    }
+    return parsed >= 0 ? parsed : undefined;
+  }
+  return undefined;
+};
+
 const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
@@ -95,8 +122,14 @@ const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefi
   return trackedTabIdsByWindowId.get(windowId);
 };
 
-const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: number } => {
-  const tabId = trackedTabIdsByWindowId.get(windowId);
+const buildBrowserTargetArgs = (
+  windowId: string,
+  tabIdOverride?: number
+): { windowId: string; tabId?: number } => {
+  const tabId =
+    typeof tabIdOverride === 'number' && Number.isFinite(tabIdOverride)
+      ? tabIdOverride
+      : trackedTabIdsByWindowId.get(windowId);
   return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
 };
 
@@ -145,55 +178,19 @@ const selectTrackedTab = (
     );
     const hostMatches = tabs.filter(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
 
-    if (options?.preferNewestMatch) {
-      const newestExact = sortNewestFirst(exactMatches)[0];
-      if (newestExact) {
-        return newestExact;
-      }
-      const newestPath = sortNewestFirst(pathnameMatches)[0];
-      if (newestPath) {
-        return newestPath;
-      }
-      const newestHost = sortNewestFirst(hostMatches)[0];
-      if (newestHost) {
-        return newestHost;
-      }
+    // Always prefer the newest matching tab (highest index/tabId) to avoid grabbing
+    // the user's foreground tab during background automation.
+    const newestExact = sortNewestFirst(exactMatches)[0];
+    if (newestExact) {
+      return newestExact;
     }
-
-    const exactActive = tabs.find(
-      tab => tab.active && normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
-    );
-    if (exactActive) {
-      return exactActive;
+    const newestPath = sortNewestFirst(pathnameMatches)[0];
+    if (newestPath) {
+      return newestPath;
     }
-
-    const exactTab = exactMatches[0];
-    if (exactTab) {
-      return exactTab;
-    }
-
-    const pathActive = tabs.find(
-      tab => !!preferredPathname && tab.active && getUrlPathname(tab.url) === preferredPathname
-    );
-    if (pathActive) {
-      return pathActive;
-    }
-
-    const pathTab = pathnameMatches[0];
-    if (pathTab) {
-      return pathTab;
-    }
-
-    const matchingActive = tabs.find(
-      tab => tab.active && matchesContinueUrlHost(tab.url, preferredUrl || '')
-    );
-    if (matchingActive) {
-      return matchingActive;
-    }
-
-    const matchingTab = hostMatches[0];
-    if (matchingTab) {
-      return matchingTab;
+    const newestHost = sortNewestFirst(hostMatches)[0];
+    if (newestHost) {
+      return newestHost;
     }
   }
 
@@ -206,6 +203,7 @@ type NormalizedInput = Omit<GrokToolInput, 'action'> & {
   returnView: boolean;
   openFirst: boolean;
   browserProfileId?: string;
+  tabId?: number;
   imagineType?: 'image' | 'video';
   generationTimeoutMs: number;
   downloadResult: boolean;
@@ -226,7 +224,10 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const allowed: GrokAction[] = [
     'open',
     'ask',
+    'send_message',
     'imagine',
+    'generate_image',
+    'generate_video',
     'check_login',
     'check_result',
     'upload_image',
@@ -248,14 +249,26 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
       ? 'upload_image'
       : parsedAction === 'submit_prompt_only'
         ? 'submit_prompt'
-        : (parsedAction as CanonicalGrokAction);
+        : parsedAction === 'send_message'
+          ? 'ask'
+          : parsedAction === 'generate_image' || parsedAction === 'generate_video'
+            ? 'imagine'
+            : (parsedAction as CanonicalGrokAction);
 
   const waitMs = parseNumber(raw.waitMs);
   const imagineTypeRaw = parseString(raw.imagineType);
+  const imagineTypeFromAction =
+    parsedAction === 'generate_video'
+      ? 'video'
+      : parsedAction === 'generate_image'
+        ? 'image'
+        : undefined;
   const imagineType =
-    imagineTypeRaw === 'video' ? 'video' : imagineTypeRaw === 'image' ? 'image' : undefined;
+    imagineTypeFromAction ||
+    (imagineTypeRaw === 'video' ? 'video' : imagineTypeRaw === 'image' ? 'image' : undefined);
   const generationTimeoutMsRaw = parseNumber(raw.generationTimeoutMs);
-  const defaultGenerationTimeoutMs = imagineType === 'video' ? 300000 : 120000;
+  // Prefer quick best-effort completion; callers/LLMs can issue follow-up recovery.
+  const defaultGenerationTimeoutMs = imagineType === 'video' ? 120000 : 60000;
   const generationTimeoutMs =
     generationTimeoutMsRaw && generationTimeoutMsRaw >= 1000
       ? Math.min(generationTimeoutMsRaw, 300000)
@@ -264,8 +277,8 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const downloadResultTimeoutMsRaw = parseNumber((raw as any).downloadResultTimeoutMs);
   const defaultDownloadResultTimeoutMs =
     imagineType === 'video'
-      ? Math.min(generationTimeoutMs, 300000)
-      : Math.min(generationTimeoutMs, 180000);
+      ? Math.min(generationTimeoutMs, 120000)
+      : Math.min(generationTimeoutMs, 90000);
   const downloadResultTimeoutMs =
     downloadResultTimeoutMsRaw && downloadResultTimeoutMsRaw >= 1000
       ? Math.min(downloadResultTimeoutMsRaw, 300000)
@@ -274,6 +287,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const signInMethodRaw = parseString((raw as any).signInMethod);
   const signInMethod =
     signInMethodRaw === 'google' || signInMethodRaw === 'password' ? signInMethodRaw : 'auto';
+  const prompt = parseString(raw.prompt) || parseString((raw as any).message);
   const usernameOrEmail =
     parseString((raw as any).usernameOrEmail) ||
     parseString((raw as any).email) ||
@@ -281,7 +295,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const submitSignIn = parseBoolean((raw as any).submitSignIn) ?? true;
   return {
     action,
-    prompt: parseString(raw.prompt),
+    prompt,
     imagineType,
     generationTimeoutMs,
     downloadResult,
@@ -297,6 +311,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     submitSignIn,
     query: parseString(raw.query),
     windowId: parseString(raw.windowId),
+    tabId: parseTabId((raw as any).tabId),
     browserProfileId: parseString(raw.browserProfileId),
     browserType: parseString(raw.browserType) as GrokToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -311,12 +326,10 @@ const navigateTo = async (
   input: NormalizedInput,
   reason: string
 ): Promise<NavigationResult> => {
-  const trackedTarget =
-    input.windowId && trackedTabIdsByWindowId.has(input.windowId)
-      ? buildBrowserTargetArgs(input.windowId)
-      : input.windowId
-        ? { windowId: input.windowId }
-        : {};
+  if (input.windowId) {
+    rememberTrackedTabId(input.windowId, input.tabId);
+  }
+  const trackedTarget = input.windowId ? buildBrowserTargetArgs(input.windowId, input.tabId) : {};
   const navResponse = await runTool({
     toolName: 'p1_browser',
     args: {
@@ -339,10 +352,18 @@ const navigateTo = async (
     throw new Error('Browser windowId missing after navigation.');
   }
   const tabs = await listBrowserTabs(windowId);
+  const navResultTabId = parseTabId((navResult as any).tabId);
+  const explicitTabId = parseTabId(input.tabId);
   const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
     preferNewestMatch: !Object.keys(trackedTarget).length,
   });
-  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
+  const resolvedTabId =
+    navResultTabId ??
+    explicitTabId ??
+    tabs.find(tab => tab.tabId === navResultTabId)?.tabId ??
+    tabs.find(tab => tab.tabId === explicitTabId)?.tabId ??
+    trackedTab?.tabId;
+  const tabId = rememberTrackedTabId(windowId, resolvedTabId);
 
   return {
     windowId,
@@ -500,6 +521,8 @@ const navigateBackToContinueUrl = async (
         ...buildBrowserTargetArgs(windowId),
         url: continueUrl,
         openInBackground: true,
+        background: true,
+        active: false,
       },
       reason,
       timeoutMs: 60000,
@@ -986,9 +1009,11 @@ const runGoogleLoginAssist = async (
       toolName: 'p1_browser',
       args: {
         action: 'navigate',
-        windowId,
+        ...buildBrowserTargetArgs(windowId),
         url: loginHref,
         openInBackground: true,
+        background: true,
+        active: false,
       },
       reason: 'Grok login assist: open xAI sign-in page',
       timeoutMs: 60000,
@@ -1133,24 +1158,18 @@ const waitForLoginAssistSettlement = async (
   let pageInfo = initialPageInfo;
   let loginState = initialLoginState;
 
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  // Best-effort settle pass only; avoid long in-tool recovery loops.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     const onGoogleIntermediary =
       /google\./i.test(pageInfo.url || '') && !matchesContinueUrlHost(pageInfo.url, continueUrl);
     if (!loginState.loggedOut && !onGoogleIntermediary) {
       break;
     }
 
-    await sleep(1500);
+    await sleep(900);
 
-    if (onGoogleIntermediary) {
-      const switched = await switchBackToContinueTab(windowId, continueUrl).catch(() => false);
-      if (!switched) {
-        await navigateBackToContinueUrl(
-          windowId,
-          continueUrl,
-          'Grok login assist: recover from Google intermediary'
-        ).catch(() => false);
-      }
+    if (attempt === 0 && onGoogleIntermediary) {
+      await switchBackToContinueTab(windowId, continueUrl).catch(() => false);
     }
 
     pageInfo = await getPageInfo(windowId, 'Grok login assist settle check');
@@ -1171,9 +1190,11 @@ const runListGoogleAccounts = async (
     toolName: 'p1_browser',
     args: {
       action: 'navigate',
-      windowId,
+      ...buildBrowserTargetArgs(windowId),
       url: GOOGLE_ACCOUNT_CHOOSER_URL,
       openInBackground: true,
+      background: true,
+      active: false,
     },
     reason: 'Grok login assist: open Google Account Chooser for account listing',
     timeoutMs: 60000,
@@ -1200,9 +1221,11 @@ const runListGoogleAccounts = async (
       toolName: 'p1_browser',
       args: {
         action: 'navigate',
-        windowId,
+        ...buildBrowserTargetArgs(windowId),
         url: GOOGLE_ACCOUNT_CHOOSER_URL,
         openInBackground: true,
+        background: true,
+        active: false,
       },
       reason: 'Grok account listing: recover Google AccountChooser from bad request',
       timeoutMs: 60000,
@@ -1388,24 +1411,6 @@ const runSignInAssist = async (
     .filter(url => !beforeSet.has(url));
   const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
 
-  if (
-    (input.signInMethod === 'google' || input.signInMethod === 'auto') &&
-    !clickedGoogle.clicked &&
-    !oauthUrl
-  ) {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        windowId,
-        url: GOOGLE_ACCOUNT_CHOOSER_URL,
-      },
-      reason: 'Grok sign-in assist: open Google Account Chooser',
-      timeoutMs: 60000,
-    }).catch(() => null);
-    await sleep(700);
-  }
-
   const accountPick =
     input.signInMethod === 'google' || input.signInMethod === 'auto'
       ? await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(() => ({
@@ -1561,14 +1566,15 @@ const downloadFileToSession = async (params: {
     return '';
   };
 
-  // `download_file` must return a download stream id; DO NOT fall back to windowId/browser-tab:*.
+  // `download_file` must return a download stream id; DO NOT fall back to tab/window stream ids.
   let streamId =
     (typeof (startMeta as any).downloadStreamId === 'string' &&
     (startMeta as any).downloadStreamId.trim().length
       ? (startMeta as any).downloadStreamId.trim()
       : typeof (startMeta as any).streamId === 'string' &&
           (startMeta as any).streamId.trim().length &&
-          !/^browser-tab:/i.test((startMeta as any).streamId.trim())
+          !/^\d+$/.test((startMeta as any).streamId.trim()) &&
+          !/^(window|display):\d+(?::|$)/i.test((startMeta as any).streamId.trim())
         ? (startMeta as any).streamId.trim()
         : '') || '';
 
@@ -1685,7 +1691,14 @@ const downloadImageViaDataUrl = async (params: {
 }): Promise<string> => {
   await runTool({
     toolName: 'p1_browser',
-    args: { action: 'navigate', ...buildBrowserTargetArgs(params.windowId), url: params.imageUrl },
+    args: {
+      action: 'navigate',
+      ...buildBrowserTargetArgs(params.windowId),
+      url: params.imageUrl,
+      openInBackground: true,
+      background: true,
+      active: false,
+    },
     reason: 'Open start image URL',
     timeoutMs: 60000,
   });
@@ -1770,6 +1783,65 @@ const prepareStartImage = async (params: {
 };
 
 const uploadStartImage = async (params: { windowId: string; filePath: string }) => {
+  const verifyAttachment = async () => {
+    const fileName = path.basename(params.filePath).toLowerCase();
+    const script = `(() => {
+  const lower = (value) => String(value || '').toLowerCase();
+  const fileName = ${JSON.stringify(fileName)};
+  const bodyText = lower(document.body?.innerText || '');
+  const hasFileName = !!fileName && bodyText.includes(fileName);
+  const fileInputs = Array.from(document.querySelectorAll('input[type=\"file\"]'));
+  const selectedFiles = fileInputs.flatMap(input => {
+    try {
+      const files = input.files ? Array.from(input.files) : [];
+      return files.map(file => lower(file?.name || ''));
+    } catch {
+      return [];
+    }
+  });
+  const hasSelectedFile = selectedFiles.length > 0;
+  const selectedFileNameMatch = !!fileName && selectedFiles.some(name => name.includes(fileName));
+  const hasPreview = Boolean(
+    document.querySelector(
+      'img[src^=\"blob:\"], img[src^=\"data:\"], [data-testid*=\"attachment\" i], [data-testid*=\"upload\" i], [class*=\"attachment\" i], [aria-label*=\"attachment\" i]'
+    )
+  );
+  const pendingUpload = Boolean(
+    document.querySelector('[aria-busy=\"true\"], [role=\"progressbar\"], [aria-label*=\"uploading\" i]')
+  );
+  return {
+    hasFileName,
+    hasPreview,
+    hasSelectedFile,
+    selectedFileNameMatch,
+    pendingUpload,
+    attached: hasFileName || hasPreview || hasSelectedFile || selectedFileNameMatch,
+  };
+})()`;
+    const result = await runBrowserScript(
+      params.windowId,
+      script,
+      'Verify Grok start image attachment'
+    ).catch(() => null);
+    return result && typeof result === 'object'
+      ? (result as {
+          hasFileName?: boolean;
+          hasPreview?: boolean;
+          hasSelectedFile?: boolean;
+          selectedFileNameMatch?: boolean;
+          pendingUpload?: boolean;
+          attached?: boolean;
+        })
+      : {
+          attached: false,
+          hasFileName: false,
+          hasPreview: false,
+          hasSelectedFile: false,
+          selectedFileNameMatch: false,
+          pendingUpload: false,
+        };
+  };
+
   const selectorInfo = await findStartImageInputSelector(params.windowId);
   const selector =
     selectorInfo &&
@@ -1790,7 +1862,19 @@ const uploadStartImage = async (params: { windowId: string; filePath: string }) 
     timeoutMs: 60000,
   });
   const meta = unwrapToolResult(response) || {};
-  return { selector, meta };
+
+  // Fail fast when file selection succeeded mechanically but attachment evidence never appears.
+  const deadline = Date.now() + 6000;
+  let verification = await verifyAttachment();
+  while (!verification.attached && verification.pendingUpload && Date.now() < deadline) {
+    await sleep(450);
+    verification = await verifyAttachment();
+  }
+  if (!verification.attached) {
+    throw new Error('Grok start image upload did not show attachment evidence.');
+  }
+
+  return { selector, meta, verification };
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
@@ -1923,29 +2007,7 @@ const getImagineComposerSnapshot = async (
   };
 };
 
-const submitImagineWithBrowserEnter = async (windowId: string) => {
-  try {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'type_text',
-        ...buildBrowserTargetArgs(windowId),
-        text: '',
-        submit_command: true,
-      },
-      reason: 'Submit Grok imagine prompt with browser keyboard fallback',
-      timeoutMs: 30000,
-    });
-    return { started: true, method: 'browser-submit-command' as const };
-  } catch (error) {
-    return {
-      started: false,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-};
-
-const waitForImagineComposerReady = async (windowId: string, timeoutMs = 8000): Promise<void> => {
+const waitForImagineComposerReady = async (windowId: string, timeoutMs = 3000): Promise<void> => {
   const deadline = Date.now() + Math.max(500, timeoutMs);
   while (Date.now() < deadline) {
     const state = await getImagineComposerSnapshot(windowId).catch(() => null);
@@ -1958,7 +2020,13 @@ const waitForImagineComposerReady = async (windowId: string, timeoutMs = 8000): 
 
 const sendPrompt = async (windowId: string, prompt: string, appId?: string) => {
   const script = `(() => {
-  const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+  const input = document.querySelector(
+    'textarea[placeholder], textarea, ' +
+    'div[contenteditable="true"][role="textbox"], ' +
+    '[contenteditable="true"][aria-label], ' +
+    '[contenteditable="true"][data-placeholder], ' +
+    '[contenteditable="true"]'
+  );
   if (!input) {
     return { sent: false };
   }
@@ -1993,7 +2061,9 @@ const sendPrompt = async (windowId: string, prompt: string, appId?: string) => {
   }
 
   const button = document.querySelector(
-    'button[aria-label="Submit"], button[aria-label*="Send" i], button[data-testid="send-button"], button[type="submit"]'
+    'button[aria-label="Submit"], button[aria-label*="Send" i], ' +
+    'button[data-testid="send-button"], button[data-testid*="submit" i], ' +
+    'button[type="submit"], form button:last-of-type'
   );
   const disabled = button instanceof HTMLButtonElement
     ? (button.disabled || button.getAttribute('aria-disabled') === 'true')
@@ -2008,17 +2078,41 @@ const sendPrompt = async (windowId: string, prompt: string, appId?: string) => {
 
   const attempt = async () => runBrowserScript(windowId, script, 'Send Grok prompt');
   let result = await attempt();
+  if (!result || typeof result !== 'object') {
+    return {
+      sent: false,
+      error: 'send_script_failed',
+    };
+  }
 
-  if (result && typeof result === 'object' && 'disabled' in result) {
+  // If no input found (page may not be ready yet), retry a few times before giving up.
+  if (
+    (result as Record<string, unknown>).sent === false &&
+    !(result as Record<string, unknown>).error
+  ) {
+    for (let retry = 0; retry < 3; retry++) {
+      await sleep(600);
+      const retryResult = await attempt();
+      if (!retryResult || typeof retryResult !== 'object') break;
+      result = retryResult;
+      if ((result as Record<string, unknown>).sent !== false) break;
+    }
+  }
+
+  if ('disabled' in result) {
     const disabled = Boolean((result as { disabled?: boolean | null }).disabled);
     if (disabled) {
       await ensureActiveConversation(windowId);
       await sleep(DEFAULT_WAIT_MS);
       result = await attempt();
+      if (!result || typeof result !== 'object') {
+        return {
+          sent: false,
+          error: 'send_script_failed_after_recover',
+        };
+      }
       const stillDisabled =
-        result && typeof result === 'object' && 'disabled' in result
-          ? Boolean((result as { disabled?: boolean | null }).disabled)
-          : false;
+        'disabled' in result ? Boolean((result as { disabled?: boolean | null }).disabled) : false;
       if (stillDisabled) {
         return sendPromptViaDesktop({ windowId, appId, prompt });
       }
@@ -2237,50 +2331,22 @@ const startImagine = async (params: {
 })()`;
 
   const initialResult = await runBrowserScript(params.windowId, script, 'Start Grok imagine');
-  const verifyStarted = async (timeoutMs: number): Promise<GrokImagineComposerSnapshot | null> => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const current = await getImagineComposerSnapshot(params.windowId).catch(() => null);
-      if (current && grokImagineSubmissionLooksStarted(params.prompt, baseline, current)) {
-        return current;
-      }
-      await sleep(650);
-    }
-    return null;
-  };
-
-  const verified = await verifyStarted(10_000);
-  if (verified) {
+  // Best-effort confirmation only; avoid deep chained retries/fallback submits.
+  await sleep(1200);
+  const current = await getImagineComposerSnapshot(params.windowId).catch(() => null);
+  if (current && grokImagineSubmissionLooksStarted(params.prompt, baseline, current)) {
     return initialResult;
   }
-
-  const current = await getImagineComposerSnapshot(params.windowId).catch(() => null);
-  const promptLower = params.prompt.trim().toLowerCase();
-  if (
-    current &&
-    !current.pendingUpload &&
-    current.inputLength > 0 &&
-    current.inputText.trim().toLowerCase().includes(promptLower.slice(0, 48))
-  ) {
-    const browserFallback = await submitImagineWithBrowserEnter(params.windowId);
-    if (browserFallback.started) {
-      const browserVerified = await verifyStarted(10_000);
-      if (browserVerified) {
-        return {
-          ...(initialResult && typeof initialResult === 'object' ? initialResult : {}),
-          started: true,
-          method: (initialResult as any)?.method
-            ? `${String((initialResult as any).method)}+${browserFallback.method}`
-            : browserFallback.method,
-        };
-      }
-    }
-  }
-
+  const initialRecord =
+    initialResult && typeof initialResult === 'object'
+      ? (initialResult as Record<string, unknown>)
+      : {};
+  const reason =
+    typeof initialRecord.reason === 'string' ? initialRecord.reason : 'submit_not_confirmed';
   return {
-    ...(initialResult && typeof initialResult === 'object' ? initialResult : {}),
+    ...initialRecord,
     started: false,
-    reason: 'submit_not_verified',
+    reason,
   };
 };
 
@@ -2444,6 +2510,7 @@ const waitForImagineResult = async (params: {
   imagineType: 'image' | 'video';
   timeoutMs: number;
   pollMs?: number;
+  skipUrls?: ReadonlySet<string>;
 }) => {
   const pollMs = params.pollMs ? Math.max(250, Math.min(params.pollMs, 5000)) : 1500;
   const deadline = Date.now() + Math.max(1000, params.timeoutMs);
@@ -2455,6 +2522,11 @@ const waitForImagineResult = async (params: {
     const result = await findImagineResult(params.windowId, params.imagineType);
     if (result && typeof result === 'object' && (result as any).found) {
       const url = (result as any).url as string | null;
+      // Skip URLs that existed before the new prompt was submitted (stale previous-session results).
+      if (url && params.skipUrls?.has(url)) {
+        await sleep(pollMs);
+        continue;
+      }
       if (url && url !== lastUrl) {
         lastUrl = url;
         if (isDesiredImagineResult(result, params.imagineType)) {
@@ -2473,174 +2545,233 @@ const waitForImagineResult = async (params: {
   return lastDesiredResult ?? { found: false, url: null, timeoutMs: params.timeoutMs };
 };
 
+const resolveActionHardTimeoutMs = (input: NormalizedInput): number => {
+  switch (input.action) {
+    case 'imagine': {
+      const generationBudget = Math.max(1_000, input.generationTimeoutMs);
+      const downloadBudget = input.downloadResult ? Math.max(0, input.downloadResultTimeoutMs) : 0;
+      const totalBudget = generationBudget + downloadBudget + 120_000;
+      return Math.max(240_000, Math.min(totalBudget, 900_000));
+    }
+    case 'upload_image':
+    case 'submit_prompt':
+    case 'check_result':
+    case 'google_login_assist':
+    case 'list_google_accounts':
+    case 'sign_in_assist':
+      return 240_000;
+    default:
+      return 180_000;
+  }
+};
+
 const run = async () => {
   resetWebToolRuntimeState();
   trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
+  const hardTimeoutMs = resolveActionHardTimeoutMs(input);
+  const hardTimeout = setTimeout(() => {
+    const message = `custom_web_grok hard-timeout after ${hardTimeoutMs}ms for action "${input.action}".`;
+    console.error('[custom_web_grok] Failed:', message);
+    const output: GrokToolOutput = {
+      success: false,
+      action: input.action,
+      error: message,
+    };
+    console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+    process.exit(1);
+  }, hardTimeoutMs);
 
-  const targetUrl =
-    input.action === 'open_settings'
-      ? `${BASE_URL}/settings`
-      : input.action === 'imagine' ||
-          input.action === 'upload_image' ||
-          input.action === 'submit_prompt' ||
-          input.action === 'check_result'
-        ? `${BASE_URL}/imagine`
-        : input.action === 'google_login_assist' ||
-            input.action === 'list_google_accounts' ||
-            input.action === 'sign_in_assist'
-          ? BASE_URL
-          : BASE_URL;
-  const nav = await navigateTo(targetUrl, input, 'Open Grok');
+  try {
+    const targetUrl =
+      input.action === 'open_settings'
+        ? `${BASE_URL}/settings`
+        : input.action === 'imagine' ||
+            input.action === 'upload_image' ||
+            input.action === 'submit_prompt' ||
+            input.action === 'check_result'
+          ? `${BASE_URL}/imagine`
+          : input.action === 'google_login_assist' ||
+              input.action === 'list_google_accounts' ||
+              input.action === 'sign_in_assist'
+            ? BASE_URL
+            : BASE_URL;
+    const nav = await navigateTo(targetUrl, input, 'Open Grok');
 
-  if (input.waitMs) {
-    await sleep(input.waitMs);
-  }
-
-  let data: GrokToolOutput['data'] | undefined;
-  if (input.action === 'open' || input.action === 'check_login') {
-    data = (await runCheckLoginAction(nav.windowId, checkGrokLoginState)) as any;
-  } else if (input.action === 'new_chat') {
-    data = (await runNewChatAction(nav.windowId, openNewChat)) as any;
-  } else if (input.action === 'ask') {
-    data = (await runAskAction(nav.windowId, input.prompt, nav.appId, DEFAULT_WAIT_MS, {
-      ensureActiveConversation,
-      sleep,
-      sendPrompt,
-    })) as any;
-  } else if (input.action === 'check_result') {
-    const imagineType = input.imagineType ?? 'image';
-    data = (await runCheckResultAction(nav.windowId, imagineType, checkImagineResultStatus)) as any;
-  } else if (input.action === 'upload_image') {
-    data = (await runUploadImageAction(
-      nav.windowId,
-      {
-        startImageUrl: input.startImageUrl,
-        startImageFilePath: input.startImageFilePath,
-      },
-      {
-        prepareStartImage,
-        uploadStartImage,
-        waitForImagineComposerReady,
-      }
-    )) as any;
-  } else if (input.action === 'submit_prompt') {
-    const imagineType = input.imagineType ?? 'image';
-    data = (await runSubmitPromptAction(
-      nav.windowId,
-      input.prompt,
-      imagineType,
-      startImagine
-    )) as any;
-  } else if (input.action === 'imagine') {
-    const imagine = await runImagineAction(
-      {
-        prompt: input.prompt,
-        imagineType: input.imagineType,
-        waitMs: input.waitMs,
-        generationTimeoutMs: input.generationTimeoutMs,
-        downloadResult: input.downloadResult,
-        downloadResultTimeoutMs: input.downloadResultTimeoutMs,
-        autoPlayResult: input.autoPlayResult,
-        startImageUrl: input.startImageUrl,
-        startImageFilePath: input.startImageFilePath,
-      },
-      {
-        windowId: nav.windowId,
-        appId: nav.appId,
-        screenshotPath: nav.screenshotPath,
-      },
-      {
-        sleep,
-        prepareStartImage,
-        returnToImagine: async windowId => {
-          await runTool({
-            toolName: 'p1_browser',
-            args: {
-              action: 'navigate',
-              ...buildBrowserTargetArgs(windowId),
-              url: `${BASE_URL}/imagine`,
-            },
-            reason: 'Return to Grok imagine',
-            timeoutMs: 60000,
-          });
-        },
-        uploadStartImage,
-        waitForImagineComposerReady,
-        captureBrowserView,
-        captureStartImage,
-        startImagine,
-        waitForImagineResult,
-        guessDownloadFileName,
-        downloadFileToSession,
-        downloadFileViaDirectFetch,
-        playVideo: async path => {
-          await runTool({
-            toolName: 'p1_system',
-            args: { action: 'play_video', path },
-            reason: 'Play Grok generated video',
-            timeoutMs: 60000,
-          });
-        },
-      }
-    );
-    data = imagine.data as any;
-    if (imagine.canonicalScreenshotPath) {
-      nav.screenshotPath = imagine.canonicalScreenshotPath;
+    if (input.waitMs) {
+      await sleep(input.waitMs);
     }
-  } else if (input.action === 'search_conversations') {
-    data = (await runSearchConversationsAction(
-      nav.windowId,
-      input.query,
-      input.openFirst,
-      searchConversations
-    )) as any;
-  } else if (input.action === 'google_login_assist') {
-    data = (await runGoogleLoginAssistAction(
-      nav.windowId,
-      input.continueUrl,
-      input.forceRelogin,
-      runGoogleLoginAssist
-    )) as any;
-  } else if (input.action === 'list_google_accounts') {
-    data = (await runListGoogleAccountsAction(
-      nav.windowId,
-      input.continueUrl,
-      runListGoogleAccounts
-    )) as any;
-  } else if (input.action === 'sign_in_assist') {
-    data = (await runSignInAssistAction(input, nav.windowId, runSignInAssist)) as any;
+
+    let data: GrokToolOutput['data'] | undefined;
+    if (input.action === 'open' || input.action === 'check_login') {
+      data = (await runCheckLoginAction(nav.windowId, checkGrokLoginState)) as any;
+    } else if (input.action === 'new_chat') {
+      data = (await runNewChatAction(nav.windowId, openNewChat)) as any;
+    } else if (input.action === 'ask') {
+      data = (await runAskAction(nav.windowId, input.prompt, nav.appId, DEFAULT_WAIT_MS, {
+        ensureActiveConversation,
+        sleep,
+        sendPrompt,
+      })) as any;
+    } else if (input.action === 'check_result') {
+      const imagineType = input.imagineType ?? 'image';
+      data = (await runCheckResultAction(
+        nav.windowId,
+        imagineType,
+        checkImagineResultStatus
+      )) as any;
+    } else if (input.action === 'upload_image') {
+      data = (await runUploadImageAction(
+        nav.windowId,
+        {
+          startImageUrl: input.startImageUrl,
+          startImageFilePath: input.startImageFilePath,
+        },
+        {
+          prepareStartImage,
+          uploadStartImage,
+          waitForImagineComposerReady,
+        }
+      )) as any;
+    } else if (input.action === 'submit_prompt') {
+      const imagineType = input.imagineType ?? 'image';
+      data = (await runSubmitPromptAction(
+        nav.windowId,
+        input.prompt,
+        imagineType,
+        startImagine
+      )) as any;
+    } else if (input.action === 'imagine') {
+      // Capture any pre-existing result URLs on the page before submitting the new prompt.
+      // This prevents waitForImagineResult from returning stale results from a prior session.
+      const preExistingResult = await findImagineResult(
+        nav.windowId,
+        input.imagineType ?? 'image'
+      ).catch(() => null);
+      const preExistingUrl =
+        typeof (preExistingResult as any)?.url === 'string' ? (preExistingResult as any).url : null;
+      const preExistingUrls: ReadonlySet<string> = preExistingUrl
+        ? new Set([preExistingUrl])
+        : new Set();
+      const imagine = await runImagineAction(
+        {
+          prompt: input.prompt,
+          imagineType: input.imagineType,
+          waitMs: input.waitMs,
+          generationTimeoutMs: input.generationTimeoutMs,
+          downloadResult: input.downloadResult,
+          downloadResultTimeoutMs: input.downloadResultTimeoutMs,
+          autoPlayResult: input.autoPlayResult,
+          startImageUrl: input.startImageUrl,
+          startImageFilePath: input.startImageFilePath,
+        },
+        {
+          windowId: nav.windowId,
+          appId: nav.appId,
+          screenshotPath: nav.screenshotPath,
+        },
+        {
+          sleep,
+          prepareStartImage,
+          returnToImagine: async windowId => {
+            await runTool({
+              toolName: 'p1_browser',
+              args: {
+                action: 'navigate',
+                ...buildBrowserTargetArgs(windowId),
+                url: `${BASE_URL}/imagine`,
+                openInBackground: true,
+                background: true,
+                active: false,
+              },
+              reason: 'Return to Grok imagine',
+              timeoutMs: 60000,
+            });
+          },
+          uploadStartImage,
+          waitForImagineComposerReady,
+          captureBrowserView,
+          captureStartImage,
+          startImagine,
+          waitForImagineResult: args =>
+            waitForImagineResult({ ...args, skipUrls: preExistingUrls }),
+          guessDownloadFileName,
+          downloadFileToSession,
+          downloadFileViaDirectFetch,
+          playVideo: async path => {
+            await runTool({
+              toolName: 'p1_system',
+              args: { action: 'play_video', path },
+              reason: 'Play Grok generated video',
+              timeoutMs: 60000,
+            });
+          },
+        }
+      );
+      data = imagine.data as any;
+      if (imagine.canonicalScreenshotPath) {
+        nav.screenshotPath = imagine.canonicalScreenshotPath;
+      }
+    } else if (input.action === 'search_conversations') {
+      data = (await runSearchConversationsAction(
+        nav.windowId,
+        input.query,
+        input.openFirst,
+        searchConversations
+      )) as any;
+    } else if (input.action === 'google_login_assist') {
+      data = (await runGoogleLoginAssistAction(
+        nav.windowId,
+        input.continueUrl,
+        input.forceRelogin,
+        runGoogleLoginAssist
+      )) as any;
+    } else if (input.action === 'list_google_accounts') {
+      data = (await runListGoogleAccountsAction(
+        nav.windowId,
+        input.continueUrl,
+        runListGoogleAccounts
+      )) as any;
+    } else if (input.action === 'sign_in_assist') {
+      data = (await runSignInAssistAction(input, nav.windowId, runSignInAssist)) as any;
+    }
+
+    const view = input.returnView ? await captureView(nav.appId, 'Capture Grok view') : undefined;
+
+    const output: GrokToolOutput = {
+      success: true,
+      action: input.action,
+      prompt: input.prompt,
+      query: input.query,
+      url: nav.url,
+      title: nav.title,
+      windowId: nav.windowId,
+      tabId: typeof nav.tabId === 'number' ? String(nav.tabId) : undefined,
+      appId: nav.appId,
+      capturePath: nav.capturePath,
+      screenshotPath: nav.screenshotPath,
+      view,
+      data,
+    };
+
+    console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+  } finally {
+    clearTimeout(hardTimeout);
   }
-
-  const view = input.returnView ? await captureView(nav.appId, 'Capture Grok view') : undefined;
-
-  const output: GrokToolOutput = {
-    success: true,
-    action: input.action,
-    prompt: input.prompt,
-    query: input.query,
-    url: nav.url,
-    title: nav.title,
-    windowId: nav.windowId,
-    appId: nav.appId,
-    capturePath: nav.capturePath,
-    screenshotPath: nav.screenshotPath,
-    view,
-    data,
-  };
-
-  console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
-  process.exit(0);
 };
 
-run().catch(error => {
-  console.error('[custom_web_grok] Failed:', error);
-  const output: GrokToolOutput = {
-    success: false,
-    action: 'open',
-    error: error instanceof Error ? error.message : String(error),
-  };
-  console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
-  process.exit(1);
-});
+run()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch(error => {
+    console.error('[custom_web_grok] Failed:', error);
+    const output: GrokToolOutput = {
+      success: false,
+      action: 'open',
+      error: error instanceof Error ? error.message : String(error),
+    };
+    console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+    process.exit(1);
+  });

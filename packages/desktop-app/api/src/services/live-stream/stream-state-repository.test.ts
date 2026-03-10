@@ -17,15 +17,15 @@ const createStorageManager = (root: string) => ({
 });
 
 describe('StreamStateRepository browser frame hydration', () => {
-  it('hydrates frames for extension streams with namespaced stream IDs', () => {
+  it('hydrates frames for extension streams keyed by tab id', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
     const storageManager = createStorageManager(tempRoot);
     const repository = new StreamStateRepository(storageManager as any);
 
     const agentId = 'agent-1';
     const sessionId = 'session-1';
-    const streamId = 'browser-tab:644907453';
-    const sanitized = 'browser-tab_644907453';
+    const streamId = '644907453';
+    const sanitized = '644907453';
 
     const framesDir = path.join(
       tempRoot,
@@ -54,6 +54,7 @@ describe('StreamStateRepository browser frame hydration', () => {
           appId: 'com.google.Chrome',
           appName: 'Google Chrome',
           windowId: '644907453',
+          tabId: '644907453',
           windowName: 'Suno | AI Music',
           frames: [],
         },

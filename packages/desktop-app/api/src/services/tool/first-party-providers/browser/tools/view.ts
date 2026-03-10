@@ -33,7 +33,8 @@ const normalizeExtensionWindowId = (windowId?: string): string | undefined => {
   if (!windowId) {
     return undefined;
   }
-  return windowId.replace(/^browser-tab:/i, '').trim();
+  const trimmed = windowId.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
@@ -166,7 +167,11 @@ export class BrowserViewTool extends BaseBrowserTool {
 
     const normalizedWindowId = normalizeExtensionWindowId(resolvedWindowId) ?? resolvedWindowId;
     const extensionStreamWindowId = isExtensionSession
-      ? this.browserService.resolveExtensionStreamWindowId(sessionId, normalizedWindowId)
+      ? this.browserService.resolveExtensionStreamWindowId(
+          sessionId,
+          normalizedWindowId,
+          resolvedTabId
+        )
       : undefined;
     const metadataWindowId = extensionStreamWindowId ?? normalizedWindowId;
     let appId: string | undefined;

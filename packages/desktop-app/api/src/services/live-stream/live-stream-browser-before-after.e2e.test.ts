@@ -91,7 +91,13 @@ describeLiveStream('Browser live stream before/after E2E', () => {
         return;
       }
 
-      if (!streamId.startsWith('browser-tab:')) {
+      const tabId =
+        typeof navMeta.tabId === 'number'
+          ? String(Math.trunc(navMeta.tabId))
+          : typeof navMeta.tabId === 'string'
+            ? navMeta.tabId.trim()
+            : '';
+      if (!tabId && !/^\d+$/.test(streamId)) {
         console.log('Extension stream not detected (skipping).');
         return;
       }

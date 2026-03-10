@@ -1033,15 +1033,16 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         typeof (details as { appId?: string }).appId === 'string'
           ? (details as { appId?: string }).appId!.toLowerCase()
           : '';
-      const windowId = (details as { windowId?: unknown }).windowId;
       const isBrowserBundle =
         appId === 'com.google.chrome' ||
         appId === 'com.google.chrome.beta' ||
         appId === 'com.google.chrome.canary' ||
         appId === 'com.google.chrome.dev';
-      const isTabLikeWindowId =
-        typeof windowId === 'string' && windowId.toLowerCase().includes('browser-tab');
-      if (isBrowserBundle || isTabLikeWindowId) {
+      const tabId = (details as { tabId?: unknown }).tabId;
+      const hasTabId =
+        (typeof tabId === 'number' && Number.isFinite(tabId)) ||
+        (typeof tabId === 'string' && tabId.trim().length > 0);
+      if (isBrowserBundle || hasTabId) {
         safeDetails = { ...(details as Record<string, unknown>) };
         delete (safeDetails as Record<string, unknown>).windowId;
       }

@@ -76,6 +76,7 @@ type BrowserTabSummary = {
   active?: boolean;
   tabId?: number;
   index?: number;
+  windowId?: string;
 };
 
 const CHATGPT_LOGIN_HINT =
@@ -153,6 +154,18 @@ const extractToolFailureText = (value: unknown): string | undefined => {
   return undefined;
 };
 
+const isMissingTabTargetError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error || '');
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes('no tab with id') ||
+    normalized.includes('tab not found') ||
+    normalized.includes('invalid tab id') ||
+    normalized.includes('target closed') ||
+    normalized.includes('no tab available')
+  );
+};
+
 const getUrlPathname = (value?: string): string => {
   if (!value) return '';
   try {
@@ -187,55 +200,19 @@ const selectTrackedTab = (
     );
     const hostMatches = tabs.filter(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
 
-    if (options?.preferNewestMatch) {
-      const newestExact = sortNewestFirst(exactMatches)[0];
-      if (newestExact) {
-        return newestExact;
-      }
-      const newestPath = sortNewestFirst(pathnameMatches)[0];
-      if (newestPath) {
-        return newestPath;
-      }
-      const newestHost = sortNewestFirst(hostMatches)[0];
-      if (newestHost) {
-        return newestHost;
-      }
+    // Always prefer the newest matching tab (highest index/tabId) to avoid grabbing
+    // the user's foreground tab during background automation.
+    const newestExact = sortNewestFirst(exactMatches)[0];
+    if (newestExact) {
+      return newestExact;
     }
-
-    const exactActive = tabs.find(
-      tab => tab.active && normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
-    );
-    if (exactActive) {
-      return exactActive;
+    const newestPath = sortNewestFirst(pathnameMatches)[0];
+    if (newestPath) {
+      return newestPath;
     }
-
-    const exactTab = exactMatches[0];
-    if (exactTab) {
-      return exactTab;
-    }
-
-    const pathActive = tabs.find(
-      tab => !!preferredPathname && tab.active && getUrlPathname(tab.url) === preferredPathname
-    );
-    if (pathActive) {
-      return pathActive;
-    }
-
-    const pathTab = pathnameMatches[0];
-    if (pathTab) {
-      return pathTab;
-    }
-
-    const matchingActive = tabs.find(
-      tab => tab.active && matchesContinueUrlHost(tab.url, preferredUrl || '')
-    );
-    if (matchingActive) {
-      return matchingActive;
-    }
-
-    const matchingTab = hostMatches[0];
-    if (matchingTab) {
-      return matchingTab;
+    const newestHost = sortNewestFirst(hostMatches)[0];
+    if (newestHost) {
+      return newestHost;
     }
   }
 
@@ -326,6 +303,43 @@ const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
+};
+
+const truncateToolText = (value: string, maxLength = 500): string =>
+  value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
+
+const sanitizeBrowserSelectFileResult = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== 'object') return {};
+  const record = value as Record<string, unknown>;
+  const sanitized: Record<string, unknown> = {};
+
+  if (typeof record.success === 'boolean') sanitized.success = record.success;
+  if (typeof record.isError === 'boolean') sanitized.isError = record.isError;
+  if (typeof record.is_error === 'boolean') sanitized.is_error = record.is_error;
+  if (typeof record.status === 'number' && Number.isFinite(record.status)) {
+    sanitized.status = record.status;
+  }
+
+  for (const key of ['action', 'selector', 'fileName', 'filePath', 'error'] as const) {
+    const text = parseString(record[key]);
+    if (text) sanitized[key] = text;
+  }
+
+  const metadata = record.metadata;
+  if (metadata && typeof metadata === 'object') {
+    const metadataRecord = metadata as Record<string, unknown>;
+    const toolReason = parseString(metadataRecord.toolReason);
+    const appId = parseString(metadataRecord.appId);
+    if (toolReason) sanitized.toolReason = toolReason;
+    if (appId) sanitized.appId = appId;
+  }
+
+  const failureText = extractToolFailureText(record);
+  if (failureText) {
+    sanitized.message = truncateToolText(failureText);
+  }
+
+  return sanitized;
 };
 
 const sanitizeFilePathString = (value: string): string =>
@@ -422,9 +436,6 @@ const parseTabId = (value: unknown): number | undefined => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return undefined;
-    if (/^browser-tab:(\d+)$/i.test(trimmed)) {
-      return Number(trimmed.replace(/^browser-tab:/i, ''));
-    }
     if (/^\d+$/.test(trimmed)) {
       return Number(trimmed);
     }
@@ -433,7 +444,13 @@ const parseTabId = (value: unknown): number | undefined => {
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
-  const parsedAction = (parseString(raw.action) || 'open') as ChatgptAction;
+  const parsedActionRaw = parseString(raw.action);
+  if (!parsedActionRaw) {
+    throw new Error(
+      'Missing required "action" in ChatGPT input. Provide payload.action using one of the ChatGPT schema action values.'
+    );
+  }
+  const parsedAction = parsedActionRaw as ChatgptAction;
   const allowed: ChatgptAction[] = [
     'open',
     'ask',
@@ -507,25 +524,50 @@ const navigateTo = async (
             ...(input.tabId !== undefined ? { tabId: input.tabId } : {}),
           }
         : {};
-  const navResponse = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url,
-      openInBackground: true,
-      background: true,
-      active: false,
-      ...trackedTarget,
-      ...(input.browserType ? { browserType: input.browserType } : {}),
-      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-    },
-    reason,
-    // Ensure we never hang indefinitely on a navigation.
-    timeoutMs: 90000,
-    hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-  });
+  let navResponse: unknown;
+  try {
+    navResponse = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        url,
+        openInBackground: true,
+        background: true,
+        active: false,
+        ...trackedTarget,
+        ...(input.browserType ? { browserType: input.browserType } : {}),
+        ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+      },
+      reason,
+      // Ensure we never hang indefinitely on a navigation.
+      timeoutMs: 90000,
+      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+    });
+  } catch (error) {
+    if (input.windowId && isMissingTabTargetError(error)) {
+      forgetTrackedTabId(input.windowId);
+      navResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'navigate',
+          url,
+          openInBackground: true,
+          background: true,
+          active: false,
+          windowId: input.windowId,
+          ...(input.browserType ? { browserType: input.browserType } : {}),
+          ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason: `${reason}: recover from stale tab target`,
+        timeoutMs: 90000,
+        hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+      });
+    } else {
+      throw error;
+    }
+  }
 
-  const navResult = unwrapToolResult(navResponse) || {};
+  let navResult = unwrapToolResult(navResponse) || {};
   if (navResult && typeof navResult === 'object') {
     const navRecord = navResult as Record<string, unknown>;
     if (navRecord.isError === true || navRecord.success === false) {
@@ -534,22 +576,114 @@ const navigateTo = async (
     }
   }
 
-  const windowId =
-    parseString((navResult as any)?.windowId) ||
-    input.windowId ||
-    (input.tabId !== undefined ? String(input.tabId) : undefined);
+  let navWindowId = parseString((navResult as any)?.windowId);
+  let navTabId = parseTabId((navResult as any)?.tabId);
+  let windowId = input.windowId || navWindowId;
+  if (!windowId) {
+    const retryResponse = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        url,
+        openInBackground: true,
+        background: true,
+        active: false,
+        ...(input.browserType ? { browserType: input.browserType } : {}),
+        ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+      },
+      reason: `${reason}: retry without pinned target`,
+      timeoutMs: 90000,
+      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+    });
+    navResult = unwrapToolResult(retryResponse) || {};
+    if (navResult && typeof navResult === 'object') {
+      const navRecord = navResult as Record<string, unknown>;
+      if (navRecord.isError === true || navRecord.success === false) {
+        const failureMessage = extractToolFailureText(navRecord) || 'ChatGPT navigation failed.';
+        throw new Error(failureMessage);
+      }
+    }
+    navWindowId = parseString((navResult as any)?.windowId);
+    navTabId = parseTabId((navResult as any)?.tabId);
+    windowId = input.windowId || navWindowId;
+  }
+  if (!windowId) {
+    const crossWindowTabs = await listBrowserTabsAcrossWindows();
+    const recoveredTab =
+      selectTrackedTab(crossWindowTabs, parseString((navResult as any)?.url) || url, {
+        preferNewestMatch: true,
+      }) || crossWindowTabs.find(tab => matchesContinueUrlHost(tab.url, url));
+    if (recoveredTab?.windowId) {
+      windowId = recoveredTab.windowId;
+      if (navTabId === undefined && typeof recoveredTab.tabId === 'number') {
+        navTabId = recoveredTab.tabId;
+      }
+    }
+  }
+  if (!windowId) {
+    const openTabResponse = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'open_tab',
+        url,
+        active: false,
+        background: true,
+        openInBackground: true,
+        ...(input.browserType ? { browserType: input.browserType } : {}),
+      },
+      reason: `${reason}: recover with open_tab`,
+      timeoutMs: 90000,
+      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+    }).catch(() => undefined);
+
+    if (openTabResponse) {
+      const openTabResult = unwrapToolResult(openTabResponse) || {};
+      const openTabWindowId = parseString((openTabResult as any)?.windowId);
+      const openTabId = parseTabId((openTabResult as any)?.tabId);
+      if (openTabWindowId) {
+        windowId = openTabWindowId;
+        navWindowId = navWindowId || openTabWindowId;
+      }
+      if (navTabId === undefined && openTabId !== undefined) {
+        navTabId = openTabId;
+      }
+    }
+  }
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
-  const tabs = await listBrowserTabs(windowId);
+  const tabWindowCandidates = Array.from(
+    new Set(
+      [
+        input.windowId,
+        navWindowId,
+        input.tabId !== undefined ? String(input.tabId) : undefined,
+        navTabId !== undefined ? String(navTabId) : undefined,
+      ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    )
+  );
+  let tabs = await listBrowserTabs(windowId);
+  if (!tabs.length) {
+    for (const candidateWindowId of tabWindowCandidates) {
+      if (candidateWindowId === windowId) continue;
+      const candidateTabs = await listBrowserTabs(candidateWindowId);
+      if (!candidateTabs.length) continue;
+      windowId = candidateWindowId;
+      tabs = candidateTabs;
+      break;
+    }
+  }
   const explicitTab =
     input.tabId !== undefined ? tabs.find(tab => tab.tabId === input.tabId) : undefined;
+  const navResolvedTab =
+    navTabId !== undefined ? tabs.find(tab => tab.tabId === navTabId) : undefined;
   const trackedTab =
     explicitTab ||
+    navResolvedTab ||
     selectTrackedTab(tabs, parseString(navResult.url) || url, {
       preferNewestMatch: !explicitBrowserTargetProvided,
     });
-  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId ?? input.tabId);
+  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId ?? navTabId ?? input.tabId);
   if (typeof tabId !== 'number') {
     throw new Error('ChatGPT navigation did not resolve a target tab.');
   }
@@ -591,7 +725,8 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || '');
     if (
-      /No available browser automation backend/i.test(message) &&
+      (/No available browser automation backend/i.test(message) ||
+        isMissingTabTargetError(error)) &&
       trackedTabIdsByWindowId.has(windowId)
     ) {
       forgetTrackedTabId(windowId);
@@ -1383,7 +1518,7 @@ const uploadFile = async (windowId: string, filePath: string, selector?: string 
     reason: 'Upload image file to ChatGPT',
     hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
   });
-  const result = unwrapToolResult(response) || {};
+  const result = sanitizeBrowserSelectFileResult(unwrapToolResult(response));
   const expectedFileName = path.basename(resolvedPath);
   const verify = await runBrowserScript(
     windowId,
@@ -1405,7 +1540,7 @@ const uploadFile = async (windowId: string, filePath: string, selector?: string 
     })()`,
     'Verify ChatGPT file input selection'
   ).catch(() => null);
-  return { ...(result as Record<string, unknown>), verify };
+  return { ...result, verify };
 };
 
 const uploadSelectionLooksValid = (
@@ -2083,12 +2218,42 @@ const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> =
     return tabs
       .filter((tab: any) => tab && typeof tab === 'object')
       .map((tab: any) => ({
+        windowId: parseString(tab.windowId) || String(tab.browserWindowId ?? windowId),
         url: parseString(tab.url),
         title: parseString(tab.title),
         active: tab.active === true || tab.isActive === true,
         tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
         index: typeof tab.index === 'number' ? tab.index : undefined,
       }));
+  } catch {
+    return [];
+  }
+};
+
+const listBrowserTabsAcrossWindows = async (): Promise<BrowserTabSummary[]> => {
+  try {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'list_tabs', includeAllWindows: true },
+      reason: 'List browser tabs across windows for ChatGPT navigation recovery',
+      timeoutMs: 60000,
+      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+    });
+    const result = unwrapToolResult(response) || {};
+    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
+    return tabs
+      .filter((tab: any) => tab && typeof tab === 'object')
+      .map((tab: any) => ({
+        windowId: parseString(tab.windowId) || String(tab.browserWindowId ?? ''),
+        url: parseString(tab.url),
+        title: parseString(tab.title),
+        active: tab.active === true || tab.isActive === true,
+        tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
+        index: typeof tab.index === 'number' ? tab.index : undefined,
+      }))
+      .filter(
+        (tab: BrowserTabSummary) => typeof tab.windowId === 'string' && tab.windowId.length > 0
+      );
   } catch {
     return [];
   }
@@ -2156,6 +2321,8 @@ const navigateBackToContinueUrl = async (
         ...buildBrowserTargetArgs(windowId),
         url: continueUrl,
         openInBackground: true,
+        background: true,
+        active: false,
       },
       reason,
       timeoutMs: 60000,
@@ -3243,6 +3410,8 @@ const runListGoogleAccounts = async (
       ...buildBrowserTargetArgs(windowId),
       url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
       openInBackground: true,
+      background: true,
+      active: false,
     },
     reason: 'ChatGPT login assist: open Google Account Chooser for account listing',
     timeoutMs: 60000,
@@ -3273,6 +3442,8 @@ const runListGoogleAccounts = async (
         ...buildBrowserTargetArgs(windowId),
         url: 'https://accounts.google.com/AccountChooser',
         openInBackground: true,
+        background: true,
+        active: false,
       },
       reason: 'ChatGPT account listing: recover Google AccountChooser from bad request',
       timeoutMs: 60000,
@@ -3416,32 +3587,17 @@ const run = async () => {
       throw new Error('prompt is required for generate_image/edit_image actions.');
     }
 
-    let phase = 'init';
-
-    // Guard against hangs inside browser automation calls (we've seen rare cases where the
-    // underlying browser step never returns despite per-call timeouts).
-    const hardTimeoutMs = Math.min(Math.max(30_000, input.resultWaitMs + 60_000), 420_000);
-    const hardDeadline = Date.now() + hardTimeoutMs;
-    const hardTimer = setTimeout(() => {
-      const msg = `Hard timeout after ${hardTimeoutMs}ms during ${input.action} (phase=${phase})`;
-      console.error(`[custom_web_chatgpt] ${msg}`);
-      const output: ChatgptToolOutput = {
-        success: false,
-        action: input.action,
-        error: withChatgptFailureHints(msg, input.action),
-      };
-      console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
-      process.exit(1);
-    }, hardTimeoutMs);
-
-    // ChatGPT image generation is significantly more reliable in Images mode than in a random
-    // chat thread (and the UI/DOM differs). Ensure we are in Images mode before proceeding.
-    phase = 'ensure_images_mode';
+    // Keep this flow intentionally lightweight: best effort and fast handoff back to the
+    // agent for recovery loops, instead of deep nested retries here.
     await ensureImagesMode(nav.windowId);
-    await sleep(750);
+    await sleep(500);
+
+    const generateEditData: Record<string, unknown> = {
+      action: input.action,
+      bestEffort: true,
+    };
 
     if (usesReferenceImage) {
-      phase = 'attach_file';
       const referenceImagePath = input.imageFilePath;
       if (!referenceImagePath) {
         throw new Error('Reference image path missing for edit_image upload flow.');
@@ -3456,238 +3612,76 @@ const run = async () => {
         uploadSelectionLooksValid,
         waitForUploadQueue,
       });
-      data = {
-        ...(data || {}),
-        attachFileResult,
-      };
+      generateEditData.attachFileResult = attachFileResult;
       await sleep(400);
     }
 
-    const overallDeadline = Date.now() + Math.max(0, input.resultWaitMs);
-
-    // Capture baseline BEFORE sending prompt so we don't accidentally include fast results.
-    phase = 'baseline_extract_media';
-    const baselineMedia = await extractMedia(nav.windowId);
-
     if (resumeExistingEdit) {
-      data = { ...(data || {}), resumeExistingEdit: true };
+      generateEditData.resumeExistingEdit = true;
     } else {
-      phase = 'type_message';
       const typeMessageResult = await runSubmitPromptAction(nav.windowId, input.prompt, sendPrompt);
-      data = { ...(data || {}), typeMessageResult };
+      generateEditData.typeMessageResult = typeMessageResult;
     }
 
-    const remainingForGeneration = Math.max(0, overallDeadline - Date.now());
-    phase = 'wait_for_generated_image';
-    let waitedBaseline = resumeExistingEdit ? [] : baselineMedia.imageUrls;
-    // For edit flows, ChatGPT often emits an initial assistant turn like "Analyzing image" that
-    // includes the original image (the upload) before producing the edited result. Treat that
-    // first candidate as baseline so we wait for the *new* image.
-    if (!resumeExistingEdit && usesReferenceImage && remainingForGeneration > 10_000) {
-      phase = 'wait_for_edit_baseline';
-      const warm = await waitForGeneratedImage(
-        nav.windowId,
-        Math.min(45_000, remainingForGeneration),
-        waitedBaseline,
-        {
-          settleMs: 3000,
-          idleMs: 0,
-          requireGenerationIdle: false,
-          requireAssistantComplete: false,
-        }
-      );
-      const extraBaseline: string[] = [];
-      if (warm.candidate?.src) extraBaseline.push(warm.candidate.src);
-      if (Array.isArray(warm.media?.imageUrls) && warm.media.imageUrls.length) {
-        extraBaseline.push(...warm.media.imageUrls);
-      }
-      waitedBaseline = Array.from(new Set([...waitedBaseline, ...extraBaseline].filter(Boolean)));
-    }
-
-    phase = 'wait_for_generated_image';
-    const waited = await waitForGeneratedImage(
-      nav.windowId,
-      remainingForGeneration,
-      waitedBaseline,
-      usesReferenceImage
-        ? { settleMs: 9000, idleMs: 2000, requireGenerationIdle: true }
-        : { settleMs: 8000, idleMs: 3000, requireGenerationIdle: true }
-    );
-    imageUrls = waited.media.imageUrls;
-    assistantText = waited.assistantText || waited.media.assistantText;
-    let candidate =
-      waited.candidate ||
-      (imageUrls?.length ? { src: imageUrls[imageUrls.length - 1] } : undefined);
-    let generationActive = Boolean(waited.generationActive);
-    let assistantPending = Boolean(waited.assistantPending);
-
-    console.error(
-      `[custom_web_chatgpt] candidate src=${candidate?.src ? candidate.src.slice(0, 120) : 'none'} href=${(candidate as any)?.href ? String((candidate as any).href).slice(0, 120) : 'none'} images=${imageUrls?.length ?? 0}`
-    );
-
-    // Guard against grabbing the "analyzing/creating image" intermediate frame.
-    if (
-      candidate?.src &&
-      shouldAbortForInProgressState({
-        assistantText,
-        assistantPending,
-        generationActive,
-      })
-    ) {
-      const remainingForFinalization = Math.max(0, hardDeadline - Date.now() - 2000);
-      if (remainingForFinalization > 8000) {
-        const confirmBaseline = Array.from(
-          new Set([...(waitedBaseline || []), ...(imageUrls || []), candidate.src].filter(Boolean))
-        );
-        phase = 'wait_for_finalized_image';
-        const confirmed = await waitForGeneratedImage(
-          nav.windowId,
-          Math.min(90_000, remainingForFinalization),
-          confirmBaseline,
-          { settleMs: 10_000, idleMs: 4000, requireGenerationIdle: true }
-        );
-        // Always update generation/assistant state from the confirmation wait, even if no new
-        // candidate appeared — the outer flow uses the original candidate in that case.
-        generationActive = Boolean(confirmed.generationActive);
-        assistantPending = Boolean(confirmed.assistantPending);
-        if (confirmed.candidate?.src) {
-          candidate = confirmed.candidate;
-          imageUrls = confirmed.media.imageUrls;
-          assistantText = confirmed.assistantText || confirmed.media.assistantText;
-        }
-      }
-    }
-
-    if (
-      shouldAbortForInProgressState({
-        assistantText,
-        assistantPending,
-        generationActive,
-      })
-    ) {
-      throw new Error(
-        'ChatGPT image is still generating (assistant reported in-progress state); aborting download to avoid intermediate output.'
-      );
-    }
-
-    if (candidate?.src) {
-      const fileNameHint = usesReferenceImage ? 'chatgpt-edit.png' : 'chatgpt-generate.png';
-      // Don't tie download time to `resultWaitMs` (image generation can consume most of it).
-      // Instead, allocate a bounded chunk of the remaining hard timeout for downloading.
-      const remainingHardMs = Math.max(1000, hardDeadline - Date.now() - 2000);
-      const downloadBudgetMs = Math.min(90_000, remainingHardMs);
-      let downloadCandidates = resolveChatgptDownloadCandidates({ candidate, imageUrls });
-
-      // Re-check once shortly after generation to reduce the chance we grab an intermediate render.
-      await sleep(2000);
-      try {
-        const recheck = await extractLatestAssistantImageCandidate(nav.windowId);
-        if (recheck?.candidate?.src && recheck.candidate.src !== candidate.src) {
-          candidate.src = recheck.candidate.src;
-          if (recheck.candidate.href) {
-            (candidate as any).href = recheck.candidate.href;
-          }
-          downloadCandidates = resolveChatgptDownloadCandidates({ candidate, imageUrls });
-        }
-      } catch {
-        // ignore
-      }
-
-      phase = 'download_file';
-      if (downloadCandidates.length > 0) {
-        const downloadErrors: string[] = [];
-        const attemptedUrls = new Set<string>();
-        const tryDownloadCandidates = async (candidates: string[]) => {
-          for (const urlToDownload of candidates) {
-            if (!urlToDownload || attemptedUrls.has(urlToDownload)) {
-              continue;
-            }
-            attemptedUrls.add(urlToDownload);
-            const downloadStartedAt = Date.now();
-            try {
-              const downloadedPath = await downloadFileToSession({
-                windowId: nav.windowId,
-                url: urlToDownload,
-                fileName: fileNameHint,
-                timeoutMs: downloadBudgetMs,
-              });
-              const extension = path.extname(downloadedPath).toLowerCase();
-              if (extension === '.json') {
-                throw new Error(`downloaded metadata file instead of image: ${downloadedPath}`);
-              }
-              const ready = await waitForFileReady(downloadedPath, 90000, {
-                minMtimeMs: downloadStartedAt,
-              });
-              if (!ready) {
-                throw new Error(`image download did not finish writing: ${downloadedPath}`);
-              }
-              downloadedImagePath = downloadedPath;
-              downloadedImageSource = 'download_file';
-              return;
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              downloadErrors.push(`${urlToDownload.slice(0, 160)} -> ${message}`);
-            }
-          }
-        };
-
-        await tryDownloadCandidates(downloadCandidates);
-
-        if (!downloadedImagePath) {
-          await sleep(5000);
-          try {
-            const refreshedMedia = await extractMedia(nav.windowId);
-            const refreshedCandidate =
-              (await extractLatestAssistantImageCandidate(nav.windowId))?.candidate || candidate;
-            const refreshedCandidates = resolveChatgptDownloadCandidates({
-              candidate: refreshedCandidate,
-              imageUrls: refreshedMedia.imageUrls,
-            });
-            if (refreshedCandidates.length > 0) {
-              imageUrls = refreshedMedia.imageUrls;
-              await tryDownloadCandidates(refreshedCandidates);
-            }
-          } catch {
-            // Ignore refresh failures and fall through to the accumulated download error.
-          }
-        }
-
-        if (!downloadedImagePath) {
-          throw new Error(
-            `ChatGPT image download failed for all candidate URLs. ${downloadErrors.slice(-4).join(' | ')}`
-          );
-        }
-      }
-
-      if (downloadedImagePath) {
-        phase = 'view_downloaded_file';
-        await runTool({
-          toolName: 'p1_file',
-          args: {
-            action: 'view',
-            file_path: downloadedImagePath,
+    const checkDeadline = Date.now() + Math.max(0, input.resultWaitMs);
+    let lastCheckData: Record<string, unknown> | undefined;
+    let lastCandidateSrc: string | undefined;
+    while (true) {
+      const checked = await runCheckResultAction(nav.windowId, {
+        extractMedia: async windowId =>
+          (await extractMedia(windowId)) as { imageUrls: string[]; assistantText?: string },
+        extractLatestAssistantImageCandidate: async windowId =>
+          (await extractLatestAssistantImageCandidate(windowId)) as {
+            assistantText?: string;
+            assistantPending?: boolean;
+            generationActive?: boolean;
+            candidate?: { src?: string; href?: string; width?: number; height?: number };
           },
-          reason: 'View downloaded ChatGPT image file',
-          timeoutMs: 60_000,
+        shouldAbortForInProgressState,
+        assistantTextLooksInProgress,
+      });
+      imageUrls = checked.imageUrls;
+      assistantText = checked.assistantText;
+      lastCheckData = checked.data as any;
+      lastCandidateSrc =
+        typeof (lastCheckData as any)?.candidateSrc === 'string'
+          ? String((lastCheckData as any).candidateSrc)
+          : undefined;
+
+      const ready = Boolean((lastCheckData as any)?.ready);
+      if (ready || Date.now() >= checkDeadline) {
+        break;
+      }
+      await sleep(2500);
+    }
+
+    generateEditData.checkResult = lastCheckData || null;
+    generateEditData.ready = Boolean((lastCheckData as any)?.ready);
+    data = { ...(data || {}), ...generateEditData };
+
+    if (lastCandidateSrc && /^https?:\/\//i.test(lastCandidateSrc)) {
+      try {
+        downloadedImagePath = await downloadFileToSession({
+          windowId: nav.windowId,
+          url: lastCandidateSrc,
+          fileName: usesReferenceImage ? 'chatgpt-edit.png' : 'chatgpt-generate.png',
+          timeoutMs: 45_000,
         });
+        downloadedImageSource = 'download_file';
+      } catch (error) {
+        data = {
+          ...(data || {}),
+          downloadError: error instanceof Error ? error.message : String(error),
+        };
       }
     }
 
-    if (!downloadedImagePath) {
-      throw new Error(
-        `ChatGPT image action completed without a downloadedImagePath. Check the returned ChatGPT tab/windowId (${nav.windowId}) for a still-rendering image before retrying a separate flow.`
-      );
-    }
-
-    phase = 'capture_screenshot';
     resultScreenshotPath = await captureScreenshot(
       nav.appId,
       usesReferenceImage
         ? 'Capture ChatGPT screenshot after image edit'
         : 'Capture ChatGPT screenshot after image generation'
     );
-
-    clearTimeout(hardTimer);
   } else if (input.action === 'search_conversations') {
     if (!input.query) {
       throw new Error('query is required for search_conversations action.');

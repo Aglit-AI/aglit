@@ -102,11 +102,6 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (args && typeof args.windowId === 'number') {
       return String(args.windowId);
     }
-    // Allow tabId to stand in for windowId (Chrome extension / legacy window abstraction)
-    const tabId = this.getTabId(args);
-    if (typeof tabId === 'number') {
-      return String(tabId);
-    }
     // Prefer the session's tracked browser window/tab over any ambient/frontmost window hint.
     // This prevents "tab drift" where the user focuses a different Chrome tab and subsequent
     // tool calls accidentally target that tab instead of the session the agent created.
@@ -899,6 +894,32 @@ export abstract class BaseBrowserTool extends BaseTool {
         },
       };
 
+      const existingMetaUrl =
+        typeof (annotatedResult._meta as Record<string, unknown>)?.url === 'string'
+          ? ((annotatedResult._meta as Record<string, unknown>).url as string).trim()
+          : '';
+      const existingMetadataUrl =
+        typeof (annotatedResult.metadata as Record<string, unknown> | undefined)?.url === 'string'
+          ? (((annotatedResult.metadata as Record<string, unknown>).url as string) ?? '').trim()
+          : '';
+      const argsUrl = typeof args?.url === 'string' ? args.url.trim() : '';
+      const sessionUrl = this.browserService.getSession(sessionId)?.page?.url()?.trim() || '';
+      const resolvedUrl = existingMetaUrl || existingMetadataUrl || argsUrl || sessionUrl;
+
+      if (resolvedUrl.length > 0) {
+        if (!annotatedResult.metadata || typeof annotatedResult.metadata !== 'object') {
+          annotatedResult.metadata = {};
+        }
+        const metadataRecord = annotatedResult.metadata as Record<string, unknown>;
+        const metaRecord = annotatedResult._meta as Record<string, unknown>;
+        if (typeof metadataRecord.url !== 'string' || metadataRecord.url.trim().length === 0) {
+          metadataRecord.url = resolvedUrl;
+        }
+        if (typeof metaRecord.url !== 'string' || metaRecord.url.trim().length === 0) {
+          metaRecord.url = resolvedUrl;
+        }
+      }
+
       // Use chatSessionId for stream operations to stay consistent with OSA stream persistence
       const chatSessionId = context?.sessionId;
       const effectiveSessionId = chatSessionId || sessionId;
@@ -910,13 +931,29 @@ export abstract class BaseBrowserTool extends BaseTool {
       // Get appId from result _meta only (not metadata), fall back to window manager lookup
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
       const isExtensionSession = this.browserService.isExtensionSession(sessionId, agentId);
-      const normalizedExtensionWindowId = isExtensionSession
-        ? windowId.replace(/^browser-tab:/i, '').trim()
-        : windowId;
+      const requestedTabId = this.getTabId(args);
+      const normalizedExtensionWindowId = isExtensionSession ? windowId.trim() : windowId;
       const extensionStreamWindowId = isExtensionSession
-        ? this.browserService.resolveExtensionStreamWindowId(sessionId, normalizedExtensionWindowId)
+        ? this.browserService.resolveExtensionStreamWindowId(
+            sessionId,
+            normalizedExtensionWindowId,
+            requestedTabId
+          )
         : undefined;
       const metadataWindowId = extensionStreamWindowId ?? normalizedExtensionWindowId;
+      const metadataTabId =
+        extensionStreamWindowId ??
+        (requestedTabId !== undefined ? String(requestedTabId) : undefined);
+      const metadataTabName =
+        (typeof meta?.tabName === 'string' && meta.tabName.trim().length > 0
+          ? meta.tabName.trim()
+          : undefined) ||
+        (typeof meta?.tabTitle === 'string' && meta.tabTitle.trim().length > 0
+          ? meta.tabTitle.trim()
+          : undefined) ||
+        (typeof meta?.title === 'string' && meta.title.trim().length > 0
+          ? meta.title.trim()
+          : undefined);
       const electronIdentity = isElectronAutomationTarget
         ? this.resolveElectronAutomationIdentity(windowId, args, meta ?? {})
         : {};
@@ -990,6 +1027,12 @@ export abstract class BaseBrowserTool extends BaseTool {
         (annotatedResult.metadata as Record<string, unknown>).appIcon = appIcon;
       }
       (annotatedResult.metadata as Record<string, unknown>).windowId = metadataWindowId;
+      if (metadataTabId) {
+        (annotatedResult.metadata as Record<string, unknown>).tabId = metadataTabId;
+      }
+      if (metadataTabName) {
+        (annotatedResult.metadata as Record<string, unknown>).tabName = metadataTabName;
+      }
       if (electronIdentity.appName) {
         (annotatedResult.metadata as Record<string, unknown>).appName = electronIdentity.appName;
       }
@@ -1001,6 +1044,12 @@ export abstract class BaseBrowserTool extends BaseTool {
         (annotatedResult._meta as Record<string, unknown>).appIcon = appIcon;
       }
       (annotatedResult._meta as Record<string, unknown>).windowId = metadataWindowId;
+      if (metadataTabId) {
+        (annotatedResult._meta as Record<string, unknown>).tabId = metadataTabId;
+      }
+      if (metadataTabName) {
+        (annotatedResult._meta as Record<string, unknown>).tabName = metadataTabName;
+      }
       if (electronIdentity.appName) {
         (annotatedResult._meta as Record<string, unknown>).appName = electronIdentity.appName;
       }
@@ -1289,6 +1338,22 @@ export abstract class BaseBrowserTool extends BaseTool {
         : undefined) ||
       (typeof meta.title === 'string' && meta.title.trim().length > 0 ? meta.title.trim() : '') ||
       resolvedAppName;
+    const resolvedTabId =
+      typeof meta.tabId === 'string'
+        ? meta.tabId
+        : typeof meta.tabId === 'number'
+          ? String(meta.tabId)
+          : undefined;
+    const resolvedTabName =
+      (typeof meta.tabName === 'string' && meta.tabName.trim().length > 0
+        ? meta.tabName.trim()
+        : undefined) ||
+      (typeof meta.tabTitle === 'string' && meta.tabTitle.trim().length > 0
+        ? meta.tabTitle.trim()
+        : undefined) ||
+      (typeof meta.title === 'string' && meta.title.trim().length > 0
+        ? meta.title.trim()
+        : undefined);
 
     let resolvedFramePaths =
       preferExistingFrame !== false
@@ -1359,6 +1424,8 @@ export abstract class BaseBrowserTool extends BaseTool {
         agentId,
         appId: resolvedAppId,
         appName: resolvedAppName,
+        tabId: resolvedTabId,
+        tabName: resolvedTabName,
         windowId: targetWindowId,
         windowName: resolvedWindowName,
         timestamp,
@@ -1378,6 +1445,8 @@ export abstract class BaseBrowserTool extends BaseTool {
           agentId,
           appId: resolvedAppId,
           appName: resolvedAppName,
+          tabId: resolvedTabId,
+          tabName: resolvedTabName,
           windowId: targetWindowId,
           windowName: resolvedWindowName,
           timestamp,
@@ -1476,13 +1545,25 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const meta = (result._meta as Record<string, unknown> | undefined) ?? {};
-    const rawWindowId = meta.windowId ?? args?.windowId ?? args?.tabId;
+    const rawWindowId = meta.windowId ?? args?.windowId;
+    const rawTabId = meta.tabId ?? args?.tabId;
+    const rawTabName = meta.tabName ?? meta.tabTitle ?? meta.title;
     const windowId =
       typeof rawWindowId === 'string'
         ? rawWindowId
         : typeof rawWindowId === 'number'
           ? String(rawWindowId)
           : undefined;
+    const tabId =
+      typeof rawTabId === 'string'
+        ? rawTabId
+        : typeof rawTabId === 'number'
+          ? String(rawTabId)
+          : undefined;
+    const tabName =
+      typeof rawTabName === 'string' && rawTabName.trim().length > 0
+        ? rawTabName.trim()
+        : undefined;
     const electronIdentity = this.resolveElectronAutomationIdentity(windowId, args, meta);
     const appId =
       (typeof meta.appId === 'string' && meta.appId.trim().length > 0 ? meta.appId.trim() : '') ||
@@ -1508,6 +1589,8 @@ export abstract class BaseBrowserTool extends BaseTool {
         streamId,
         appId,
         windowId,
+        tabId,
+        tabName,
         streamType: targetStreamType,
       });
 

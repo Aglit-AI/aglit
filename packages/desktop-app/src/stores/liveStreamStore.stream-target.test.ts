@@ -1,0 +1,55 @@
+import { describe, expect, it } from '@jest/globals';
+
+import { deriveStreamTargetHints, findStreamForToolPreview } from './liveStreamStore';
+
+const makeBrowserStream = (streamId: string, tabId: string, appId = 'com.google.Chrome') =>
+  ({
+    streamId,
+    appId,
+    appName: 'Google Chrome',
+    appIcon: null,
+    windowId: tabId,
+    tabId,
+    tabName: `Tab ${tabId}`,
+    windowName: `Window ${tabId}`,
+    sessionId: 'chat-session-1',
+    agentId: 'agent-1',
+    type: 'browser',
+    status: 'running',
+    frames: [
+      {
+        type: 'visual',
+        path: `/tmp/frame-${tabId}.png`,
+        timestamp: Date.now(),
+      },
+    ],
+    annotations: [],
+    timestamp: Date.now(),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  }) as any;
+
+describe('liveStreamStore stream targeting', () => {
+  it('derives and normalizes tabId/windowId hints', () => {
+    const hints = deriveStreamTargetHints({
+      appId: 'com.google.Chrome',
+      tabId: 644920543,
+      windowId: '644920543',
+    });
+
+    expect(hints.appId).toBe('com.google.Chrome');
+    expect(hints.tabId).toBe('644920543');
+    expect(hints.windowId).toBe('644920543');
+  });
+
+  it('matches browser preview stream by tabId when multiple chrome streams exist', () => {
+    const streams = [makeBrowserStream('101', '101'), makeBrowserStream('202', '202')];
+    const hints = deriveStreamTargetHints({
+      appId: 'com.google.Chrome',
+      tabId: 202,
+    });
+
+    const match = findStreamForToolPreview('p1_browser', streams, hints);
+    expect(match?.streamId).toBe('202');
+  });
+});

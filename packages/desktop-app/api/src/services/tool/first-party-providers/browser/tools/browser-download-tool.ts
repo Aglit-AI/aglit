@@ -138,7 +138,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const isBlobUrl = /^blob:/i.test(url);
 
     if (isBlobUrl) {
-      const resolvedTabId = tabId ?? (typeof windowId === 'string' ? Number(windowId) : undefined);
+      const resolvedTabId = tabId;
       const blobFetch = await this.browserService.executeJavaScript(
         windowId,
         `(() => {
@@ -252,7 +252,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             action: 'browser_download',
             streamId,
             // IMPORTANT: BaseBrowserTool annotates browser actions and overwrites _meta.streamId
-            // with the browser live-stream identity (e.g. windowId / browser-tab:*). Preserve the
+            // with the browser live-stream identity (e.g. tab/window id). Preserve the
             // download tracking ID separately so callers can poll check_download_progress.
             downloadStreamId: streamId,
             expectedFileName: finalized.fileName,

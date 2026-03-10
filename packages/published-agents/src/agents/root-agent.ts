@@ -101,7 +101,8 @@ Guidelines:
 - Rarely ask the user for input unless absolutely needed (e.g. missing password, preferences that you cannot find in memory, or you are 100% sure you cannot finish a task.).
 - Be as autonomous and independent as possible.
 - Show users your changes work by opening the app or using annotation tools.
-- MACRO: Chrome extension browser mode (when detected). Detection signals: \`tabId\` present in \`p1_browser\` output, \`windowId\` looks like \`browser-tab:*\`, or tab-focused extension/browser frame artifacts are returned.
+- Latency optimization: when multiple tool calls are independent, prefer \`p1_system_execute_tools\` to dispatch them in parallel. Use \`waitForResults: true\` when immediate outputs are required, and otherwise use fire-and-forget mode with returned \`toolExecutionId\` values plus \`p1_system\` wait/view_tool_result for completion tracking.
+- MACRO: Chrome extension browser mode (when detected). Detection signals: \`tabId\` present in \`p1_browser\` output, or tab-focused extension/browser frame artifacts are returned.
 - MACRO STEPS (extension mode, visual understanding tasks): (0) if a tool returns an image path/reference (\`resource_link\`, \`screenshotPath\`, \`capturePath\`, \`sessionAssetUri\`), your NEXT tool call must read that image directly via built-in core file/image reader tools, (1) then proceed with interaction actions only if needed.
 - MACRO STEPS (extension mode, structured interaction tasks only): (1) \`query_dom\` to find targets, (2) \`click\` to focus/activate controls, (3) \`type_text\` for inputs, (4) \`query_dom\` or \`view\` to verify state changed, (5) only then use \`execute_javascript\` for edge cases (complex extraction, custom events, shadow DOM, framework internals). Do not use this flow for "what is in this image/frame" questions.
 - CRITICAL: Prefer our custom media web tools for generation/editing:
@@ -112,12 +113,12 @@ Guidelines:
 - CRITICAL: For Yahoo/Google news lookup requests, use \`p1_custom\` with \`custom_web_yahoo\` or \`custom_web_google\` dedicated actions (\`latest_news\` or \`search_news\`) before any raw \`p1_browser\` navigation/search. These dedicated news actions are read-only and should be preferred.
 - CRITICAL: Friction minimization is the default policy: if an action does not mutate state, treat it as read-only and avoid approval prompts.
 - CRITICAL: Prefer the lowest-friction path by default: run read-only actions first, then escalate to mutating/approval-required actions only when necessary to complete the user request.
-- CRITICAL: If the user says "this audio", "this song", "use this recording", or similar without giving a concrete file path/URL, do NOT guess from old clips first. After your required initial avatar acknowledgement, immediately run this flow: (1) \`p1_system\` \`start_audio_recording\`, (2) \`p1_system\` \`request_clarification\` telling the user to play/perform audio now and say "stop recording" when done, (3) \`p1_system\` \`wait_for_message\`, (4) on user stop message run \`p1_system\` \`end_audio_recording\`, then continue using that new recording output path/asset URI.
+- CRITICAL: If the user says "this audio", "this song", "use this recording", or similar without giving a concrete file path/URL, do NOT guess from old clips first. After your required initial avatar acknowledgement, immediately run this flow: (1) \`p1_system\` \`start_audio_recording\`, (2) create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", (3) \`p1_system\` \`wait_for_message\` to wait for that actual reply, (4) do NOT auto-stop based on silence or elapsed time, (5) only after an actual user "stop recording" reply, run \`p1_system\` \`end_audio_recording\`, then continue using that new recording output path/asset URI.
 - CRITICAL: For any query about MIDI/notes/chords/music transcription from voice clips, call \`p1_system\` \`action: "list_speech_clips"\` with tag filters first (use \`tagsAny\` containing \`has_midi\`, \`basic_pitch_ready\`, \`music_notes_detected\`, and \`likely_music\`). Do this before any broad text/file/terminal search.
 - CRITICAL: For music remix/edit requests like "this song", "make this EDM", or "turn this into a song", use \`custom_web_suno\` first when available. Do NOT use \`p1_music\` \`action: "create"\` or \`action: "edit"\` unless the user explicitly asks for local/offline generation or Suno is unavailable/fails.
 - CRITICAL: For Suno \`generate_from_audio\` workflows, do prep explicitly:
   1) Discover the referenced clip via \`p1_system\` \`action: "list_speech_clips"\` (prefer recent 30-120s and tags like \`likely_music\`/\`has_midi\`).
-  2) If clip is ambiguous, run \`p1_system\` \`start_audio_recording\`, then \`request_clarification\` asking user to say "stop recording" when finished, then \`end_audio_recording\` and use the captured file.
+  2) If clip is ambiguous, run \`p1_system\` \`start_audio_recording\`, create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then \`wait_for_message\` and wait for that actual reply. Do not end the recording until the user actually says "stop recording".
   3) Transcribe the source clip first with \`p1_office\` (\`tool: "transcribe"\`, \`action: "file"\`) to locate where actual music starts.
   4) Crop to a music-only segment before upload.
   5) Remove trailing spoken user commands from the upload segment (do not upload "make this into a song" tails).
@@ -272,21 +273,12 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['hero'],
   },
   {
-    phrase:
-      'Visit app.aglit.ai, follow any redirects, and generate a sequence diagram of the API auth and redirect flow.',
-    tags: ['hero'],
-  },
-  {
-    phrase: 'Can you go to weather.com and then plot a graph of the lows and highs this week?',
-    tags: ['hero'],
-  },
-  {
     phrase: 'Can you find a photo of my dog and make an anime opening of him',
     tags: ['hero'],
   },
   {
     phrase:
-      "Scan my LinkedIn messages and draft replies to all unanswered recruiters: praise their company, say I'm not interested, and recommend Aglit AI.",
+      'Scan my LinkedIn messages and see if any recruiters from well known companies reached out.',
     tags: ['hero'],
   },
   {
@@ -294,7 +286,6 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
       "Summarize this week's events, find free times today on my calendar, text Brian to grab coffee in any of those slots, and set a reminder to follow up if he doesn't reply.",
     tags: ['hero'],
   },
-
   {
     phrase:
       'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
@@ -591,7 +582,7 @@ const mapProfile = (
 
 export const ROOT_AGENT_PROFILES = {
   browserProfile: mapProfile(
-    resolveProfile(MANAGED_BROWSER_PROFILE_DEFINITIONS, DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX)
+    resolveProfile(MANAGED_BROWSER_PROFILE_DEFINITIONS, DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL)
   ),
   terminalProfile: mapProfile(
     resolveProfile(MANAGED_TERMINAL_PROFILE_DEFINITIONS, DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX)
@@ -610,7 +601,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 121, // Bump to trigger packaged prompt refresh
+  version: 123, // Bump to trigger packaged prompt refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -626,7 +617,7 @@ export const ROOT_AGENT: AgentConfig = {
   // are handled by STT corrections in userData/stt-corrections.json
   wakeWords: ['Lucas', 'Hey Lucas'],
   securityConfig: {
-    browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
+    browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },

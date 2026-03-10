@@ -233,7 +233,7 @@ describe('QueryDomTool', () => {
   it('maps extension tabIndex to extension tabId', async () => {
     const { tool, browserService } = buildTool();
     browserService.ensureSessionForAgent.mockResolvedValue({
-      windowId: 'browser-tab:999',
+      windowId: '999',
       runtime: 'extension',
     });
     browserService.getAllPages.mockResolvedValue([
@@ -263,7 +263,7 @@ describe('QueryDomTool', () => {
       {
         selector: 'a[href*="/comments/"]',
         tabIndex: 1,
-        windowId: 'browser-tab:999',
+        windowId: '999',
         agentId: 'agent-1',
       },
       { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
@@ -271,11 +271,9 @@ describe('QueryDomTool', () => {
 
     expect(runResult.result.isError).toBe(false);
     expect(browserService.getAllPages).toHaveBeenCalledWith('session-1');
-    expect(browserService.executeJavaScript).toHaveBeenCalledWith(
-      'browser-tab:999',
-      expect.any(String),
-      { tabId: 202 }
-    );
+    expect(browserService.executeJavaScript).toHaveBeenCalledWith('999', expect.any(String), {
+      tabId: 202,
+    });
   });
 
   it('marks query_dom as read-only/auto-executable in tool schema', () => {

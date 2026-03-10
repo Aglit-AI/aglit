@@ -281,7 +281,7 @@ export class StreamStateRepository {
 
   private resolveStreamType(
     entry: Record<string, unknown>,
-    streamId?: string
+    _streamId?: string
   ): LiveStreamType | undefined {
     const typeCandidate =
       typeof entry.streamType === 'string'
@@ -292,7 +292,7 @@ export class StreamStateRepository {
     if (typeCandidate && ALLOWED_STREAM_TYPES.has(typeCandidate as LiveStreamType)) {
       return typeCandidate as LiveStreamType;
     }
-    if (typeof streamId === 'string' && streamId.startsWith('browser-tab:')) {
+    if (this.hasTabIdentifier(entry.tabId)) {
       return 'browser';
     }
     if (typeof entry.appId === 'string') {
@@ -302,17 +302,23 @@ export class StreamStateRepository {
   }
 
   private resolveIncomingStreamType(
-    streamId: unknown,
+    _streamId: unknown,
     update: LiveStream
   ): LiveStreamType | undefined {
-    const normalizedStreamId = this.coerceStreamId(streamId);
-    if (normalizedStreamId?.startsWith('browser-tab:')) {
+    if (this.hasTabIdentifier(update.tabId)) {
       return 'browser';
     }
     if (update.appId) {
       return getStreamTypeFromAppId(update.appId);
     }
     return undefined;
+  }
+
+  private hasTabIdentifier(value: unknown): boolean {
+    return (
+      (typeof value === 'number' && Number.isFinite(value)) ||
+      (typeof value === 'string' && value.trim().length > 0)
+    );
   }
 
   private extractResourceId(streamId: string): string | null {

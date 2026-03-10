@@ -27,7 +27,9 @@ interface StreamingTarget {
   appId: string;
   /** Window/instance identifier */
   windowId?: string;
-  /** Stream identifier when it differs from windowId (e.g., browser-tab:123) */
+  /** Optional browser tab identifier for extension-backed browser streams */
+  tabId?: string;
+  /** Stream identifier when it differs from windowId */
   streamId?: string;
   /** True when request is explicitly user-initiated (allows interactive streaming) */
   userInitiated?: boolean;
@@ -86,7 +88,7 @@ export class ToolExecutionStreamingInterceptor {
       if (/^\d+$/.test(trimmed)) {
         return trimmed;
       }
-      const patterns = [/window:(\d+)/i, /display:(\d+)/i, /browser-tab:(\d+)/i];
+      const patterns = [/window:(\d+)/i, /display:(\d+)/i];
       for (const pattern of patterns) {
         const match = trimmed.match(pattern);
         if (match?.[1]) {
@@ -165,8 +167,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     const appId = target.appId?.trim().toLowerCase() ?? '';
-    const streamId = target.streamId?.trim().toLowerCase() ?? '';
-    return appId === 'browser' || streamId.startsWith('browser-tab:');
+    return appId === 'browser' || typeof target.tabId === 'string';
   }
 
   private isUserInitiatedToolAction(source?: Record<string, unknown> | null): boolean {
@@ -386,26 +387,36 @@ export class ToolExecutionStreamingInterceptor {
     // Never use context.windowId or default appId - we must have the actual browser's windowId
     if (toolId.startsWith('p1_browser_')) {
       const windowId = (args?.windowId as string) ?? (args?.browserId as string);
+      const tabIdRaw = args?.tabId;
+      const tabId =
+        typeof tabIdRaw === 'number' && Number.isFinite(tabIdRaw)
+          ? String(Math.trunc(tabIdRaw))
+          : typeof tabIdRaw === 'string' && tabIdRaw.trim().length > 0
+            ? tabIdRaw.trim()
+            : undefined;
 
       // Don't start streaming without explicit browser windowId
       // Navigate tool creates the window - streaming starts after execution via extractStreamingTarget
-      if (!windowId) {
+      if (!windowId && !tabId) {
         return null;
       }
 
       const agentId = context?.agentId;
       const sessionId = context?.sessionId;
       const normalizedWindowId = this.normalizeStreamWindowId(windowId, 'browser');
+      const normalizedTabId = this.normalizeStreamWindowId(tabId, 'browser');
+      const extensionLookupWindowId = normalizedTabId ?? normalizedWindowId;
 
       if (
         agentId &&
         sessionId &&
-        normalizedWindowId &&
-        this.browserService.isExtensionSession(sessionId, agentId, normalizedWindowId)
+        extensionLookupWindowId &&
+        this.browserService.isExtensionSession(sessionId, agentId, extensionLookupWindowId)
       ) {
         const extensionStreamWindowId = this.browserService.resolveExtensionStreamWindowId(
           sessionId,
-          normalizedWindowId
+          extensionLookupWindowId,
+          normalizedTabId
         );
         if (!extensionStreamWindowId) {
           return null;
@@ -413,6 +424,7 @@ export class ToolExecutionStreamingInterceptor {
         return {
           appId: this.browserService.getExtensionAppId(),
           windowId: extensionStreamWindowId,
+          tabId: normalizedTabId ?? extensionStreamWindowId,
           streamId: this.browserService.getExtensionStreamId(extensionStreamWindowId),
           browserAutomation: true,
         };
@@ -617,42 +629,31 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     const metaStreamId = typeof meta?.streamId === 'string' ? meta.streamId : undefined;
-    if (metaStreamId && metaStreamId.startsWith('browser-tab:')) {
-      return {
-        appId:
-          (typeof meta?.appId === 'string' ? (meta.appId as string) : undefined) ??
-          this.browserService.getExtensionAppId(),
-        windowId: this.normalizeStreamWindowId(metaStreamId, 'browser'),
-        streamId: metaStreamId,
-        browserAutomation: true,
-      };
-    }
-
+    const metaTabId =
+      typeof meta?.tabId === 'number' && Number.isFinite(meta.tabId)
+        ? String(Math.trunc(meta.tabId))
+        : typeof meta?.tabId === 'string' && meta.tabId.trim().length > 0
+          ? meta.tabId.trim()
+          : undefined;
     // Get appId from result _meta only - tools must echo this, no defaults
     const appId = (meta?.appId as string) ?? (meta?.bundleId as string);
 
     // Get windowId from result _meta only - don't use context.windowId as fallback
     const windowId = (meta?.windowId as string) ?? (meta?.browserId as string);
+    const targetWindowId = metaTabId ?? windowId;
 
-    if (this.isElectronAutomationStreamingTarget(appId, windowId)) {
+    if (this.isElectronAutomationStreamingTarget(appId, targetWindowId)) {
       return null;
-    }
-
-    // If we have appId from metadata, use it
-    if (appId && windowId) {
-      return {
-        appId,
-        windowId: this.normalizeStreamWindowId(windowId, appId),
-      };
     }
 
     // Browser tools: require both appId and windowId from metadata - no fallbacks
     if (toolId.startsWith('p1_browser_')) {
-      if (!appId || !windowId) {
+      if (!appId || !targetWindowId) {
         // Browser tool didn't provide required metadata - skip streaming
         return null;
       }
-      const normalizedWindowId = this.normalizeStreamWindowId(windowId, 'browser') ?? windowId;
+      const normalizedWindowId =
+        this.normalizeStreamWindowId(targetWindowId, 'browser') ?? targetWindowId;
       const hasOsaResolver =
         typeof (this.browserService as { isOSASession?: unknown }).isOSASession === 'function';
       const isOsaBrowserSession = Boolean(
@@ -665,7 +666,17 @@ export class ToolExecutionStreamingInterceptor {
       return {
         appId,
         windowId: normalizedWindowId,
+        tabId: metaTabId,
         browserAutomation: !isOsaBrowserSession,
+      };
+    }
+
+    // If we have appId from metadata, use it
+    if (appId && targetWindowId) {
+      return {
+        appId,
+        windowId: this.normalizeStreamWindowId(targetWindowId, appId),
+        tabId: metaTabId,
       };
     }
 
@@ -719,7 +730,7 @@ export class ToolExecutionStreamingInterceptor {
       // Browser streams are screenshot-driven via BrowserAutomationService
       // and should never flow through desktop app window capture.
       this.activeStreamKeys.add(streamKey);
-    } else if (normalizedAppId === 'browser' || streamKey.startsWith('browser-tab:')) {
+    } else if (normalizedAppId === 'browser') {
       this.activeStreamKeys.add(streamKey);
     } else if (normalizedAppId === 'desktop') {
       const candidateDisplay = this.extractDesktopDisplayId(target.windowId ?? target.streamId);

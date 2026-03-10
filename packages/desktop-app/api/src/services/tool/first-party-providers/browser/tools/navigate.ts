@@ -241,18 +241,24 @@ export class NavigateTool extends BaseBrowserTool {
       : undefined;
     const tabId = this.getTabId(args);
     const explicitTabIdProvided = args.tabId !== undefined && tabId !== undefined;
-    const syntheticWebToolWindowId =
-      typeof windowId === 'string' && windowId.trim().startsWith('web-auto-');
-    const explicitBrowserTargetProvided =
-      explicitTabIdProvided || (explicitWindowIdProvided && !syntheticWebToolWindowId);
-    const contextSessionId = context?.sessionId;
+    const explicitBrowserTargetProvided = explicitTabIdProvided;
+    // Treat a tabId as the only explicit "reuse this exact tab" signal.
+    // A lone windowId still defaults to opening a new tab to avoid clobbering an existing tab.
+    const shouldDefaultToOpenInNewTab = !explicitTabIdProvided;
+    const contextSessionIdRaw =
+      typeof context?.sessionId === 'string' ? context.sessionId.trim() : undefined;
+    const contextSessionId =
+      contextSessionIdRaw && contextSessionIdRaw !== 'hidden' ? contextSessionIdRaw : undefined;
     const isTaskSession =
       typeof contextSessionId === 'string' && contextSessionId.startsWith('task-');
-    let sessionId = explicitBrowserTargetProvided
-      ? this.browserService.resolveSessionIdForAgent(agentId, contextSessionId, windowId)
-      : typeof contextSessionId === 'string' && contextSessionId.startsWith('session-')
-        ? contextSessionId
-        : undefined;
+    let sessionId = this.browserService.resolveSessionIdForAgent(
+      agentId,
+      contextSessionId,
+      windowId
+    );
+    if (!sessionId && !explicitBrowserTargetProvided && contextSessionId) {
+      sessionId = contextSessionId;
+    }
     if (!sessionId) {
       sessionId = this.browserService.generateSessionId();
     }
@@ -353,7 +359,7 @@ export class NavigateTool extends BaseBrowserTool {
             : Boolean(args.forcePlaywright),
       electronAutomationAppId,
       tabId,
-      openInNewTab: !explicitBrowserTargetProvided,
+      openInNewTab: shouldDefaultToOpenInNewTab,
       openInBackground,
     };
 
@@ -394,6 +400,16 @@ export class NavigateTool extends BaseBrowserTool {
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
           : windowId;
+      const isExtensionSession = Boolean(
+        resolvedBrowserId &&
+        this.browserService.isExtensionSession(resolvedSessionId, agentId, resolvedBrowserId)
+      );
+      const resolvedTabId =
+        isExtensionSession &&
+        typeof resolvedBrowserId === 'string' &&
+        /^\d+$/.test(resolvedBrowserId)
+          ? Number(resolvedBrowserId)
+          : tabId;
 
       // If we reused an existing window, avoid forcing focus/activation
       const usedExistingWindow = Boolean(windowId);
@@ -544,6 +560,7 @@ export class NavigateTool extends BaseBrowserTool {
         success: navigationResult.success,
         sessionId: resolvedSessionId,
         ...(displayWindowId ? { windowId: displayWindowId } : {}),
+        ...(typeof resolvedTabId === 'number' ? { tabId: String(resolvedTabId) } : {}),
         runtime,
         ...(runtime === 'electron-automation'
           ? { electronAutomationAppId: electronAutomationAppId ?? 'default' }
@@ -587,6 +604,10 @@ export class NavigateTool extends BaseBrowserTool {
           action: 'navigate',
           appId,
           windowId: resolvedBrowserId,
+          ...(typeof resolvedTabId === 'number' ? { tabId: resolvedTabId } : {}),
+          ...(typeof navigationResult.title === 'string' && navigationResult.title.trim().length > 0
+            ? { tabName: navigationResult.title.trim() }
+            : {}),
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,

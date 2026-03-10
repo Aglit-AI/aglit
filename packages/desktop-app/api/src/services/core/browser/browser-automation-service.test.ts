@@ -45,6 +45,64 @@ describe('BrowserAutomationService browser profile session modes', () => {
     jest.restoreAllMocks();
   });
 
+  it('prefers explicit tabId when resolving extension stream window identity', () => {
+    const service = createService();
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '2001',
+      browserType: 'chrome',
+      tabId: 2001,
+    });
+
+    expect(service.resolveExtensionStreamWindowId('session-1', '2001', 644907453)).toBe(
+      '644907453'
+    );
+    expect(service.resolveExtensionStreamWindowId('session-1', '2001', '644907454')).toBe(
+      '644907454'
+    );
+  });
+
+  it('keeps tracked extension tab when ensureSessionForAgent receives a mismatched windowId', async () => {
+    const service = createService();
+    service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
+    service.trackExtensionSession('session-1', 'agent-1', '101', 'chrome', undefined, 101, 7);
+    service.hasSession = jest.fn(() => true);
+    service.getSessionInfo = jest.fn(() => ({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      windowId: '101',
+    }));
+
+    const ensured = await service.ensureSessionForAgent({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      windowId: '202',
+      browserType: 'chrome',
+    });
+
+    expect(ensured.runtime).toBe('extension');
+    expect(ensured.windowId).toBe('101');
+    const tracked = service.extensionSessions.get('session-1');
+    expect(tracked?.windowId).toBe('101');
+    expect(tracked?.tabId).toBe(101);
+  });
+
+  it('does not register legacy extension window aliases when tracking tab sessions', () => {
+    const service = createService();
+    service.trackExtensionSession(
+      'session-1',
+      'agent-1',
+      'web-auto-target',
+      'chrome',
+      undefined,
+      101
+    );
+
+    expect(service.extensionSessionsByWindowId.get('101')).toBe('session-1');
+    expect(Array.from(service.extensionSessionsByWindowId.keys())).toEqual(['101']);
+  });
+
   it('fails fast for real-browser profiles when extension automation is unavailable', async () => {
     const service = createService();
     service.browserProfileServiceRef.getProfile.mockResolvedValue({
@@ -219,7 +277,83 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
   });
 
-  it('does not reactivate Chrome tabs after opening a background extension tab', async () => {
+  it('fails new-tab Chrome extension navigation when openTab does not return a tab id', async () => {
+    const service = createService();
+    const openTab = jest.fn().mockResolvedValue({ success: true });
+    service.chromeExtensionService = {
+      openTab,
+      listTabs: jest.fn(),
+    };
+
+    jest.spyOn(service as any, 'resolveChromeExtensionAllowedOrigins').mockResolvedValue(null);
+    jest.spyOn(service as any, 'applyChromeExtensionNetworkPolicy').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'captureExtensionHtmlSnapshot').mockResolvedValue(undefined);
+
+    const result = await (
+      BrowserAutomationService.prototype as any
+    ).navigateWithChromeExtension.call(
+      service,
+      'session-1',
+      undefined,
+      'https://chatgpt.com/images',
+      {
+        openInNewTab: true,
+        openInBackground: true,
+        timeoutMs: 8000,
+      },
+      'root-agent'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('did not return a tab id');
+    expect(service.extensionSessions.get('session-1')).toBeUndefined();
+  });
+
+  it('fails new-tab Chrome extension navigation when openTab reuses the tracked tab', async () => {
+    const service = createService();
+    const openTab = jest.fn().mockResolvedValue({ success: true, tabId: 2001 });
+    service.chromeExtensionService = {
+      openTab,
+      listTabs: jest.fn(),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '2001',
+      tabId: 2001,
+      browserWindowId: 17,
+    });
+
+    jest.spyOn(service as any, 'resolveChromeExtensionAllowedOrigins').mockResolvedValue(null);
+    jest.spyOn(service as any, 'applyChromeExtensionNetworkPolicy').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'captureExtensionHtmlSnapshot').mockResolvedValue(undefined);
+
+    const result = await (
+      BrowserAutomationService.prototype as any
+    ).navigateWithChromeExtension.call(
+      service,
+      'session-1',
+      undefined,
+      'https://chatgpt.com/images',
+      {
+        openInNewTab: true,
+        openInBackground: true,
+        timeoutMs: 8000,
+      },
+      'root-agent'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('reused the current tracked tab');
+    expect(service.extensionSessions.get('session-1')).toEqual(
+      expect.objectContaining({
+        tabId: 2001,
+        browserWindowId: 17,
+      })
+    );
+  });
+
+  it('restores previously active Chrome tab after opening a background extension tab', async () => {
     const service = createService();
     const openTab = jest.fn().mockResolvedValue({ success: true, tabId: 2001 });
     const listTabs = jest
@@ -303,7 +437,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
         active: false,
       })
     );
-    expect(activateTab).not.toHaveBeenCalled();
+    expect(activateTab).toHaveBeenCalledTimes(1);
+    expect(activateTab).toHaveBeenCalledWith(1555, expect.any(Object));
     expect(service.extensionSessions.get('session-1')).toEqual(
       expect.objectContaining({
         tabId: 2001,
@@ -348,8 +483,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       browserWindowId: 17,
     });
     service.extensionSessionsByWindowId.set('1555', 'session-1');
-    service.extensionSessionsByWindowId.set('browser-tab:1555', 'session-1');
-    service.extensionSessionsByWindowId.set('browser-extension:session-1', 'session-1');
+    service.extensionSessionsByWindowId.set('1555', 'session-1');
 
     const result = await service.createNewPage('session-1', 'https://chatgpt.com/images', {
       active: false,
@@ -367,6 +501,73 @@ describe('BrowserAutomationService browser profile session modes', () => {
       expect.objectContaining({
         tabId: 2001,
         browserWindowId: 17,
+      })
+    );
+  });
+
+  it('keeps extension tab selection scoped to the same browser window after close_tab', async () => {
+    const service = createService();
+    const listTabs = jest
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: 1555,
+          index: 1,
+          url: 'https://example.com',
+          title: 'Example',
+          active: true,
+          windowId: 17,
+        },
+        {
+          id: 2001,
+          index: 0,
+          url: 'https://chatgpt.com/images',
+          title: 'ChatGPT Images',
+          active: false,
+          windowId: 91,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 1555,
+          index: 1,
+          url: 'https://example.com',
+          title: 'Example',
+          active: true,
+          windowId: 17,
+        },
+        {
+          id: 2002,
+          index: 0,
+          url: 'https://chatgpt.com/images',
+          title: 'ChatGPT Images',
+          active: false,
+          windowId: 91,
+        },
+      ]);
+    service.chromeExtensionService = {
+      listTabs,
+      closeTab: jest.fn().mockResolvedValue({ success: true }),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '2001',
+      tabId: 2001,
+      browserWindowId: 91,
+    });
+    service.extensionSessionsByWindowId.set('2001', 'session-1');
+    service.extensionSessionsByWindowId.set('2001', 'session-1');
+
+    jest.spyOn(service as any, 'resolveRuntime').mockReturnValue('extension');
+
+    const result = await service.closePage('session-1', 0, { tabId: 2001 });
+
+    expect(result.success).toBe(true);
+    expect(service.extensionSessions.get('session-1')).toEqual(
+      expect.objectContaining({
+        tabId: 2002,
+        browserWindowId: 91,
       })
     );
   });
@@ -431,6 +632,106 @@ describe('BrowserAutomationService browser profile session modes', () => {
     ]);
   });
 
+  it('lists extension tabs across all browser windows when includeAllWindows=true', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 644937629,
+          index: 8,
+          url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
+          title: 'most populate browsers ranked - Google Search',
+          active: true,
+          windowId: 17,
+        },
+        {
+          id: 644937632,
+          index: 0,
+          url: 'https://suno.com/home',
+          title: 'Suno | AI Music Generator',
+          active: true,
+          windowId: 91,
+        },
+      ]),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '644937632',
+      tabId: 644937632,
+      browserWindowId: 91,
+    });
+
+    jest.spyOn(service as any, 'resolveRuntime').mockReturnValue('extension');
+
+    const pages = await service.getAllPages('session-1', { includeAllWindows: true });
+
+    expect(pages).toEqual([
+      {
+        index: 8,
+        tabId: 644937629,
+        url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
+        title: 'most populate browsers ranked - Google Search',
+        isActive: true,
+        windowId: 17,
+      },
+      {
+        index: 0,
+        tabId: 644937632,
+        url: 'https://suno.com/home',
+        title: 'Suno | AI Music Generator',
+        isActive: true,
+        windowId: 91,
+      },
+    ]);
+  });
+
+  it('filters extension tab listing by explicit browserWindowId when requested', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 644937629,
+          index: 8,
+          url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
+          title: 'most populate browsers ranked - Google Search',
+          active: true,
+          windowId: 17,
+        },
+        {
+          id: 644937632,
+          index: 0,
+          url: 'https://suno.com/home',
+          title: 'Suno | AI Music Generator',
+          active: true,
+          windowId: 91,
+        },
+      ]),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '644937632',
+      tabId: 644937632,
+      browserWindowId: 91,
+    });
+
+    jest.spyOn(service as any, 'resolveRuntime').mockReturnValue('extension');
+
+    const pages = await service.getAllPages('session-1', { browserWindowId: 17 });
+
+    expect(pages).toEqual([
+      {
+        index: 8,
+        tabId: 644937629,
+        url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
+        title: 'most populate browsers ranked - Google Search',
+        isActive: true,
+        windowId: 17,
+      },
+    ]);
+  });
+
   it('prefers the live electron-automation window mapping over a stale requested chat session', () => {
     const service = createService();
     const baseResolveSpy = jest
@@ -488,7 +789,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       browserWindowId: 17,
     });
     service.extensionSessionsByWindowId.set('2001', 'session-1');
-    service.extensionSessionsByWindowId.set('browser-tab:2001', 'session-1');
+    service.extensionSessionsByWindowId.set('2001', 'session-1');
     jest.spyOn(service as any, 'shouldUseChromeExtension').mockResolvedValue(true);
     jest
       .spyOn(service as any, 'withExtensionAvailability')
@@ -563,7 +864,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       browserWindowId: 7,
     });
     service.extensionSessionsByWindowId.set('42', 'session-1');
-    service.extensionSessionsByWindowId.set('browser-tab:42', 'session-1');
+    service.extensionSessionsByWindowId.set('42', 'session-1');
 
     const result = await service.executeJavaScript('42', 'return 1 + 1');
 
@@ -661,7 +962,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       browserWindowId: 7,
     });
     service.extensionSessionsByWindowId.set('42', 'session-1');
-    service.extensionSessionsByWindowId.set('browser-tab:42', 'session-1');
+    service.extensionSessionsByWindowId.set('42', 'session-1');
 
     const result = await service.clickAtCoordinates('session-1', 12, 18);
 

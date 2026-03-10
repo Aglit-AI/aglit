@@ -5154,11 +5154,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return null;
       }
 
-      const browserTabMatch = rawStreamId.match(/^browser-tab:(\d+)$/i);
-      if (browserTabMatch?.[1]) {
-        return `browser-tab:${browserTabMatch[1]}`;
-      }
-
       const windowMatch = rawStreamId.match(/window:(\d+)(?::|$)/i);
       if (windowMatch?.[1]) {
         return `window:${windowMatch[1]}`;
@@ -5167,11 +5162,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const directNumericMatch = rawStreamId.match(/^(\d+)$/);
       if (directNumericMatch?.[1]) {
         return `window:${directNumericMatch[1]}`;
-      }
-
-      const trailingNumericMatch = rawStreamId.match(/:(\d+)(?::\d+)?$/);
-      if (trailingNumericMatch?.[1]) {
-        return `window:${trailingNumericMatch[1]}`;
       }
 
       return null;

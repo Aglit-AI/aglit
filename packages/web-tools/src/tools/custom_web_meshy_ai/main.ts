@@ -1514,19 +1514,17 @@ const downloadUrlToSessionFile = async (
   const immediatePath = typeof (meta as any).filePath === 'string' ? (meta as any).filePath : null;
   if (immediatePath && immediatePath.trim()) return immediatePath.trim();
 
-  // BaseBrowserTool overwrites `_meta.streamId` with the browser live-stream identity (windowId /
-  // browser-tab:*). The actual download tracking ID is preserved as `downloadStreamId`.
-  const streamIdRaw =
-    typeof (meta as any).downloadStreamId === 'string'
-      ? (meta as any).downloadStreamId
-      : typeof (meta as any).streamId === 'string'
-        ? (meta as any).streamId
-        : null;
-
+  // BaseBrowserTool may set `_meta.streamId` to the browser live-stream identity (tab/window id).
+  // The download-tracking ID should be read from `downloadStreamId`.
+  const downloadStreamId =
+    typeof (meta as any).downloadStreamId === 'string' ? (meta as any).downloadStreamId.trim() : '';
+  const fallbackStreamId =
+    typeof (meta as any).streamId === 'string' ? (meta as any).streamId.trim() : '';
   const streamId =
-    streamIdRaw && /^browser-tab:/i.test(streamIdRaw)
-      ? (meta as any).downloadStreamId
-      : streamIdRaw;
+    downloadStreamId ||
+    (!/^\d+$/.test(fallbackStreamId) && !/^(window|display):\d+(?::|$)/i.test(fallbackStreamId)
+      ? fallbackStreamId
+      : null);
 
   if (!streamId || typeof streamId !== 'string') {
     throw new Error('Download did not return downloadStreamId/filePath.');

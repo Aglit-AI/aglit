@@ -82,10 +82,10 @@ describe('file-tool-service 3d model detection', () => {
       '..',
       '..',
       'browsers',
-      'browser-tab_1',
+      '1',
       'live-stream',
       'browser',
-      'browser-tab_1',
+      '1',
       'frame.png',
     ].join(path.sep);
 
@@ -93,10 +93,10 @@ describe('file-tool-service 3d model detection', () => {
     const expected = path.join(
       sessionRoot,
       'browsers',
-      'browser-tab_1',
+      '1',
       'live-stream',
       'browser',
-      'browser-tab_1',
+      '1',
       'frame.png'
     );
 

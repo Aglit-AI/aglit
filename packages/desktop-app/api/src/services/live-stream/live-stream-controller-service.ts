@@ -56,6 +56,8 @@ export type StreamIdentityHints = {
   streamId?: string | null;
   appId?: string | null;
   windowId?: string | number | null;
+  tabId?: string | number | null;
+  tabName?: string | null;
   windowName?: string | null;
   streamType?: LiveStreamType | string | null;
   displayId?: string | null;
@@ -377,6 +379,8 @@ export class LiveStreamControllerService implements LiveStreamController {
       const resolvedAppId = normalizeString(resolvedIdentity.appId);
       const resolvedAppName = normalizeString(resolvedIdentity.appName);
       const resolvedWindowId = normalizeString(resolvedIdentity.windowId);
+      const resolvedTabId = normalizeString(resolvedIdentity.tabId);
+      const resolvedTabName = normalizeString(resolvedIdentity.tabName);
       const resolvedWindowName = normalizeString(resolvedIdentity.windowName);
 
       if (!normalizeString(event.appId) && resolvedAppId) {
@@ -387,6 +391,12 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
       if (!normalizeString(event.windowId) && resolvedWindowId) {
         event.windowId = resolvedWindowId;
+      }
+      if (!normalizeString(event.tabId) && resolvedTabId) {
+        event.tabId = resolvedTabId;
+      }
+      if (!normalizeString(event.tabName) && resolvedTabName) {
+        event.tabName = resolvedTabName;
       }
       if (!normalizeString(event.windowName) && resolvedWindowName) {
         event.windowName = resolvedWindowName;
@@ -402,6 +412,9 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
       if (!event.windowName) {
         event.windowName = resolvedWindowName ?? 'Window';
+      }
+      if (!event.tabName && resolvedTabName) {
+        event.tabName = resolvedTabName;
       }
       // Identity fields after resolution - only log in debug mode
       // These are expected for many stream types and not worth warning about
@@ -1163,6 +1176,13 @@ export class LiveStreamControllerService implements LiveStreamController {
           : undefined;
       const appId = (meta?.appId as string | undefined) ?? undefined;
       const windowId = (meta?.windowId as string | undefined) ?? undefined;
+      const tabId =
+        (typeof meta?.tabId === 'string' && meta.tabId.trim().length > 0
+          ? meta.tabId.trim()
+          : undefined) ||
+        (typeof meta?.tabId === 'number' && Number.isFinite(meta.tabId)
+          ? String(Math.trunc(meta.tabId))
+          : undefined);
 
       const pickFirstString = (keys: string[]): string | undefined => {
         for (const source of [meta, metaRecord]) {
@@ -1180,13 +1200,8 @@ export class LiveStreamControllerService implements LiveStreamController {
       };
 
       const metaAppName = pickFirstString(['appName', 'applicationName']);
-      const metaWindowName = pickFirstString([
-        'windowName',
-        'windowTitle',
-        'tabTitle',
-        'title',
-        'displayName',
-      ]);
+      const metaWindowName = pickFirstString(['windowName', 'windowTitle', 'displayName']);
+      const metaTabName = pickFirstString(['tabName', 'tabTitle', 'pageTitle', 'title']);
       const metaWorkingDirectory = pickFirstString([
         'workingDirectory',
         'rawWorkingDirectory',
@@ -1215,7 +1230,9 @@ export class LiveStreamControllerService implements LiveStreamController {
         streamType: fallbackStreamType,
         appId: appId || resolvedStreamId,
         windowId: windowId || resolvedStreamId,
+        tabId,
         appName: resolvedAppName,
+        tabName: metaTabName,
         windowName: resolvedWindowName,
         createdAt: now,
         updatedAt: now,
@@ -1405,6 +1422,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     // Stream identity fields are now stored directly on the entry
     return {
       windowId: entry.windowId,
+      tabId: entry.tabId,
       windowName: entry.windowName,
       appId: entry.appId,
       appName: entry.appName,
@@ -1469,7 +1487,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (/^\d+$/.test(trimmed)) {
         return [trimmed];
       }
-      const patterns = [/window:(\d+)/i, /display:(\d+)/i, /browser-tab:(\d+)/i];
+      const patterns = [/window:(\d+)/i, /display:(\d+)/i];
       for (const pattern of patterns) {
         const match = trimmed.match(pattern);
         if (match?.[1]) {
@@ -1534,6 +1552,8 @@ export class LiveStreamControllerService implements LiveStreamController {
         appId: streamSnapshot?.appId ?? identity.appId,
         appName: streamSnapshot?.appName ?? identity.appName,
         windowId: streamSnapshot?.windowId ?? identity.windowId,
+        tabId: streamSnapshot?.tabId ?? undefined,
+        tabName: streamSnapshot?.tabName ?? undefined,
         windowName: streamSnapshot?.windowName ?? identity.windowName,
         appIcon:
           typeof streamSnapshot?.appIcon !== 'undefined' ? streamSnapshot?.appIcon : undefined,
@@ -1599,8 +1619,13 @@ export class LiveStreamControllerService implements LiveStreamController {
         'window',
         'browserID',
       ]) ?? null;
+    const tabId =
+      this.pickFirstIdentifier(sources, ['tabId', 'tabID', 'tabIdentifier', 'browserTabId']) ??
+      null;
+    const tabName =
+      this.pickFirstString(sources, ['tabName', 'tabTitle', 'pageTitle', 'title']) ?? null;
     const windowName =
-      this.pickFirstString(sources, ['windowName', 'windowTitle', 'title']) ?? null;
+      this.pickFirstString(sources, ['windowName', 'windowTitle', 'displayName', 'title']) ?? null;
     const displayId = this.pickFirstIdentifier(sources, [
       'displayId',
       'displayID',
@@ -1615,6 +1640,8 @@ export class LiveStreamControllerService implements LiveStreamController {
       streamId: streamId ?? null,
       appId,
       windowId,
+      tabId,
+      tabName,
       windowName,
       displayId,
       screenIndex,
@@ -1666,6 +1693,8 @@ export class LiveStreamControllerService implements LiveStreamController {
     streamId?: string | null;
     appId?: string | null;
     windowId?: string | number | null;
+    tabId?: string | number | null;
+    tabName?: string | null;
     windowName?: string | null;
     streamType?: LiveStreamType | string | null;
   }): Promise<{ frame: VisualFrame | null; stream: LiveStream | null; streamId: string | null }> {
@@ -1696,6 +1725,8 @@ export class LiveStreamControllerService implements LiveStreamController {
       streamId: params.streamId ?? null,
       appId: params.appId ?? null,
       windowId: params.windowId ?? null,
+      tabId: params.tabId ?? null,
+      tabName: params.tabName ?? null,
       windowName: params.windowName ?? null,
       streamType: params.streamType ?? null,
     };
@@ -1830,6 +1861,27 @@ export class LiveStreamControllerService implements LiveStreamController {
         : typeof hints.windowId === 'string'
           ? hints.windowId
           : (hints.windowId ?? undefined);
+    const tabIdHint =
+      typeof hints.tabId === 'number'
+        ? String(hints.tabId)
+        : typeof hints.tabId === 'string'
+          ? hints.tabId
+          : (hints.tabId ?? undefined);
+    const tabNameHint = typeof hints.tabName === 'string' ? hints.tabName : undefined;
+    if (tabIdHint) {
+      const byTabId = streams.find(
+        stream => stream.tabId === tabIdHint || stream.windowId === tabIdHint
+      );
+      if (byTabId) {
+        return byTabId;
+      }
+    }
+    if (tabNameHint) {
+      const byTabName = streams.find(stream => stream.tabName === tabNameHint);
+      if (byTabName) {
+        return byTabName;
+      }
+    }
     if (windowIdHint) {
       const byWindowId = streams.find(stream => stream.windowId === windowIdHint);
       if (byWindowId) {
@@ -1886,11 +1938,20 @@ export class LiveStreamControllerService implements LiveStreamController {
           : typeof hints.windowId === 'string'
             ? hints.windowId
             : undefined;
+      const tabId =
+        typeof hints.tabId === 'number'
+          ? String(hints.tabId)
+          : typeof hints.tabId === 'string'
+            ? hints.tabId
+            : undefined;
+      const tabName = typeof hints.tabName === 'string' ? hints.tabName : undefined;
       if (appId) {
         const exact = streams.find(
           stream =>
             stream.appId?.toLowerCase() === appId.toLowerCase() &&
-            (!windowId || stream.windowId === windowId)
+            (!windowId || stream.windowId === windowId) &&
+            (!tabId || stream.tabId === tabId || stream.windowId === tabId) &&
+            (!tabName || stream.tabName === tabName)
         );
         if (exact) {
           return exact;

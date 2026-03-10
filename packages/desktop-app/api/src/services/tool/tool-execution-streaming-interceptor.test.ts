@@ -42,8 +42,10 @@ jest.mock('../profile/desktop-app-profile-service', () => {
 jest.mock('../core/browser/browser-automation-service', () => {
   class BrowserService {
     isExtensionSession = jest.fn();
-    resolveExtensionStreamWindowId = jest.fn((_: string, windowId?: string) => windowId);
-    getExtensionStreamId = jest.fn((windowId: string) => `browser-tab:${windowId}`);
+    resolveExtensionStreamWindowId = jest.fn(
+      (_: string, windowId?: string, tabId?: string) => tabId ?? windowId
+    );
+    getExtensionStreamId = jest.fn((windowId: string) => windowId);
     getExtensionAppId = jest.fn(() => 'com.google.Chrome');
     captureExtensionLiveFrameNow = jest.fn().mockResolvedValue(undefined);
   }
@@ -83,8 +85,10 @@ describe('ToolExecutionStreamingInterceptor', () => {
     } as unknown as DesktopAppProfileService;
     browserService = {
       isExtensionSession: jest.fn(),
-      resolveExtensionStreamWindowId: jest.fn((_: string, windowId?: string) => windowId),
-      getExtensionStreamId: jest.fn((windowId: string) => `browser-tab:${windowId}`),
+      resolveExtensionStreamWindowId: jest.fn(
+        (_: string, windowId?: string, tabId?: string) => tabId ?? windowId
+      ),
+      getExtensionStreamId: jest.fn((windowId: string) => windowId),
       getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
       captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
@@ -104,10 +108,10 @@ describe('ToolExecutionStreamingInterceptor', () => {
     interceptor = new ToolExecutionStreamingInterceptor();
   });
 
-  it('uses streamId for browser-tab live frames', async () => {
+  it('uses streamId for browser live frames', async () => {
     (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
     (liveStreamController.getStreamState as jest.Mock).mockReturnValue({
-      'browser-tab:123': {
+      '123': {
         frames: [{ type: 'visual', path: 'asset://frame.png', timestamp: 123 }],
       },
     });
@@ -118,7 +122,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
         content: [],
         isError: false,
         _meta: {
-          streamId: 'browser-tab:123',
+          streamId: '123',
           appId: 'com.google.Chrome',
           windowId: '123',
         },
@@ -127,7 +131,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
     );
 
     const meta = (result as any)._meta ?? {};
-    expect(meta.afterFrame?.streamId).toBe('browser-tab:123');
+    expect(meta.afterFrame?.streamId).toBe('123');
     expect(meta.afterFrame?.path).toBe('asset://frame.png');
     expect(desktopService.ensureDesktopStreamStarted).not.toHaveBeenCalled();
     expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
@@ -136,7 +140,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
   it('forces a before capture for extension browser tools', async () => {
     (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
     (liveStreamController.getStreamState as jest.Mock).mockReturnValue({
-      'browser-tab:123': {
+      '123': {
         frames: [{ type: 'visual', path: 'asset://before.png', timestamp: 111 }],
       },
     });
@@ -148,6 +152,51 @@ describe('ToolExecutionStreamingInterceptor', () => {
     );
 
     expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves extension stream using tabId-only browser args', async () => {
+    (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
+    (liveStreamController.getStreamState as jest.Mock).mockReturnValue({
+      '789': {
+        frames: [{ type: 'visual', path: 'asset://before-tab.png', timestamp: 222 }],
+      },
+    });
+
+    await interceptor.onBeforeToolExecution(
+      'p1_browser_click',
+      { tabId: 789 },
+      { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-2' }
+    );
+
+    expect(browserService.resolveExtensionStreamWindowId).toHaveBeenCalledWith(
+      'session-1',
+      '789',
+      '789'
+    );
+    expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('extracts browser streaming target from result tabId when windowId is missing', () => {
+    const target = (interceptor as any).extractStreamingTarget(
+      'p1_browser_click',
+      {
+        content: [],
+        isError: false,
+        _meta: {
+          appId: 'com.google.Chrome',
+          tabId: 456,
+        },
+      },
+      { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-3' }
+    ) as { appId?: string; windowId?: string; tabId?: string } | null;
+
+    expect(target).toEqual(
+      expect.objectContaining({
+        appId: 'com.google.Chrome',
+        windowId: '456',
+        tabId: '456',
+      })
+    );
   });
 
   it('skips streaming for navigate results that look like download targets', async () => {
@@ -197,7 +246,8 @@ describe('ToolExecutionStreamingInterceptor', () => {
       { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-3' }
     );
 
-    expect(windowManager.resolveWindow).toHaveBeenCalled();
-    expect(desktopService.ensureDesktopStreamStarted).toHaveBeenCalledTimes(1);
+    expect(windowManager.resolveWindow).not.toHaveBeenCalled();
+    expect(desktopService.ensureDesktopStreamStarted).not.toHaveBeenCalled();
+    expect((interceptor as any).activeStreamKeys.has('1444')).toBe(true);
   });
 });

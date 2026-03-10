@@ -22,7 +22,6 @@ import {
   ProviderTool,
   ToolExecutionContext,
 } from '../../tool-provider-types';
-import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
 import { BrowserActionTool } from './tools/browser-action';
 import { BrowserSessionTool } from './tools/browser-session';
 
@@ -496,6 +495,12 @@ export class BrowserProvider {
         toolArgs.tabId !== undefined &&
         toolArgs.tabId !== null &&
         String(toolArgs.tabId).trim() !== '';
+      const suppliedTabTarget =
+        suppliedTabId && !Number.isNaN(Number(String(toolArgs.tabId).trim()))
+          ? String(Math.trunc(Number(String(toolArgs.tabId).trim())))
+          : suppliedTabId
+            ? String(toolArgs.tabId).trim()
+            : undefined;
       const syntheticWebToolBrowserId =
         typeof suppliedBrowserId === 'string' && suppliedBrowserId.startsWith('web-auto-');
       const hasConcreteConversationSession =
@@ -517,6 +522,10 @@ export class BrowserProvider {
         if (conversationKey) {
           this.defaultBrowserIds.set(conversationKey, canonicalId);
         }
+      } else if (suppliedTabId) {
+        // Keep windowId and tabId separate: if caller provides tabId only, do not fabricate
+        // or inherit a windowId here.
+        resolvedBrowserId = undefined;
       } else if (shouldStartFreshNavigationContext) {
         // Untargeted navigate should create a fresh browser target rather than inheriting the
         // conversation's currently active browser/window.
@@ -551,14 +560,19 @@ export class BrowserProvider {
         typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
           ? toolArgs.sessionId.trim()
           : undefined;
-      const windowScopedSessionId =
+      const sessionLookupTarget =
         !explicitToolSessionId && resolvedBrowserId
-          ? this.browserService.resolveSessionIdForAgent(
-              context.agentId,
-              undefined,
-              resolvedBrowserId
-            )
-          : undefined;
+          ? resolvedBrowserId
+          : !explicitToolSessionId
+            ? suppliedTabTarget
+            : undefined;
+      const windowScopedSessionId = sessionLookupTarget
+        ? this.browserService.resolveSessionIdForAgent(
+            context.agentId,
+            undefined,
+            sessionLookupTarget
+          )
+        : undefined;
       const shouldStartFreshSyntheticBrowserSession =
         isBrowserSessionTool &&
         syntheticWebToolBrowserId &&
@@ -630,33 +644,13 @@ export class BrowserProvider {
         }
       }
 
-      // Only acquire the global lock for actions that mutate browser/page state.
-      // Read-only actions (list, list_tabs, view_logs, etc.) run without locking.
-      const BROWSER_LOCKED_ACTIONS = new Set([
-        'navigate',
-        'attach_debugger',
-        'execute_javascript',
-        'open_tab',
-        'close_tab',
-        'switch_tab',
-        'select_file',
-        'download_file',
-      ]);
-      const browserAction = toolArgs?.action as string | undefined;
-      const needsBrowserLock = browserAction ? BROWSER_LOCKED_ACTIONS.has(browserAction) : true;
-
       // Check if should run in background
       if (executionOptions.run_in_background) {
         if (!resolvedBrowserId) {
           throw new Error('Browser tools running in background require a windowId');
         }
 
-        const executeFn = () => (tool as any).execute(toolArgsWithContext, executionContext);
-        const executeFunction = async () => {
-          return needsBrowserLock
-            ? await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, executeFn)
-            : await executeFn();
-        };
+        const executeFunction = () => (tool as any).execute(toolArgsWithContext, executionContext);
 
         const execution = await this.backgroundManager.startBackgroundExecution(
           toolName,
@@ -686,11 +680,7 @@ export class BrowserProvider {
         };
       }
 
-      // Synchronous execution — only lock for mutating actions
-      const executeSyncFn = () => (tool as any).execute(toolArgsWithContext, executionContext);
-      const result = needsBrowserLock
-        ? await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, executeSyncFn)
-        : await executeSyncFn();
+      const result = await (tool as any).execute(toolArgsWithContext, executionContext);
       // Automatically trigger background capture after successful tool execution
       // This ensures screenshots and network dumps are captured for all browser interactions
       if (!result.isError) {

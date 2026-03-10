@@ -372,11 +372,6 @@ const parseWindowIdentityFromStreamId = (value: unknown): string | null => {
     return null;
   }
 
-  const browserTabMatch = trimmed.match(/^browser-tab:(\d+)$/i);
-  if (browserTabMatch?.[1]) {
-    return `browser-tab:${browserTabMatch[1]}`;
-  }
-
   const windowMatch = trimmed.match(/window:(\d+)(?::|$)/i);
   if (windowMatch?.[1]) {
     return `window:${windowMatch[1]}`;
@@ -384,11 +379,6 @@ const parseWindowIdentityFromStreamId = (value: unknown): string | null => {
 
   if (/^\d+$/.test(trimmed)) {
     return `window:${trimmed}`;
-  }
-
-  const trailingNumericMatch = trimmed.match(/:(\d+)(?::\d+)?$/);
-  if (trailingNumericMatch?.[1]) {
-    return `window:${trailingNumericMatch[1]}`;
   }
 
   return null;
