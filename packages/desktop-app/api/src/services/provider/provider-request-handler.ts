@@ -1379,7 +1379,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, your first tool call MUST be p1_avatar action:"speak" to briefly acknowledge the request (e.g. "Sure, I can help with that.").\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
-          `4) The FINAL tool call for each handled user message MUST be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). Use p1_system request_clarification ONLY when unresolved todos remain and user input is required.\n\n` +
+          `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). The exception is when you are intentionally entering an awaiting-user-input state via p1_system wait_for_message or request_clarification. Use p1_system request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
         const sessionPath = storageManager.getFullFilePath(
           ['agents', agentId, 'sessions', targetSessionId],

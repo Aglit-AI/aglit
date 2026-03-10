@@ -140,6 +140,7 @@ jest.mock('fs', () => {
 
 // Mock the invokeSessionHidden function
 const mockInvokeSessionHidden = jest.fn();
+const mockHasSessionTimelineEntries = jest.fn().mockReturnValue(false);
 const globalSessionSubscribers = new Set<
   (sessionId: string, agentId: string | undefined, event: Record<string, unknown>) => void
 >();
@@ -156,6 +157,7 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
   getActiveProviderInvocations: jest.fn().mockReturnValue([]),
+  wasSessionUserCancelled: jest.fn().mockReturnValue(false),
   subscribeToGlobalSessionEvents: (subscriber: any) => globalSessionSubscribers.add(subscriber),
   unsubscribeFromGlobalSessionEvents: (subscriber: any) =>
     globalSessionSubscribers.delete(subscriber),
@@ -164,6 +166,19 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
     invokeSession = jest.fn();
   },
 }));
+
+jest.mock('../../../../chat/session-timeline-log', () => {
+  const actual = jest.requireActual('../../../../chat/session-timeline-log') as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...actual,
+    appendSessionTimelineEntry: jest.fn(),
+    hasSessionTimelineEntries: (...args: unknown[]) => mockHasSessionTimelineEntries(...args),
+    readRecentSessionTimelineEntries: jest.fn().mockReturnValue([]),
+  };
+});
 
 // Mock chat-history-service (local)
 jest.mock('./chat-history-service', () => ({
@@ -309,6 +324,8 @@ describe('ChatTool', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     globalSessionSubscribers.clear();
+    mockHasSessionTimelineEntries.mockReset();
+    mockHasSessionTimelineEntries.mockReturnValue(false);
     mockSystemSettingsService.getSettings.mockResolvedValue({});
 
     // Mock AgentManagementService
@@ -591,7 +608,7 @@ describe('ChatTool', () => {
   });
 
   describe('send_message follow-up', () => {
-    it('should create a new chat when context sessionId has no conversation history', async () => {
+    it('should ignore a context-only sessionId when creating a new chat', async () => {
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
       const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
@@ -612,11 +629,14 @@ describe('ChatTool', () => {
       const scheduleSpy = jest
         .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
         .mockImplementation(() => undefined);
+      const generateSessionIdSpy = jest
+        .spyOn(chatTool as any, 'generateSessionId')
+        .mockReturnValue('generated-session');
 
       const result: CallToolResult = await chatTool.execute(
         {
           action: 'send_message',
-          message: 'Start a new chat using context session id',
+          message: 'Start a new chat ignoring context session id',
           agent_id: 'test-agent',
           await_response: false,
         } as any,
@@ -627,19 +647,20 @@ describe('ChatTool', () => {
       expect(mockSessionManager.initializeSession).toHaveBeenCalledWith(
         expect.objectContaining({
           agentId: 'test-agent',
-          sessionId: 'context-seeded-session',
+          sessionId: 'generated-session',
         })
       );
       expect(scheduleSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           agentId: 'test-agent',
-          sessionId: 'context-seeded-session',
+          sessionId: 'generated-session',
           provider: 'gemini',
         })
       );
-      expect(result._meta?.sessionId).toBe('context-seeded-session');
+      expect(result._meta?.sessionId).toBe('generated-session');
 
       scheduleSpy.mockRestore();
+      generateSessionIdSpy.mockRestore();
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
@@ -661,6 +682,52 @@ describe('ChatTool', () => {
       });
     });
 
+    it('should create a new chat using create_session_id', async () => {
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('preferred-session')) {
+          return false;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Start a new chat with a preferred id',
+          create_session_id: 'preferred-session',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'context-seeded-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockSessionManager.initializeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'preferred-session',
+        })
+      );
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'preferred-session',
+          provider: 'gemini',
+        })
+      );
+      expect(result._meta?.sessionId).toBe('preferred-session');
+
+      scheduleSpy.mockRestore();
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('should invoke provider using existing session_id', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       const { loadConversationHistory } = await import('./chat-history-service');
@@ -678,6 +745,9 @@ describe('ChatTool', () => {
         }
         return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
       });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('followup-session')
+      );
 
       const result: CallToolResult = await chatTool.execute(
         {
@@ -738,6 +808,9 @@ describe('ChatTool', () => {
         }
         return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
       });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('followup-session')
+      );
 
       const result: CallToolResult = await chatTool.execute(
         {
@@ -788,6 +861,9 @@ describe('ChatTool', () => {
         }
         return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
       });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('followup-session')
+      );
 
       const scheduleSpy = jest
         .spyOn(chatTool as any, 'scheduleBackgroundInvocation')

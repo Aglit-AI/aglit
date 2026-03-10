@@ -2252,7 +2252,28 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     });
 
     console.log(`✅ [USER-TOOLS] Custom code tool executed successfully: ${customTool.tool.name}`);
-    return executionResult;
+    const existingMeta =
+      executionResult._meta && typeof executionResult._meta === 'object'
+        ? (executionResult._meta as Record<string, unknown>)
+        : {};
+    const customToolAppIcon =
+      typeof customTool.tool.appIcon === 'string' && customTool.tool.appIcon.trim().length > 0
+        ? customTool.tool.appIcon.trim()
+        : undefined;
+    const customToolWebsite =
+      typeof customTool.tool.website === 'string' && customTool.tool.website.trim().length > 0
+        ? customTool.tool.website.trim()
+        : undefined;
+    return {
+      ...executionResult,
+      _meta: {
+        ...existingMeta,
+        displayName: customTool.tool.name || customTool.id,
+        resolvedToolId: customTool.id,
+        ...(customToolAppIcon ? { appIcon: customToolAppIcon } : {}),
+        ...(customToolWebsite ? { website: customToolWebsite } : {}),
+      },
+    };
   }
 
   async getUserTools(userId?: string) {

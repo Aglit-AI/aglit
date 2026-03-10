@@ -545,6 +545,7 @@ export class TaskService {
             action: 'send_message',
             agent_id: 'root-agent',
             message: 'Describe the task that should be performed.',
+            create_session_id: '{{workflow.runId}}',
           },
           metadata: {
             [TASK_EXECUTION_METADATA_KEY]: { ...DEFAULT_TASK_EXECUTION_METADATA },

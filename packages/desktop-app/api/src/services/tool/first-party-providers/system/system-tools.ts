@@ -96,7 +96,7 @@ import {
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
-import { SessionTodoService, type TodoListSummary } from '../../../chat/session-todo-service';
+import { SessionTodoService } from '../../../chat/session-todo-service';
 import { buildHomePersonalizationScopeId } from '../../../../utils/home-personalization-scope';
 import {
   DesktopService,
@@ -162,6 +162,7 @@ import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
 import { WaitForMessageTool } from './tools/wait-for-message-tool';
+import { extractUserInputTodoContents } from './user-input-todo-utils';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
@@ -2114,20 +2115,6 @@ export class SystemToolsProvider {
       console.log(`â±ï¸ [SystemTools] Open apps timed out after ${timeoutMs}ms for ${agentId}`);
     }
     return apps;
-  }
-
-  private extractUserInputTodos(summary?: TodoListSummary | null): string[] {
-    if (!summary?.unresolvedItems?.length) {
-      return [];
-    }
-    const USER_INPUT_TODO_PATTERN =
-      /(clarify|confirm|provide|share|upload|describe|specify|choose|select|tell me|need .*info|reference|details?|format|scale|constraints?|requirements?|preferences?|pose|style|size)/i;
-    return summary.unresolvedItems
-      .filter(
-        item => typeof item.content === 'string' && USER_INPUT_TODO_PATTERN.test(item.content)
-      )
-      .map(item => item.content.trim())
-      .filter(Boolean);
   }
 
   private async finalizeTask(
@@ -6696,7 +6683,7 @@ export class SystemToolsProvider {
             isError: true,
           };
         }
-        const userInputTodos = this.extractUserInputTodos(todoSummary);
+        const userInputTodos = extractUserInputTodoContents(todoSummary);
         if (userInputTodos.length === 0) {
           return {
             content: [

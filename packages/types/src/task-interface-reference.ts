@@ -65,7 +65,7 @@ export interface ToolActionConfig {
    * Arguments forwarded to the tool.
    * Task automations should use one of these entry patterns:
    * 1) create-chat: `toolId: "p1_chat"` + `action: "send_message"` + `agent_id` + `message`
-   *    with optional `attachments: [{ path, label? }]`
+   *    with optional `attachments: [{ path, label? }]` and optional `create_session_id`
    * 2) lambda-inline: `toolId: "p1_system"` + `action: "execute_app_js"` with lambda metadata
    * 3) lambda-entry-path: `toolId: "p1_system"` + `action: "execute_app_js"` with lambda metadata
    *

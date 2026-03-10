@@ -34,6 +34,7 @@ import {
 import { PathManager } from '../../../../../utils/path-manager';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { SessionManager } from '../../../../core/session-manager';
+import { extractUserInputTodoContents } from '../user-input-todo-utils';
 
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
 const KEEPALIVE_INTERVAL_MS = 15000;
@@ -123,20 +124,24 @@ export class WaitForMessageTool extends BaseTool {
     const allowPendingTodos =
       args.interrupt_on_user_message === true || args.allow_pending_todos === true;
 
-    // Check if todos are pending - must be resolved before waiting for message
+    // Allow waiting when the remaining work is explicitly blocked on user input
+    // (for example, an active recording flow waiting for "stop recording").
     if (agentId && !allowPendingTodos) {
       try {
         const todoSummary = await this.todoService.getSummary(agentId, sessionId);
         if (!todoSummary.allResolved && todoSummary.unresolvedItems.length > 0) {
+          const userInputTodos = extractUserInputTodoContents(todoSummary);
+          if (userInputTodos.length > 0) {
+            return this.executeWaitFlow(args, context, sessionId, agentId);
+          }
           const unresolvedList = todoSummary.unresolvedItems
             .map(i => i.content)
             .slice(0, 3)
             .join(', ');
           const remaining = todoSummary.unresolvedItems.length - 3;
           return this.createErrorResult(
-            'Cannot use wait_for_message while todos are pending. ' +
-              'Use p1_system with action: request_clarification to get user input while todos are incomplete, ' +
-              'or complete/cancel all todos first.\n\n' +
+            'Cannot use wait_for_message while todos are pending unless a remaining todo explicitly depends on user input. ' +
+              'Complete or cancel the remaining work first, or make the waiting/user-input step explicit in the todo list.\n\n' +
               `Unresolved todos (${todoSummary.unresolvedItems.length}): ${unresolvedList}` +
               (remaining > 0 ? ` and ${remaining} more` : '')
           );
@@ -147,6 +152,15 @@ export class WaitForMessageTool extends BaseTool {
       }
     }
 
+    return this.executeWaitFlow(args, context, sessionId, agentId);
+  }
+
+  private executeWaitFlow(
+    args: Record<string, unknown>,
+    context: ToolExecutionContext | undefined,
+    sessionId: string,
+    agentId: string
+  ): Promise<CallToolResult> {
     // Check if this is a paused request with actions
     const actions = Array.isArray(args.actions) ? args.actions : null;
     const hasPausedUI = actions && actions.length > 0;
@@ -244,6 +258,24 @@ export class WaitForMessageTool extends BaseTool {
     }
   }
 
+  private async isSessionAwaitingUserMessage(sessionId: string, agentId: string): Promise<boolean> {
+    try {
+      const sessionPath = this.resolveSessionPath(sessionId, agentId);
+      if (!sessionPath) {
+        return false;
+      }
+      const configPath = path.join(sessionPath, 'session-config.json');
+      const rawConfig = await fs.promises.readFile(configPath, 'utf-8');
+      const parsed = JSON.parse(rawConfig) as {
+        awaitingUserMessage?: boolean;
+        hiddenUntilUserMessage?: boolean;
+      };
+      return parsed.awaitingUserMessage === true || parsed.hiddenUntilUserMessage === true;
+    } catch {
+      return false;
+    }
+  }
+
   private async executeSimpleWait(
     args: Record<string, unknown>,
     context: ToolExecutionContext | undefined,
@@ -252,8 +284,13 @@ export class WaitForMessageTool extends BaseTool {
   ): Promise<CallToolResult> {
     const pendingService = container.resolve(PendingUserMessageService);
     const queuedMessage = pendingService.consumePending(sessionId);
+    const allowConversationFallback =
+      !queuedMessage && (await this.isSessionAwaitingUserMessage(sessionId, agentId));
     const existingMessage =
-      queuedMessage || (await this.getPendingUserMessageFromConversation(sessionId, agentId));
+      queuedMessage ||
+      (allowConversationFallback
+        ? await this.getPendingUserMessageFromConversation(sessionId, agentId)
+        : null);
     if (existingMessage) {
       const waitResolvedAt = Date.now();
       pendingService.markDelivered(sessionId, waitResolvedAt, existingMessage.length);

@@ -150,7 +150,10 @@ export interface ActiveSessionSnapshot {
 }
 
 type AttachmentIdentity = Partial<
-  Pick<WindowIdentity, 'appId' | 'appName' | 'windowId' | 'windowName' | 'appIcon'>
+  Pick<
+    WindowIdentity,
+    'appId' | 'appName' | 'windowId' | 'tabId' | 'windowName' | 'tabName' | 'appIcon'
+  >
 >;
 
 /**

@@ -46,6 +46,12 @@ export class UpdateHomeBackgroundTool extends BaseTool {
                 type: 'string',
                 description: 'Provider used to generate the background.',
               },
+              sourceTypes: {
+                type: 'array',
+                description:
+                  'Optional ordered list of generator/provider labels to show in the UI, for example ChatGPT, Gemini, or Grok.',
+                items: { type: 'string' },
+              },
               imageGenProvider: {
                 type: 'string',
                 description:
@@ -123,6 +129,13 @@ export class UpdateHomeBackgroundTool extends BaseTool {
             : {}),
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
+            : {}),
+          ...(Array.isArray(candidate.sourceTypes)
+            ? {
+                sourceTypes: candidate.sourceTypes
+                  .map(value => (typeof value === 'string' ? value.trim() : ''))
+                  .filter(Boolean),
+              }
             : {}),
           ...(typeof candidate.imageGenProvider === 'string' &&
           candidate.imageGenProvider.trim().length > 0

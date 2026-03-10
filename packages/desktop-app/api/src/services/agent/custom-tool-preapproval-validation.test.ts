@@ -520,6 +520,53 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(requiresApproval).toBe(true);
   });
 
+  it('forces manual approval for ChatGPT image actions even when session autopilot is on', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    expect(
+      service.requiresManualApprovalEvenInAutoApproveSession('p1_custom', {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: { action: 'generate_image' },
+      })
+    ).toBe(true);
+
+    expect(
+      service.requiresManualApprovalEvenInAutoApproveSession('p1_custom', {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: { action: 'edit_image' },
+      })
+    ).toBe(true);
+
+    expect(
+      service.requiresManualApprovalEvenInAutoApproveSession('custom_web_chatgpt', {
+        action: 'generate_image',
+      })
+    ).toBe(true);
+
+    expect(
+      service.requiresManualApprovalEvenInAutoApproveSession('custom_web_chatgpt', {
+        action: 'edit_image',
+      })
+    ).toBe(true);
+
+    expect(
+      service.requiresManualApprovalEvenInAutoApproveSession('p1_custom', {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: { action: 'open' },
+      })
+    ).toBe(false);
+
+    expect(
+      service.requiresManualApprovalEvenInAutoApproveSession('custom_web_chatgpt', {
+        action: 'open',
+      })
+    ).toBe(false);
+  });
+
   it('requires approval for Google Analytics ask when custom tool is not marked read-only', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

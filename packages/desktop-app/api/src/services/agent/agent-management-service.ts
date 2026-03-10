@@ -148,6 +148,34 @@ const normalizeToolIdentifier = (value: string | undefined | null): string => {
   return suffix || direct;
 };
 
+const normalizeOptionalString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | null => {
+  const normalizedWebsite = normalizeOptionalString(website);
+  if (!normalizedWebsite) {
+    return null;
+  }
+  const withScheme = /^[a-z]+:\/\//i.test(normalizedWebsite)
+    ? normalizedWebsite
+    : `https://${normalizedWebsite}`;
+  try {
+    const url = new URL(withScheme);
+    const domain = url.hostname.trim().toLowerCase();
+    if (!domain) {
+      return null;
+    }
+    return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
+  } catch {
+    return null;
+  }
+};
+
 const toolListIncludesIdentifier = (
   toolIds: readonly string[] | undefined,
   candidate: string | undefined | null
@@ -172,7 +200,11 @@ const inferCustomToolIdFromBrowserTarget = (
   }
   const rawTarget =
     (typeof args.windowId === 'string' ? args.windowId : '') ||
-    (typeof args.tabId === 'string' ? args.tabId : '');
+    (typeof args.tabId === 'string'
+      ? args.tabId
+      : typeof args.tabId === 'number' && Number.isFinite(args.tabId)
+        ? String(Math.trunc(args.tabId))
+        : '');
   const target = rawTarget.trim().toLowerCase();
   if (!target.startsWith('web-auto-')) {
     return '';
@@ -869,11 +901,34 @@ export class AgentManagementService {
     if (toolId === 'p1_custom' && action === 'invoke') {
       const targetToolId =
         typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name.trim() : '';
+      const payload =
+        toolArgs?.payload && typeof toolArgs.payload === 'object'
+          ? (toolArgs.payload as Record<string, unknown>)
+          : null;
+
+      const parsePositiveNumber = (value: unknown): number | null => {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+          return null;
+        }
+        return Math.floor(value);
+      };
+
+      const hintedLongWaitMs =
+        parsePositiveNumber(toolArgs?.timeoutMs) ??
+        parsePositiveNumber(payload?.timeoutMs) ??
+        parsePositiveNumber(payload?.resultWaitMs) ??
+        parsePositiveNumber(payload?.generationTimeoutMs) ??
+        parsePositiveNumber(payload?.downloadResultTimeoutMs) ??
+        parsePositiveNumber(payload?.maxWaitMs);
+
       if (/^custom_web_/i.test(targetToolId)) {
         // Website-backed custom tools routinely need longer than 10s for browser startup,
         // auth redirects, and first-page readiness. Returning a deferred error that quickly
         // makes agents treat healthy runs as failures.
-        return 60_000;
+        if (hintedLongWaitMs !== null) {
+          return Math.max(90_000, Math.min(hintedLongWaitMs + 30_000, 5 * 60_000));
+        }
+        return 120_000;
       }
     }
 
@@ -3384,6 +3439,11 @@ try {
         }
       }
       const progressToken = _meta.progressToken; // MCP progress token for notifications
+      const requestedToolExecutionId =
+        typeof _meta.requestedToolExecutionId === 'string' &&
+        _meta.requestedToolExecutionId.trim().length > 0
+          ? _meta.requestedToolExecutionId.trim()
+          : null;
       let requestToolContext: AgentToolContext = this.extractToolContext(_meta) || {};
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
       const sessionIdFromParamsContext =
@@ -3960,12 +4020,16 @@ try {
         sessionAutoApprove = false;
 
         if (!requiresApproval) {
-          const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-          let toolDisplayName = tool.displayName || toolName;
           const customToolId =
             toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
               ? args.x_aglit_tool_name.trim()
               : '';
+          const resolvedToolId =
+            customToolId || (typeof tool.name === 'string' && tool.name ? tool.name : toolName);
+          let toolDisplayName = tool.displayName || toolName;
+          let pendingToolAppIcon =
+            normalizeOptionalString(tool.appIcon) ??
+            resolveWebsiteFaviconUrl(normalizeOptionalString(tool.website));
           if (customToolId) {
             try {
               const toolsProvider = this.requireToolsProviderService();
@@ -3973,6 +4037,10 @@ try {
               const resolvedCustomName =
                 customTool?.displayName?.trim() || customTool?.name?.trim() || customToolId;
               toolDisplayName = resolvedCustomName || toolDisplayName;
+              pendingToolAppIcon =
+                normalizeOptionalString(customTool?.appIcon) ??
+                pendingToolAppIcon ??
+                resolveWebsiteFaviconUrl(normalizeOptionalString(customTool?.website));
             } catch {
               // Fall back to the gateway display name if resolution fails.
             }
@@ -4002,7 +4070,7 @@ try {
           }
 
           const pendingEntry: PendingApprovalEntry = {
-            id: crypto.randomUUID(),
+            id: requestedToolExecutionId ?? crypto.randomUUID(),
             agentId,
             toolName,
             displayName: toolDisplayName,
@@ -4014,6 +4082,7 @@ try {
             status: 'pending',
             message: 'Session paused by user',
             approvalRequest: 'Session paused by user. Resume to continue.',
+            ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
             pausedType: 'manual',
             manualActions: [
               { id: 'resume', label: 'Resume' },
@@ -4104,12 +4173,17 @@ try {
         }
       }
       if (requiresRuntimeApproval) {
-        const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-        let toolDisplayName = tool.displayName || toolName;
         const customToolId =
           toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
             ? args.x_aglit_tool_name.trim()
             : '';
+        const resolvedToolId =
+          customToolId || (typeof tool.name === 'string' && tool.name ? tool.name : toolName);
+        let toolDisplayName = tool.displayName || toolName;
+        let pendingToolAppIcon =
+          normalizeOptionalString(tool.appIcon) ??
+          resolveWebsiteFaviconUrl(normalizeOptionalString(tool.website));
+        let pendingToolWebsite = normalizeOptionalString(tool.website);
         if (customToolId) {
           try {
             const toolsProvider = this.requireToolsProviderService();
@@ -4117,6 +4191,12 @@ try {
             const resolvedCustomName =
               customTool?.displayName?.trim() || customTool?.name?.trim() || customToolId;
             toolDisplayName = resolvedCustomName || toolDisplayName;
+            pendingToolWebsite =
+              normalizeOptionalString(customTool?.website) ?? pendingToolWebsite ?? null;
+            pendingToolAppIcon =
+              normalizeOptionalString(customTool?.appIcon) ??
+              pendingToolAppIcon ??
+              resolveWebsiteFaviconUrl(pendingToolWebsite);
           } catch {
             // Fall back to the gateway display name if resolution fails.
           }
@@ -4175,7 +4255,7 @@ try {
         }
 
         const pendingEntry: PendingApprovalEntry = {
-          id: crypto.randomUUID(),
+          id: requestedToolExecutionId ?? crypto.randomUUID(),
           agentId,
           toolName,
           displayName: toolDisplayName,
@@ -4187,6 +4267,7 @@ try {
           status: 'pending',
           message: normalizedToolReason ?? undefined,
           approvalRequest,
+          ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
           ...streamIdentityHints,
         };
 
@@ -4215,6 +4296,8 @@ try {
                 source: _meta?.source === 'user' ? 'user' : 'automation',
                 displayName: toolDisplayName,
                 resolvedToolId,
+                ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
+                ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
                 hiddenFromConversation: false,
                 isExecuting: false,
                 requiresApprovalConfigured: requiresApproval,
@@ -4353,7 +4436,8 @@ try {
         `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
       );
 
-      toolExecutionIdForNonStreaming = pendingToolExecutionIdFromApproval ?? crypto.randomUUID();
+      toolExecutionIdForNonStreaming =
+        pendingToolExecutionIdFromApproval ?? requestedToolExecutionId ?? crypto.randomUUID();
       toolStartTimeMs = Date.now();
       const preExecMs = toolStartTimeMs - executeStart;
       // Log ALL tool timings to file for debugging (async to not block)
@@ -4378,7 +4462,34 @@ try {
       });
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
-      const toolDisplayName = tool.displayName || toolName;
+      let toolDisplayName = tool.displayName || toolName;
+      let resolvedToolIdForMetadata = tool.id;
+      let toolWebsite = normalizeOptionalString(tool.website);
+      let toolAppIcon =
+        normalizeOptionalString(tool.appIcon) ?? resolveWebsiteFaviconUrl(toolWebsite);
+      const customToolIdForMetadata =
+        toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
+          ? args.x_aglit_tool_name.trim()
+          : '';
+      if (customToolIdForMetadata) {
+        resolvedToolIdForMetadata = customToolIdForMetadata;
+        try {
+          const customTool = await toolsProviderService.findTool(customToolIdForMetadata);
+          const customDisplayName =
+            normalizeOptionalString(customTool?.displayName) ??
+            normalizeOptionalString(customTool?.name);
+          if (customDisplayName) {
+            toolDisplayName = customDisplayName;
+          }
+          toolWebsite = normalizeOptionalString(customTool?.website) ?? toolWebsite;
+          toolAppIcon =
+            normalizeOptionalString(customTool?.appIcon) ??
+            toolAppIcon ??
+            resolveWebsiteFaviconUrl(toolWebsite);
+        } catch {
+          // Fall back to gateway metadata if custom tool lookup fails.
+        }
+      }
       const baseMetadata: Record<string, unknown> = {
         provider: 'mcp',
         agentId,
@@ -4387,7 +4498,9 @@ try {
         hiddenFromConversation: hideToolExecutionFromConversation,
         source: toolSource,
         displayName: toolDisplayName,
-        resolvedToolId: tool.id,
+        resolvedToolId: resolvedToolIdForMetadata,
+        ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
+        ...(toolWebsite ? { website: toolWebsite } : {}),
         requiresApprovalConfigured: requiresApproval,
         requiresApproval: requiresRuntimeApproval,
         approvalStatus: approvalStatusForMetadata,
@@ -4447,7 +4560,7 @@ try {
           toolExecutionId,
           timestamp: toolStartIso,
           hiddenFromConversation: hideToolExecutionFromConversation,
-          displayName: tool.displayName,
+          displayName: toolDisplayName,
         });
       }
 
@@ -4910,6 +5023,7 @@ try {
           const timeoutMessageLines = [
             `Tool ${toolDisplayName} did not finish within ${softTimeoutSeconds}s and is still running in the background.`,
             `Tool execution ID: ${toolExecutionId}.`,
+            'Next step: wait for this execution ID (do not immediately retry the same tool call).',
           ];
           if (deferredRecoveryHandle && deferredRecoverySeconds !== null) {
             timeoutMessageLines.push(
@@ -4923,9 +5037,18 @@ try {
             timeoutMessageLines.push(`Session asset path: ${pendingSessionAssetPath}`);
           }
 
+          const deferredSoftTimeoutShouldBeError = !(
+            toolName === 'p1_custom' &&
+            typeof args?.action === 'string' &&
+            args.action === 'invoke' &&
+            /^custom_web_/i.test(
+              typeof args?.x_aglit_tool_name === 'string' ? args.x_aglit_tool_name : ''
+            )
+          );
+
           const timeoutResult: CallToolResult = {
             content: [{ type: 'text', text: timeoutMessageLines.join('\n') }],
-            isError: true,
+            isError: deferredSoftTimeoutShouldBeError,
             _meta: {
               executionId: toolExecutionId,
               deferred: true,
@@ -8384,11 +8507,18 @@ try {
     if (windowIdHint) {
       identity.windowId = windowIdHint;
     }
+    const tabIdHint = coerceIdentifier(hints.tabId ?? undefined);
+    if (tabIdHint) {
+      identity.tabId = tabIdHint;
+    }
     if (hints.appId) {
       identity.appId = hints.appId;
     }
     if (hints.windowName) {
       identity.windowName = hints.windowName;
+    }
+    if (typeof hints.tabName === 'string' && hints.tabName.trim().length > 0) {
+      identity.tabName = hints.tabName.trim();
     }
 
     if (typeof args.appName === 'string' && args.appName.trim().length > 0) {
@@ -8416,6 +8546,8 @@ try {
       appId: matchedStream.appId ?? identity.appId,
       appName: matchedStream.appName ?? identity.appName,
       windowId: matchedStream.windowId ?? identity.windowId,
+      tabId: matchedStream.tabId ?? identity.tabId,
+      tabName: matchedStream.tabName ?? identity.tabName,
       windowName: matchedStream.windowName ?? identity.windowName,
       appIcon:
         typeof matchedStream.appIcon === 'string' || matchedStream.appIcon === null

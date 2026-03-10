@@ -1112,7 +1112,11 @@ export class TaskSchedulerService {
     const isChatSendMessage = node.config.toolId === TOOL_IDS.chat && action === 'send_message';
     const hadExplicitSessionId =
       Boolean(coerceOptionalString(toolArgs.sessionId)) ||
-      Boolean(coerceOptionalString(toolArgs.session_id));
+      Boolean(coerceOptionalString(toolArgs.session_id)) ||
+      Boolean(coerceOptionalString(toolArgs.createSessionId)) ||
+      Boolean(coerceOptionalString(toolArgs.create_session_id));
+    const implicitCreateSessionId =
+      isChatSendMessage && !hadExplicitSessionId ? context.sessionId : null;
     const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
     const suppressDesktopFocus = runtimeExecutionContext.suppressDesktopFocus === true;
     const openWindowedChat = suppressDesktopFocus ? false : taskExecution.openWindowedChat;
@@ -1121,8 +1125,12 @@ export class TaskSchedulerService {
       if (typeof toolArgs.focus !== 'boolean') {
         toolArgs.focus = hadExplicitSessionId ? openWindowedChat : !suppressDesktopFocus;
       }
-      if (!hadExplicitSessionId) {
-        toolArgs.sessionId = context.sessionId;
+      if (
+        implicitCreateSessionId &&
+        !coerceOptionalString(toolArgs.createSessionId) &&
+        !coerceOptionalString(toolArgs.create_session_id)
+      ) {
+        toolArgs.create_session_id = implicitCreateSessionId;
       }
     }
 
@@ -1132,11 +1140,14 @@ export class TaskSchedulerService {
         coerceOptionalString(runtimeExecutionContext.agentId) ??
         coerceOptionalString(toolArgs.agentId) ??
         coerceOptionalString(toolArgs.agent_id),
-      sessionId:
-        coerceOptionalString(runtimeExecutionContext.sessionId) ??
-        coerceOptionalString(toolArgs.sessionId) ??
-        coerceOptionalString(toolArgs.session_id) ??
-        context.sessionId,
+      sessionId: implicitCreateSessionId
+        ? 'hidden'
+        : (coerceOptionalString(runtimeExecutionContext.sessionId) ??
+          coerceOptionalString(toolArgs.sessionId) ??
+          coerceOptionalString(toolArgs.createSessionId) ??
+          coerceOptionalString(toolArgs.create_session_id) ??
+          coerceOptionalString(toolArgs.session_id) ??
+          context.sessionId),
       ...(typeof runtimeExecutionContext.userHidden === 'boolean'
         ? { userHidden: runtimeExecutionContext.userHidden }
         : {}),
@@ -1151,7 +1162,12 @@ export class TaskSchedulerService {
     };
 
     let ensuredTaskSessionId =
-      executionContext.sessionId ?? coerceOptionalString(toolArgs.sessionId) ?? context.sessionId;
+      coerceOptionalString(toolArgs.createSessionId) ??
+      coerceOptionalString(toolArgs.create_session_id) ??
+      coerceOptionalString(toolArgs.sessionId) ??
+      coerceOptionalString(toolArgs.session_id) ??
+      executionContext.sessionId ??
+      context.sessionId;
 
     if (!isChatSendMessage && !isNativeOpenUrl) {
       const seedAgentId = executionContext.agentId ?? 'root-agent';
@@ -1218,7 +1234,13 @@ export class TaskSchedulerService {
       }
     }
 
-    if (!coerceOptionalString(toolArgs.sessionId) && !coerceOptionalString(toolArgs.session_id)) {
+    if (
+      !isChatSendMessage &&
+      !coerceOptionalString(toolArgs.sessionId) &&
+      !coerceOptionalString(toolArgs.session_id) &&
+      !coerceOptionalString(toolArgs.createSessionId) &&
+      !coerceOptionalString(toolArgs.create_session_id)
+    ) {
       toolArgs.sessionId = ensuredTaskSessionId;
     }
 
@@ -1299,7 +1321,7 @@ export class TaskSchedulerService {
 
     const result = await this.toolsProviderService.executeTool(node.config.toolId, toolArgs, {
       ...executionContext,
-      sessionId: ensuredTaskSessionId,
+      sessionId: implicitCreateSessionId ? executionContext.sessionId : ensuredTaskSessionId,
     });
     const resultIsError = isToolError(result);
     const awaitFinalMessageRequested =

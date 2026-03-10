@@ -421,7 +421,25 @@ export class ChatTool extends ChatInvocationTool {
       typeof args.session_id === 'string' && args.session_id.trim().length > 0
         ? args.session_id.trim()
         : null;
-    const sessionId = explicitSessionId ?? this.resolveSessionId(undefined, context);
+    const explicitCreateSessionId =
+      typeof (args as { create_session_id?: string; createSessionId?: string })
+        .create_session_id === 'string' &&
+      (args as { create_session_id?: string }).create_session_id!.trim().length > 0
+        ? (args as { create_session_id?: string }).create_session_id!.trim()
+        : typeof (args as { createSessionId?: string }).createSessionId === 'string' &&
+            (args as { createSessionId?: string }).createSessionId!.trim().length > 0
+          ? (args as { createSessionId?: string }).createSessionId!.trim()
+          : null;
+    if (explicitSessionId && explicitCreateSessionId) {
+      return this.createErrorResult(
+        'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
+      );
+    }
+    const contextSessionId = this.resolveSessionId(undefined, context);
+    const sessionId =
+      explicitSessionId ??
+      explicitCreateSessionId ??
+      (contextSessionId && contextSessionId !== 'hidden' ? contextSessionId : null);
     const sessionPathForProvider =
       sessionId && sessionId !== 'hidden' ? this.getSessionPath(agentId, sessionId) : null;
     const provider = await this.resolveChatProvider({
@@ -478,7 +496,7 @@ export class ChatTool extends ChatInvocationTool {
           context,
           awaitResponse,
           awaitFinalMessage,
-          sessionId,
+          explicitCreateSessionId ?? undefined,
           focusRequested,
           requestedMode
         );
@@ -536,7 +554,25 @@ export class ChatTool extends ChatInvocationTool {
       typeof args.session_id === 'string' && args.session_id.trim().length > 0
         ? args.session_id.trim()
         : null;
-    const sessionId = explicitSessionId ?? this.resolveSessionId(undefined, context);
+    const explicitCreateSessionId =
+      typeof (args as { create_session_id?: string; createSessionId?: string })
+        .create_session_id === 'string' &&
+      (args as { create_session_id?: string }).create_session_id!.trim().length > 0
+        ? (args as { create_session_id?: string }).create_session_id!.trim()
+        : typeof (args as { createSessionId?: string }).createSessionId === 'string' &&
+            (args as { createSessionId?: string }).createSessionId!.trim().length > 0
+          ? (args as { createSessionId?: string }).createSessionId!.trim()
+          : null;
+    if (explicitSessionId && explicitCreateSessionId) {
+      return this.createErrorResult(
+        'Provide either session_id for an existing chat or create_session_id for a new chat, not both.'
+      );
+    }
+    const contextSessionId = this.resolveSessionId(undefined, context);
+    const sessionId =
+      explicitSessionId ??
+      explicitCreateSessionId ??
+      (contextSessionId && contextSessionId !== 'hidden' ? contextSessionId : null);
     let sessionPath: string;
     let createdSessionId = sessionId;
     let createdNewSession = false;
@@ -553,7 +589,11 @@ export class ChatTool extends ChatInvocationTool {
       if (hasConversationHistory) {
         sessionPath = this.assertSessionExists(agentId, sessionId);
       } else {
-        const created = await this.createNewSession(agentId, agentConfig, sessionId);
+        const created = await this.createNewSession(
+          agentId,
+          agentConfig,
+          explicitCreateSessionId ?? undefined
+        );
         createdSessionId = created.sessionId;
         sessionPath = created.sessionPath;
         createdNewSession = true;

@@ -39,6 +39,12 @@ export class UpdateHomeMusicTool extends BaseTool {
               },
               prompt: { type: 'string', description: 'Prompt used to generate the music.' },
               provider: { type: 'string', description: 'Provider used to generate the music.' },
+              sourceTypes: {
+                type: 'array',
+                description:
+                  'Optional ordered list of music source/provider labels to show in the UI, for example Suno or Spotify.',
+                items: { type: 'string' },
+              },
               title: { type: 'string', description: 'Title for the generated track.' },
               artist: { type: 'string', description: 'Optional artist/creator label for display.' },
               source: {
@@ -142,6 +148,13 @@ export class UpdateHomeMusicTool extends BaseTool {
           ...(prompt ? { prompt } : {}),
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
+            : {}),
+          ...(Array.isArray(candidate.sourceTypes)
+            ? {
+                sourceTypes: candidate.sourceTypes
+                  .map(value => (typeof value === 'string' ? value.trim() : ''))
+                  .filter(Boolean),
+              }
             : {}),
           ...(title ? { title } : {}),
           ...(typeof candidate.artist === 'string' && candidate.artist.trim().length > 0
