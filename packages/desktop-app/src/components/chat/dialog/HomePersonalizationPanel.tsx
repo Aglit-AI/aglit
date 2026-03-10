@@ -5,7 +5,7 @@ import { executeTool } from '@/hooks/useToolsAPI';
 import { usePageStore } from '@/stores/pageStore';
 import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigation';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomePersonalization } from '@aglit-ai/types';
 import { MapPin, Music4, Pause, Play, StepForward, X } from 'lucide-react';
@@ -17,6 +17,14 @@ import {
   HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
   type HomePersonalizationPlayMusicDetail,
 } from './homePersonalizationEvents';
+import {
+  type HomePersonalizationSourceDescriptor,
+  HomeSourceBadge,
+  HomeSourceChips,
+  buildGenerationPromptLabel,
+  collectBackgroundSourceDescriptors,
+  collectMusicSourceDescriptors,
+} from './homePersonalizationSourceDisplay';
 
 interface HomePersonalizationPanelProps {
   agentId: string;
@@ -36,10 +44,10 @@ type ResolvedBackgroundLayer = {
   filePath?: string;
   mediaType: 'image' | 'video';
   prompt?: string;
-  imageGenProvider?: string;
   locationLabel?: string;
   specialEventLabel?: string;
   originalPhotoAssetUrl?: string;
+  sources: HomePersonalizationSourceDescriptor[];
 };
 
 type ResolvedMusicTrack = {
@@ -52,6 +60,7 @@ type ResolvedMusicTrack = {
   assetUrl?: string;
   albumArtUrl?: string;
   originalAudioUrl?: string;
+  sources: HomePersonalizationSourceDescriptor[];
 };
 
 const toResolvedAssetUrl = (raw?: string | null): string | null => {
@@ -68,26 +77,6 @@ const normalizeText = (value?: string | null): string | undefined => {
   }
   const normalized = value.replace(/\s+/g, ' ').trim();
   return normalized || undefined;
-};
-
-const formatImageGenProvider = (value?: string | null): string | undefined => {
-  const normalized = normalizeText(value);
-  if (!normalized) {
-    return undefined;
-  }
-  if (/^chatgpt$/i.test(normalized)) {
-    return 'ChatGPT';
-  }
-  if (/^grok$/i.test(normalized)) {
-    return 'Grok';
-  }
-  if (/^gemini$/i.test(normalized)) {
-    return 'Gemini';
-  }
-  if (/^suno$/i.test(normalized)) {
-    return 'Suno';
-  }
-  return normalized;
 };
 
 const BACKGROUND_STYLE_SIGNAL_PATTERN =
@@ -257,13 +246,13 @@ export function HomePersonalizationPanel({
       filePath: activeBackground.filePath,
       mediaType: activeBackground.mediaType,
       prompt: normalizeText(activeBackground.prompt),
-      imageGenProvider: formatImageGenProvider(activeBackground.imageGenProvider),
       locationLabel: sanitizeDisplayLocationLabel(activeBackground.locationLabel) ?? undefined,
       specialEventLabel: normalizeText(activeBackground.specialEventLabel),
       originalPhotoAssetUrl:
         toResolvedAssetUrl(
           activeBackground.originalPhotoAssetUrl || activeBackground.originalPhotoFilePath
         ) ?? undefined,
+      sources: collectBackgroundSourceDescriptors(activeBackground),
     };
   }, [activeBackground, backgroundAssetUrl]);
   const musicTracks = useMemo<ResolvedMusicTrack[]>(() => {
@@ -296,6 +285,7 @@ export function HomePersonalizationPanel({
                   undefined,
               }
             : {}),
+          sources: collectMusicSourceDescriptors(item),
         };
       })
       .filter((item): item is ResolvedMusicTrack => item !== null);
@@ -524,14 +514,15 @@ export function HomePersonalizationPanel({
       : currentBackgroundLayer;
   const detailsBackgroundLayer = visibleBackgroundLayer ?? resolvedActiveBackground;
   const captionPrompt = visibleBackgroundLayer?.prompt;
-  const hasCaption = Boolean(captionPrompt);
+  const primaryBackgroundSource =
+    visibleBackgroundLayer?.sources[0] ?? detailsBackgroundLayer?.sources[0] ?? null;
+  const hasCaption = Boolean(captionPrompt || primaryBackgroundSource);
   const hasBackgroundDetails = Boolean(
-    activeBackground?.prompt ||
-    activeBackground?.imageGenProvider ||
-    activeBackground?.originalPhotoAssetUrl ||
-    activeBackground?.originalPhotoFilePath ||
-    activeBackground?.locationLabel ||
-    activeBackground?.specialEventLabel
+    detailsBackgroundLayer?.prompt ||
+    detailsBackgroundLayer?.originalPhotoAssetUrl ||
+    detailsBackgroundLayer?.locationLabel ||
+    detailsBackgroundLayer?.specialEventLabel ||
+    (detailsBackgroundLayer?.sources.length ?? 0) > 0
   );
   const waveformBars = [0.38, 0.6, 0.82, 0.54, 0.28, 0.7, 0.44, 0.76, 0.5, 0.34, 0.68, 0.42];
   const dynamicWaveformHeights = waveformBars.map((baseLevel, index) => {
@@ -696,348 +687,375 @@ export function HomePersonalizationPanel({
   };
 
   return (
-    <div className="fixed inset-0 overflow-hidden">
-      {previousBackgroundLayer ? (
-        <div
-          className="pointer-events-none absolute inset-0 ease-out"
-          style={{
-            opacity: currentBackgroundVisible ? 0 : 1,
-            transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
-            transform: currentBackgroundVisible ? 'scale(1.012)' : 'scale(1)',
-            transitionProperty: 'opacity, transform',
-          }}
-        >
-          {previousBackgroundLayer.mediaType === 'video' ? (
-            <SecureVideo
-              src={previousBackgroundLayer.assetUrl}
-              className="h-full w-full object-cover opacity-38"
-              muted
-              autoPlay
-              loop
-              playsInline
-              onError={() => markBackgroundBroken(previousBackgroundLayer)}
-            />
-          ) : (
-            <SecureImage
-              src={previousBackgroundLayer.assetUrl}
-              className="h-full w-full object-cover opacity-34"
-              alt=""
-              onError={() => markBackgroundBroken(previousBackgroundLayer)}
-            />
-          )}
-        </div>
-      ) : null}
-      {currentBackgroundLayer ? (
-        <div
-          className="pointer-events-none absolute inset-0 ease-out"
-          style={{
-            opacity: currentBackgroundVisible ? 1 : 0,
-            transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
-            transform: currentBackgroundVisible ? 'scale(1)' : 'scale(1.015)',
-            transitionProperty: 'opacity, transform',
-          }}
-        >
-          {currentBackgroundLayer.mediaType === 'video' ? (
-            <SecureVideo
-              src={currentBackgroundLayer.assetUrl}
-              className="h-full w-full object-cover opacity-48"
-              muted
-              autoPlay
-              loop
-              playsInline
-              onError={() => markBackgroundBroken(currentBackgroundLayer)}
-            />
-          ) : (
-            <SecureImage
-              src={currentBackgroundLayer.assetUrl}
-              className="h-full w-full object-cover opacity-42"
-              alt=""
-              onError={() => markBackgroundBroken(currentBackgroundLayer)}
-            />
-          )}
-        </div>
-      ) : null}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.1),transparent_34%),linear-gradient(180deg,rgba(15,23,42,0.08),rgba(15,23,42,0.56))]" />
-      {hasCaption ? (
-        <div className="pointer-events-auto absolute bottom-5 left-5 z-30 max-w-[min(38rem,calc(100%-2.75rem))] pr-4 sm:bottom-6 sm:left-6">
-          <div ref={backgroundDetailsBoundaryRef} className="relative inline-block max-w-full">
-            {hasBackgroundDetails && isBackgroundDetailsOpen ? (
-              <div className="absolute bottom-full left-0 mb-2">
-                <AnchoredDialog
-                  isOpen={true}
-                  onClose={() => setIsBackgroundDetailsOpen(false)}
-                  title=""
-                  widthClassName="w-[320px]"
-                  compact
-                  hideHeader
-                  bodyClassName={`${anchoredDialogTopSectionClassName} px-3 py-3`}
-                  secondaryAction={{
-                    label: isRemovingBackground ? 'Removing...' : 'Remove',
-                    onClick: () => void handleRemoveBackground(),
-                    disabled: isRemovingBackground,
-                  }}
-                  primaryAction={{
-                    label: isLaunchingBackgroundRemix ? 'Starting...' : 'Remix',
-                    onClick: () => void handleBackgroundRemix(),
-                    disabled: isLaunchingBackgroundRemix || isRemovingBackground,
-                  }}
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="dashboard-title text-sm font-semibold text-white">
-                          {buildBackgroundTitle(detailsBackgroundLayer)}
-                        </div>
-                        {detailsBackgroundLayer?.locationLabel ? (
-                          <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-slate-300">
-                            <MapPin className="h-3.5 w-3.5 text-sky-300/90" />
-                            <span>{detailsBackgroundLayer.locationLabel}</span>
-                          </div>
-                        ) : null}
-                        {detailsBackgroundLayer?.imageGenProvider ? (
-                          <div className="mt-1 text-[11px] text-slate-300">
-                            Generated with {detailsBackgroundLayer.imageGenProvider}
-                          </div>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white"
-                        onClick={() => setIsBackgroundDetailsOpen(false)}
-                        aria-label="Close dialog"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                    {detailsBackgroundLayer?.originalPhotoAssetUrl ? (
-                      <div className="overflow-hidden rounded-[16px] border border-slate-800/85 bg-slate-950/65">
-                        <SecureImage
-                          src={detailsBackgroundLayer.originalPhotoAssetUrl}
-                          className="h-36 w-full object-contain bg-slate-950/35"
-                          alt="Original photo"
-                          onError={event => {
-                            event.currentTarget.style.display = 'none';
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                    {detailsBackgroundLayer?.prompt ? (
-                      <div>
-                        <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-sky-300/90">
-                          Prompt
-                        </div>
-                        <p className="mt-1.5 text-[12px] leading-5 text-slate-200">
-                          {detailsBackgroundLayer.prompt}
-                        </p>
-                      </div>
-                    ) : null}
-                  </div>
-                </AnchoredDialog>
-              </div>
-            ) : null}
-            <button
-              type="button"
-              className="max-w-full text-left"
-              onClick={() => {
-                if (hasBackgroundDetails) {
-                  setIsBackgroundDetailsOpen(open => !open);
-                }
-              }}
-            >
-              <p className="line-clamp-3 text-[clamp(10px,0.9vw,12px)] font-normal italic leading-[1.65] text-white/88 underline decoration-white/25 underline-offset-4 transition hover:text-white [text-shadow:0_8px_26px_rgba(2,6,23,0.82)]">
-                {captionPrompt}
-              </p>
-            </button>
+    <Fragment>
+      <div className="fixed inset-0 overflow-hidden pointer-events-none">
+        {previousBackgroundLayer ? (
+          <div
+            className="pointer-events-none absolute inset-0 ease-out"
+            style={{
+              opacity: currentBackgroundVisible ? 0 : 1,
+              transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+              transform: currentBackgroundVisible ? 'scale(1.012)' : 'scale(1)',
+              transitionProperty: 'opacity, transform',
+            }}
+          >
+            {previousBackgroundLayer.mediaType === 'video' ? (
+              <SecureVideo
+                src={previousBackgroundLayer.assetUrl}
+                className="h-full w-full object-cover opacity-38"
+                muted
+                autoPlay
+                loop
+                playsInline
+                onError={() => markBackgroundBroken(previousBackgroundLayer)}
+              />
+            ) : (
+              <SecureImage
+                src={previousBackgroundLayer.assetUrl}
+                className="h-full w-full object-cover opacity-34"
+                alt=""
+                onError={() => markBackgroundBroken(previousBackgroundLayer)}
+              />
+            )}
           </div>
-        </div>
-      ) : null}
-      {activeTrack ? (
-        <div className="pointer-events-auto absolute bottom-4 right-4 z-40 sm:bottom-6 sm:right-6">
-          <div className="pointer-events-auto transition-transform duration-200">
-            <div ref={musicDetailsBoundaryRef} className="relative">
-              {isMusicDetailsOpen ? (
-                <div className="absolute bottom-full right-0 mb-2">
+        ) : null}
+        {currentBackgroundLayer ? (
+          <div
+            className="pointer-events-none absolute inset-0 ease-out"
+            style={{
+              opacity: currentBackgroundVisible ? 1 : 0,
+              transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+              transform: currentBackgroundVisible ? 'scale(1)' : 'scale(1.015)',
+              transitionProperty: 'opacity, transform',
+            }}
+          >
+            {currentBackgroundLayer.mediaType === 'video' ? (
+              <SecureVideo
+                src={currentBackgroundLayer.assetUrl}
+                className="h-full w-full object-cover opacity-48"
+                muted
+                autoPlay
+                loop
+                playsInline
+                onError={() => markBackgroundBroken(currentBackgroundLayer)}
+              />
+            ) : (
+              <SecureImage
+                src={currentBackgroundLayer.assetUrl}
+                className="h-full w-full object-cover opacity-42"
+                alt=""
+                onError={() => markBackgroundBroken(currentBackgroundLayer)}
+              />
+            )}
+          </div>
+        ) : null}
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.1),transparent_34%),linear-gradient(180deg,rgba(15,23,42,0.08),rgba(15,23,42,0.56))]" />
+      </div>
+      <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
+        {hasCaption ? (
+          <div className="pointer-events-auto absolute bottom-5 left-5 z-30 w-[min(38rem,calc(100vw-2.75rem))] pr-4 sm:bottom-6 sm:left-6">
+            <div ref={backgroundDetailsBoundaryRef} className="relative max-w-full">
+              {hasBackgroundDetails && isBackgroundDetailsOpen ? (
+                <div className="absolute bottom-full left-0 z-40 mb-2">
                   <AnchoredDialog
                     isOpen={true}
-                    onClose={() => setIsMusicDetailsOpen(false)}
+                    onClose={() => setIsBackgroundDetailsOpen(false)}
                     title=""
-                    widthClassName="w-[340px]"
+                    widthClassName="w-[320px]"
+                    className="relative z-40"
                     compact
                     hideHeader
                     bodyClassName={`${anchoredDialogTopSectionClassName} px-3 py-3`}
                     secondaryAction={{
-                      label: isRemovingMusic ? 'Removing...' : 'Remove',
-                      onClick: () => void handleRemoveMusic(),
-                      disabled: isRemovingMusic,
+                      label: isRemovingBackground ? 'Removing...' : 'Remove',
+                      onClick: () => void handleRemoveBackground(),
+                      disabled: isRemovingBackground,
+                    }}
+                    primaryAction={{
+                      label: isLaunchingBackgroundRemix ? 'Starting...' : 'Remix',
+                      onClick: () => void handleBackgroundRemix(),
+                      disabled: isLaunchingBackgroundRemix || isRemovingBackground,
                     }}
                   >
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-semibold text-white">
-                            {activeTrack.title}
+                          <div className="dashboard-title text-sm font-semibold text-white">
+                            {buildBackgroundTitle(detailsBackgroundLayer)}
                           </div>
-                          {activeTrack.artist ? (
-                            <div className="mt-1 text-[11px] text-slate-300">
-                              {activeTrack.artist}
+                          {detailsBackgroundLayer?.locationLabel ? (
+                            <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+                              <MapPin className="h-3.5 w-3.5 text-sky-300/90" />
+                              <span>{detailsBackgroundLayer.locationLabel}</span>
                             </div>
                           ) : null}
+                          <HomeSourceChips
+                            sources={detailsBackgroundLayer?.sources}
+                            className="mt-2"
+                          />
                         </div>
                         <button
                           type="button"
                           className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white"
-                          onClick={() => setIsMusicDetailsOpen(false)}
+                          onClick={() => setIsBackgroundDetailsOpen(false)}
                           aria-label="Close dialog"
                         >
                           <X className="h-4 w-4" />
                         </button>
                       </div>
-                      {activeTrack.albumArtUrl ? (
-                        <div className="overflow-hidden rounded-[18px] border border-slate-800/85 bg-slate-950/65">
+                      {detailsBackgroundLayer?.originalPhotoAssetUrl ? (
+                        <div className="overflow-hidden rounded-[16px] border border-slate-800/85 bg-slate-950/65">
                           <SecureImage
-                            src={activeTrack.albumArtUrl}
-                            className="h-32 w-full object-cover"
-                            alt={activeTrack.title}
+                            src={detailsBackgroundLayer.originalPhotoAssetUrl}
+                            className="h-36 w-full object-contain bg-slate-950/35"
+                            alt="Original photo"
+                            onError={event => {
+                              event.currentTarget.style.display = 'none';
+                            }}
                           />
                         </div>
                       ) : null}
-                      {activeTrack.prompt ? (
+                      {detailsBackgroundLayer?.prompt ? (
                         <div>
-                          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-sky-300/90">
-                            Prompt
+                          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-sky-300/90">
+                            {buildGenerationPromptLabel(detailsBackgroundLayer?.sources[0] ?? null)}
                           </div>
-                          <p className="mt-2 text-[12px] leading-5 text-slate-200">
-                            {activeTrack.prompt}
+                          <p className="mt-1.5 text-[12px] leading-5 text-slate-200">
+                            {detailsBackgroundLayer.prompt}
                           </p>
-                        </div>
-                      ) : null}
-                      {activeTrack.originalAudioUrl ? (
-                        <div>
-                          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-sky-300/90">
-                            Original audio clip
-                          </div>
-                          <SecureAudio
-                            src={activeTrack.originalAudioUrl}
-                            controls
-                            preload="metadata"
-                            className="mt-3 w-full"
-                          />
                         </div>
                       ) : null}
                     </div>
                   </AnchoredDialog>
                 </div>
               ) : null}
-              <div className="relative flex min-w-[248px] max-w-[312px] items-center gap-3 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))] px-3 py-2.5 shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px]">
-                <>
-                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-slate-950/28">
-                    {activeTrack.albumArtUrl ? (
-                      <SecureImage
-                        src={activeTrack.albumArtUrl}
-                        alt={activeTrack.title}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.35),transparent_40%),linear-gradient(135deg,rgba(15,23,42,0.75),rgba(30,41,59,0.42))]">
-                        <Music4 className="h-4 w-4 text-white/88" />
+              <button
+                type="button"
+                className="group flex w-full max-w-full items-start gap-2 text-left"
+                onClick={() => {
+                  if (hasBackgroundDetails) {
+                    setIsBackgroundDetailsOpen(open => !open);
+                  }
+                }}
+              >
+                <HomeSourceBadge
+                  source={primaryBackgroundSource}
+                  showLabel={false}
+                  className="mt-[1px] shrink-0 text-white/78"
+                />
+                {captionPrompt ? (
+                  <span className="min-w-0 flex-1 line-clamp-3 text-[clamp(10px,0.9vw,12px)] font-normal italic leading-[1.65] text-white/88 underline decoration-white/25 underline-offset-4 transition group-hover:text-white [text-shadow:0_8px_26px_rgba(2,6,23,0.82)]">
+                    {captionPrompt}
+                  </span>
+                ) : null}
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {activeTrack ? (
+          <div className="pointer-events-auto absolute bottom-4 right-4 z-40 sm:bottom-6 sm:right-6">
+            <div className="pointer-events-auto transition-transform duration-200">
+              <div ref={musicDetailsBoundaryRef} className="relative">
+                {isMusicDetailsOpen ? (
+                  <div className="absolute bottom-full right-0 mb-2">
+                    <AnchoredDialog
+                      isOpen={true}
+                      onClose={() => setIsMusicDetailsOpen(false)}
+                      title=""
+                      widthClassName="w-[340px]"
+                      compact
+                      hideHeader
+                      bodyClassName={`${anchoredDialogTopSectionClassName} px-3 py-3`}
+                      secondaryAction={{
+                        label: isRemovingMusic ? 'Removing...' : 'Remove',
+                        onClick: () => void handleRemoveMusic(),
+                        disabled: isRemovingMusic,
+                      }}
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold text-white">
+                              {activeTrack.title}
+                            </div>
+                            {activeTrack.artist ? (
+                              <div className="mt-1 text-[11px] text-slate-300">
+                                {activeTrack.artist}
+                              </div>
+                            ) : null}
+                            <HomeSourceChips sources={activeTrack.sources} className="mt-2" />
+                          </div>
+                          <button
+                            type="button"
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white"
+                            onClick={() => setIsMusicDetailsOpen(false)}
+                            aria-label="Close dialog"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                        {activeTrack.albumArtUrl ? (
+                          <div className="overflow-hidden rounded-[18px] border border-slate-800/85 bg-slate-950/65">
+                            <SecureImage
+                              src={activeTrack.albumArtUrl}
+                              className="h-32 w-full object-cover"
+                              alt={activeTrack.title}
+                            />
+                          </div>
+                        ) : null}
+                        {activeTrack.prompt ? (
+                          <div>
+                            <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-sky-300/90">
+                              {buildGenerationPromptLabel(activeTrack.sources[0] ?? null)}
+                            </div>
+                            <p className="mt-2 text-[12px] leading-5 text-slate-200">
+                              {activeTrack.prompt}
+                            </p>
+                          </div>
+                        ) : null}
+                        {activeTrack.originalAudioUrl ? (
+                          <div>
+                            <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-sky-300/90">
+                              Original audio clip
+                            </div>
+                            <SecureAudio
+                              src={activeTrack.originalAudioUrl}
+                              controls
+                              preload="metadata"
+                              className="mt-3 w-full"
+                            />
+                          </div>
+                        ) : null}
                       </div>
-                    )}
+                    </AnchoredDialog>
                   </div>
-                  <button
-                    type="button"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/28 text-white/82 transition hover:bg-slate-950/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    onClick={() => void handleTogglePlayback()}
-                    disabled={audioLoadFailed}
-                    aria-label={
-                      isPlaying ? `Pause ${activeTrack.title}` : `Play ${activeTrack.title}`
-                    }
-                  >
-                    {isPlaying ? (
-                      <Pause className="h-3.5 w-3.5" />
-                    ) : (
-                      <Play className="ml-[1px] h-3.5 w-3.5" />
-                    )}
-                  </button>
-                  {musicTracks.length > 1 ? (
+                ) : null}
+                <div className="relative flex min-w-[248px] max-w-[312px] items-center gap-3 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))] px-3 py-2.5 shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px]">
+                  <>
+                    <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-slate-950/28">
+                      {activeTrack.albumArtUrl ? (
+                        <SecureImage
+                          src={activeTrack.albumArtUrl}
+                          alt={activeTrack.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.35),transparent_40%),linear-gradient(135deg,rgba(15,23,42,0.75),rgba(30,41,59,0.42))]">
+                          {activeTrack.sources[0]?.iconSrc ? (
+                            <img
+                              src={activeTrack.sources[0].iconSrc}
+                              alt=""
+                              className="h-4 w-4 object-contain"
+                            />
+                          ) : (
+                            <Music4 className="h-4 w-4 text-white/88" />
+                          )}
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/24 text-white/62 transition hover:bg-slate-950/36 hover:text-white/88"
-                      onClick={() => void handleNextTrack()}
-                      aria-label="Next generated song"
-                    >
-                      <StepForward className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 text-left"
-                    onClick={() => setIsMusicDetailsOpen(open => !open)}
-                  >
-                    <div className="truncate text-[11px] font-semibold text-white/92 underline decoration-white/20 underline-offset-4">
-                      {activeTrack.title}
-                    </div>
-                    <div
-                      className="mt-1.5 flex h-[16px] items-end gap-[3px]"
-                      aria-label={activeTrack.title}
-                    >
-                      {waveformBars.map((level, index) => (
-                        <span
-                          key={`${activeTrack.key}-wave-${index}`}
-                          className="w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92 transition-[height,opacity] duration-150 ease-out"
-                          style={{
-                            height: `${dynamicWaveformHeights[index] ?? Math.round(7 + level * 12)}px`,
-                            opacity: audioLoadFailed
-                              ? 0.2
-                              : pendingPlayback
-                                ? 0.45
-                                : 0.62 + level * 0.28,
-                            animationDelay: `${index * 55}ms`,
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </button>
-                </>
-                <SecureAudio
-                  ref={audioRef}
-                  src={activeTrack.audioUrl}
-                  preload="auto"
-                  className="pointer-events-none absolute h-0 w-0 opacity-0"
-                  onEnded={handleTrackEnded}
-                  onPause={() => setIsPlaying(false)}
-                  onPlay={() => setIsPlaying(true)}
-                  onLoadedMetadata={() => {
-                    setIsAudioReady(true);
-                    setAudioLoadFailed(false);
-                  }}
-                  onCanPlay={() => {
-                    setIsAudioReady(true);
-                    setAudioLoadFailed(false);
-                    if (!pendingPlayback) {
-                      return;
-                    }
-                    void audioRef.current?.play().then(
-                      () => {
-                        setPendingPlayback(false);
-                        setIsPlaying(true);
-                      },
-                      () => {
-                        setIsPlaying(false);
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/28 text-white/82 transition hover:bg-slate-950/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => void handleTogglePlayback()}
+                      disabled={audioLoadFailed}
+                      aria-label={
+                        isPlaying ? `Pause ${activeTrack.title}` : `Play ${activeTrack.title}`
                       }
-                    );
-                  }}
-                  onError={() => {
-                    setAudioLoadFailed(true);
-                    setIsAudioReady(false);
-                    setPendingPlayback(false);
-                    setIsPlaying(false);
-                  }}
-                />
+                    >
+                      {isPlaying ? (
+                        <Pause className="h-3.5 w-3.5" />
+                      ) : (
+                        <Play className="ml-[1px] h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    {musicTracks.length > 1 ? (
+                      <button
+                        type="button"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/24 text-white/62 transition hover:bg-slate-950/36 hover:text-white/88"
+                        onClick={() => void handleNextTrack()}
+                        aria-label="Next generated song"
+                      >
+                        <StepForward className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      onClick={() => setIsMusicDetailsOpen(open => !open)}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <HomeSourceBadge
+                          source={activeTrack.sources[0] ?? null}
+                          showLabel={false}
+                          className="shrink-0"
+                        />
+                        <div className="truncate text-[11px] font-semibold text-white/92 underline decoration-white/20 underline-offset-4">
+                          {activeTrack.title}
+                        </div>
+                      </div>
+                      <div
+                        className="mt-1.5 flex h-[16px] items-end gap-[3px]"
+                        aria-label={activeTrack.title}
+                      >
+                        {waveformBars.map((level, index) => (
+                          <span
+                            key={`${activeTrack.key}-wave-${index}`}
+                            className="w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92 transition-[height,opacity] duration-150 ease-out"
+                            style={{
+                              height: `${dynamicWaveformHeights[index] ?? Math.round(7 + level * 12)}px`,
+                              opacity: audioLoadFailed
+                                ? 0.2
+                                : pendingPlayback
+                                  ? 0.45
+                                  : 0.62 + level * 0.28,
+                              animationDelay: `${index * 55}ms`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </button>
+                  </>
+                  <SecureAudio
+                    ref={audioRef}
+                    src={activeTrack.audioUrl}
+                    preload="auto"
+                    className="pointer-events-none absolute h-0 w-0 opacity-0"
+                    onEnded={handleTrackEnded}
+                    onPause={() => setIsPlaying(false)}
+                    onPlay={() => setIsPlaying(true)}
+                    onLoadedMetadata={() => {
+                      setIsAudioReady(true);
+                      setAudioLoadFailed(false);
+                    }}
+                    onCanPlay={() => {
+                      setIsAudioReady(true);
+                      setAudioLoadFailed(false);
+                      if (!pendingPlayback) {
+                        return;
+                      }
+                      void audioRef.current?.play().then(
+                        () => {
+                          setPendingPlayback(false);
+                          setIsPlaying(true);
+                        },
+                        () => {
+                          setIsPlaying(false);
+                        }
+                      );
+                    }}
+                    onError={() => {
+                      setAudioLoadFailed(true);
+                      setIsAudioReady(false);
+                      setPendingPlayback(false);
+                      setIsPlaying(false);
+                    }}
+                  />
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </Fragment>
   );
 }

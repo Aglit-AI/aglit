@@ -16,10 +16,12 @@ jest.mock('../../../core/desktop-automation-service', () => {
 
 jest.mock('../../../core/window/window-management-service', () => ({
   getWindowById: jest.fn(),
+  getAppIconBase64: jest.fn(),
 }));
 
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
+import { getAppIconBase64 } from '../../../core/window/window-management-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from './base-browser-tool';
@@ -96,6 +98,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
     const context = { agentId: 'agent-1', sessionId: 'session-1' } as ToolExecutionContext;
 
     try {
+      (getAppIconBase64 as jest.Mock).mockResolvedValue('chrome-icon-data');
       await tool.execute({ agentId: 'agent-1', windowId: 'browser-tab:644907453' }, context);
 
       expect(browserService.triggerBackgroundCapture).toHaveBeenCalledTimes(1);
@@ -120,7 +123,9 @@ describe('BaseBrowserTool extension stream metadata', () => {
       expect(payload.streamId).toBe('browser-tab:644907453');
       expect(payload.toolResult._meta?.streamId).toBe('browser-tab:644907453');
       expect(payload.toolResult._meta?.appId).toBe('com.google.Chrome');
+      expect(payload.toolResult._meta?.appIcon).toBe('chrome-icon-data');
       expect(payload.toolResult._meta?.windowId).toBe('644907453');
+      expect(payload.toolResult.metadata?.appIcon).toBe('chrome-icon-data');
     } finally {
       resolveSpy.mockRestore();
     }

@@ -8,7 +8,7 @@ import type { BrowserToolMetadata } from '../../../core/browser/browser-automati
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { getWindowById } from '../../../core/window/window-management-service';
+import { getAppIconBase64, getWindowById } from '../../../core/window/window-management-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
@@ -953,6 +953,22 @@ export abstract class BaseBrowserTool extends BaseTool {
         return annotatedResult;
       }
 
+      let appIcon =
+        (meta && typeof meta.appIcon === 'string' && meta.appIcon.trim().length > 0
+          ? meta.appIcon.trim()
+          : undefined) ||
+        ((annotatedResult.metadata as Record<string, unknown> | undefined)?.appIcon &&
+        typeof (annotatedResult.metadata as Record<string, unknown>).appIcon === 'string'
+          ? ((annotatedResult.metadata as Record<string, unknown>).appIcon as string).trim()
+          : undefined);
+      if (!appIcon) {
+        try {
+          appIcon = (await getAppIconBase64(appId)) ?? undefined;
+        } catch (iconError) {
+          console.warn(`[BaseBrowserTool] Failed to resolve app icon for ${appId}:`, iconError);
+        }
+      }
+
       const streamId = isExtensionSession
         ? extensionStreamWindowId
           ? this.browserService.getExtensionStreamId(extensionStreamWindowId)
@@ -970,6 +986,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         annotatedResult.metadata = {};
       }
       (annotatedResult.metadata as Record<string, unknown>).appId = appId;
+      if (appIcon) {
+        (annotatedResult.metadata as Record<string, unknown>).appIcon = appIcon;
+      }
       (annotatedResult.metadata as Record<string, unknown>).windowId = metadataWindowId;
       if (electronIdentity.appName) {
         (annotatedResult.metadata as Record<string, unknown>).appName = electronIdentity.appName;
@@ -978,6 +997,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
       }
       (annotatedResult._meta as Record<string, unknown>).appId = appId;
+      if (appIcon) {
+        (annotatedResult._meta as Record<string, unknown>).appIcon = appIcon;
+      }
       (annotatedResult._meta as Record<string, unknown>).windowId = metadataWindowId;
       if (electronIdentity.appName) {
         (annotatedResult._meta as Record<string, unknown>).appName = electronIdentity.appName;
