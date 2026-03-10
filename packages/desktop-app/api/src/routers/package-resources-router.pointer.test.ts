@@ -1240,6 +1240,61 @@ describe('package-resources router pointer mode', () => {
     });
   });
 
+  it('resolves relative company logos from the package root when defaults do not include the asset', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const metadataPath = path.join(packagePath, 'dist', 'defaults', 'metadata.json');
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
+    metadata.slug = 'scale-ai-aglit';
+    metadata.displayName = 'Scale AI';
+    metadata.companyId = 'scale.com';
+    metadata.companyName = 'Scale AI';
+    metadata.companyLogoUrl = 'assets/company-logo.png';
+    fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
+
+    const assetsDir = path.join(packagePath, 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(assetsDir, 'company-logo.png'),
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmM8AAAAASUVORK5CYII=',
+        'base64'
+      )
+    );
+
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+    });
+
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+
+    const referenceId = importResponse.body.reference?.id;
+    expect(typeof referenceId).toBe('string');
+
+    const iconResponse = await request(app).get(
+      `/system/package-resources/references/${referenceId}/icon`
+    );
+    expect(iconResponse.status).toBe(200);
+    expect(iconResponse.headers['content-type']).toMatch(/^image\//);
+  });
+
   it('creates and resolves per-reference API keys using ApiKeyService', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));

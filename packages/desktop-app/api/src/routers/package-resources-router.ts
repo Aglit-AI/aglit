@@ -1884,11 +1884,11 @@ function resolveReferenceIconPath(
   const allowedRoots = Array.from(
     new Set(
       [
-        context?.defaultsRoot,
         context?.packageRoot,
-        reference.defaultsRoot,
-        reference.packageRoot,
         reference.sourceType === 'local_path' ? reference.sourcePath : undefined,
+        context?.defaultsRoot,
+        reference.packageRoot,
+        reference.defaultsRoot,
       ]
         .map(root => (typeof root === 'string' ? root.trim() : ''))
         .filter(root => root.length > 0)
@@ -3504,7 +3504,8 @@ function buildLocalReferenceDedupKey(record: PackageReferenceRecord): string | n
 }
 
 async function listReferences(
-  storageManager: FileStorageManager
+  storageManager: FileStorageManager,
+  options?: { includeInternal?: boolean }
 ): Promise<PackageReferenceRecord[]> {
   await ensureWorkspacePackageReferencesDiscovered(storageManager);
 
@@ -3656,7 +3657,7 @@ async function listReferences(
   }
 
   return [...passthrough, ...Array.from(dedupedLocals.values())]
-    .filter(record => !isInternalReferenceRecord(record))
+    .filter(record => (options?.includeInternal ? true : !isInternalReferenceRecord(record)))
     .sort((a, b) => parseReferenceRecency(b) - parseReferenceRecency(a));
 }
 
@@ -5285,8 +5286,13 @@ export function createPackageResourcesRouter(
     {
       path: '/references',
       method: 'GET',
-      handler: async (_req: Request, res: Response) => {
-        const references = await listReferences(storageManager);
+      handler: async (req: Request, res: Response) => {
+        const includeInternalRaw = Array.isArray(req.query?.includeInternal)
+          ? req.query?.includeInternal[0]
+          : req.query?.includeInternal;
+        const includeInternal =
+          includeInternalRaw === '1' || includeInternalRaw === 'true';
+        const references = await listReferences(storageManager, { includeInternal });
         res.json({
           success: true,
           references,
