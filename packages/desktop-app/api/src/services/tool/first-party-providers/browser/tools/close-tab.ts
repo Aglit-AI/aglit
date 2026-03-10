@@ -91,7 +91,11 @@ export class CloseTabTool extends BaseBrowserTool {
       const result = await this.browserService.closePage(sessionId, tabIndex, { tabId });
 
       // Get updated tab list
-      const tabs = await this.browserService.getAllPages(sessionId);
+      const tabs = await this.browserService.getAllPages(sessionId, { includeAllWindows: true });
+      const activeTab = tabs.find(tab => tab.isActive);
+      const resolvedWindowId =
+        typeof activeTab?.windowId === 'number' ? String(activeTab.windowId) : windowId;
+      const resolvedTabId = typeof activeTab?.tabId === 'number' ? activeTab.tabId : tabId;
 
       const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;
       const summary: CallToolResult = {
@@ -102,7 +106,7 @@ export class CloseTabTool extends BaseBrowserTool {
 
 **Closed Tab**: ${tabLabel}
 **Remaining Tabs**: ${result.remainingPages}
-**Browser ID**: ${windowId}
+**Browser ID**: ${resolvedWindowId}
 
 ${result.remainingPages > 0 ? 'Browser session continues with remaining tabs.' : 'All tabs have been closed.'}
 
@@ -113,10 +117,10 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
         isError: false,
         _meta: {
           sessionId,
-          windowId,
-          action: 'close',
+          windowId: resolvedWindowId,
+          action: 'close_tab',
           closedTabIndex: tabIndex,
-          tabId,
+          tabId: resolvedTabId,
           result,
           tabs,
         },
@@ -124,7 +128,7 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
       return {
         result: summary,
         sessionId,
-        captureUrl: tabs.find(tab => tab.isActive)?.url ?? session?.page.url() ?? '',
+        captureUrl: activeTab?.url ?? session?.page.url() ?? '',
       };
     } catch (error) {
       const failedTabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;

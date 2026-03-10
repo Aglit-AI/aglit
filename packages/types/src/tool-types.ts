@@ -29,6 +29,8 @@ export interface AglitToolRequestMeta extends RequestMeta {
   toolContext?: AgentToolContext;
   /** Parent custom tool ID for internal child-tool calls emitted by a running custom tool */
   internalCustomToolId?: string;
+  /** Optional caller-supplied execution ID for deterministic tool-use tracking */
+  requestedToolExecutionId?: string;
   /**
    * Security settings fallback. Only used when toolContext exists but
    * doesn't have its own securitySettings. Prefer setting securitySettings
@@ -56,6 +58,10 @@ export interface ToolResultMeta {
    * If you're debugging live stream proof issues, ensure this is set correctly.
    */
   windowId?: string;
+  /** Browser tab ID for tab-scoped browser operations (extension providers often emit numeric IDs) */
+  tabId?: string | number;
+  /** Browser tab title/name when available */
+  tabName?: string;
 
   /** Unique identifier for this tool execution (matches ToolExecutionRecord.id) */
   executionId?: string;
@@ -305,6 +311,10 @@ export const TOOL_ICON_DEBUGGER =
 export const TOOL_ICON_ASSET =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cGF0aCBkPSJNMzIgMTRMMTIgMjZ2MTJsMjAgMTIgMjAtMTJWMjZMMzIgMTR6IiBzdHJva2U9IiNGQkJGMjQiIHN0cm9rZS13aWR0aD0iMyIgZmlsbD0iIzFFMjkzQiIvPjxwYXRoIGQ9Ik0xMiAyNmwyMCAxMiAyMC0xMk0zMiAzOHYxMiIgc3Ryb2tlPSIjRkJCRjI0IiBzdHJva2Utd2lkdGg9IjMiLz48L3N2Zz4=';
 
+/** Task/todo tool icon (checklist) */
+export const TOOL_ICON_TASK =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cmVjdCB4PSIxNyIgeT0iMTYiIHdpZHRoPSIzMCIgaGVpZ2h0PSIzMiIgcng9IjYiIHN0cm9rZT0iIzM0RDM5OSIgc3Ryb2tlLXdpZHRoPSIzIi8+PHBhdGggZD0iTTI0IDI5bDMgM2w1LTYiIHN0cm9rZT0iIzM0RDM5OSIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMzYgMjhoNCIgc3Ryb2tlPSIjOTRBN0I4IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxwYXRoIGQ9Ik0yNCAzOWwzIDNsNS02IiBzdHJva2U9IiMzNEQzOTkiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PHBhdGggZD0iTTM2IDM4aDQiIHN0cm9rZT0iIzk0QTdCOCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4=';
+
 /** JS Debug tool icon (code brackets with play) */
 export const TOOL_ICON_CODE_DEBUGGER =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cGF0aCBkPSJNMjAgMThsLTggMTQgOCAxNCIgc3Ryb2tlPSIjRkJCRjI0IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Ik00NCAxOGw4IDE0LTggMTQiIHN0cm9rZT0iI0ZCQkYyNCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMjggNDRsMTItOCIgc3Ryb2tlPSIjRkJCRjI0IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==';
@@ -320,7 +330,29 @@ export const TOOL_CATEGORY_ICONS: Record<string, string> = {
   image: TOOL_ICON_IMAGE,
   debugger: TOOL_ICON_DEBUGGER,
   asset: TOOL_ICON_ASSET,
+  task: TOOL_ICON_TASK,
   'code-debugger': TOOL_ICON_CODE_DEBUGGER,
+};
+
+const resolveWebsiteFaviconUrl = (website?: string | null): string | null => {
+  if (typeof website !== 'string') {
+    return null;
+  }
+  const trimmed = website.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const url = new URL(withScheme);
+    const domain = url.hostname.trim().toLowerCase();
+    if (!domain) {
+      return null;
+    }
+    return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -354,6 +386,16 @@ export function deriveToolIcon(toolName?: string | null): string | null {
     if (normalized.includes('agent')) {
       return TOOL_ICON_AGENT;
     }
+  }
+
+  if (
+    normalized === 'p1_todo' ||
+    normalized.includes('todo') ||
+    normalized.endsWith('_task') ||
+    normalized.includes('_task_') ||
+    normalized.includes('task')
+  ) {
+    return TOOL_ICON_TASK;
   }
 
   // Browser tools
@@ -429,11 +471,31 @@ export function resolveToolIcon(
     }
     return null;
   };
+  const extractString = (
+    record: Record<string, unknown> | null | undefined,
+    key: string
+  ): string | null => {
+    if (!record || typeof record !== 'object') {
+      return null;
+    }
+    const value = record[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+    return null;
+  };
 
   // 1. Check metadata appIcon
   const metadataIcon = extractIcon(metadata);
   if (metadataIcon) {
     return metadataIcon;
+  }
+  const metadataWebsite = extractString(metadata, 'website');
+  if (metadataWebsite) {
+    const websiteIcon = resolveWebsiteFaviconUrl(metadataWebsite);
+    if (websiteIcon) {
+      return websiteIcon;
+    }
   }
 
   // 2. Check result._meta appIcon
@@ -447,6 +509,22 @@ export function resolveToolIcon(
   const resultIcon = extractIcon(resultMeta);
   if (resultIcon) {
     return resultIcon;
+  }
+  const resultWebsite = extractString(resultMeta, 'website');
+  if (resultWebsite) {
+    const websiteIcon = resolveWebsiteFaviconUrl(resultWebsite);
+    if (websiteIcon) {
+      return websiteIcon;
+    }
+  }
+
+  const resolvedToolId =
+    extractString(metadata, 'resolvedToolId') || extractString(resultMeta, 'resolvedToolId');
+  if (resolvedToolId && resolvedToolId !== toolName) {
+    const resolvedToolIcon = deriveToolIcon(resolvedToolId);
+    if (resolvedToolIcon) {
+      return resolvedToolIcon;
+    }
   }
 
   // 3. Derive from tool name

@@ -6,17 +6,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { INPUT_ELEMENT_SELECTORS } from '../constants';
 
-const parseTabId = (value?: string | number | null): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const parsed = Number(value.trim());
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
-};
-
 const MAX_SELECTOR_LENGTH = 1000;
 const DEFAULT_MATCH_INDEX = 0;
 
@@ -400,16 +389,18 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     }
 
     const shortcutCandidates =
-      process.platform === 'darwin'
-        ? ['Meta+K', 'Control+K', '/']
-        : ['Control+K', 'Meta+K', '/'];
+      process.platform === 'darwin' ? ['Meta+K', 'Control+K', '/'] : ['Control+K', 'Meta+K', '/'];
 
     for (const shortcut of shortcutCandidates) {
       try {
-        const shortcutResult = await this.browserService.typeWithSpecialKeys(options.sessionId, '', {
-          specialKeys: [shortcut],
-          tabId: options.tabId,
-        });
+        const shortcutResult = await this.browserService.typeWithSpecialKeys(
+          options.sessionId,
+          '',
+          {
+            specialKeys: [shortcut],
+            tabId: options.tabId,
+          }
+        );
         if (shortcutResult?.success !== false) {
           return {
             triggered: true,
@@ -478,7 +469,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
-    const resolvedTabId = this.getTabId(args) ?? parseTabId(resolvedWindowId);
+    const resolvedTabId = this.getTabId(args);
     const selector = typeof args?.selector === 'string' ? args.selector.trim() : '';
     const matchIndex = this.getMatchIndex(args);
     const visibleOnly = args?.visibleOnly !== false;
@@ -576,9 +567,9 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-            text: `⌨️ Typed ${text.length} character${text.length === 1 ? '' : 's'} (${typingMethod}, auto-focused target)`,
-          },
-        ],
+              text: `⌨️ Typed ${text.length} character${text.length === 1 ? '' : 's'} (${typingMethod}, auto-focused target)`,
+            },
+          ],
           isError: false,
           _meta: {
             action: 'type_text',
@@ -588,7 +579,9 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             text,
             typingMethod,
             recoveredByAutoFocus: true,
-            ...(focusedBySelector ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector } : {}),
+            ...(focusedBySelector
+              ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
+              : {}),
             ...(revealAttempt?.triggered
               ? {
                   revealMethod: revealAttempt.method,

@@ -5,7 +5,7 @@
  * Provides methods to execute JavaScript via the extension with fallback to AppleScript.
  */
 
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -147,6 +147,10 @@ export class ChromeExtensionService {
   private readonly availabilityLogThrottleMs = 30000;
   private lastNativeHostPortCanonicalizationCheckMs = 0;
   private readonly nativeHostPortCanonicalizationIntervalMs = 5000;
+  private readonly nativeMessageMaxAttempts = 2;
+  private readonly nativeMessageRetryBaseBackoffMs = 250;
+  private lastChromeWindowBootstrapAttemptMs = 0;
+  private readonly chromeWindowBootstrapCooldownMs = 5000;
 
   constructor() {
     this.storageManager = new FileStorageManager();
@@ -217,6 +221,191 @@ export class ChromeExtensionService {
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Failed to clear native host port file:', error);
     }
+  }
+
+  private isSafeNativeMessageRetry(message: any): boolean {
+    const clientRequestId =
+      typeof message?.clientRequestId === 'string' ? message.clientRequestId.trim() : '';
+    if (clientRequestId) {
+      // Messages carrying a stable clientRequestId can be retried safely because
+      // the extension de-duplicates repeated requests by that id.
+      return true;
+    }
+    const type = typeof message?.type === 'string' ? message.type : '';
+    return (
+      type === 'ping' ||
+      type === 'status' ||
+      type === 'listTabs' ||
+      type === 'getPageInfo' ||
+      type === 'getNetworkLogs' ||
+      type === 'getDownloadProgress' ||
+      type === 'setNetworkPolicy' ||
+      type === 'navigateTab'
+    );
+  }
+
+  private isMissingTabError(value: unknown): boolean {
+    const text = typeof value === 'string' ? value : String(value ?? '');
+    const normalized = text.toLowerCase();
+    return normalized.includes('no tab with id') || normalized.includes('no tab found for tabid');
+  }
+
+  private isNativeConnectionClosedError(value: unknown): boolean {
+    const text = typeof value === 'string' ? value : String(value ?? '');
+    const normalized = text.toLowerCase();
+    return (
+      normalized.includes('native extension connection closed') ||
+      normalized.includes('extension unresponsive') ||
+      normalized.includes('extension disconnected')
+    );
+  }
+
+  private resolvePreferredProfileDirectoryForExtension(): string | null {
+    const knownExtensionIds = new Set<string>([
+      EXTENSION_ID_WEBSTORE,
+      EXTENSION_ID_DEV,
+      ...this.findInstalledExtensionIds(),
+      ...this.findExtensionIdsFromExtensionDirs(),
+    ]);
+
+    const profiles = this.getChromeProfiles();
+    for (const profile of profiles) {
+      const extensionsDir = path.join(profile.path, 'Extensions');
+      if (!fs.existsSync(extensionsDir)) {
+        continue;
+      }
+      for (const extensionId of knownExtensionIds) {
+        if (!extensionId || extensionId.length === 0) {
+          continue;
+        }
+        if (fs.existsSync(path.join(extensionsDir, extensionId))) {
+          return profile.profile;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private async bootstrapChromeWindowForExtension(reason: string): Promise<boolean> {
+    const now = Date.now();
+    if (now - this.lastChromeWindowBootstrapAttemptMs < this.chromeWindowBootstrapCooldownMs) {
+      return false;
+    }
+    this.lastChromeWindowBootstrapAttemptMs = now;
+
+    if (!(await this.isChromeInstalled().catch(() => false))) {
+      return false;
+    }
+
+    const preferredProfile = this.resolvePreferredProfileDirectoryForExtension();
+    const profileArgs = preferredProfile ? [`--profile-directory=${preferredProfile}`] : [];
+
+    try {
+      if (process.platform === 'darwin') {
+        const openArgs = [
+          '-g',
+          '-a',
+          'Google Chrome',
+          '--args',
+          ...profileArgs,
+          '--new-window',
+          'about:blank',
+        ];
+        const proc = spawn('open', openArgs, { detached: true, stdio: 'ignore' });
+        proc.unref();
+        console.log(
+          `🔁 [ChromeExtensionService] Bootstrapped Chrome window for extension recovery (${reason})`,
+          {
+            profile: preferredProfile ?? 'default',
+          }
+        );
+        await this.sleep(500);
+        return true;
+      }
+
+      if (process.platform === 'win32') {
+        const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
+        const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+        const localAppData = process.env.LOCALAPPDATA;
+        const candidates = [
+          path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          localAppData
+            ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')
+            : '',
+        ].filter(candidate => candidate && fs.existsSync(candidate));
+        const executable = candidates[0];
+        if (!executable) {
+          return false;
+        }
+        const proc = spawn(executable, [...profileArgs, '--new-window', 'about:blank'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        proc.unref();
+        await this.sleep(700);
+        return true;
+      }
+
+      const linuxCandidates = [
+        '/usr/bin/google-chrome',
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+      ];
+      const executable =
+        linuxCandidates.find(candidate => fs.existsSync(candidate)) || linuxCandidates[0];
+      const proc = spawn(executable, [...profileArgs, '--new-window', 'about:blank'], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      proc.unref();
+      await this.sleep(700);
+      return true;
+    } catch (error) {
+      console.warn(
+        `⚠️ [ChromeExtensionService] Failed to bootstrap Chrome window (${reason}):`,
+        error
+      );
+      return false;
+    }
+  }
+
+  private async recoverFromNativeConnectionClosed(
+    outboundMessage: any,
+    timeoutMs: number,
+    attempt: number,
+    reason: string
+  ): Promise<any> {
+    const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
+    const retryAllowedByType = this.isSafeNativeMessageRetry(outboundMessage);
+    if (!canRetry || !retryAllowedByType) {
+      throw new Error(reason);
+    }
+
+    this.refreshAvailability();
+    this.clearNativeHostPortFile();
+    await this.ensureNativeHostInstalled('native-connection-closed');
+    let connectedPort = await this.discoverConnectedNativeHostPort();
+    if (connectedPort === null) {
+      await this.bootstrapChromeWindowForExtension('native-connection-closed');
+      connectedPort = await this.discoverConnectedNativeHostPort();
+    }
+    if (connectedPort === null) {
+      await this.discoverNativeHostPort();
+    }
+
+    await this.sleep(this.nativeMessageRetryBaseBackoffMs * (attempt + 1));
+    return await this.sendNativeMessage(outboundMessage, timeoutMs, attempt + 1);
+  }
+
+  private async sleep(ms: number): Promise<void> {
+    if (!(Number.isFinite(ms) && ms > 0)) {
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, ms));
   }
 
   private async maybeCanonicalizeNativeHostPort(storedPort: number): Promise<number> {
@@ -489,7 +678,16 @@ export class ChromeExtensionService {
     if (options?.skipAvailabilityCheck) {
       return true;
     }
-    return this.isExtensionAvailable();
+    const available = await this.isExtensionAvailable();
+    if (available) {
+      return true;
+    }
+    const bootstrapped = await this.bootstrapChromeWindowForExtension('extension-unavailable');
+    if (!bootstrapped) {
+      return false;
+    }
+    this.refreshAvailability();
+    return await this.isExtensionAvailable();
   }
 
   /**
@@ -510,14 +708,27 @@ export class ChromeExtensionService {
       }
 
       // Send execution request via native messaging
-      const response = await this.sendNativeMessage(
-        {
-          type: 'executeScript',
-          code,
-          tabId: options?.tabId,
-        },
-        10000
-      );
+      const executeMessage = {
+        type: 'executeScript',
+        code,
+        ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
+        timeoutMs: 10000,
+      };
+      let response = await this.sendNativeMessage(executeMessage, 10000);
+      if (
+        !response?.ok &&
+        typeof options?.tabId === 'number' &&
+        this.isMissingTabError(response?.error)
+      ) {
+        response = await this.sendNativeMessage(
+          {
+            type: 'executeScript',
+            code,
+            timeoutMs: 10000,
+          },
+          10000
+        );
+      }
 
       if (response.ok) {
         const result = response.result;
@@ -531,14 +742,27 @@ export class ChromeExtensionService {
             normalized.includes('trusted type');
 
           if (shouldRetry) {
-            const runtimeResponse = await this.sendNativeMessage(
-              {
-                type: 'evalRuntime',
-                expression: code,
-                tabId: options?.tabId,
-              },
-              10000
-            );
+            const runtimeMessage = {
+              type: 'evalRuntime',
+              expression: code,
+              ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
+              timeoutMs: 10000,
+            };
+            let runtimeResponse = await this.sendNativeMessage(runtimeMessage, 10000);
+            if (
+              !runtimeResponse?.ok &&
+              typeof options?.tabId === 'number' &&
+              this.isMissingTabError(runtimeResponse?.error)
+            ) {
+              runtimeResponse = await this.sendNativeMessage(
+                {
+                  type: 'evalRuntime',
+                  expression: code,
+                  timeoutMs: 10000,
+                },
+                10000
+              );
+            }
 
             if (runtimeResponse.ok) {
               const runtimeResult = runtimeResponse.result;
@@ -861,6 +1085,7 @@ export class ChromeExtensionService {
     timeoutMs: number = 5000,
     attempt: number = 0
   ): Promise<any> {
+    const outboundMessage = this.ensureNativeMessageRequestIdentity(message);
     let port = await this.resolveNativeHostPort();
     if (port === null) {
       await this.ensureNativeHostInstalled('native-host-port-unresolved');
@@ -872,6 +1097,7 @@ export class ChromeExtensionService {
         );
       }
     }
+    let activePort: number = port;
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -887,36 +1113,44 @@ export class ChromeExtensionService {
       const handleTimeout = async (reason: string) => {
         console.warn(`[ChromeExtensionService] ${reason}`);
         this.refreshAvailability();
-        const hostHealthy = await this.probeNativeHostPort(port);
-        if (attempt < 1) {
-          try {
-            const retry = await this.sendNativeMessage(message, timeoutMs, attempt + 1);
-            resolve(retry);
-            return;
-          } catch (retryError) {
-            if (!hostHealthy) {
-              this.clearNativeHostPortFile();
-              const discovered = await this.discoverNativeHostPort();
-              if (discovered !== null) {
-                try {
-                  const retryAfterDiscover = await this.sendNativeMessage(
-                    message,
-                    timeoutMs,
-                    attempt + 1
-                  );
-                  resolve(retryAfterDiscover);
-                  return;
-                } catch (secondError) {
-                  reject(secondError);
-                  return;
-                }
-              }
-            }
-            reject(retryError);
-            return;
+        const hostHealthy = await this.probeNativeHostPort(activePort);
+        const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
+        const retryAllowedByType = this.isSafeNativeMessageRetry(outboundMessage);
+
+        if (!canRetry) {
+          reject(new Error(reason));
+          return;
+        }
+
+        // Avoid duplicate side effects on timeout unless host health indicates
+        // the request likely never reached extension, or message type is idempotent.
+        if (!hostHealthy) {
+          this.clearNativeHostPortFile();
+          await this.ensureNativeHostInstalled('native-host-timeout');
+          await this.discoverNativeHostPort();
+        } else if (!retryAllowedByType) {
+          reject(
+            new Error(
+              `${reason} (not auto-retrying ${message?.type || 'unknown'} to avoid duplicate side effects)`
+            )
+          );
+          return;
+        } else {
+          const connectedPort = await this.discoverConnectedNativeHostPort();
+          if (connectedPort !== null) {
+            activePort = connectedPort;
           }
         }
-        reject(new Error(reason));
+
+        await this.sleep(this.nativeMessageRetryBaseBackoffMs * (attempt + 1));
+        try {
+          const retry = await this.sendNativeMessage(outboundMessage, timeoutMs, attempt + 1);
+          resolve(retry);
+          return;
+        } catch (retryError) {
+          reject(retryError);
+          return;
+        }
       };
 
       const timer = setTimeout(() => {
@@ -928,12 +1162,12 @@ export class ChromeExtensionService {
       try {
         // Send HTTP POST to native host
         const http = require('http');
-        const postData = JSON.stringify(message);
+        const postData = JSON.stringify(outboundMessage);
 
         const req = http.request(
           {
             hostname: '127.0.0.1',
-            port,
+            port: activePort,
             path: '/',
             method: 'POST',
             headers: {
@@ -949,16 +1183,33 @@ export class ChromeExtensionService {
             });
             res.on('end', () => {
               finalize(() => {
-                try {
-                  const response = JSON.parse(body);
-                  resolve(response);
-                } catch (error) {
-                  console.warn(
-                    '[ChromeExtensionService] Invalid JSON response from native host:',
-                    body
-                  );
-                  reject(new Error(`Invalid JSON response from native host: ${body}`));
-                }
+                void (async () => {
+                  try {
+                    const response = JSON.parse(body);
+                    if (this.isNativeConnectionClosedError(response?.error)) {
+                      try {
+                        const retried = await this.recoverFromNativeConnectionClosed(
+                          outboundMessage,
+                          timeoutMs,
+                          attempt,
+                          response?.error || 'Native extension connection closed'
+                        );
+                        resolve(retried);
+                        return;
+                      } catch (retryError) {
+                        reject(retryError);
+                        return;
+                      }
+                    }
+                    resolve(response);
+                  } catch (error) {
+                    console.warn(
+                      '[ChromeExtensionService] Invalid JSON response from native host:',
+                      body
+                    );
+                    reject(new Error(`Invalid JSON response from native host: ${body}`));
+                  }
+                })();
               });
             });
           }
@@ -971,13 +1222,20 @@ export class ChromeExtensionService {
                 '[ChromeExtensionService] Native host connection failed:',
                 error.message
               );
-              if (error.message.includes('ECONNREFUSED') && attempt < 1) {
+              const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
+              if (error.message.includes('ECONNREFUSED') && canRetry) {
                 this.clearNativeHostPortFile();
                 this.refreshAvailability();
+                await this.ensureNativeHostInstalled('connection-refused');
                 const discovered = await this.discoverNativeHostPort();
                 if (discovered !== null) {
                   try {
-                    const retry = await this.sendNativeMessage(message, timeoutMs, attempt + 1);
+                    await this.sleep(this.nativeMessageRetryBaseBackoffMs * (attempt + 1));
+                    const retry = await this.sendNativeMessage(
+                      outboundMessage,
+                      timeoutMs,
+                      attempt + 1
+                    );
                     resolve(retry);
                     return;
                   } catch (retryError) {
@@ -1007,6 +1265,22 @@ export class ChromeExtensionService {
         });
       }
     });
+  }
+
+  private ensureNativeMessageRequestIdentity(message: any): any {
+    const existing =
+      typeof message?.clientRequestId === 'string' ? message.clientRequestId.trim() : '';
+    if (existing) {
+      return message;
+    }
+    const requestId =
+      typeof (crypto as any).randomUUID === 'function'
+        ? (crypto as any).randomUUID()
+        : crypto.randomBytes(16).toString('hex');
+    return {
+      ...(message && typeof message === 'object' ? message : {}),
+      clientRequestId: requestId,
+    };
   }
 
   private getNativeHostPortFilePath(): string {
@@ -2079,7 +2353,7 @@ export class ChromeExtensionService {
         windowId: options?.windowId,
         newWindow: options?.newWindow,
         waitForLoad: options?.waitForLoad === true,
-        timeoutMs: options?.timeoutMs,
+        timeoutMs,
       },
       roundtripTimeoutMs
     );
@@ -2102,10 +2376,27 @@ export class ChromeExtensionService {
         ? Math.max(options.timeoutMs, 0)
         : 12000;
     const roundtripTimeoutMs = Math.max(timeoutMs + 2500, 1500);
-    const response = await this.sendNativeMessage(
-      { type: 'navigateTab', url, tabId: options?.tabId, timeoutMs: options?.timeoutMs },
-      roundtripTimeoutMs
-    );
+    const navigateMessage = {
+      type: 'navigateTab',
+      url,
+      ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
+      timeoutMs,
+    };
+    let response = await this.sendNativeMessage(navigateMessage, roundtripTimeoutMs);
+    if (
+      !response?.ok &&
+      typeof options?.tabId === 'number' &&
+      this.isMissingTabError(response?.error)
+    ) {
+      response = await this.sendNativeMessage(
+        {
+          type: 'navigateTab',
+          url,
+          timeoutMs,
+        },
+        roundtripTimeoutMs
+      );
+    }
     if (response.ok) {
       return {
         success: true,
@@ -2299,15 +2590,30 @@ export class ChromeExtensionService {
         return { success: false, error: 'filePaths is required' };
       }
 
-      const response = await this.sendNativeMessage(
-        {
-          type: 'setFileInputFiles',
-          tabId: options.tabId,
-          selector,
-          filePaths,
-        },
-        15000
-      );
+      const extensionTimeoutMs = 20_000;
+      const setFilesMessage = {
+        type: 'setFileInputFiles',
+        selector,
+        filePaths,
+        ...(typeof options.tabId === 'number' ? { tabId: options.tabId } : {}),
+        timeoutMs: extensionTimeoutMs,
+      };
+      let response = await this.sendNativeMessage(setFilesMessage, extensionTimeoutMs + 3000);
+      if (
+        !response?.ok &&
+        typeof options.tabId === 'number' &&
+        this.isMissingTabError(response?.error)
+      ) {
+        response = await this.sendNativeMessage(
+          {
+            type: 'setFileInputFiles',
+            selector,
+            filePaths,
+            timeoutMs: extensionTimeoutMs,
+          },
+          extensionTimeoutMs + 3000
+        );
+      }
 
       if (response.ok) {
         return {

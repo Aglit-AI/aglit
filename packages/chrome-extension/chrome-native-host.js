@@ -330,84 +330,62 @@ function sendMessage(message) {
   const header = Buffer.alloc(4);
   header.writeUInt32LE(buffer.length, 0);
 
-  process.stdout.write(header);
-  process.stdout.write(buffer);
-
-  log(`Sent message: ${safeJsonForLog(message)}`);
+  try {
+    process.stdout.write(header);
+    process.stdout.write(buffer);
+    log(`Sent message: ${safeJsonForLog(message)}`);
+    return true;
+  } catch (error) {
+    log(`Failed to send message: ${error.message}`);
+    return false;
+  }
 }
 
 /**
  * Read a message from Chrome extension via stdin
  */
 function readMessage(callback) {
-  const headerBuffer = Buffer.alloc(4);
-  let headerRead = 0;
+  const MAX_NATIVE_MESSAGE_BYTES = 64 * 1024 * 1024;
+  let buffered = Buffer.alloc(0);
 
-  const onReadableHeader = () => {
-    const chunk = process.stdin.read();
-    if (!chunk) return;
-
-    const toCopy = Math.min(chunk.length, 4 - headerRead);
-    chunk.copy(headerBuffer, headerRead, 0, toCopy);
-    headerRead += toCopy;
-
-    if (headerRead === 4) {
-      const messageLength = headerBuffer.readUInt32LE(0);
-      process.stdin.removeListener('readable', onReadableHeader);
-
-      // Read message body
-      const messageBuffer = Buffer.alloc(messageLength);
-      let messageRead = 0;
-
-      // If there's remaining data from the header read, copy it
-      if (chunk.length > toCopy) {
-        const remaining = chunk.length - toCopy;
-        const bodyToCopy = Math.min(remaining, messageLength);
-        chunk.copy(messageBuffer, 0, toCopy, toCopy + bodyToCopy);
-        messageRead += bodyToCopy;
+  const flushBufferedMessages = () => {
+    while (buffered.length >= 4) {
+      const messageLength = buffered.readUInt32LE(0);
+      if (messageLength <= 0 || messageLength > MAX_NATIVE_MESSAGE_BYTES) {
+        log(`Invalid native message length: ${messageLength}; clearing stream buffer`);
+        buffered = Buffer.alloc(0);
+        return;
+      }
+      if (buffered.length < 4 + messageLength) {
+        return;
       }
 
-      const onReadableBody = () => {
-        const bodyChunk = process.stdin.read();
-        if (!bodyChunk) return;
+      const messageBuffer = buffered.subarray(4, 4 + messageLength);
+      buffered = buffered.subarray(4 + messageLength);
 
-        const bodyToCopy = Math.min(bodyChunk.length, messageLength - messageRead);
-        bodyChunk.copy(messageBuffer, messageRead, 0, bodyToCopy);
-        messageRead += bodyToCopy;
-
-        if (messageRead === messageLength) {
-          process.stdin.removeListener('readable', onReadableBody);
-          try {
-            const message = JSON.parse(messageBuffer.toString('utf8'));
-            log(`Received message: ${safeJsonForLog(message)}`);
-            callback(message);
-          } catch (error) {
-            log(`Error parsing message: ${error.message}`);
-          }
-
-          // Continue reading next message
-          readMessage(callback);
-        }
-      };
-
-      if (messageRead < messageLength) {
-        process.stdin.on('readable', onReadableBody);
-      } else {
-        try {
-          const message = JSON.parse(messageBuffer.toString('utf8'));
-          log(`Received message: ${safeJsonForLog(message)}`);
-          callback(message);
-        } catch (error) {
-          log(`Error parsing message: ${error.message}`);
-        }
-
-        // Continue reading next message
-        readMessage(callback);
+      try {
+        const message = JSON.parse(messageBuffer.toString('utf8'));
+        log(`Received message: ${safeJsonForLog(message)}`);
+        callback(message);
+      } catch (error) {
+        log(`Error parsing message: ${error.message}`);
       }
     }
   };
 
-  process.stdin.on('readable', onReadableHeader);
+  process.stdin.on('data', chunk => {
+    if (!Buffer.isBuffer(chunk) || chunk.length === 0) {
+      return;
+    }
+    buffered = buffered.length === 0 ? chunk : Buffer.concat([buffered, chunk]);
+    flushBufferedMessages();
+  });
+
+  process.stdin.on('error', error => {
+    log(`stdin stream error: ${error.message}`);
+  });
+
+  process.stdin.resume();
 }
 
 // ─── Security ──────────────────────────────────────────────────────────────────
@@ -501,6 +479,112 @@ const http = require('http');
 const pendingRequests = new Map();
 let lastExtensionMessageAt = Date.now();
 let requestIdCounter = 0;
+const FORWARDED_REQUEST_TIMEOUT_DEFAULT_MS = 20_000;
+const FORWARDED_REQUEST_TIMEOUT_MIN_MS = 1500;
+const FORWARDED_REQUEST_TIMEOUT_MAX_MS = 120_000;
+const NATIVE_HOST_PENDING_REQUESTS_MAX = 96;
+const NATIVE_HOST_DISCONNECT_GRACE_MS = 15000;
+let stdinDisconnected = false;
+let shutdownTimer = null;
+let httpServer = null;
+
+function clampForwardedRequestTimeout(timeoutMs) {
+  if (!(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
+    return FORWARDED_REQUEST_TIMEOUT_DEFAULT_MS;
+  }
+  return Math.min(
+    Math.max(Math.floor(timeoutMs), FORWARDED_REQUEST_TIMEOUT_MIN_MS),
+    FORWARDED_REQUEST_TIMEOUT_MAX_MS
+  );
+}
+
+function resolveForwardedRequestTimeoutMs(message) {
+  const type = typeof message?.type === 'string' ? message.type : '';
+  const requestedTimeoutMs =
+    typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
+      ? Math.max(message.timeoutMs, 0)
+      : null;
+
+  if (requestedTimeoutMs !== null) {
+    switch (type) {
+      case 'dispatchMouseClick':
+      case 'dispatchMouseWheel':
+      case 'dispatchKeyEvent':
+      case 'sendDebuggerCommand':
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 30_000);
+      case 'setFileInputFiles':
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 12_000);
+      case 'openTab':
+      case 'navigateTab':
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 8_000);
+      default:
+        return clampForwardedRequestTimeout(requestedTimeoutMs + 5000);
+    }
+  }
+
+  switch (type) {
+    case 'download':
+      return FORWARDED_REQUEST_TIMEOUT_MAX_MS;
+    case 'setFileInputFiles':
+      return 30_000;
+    case 'dispatchMouseClick':
+    case 'dispatchMouseWheel':
+    case 'dispatchKeyEvent':
+    case 'sendDebuggerCommand':
+      return 45_000;
+    case 'openTab':
+    case 'navigateTab':
+      return 22_000;
+    default:
+      return FORWARDED_REQUEST_TIMEOUT_DEFAULT_MS;
+  }
+}
+
+function respondJson(res, statusCode, payload) {
+  if (res.headersSent) {
+    return;
+  }
+  res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+function failPendingRequests(errorMessage, statusCode = 503) {
+  if (pendingRequests.size === 0) {
+    return;
+  }
+  const entries = Array.from(pendingRequests.entries());
+  pendingRequests.clear();
+  for (const [requestId, request] of entries) {
+    respondJson(request.res, statusCode, {
+      ok: false,
+      error: errorMessage,
+      requestId,
+      retryable: true,
+    });
+  }
+}
+
+function scheduleShutdown(reason) {
+  if (shutdownTimer) {
+    return;
+  }
+  shutdownTimer = setTimeout(() => {
+    log(`Native host exiting after disconnect grace period (${reason})`);
+    cleanupPortFile();
+    process.exit(0);
+  }, NATIVE_HOST_DISCONNECT_GRACE_MS);
+}
+
+function handleStdinDisconnect(reason) {
+  if (stdinDisconnected) {
+    return;
+  }
+  stdinDisconnected = true;
+  log(`Native host stdin disconnected (${reason}); entering graceful drain`);
+  cleanupPortFile();
+  failPendingRequests('Native extension connection closed');
+  scheduleShutdown(reason);
+}
 
 /**
  * Start HTTP server for desktop app to send requests
@@ -579,6 +663,24 @@ function startHttpServer() {
       return;
     }
 
+    if (stdinDisconnected) {
+      respondJson(res, 503, {
+        ok: false,
+        error: 'Native extension connection closed',
+        retryable: true,
+      });
+      return;
+    }
+
+    if (pendingRequests.size >= NATIVE_HOST_PENDING_REQUESTS_MAX) {
+      respondJson(res, 503, {
+        ok: false,
+        error: 'Native host is busy; please retry shortly',
+        retryable: true,
+      });
+      return;
+    }
+
     let body = '';
     req.on('data', chunk => {
       body += chunk.toString();
@@ -594,24 +696,31 @@ function startHttpServer() {
 
         // Forward to extension via native messaging
         message.requestId = requestId;
-        handleMessage(message);
+        const forwarded = handleMessage(message);
+        if (!forwarded) {
+          pendingRequests.delete(requestId);
+          handleStdinDisconnect('forward-message-failed');
+          respondJson(res, 503, {
+            ok: false,
+            error: 'Native extension transport unavailable',
+            requestId,
+            retryable: true,
+          });
+          return;
+        }
 
-        // Set timeout for request (30 seconds)
+        const requestTimeoutMs = resolveForwardedRequestTimeoutMs(message);
         setTimeout(() => {
           if (pendingRequests.has(requestId)) {
             pendingRequests.delete(requestId);
-            if (!res.headersSent) {
-              res.writeHead(504, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: false, error: 'Request timeout' }));
-            }
+            respondJson(res, 504, { ok: false, error: 'Request timeout' });
             const staleMs = Date.now() - lastExtensionMessageAt;
             if (staleMs > 2 * 60 * 1000) {
-              log(`No extension responses for ${staleMs}ms; shutting down native host.`);
-              cleanupPortFile();
-              process.exit(0);
+              log(`No extension responses for ${staleMs}ms; entering graceful shutdown.`);
+              handleStdinDisconnect('extension-unresponsive');
             }
           }
-        }, 30000);
+        }, requestTimeoutMs);
       } catch (error) {
         log(`HTTP request error: ${error.message}`);
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -619,6 +728,7 @@ function startHttpServer() {
       }
     });
   });
+  httpServer = server;
 
   let port = nativeHostPortRange.start;
   const maxPort = nativeHostPortRange.end;
@@ -672,6 +782,9 @@ function handleExtensionResponse(response) {
  * Handle incoming messages from the Chrome extension via stdin
  */
 function handleExtensionMessage(message) {
+  if (stdinDisconnected) {
+    return;
+  }
   lastExtensionMessageAt = Date.now();
   // Check if this is a response to a pending HTTP request
   if (message.requestId && pendingRequests.has(message.requestId)) {
@@ -733,13 +846,34 @@ function handleExtensionMessage(message) {
  * and forward them to the Chrome extension
  */
 function handleMessage(message) {
+  if (stdinDisconnected) {
+    return false;
+  }
   // Don't verify auth for messages from HTTP server - they'll be forwarded with auth
   log(`Forwarding message to extension: ${message.type}`);
+  const clientRequestId =
+    typeof message?.clientRequestId === 'string' ? message.clientRequestId.trim() : '';
+  let forwardedOk = true;
+  const forwardMessage = payload => {
+    let ok = false;
+    if (clientRequestId) {
+      ok = sendMessage({
+        ...payload,
+        clientRequestId,
+      });
+    } else {
+      ok = sendMessage(payload);
+    }
+    if (!ok) {
+      forwardedOk = false;
+    }
+    return ok;
+  };
 
   switch (message.type) {
     case 'ping':
       // Forward ping request to extension
-      sendMessage({
+      forwardMessage({
         type: 'ping',
         requestId: message.requestId,
         auth: createMessageAuth('ping'),
@@ -750,7 +884,7 @@ function handleMessage(message) {
       // Special case: provide the shared secret to the extension
       // This allows the extension to initialize its auth on first connection
       log('Sending shared secret to extension');
-      sendMessage({
+      forwardMessage({
         ok: true,
         secret: SHARED_SECRET,
         auth: createMessageAuth('getSecret'),
@@ -759,10 +893,11 @@ function handleMessage(message) {
 
     case 'executeScript':
       // Forward to extension
-      sendMessage({
+      forwardMessage({
         type: 'executeScript',
         code: message.code,
         tabId: message.tabId,
+        timeoutMs: message.timeoutMs,
         requestId: message.requestId,
         auth: createMessageAuth('executeScript'),
       });
@@ -770,28 +905,30 @@ function handleMessage(message) {
 
     case 'setFileInputFiles':
       // Prefer CDP-native file input population (no base64 / JS blob injection).
-      sendMessage({
+      forwardMessage({
         type: 'setFileInputFiles',
         selector: message.selector,
         files: message.filePaths || message.files,
         tabId: message.tabId,
+        timeoutMs: message.timeoutMs,
         requestId: message.requestId,
         auth: createMessageAuth('setFileInputFiles'),
       });
       break;
 
     case 'evalRuntime':
-      sendMessage({
+      forwardMessage({
         type: 'evalRuntime',
         expression: message.expression,
         tabId: message.tabId,
+        timeoutMs: message.timeoutMs,
         requestId: message.requestId,
         auth: createMessageAuth('evalRuntime'),
       });
       break;
 
     case 'getPageInfo':
-      sendMessage({
+      forwardMessage({
         type: 'getPageInfo',
         tabId: message.tabId,
         requestId: message.requestId,
@@ -800,7 +937,7 @@ function handleMessage(message) {
       break;
 
     case 'setNetworkPolicy':
-      sendMessage({
+      forwardMessage({
         type: 'setNetworkPolicy',
         tabId: message.tabId,
         allowedOrigins: message.allowedOrigins,
@@ -810,7 +947,7 @@ function handleMessage(message) {
       break;
 
     case 'getNetworkLogs':
-      sendMessage({
+      forwardMessage({
         type: 'getNetworkLogs',
         requestId: message.requestId,
         auth: createMessageAuth('getNetworkLogs'),
@@ -818,7 +955,7 @@ function handleMessage(message) {
       break;
 
     case 'addScript':
-      sendMessage({
+      forwardMessage({
         type: 'addScript',
         name: message.name,
         code: message.code,
@@ -835,7 +972,7 @@ function handleMessage(message) {
       break;
 
     case 'updateScript':
-      sendMessage({
+      forwardMessage({
         type: 'updateScript',
         scriptId: message.scriptId,
         name: message.name,
@@ -851,7 +988,7 @@ function handleMessage(message) {
       break;
 
     case 'captureScreenshot':
-      sendMessage({
+      forwardMessage({
         type: 'captureScreenshot',
         tabId: message.tabId,
         allowFocus: message.allowFocus,
@@ -861,7 +998,7 @@ function handleMessage(message) {
       break;
 
     case 'dispatchMouseClick':
-      sendMessage({
+      forwardMessage({
         type: 'dispatchMouseClick',
         tabId: message.tabId,
         x: message.x,
@@ -874,7 +1011,7 @@ function handleMessage(message) {
       break;
 
     case 'dispatchMouseWheel':
-      sendMessage({
+      forwardMessage({
         type: 'dispatchMouseWheel',
         tabId: message.tabId,
         x: message.x,
@@ -887,7 +1024,7 @@ function handleMessage(message) {
       break;
 
     case 'dispatchKeyEvent':
-      sendMessage({
+      forwardMessage({
         type: 'dispatchKeyEvent',
         tabId: message.tabId,
         keyEventType: message.keyEventType,
@@ -903,7 +1040,7 @@ function handleMessage(message) {
       break;
 
     case 'sendDebuggerCommand':
-      sendMessage({
+      forwardMessage({
         type: 'sendDebuggerCommand',
         tabId: message.tabId,
         method: message.method,
@@ -915,7 +1052,7 @@ function handleMessage(message) {
 
     case 'download':
       // Forward download request to extension
-      sendMessage({
+      forwardMessage({
         type: 'download',
         url: message.url,
         fileName: message.fileName,
@@ -928,7 +1065,7 @@ function handleMessage(message) {
 
     case 'getDownloadProgress':
       // Forward download progress request to extension
-      sendMessage({
+      forwardMessage({
         type: 'getDownloadProgress',
         downloadId: message.downloadId,
         requestId: message.requestId,
@@ -937,7 +1074,7 @@ function handleMessage(message) {
       break;
 
     case 'listTabs':
-      sendMessage({
+      forwardMessage({
         type: 'listTabs',
         requestId: message.requestId,
         auth: createMessageAuth('listTabs'),
@@ -945,11 +1082,12 @@ function handleMessage(message) {
       break;
 
     case 'openTab':
-      sendMessage({
+      forwardMessage({
         type: 'openTab',
         url: message.url,
         active: message.active,
         windowId: message.windowId,
+        newWindow: message.newWindow,
         timeoutMs: message.timeoutMs,
         requestId: message.requestId,
         auth: createMessageAuth('openTab'),
@@ -957,7 +1095,7 @@ function handleMessage(message) {
       break;
 
     case 'navigateTab':
-      sendMessage({
+      forwardMessage({
         type: 'navigateTab',
         url: message.url,
         tabId: message.tabId,
@@ -968,7 +1106,7 @@ function handleMessage(message) {
       break;
 
     case 'closeTab':
-      sendMessage({
+      forwardMessage({
         type: 'closeTab',
         tabId: message.tabId,
         requestId: message.requestId,
@@ -977,7 +1115,7 @@ function handleMessage(message) {
       break;
 
     case 'switchTab':
-      sendMessage({
+      forwardMessage({
         type: 'switchTab',
         tabId: message.tabId,
         focusWindow: message.focusWindow,
@@ -987,7 +1125,7 @@ function handleMessage(message) {
       break;
 
     case 'startActionRecording':
-      sendMessage({
+      forwardMessage({
         type: 'startActionRecording',
         tabId: message.tabId,
         recordingId: message.recordingId,
@@ -999,7 +1137,7 @@ function handleMessage(message) {
       break;
 
     case 'stopActionRecording':
-      sendMessage({
+      forwardMessage({
         type: 'stopActionRecording',
         requestId: message.requestId,
         auth: createMessageAuth('stopActionRecording'),
@@ -1007,7 +1145,7 @@ function handleMessage(message) {
       break;
 
     case 'status':
-      sendMessage({
+      forwardMessage({
         type: 'status',
         requestId: message.requestId,
         auth: createMessageAuth('status'),
@@ -1022,7 +1160,7 @@ function handleMessage(message) {
           requestId: message.requestId,
         });
       } else {
-        sendMessage({
+        forwardMessage({
           ok: false,
           error: 'Unknown message type',
           auth: createMessageAuth('error'),
@@ -1030,6 +1168,8 @@ function handleMessage(message) {
       }
       break;
   }
+
+  return forwardedOk;
 }
 
 // Main entry point
@@ -1049,26 +1189,32 @@ process.stdin.pause();
 readMessage(handleExtensionMessage);
 
 process.stdin.on('end', () => {
-  log('stdin closed; exiting native host');
-  cleanupPortFile();
-  process.exit(0);
+  handleStdinDisconnect('end');
 });
 
 process.stdin.on('close', () => {
-  log('stdin closed (close event); exiting native host');
-  cleanupPortFile();
-  process.exit(0);
+  handleStdinDisconnect('close');
 });
 
 // Handle process termination
 process.on('SIGTERM', () => {
   log('Received SIGTERM, exiting');
+  if (httpServer) {
+    try {
+      httpServer.close();
+    } catch {}
+  }
   cleanupPortFile();
   process.exit(0);
 });
 
 process.on('SIGINT', () => {
   log('Received SIGINT, exiting');
+  if (httpServer) {
+    try {
+      httpServer.close();
+    } catch {}
+  }
   cleanupPortFile();
   process.exit(0);
 });

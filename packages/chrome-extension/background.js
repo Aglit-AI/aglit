@@ -1,5 +1,5 @@
 const state = {
-  attachedTabId: null,
+  attachedTabIds: new Set(), // Per-tab debugger tracking (replaces single attachedTabId)
   networkLogs: [],
   maxNetworkLogs: 500,
   downloads: new Map(), // Map<downloadId, {streamId, url, fileName, startTime, status}>
@@ -25,8 +25,21 @@ const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
 const SCRIPT_BADGE_COLOR = '#2563EB';
 const DEBUGGER_IDLE_MS = 15000;
 const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
-const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 28000;
-let debuggerDetachTimer = null;
+const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 120000;
+const debuggerDetachTimers = new Map(); // Map<tabId, timer> for per-tab idle detach
+const debuggerOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger action serialization
+const debuggerActiveOperationCounts = new Map(); // Map<tabId, number> active debugger operations
+const NATIVE_SERIAL_QUEUE_MAX_DEPTH = 64;
+const NATIVE_SERIALIZED_MESSAGE_TYPES = new Set([
+  'openTab',
+  'navigateTab',
+  'closeTab',
+  'switchTab',
+  'setNetworkPolicy',
+  'setFileInputFiles',
+]);
+let nativeMessageSerialTail = Promise.resolve();
+let nativeMessageSerialQueueDepth = 0;
 
 function withTimeout(promise, timeoutMs, timeoutMessage) {
   if (!(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
@@ -84,9 +97,23 @@ function resolveNativeMessageTimeoutMs(message) {
       return 4500;
     case 'executeScript':
     case 'evalRuntime':
-      return 9000;
+      if (requestedTimeoutMs !== null) {
+        return clampNativeMessageTimeout(requestedTimeoutMs);
+      }
+      return 12000;
     case 'setFileInputFiles':
-      return 14000;
+      if (requestedTimeoutMs !== null) {
+        return clampNativeMessageTimeout(requestedTimeoutMs + 3000);
+      }
+      return 22000;
+    case 'dispatchMouseClick':
+    case 'dispatchMouseWheel':
+    case 'dispatchKeyEvent':
+    case 'sendDebuggerCommand':
+      if (requestedTimeoutMs !== null) {
+        return clampNativeMessageTimeout(requestedTimeoutMs + 20000);
+      }
+      return 30000;
     case 'download':
       return 28000;
     case 'openTab':
@@ -94,7 +121,7 @@ function resolveNativeMessageTimeoutMs(message) {
       if (requestedTimeoutMs !== null) {
         return clampNativeMessageTimeout(requestedTimeoutMs + 2000);
       }
-      return 14000;
+      return 16000;
     default:
       return NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS;
   }
@@ -109,6 +136,38 @@ function postNativeMessage(port, payload) {
   } catch (error) {
     const message = error?.message || String(error);
     console.warn('[Aglit] Failed to post native response:', message);
+  }
+}
+
+function fireAndForget(promise, label) {
+  Promise.resolve(promise).catch(error => {
+    const message = error?.message || String(error);
+    console.warn(`[Aglit] ${label} failed:`, message);
+  });
+}
+
+function shouldSerializeNativeMessage(message) {
+  const type = typeof message?.type === 'string' ? message.type : '';
+  return NATIVE_SERIALIZED_MESSAGE_TYPES.has(type);
+}
+
+async function runNativeMessage(message, handler) {
+  if (!shouldSerializeNativeMessage(message)) {
+    return handler();
+  }
+
+  if (nativeMessageSerialQueueDepth >= NATIVE_SERIAL_QUEUE_MAX_DEPTH) {
+    throw new Error('Extension message queue is busy; retry shortly.');
+  }
+
+  nativeMessageSerialQueueDepth += 1;
+  const run = nativeMessageSerialTail.catch(() => undefined).then(() => handler());
+  nativeMessageSerialTail = run.catch(() => undefined);
+
+  try {
+    return await run;
+  } finally {
+    nativeMessageSerialQueueDepth = Math.max(0, nativeMessageSerialQueueDepth - 1);
   }
 }
 
@@ -496,7 +555,7 @@ function logUserScriptEvent(event) {
   }
 }
 
-const SHARED_SCRIPT_REQUEST_TIMEOUT_MS = 5000;
+const SHARED_SCRIPT_REQUEST_TIMEOUT_MS = 10000;
 const sharedScriptRequests = new Map();
 let sharedScriptsHydrated = false;
 let sharedScriptsHydrating = null;
@@ -683,11 +742,12 @@ function getRegisteredUserScriptCount() {
 
 async function executeScriptViaDebugger(tabId, expression, options = {}) {
   const returnByValue = options.returnByValue === true;
-  const alreadyAttached = state.attachedTabId === tabId;
+  const alreadyAttached = state.attachedTabIds.has(tabId);
   let attachedHere = false;
   if (!alreadyAttached) {
     try {
       await attachDebugger(tabId);
+      state.attachedTabIds.add(tabId);
       attachedHere = true;
     } catch (error) {
       const message = error?.message || String(error);
@@ -712,6 +772,7 @@ async function executeScriptViaDebugger(tabId, expression, options = {}) {
   } finally {
     if (attachedHere) {
       await detachDebugger(tabId);
+      state.attachedTabIds.delete(tabId);
     }
   }
 }
@@ -872,7 +933,14 @@ function sendSharedScriptRequest(type, payload = {}) {
       resolve(response || { ok: false, error: 'native_host_error' });
     });
 
-    nativePort.postMessage({ type, requestId, ...payload });
+    try {
+      nativePort.postMessage({ type, requestId, ...payload });
+    } catch (error) {
+      clearTimeout(timeoutId);
+      sharedScriptRequests.delete(requestId);
+      resolve({ ok: false, error: error?.message || 'native_host_post_failed' });
+      connectToNativeHost();
+    }
   });
 }
 
@@ -1042,14 +1110,51 @@ async function updateScriptCache(scripts, options = {}) {
 }
 
 function isRestrictedUrl(url) {
+  if (typeof url !== 'string') {
+    return true;
+  }
+  const normalized = url.trim().toLowerCase();
   return (
-    !url ||
-    url.startsWith('chrome://') ||
-    url.startsWith('edge://') ||
-    url.startsWith('chrome-extension://') ||
-    url === '' ||
-    url === 'about:blank'
+    !normalized ||
+    normalized.startsWith('chrome://') ||
+    normalized.startsWith('edge://') ||
+    normalized.startsWith('chrome-extension://') ||
+    normalized.startsWith('about:')
   );
+}
+
+function isNavigationBlockedUrl(url) {
+  if (typeof url !== 'string') {
+    return true;
+  }
+  const normalized = url.trim().toLowerCase();
+  return (
+    !normalized ||
+    normalized.startsWith('chrome://') ||
+    normalized.startsWith('edge://') ||
+    normalized.startsWith('chrome-extension://')
+  );
+}
+
+function isHashOnlyNavigation(currentUrl, targetUrl) {
+  if (typeof currentUrl !== 'string' || typeof targetUrl !== 'string') {
+    return false;
+  }
+  try {
+    const current = new URL(currentUrl);
+    const target = new URL(targetUrl);
+    if (
+      current.protocol !== target.protocol ||
+      current.host !== target.host ||
+      current.pathname !== target.pathname ||
+      current.search !== target.search
+    ) {
+      return false;
+    }
+    return current.hash !== target.hash;
+  } catch {
+    return false;
+  }
 }
 
 function buildActionRecordingId() {
@@ -1386,7 +1491,8 @@ function setBadgeCount(tabId, count) {
   chrome.action.setBadgeText({ tabId, text });
 }
 
-function waitForTabLoad(tabId, timeoutMs) {
+function waitForTabLoad(tabId, timeoutMs, options = {}) {
+  const acceptTab = typeof options.acceptTab === 'function' ? options.acceptTab : () => true;
   return new Promise(resolve => {
     let settled = false;
     let lastTab = null;
@@ -1408,7 +1514,7 @@ function waitForTabLoad(tabId, timeoutMs) {
       if (tab) {
         lastTab = tab;
       }
-      if (changeInfo.status === 'complete') {
+      if (changeInfo.status === 'complete' && acceptTab(tab || lastTab, changeInfo)) {
         finish(tab);
       }
     };
@@ -1427,7 +1533,7 @@ function waitForTabLoad(tabId, timeoutMs) {
       if (tab) {
         lastTab = tab;
       }
-      if (tab?.status === 'complete') {
+      if (tab?.status === 'complete' && acceptTab(tab, { status: 'complete', url: tab.url })) {
         finish(tab);
       }
     });
@@ -1455,7 +1561,7 @@ function updateBadgeForActiveTab() {
       return;
     }
     const url = tab.url || tab.pendingUrl || '';
-    void updateBadgeForTab(tab.id, url);
+    fireAndForget(updateBadgeForTab(tab.id, url), 'updateBadgeForTab:activeTab');
   });
 }
 
@@ -1962,17 +2068,52 @@ function sendDebuggerCommand(tabId, method, params) {
   });
 }
 
-function clearDebuggerDetachTimer() {
-  if (debuggerDetachTimer) {
-    clearTimeout(debuggerDetachTimer);
-    debuggerDetachTimer = null;
+function clearDebuggerDetachTimer(tabId) {
+  if (tabId !== undefined) {
+    const timer = debuggerDetachTimers.get(tabId);
+    if (timer) {
+      clearTimeout(timer);
+      debuggerDetachTimers.delete(tabId);
+    }
+  } else {
+    // Clear all timers (e.g. on full reset)
+    for (const timer of debuggerDetachTimers.values()) {
+      clearTimeout(timer);
+    }
+    debuggerDetachTimers.clear();
+  }
+}
+
+async function withTabOperationLock(tabId, fn) {
+  const previous = debuggerOperationLocks.get(tabId) || Promise.resolve();
+  let releaseCurrent;
+  const current = new Promise(resolve => {
+    releaseCurrent = resolve;
+  });
+  debuggerOperationLocks.set(tabId, current);
+
+  await previous.catch(() => undefined);
+
+  try {
+    return await fn();
+  } finally {
+    releaseCurrent();
+    if (debuggerOperationLocks.get(tabId) === current) {
+      debuggerOperationLocks.delete(tabId);
+    }
   }
 }
 
 function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
-  clearDebuggerDetachTimer();
-  debuggerDetachTimer = setTimeout(() => {
-    if (state.attachedTabId !== tabId) {
+  clearDebuggerDetachTimer(tabId);
+  const timer = setTimeout(() => {
+    const activeOps = debuggerActiveOperationCounts.get(tabId) || 0;
+    if (activeOps > 0) {
+      // Defer detach while operations are still running.
+      scheduleDebuggerDetach(tabId, delayMs);
+      return;
+    }
+    if (!state.attachedTabIds.has(tabId)) {
       return;
     }
     void (async () => {
@@ -1981,27 +2122,31 @@ function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
       } catch {
         // Ignore detach errors if Chrome already removed the debugger.
       } finally {
-        if (state.attachedTabId === tabId) {
-          state.attachedTabId = null;
-        }
+        state.attachedTabIds.delete(tabId);
+        debuggerDetachTimers.delete(tabId);
       }
     })();
   }, delayMs);
+  debuggerDetachTimers.set(tabId, timer);
 }
 
 async function withDebugger(tabId, fn) {
   await ensureDebugger(tabId);
+  const nextCount = (debuggerActiveOperationCounts.get(tabId) || 0) + 1;
+  debuggerActiveOperationCounts.set(tabId, nextCount);
+  clearDebuggerDetachTimer(tabId);
   try {
     return await fn();
   } finally {
-    try {
-      await detachDebugger(tabId);
-    } catch {
-      // Ignore detach errors if Chrome already removed the debugger.
-    } finally {
-      if (state.attachedTabId === tabId) {
-        state.attachedTabId = null;
-      }
+    const currentCount = debuggerActiveOperationCounts.get(tabId) || 0;
+    const remaining = Math.max(0, currentCount - 1);
+    if (remaining === 0) {
+      debuggerActiveOperationCounts.delete(tabId);
+      // Keep the debugger attached briefly for bursty action sequences (type/click),
+      // then detach after the idle timeout.
+      scheduleDebuggerDetach(tabId);
+    } else {
+      debuggerActiveOperationCounts.set(tabId, remaining);
     }
   }
 }
@@ -2175,23 +2320,18 @@ function executeScriptInTab(tabId, code, options = {}) {
 }
 
 async function ensureDebugger(tabId) {
-  clearDebuggerDetachTimer();
-  if (state.attachedTabId === tabId) {
-    return;
-  }
-
-  if (state.attachedTabId !== null && state.attachedTabId !== tabId) {
-    try {
-      await detachDebugger(state.attachedTabId);
-    } catch {
-      // Ignore detach errors if Chrome already removed the debugger.
+  await withTabOperationLock(tabId, async () => {
+    clearDebuggerDetachTimer(tabId);
+    if (state.attachedTabIds.has(tabId)) {
+      return;
     }
-  }
-
-  await attachDebugger(tabId);
-  state.attachedTabId = tabId;
-  await sendDebuggerCommand(tabId, 'Runtime.enable');
-  await sendDebuggerCommand(tabId, 'Network.enable');
+    // Attach to this tab independently — Chrome allows multiple tabs to have debuggers
+    // attached simultaneously, enabling concurrent automation across different tabs.
+    await attachDebugger(tabId);
+    state.attachedTabIds.add(tabId);
+    await sendDebuggerCommand(tabId, 'Runtime.enable');
+    await sendDebuggerCommand(tabId, 'Network.enable');
+  });
 }
 
 async function handleAttach(message) {
@@ -2205,14 +2345,14 @@ async function handleAttach(message) {
 }
 
 async function handleDetach(message) {
-  const tabId = message.tabId ?? state.attachedTabId;
+  const tabId = message.tabId ?? [...state.attachedTabIds][0];
   if (!tabId) {
     return { ok: false, error: 'No debugger attached.' };
   }
   await detachDebugger(tabId);
-  if (state.attachedTabId === tabId) {
-    state.attachedTabId = null;
-  }
+  state.attachedTabIds.delete(tabId);
+  clearDebuggerDetachTimer(tabId);
+  debuggerActiveOperationCounts.delete(tabId);
   return { ok: true, tabId };
 }
 
@@ -2223,14 +2363,9 @@ async function handleExecuteScript(message) {
   }
 
   const url = tab.url || '';
-  const isRestricted =
-    url.startsWith('chrome://') ||
-    url.startsWith('edge://') ||
-    url.startsWith('chrome-extension://') ||
-    url === '' ||
-    url === 'about:blank';
+  const isRestricted = isRestrictedUrl(url);
   if (isRestricted) {
-    const created = await chrome.tabs.create({ url: 'about:blank', active: true });
+    const created = await chrome.tabs.create({ url: 'about:blank', active: false });
     if (created?.id) {
       tab = created;
     } else {
@@ -2252,14 +2387,9 @@ async function handleSetFileInputFiles(message) {
   }
 
   const url = tab.url || '';
-  const isRestricted =
-    url.startsWith('chrome://') ||
-    url.startsWith('edge://') ||
-    url.startsWith('chrome-extension://') ||
-    url === '' ||
-    url === 'about:blank';
+  const isRestricted = isRestrictedUrl(url);
   if (isRestricted) {
-    const created = await chrome.tabs.create({ url: 'about:blank', active: true });
+    const created = await chrome.tabs.create({ url: 'about:blank', active: false });
     if (created?.id) {
       tab = created;
     } else {
@@ -2288,11 +2418,6 @@ async function handleSetFileInputFiles(message) {
       await sendDebuggerCommand(tab.id, 'DOM.enable');
       await sendDebuggerCommand(tab.id, 'Runtime.enable');
       await sendDebuggerCommand(tab.id, 'Page.enable');
-      try {
-        await sendDebuggerCommand(tab.id, 'Page.bringToFront');
-      } catch {
-        // Best-effort only.
-      }
 
       const doc = await sendDebuggerCommand(tab.id, 'DOM.getDocument', { depth: 1 });
       const rootNodeId = doc?.root?.nodeId;
@@ -2713,7 +2838,8 @@ async function handleStatus() {
   }
   return {
     ok: true,
-    attachedTabId: state.attachedTabId,
+    attachedTabId: [...state.attachedTabIds][0] ?? null, // backward compat: first attached tab
+    attachedTabIds: [...state.attachedTabIds],
     networkLogCount: state.networkLogs.length,
     activeDownloads: state.downloads.size,
     extensionVersion: chrome.runtime.getManifest()?.version || null,
@@ -2722,6 +2848,7 @@ async function handleStatus() {
     userScriptsRegistered: state.userScriptsRegistered,
     userScriptsConfigured: state.userScriptsConfigured,
     userScriptsLastError: state.userScriptsLastError,
+    nativeMessageSerialQueueDepth,
   };
 }
 
@@ -2836,6 +2963,23 @@ async function handleOpenTab(message) {
       ? Math.max(message.timeoutMs, 0)
       : 0;
 
+  // On macOS, chrome.windows.create() ignores focused:false and always focuses the new
+  // window. To prevent focus stealing for background tab creation, we snapshot the
+  // currently-focused window first and restore focus to it after creation.
+  let previousFocusedWindowId;
+  if (newWindow && !active) {
+    try {
+      const [focusedWindow] = await chrome.windows
+        .getAll({ windowTypes: ['normal'] })
+        .then(wins => wins.filter(w => w.focused));
+      if (focusedWindow?.id) {
+        previousFocusedWindowId = focusedWindow.id;
+      }
+    } catch {
+      // Best-effort only.
+    }
+  }
+
   const created = newWindow
     ? await chrome.windows
         .create({
@@ -2848,6 +2992,15 @@ async function handleOpenTab(message) {
         active,
         ...(typeof windowId === 'number' ? { windowId } : {}),
       });
+
+  // Restore focus to the previously-focused window if we created a background window.
+  if (!active && previousFocusedWindowId && typeof previousFocusedWindowId === 'number') {
+    try {
+      await chrome.windows.update(previousFocusedWindowId, { focused: true });
+    } catch {
+      // Best-effort only.
+    }
+  }
 
   if (created?.id && waitForLoad && timeoutMs > 0) {
     // Best-effort: wait for load so callers can immediately run scripts against the tab.
@@ -2862,7 +3015,7 @@ async function handleNavigateTab(message) {
   if (!targetUrl) {
     return { ok: false, error: 'url is required' };
   }
-  if (isRestrictedUrl(targetUrl)) {
+  if (isNavigationBlockedUrl(targetUrl)) {
     return { ok: false, error: 'Cannot navigate to a restricted URL.' };
   }
 
@@ -2879,6 +3032,9 @@ async function handleNavigateTab(message) {
   }
 
   try {
+    const currentUrl = String(tab.url || tab.pendingUrl || '');
+    const shouldWaitForLoad =
+      message?.waitForLoad === true && !isHashOnlyNavigation(currentUrl, targetUrl);
     const updatedTab = await new Promise((resolve, reject) => {
       chrome.tabs.update(tab.id, { url: targetUrl }, result => {
         const err = chrome.runtime.lastError;
@@ -2890,12 +3046,29 @@ async function handleNavigateTab(message) {
       });
     });
 
-    const timeoutMs =
-      typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
-        ? Math.max(message.timeoutMs, 0)
-        : 12000;
-    const loadedTab = await waitForTabLoad(tab.id, timeoutMs);
-    const finalTab = loadedTab || updatedTab || (await getTabById(tab.id).catch(() => null));
+    let finalTab = updatedTab || (await getTabById(tab.id).catch(() => null));
+    if (shouldWaitForLoad) {
+      const timeoutMs =
+        typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
+          ? Math.max(message.timeoutMs, 0)
+          : 12000;
+      const loadedTab = await waitForTabLoad(tab.id, timeoutMs, {
+        acceptTab: candidateTab => {
+          const nextUrl = String(candidateTab?.url || candidateTab?.pendingUrl || '').trim();
+          if (!nextUrl) {
+            return false;
+          }
+          if (nextUrl === currentUrl) {
+            return false;
+          }
+          if (nextUrl.toLowerCase().startsWith('about:blank')) {
+            return false;
+          }
+          return true;
+        },
+      }).catch(() => null);
+      finalTab = loadedTab || finalTab || (await getTabById(tab.id).catch(() => null));
+    }
 
     return {
       ok: true,
@@ -2966,26 +3139,53 @@ async function handleCloseTab(message) {
   if (!message?.tabId) {
     return { ok: false, error: 'tabId is required' };
   }
-  try {
-    await applyNetworkPolicyRulesForTab(message.tabId, []);
-  } catch (error) {
-    console.warn(`Failed to clear network policy rules for tab ${message.tabId}:`, error);
+  const tabId = Number(message.tabId);
+  if (!Number.isInteger(tabId)) {
+    return { ok: false, error: 'tabId must be an integer' };
   }
-  await chrome.tabs.remove(message.tabId);
-  return { ok: true };
+  try {
+    await applyNetworkPolicyRulesForTab(tabId, []);
+  } catch (error) {
+    console.warn(`Failed to clear network policy rules for tab ${tabId}:`, error);
+  }
+  try {
+    await chrome.tabs.remove(tabId);
+    return { ok: true, tabId };
+  } catch (error) {
+    const messageText = error?.message || String(error);
+    if (messageText.toLowerCase().includes('no tab with id')) {
+      return { ok: false, error: `No tab with id: ${tabId}` };
+    }
+    return { ok: false, error: messageText || 'Failed to close tab.' };
+  }
 }
 
 async function handleSwitchTab(message) {
   if (!message?.tabId) {
     return { ok: false, error: 'tabId is required' };
   }
-  const tab = await chrome.tabs.get(message.tabId);
-  const focusWindow = message?.focusWindow === true;
-  if (focusWindow && tab?.windowId) {
-    await chrome.windows.update(tab.windowId, { focused: true });
+  const tabId = Number(message.tabId);
+  if (!Number.isInteger(tabId)) {
+    return { ok: false, error: 'tabId must be an integer' };
   }
-  await chrome.tabs.update(message.tabId, { active: true });
-  return { ok: true, tabId: message.tabId };
+  const tab = await getTabById(tabId).catch(() => null);
+  if (!tab || !tab.id) {
+    return { ok: false, error: `No tab with id: ${tabId}` };
+  }
+  const focusWindow = message?.focusWindow === true;
+  if (focusWindow && tab.windowId) {
+    try {
+      await chrome.windows.update(tab.windowId, { focused: true });
+    } catch (error) {
+      return { ok: false, error: error?.message || 'Failed to focus tab window.' };
+    }
+  }
+  try {
+    await chrome.tabs.update(tabId, { active: true });
+    return { ok: true, tabId };
+  } catch (error) {
+    return { ok: false, error: error?.message || 'Failed to activate tab.' };
+  }
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -3057,7 +3257,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
-  if (!source?.tabId || source.tabId !== state.attachedTabId) {
+  if (!source?.tabId || !state.attachedTabIds.has(source.tabId)) {
     return;
   }
 
@@ -3089,16 +3289,17 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 });
 
 chrome.debugger.onDetach.addListener(source => {
-  if (state.attachedTabId === source.tabId) {
-    state.attachedTabId = null;
+  if (source?.tabId) {
+    state.attachedTabIds.delete(source.tabId);
+    clearDebuggerDetachTimer(source.tabId);
+    debuggerActiveOperationCounts.delete(source.tabId);
   }
-  clearDebuggerDetachTimer();
 });
 
 // ─── User Script Handling ────────────────────────────────────────────────────
 
 if (supportsUserScripts()) {
-  void ensureScriptsLoaded();
+  fireAndForget(ensureScriptsLoaded(), 'ensureScriptsLoaded');
 }
 
 chrome.action.setBadgeBackgroundColor({ color: SCRIPT_BADGE_COLOR });
@@ -3110,7 +3311,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const nextValue = changes[SCRIPT_STORAGE_KEY].newValue;
   state.userScripts = Array.isArray(nextValue) ? nextValue : [];
   state.scriptsLoaded = true;
-  void syncUserScriptRegistrations(state.userScripts);
+  fireAndForget(syncUserScriptRegistrations(state.userScripts), 'syncUserScriptRegistrations');
   updateBadgeForActiveTab();
 });
 
@@ -3120,7 +3321,7 @@ chrome.tabs.onActivated.addListener(async activeInfo => {
     return;
   }
   const url = tab.url || tab.pendingUrl || '';
-  void updateBadgeForTab(tab.id, url);
+  fireAndForget(updateBadgeForTab(tab.id, url), 'updateBadgeForTab:onActivated');
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
@@ -3131,18 +3332,21 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const url = tab?.url || tab?.pendingUrl || changeInfo.url || '';
   if (changeInfo.status === 'loading') {
     state.scriptRuns.delete(tabId);
-    void runScriptsForTab(tabId, url, 'document_start');
+    fireAndForget(
+      runScriptsForTab(tabId, url, 'document_start'),
+      'runScriptsForTab:document_start'
+    );
   }
   if (changeInfo.status === 'complete') {
-    void runScriptsForTab(tabId, url, 'document_idle');
+    fireAndForget(runScriptsForTab(tabId, url, 'document_idle'), 'runScriptsForTab:document_idle');
   }
   if (tab?.active && (changeInfo.status || changeInfo.url)) {
-    void updateBadgeForTab(tabId, url);
+    fireAndForget(updateBadgeForTab(tabId, url), 'updateBadgeForTab:onUpdated');
   }
 
   const recording = state.actionRecording;
   if (recording?.active && recording.trackedTabIds.has(tabId) && changeInfo.status === 'complete') {
-    void startRecorderForTab(tabId, recording);
+    fireAndForget(startRecorderForTab(tabId, recording), 'startRecorderForTab:onUpdated');
   }
   if (recording?.active && recording?.trackedTabIds?.has(tabId)) {
     const nextUrl = String(tab?.url || tab?.pendingUrl || changeInfo.url || '');
@@ -3176,6 +3380,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 chrome.tabs.onRemoved.addListener(tabId => {
   state.scriptRuns.delete(tabId);
   state.networkPolicies.delete(tabId);
+  debuggerActiveOperationCounts.delete(tabId);
   void applyNetworkPolicyRulesForTab(tabId, []).catch(error => {
     console.warn(`Failed to clear network policy rules for removed tab ${tabId}:`, error);
   });
@@ -3270,9 +3475,38 @@ let nativeHostReconnectTimer = null;
 let nativeHostReconnectAttempts = 0;
 let nativeHostCandidateIndex = 0;
 const NATIVE_HOST_RECONNECT_BASE_MS = 500;
-const NATIVE_HOST_RECONNECT_MAX_MS = 30000;
+const NATIVE_HOST_RECONNECT_MAX_MS = 8000;
+const NATIVE_MESSAGE_RESULT_CACHE_TTL_MS = 45000;
+const nativeMessageInFlightByClientRequestId = new Map();
+const nativeMessageResultCacheByClientRequestId = new Map();
 let offscreenKeepalivePort = null;
 let offscreenSetupPromise = null;
+
+function normalizeClientRequestId(message) {
+  if (typeof message?.clientRequestId !== 'string') {
+    return '';
+  }
+  return message.clientRequestId.trim();
+}
+
+function cloneNativeMessageResult(value) {
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return { ...value };
+  }
+}
+
+function purgeExpiredNativeMessageResultCache(now = Date.now()) {
+  for (const [clientRequestId, entry] of nativeMessageResultCacheByClientRequestId.entries()) {
+    if (!entry || typeof entry.expiresAt !== 'number' || entry.expiresAt <= now) {
+      nativeMessageResultCacheByClientRequestId.delete(clientRequestId);
+    }
+  }
+}
 
 function getNativeHostCandidates() {
   const manifest = chrome.runtime.getManifest();
@@ -3372,16 +3606,22 @@ function connectToNativeHost() {
       }
       try {
         const timeoutMs = resolveNativeMessageTimeoutMs(message);
-        const response = await withTimeout(
-          handleNativeMessage(message),
-          timeoutMs,
-          `Native message "${message?.type || 'unknown'}" timed out after ${timeoutMs}ms`
+        const response = await runNativeMessage(message, () =>
+          withTimeout(
+            handleNativeMessage(message),
+            timeoutMs,
+            `Native message "${message?.type || 'unknown'}" timed out after ${timeoutMs}ms`
+          )
         );
+        const responsePayload =
+          response && typeof response === 'object'
+            ? { ...response }
+            : { ok: true, result: response };
         // Include requestId in response for request routing
         if (message.requestId) {
-          response.requestId = message.requestId;
+          responsePayload.requestId = message.requestId;
         }
-        postNativeMessage(responsePort, response);
+        postNativeMessage(responsePort, responsePayload);
       } catch (error) {
         const errorMessage = error?.message || String(error);
         if (errorMessage.toLowerCase().includes('timed out')) {
@@ -3414,6 +3654,8 @@ function connectToNativeHost() {
         }
       }
       nativePort = null;
+      nativeMessageInFlightByClientRequestId.clear();
+      nativeMessageResultCacheByClientRequestId.clear();
       scheduleNativeHostReconnect();
     });
 
@@ -3423,7 +3665,10 @@ function connectToNativeHost() {
       clearTimeout(nativeHostReconnectTimer);
       nativeHostReconnectTimer = null;
     }
-    void hydrateScriptsFromSharedStore(state.userScripts);
+    fireAndForget(
+      hydrateScriptsFromSharedStore(state.userScripts),
+      'hydrateScriptsFromSharedStore'
+    );
   } catch (error) {
     console.warn('[Aglit] Failed to connect to native host:', nativeHostName, error.message);
     advanceNativeHostCandidate();
@@ -3435,7 +3680,7 @@ function connectToNativeHost() {
 function ensureNativeHostConnection() {
   scheduleNativeHostKeepalive();
   connectToNativeHost();
-  void ensureOffscreenDocument();
+  fireAndForget(ensureOffscreenDocument(), 'ensureOffscreenDocument');
 }
 
 // Ensure the keepalive alarm + native host connection whenever the service worker boots.
@@ -3473,6 +3718,50 @@ chrome.runtime.onConnect.addListener(port => {
 });
 
 async function handleNativeMessage(message) {
+  const clientRequestId = normalizeClientRequestId(message);
+  const messageType = typeof message?.type === 'string' ? message.type : '';
+  if (!clientRequestId) {
+    return await handleNativeMessageCore(message);
+  }
+
+  const now = Date.now();
+  purgeExpiredNativeMessageResultCache(now);
+  const cached = nativeMessageResultCacheByClientRequestId.get(clientRequestId);
+  if (cached && cached.type === messageType && cached.expiresAt > now) {
+    return cloneNativeMessageResult(cached.response);
+  }
+
+  const inFlight = nativeMessageInFlightByClientRequestId.get(clientRequestId);
+  if (inFlight && inFlight.type === messageType) {
+    return cloneNativeMessageResult(await inFlight.promise);
+  }
+
+  const executionPromise = (async () => {
+    const response = await handleNativeMessageCore(message);
+    nativeMessageResultCacheByClientRequestId.set(clientRequestId, {
+      type: messageType,
+      response: cloneNativeMessageResult(response),
+      expiresAt: Date.now() + NATIVE_MESSAGE_RESULT_CACHE_TTL_MS,
+    });
+    return response;
+  })();
+
+  nativeMessageInFlightByClientRequestId.set(clientRequestId, {
+    type: messageType,
+    promise: executionPromise,
+  });
+
+  try {
+    return cloneNativeMessageResult(await executionPromise);
+  } finally {
+    const current = nativeMessageInFlightByClientRequestId.get(clientRequestId);
+    if (current?.promise === executionPromise) {
+      nativeMessageInFlightByClientRequestId.delete(clientRequestId);
+    }
+  }
+}
+
+async function handleNativeMessageCore(message) {
   switch (message?.type) {
     case 'ping':
       return { ok: true, message: 'pong' };
@@ -3483,14 +3772,9 @@ async function handleNativeMessage(message) {
         return { ok: false, error: 'No active tab found.' };
       }
       const url = tab.url || '';
-      const isRestricted =
-        url.startsWith('chrome://') ||
-        url.startsWith('edge://') ||
-        url.startsWith('chrome-extension://') ||
-        url === '' ||
-        url === 'about:blank';
+      const isRestricted = isRestrictedUrl(url);
       if (isRestricted) {
-        const created = await chrome.tabs.create({ url: 'about:blank', active: true });
+        const created = await chrome.tabs.create({ url: 'about:blank', active: false });
         if (created?.id) {
           tab = created;
         } else {

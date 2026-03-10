@@ -9,17 +9,6 @@ type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 
 const SCROLL_DIRECTIONS = new Set<ScrollDirection>(['up', 'down', 'left', 'right']);
 
-const parseTabId = (value?: string | number | null): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const parsed = Number(value.trim());
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
-};
-
 @singleton()
 export class BrowserScrollTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
@@ -96,7 +85,7 @@ export class BrowserScrollTool extends BaseBrowserTool {
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
-    const resolvedTabId = this.getTabId(args) ?? parseTabId(resolvedWindowId);
+    const resolvedTabId = this.getTabId(args);
 
     const rawDeltaX = typeof args.deltaX === 'number' ? args.deltaX : 0;
     const rawDeltaY = typeof args.deltaY === 'number' ? args.deltaY : 0;

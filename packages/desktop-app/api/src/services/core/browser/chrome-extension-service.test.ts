@@ -364,4 +364,19 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(result.error).toBe('Chrome extension not available');
     expect(sendNativeMessageSpy).not.toHaveBeenCalled();
   });
+
+  it('marks client-request-id messages as safe to retry and auto-generates missing ids', () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    expect(
+      service.isSafeNativeMessageRetry({
+        type: 'openTab',
+        clientRequestId: 'req-123',
+      })
+    ).toBe(true);
+
+    const withIdentity = service.ensureNativeMessageRequestIdentity({ type: 'openTab' });
+    expect(typeof withIdentity.clientRequestId).toBe('string');
+    expect(withIdentity.clientRequestId.length).toBeGreaterThan(0);
+  });
 });

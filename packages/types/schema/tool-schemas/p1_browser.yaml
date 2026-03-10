@@ -63,7 +63,7 @@ p1_browser:
         description: "Logical Electron automation app ID (for example meridian). This is not a macOS bundle ID."
       windowId:
         type: string
-        description: "Existing browser session ID. For Electron automation use electron-automation:<appId>. For attach_debugger this is optional when electronAutomationAppId is provided."
+        description: "Existing browser session/window identity. Browser tools prefer tabId when available; windowId remains fallback/session routing context. For Electron automation use electron-automation:<appId>. For attach_debugger this is optional when electronAutomationAppId is provided."
       browserType:
         type: string
         enum: [ chrome, safari, firefox, edge ]
@@ -179,6 +179,12 @@ p1_browser:
       tabId:
         type: integer
         description: "Chrome tab ID to target (extension sessions)."
+      browserWindowId:
+        type: integer
+        description: "For list_tabs: browser window ID to filter tabs to a specific browser window."
+      includeAllWindows:
+        type: boolean
+        description: "For list_tabs: include tabs from all browser windows instead of only the tracked window."
       tabIndex:
         type: integer
         description: "Tab index (0-based)."

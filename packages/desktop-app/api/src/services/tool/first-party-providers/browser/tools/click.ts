@@ -20,17 +20,6 @@ const parseScreenshotDim = (value: unknown): number | null => {
 const MAX_SELECTOR_LENGTH = 1000;
 const DEFAULT_MATCH_INDEX = 0;
 
-const parseTabId = (value?: string | number | null): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const parsed = Number(value.trim());
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
-};
-
 interface SelectorResolution {
   x: number;
   y: number;
@@ -351,7 +340,7 @@ export class BrowserClickTool extends BaseBrowserTool {
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
-    const resolvedTabId = this.getTabId(args) ?? parseTabId(resolvedWindowId);
+    const resolvedTabId = this.getTabId(args);
     let x = hasCoordinates ? Math.round(args.x) : 0;
     let y = hasCoordinates ? Math.round(args.y) : 0;
     const screenshotWidth = parseScreenshotDim(args?.screenshotWidth);
@@ -395,11 +384,9 @@ export class BrowserClickTool extends BaseBrowserTool {
       const vpScript =
         '(function(){ return { w: window.innerWidth || document.documentElement.clientWidth || 0, h: window.innerHeight || document.documentElement.clientHeight || 0 }; })()';
       try {
-        const vpResult = await this.browserService.executeJavaScript(
-          resolvedWindowId,
-          vpScript,
-          { tabId: resolvedTabId }
-        );
+        const vpResult = await this.browserService.executeJavaScript(resolvedWindowId, vpScript, {
+          tabId: resolvedTabId,
+        });
         if (vpResult.success && vpResult.returnValue && typeof vpResult.returnValue === 'object') {
           const vp = vpResult.returnValue as Record<string, unknown>;
           const vpW = typeof vp.w === 'number' && vp.w > 0 ? vp.w : null;

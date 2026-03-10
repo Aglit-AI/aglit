@@ -543,10 +543,17 @@ export class PlaywrightBrowserProvider {
   private checkIdleSessions(): void {
     const now = Date.now();
     for (const session of this.sessions.values()) {
-      if (now - session.lastActivity > PlaywrightBrowserProvider.IDLE_TIMEOUT_MS) {
+      if (
+        now - session.lastActivity > PlaywrightBrowserProvider.IDLE_TIMEOUT_MS &&
+        this.shouldSuspendSessionWhenIdle(session)
+      ) {
         this.suspendSession(session);
       }
     }
+  }
+
+  protected shouldSuspendSessionWhenIdle(session: BrowserSession): boolean {
+    return !this.isElectronAutomationRuntime(session.runtime);
   }
 
   private suspendSession(session: BrowserSession): void {
