@@ -4058,6 +4058,74 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     sessionStatusRef.current = nextStatuses;
   }, [activeSessions, getLatestVisualFrameUrl]);
 
+  const hasInitialSessionData =
+    (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
+    (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
+  // Render session dialog full screen; embedded views keep transparent background
+  const hasMainContent = Boolean(isAuthenticated && agentId && (agent || initialSessionSnapshot));
+  const showBackground = !embedded;
+  const isWaitingForSessionHydration = Boolean(
+    sessionIdParam &&
+    explicitSessionIdsRef.current.has(sessionIdParam) &&
+    isAuthenticated &&
+    hasMainContent &&
+    !isInitialSessionSnapshotReady
+  );
+  const showSessionLoading = Boolean(
+    sessionIdParam &&
+    explicitSessionIdsRef.current.has(sessionIdParam) &&
+    (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
+    !hasInitialSessionData
+  );
+  const suppressEmbeddedLoadingChrome = embedded || isMobileEmbed || detectMobileEmbed();
+  const canUseEmbeddedInitialContent = Boolean(
+    suppressEmbeddedLoadingChrome &&
+    isAuthenticated &&
+    signingKeysRestored &&
+    !requiresTwoFactor &&
+    !showLoginDialog &&
+    !error &&
+    agentId &&
+    initialSessionSnapshot
+  );
+  const showBootstrapLoading = Boolean(
+    !showLoginDialog &&
+    !requiresTwoFactor &&
+    !error &&
+    !canUseEmbeddedInitialContent &&
+    (isInitializing || !signingKeysRestored || (isAuthenticated && !hasMainContent))
+  );
+  const shouldUseStartupSplashLoader =
+    !embedded &&
+    !suppressEmbeddedLoadingChrome &&
+    typeof document !== 'undefined' &&
+    Boolean(document.getElementById('initial-startup-screen'));
+
+  useEffect(() => {
+    const splash = document.getElementById('initial-startup-screen');
+    if (!splash) {
+      return;
+    }
+
+    if (suppressEmbeddedLoadingChrome) {
+      splash.remove();
+      return;
+    }
+
+    if (showSessionLoading || showBootstrapLoading) {
+      return;
+    }
+
+    splash.classList.add('startup-hidden');
+    const removeTimer = window.setTimeout(() => {
+      splash.remove();
+    }, 900);
+
+    return () => {
+      window.clearTimeout(removeTimer);
+    };
+  }, [showBootstrapLoading, showSessionLoading, suppressEmbeddedLoadingChrome]);
+
   if (requiresTwoFactor) {
     const hasPendingChallenge = Boolean(twoFactorChallenge);
     return (
@@ -4254,74 +4322,6 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       </div>
     );
   }
-
-  const hasInitialSessionData =
-    (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
-    (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
-  // Render session dialog full screen; embedded views keep transparent background
-  const hasMainContent = Boolean(isAuthenticated && agentId && (agent || initialSessionSnapshot));
-  const showBackground = !embedded;
-  const isWaitingForSessionHydration = Boolean(
-    sessionIdParam &&
-    explicitSessionIdsRef.current.has(sessionIdParam) &&
-    isAuthenticated &&
-    hasMainContent &&
-    !isInitialSessionSnapshotReady
-  );
-  const showSessionLoading = Boolean(
-    sessionIdParam &&
-    explicitSessionIdsRef.current.has(sessionIdParam) &&
-    (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
-    !hasInitialSessionData
-  );
-  const suppressEmbeddedLoadingChrome = embedded || isMobileEmbed || detectMobileEmbed();
-  const canUseEmbeddedInitialContent = Boolean(
-    suppressEmbeddedLoadingChrome &&
-    isAuthenticated &&
-    signingKeysRestored &&
-    !requiresTwoFactor &&
-    !showLoginDialog &&
-    !error &&
-    agentId &&
-    initialSessionSnapshot
-  );
-  const showBootstrapLoading = Boolean(
-    !showLoginDialog &&
-    !requiresTwoFactor &&
-    !error &&
-    !canUseEmbeddedInitialContent &&
-    (isInitializing || !signingKeysRestored || (isAuthenticated && !hasMainContent))
-  );
-  const shouldUseStartupSplashLoader =
-    !embedded &&
-    !suppressEmbeddedLoadingChrome &&
-    typeof document !== 'undefined' &&
-    Boolean(document.getElementById('initial-startup-screen'));
-
-  useEffect(() => {
-    const splash = document.getElementById('initial-startup-screen');
-    if (!splash) {
-      return;
-    }
-
-    if (suppressEmbeddedLoadingChrome) {
-      splash.remove();
-      return;
-    }
-
-    if (showSessionLoading || showBootstrapLoading) {
-      return;
-    }
-
-    splash.classList.add('startup-hidden');
-    const removeTimer = window.setTimeout(() => {
-      splash.remove();
-    }, 900);
-
-    return () => {
-      window.clearTimeout(removeTimer);
-    };
-  }, [showBootstrapLoading, showSessionLoading, suppressEmbeddedLoadingChrome]);
 
   return (
     <div

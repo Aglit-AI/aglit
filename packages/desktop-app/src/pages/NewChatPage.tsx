@@ -1046,6 +1046,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (trimmedSessionId) {
         if (isRemoteScopedLocation()) {
           navigateToRemoteScopedChatSession(trimmedSessionId, { mode: 'text' });
+          setCurrentView('chat');
+          return;
+        }
+        // Desktop overlay mode should stay on New Chat; chat focus/open is handled
+        // by the backend deep-link flow and avatar overlay APIs.
+        if (canUseWindowedOverlay) {
+          return;
         } else if (typeof window !== 'undefined') {
           try {
             const currentUrl = new URL(window.location.href);
@@ -1061,9 +1068,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
           }
         }
       }
-      setCurrentView('chat');
+      setCurrentView(canUseWindowedOverlay ? 'new-chat' : 'chat');
     },
-    [setCurrentView]
+    [canUseWindowedOverlay, setCurrentView]
   );
 
   const handlePersonalizeSuggestions = React.useCallback(async () => {
