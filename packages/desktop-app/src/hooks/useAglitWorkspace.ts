@@ -3,6 +3,8 @@ import {
   buildAglitWorkspaces,
   getPreferredInitialAglitWorkspaceId,
   type AglitReferenceSummary,
+  type AglitWebsiteBranding,
+  type AglitWebsiteBrandingFont,
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
 import { getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
@@ -45,6 +47,65 @@ const normalizePhraseList = (value: unknown): string[] => {
   }
 
   return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+};
+
+const normalizeWebsiteBrandingFont = (value: unknown): AglitWebsiteBrandingFont | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const family = toTrimmedString(record.family);
+  const path = toTrimmedString(record.path);
+  if (!family || !path) {
+    return undefined;
+  }
+  const weight = toTrimmedString(record.weight);
+  const style = toTrimmedString(record.style);
+  const sourceUrl = toTrimmedString(record.sourceUrl);
+  return {
+    family,
+    path,
+    ...(weight ? { weight } : {}),
+    ...(style ? { style } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
+  };
+};
+
+const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const capturedAt = toTrimmedString(record.capturedAt);
+  const sourcePageUrl = toTrimmedString(record.sourcePageUrl);
+  const backgroundRecord =
+    record.background && typeof record.background === 'object'
+      ? (record.background as Record<string, unknown>)
+      : null;
+  const backgroundPath = toTrimmedString(backgroundRecord?.path);
+  const backgroundSourceUrl = toTrimmedString(backgroundRecord?.sourceUrl);
+  const background = backgroundPath
+    ? {
+        path: backgroundPath,
+        ...(backgroundSourceUrl ? { sourceUrl: backgroundSourceUrl } : {}),
+      }
+    : undefined;
+  const fonts = Array.isArray(record.fonts)
+    ? record.fonts
+        .map(normalizeWebsiteBrandingFont)
+        .filter((entry): entry is AglitWebsiteBrandingFont => Boolean(entry))
+    : [];
+
+  if (!capturedAt && !sourcePageUrl && !background && fonts.length === 0) {
+    return undefined;
+  }
+
+  return {
+    ...(capturedAt ? { capturedAt } : {}),
+    ...(sourcePageUrl ? { sourcePageUrl } : {}),
+    ...(background ? { background } : {}),
+    ...(fonts.length > 0 ? { fonts } : {}),
+  };
 };
 
 const getAuthCompanyScope = (user: unknown): AuthCompanyScope | null => {
@@ -112,6 +173,9 @@ const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
       organizationName: toTrimmedString(value.organizationName),
       teamName: toTrimmedString(value.teamName),
       companyLogoUrl: toTrimmedString(value.companyLogoUrl),
+      websiteBranding: normalizeWebsiteBranding(
+        (reference as Record<string, unknown>).websiteBranding
+      ),
       primaryAssistantAgentId: toTrimmedString(value.primaryAssistantAgentId),
       primaryAssistantName: toTrimmedString(value.primaryAssistantName),
       primaryAssistantShortDescription: toTrimmedString(value.primaryAssistantShortDescription),
@@ -369,6 +433,20 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
           throw new Error('Failed to sync remote Aglit workspaces.');
         }
       } else {
+        const localRefreshResponse = await typedApi.call<AglitReferenceSyncResponse>({
+          method: 'POST',
+          path: '/system/package-resources/references/refresh',
+          body: {
+            all: true,
+            applyUpdates: true,
+          },
+        });
+        if (localRefreshResponse?.success === false) {
+          throw new Error(
+            localRefreshResponse.error || 'Failed to refresh local Aglit workspaces.'
+          );
+        }
+
         const response = await typedApi.call<AglitReferenceSyncResponse>({
           method: 'POST',
           path: '/system/package-resources/references/sync-server',

@@ -4026,10 +4026,14 @@ async function refreshReference(
 
   if (changed && applyUpdates) {
     const nextResolvedPath = context.packageRoot;
+    const packageName = await readPackageNameFromPackageJson(context.packageRoot);
+    const repositoryUrl = await readRepositoryUrlFromPackageJson(context.packageRoot);
     let updatedRecord: PackageReferenceRecord = {
       ...record,
       slug: context.manifest.slug,
       displayName: context.manifest.displayName,
+      packageName: firstNonEmptyString(packageName, record.packageName),
+      repositoryUrl: firstNonEmptyString(repositoryUrl, record.repositoryUrl),
       sourcePath:
         record.sourceType === 'local_path'
           ? nextResolvedPath
@@ -4050,6 +4054,35 @@ async function refreshReference(
       lastModifiedAt: fingerprint.lastModifiedAt,
       contentHash: latestHash,
       counts: buildCounts(context),
+      companyId: firstNonEmptyString(context.manifest.companyId, record.companyId),
+      organizationId: firstNonEmptyString(context.manifest.organizationId, record.organizationId),
+      teamId: firstNonEmptyString(context.manifest.teamId, record.teamId),
+      companyName: firstNonEmptyString(context.manifest.companyName, record.companyName),
+      organizationName: firstNonEmptyString(
+        context.manifest.organizationName,
+        record.organizationName
+      ),
+      teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
+      companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
+      primaryAssistantAgentId: firstNonEmptyString(
+        context.manifest.primaryAssistantAgentId,
+        record.primaryAssistantAgentId
+      ),
+      primaryAssistantName: firstNonEmptyString(
+        context.manifest.primaryAssistantName,
+        record.primaryAssistantName
+      ),
+      primaryAssistantShortDescription: firstNonEmptyString(
+        context.manifest.primaryAssistantShortDescription,
+        record.primaryAssistantShortDescription
+      ),
+      primaryAssistantExamplePhrases:
+        resolveManifestPrimaryAssistantExamplePhrases(context.manifest).length > 0
+          ? resolveManifestPrimaryAssistantExamplePhrases(context.manifest)
+          : record.primaryAssistantExamplePhrases,
+      websiteBranding:
+        normalizeWebsiteBranding(context.manifest.websiteBranding) ||
+        normalizeWebsiteBranding(record.websiteBranding),
       lastError: undefined,
     };
     updatedRecord = appendReferenceHistory(
@@ -5290,8 +5323,7 @@ export function createPackageResourcesRouter(
         const includeInternalRaw = Array.isArray(req.query?.includeInternal)
           ? req.query?.includeInternal[0]
           : req.query?.includeInternal;
-        const includeInternal =
-          includeInternalRaw === '1' || includeInternalRaw === 'true';
+        const includeInternal = includeInternalRaw === '1' || includeInternalRaw === 'true';
         const references = await listReferences(storageManager, { includeInternal });
         res.json({
           success: true,
@@ -6855,8 +6887,8 @@ export function createPackageResourcesRouter(
 
         const context = await loadPackageContextFromReference(storageManager, existing);
         const companyLogoUrl = firstNonEmptyString(
-          toOptionalTrimmedString(existing.companyLogoUrl),
-          toOptionalTrimmedString(context?.manifest.companyLogoUrl)
+          toOptionalTrimmedString(context?.manifest.companyLogoUrl),
+          toOptionalTrimmedString(existing.companyLogoUrl)
         );
         if (!companyLogoUrl) {
           res.status(404).json({

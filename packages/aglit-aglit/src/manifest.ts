@@ -20,6 +20,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   displayName: 'Aglit',
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
+  companyLogoUrl: 'assets/company-logo.png',
   primaryAssistantAgentId: 'aglit-lucas-agent',
   primaryAssistantName: 'Lucas (Aglit)',
   primaryAssistantShortDescription: AGLIT_LUCAS_AGENT.shortDescription,

@@ -1049,7 +1049,14 @@ const resolveReferenceIconSrc = (reference: TrackedReference): string | null => 
   if (!rawLogo) {
     return null;
   }
-  return `/system/package-resources/references/${encodeURIComponent(reference.id)}/icon`;
+  const cacheKey = (
+    reference.lastCheckedAt ||
+    reference.lastSyncedAt ||
+    reference.contentHash ||
+    ''
+  ).trim();
+  const suffix = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : '';
+  return `/system/package-resources/references/${encodeURIComponent(reference.id)}/icon${suffix}`;
 };
 
 const DEMO_ACCOUNT_HASH_LENGTH = 12;
@@ -1623,6 +1630,14 @@ export function AglitsPage() {
     setRefreshMessage(null);
 
     try {
+      await executeAglitTool<{ success?: boolean }>(
+        {
+          action: 'refresh_references',
+          all: true,
+          applyUpdates: true,
+        },
+        'UI: Refresh Aglit references'
+      );
       await loadReferences();
       const referenceId = typeof selectedItemId === 'string' ? selectedItemId.trim() : '';
       const hasReference =
@@ -1653,6 +1668,7 @@ export function AglitsPage() {
     loadReferences,
     rawReferences,
     selectedItemId,
+    executeAglitTool,
     toast,
   ]);
 
