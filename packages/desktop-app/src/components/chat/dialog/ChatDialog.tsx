@@ -7055,32 +7055,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     <span className="text-xs font-medium text-slate-300 truncate">
                       {resolvedAgentName}
                     </span>
-                    {/* Autopilot button - next to agent name */}
-                    <div data-window-drag-ignore="true" className="shrink-0">
-                      <button
-                        type="button"
-                        role="switch"
-                        className={overlayAutopilotButtonClass}
-                        aria-checked={autoApproveTools}
-                        onClick={() => {
-                          void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
-                        }}
-                        disabled={!allowSessionActions}
-                        title={
-                          autoApproveTools
-                            ? t('chatHeader.autopilotOn')
-                            : t('chatHeader.autopilotOff')
-                        }
-                        aria-label={
-                          autoApproveTools
-                            ? t('chatHeader.autopilotOn')
-                            : t('chatHeader.autopilotOff')
-                        }
-                      >
-                        {t('chatHeader.autopilot')}
-                        <span className={overlayAutopilotSignalClass} />
-                      </button>
-                    </div>
                   </div>
                   <p
                     className="text-[9px] leading-tight text-slate-400 truncate"
@@ -7094,6 +7068,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 data-window-drag-ignore="true"
                 className="flex items-center gap-2 shrink-0 self-center"
               >
+                <button
+                  type="button"
+                  role="switch"
+                  className={overlayAutopilotButtonClass}
+                  aria-checked={autoApproveTools}
+                  onClick={() => {
+                    void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
+                  }}
+                  disabled={!allowSessionActions}
+                  title={
+                    autoApproveTools ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                  }
+                  aria-label={
+                    autoApproveTools ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                  }
+                >
+                  {t('chatHeader.autopilot')}
+                  <span className={overlayAutopilotSignalClass} />
+                </button>
                 {developerModeEnabled ? (
                   <button
                     type="button"

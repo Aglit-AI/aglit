@@ -175,27 +175,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     {agentDisplayName}
                   </span>
                 )}
-                {/* Autopilot inline with agent name for publicChat variant */}
-                {isPublicChat && showAutopilotToggle ? (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autopilotEnabled}
-                    onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
-                    disabled={!allowSessionActions}
-                    className={autopilotButtonClass}
-                    title={
-                      autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
-                    }
-                    aria-label={
-                      autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
-                    }
-                    style={noDrag}
-                  >
-                    {t('chatHeader.autopilot')}
-                    <span className={autopilotSignalClass} />
-                  </button>
-                ) : null}
                 {/* Settings button for non-public chat variants (public chat shows it on the right) */}
                 {showSettingsButton && !isPublicChat ? (
                   <button
@@ -235,6 +214,26 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
         {/* Right side controls */}
         {isPublicChat ? (
           <div className="flex items-center gap-1.5 shrink-0">
+            {showAutopilotToggle ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autopilotEnabled}
+                onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
+                disabled={!allowSessionActions}
+                className={autopilotButtonClass}
+                title={
+                  autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                }
+                aria-label={
+                  autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                }
+                style={noDrag}
+              >
+                {t('chatHeader.autopilot')}
+                <span className={autopilotSignalClass} />
+              </button>
+            ) : null}
             {showMemoryButton ? (
               <button
                 type="button"
