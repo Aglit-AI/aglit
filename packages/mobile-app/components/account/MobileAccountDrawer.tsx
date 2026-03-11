@@ -43,6 +43,7 @@ export function MobileAccountDrawer(props: any) {
     onModelSelect,
     showVisionProviderSettings,
     visionProvider,
+    aglitRouteTargets,
     showVisionProviderDropdown,
     setShowVisionProviderDropdown,
     onVisionProviderSelect,
@@ -51,6 +52,7 @@ export function MobileAccountDrawer(props: any) {
     showVisionModelDropdown,
     setShowVisionModelDropdown,
     onVisionModelSelect,
+    onAglitRouteTargetToggle,
     computerMetricsLoading,
     hasComputerMetrics,
     computerMetricCards,
@@ -232,6 +234,38 @@ export function MobileAccountDrawer(props: any) {
                   </View>
                 ) : null}
               </View>
+
+              {selectedProvider === 'aglit' ? (
+                <View style={styles.providerFieldContainer}>
+                  <Text style={styles.providerFieldLabel}>Aglit route targets</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {(['claude', 'codex', 'gemini', 'copilot', 'qwen', 'ollama'] as const).map(
+                      provider => {
+                        const enabled = aglitRouteTargets?.includes(provider) === true;
+                        return (
+                          <TouchableOpacity
+                            key={provider}
+                            style={[
+                              styles.providerDropdownButton,
+                              {
+                                width: '48%',
+                                borderColor: enabled ? '#38bdf8' : '#334155',
+                                backgroundColor: enabled ? 'rgba(56,189,248,0.12)' : '#0f172a',
+                              },
+                            ]}
+                            onPress={() => onAglitRouteTargetToggle(provider)}
+                          >
+                            <Text style={styles.providerDropdownText}>
+                              {providerDisplayLabel(provider)}
+                            </Text>
+                            {enabled ? <Check size={16} color="#38bdf8" strokeWidth={2.2} /> : null}
+                          </TouchableOpacity>
+                        );
+                      }
+                    )}
+                  </View>
+                </View>
+              ) : null}
 
               {showVisionProviderSettings ? (
                 <>

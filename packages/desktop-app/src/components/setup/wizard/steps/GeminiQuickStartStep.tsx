@@ -1,3 +1,4 @@
+import { ProviderDeviceCodePanel } from '@/components/setup/ProviderDeviceCodePanel';
 import { useTypedTranslation } from '@/i18n';
 
 import type { Provider } from '@aglit-ai/types';
@@ -16,6 +17,8 @@ type GeminiQuickStartStepProps = {
   isReady: boolean;
   isLaunching: boolean;
   errorMessage: string | null;
+  deviceCode: string | null;
+  verificationUrl: string | null;
   onRetryStart: () => void;
 };
 
@@ -25,6 +28,8 @@ export function GeminiQuickStartStep({
   isReady,
   isLaunching,
   errorMessage,
+  deviceCode,
+  verificationUrl,
   onRetryStart,
 }: GeminiQuickStartStepProps) {
   const { t } = useTypedTranslation();
@@ -74,6 +79,11 @@ export function GeminiQuickStartStep({
         </p>
 
         {errorMessage ? <SetupStepBanner tone="warning">{errorMessage}</SetupStepBanner> : null}
+        <ProviderDeviceCodePanel
+          provider={provider}
+          deviceCode={deviceCode}
+          verificationUrl={verificationUrl}
+        />
       </SetupStepLayout>
     </SetupStepCard>
   );

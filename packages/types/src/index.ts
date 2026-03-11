@@ -7,6 +7,8 @@
 export {
   PROVIDER_MODELS,
   PROVIDER_LOGO_FILES,
+  AGLIT_ROUTABLE_PROVIDERS,
+  DEFAULT_AGLIT_ROUTE_TARGETS,
   getProviderModels,
   getDefaultModel,
   getVisionModels,
@@ -16,6 +18,9 @@ export {
   getProviderModelCandidates,
   resolveProviderModelSelection,
   resolveProviderVisionModelSelection,
+  isAglitRouteTarget,
+  sanitizeAglitRouteTargets,
+  getAglitRouteTargets,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -42,6 +47,7 @@ export {
   DEFAULT_NEW_AGENT_VOICE_ID,
 } from './provider-types';
 export type {
+  AglitRouteTarget,
   ProviderModelInfo,
   TTSProvider,
   TTSModelInfo,

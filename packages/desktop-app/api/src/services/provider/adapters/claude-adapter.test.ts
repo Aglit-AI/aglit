@@ -169,6 +169,34 @@ describe('ClaudeAdapter auth error detection', () => {
     expect(result?.providerEvent?.type).toBe('provider_error');
     expect((result?.providerEvent?.details as any)?.status).toBe(401);
   });
+
+  it('does not emit assistant text for account verification errors', () => {
+    const adapter = new ClaudeAdapter();
+    const context = createContext();
+
+    adapter.handleInvocationStart?.({ prompt: '' }, context);
+
+    adapter.handleInvocationEvent?.(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'text',
+              text: 'Account verification required. Please verify your account before continuing.',
+            },
+          ],
+        },
+      },
+      context
+    );
+
+    const result = adapter.handleProcessExit(context);
+    expect(context.appendAssistantOutput).not.toHaveBeenCalled();
+    expect(context.logAssistantMessage).not.toHaveBeenCalled();
+    expect(result?.providerEvent?.type).toBe('provider_error');
+    expect(result?.providerEvent?.message.toLowerCase()).toContain('verification');
+  });
 });
 
 describe('ClaudeAdapter config project resolution', () => {

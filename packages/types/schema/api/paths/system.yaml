@@ -46,6 +46,8 @@
                     type: boolean
                   qwenLoggedIn:
                     type: boolean
+                  copilotLoggedIn:
+                    type: boolean
                   codexEvidencePaths:
                     type: array
                     items:
@@ -59,6 +61,10 @@
                     items:
                       type: string
                   qwenEvidencePaths:
+                    type: array
+                    items:
+                      type: string
+                  copilotEvidencePaths:
                     type: array
                     items:
                       type: string

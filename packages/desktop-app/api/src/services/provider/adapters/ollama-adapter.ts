@@ -19,6 +19,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
+import { resolveProviderPlanInfo } from '../provider-plan-status';
 
 /**
  * OllamaAdapter - A provider adapter for connecting to local Ollama instances
@@ -38,6 +39,14 @@ export class OllamaAdapter implements ProviderAdapter {
 
   private endpointUrl: string = 'http://localhost:11434';
   private modelId: string = 'llama3:8b';
+
+  isPaidPlan(): boolean {
+    return this.getPlanInfo().isPaidPlan;
+  }
+
+  getPlanInfo() {
+    return resolveProviderPlanInfo('ollama');
+  }
 
   sanitizeArgs(
     providerArgs: string[],

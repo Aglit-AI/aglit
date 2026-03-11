@@ -22,6 +22,19 @@ export class MockAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'mock';
   readonly displayName = 'Mock Provider';
 
+  isPaidPlan(): boolean {
+    return false;
+  }
+
+  getPlanInfo() {
+    return {
+      isPaidPlan: false,
+      planLabel: 'mock',
+      priority: 0,
+      source: 'mock',
+    };
+  }
+
   sanitizeArgs(
     providerArgs: string[],
     _prompt?: string,

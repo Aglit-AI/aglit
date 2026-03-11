@@ -27,7 +27,13 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Provider, getProviderModels, providerDisplayLabel } from '@aglit-ai/types';
+import {
+  AGLIT_ROUTABLE_PROVIDERS,
+  type AglitRouteTarget,
+  type Provider,
+  getProviderModels,
+  providerDisplayLabel,
+} from '@aglit-ai/types';
 import { ArrowRight, Check, Globe, Loader2, ShieldAlert } from 'lucide-react';
 
 import {
@@ -35,6 +41,7 @@ import {
   type CustomEndpointState,
   createCustomEndpointState,
 } from './CustomEndpointConfig';
+import { ProviderDeviceCodePanel } from './ProviderDeviceCodePanel';
 import { useProviderSetup } from './useProviderSetup';
 
 type ProviderMode = 'builtin' | 'custom';
@@ -53,10 +60,12 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     providerSelection,
     providerModelInput,
     visionProviderSelection,
+    aglitRouteTargets,
     visionProviderModelInput,
     setProviderSelection,
     setProviderModelInput,
     setVisionProviderSelection,
+    setAglitRouteTargets,
     setVisionProviderModelInput,
     setUserModifiedProvider,
     setUserModifiedModel,
@@ -81,6 +90,8 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     status: authStatus,
     error: authError,
     waitingHint: authWaitingHint,
+    deviceCode: authDeviceCode,
+    verificationUrl: authVerificationUrl,
     launch: launchAuth,
     reset: resetAuth,
   } = useProviderAuthFlow({
@@ -114,8 +125,18 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       .finally(() => setIsRefreshing(false));
   }, [isOpen, refresh, setProviderStepError]);
 
+  const authProviderSettings = useMemo(
+    () =>
+      providerSelection === 'aglit'
+        ? {
+            ...(providerStatus?.providerSettings ?? {}),
+            aglitRouteTargets,
+          }
+        : (providerStatus?.providerSettings ?? null),
+    [aglitRouteTargets, providerSelection, providerStatus?.providerSettings]
+  );
   const selectedProviderAuthenticated = providerSelection
-    ? isProviderAuthenticated(providerSelection, providerStatus?.cliStatus)
+    ? isProviderAuthenticated(providerSelection, providerStatus?.cliStatus, authProviderSettings)
     : Boolean(providerStatus?.providerAuthenticated);
   const providerComplete = Boolean(
     (providerMode === 'custom' && customChatConfig.isConnected) ||
@@ -220,6 +241,9 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     if (!targetProvider) {
       throw new Error('Select a provider to open the CLI.');
     }
+    if (targetProvider === 'aglit') {
+      throw new Error('Aglit reuses other providers and does not have its own CLI login.');
+    }
 
     const response = await typedApi.post(
       '/system/setup/providers/{providerId}/login-terminal',
@@ -250,10 +274,12 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   );
 
   const providerLabel = useMemo(() => {
+    if (providerSelection === 'aglit') return 'Aglit';
     if (providerSelection === 'claude') return 'Claude';
     if (providerSelection === 'codex') return 'OpenAI';
     if (providerSelection === 'gemini') return 'Google';
     if (providerSelection === 'qwen') return 'Qwen';
+    if (providerSelection === 'copilot') return 'GitHub Copilot';
     if (providerSelection === 'ollama') return 'Ollama';
     return providerSelection ?? 'the selected provider';
   }, [providerSelection]);
@@ -261,6 +287,35 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const providerUpgradeUrl = useMemo(
     () => getProviderUpgradeUrl(providerSelection),
     [providerSelection]
+  );
+  const aglitRouteTargetLabels = useMemo<Record<AglitRouteTarget, string>>(
+    () => ({
+      claude: 'Claude',
+      codex: 'Codex',
+      gemini: 'Gemini',
+      copilot: 'Copilot',
+      qwen: 'Qwen',
+      ollama: 'Ollama',
+    }),
+    []
+  );
+  const isAglitRouteTargetConnected = useCallback(
+    (target: AglitRouteTarget) =>
+      isProviderAuthenticated(target, providerStatus?.cliStatus, authProviderSettings),
+    [authProviderSettings, providerStatus]
+  );
+  const toggleAglitRouteTarget = useCallback(
+    (target: AglitRouteTarget) => {
+      const nextTargets = aglitRouteTargets.includes(target)
+        ? aglitRouteTargets.filter(candidate => candidate !== target)
+        : [...aglitRouteTargets, target];
+      if (nextTargets.length === 0) {
+        return;
+      }
+      setAglitRouteTargets(nextTargets);
+      setProviderStepError(null);
+    },
+    [aglitRouteTargets, setAglitRouteTargets, setProviderStepError]
   );
 
   const handleProviderUpgrade = useCallback(() => {
@@ -332,6 +387,64 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     return { mode: 'login' as const, label: 'Log in' };
   }, [selectedProviderAuthenticated]);
 
+  const aglitProviderPanel =
+    providerSelection === 'aglit' ? (
+      <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] uppercase tracking-wide text-slate-400">Routing</span>
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+              selectedProviderAuthenticated
+                ? 'border-emerald-400/50 bg-emerald-500/10 text-emerald-200'
+                : 'border-amber-400/50 bg-amber-500/10 text-amber-200'
+            }`}
+          >
+            {selectedProviderAuthenticated ? 'Ready' : 'Needs a routed provider'}
+          </span>
+        </div>
+        <p className="text-slate-300">
+          Aglit reuses existing Claude, Codex, Gemini, and Copilot OAuth sessions automatically.
+          Qwen and Ollama are optional and stay off by default.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          {AGLIT_ROUTABLE_PROVIDERS.map(target => {
+            const enabled = aglitRouteTargets.includes(target);
+            const connected = isAglitRouteTargetConnected(target);
+            return (
+              <button
+                key={target}
+                type="button"
+                onClick={() => toggleAglitRouteTarget(target)}
+                className={`rounded-lg border px-3 py-2 text-left transition ${
+                  enabled
+                    ? 'border-sky-400/60 bg-sky-500/10'
+                    : 'border-slate-700/70 bg-slate-900/70 hover:bg-slate-900'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-100">
+                    {aglitRouteTargetLabels[target]}
+                  </span>
+                  <span
+                    className={`text-[10px] ${connected ? 'text-emerald-300' : 'text-slate-400'}`}
+                  >
+                    {connected ? 'Connected' : target === 'ollama' ? 'Local' : 'Not logged in'}
+                  </span>
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400">
+                  {enabled ? 'Enabled for routing' : 'Disabled'}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        <div className="rounded-md border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
+          Terminal or quota errors will automatically fail over to another enabled route target.
+          Explicit user stops still terminate the session immediately.
+        </div>
+      </div>
+    ) : null;
+
   const providerAuthPanel = providerSelection ? (
     <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
       <div className="flex items-center justify-between">
@@ -359,6 +472,11 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
           {authWaitingHint}
         </div>
       )}
+      <ProviderDeviceCodePanel
+        provider={providerSelection}
+        deviceCode={authDeviceCode}
+        verificationUrl={authVerificationUrl}
+      />
       <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
@@ -397,7 +515,9 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 
   const providerRightPanel = providerSelection ? (
     <div className="relative h-full w-full">
-      <div className={showProviderCli ? 'hidden' : 'h-full'}>{providerAuthPanel}</div>
+      <div className={showProviderCli ? 'hidden' : 'h-full'}>
+        {providerSelection === 'aglit' ? aglitProviderPanel : providerAuthPanel}
+      </div>
       <div className={showProviderCli ? 'h-full' : 'hidden'}>{providerTerminalElement}</div>
     </div>
   ) : null;
@@ -601,8 +721,13 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
       .finally(() => setIsRefreshing(false));
   }, [isOpen, refresh, setProviderStepError]);
 
+  const authProviderSettings = providerStatus?.providerSettings ?? null;
   const selectedVisionAuthenticated = visionProviderSelection
-    ? isProviderAuthenticated(visionProviderSelection, providerStatus?.cliStatus)
+    ? isProviderAuthenticated(
+        visionProviderSelection,
+        providerStatus?.cliStatus,
+        authProviderSettings
+      )
     : Boolean(providerStatus?.visionProviderAuthenticated);
   const providerComplete = Boolean(
     (visionMode === 'custom' && customVisionConfig.isConnected) ||
@@ -1019,10 +1144,26 @@ function ProviderStep({
     () =>
       [
         {
+          id: 'aglit' as Provider,
+          name: 'Aglit',
+          description: 'Auto-routes across your connected providers.',
+          image: getAssetPath('logo.png'),
+          costTier: 'free' as const,
+          supportsVision: true,
+        },
+        {
           id: 'gemini' as Provider,
           name: 'Gemini (Google)',
           description: 'Free to use with quotas.',
           image: getAssetPath('google.png'),
+          costTier: 'free' as const,
+          supportsVision: true,
+        },
+        {
+          id: 'codex' as Provider,
+          name: 'GPT (OpenAI)',
+          description: 'Free to use with quotas.',
+          image: getAssetPath('chat-gpt.png'),
           costTier: 'free' as const,
           supportsVision: true,
         },
@@ -1035,20 +1176,20 @@ function ProviderStep({
           supportsVision: true,
         },
         {
-          id: 'codex' as Provider,
-          name: 'GPT (OpenAI)',
-          description: 'Requires a subscription.',
-          image: getAssetPath('chat-gpt.png'),
-          costTier: 'paid' as const,
-          supportsVision: true,
-        },
-        {
           id: 'qwen' as Provider,
           name: 'Qwen (Alibaba)',
-          description: 'Free to use.',
+          description: 'Free to use with quotas.',
           image: getAssetPath('qwen.png'),
           costTier: 'free' as const,
           supportsVision: true,
+        },
+        {
+          id: 'copilot' as Provider,
+          name: 'GitHub Copilot',
+          description: 'Free to use with quotas.',
+          image: getAssetPath('copilot.png'),
+          costTier: 'free' as const,
+          supportsVision: false,
         },
         {
           id: 'ollama' as Provider,
@@ -1205,7 +1346,7 @@ function ProviderStep({
                       <img
                         src={card.image}
                         alt={card.name}
-                        className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
+                        className="h-10 w-10 rounded-xl bg-white/90 object-contain p-1.5"
                       />
                       <div className="flex-1">
                         <div className="text-sm font-semibold text-blue-100">{card.name}</div>

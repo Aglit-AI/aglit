@@ -9,6 +9,8 @@ import { useToastStore } from '@/hooks/useToast';
 import { fetchProviderSetupStatus } from '@/utils/setupChecks';
 import { providerAuthDebugLog } from '@/utils/debugFlags';
 import {
+  extractCopilotDeviceCode,
+  extractCopilotVerificationUrl,
   isClaudeGoogleLoginPrompt,
   isClaudeLoginChoicePrompt,
   normalizeProviderAuthTerminalChunk,
@@ -91,6 +93,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const authStartedAtRef = useRef<number | null>(null);
   const firstOutputAtRef = useRef<number | null>(null);
   const terminalPromptBufferRef = useRef('');
+  const terminalPromptRawBufferRef = useRef('');
   const sawOauthPromptRef = useRef(false);
   const claudeSafetyPromptHandledRef = useRef(false);
   const claudeEnterPromptHandledRef = useRef(false);
@@ -114,6 +117,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const geminiVerificationUrlOpenedRef = useRef(false);
   const onAuthenticatedRef = useRef<((provider: Provider) => void) | undefined>(onAuthenticated);
   const [waitingHint, setWaitingHint] = useState<string | null>(null);
+  const [deviceCode, setDeviceCode] = useState<string | null>(null);
+  const [verificationUrl, setVerificationUrl] = useState<string | null>(null);
   const { addToast } = useToastStore();
 
   useEffect(() => {
@@ -145,6 +150,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     authStartedAtRef.current = null;
     firstOutputAtRef.current = null;
     terminalPromptBufferRef.current = '';
+    terminalPromptRawBufferRef.current = '';
     sawOauthPromptRef.current = false;
     claudeSafetyPromptHandledRef.current = false;
     claudeEnterPromptHandledRef.current = false;
@@ -167,6 +173,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     authCanaryFailedRef.current = false;
     geminiVerificationUrlOpenedRef.current = false;
     setWaitingHint(null);
+    setDeviceCode(null);
+    setVerificationUrl(null);
     setAuthState({
       provider: null,
       mode: 'login',
@@ -192,7 +200,9 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
             ? 'OpenAI'
             : authState.provider === 'qwen'
               ? 'Qwen'
-              : 'your provider';
+              : authState.provider === 'copilot'
+                ? 'GitHub Copilot'
+                : 'your provider';
     const timer = setTimeout(() => {
       setWaitingHint(
         `Still waiting for ${providerLabel} OAuth completion. Check your browser and finish any remaining verification steps.`
@@ -309,7 +319,13 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     const promptBuffer = `${terminalPromptBufferRef.current} ${chunk}`.trim();
     terminalPromptBufferRef.current =
       promptBuffer.length > 5000 ? promptBuffer.slice(promptBuffer.length - 5000) : promptBuffer;
+    const promptRawBuffer = `${terminalPromptRawBufferRef.current} ${normalized}`.trim();
+    terminalPromptRawBufferRef.current =
+      promptRawBuffer.length > 5000
+        ? promptRawBuffer.slice(promptRawBuffer.length - 5000)
+        : promptRawBuffer;
     const promptChunk = terminalPromptBufferRef.current;
+    const promptRawChunk = terminalPromptRawBufferRef.current;
     const promptCompactChunk = promptChunk.replace(/\s+/g, '');
     console.info(
       `[ProviderAuth] Terminal output ${JSON.stringify({
@@ -333,6 +349,18 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         '[ProviderAuth] OAuth prompt detected from terminal output',
         { provider: authState.provider, mode: authState.mode },
       ]);
+    }
+
+    if (authState.provider === 'copilot') {
+      const nextDeviceCode = extractCopilotDeviceCode(promptRawChunk);
+      if (nextDeviceCode) {
+        setDeviceCode(prev => prev ?? nextDeviceCode);
+      }
+
+      const nextVerificationUrl = extractCopilotVerificationUrl(promptRawChunk);
+      if (nextVerificationUrl) {
+        setVerificationUrl(prev => prev ?? nextVerificationUrl);
+      }
     }
 
     if (
@@ -678,10 +706,47 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       });
       providerAuthDebugLog('[ProviderAuth] Launching provider auth', { provider, mode });
 
+      if (provider === 'aglit') {
+        try {
+          const status = await fetchProviderSetupStatus();
+          const authenticated = isProviderAuthenticated(
+            provider,
+            status.cliStatus,
+            status.providerSettings ?? null
+          );
+          setAuthState({
+            provider,
+            mode,
+            status: authenticated ? 'authenticated' : 'error',
+            error: authenticated
+              ? null
+              : 'Aglit reuses routed providers. Connect Claude, Codex, Gemini, Copilot, or Ollama instead.',
+            terminalSessionId: null,
+          });
+          if (authenticated && onAuthenticatedRef.current) {
+            onAuthenticatedRef.current(provider);
+          }
+        } catch (error) {
+          setAuthState({
+            provider,
+            mode,
+            status: 'error',
+            error:
+              error instanceof Error ? error.message : 'Failed to resolve Aglit provider status.',
+            terminalSessionId: null,
+          });
+        }
+        return;
+      }
+
       if (mode === 'login') {
         try {
           const status = await fetchProviderSetupStatus();
-          const alreadyAuthenticated = isProviderAuthenticated(provider, status.cliStatus);
+          const alreadyAuthenticated = isProviderAuthenticated(
+            provider,
+            status.cliStatus,
+            status.providerSettings ?? null
+          );
           if (alreadyAuthenticated) {
             authCanaryInFlightRef.current = true;
             const canary = await runProviderOauthCanary(provider);
@@ -1118,7 +1183,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           return;
         }
         const status = await fetchProviderSetupStatus();
-        const authenticated = isProviderAuthenticated(provider, status.cliStatus);
+        const authenticated = isProviderAuthenticated(
+          provider,
+          status.cliStatus,
+          status.providerSettings ?? null
+        );
         providerAuthDebugLog('[ProviderAuth] Auth poll', {
           provider,
           mode: authState.mode,
@@ -1231,6 +1300,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     status: authState.status,
     error: authState.error,
     waitingHint,
+    deviceCode,
+    verificationUrl,
     terminalState,
     launch,
     reset,

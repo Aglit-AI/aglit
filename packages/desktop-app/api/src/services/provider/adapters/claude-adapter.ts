@@ -26,6 +26,7 @@ import {
   findClaudeCredentialsInKeychain,
   listClaudeCredentialHashedServiceNames,
 } from '../../../utils/claude-keychain';
+import { resolveProviderPlanInfo } from '../provider-plan-status';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -135,6 +136,14 @@ function ensureFileWithContent(target: string, content: string) {
 export class ClaudeAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'claude';
   readonly displayName = 'Claude';
+
+  isPaidPlan(): boolean {
+    return this.getPlanInfo().isPaidPlan;
+  }
+
+  getPlanInfo() {
+    return resolveProviderPlanInfo('claude');
+  }
   private readonly streamSessions = new Map<
     string,
     {
@@ -1405,11 +1414,17 @@ export class ClaudeAdapter implements ProviderAdapter {
       const message = typeof event.error === 'string' ? event.error : JSON.stringify(event.error);
       // Best-effort: capture auth-required errors so we can surface a dedicated provider_error
       // event on process exit (this triggers the UI relogin/account dialog).
-      this.captureAuthErrorHint(message, sessionId, 'error_event');
+      const isAuthError = this.captureAuthErrorHint(message, sessionId, 'error_event');
 
       // Check if this is a "Prompt is too long" error
       const isPromptTooLongError =
         message.toLowerCase().includes('prompt') && message.toLowerCase().includes('too long');
+
+      if (isAuthError) {
+        finalizeState(state);
+        this.streamSessions.delete(sessionId);
+        return { handled: true };
+      }
 
       if (isPromptTooLongError) {
         appendAssistantOutput(
@@ -1583,7 +1598,10 @@ export class ClaudeAdapter implements ProviderAdapter {
         if (content.type === 'text' && content.text) {
           // If Claude CLI returns an auth error as an "assistant" text message,
           // capture it so we can emit a provider_error event with status/details.
-          this.captureAuthErrorHint(content.text, sessionId, 'assistant_text');
+          const isAuthError = this.captureAuthErrorHint(content.text, sessionId, 'assistant_text');
+          if (isAuthError) {
+            continue;
+          }
           // Skip if we're streaming - the text was already emitted via stream events
           if (isStreaming) {
             verboseLog(
@@ -1685,13 +1703,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     text: string,
     sessionId: string,
     source: 'assistant_text' | 'stderr' | 'error_event'
-  ): void {
+  ): boolean {
     if (!text || typeof text !== 'string') {
-      return;
+      return false;
     }
     const normalized = text.trim().toLowerCase();
     if (!normalized) {
-      return;
+      return false;
     }
 
     // Typical Claude CLI error output examples:
@@ -1708,7 +1726,9 @@ export class ClaudeAdapter implements ProviderAdapter {
       normalized.includes('please run /login') ||
       normalized.includes('run /login') ||
       normalized.includes('login required') ||
-      normalized.includes('refresh your existing token');
+      normalized.includes('refresh your existing token') ||
+      normalized.includes('account verification required') ||
+      normalized.includes('verification required');
     const hasWeakAuthKeyword =
       normalized.includes('unauthorized') ||
       normalized.includes('invalid token') ||
@@ -1732,17 +1752,21 @@ export class ClaudeAdapter implements ProviderAdapter {
         : hasStrongAuthKeyword || hasWeakAuthKeyword || (hasStatusCode && hasStatusContext);
 
     if (!looksAuthy) {
-      return;
+      return false;
     }
 
     if (this.authErrorHints.has(sessionId)) {
-      return;
+      return true;
     }
 
     const statusMatch = normalized.match(/\b(401|403)\b/);
+    const indicatesVerification =
+      normalized.includes('account verification required') ||
+      normalized.includes('verification required') ||
+      normalized.includes('verify your account');
     const statusValue = statusMatch
       ? Number(statusMatch[1])
-      : normalized.includes('403')
+      : normalized.includes('403') || indicatesVerification
         ? 403
         : 401;
     const status = statusValue === 403 ? (403 as const) : (401 as const);
@@ -1751,6 +1775,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       detail: text,
       capturedAt: new Date().toISOString(),
     });
+    return true;
   }
 
   private truncateForDisplay(value: string, maxChars: number): string {

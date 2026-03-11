@@ -138,6 +138,7 @@ import { setMobileTelemetryAccessToken } from './datadog';
 import { useAnywhereAccessDialogEntry } from './hooks/useAnywhereAccessDialogEntry';
 import { useAnywhereAccessDialogHandlers } from './hooks/useAnywhereAccessDialogHandlers';
 import { useAnywhereAccessVerification } from './hooks/useAnywhereAccessVerification';
+import { useIntervalRotation } from './hooks/useIntervalRotation';
 import { useMobileAccountActions } from './hooks/useMobileAccountActions';
 import { useMobileActiveSessionControls } from './hooks/useMobileActiveSessionControls';
 import { useMobileAgentsAndChats } from './hooks/useMobileAgentsAndChats';
@@ -161,7 +162,6 @@ import { useMobileProviderSettings } from './hooks/useMobileProviderSettings';
 import { useMobileRemoteAuthTransport } from './hooks/useMobileRemoteAuthTransport';
 import { useMobileRemoteDevicePickerHandlers } from './hooks/useMobileRemoteDevicePickerHandlers';
 import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
-import { useIntervalRotation } from './hooks/useIntervalRotation';
 import { useMobileRemoteSessionDeviceActions } from './hooks/useMobileRemoteSessionDeviceActions';
 import { useMobileToolExecutors } from './hooks/useMobileToolExecutors';
 import { useTypedTranslation } from './i18n';
@@ -604,15 +604,25 @@ const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
-const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
+const PROVIDER_OPTIONS: Provider[] = [
+  'aglit',
+  'gemini',
+  'codex',
+  'claude',
+  'qwen',
+  'copilot',
+  'ollama',
+];
 const SHOW_VISION_PROVIDER_SETTINGS = process.env.EXPO_PUBLIC_SHOW_VISION_PROVIDER_SETTINGS === '1';
 const SHOW_PROVIDER_SHORTCUTS = process.env.EXPO_PUBLIC_SHOW_PROVIDER_SHORTCUTS === '1';
 
 const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
+  aglit: require('./assets/icon.png'),
   claude: require('./assets/anthropic.png'),
   codex: require('./assets/chat-gpt.png'),
   gemini: require('./assets/google.png'),
   qwen: require('./assets/qwen.png'),
+  copilot: require('./assets/copilot.png'),
   mock: require('./assets/icon.png'),
   custom: require('./assets/icon.png'),
   ollama: require('./assets/ollama.png'),
@@ -2996,6 +3006,7 @@ function AppContent(): React.JSX.Element {
         onModelSelect={handleModelSelect}
         showVisionProviderSettings={SHOW_VISION_PROVIDER_SETTINGS}
         visionProvider={visionProvider}
+        aglitRouteTargets={aglitRouteTargets}
         showVisionProviderDropdown={showVisionProviderDropdown}
         setShowVisionProviderDropdown={setShowVisionProviderDropdown}
         onVisionProviderSelect={handleVisionProviderSelect}
@@ -3004,6 +3015,7 @@ function AppContent(): React.JSX.Element {
         showVisionModelDropdown={showVisionModelDropdown}
         setShowVisionModelDropdown={setShowVisionModelDropdown}
         onVisionModelSelect={handleVisionModelSelect}
+        onAglitRouteTargetToggle={handleAglitRouteTargetToggle}
         computerMetricsLoading={computerMetricsLoading}
         hasComputerMetrics={Boolean(computerMetrics)}
         computerMetricCards={computerMetricCards}
@@ -3304,6 +3316,7 @@ function AppContent(): React.JSX.Element {
     showModelDropdown,
     setShowModelDropdown,
     visionProvider,
+    aglitRouteTargets,
     visionModelName,
     showVisionProviderDropdown,
     setShowVisionProviderDropdown,
@@ -3321,6 +3334,7 @@ function AppContent(): React.JSX.Element {
     handleModelSelect,
     handleVisionProviderSelect,
     handleVisionModelSelect,
+    handleAglitRouteTargetToggle,
   } = useMobileProviderSettings({
     apiBaseUrl: API_BASE_URL,
     hasSession,
@@ -6906,18 +6920,15 @@ true;
     isProtectedSessionAssetUrl,
     firstNonEmptyString,
   });
-  const chatLandingDisplayedSuggestionItems = useMemo<MobileChatLandingSuggestionItem[]>(
-    () => {
-      if (chatLandingExamplePhraseSuggestionItems.length === 0) {
-        return renderableChatLandingSuggestionItems;
-      }
-      return shuffleItems([
-        ...renderableChatLandingSuggestionItems,
-        ...chatLandingExamplePhraseSuggestionItems,
-      ]);
-    },
-    [chatLandingExamplePhraseSuggestionItems, renderableChatLandingSuggestionItems]
-  );
+  const chatLandingDisplayedSuggestionItems = useMemo<MobileChatLandingSuggestionItem[]>(() => {
+    if (chatLandingExamplePhraseSuggestionItems.length === 0) {
+      return renderableChatLandingSuggestionItems;
+    }
+    return shuffleItems([
+      ...renderableChatLandingSuggestionItems,
+      ...chatLandingExamplePhraseSuggestionItems,
+    ]);
+  }, [chatLandingExamplePhraseSuggestionItems, renderableChatLandingSuggestionItems]);
   const hasActiveChatLandingPersonalizationRun = useMemo(
     () =>
       Array.from(activeSessions.values()).some(

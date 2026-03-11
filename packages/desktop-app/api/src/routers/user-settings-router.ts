@@ -4,7 +4,12 @@
  * Provides endpoints for managing user preferences and settings
  */
 
-import { Provider, ProviderModelSettings } from '@aglit-ai/types';
+import {
+  Provider,
+  ProviderModelSettings,
+  normalizeProviderInput,
+  sanitizeAglitRouteTargets,
+} from '@aglit-ai/types';
 import { Response } from 'express';
 import { container } from 'tsyringe';
 import { UserInformationService } from '../services/user/user-information-service';
@@ -21,27 +26,6 @@ export interface UserSettingsRouterDependencies {
   userService: UserInformationService;
   storageManager: FileStorageManager;
 }
-
-const normalizeProviderInput = (value: unknown): Provider | undefined => {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  const lower = trimmed.toLowerCase();
-  if (['claude', 'anthropic'].includes(lower)) {
-    return 'claude';
-  }
-  if (['codex', 'openai'].includes(lower)) {
-    return 'codex';
-  }
-  if (lower === 'gemini') {
-    return 'gemini';
-  }
-  return undefined;
-};
 
 /**
  * Request body for updating VM setting
@@ -148,15 +132,18 @@ export function createUserSettingsRouter(
           ? {
               chatProvider:
                 typeof requestProviderSettings.chatProvider === 'string'
-                  ? normalizeProviderInput(requestProviderSettings.chatProvider)
+                  ? (normalizeProviderInput(requestProviderSettings.chatProvider) ?? undefined)
                   : undefined,
               chatModel:
                 typeof requestProviderSettings.chatModel === 'string'
                   ? requestProviderSettings.chatModel
                   : undefined,
+              aglitRouteTargets: Array.isArray(requestProviderSettings.aglitRouteTargets)
+                ? sanitizeAglitRouteTargets(requestProviderSettings.aglitRouteTargets)
+                : undefined,
               visionProvider:
                 typeof requestProviderSettings.visionProvider === 'string'
-                  ? normalizeProviderInput(requestProviderSettings.visionProvider)
+                  ? (normalizeProviderInput(requestProviderSettings.visionProvider) ?? undefined)
                   : undefined,
               visionModel:
                 typeof requestProviderSettings.visionModel === 'string'
@@ -172,7 +159,19 @@ export function createUserSettingsRouter(
         !normalizedProviderSettings.chatProvider &&
         requestProviderSettings.chatProvider.trim() !== ''
       ) {
-        const allowedProviders = ['claude', 'codex', 'gemini', 'anthropic', 'openai', 'google'];
+        const allowedProviders = [
+          'aglit',
+          'claude',
+          'codex',
+          'gemini',
+          'copilot',
+          'qwen',
+          'ollama',
+          'anthropic',
+          'openai',
+          'google',
+          'github',
+        ];
         return res.status(400).json({
           error: 'Bad Request',
           message: `provider must be one of: ${allowedProviders.join(', ')}`,

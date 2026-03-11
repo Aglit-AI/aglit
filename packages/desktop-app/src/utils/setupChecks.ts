@@ -1,6 +1,7 @@
 import { typedApi } from '@/api/desktop-api';
 import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import {
+  getAglitRouteTargets,
   isProviderDefaultModelSelection,
   normalizeProviderInput,
   resolveProviderModelSelection,
@@ -11,6 +12,7 @@ import {
   modelSupportsVision,
   providerSupportsVision,
 } from './providerSettings';
+import { isProviderAuthenticated } from './providerAuth';
 
 export type SetupStepKey = 'provider' | 'vision-provider' | 'dependencies' | 'complete';
 
@@ -22,10 +24,12 @@ interface ProviderCliStatus {
   codexLoggedIn: boolean;
   geminiCodeLoggedIn: boolean;
   qwenLoggedIn: boolean;
+  copilotLoggedIn: boolean;
   codexEvidencePaths?: string[];
   claudeCodeEvidencePaths?: string[];
   geminiCodeEvidencePaths?: string[];
   qwenEvidencePaths?: string[];
+  copilotEvidencePaths?: string[];
 }
 
 export interface ProviderSetupStatus {
@@ -70,27 +74,25 @@ export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
   const visionProviderConfigured = Boolean(
     providerSettings?.visionProvider ?? providerSettings?.visionModel
   );
-  let providerAuthenticated = false;
-  if (normalizedProvider === 'claude') {
-    providerAuthenticated = cliStatus.claudeCodeLoggedIn;
-  } else if (normalizedProvider === 'codex') {
-    providerAuthenticated = cliStatus.codexLoggedIn;
-  } else if (normalizedProvider === 'gemini') {
-    providerAuthenticated = cliStatus.geminiCodeLoggedIn;
-  } else if (normalizedProvider === 'qwen') {
-    providerAuthenticated = cliStatus.qwenLoggedIn;
-  }
-
-  let visionProviderAuthenticated = false;
-  if (normalizedVisionProvider === 'claude') {
-    visionProviderAuthenticated = cliStatus.claudeCodeLoggedIn;
-  } else if (normalizedVisionProvider === 'codex') {
-    visionProviderAuthenticated = cliStatus.codexLoggedIn;
-  } else if (normalizedVisionProvider === 'gemini') {
-    visionProviderAuthenticated = cliStatus.geminiCodeLoggedIn;
-  } else if (normalizedVisionProvider === 'qwen') {
-    visionProviderAuthenticated = cliStatus.qwenLoggedIn;
-  }
+  const normalizedProviderSettings: ProviderModelSettings | null = providerSettings
+    ? {
+        chatProvider: normalizedProvider ?? undefined,
+        chatModel: providerSettings.chatModel ?? DEFAULT_MODEL_SELECTION,
+        visionProvider: normalizedVisionProvider ?? undefined,
+        visionModel: providerSettings.visionModel ?? DEFAULT_MODEL_SELECTION,
+        aglitRouteTargets: getAglitRouteTargets(providerSettings),
+      }
+    : null;
+  const providerAuthenticated = isProviderAuthenticated(
+    normalizedProvider,
+    cliStatus,
+    normalizedProviderSettings
+  );
+  const visionProviderAuthenticated = isProviderAuthenticated(
+    normalizedVisionProvider,
+    cliStatus,
+    normalizedProviderSettings
+  );
 
   return {
     providerSettings,
@@ -176,6 +178,9 @@ async function fetchProviderSettingsSafe(): Promise<{
           chatModel: model ?? DEFAULT_MODEL_SELECTION,
           visionProvider: resolvedVisionProvider ?? undefined,
           visionModel: resolvedVisionModel ?? DEFAULT_MODEL_SELECTION,
+          aglitRouteTargets: getAglitRouteTargets(
+            (response.settings.providerSettings ?? null) as ProviderModelSettings | null
+          ),
         },
       };
     }
@@ -197,10 +202,12 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
       codexLoggedIn: Boolean(response?.codexLoggedIn),
       geminiCodeLoggedIn: Boolean(response?.geminiCodeLoggedIn),
       qwenLoggedIn: Boolean(response?.qwenLoggedIn),
+      copilotLoggedIn: Boolean(response?.copilotLoggedIn),
       codexEvidencePaths: response?.codexEvidencePaths ?? [],
       claudeCodeEvidencePaths: response?.claudeCodeEvidencePaths ?? [],
       geminiCodeEvidencePaths: response?.geminiCodeEvidencePaths ?? [],
       qwenEvidencePaths: response?.qwenEvidencePaths ?? [],
+      copilotEvidencePaths: response?.copilotEvidencePaths ?? [],
     };
   } catch (error) {
     console.warn('[Setup] Failed to fetch CLI auth status:', error);
@@ -209,10 +216,12 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
       codexLoggedIn: false,
       geminiCodeLoggedIn: false,
       qwenLoggedIn: false,
+      copilotLoggedIn: false,
       codexEvidencePaths: [],
       claudeCodeEvidencePaths: [],
       geminiCodeEvidencePaths: [],
       qwenEvidencePaths: [],
+      copilotEvidencePaths: [],
     };
   }
 }

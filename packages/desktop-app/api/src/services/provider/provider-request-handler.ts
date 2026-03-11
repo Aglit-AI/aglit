@@ -7,6 +7,7 @@ import { container } from 'tsyringe';
 import { perfLog } from '../../utils/perf-log';
 import type {
   AgentConfig,
+  AglitRouteTarget,
   Provider,
   ProviderModelSettings,
   SessionMessageAttachment,
@@ -15,6 +16,7 @@ import type {
 import {
   ALWAYS_ENABLED_TOOL_IDS,
   ROOT_AGENT_ID,
+  providerDisplayLabel,
   resolveProviderModelSelection,
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
@@ -96,6 +98,9 @@ import { SystemSettingsService } from '../system-settings-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { ScreenVisionService } from '../vision/screen-vision-service';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
+import { resolveAglitProviderCandidates, type AglitResolvedCandidate } from './aglit-routing';
+import { getProviderCliStatusSnapshot } from './provider-auth-status';
+import type { ProviderPlanInfo } from './adapters/base-adapter';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -193,6 +198,19 @@ const buildProviderFallbackMessage = (
   return `${formatProviderLabel(provider)} error: ${detail}`;
 };
 
+const buildAglitFailoverThought = (options: {
+  failedProvider: Provider | undefined;
+  nextProvider: Provider | undefined;
+  providerEventType?: string | null;
+}): string => {
+  const failedProviderLabel = providerDisplayLabel(options.failedProvider ?? null);
+  const nextProviderLabel = providerDisplayLabel(options.nextProvider ?? null);
+  if (options.providerEventType === 'provider_quota_exceeded') {
+    return `User has hit ${failedProviderLabel} quota. Switching to ${nextProviderLabel}.`;
+  }
+  return `${failedProviderLabel} ran into a terminal error. Switching to ${nextProviderLabel}.`;
+};
+
 const RECOVERY_SCAFFOLD_MARKERS = [
   '[Session Recovery - Previous Conversation Context]',
   '[Current Task]',
@@ -233,10 +251,19 @@ const sanitizeRecoveryScaffoldContent = (value: string): string => {
 const normalizeProvider = (provider: string | undefined): Provider | undefined => {
   if (!provider) return undefined;
   const normalized = provider.toLowerCase();
+  if (normalized === 'aglit') return 'aglit';
   if (normalized === 'anthropic' || normalized === 'claude') return 'claude';
   if (normalized === 'openai' || normalized === 'codex') return 'codex';
   if (normalized === 'google' || normalized === 'gemini') return 'gemini';
   if (normalized === 'qwen' || normalized === 'tongyi' || normalized === 'alibaba') return 'qwen';
+  if (
+    normalized === 'copilot' ||
+    normalized === 'github' ||
+    normalized === 'githubcopilot' ||
+    normalized === 'github-copilot'
+  ) {
+    return 'copilot';
+  }
   if (normalized === 'ollama') return 'ollama';
   if (normalized === 'mock') return 'mock';
   if (normalized === 'custom') return 'custom';
@@ -273,6 +300,80 @@ const preferGeminiFlashPreviewModel = (
     return 'gemini-3-pro-preview';
   }
   return trimmed;
+};
+
+const isOllamaRouteAvailable = async (
+  systemSettingsService?: SystemSettingsService
+): Promise<boolean> => {
+  const settings = systemSettingsService
+    ? await systemSettingsService.getSettings().catch(() => null)
+    : null;
+  const endpointBase =
+    settings?.providerSettings?.ollamaEndpoint ||
+    process.env.OLLAMA_URL ||
+    'http://localhost:11434';
+  const endpointUrl = `${String(endpointBase).replace(/\/$/, '')}/api/tags`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
+  try {
+    const response = await fetch(endpointUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const resolveAglitAvailableProviders = async (
+  systemSettingsService?: SystemSettingsService
+): Promise<Set<AglitRouteTarget>> => {
+  const snapshot = await getProviderCliStatusSnapshot();
+  const availableProviders = new Set<AglitRouteTarget>();
+  if (await isOllamaRouteAvailable(systemSettingsService)) {
+    availableProviders.add('ollama');
+  }
+  if (snapshot.codex.loggedIn) {
+    availableProviders.add('codex');
+  }
+  if (snapshot.claude.loggedIn) {
+    availableProviders.add('claude');
+  }
+  if (snapshot.gemini.loggedIn) {
+    availableProviders.add('gemini');
+  }
+  if (snapshot.copilot.loggedIn) {
+    availableProviders.add('copilot');
+  }
+  if (snapshot.qwen.loggedIn) {
+    availableProviders.add('qwen');
+  }
+  return availableProviders;
+};
+
+const resolveAglitProviderPlanInfo = (
+  sessionOrchestratorService: ChatOrchestratorService,
+  availableProviders: Iterable<AglitRouteTarget>
+): Partial<Record<AglitRouteTarget, ProviderPlanInfo>> => {
+  const planInfoByProvider: Partial<Record<AglitRouteTarget, ProviderPlanInfo>> = {};
+  for (const provider of availableProviders) {
+    try {
+      const adapter = sessionOrchestratorService.getAdapter(provider);
+      planInfoByProvider[provider] = adapter.getPlanInfo();
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRouter] Failed to resolve ${provider} plan info for Aglit routing:`,
+        error
+      );
+    }
+  }
+  return planInfoByProvider;
 };
 
 const readSessionProviderLockFromConversation = (
@@ -1099,6 +1200,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!model) return false;
         const modelLower = model.toLowerCase();
         switch (provider) {
+          case 'aglit':
+            return true;
           case 'codex':
             return modelLower.startsWith('gpt-') || modelLower.includes('codex');
           case 'claude':
@@ -1107,6 +1210,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return modelLower.startsWith('gemini');
           case 'qwen':
             return modelLower.startsWith('qwen') || modelLower.startsWith('qwq');
+          case 'copilot':
+            return (
+              modelLower.startsWith('claude-') ||
+              modelLower.startsWith('gemini') ||
+              modelLower.startsWith('gpt-') ||
+              modelLower.includes('codex')
+            );
           case 'ollama':
             return true;
           default:
@@ -1935,6 +2045,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Keep them mutable here so early SSE events can be enriched safely.
       let effectiveProviderForAgent: Provider | undefined;
       let effectiveModelForAgent: string | null = null;
+      let aglitRouteCandidates: AglitResolvedCandidate[] = [];
+      let aglitRouteCandidateIndex = 0;
+      let aglitRoutedAttempt = false;
+      let aglitDeferredProviderEvent: Record<string, unknown> | null = null;
+      let aglitAttemptProducedAssistantOutput = false;
       let providerErrorWithSpecificMessageObserved = false;
       let providerErrorDetailHint: string | null = null;
       let stderrLineBuffer = '';
@@ -2106,9 +2221,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         };
       };
 
+      const hasRemainingAglitFailoverCandidates = (): boolean =>
+        aglitRoutedAttempt && aglitRouteCandidateIndex < aglitRouteCandidates.length - 1;
+
+      const shouldDeferAglitFailureEvent = (eventType: string | undefined): boolean =>
+        (eventType === 'provider_error' || eventType === 'provider_quota_exceeded') &&
+        hasRemainingAglitFailoverCandidates() &&
+        !aglitAttemptProducedAssistantOutput &&
+        !wasSessionUserCancelled(actualSessionId);
+
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
         const eventType = typeof event?.type === 'string' ? event.type : undefined;
+        if (shouldDeferAglitFailureEvent(eventType)) {
+          aglitDeferredProviderEvent = event;
+          return;
+        }
         const eventData =
           event.data && typeof event.data === 'object'
             ? (event.data as Record<string, unknown>)
@@ -2146,6 +2274,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             toolIdCandidate.toLowerCase() === 'p1_system') &&
           toolAction === 'respond_to_user';
         const isToolErrorPayload = event.isError === true || eventData?.isError === true;
+        if (eventType === 'message_added') {
+          const messagePayload = event.message;
+          if (
+            messagePayload &&
+            typeof messagePayload === 'object' &&
+            (messagePayload as Record<string, unknown>).role === 'assistant'
+          ) {
+            aglitAttemptProducedAssistantOutput = true;
+          }
+        }
         const resolveRespondToUserMessage = (): string | null => {
           const fromArgs =
             typeof parsedToolArgs?.finalMessage === 'string'
@@ -2684,6 +2822,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!model) return false;
         const modelLower = model.toLowerCase();
         switch (provider) {
+          case 'aglit':
+            return true;
           case 'codex':
             return modelLower.startsWith('gpt-') || modelLower.includes('codex');
           case 'claude':
@@ -2692,6 +2832,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return modelLower.startsWith('gemini');
           case 'qwen':
             return modelLower.startsWith('qwen') || modelLower.startsWith('qwq');
+          case 'copilot':
+            return (
+              modelLower.startsWith('claude-') ||
+              modelLower.startsWith('gemini') ||
+              modelLower.startsWith('gpt-') ||
+              modelLower.includes('codex')
+            );
           case 'ollama':
             return true; // Ollama can use any model name
           default:
@@ -2768,6 +2915,59 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
       effectiveModelForAgent = preferredResolvedChatModel ?? null;
+      const selectedProviderForSession = effectiveProviderForAgent;
+      const selectedModelForSession = effectiveModelForAgent;
+
+      if (effectiveProviderForAgent === 'aglit') {
+        const requiresAglitVisionRouting = Array.isArray(requestAttachments)
+          ? requestAttachments.some(
+              attachment =>
+                attachment &&
+                typeof attachment === 'object' &&
+                typeof (attachment as { mimeType?: unknown }).mimeType === 'string' &&
+                (attachment as { mimeType: string }).mimeType.toLowerCase().startsWith('image/')
+            )
+          : false;
+        const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
+        const providerPlanInfo = resolveAglitProviderPlanInfo(
+          sessionOrchestratorService,
+          availableProviders
+        );
+        const providerPlanPriority = Object.fromEntries(
+          Object.entries(providerPlanInfo).map(([provider, planInfo]) => [
+            provider,
+            planInfo?.priority ?? 0,
+          ])
+        ) as Partial<Record<AglitRouteTarget, number>>;
+        aglitRouteCandidates = resolveAglitProviderCandidates({
+          providerSettings: effectiveAgentProviderSettings,
+          requestedModel: effectiveModelForAgent,
+          requiresVision: requiresAglitVisionRouting,
+          availableProviders,
+          providerPlanPriority,
+        });
+
+        if (aglitRouteCandidates.length === 0) {
+          const routeTargets = effectiveAgentProviderSettings?.aglitRouteTargets ?? [];
+          const configuredTargets =
+            routeTargets.length > 0
+              ? routeTargets.join(', ')
+              : 'claude, codex, gemini, copilot, ollama';
+          const errorMsg = `Aglit could not find an available routed provider. Configure at least one enabled route target and sign in to one of: ${configuredTargets}.`;
+          verboseLog(`❌ [ProviderInvocationRouter] ${errorMsg}`);
+          res.write(`data: ${JSON.stringify({ type: 'error', error: errorMsg })}\n\n`);
+          res.end();
+          return;
+        }
+
+        aglitRouteCandidateIndex = 0;
+        aglitRoutedAttempt = true;
+        effectiveProviderForAgent = aglitRouteCandidates[0].provider;
+        effectiveModelForAgent = aglitRouteCandidates[0].model;
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Routed Aglit -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) with ${aglitRouteCandidates.length} candidate(s)`
+        );
+      }
 
       // Vision Provider/Model Resolution (same precedence as chat)
       const agentVisionProvider = effectiveAgentProviderSettings?.visionProvider as
@@ -3112,10 +3312,13 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           const updatedConfig: Record<string, any> = {
             ...existingConfig,
             providerSettings: {
-              chatProvider: effectiveProviderForAgent,
-              chatModel: effectiveModelForAgent,
+              chatProvider: selectedProviderForSession ?? effectiveProviderForAgent,
+              chatModel: selectedModelForSession ?? effectiveModelForAgent,
               visionProvider: effectiveVisionProvider,
               visionModel: effectiveVisionModel,
+              ...(Array.isArray(effectiveAgentProviderSettings?.aglitRouteTargets)
+                ? { aglitRouteTargets: effectiveAgentProviderSettings.aglitRouteTargets }
+                : {}),
             },
             providerSource,
             visionProviderSource,
@@ -3146,7 +3349,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
 
           await writeSessionConfigFile(sessionConfigPath, updatedConfig);
           console.log(
-            `âœ… [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
+            `âœ… [ProviderInvocationRouter] Updated session-config.json with chat=${selectedProviderForSession ?? effectiveProviderForAgent}/${selectedModelForSession ?? effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
           );
         } catch (writeError) {
           console.warn(
@@ -3409,9 +3612,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           content: query,
           timestamp: new Date(userMessageTimestamp).toISOString(),
           metadata: {
-            provider: effectiveProviderForAgent,
+            provider: selectedProviderForSession ?? effectiveProviderForAgent,
             mode: 'one-shot',
-            ...(effectiveModelForAgent ? { model: effectiveModelForAgent } : {}),
+            ...((selectedModelForSession ?? effectiveModelForAgent)
+              ? { model: selectedModelForSession ?? effectiveModelForAgent }
+              : {}),
             ...(persistedRequestAttachments.length > 0
               ? { attachments: persistedRequestAttachments }
               : {}),
@@ -3481,6 +3686,105 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
       await new Promise<void>(resolve => {
         const invocationStartedAt = performance.now();
         let firstOutputReceived = false;
+        const resetAglitAttemptState = () => {
+          aglitDeferredProviderEvent = null;
+          aglitAttemptProducedAssistantOutput = false;
+          providerErrorWithSpecificMessageObserved = false;
+          providerErrorDetailHint = null;
+          stderrLineBuffer = '';
+        };
+        const advanceAglitRouteCandidate = (): boolean => {
+          if (!hasRemainingAglitFailoverCandidates()) {
+            return false;
+          }
+          const nextIndex = aglitRouteCandidateIndex + 1;
+          const nextCandidate = aglitRouteCandidates[nextIndex];
+          if (!nextCandidate) {
+            return false;
+          }
+          aglitRouteCandidateIndex = nextIndex;
+          effectiveProviderForAgent = nextCandidate.provider;
+          effectiveModelForAgent = nextCandidate.model;
+          resetAglitAttemptState();
+          verboseLog(
+            `🔁 [ProviderInvocationRouter] Aglit failover -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) [${aglitRouteCandidateIndex + 1}/${aglitRouteCandidates.length}]`
+          );
+          return true;
+        };
+        const emitAglitFailoverThought = (options: {
+          failedProvider: Provider | undefined;
+          nextProvider: Provider | undefined;
+          providerEventType?: string | null;
+        }): void => {
+          const thought = buildAglitFailoverThought(options);
+          if (wasSessionFinalized(actualSessionId)) {
+            return;
+          }
+          const providerEventType =
+            options.providerEventType === 'provider_quota_exceeded'
+              ? 'provider_quota_exceeded'
+              : 'provider_error';
+          if (!hidden) {
+            try {
+              appendSessionTimelineEntry(sessionPath, {
+                role: 'assistant',
+                content: thought,
+                timestamp: new Date().toISOString(),
+                ...(isPrewarmInvocation ? { hidden: true } : {}),
+                metadata: {
+                  provider: 'aglit',
+                  mode: 'one-shot',
+                  messageType: 'thought',
+                  isReasoning: true,
+                  providerEventType,
+                },
+              });
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to log Aglit failover thought:',
+                error
+              );
+            }
+          }
+          safeWrite({
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: thought,
+              timestamp: new Date(),
+              isReasoning: true,
+              metadata: {
+                provider: 'aglit',
+                messageType: 'thought',
+                providerEventType,
+              },
+            },
+          });
+        };
+        const shouldFailoverAglitAttempt = (options: {
+          providerEventType?: string | null;
+          code?: number | null;
+          signal?: NodeJS.Signals | null;
+        }): boolean => {
+          if (!hasRemainingAglitFailoverCandidates()) {
+            return false;
+          }
+          if (aglitAttemptProducedAssistantOutput) {
+            return false;
+          }
+          if (wasSessionUserCancelled(actualSessionId)) {
+            return false;
+          }
+          const userInitiatedStop =
+            options.code === 143 || options.signal === 'SIGTERM' || options.signal === 'SIGINT';
+          if (userInitiatedStop) {
+            return false;
+          }
+          return (
+            options.providerEventType === 'provider_error' ||
+            options.providerEventType === 'provider_quota_exceeded'
+          );
+        };
 
         // IMPORTANT: Register the session BEFORE starting the provider to avoid race conditions.
         // The provider can immediately start executing tools that require approval, and if the
@@ -3508,9 +3812,15 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         );
 
         const startInvocationAttempt = (capacityRetryAttempt: number): void => {
+          resetAglitAttemptState();
           perfLog(
             `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
           );
+          const invocationProvider = effectiveProviderForAgent;
+          const invocationModel = effectiveModelForAgent;
+          if (!invocationProvider) {
+            throw new Error('No provider configured for provider invocation attempt.');
+          }
           const invocationWorkingDirectory = sessionConfigWorkingDirectory
             ? sessionConfigWorkingDirectory
             : sessionAutoApproveTools === true
@@ -3518,12 +3828,12 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               : sessionPath;
           sessionOrchestratorService
             .startInvocation({
-              provider: effectiveProviderForAgent,
+              provider: invocationProvider,
               agentId,
               sessionId: actualSessionId,
               sessionPath,
               prompt: effectivePrompt,
-              model: effectiveModelForAgent ?? null,
+              model: invocationModel ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
               toolCatalogSection,
@@ -3531,8 +3841,9 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               disableTools: disableToolsRequested,
             })
             .then((invocationHandle: ProviderInvocationHandle) => {
-              const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
+              const adapter = sessionOrchestratorService.getAdapter(invocationProvider);
               const toolUseDir = path.join(sessionPath, 'tool-use');
+              let attemptHandled = false;
               // Skip for hidden mode (ephemeral invocations)
               if (!hidden) {
                 try {
@@ -3559,6 +3870,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 if (wasSessionFinalized(actualSessionId)) {
                   return;
                 }
+                aglitAttemptProducedAssistantOutput = true;
                 if (followUpLatencyMark && !followUpFirstTextLogged) {
                   followUpFirstTextLogged = true;
                   const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
@@ -4041,6 +4353,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
 
               // Handle process completion
               invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+                if (attemptHandled) {
+                  return;
+                }
+                attemptHandled = true;
                 cleanupResources();
 
                 const duration = Date.now() - startTime;
@@ -4151,6 +4467,47 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   };
                 }
 
+                if (!providerEventPayload && aglitDeferredProviderEvent) {
+                  const deferredType =
+                    aglitDeferredProviderEvent.type === 'provider_quota_exceeded'
+                      ? 'provider_quota_exceeded'
+                      : 'provider_error';
+                  providerEventPayload = {
+                    type: deferredType,
+                    message:
+                      typeof aglitDeferredProviderEvent.message === 'string'
+                        ? aglitDeferredProviderEvent.message
+                        : GENERIC_PROVIDER_ERROR_MESSAGE,
+                    details:
+                      aglitDeferredProviderEvent.details &&
+                      typeof aglitDeferredProviderEvent.details === 'object' &&
+                      !Array.isArray(aglitDeferredProviderEvent.details)
+                        ? (aglitDeferredProviderEvent.details as Record<string, unknown>)
+                        : undefined,
+                  };
+                }
+
+                if (
+                  shouldFailoverAglitAttempt({
+                    providerEventType: providerEventPayload?.type ?? null,
+                    code,
+                    signal,
+                  }) &&
+                  advanceAglitRouteCandidate()
+                ) {
+                  emitAglitFailoverThought({
+                    failedProvider: invocationProvider,
+                    nextProvider: effectiveProviderForAgent,
+                    providerEventType: providerEventPayload?.type ?? 'provider_error',
+                  });
+                  setTimeout(() => {
+                    startInvocationAttempt(0);
+                  }, 150);
+                  return;
+                }
+
+                aglitDeferredProviderEvent = null;
+
                 if (providerEventPayload) {
                   const providerEvent = {
                     type: providerEventPayload.type,
@@ -4218,7 +4575,29 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
 
               // Handle process error
               invocationHandle.onError((error: Error) => {
+                if (attemptHandled) {
+                  return;
+                }
+                attemptHandled = true;
                 console.error('âŒ [ProviderInvocationRouter] Process error:', error);
+                if (
+                  shouldFailoverAglitAttempt({
+                    providerEventType: 'provider_error',
+                    signal: null,
+                    code: null,
+                  }) &&
+                  advanceAglitRouteCandidate()
+                ) {
+                  emitAglitFailoverThought({
+                    failedProvider: invocationProvider,
+                    nextProvider: effectiveProviderForAgent,
+                    providerEventType: 'provider_error',
+                  });
+                  setTimeout(() => {
+                    startInvocationAttempt(0);
+                  }, 150);
+                  return;
+                }
                 safeWrite({
                   type: 'error',
                   error: error.message,
@@ -4230,6 +4609,24 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 'âŒ [ProviderInvocationRouter] Failed to create provider invocation spec:',
                 err
               );
+              if (
+                shouldFailoverAglitAttempt({
+                  providerEventType: 'provider_error',
+                  signal: null,
+                  code: null,
+                }) &&
+                advanceAglitRouteCandidate()
+              ) {
+                emitAglitFailoverThought({
+                  failedProvider: invocationProvider,
+                  nextProvider: effectiveProviderForAgent,
+                  providerEventType: 'provider_error',
+                });
+                setTimeout(() => {
+                  startInvocationAttempt(0);
+                }, 150);
+                return;
+              }
               safeWrite({
                 type: 'error',
                 error: err instanceof Error ? err.message : 'Failed to create invocation spec',

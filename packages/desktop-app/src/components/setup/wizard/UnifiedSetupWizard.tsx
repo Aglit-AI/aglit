@@ -88,8 +88,16 @@ const CHROME_EXTENSION_STORE_URL =
 const CHROME_EXTENSION_STORE_ID = 'bbobmchijgohbkajmidhccpdgmdfinno';
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
-const SETUP_PROVIDER_ORDER: Provider[] = ['gemini', 'codex', 'claude', 'qwen', 'ollama'];
-const CLI_AUTH_PROVIDERS: Provider[] = ['gemini', 'codex', 'claude', 'qwen'];
+const SETUP_PROVIDER_ORDER: Provider[] = [
+  'aglit',
+  'gemini',
+  'codex',
+  'claude',
+  'qwen',
+  'copilot',
+  'ollama',
+];
+const CLI_AUTH_PROVIDERS: Provider[] = ['gemini', 'copilot', 'codex', 'claude', 'qwen'];
 const DEFAULT_MACOS_PERMISSIONS_STATUS: MacOSPermissionsStatus = {
   supported: false,
   accessibility: 'unknown',
@@ -314,14 +322,23 @@ export function UnifiedSetupWizard({
       setProviderConfigured(Boolean(configuredProvider));
 
       const chatReady =
-        isConfigured && isProviderAuthenticated(effectiveProvider, providerStatus.cliStatus);
+        isConfigured &&
+        isProviderAuthenticated(
+          effectiveProvider,
+          providerStatus.cliStatus,
+          providerStatus.providerSettings ?? null
+        );
       const visionProvider =
         providerStatus.providerSettings?.visionProvider ??
         (providerSupportsVision(effectiveProvider) ? effectiveProvider : null);
       const visionReady =
         !visionProvider || !providerSupportsVision(visionProvider)
           ? true
-          : isProviderAuthenticated(visionProvider, providerStatus.cliStatus);
+          : isProviderAuthenticated(
+              visionProvider,
+              providerStatus.cliStatus,
+              providerStatus.providerSettings ?? null
+            );
 
       let ready = chatReady && visionReady;
       if (ready && effectiveProvider === 'gemini') {
@@ -342,7 +359,11 @@ export function UnifiedSetupWizard({
   const checkSelectedProviderConnected = useCallback(async (): Promise<boolean> => {
     try {
       const providerStatus = await fetchProviderSetupStatus();
-      const connected = isProviderAuthenticated(selectedProvider, providerStatus.cliStatus);
+      const connected = isProviderAuthenticated(
+        selectedProvider,
+        providerStatus.cliStatus,
+        providerStatus.providerSettings ?? null
+      );
       if (!connected) {
         return false;
       }
@@ -364,6 +385,8 @@ export function UnifiedSetupWizard({
   const {
     status: providerAuthStatus,
     error: providerAuthError,
+    deviceCode: providerAuthDeviceCode,
+    verificationUrl: providerAuthVerificationUrl,
     launch: launchProviderAuth,
     reset: resetProviderAuthFlow,
   } = useProviderAuthFlow({
@@ -1371,6 +1394,8 @@ export function UnifiedSetupWizard({
               isReady={geminiReady}
               isLaunching={providerQuickStartLaunching}
               errorMessage={geminiErrorMessage || providerAuthError}
+              deviceCode={providerAuthDeviceCode}
+              verificationUrl={providerAuthVerificationUrl}
               onRetryStart={() => {
                 void handleStartGeminiQuickStart({ manual: true });
               }}

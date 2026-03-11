@@ -43,10 +43,19 @@ export interface InitSessionResult {
 const normalizeProvider = (provider: string | undefined): Provider | undefined => {
   if (!provider) return undefined;
   const normalized = provider.toLowerCase();
+  if (normalized === 'aglit') return 'aglit';
   if (normalized === 'anthropic' || normalized === 'claude') return 'claude';
   if (normalized === 'openai' || normalized === 'codex') return 'codex';
   if (normalized === 'google' || normalized === 'gemini') return 'gemini';
   if (normalized === 'qwen' || normalized === 'tongyi' || normalized === 'alibaba') return 'qwen';
+  if (
+    normalized === 'copilot' ||
+    normalized === 'github' ||
+    normalized === 'githubcopilot' ||
+    normalized === 'github-copilot'
+  ) {
+    return 'copilot';
+  }
   if (normalized === 'ollama') return 'ollama';
   if (normalized === 'mock') return 'mock';
   if (normalized === 'custom') return 'custom';

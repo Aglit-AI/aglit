@@ -109,6 +109,23 @@ describe('Provider Adapter Args Verification', () => {
       expect(content).not.toContain('"--bypass-approvals"');
     });
   });
+
+  describe('Copilot Adapter', () => {
+    const adapterPath = path.join(adaptersDir, 'copilot-adapter.ts');
+
+    it('should include --use-desktop-approvals in MCP server args', () => {
+      const content = fs.readFileSync(adapterPath, 'utf-8');
+
+      expect(content).toContain("'--use-desktop-approvals'");
+    });
+
+    it('should inject additional MCP config for Copilot CLI', () => {
+      const content = fs.readFileSync(adapterPath, 'utf-8');
+
+      expect(content).toContain('--additional-mcp-config');
+      expect(content).toContain('aglit-mcp.json');
+    });
+  });
 });
 
 describe('MCP Stdio Server Flag Verification', () => {

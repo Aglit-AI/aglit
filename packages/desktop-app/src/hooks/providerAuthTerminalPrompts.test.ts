@@ -1,4 +1,6 @@
 import {
+  extractCopilotDeviceCode,
+  extractCopilotVerificationUrl,
   isClaudeGoogleLoginPrompt,
   isClaudeLoginChoicePrompt,
   normalizeProviderAuthTerminalChunk,
@@ -31,5 +33,20 @@ describe('providerAuthTerminalPrompts', () => {
     );
     expect(isClaudeLoginChoicePrompt(chunk, compactChunk)).toBe(false);
     expect(isClaudeGoogleLoginPrompt(chunk, compactChunk)).toBe(false);
+  });
+
+  it('extracts Copilot device-flow details from terminal output', () => {
+    const raw =
+      '\u001b[32mFirst copy your one-time code:\u001b[0m ABCD-EFGH\r\n' +
+      'Open this URL to continue in your browser: https://github.com/login/device';
+
+    expect(extractCopilotDeviceCode(raw)).toBe('ABCD-EFGH');
+    expect(extractCopilotVerificationUrl(raw)).toBe('https://github.com/login/device');
+  });
+
+  it('extracts Copilot device code from enter-code phrasing', () => {
+    const raw = 'Enter code wxyz-1234 at https://github.com/login/device to continue.';
+
+    expect(extractCopilotDeviceCode(raw)).toBe('WXYZ-1234');
   });
 });

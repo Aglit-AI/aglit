@@ -18,6 +18,7 @@ interface PathManagerCache {
   codexCliPath: string | null;
   geminiCliPath: string | null;
   qwenCliPath: string | null;
+  copilotCliPath: string | null;
   initialized: boolean;
 }
 const PATH_CACHE_KEY = '__pathManagerCache__';
@@ -31,6 +32,7 @@ function getPathCache(): PathManagerCache {
       codexCliPath: null,
       geminiCliPath: null,
       qwenCliPath: null,
+      copilotCliPath: null,
       initialized: false,
     };
   }
@@ -364,6 +366,22 @@ export class PathManager {
       }
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure Qwen config dir ${configDir}:`, error);
+    }
+    return configDir;
+  }
+
+  /**
+   * Get the GitHub Copilot CLI config directory used by the app.
+   * Keep Copilot auth/config scoped to userData for consistent desktop behavior.
+   */
+  static getCopilotConfigDir(): string {
+    const configDir = path.join(this.getUserDataPath(), '.copilot');
+    try {
+      if (!fs.existsSync(configDir)) {
+        fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Copilot config dir ${configDir}:`, error);
     }
     return configDir;
   }
@@ -1215,6 +1233,23 @@ export class PathManager {
     return result;
   }
 
+  static getCopilotCliPath(): string {
+    const cache = getPathCache();
+    const cachedPath = this.getValidCachedRuntimePath(cache.copilotCliPath);
+    if (cachedPath) {
+      return cachedPath;
+    }
+    const result = this.resolveProviderCliPath({
+      providerId: 'copilot',
+      providerName: 'GitHub Copilot',
+      packageSegments: ['@github', 'copilot'],
+      legacyRelatives: [['npm-loader.js'], ['bin', 'copilot']],
+      packageRelatives: [['npm-loader.js']],
+    });
+    cache.copilotCliPath = result;
+    return result;
+  }
+
   private static resolveProviderCliPath(config: ProviderCliConfig): string {
     // Always resolve provider CLIs from the canonical runtime root.
     const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
@@ -1266,6 +1301,7 @@ export class PathManager {
     cache.codexCliPath = null;
     cache.geminiCliPath = null;
     cache.qwenCliPath = null;
+    cache.copilotCliPath = null;
   }
 
   private static getValidCachedRuntimePath(cachedPath: string | null): string | null {

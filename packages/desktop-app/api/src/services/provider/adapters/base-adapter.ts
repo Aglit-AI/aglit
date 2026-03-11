@@ -125,6 +125,13 @@ export interface EnvironmentContext {
   terminalProfileSummary?: string | null;
 }
 
+export interface ProviderPlanInfo {
+  isPaidPlan: boolean;
+  planLabel?: string | null;
+  priority: number;
+  source?: string | null;
+}
+
 /**
  * Provider adapter interface for handling provider-specific logic
  * Each provider (Codex, Claude) implements this interface
@@ -132,6 +139,16 @@ export interface EnvironmentContext {
 export interface ProviderAdapter {
   readonly provider: ProviderIdentifier;
   readonly displayName?: string;
+
+  /**
+   * Whether the currently configured account or auth mode is a paid plan.
+   */
+  isPaidPlan(): boolean;
+
+  /**
+   * Return normalized plan metadata so Aglit can rank providers by tier.
+   */
+  getPlanInfo(): ProviderPlanInfo;
 
   /**
    * Sanitize and prepare CLI arguments for the provider

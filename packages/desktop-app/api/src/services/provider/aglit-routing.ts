@@ -1,0 +1,147 @@
+import {
+  type AglitRouteTarget,
+  type ProviderModelSettings,
+  getAglitRouteTargets,
+  getProviderModelCandidates,
+  getProviderModels,
+  getVisionModels,
+  isProviderDefaultModelSelection,
+  resolveProviderModelSelection,
+  resolveProviderVisionModelSelection,
+} from '@aglit-ai/types';
+
+const AUTO_ROUTE_MODEL_IDS = new Set(['', 'smart-auto']);
+
+export type AglitResolvedCandidate = {
+  provider: AglitRouteTarget;
+  model: string | null;
+};
+
+type ResolveAglitProviderCandidatesOptions = {
+  providerSettings?: ProviderModelSettings | null;
+  requestedModel?: string | null;
+  requiresVision?: boolean;
+  availableProviders?: Iterable<AglitRouteTarget>;
+  excludeProviders?: Iterable<AglitRouteTarget>;
+  providerPlanPriority?: Partial<Record<AglitRouteTarget, number>>;
+};
+
+const CHAT_PRIORITY_PAID: AglitRouteTarget[] = [
+  'codex',
+  'claude',
+  'gemini',
+  'copilot',
+  'ollama',
+  'qwen',
+];
+
+const CHAT_PRIORITY_FREE: AglitRouteTarget[] = [
+  'gemini',
+  'copilot',
+  'ollama',
+  'qwen',
+  'codex',
+  'claude',
+];
+
+const VISION_PRIORITY_PAID: AglitRouteTarget[] = ['codex', 'claude', 'gemini', 'ollama', 'qwen'];
+const VISION_PRIORITY_FREE: AglitRouteTarget[] = ['gemini', 'ollama', 'qwen', 'codex', 'claude'];
+
+const normalizeRequestedModel = (value?: string | null): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (AUTO_ROUTE_MODEL_IDS.has(trimmed.toLowerCase()) || isProviderDefaultModelSelection(trimmed)) {
+    return null;
+  }
+  return trimmed;
+};
+
+const resolveCandidateModel = (
+  provider: AglitRouteTarget,
+  requestedModel: string | null,
+  requiresVision: boolean
+): string | null => {
+  if (requiresVision) {
+    const visionModels = new Set(getVisionModels(provider).map(model => model.id.toLowerCase()));
+    if (visionModels.size === 0) {
+      return null;
+    }
+    if (!requestedModel) {
+      return resolveProviderVisionModelSelection(provider, null) ?? null;
+    }
+    const candidates = getProviderModelCandidates(provider, requestedModel);
+    const matchedCandidate = candidates.find(candidate =>
+      visionModels.has(candidate.toLowerCase())
+    );
+    return matchedCandidate ?? null;
+  }
+
+  if (!requestedModel) {
+    return resolveProviderModelSelection(provider, null) ?? null;
+  }
+
+  const providerModelIds = new Set(
+    getProviderModels(provider).map(model => model.id.toLowerCase())
+  );
+  const candidates = getProviderModelCandidates(provider, requestedModel);
+  const matchedCandidate = candidates.find(candidate =>
+    providerModelIds.has(candidate.toLowerCase())
+  );
+  return matchedCandidate ?? null;
+};
+
+export const resolveAglitProviderCandidates = (
+  options: ResolveAglitProviderCandidatesOptions
+): AglitResolvedCandidate[] => {
+  const routeTargets = getAglitRouteTargets(options.providerSettings);
+  const availableProviders = new Set(options.availableProviders ?? routeTargets);
+  const excludedProviders = new Set(options.excludeProviders ?? []);
+  const requestedModel = normalizeRequestedModel(options.requestedModel);
+  const requiresVision = options.requiresVision === true;
+  const planPriority = options.providerPlanPriority ?? {};
+  const hasAnyPaidProviders = Object.values(planPriority).some(
+    priorityValue => typeof priorityValue === 'number' && priorityValue > 0
+  );
+  const priority = requiresVision
+    ? hasAnyPaidProviders
+      ? VISION_PRIORITY_PAID
+      : VISION_PRIORITY_FREE
+    : hasAnyPaidProviders
+      ? CHAT_PRIORITY_PAID
+      : CHAT_PRIORITY_FREE;
+  const basePriorityIndex = new Map(priority.map((provider, index) => [provider, index]));
+
+  const orderedProviders = priority
+    .filter(
+      provider =>
+        routeTargets.includes(provider) &&
+        availableProviders.has(provider) &&
+        !excludedProviders.has(provider)
+    )
+    .sort((left, right) => {
+      const leftPlanPriority = planPriority[left] ?? 0;
+      const rightPlanPriority = planPriority[right] ?? 0;
+      if (leftPlanPriority !== rightPlanPriority) {
+        return rightPlanPriority - leftPlanPriority;
+      }
+      return (
+        (basePriorityIndex.get(left) ?? Number.MAX_SAFE_INTEGER) -
+        (basePriorityIndex.get(right) ?? Number.MAX_SAFE_INTEGER)
+      );
+    });
+
+  const candidates: AglitResolvedCandidate[] = [];
+  for (const provider of orderedProviders) {
+    const model = resolveCandidateModel(provider, requestedModel, requiresVision);
+    if (!model) {
+      continue;
+    }
+    candidates.push({ provider, model });
+  }
+  return candidates;
+};

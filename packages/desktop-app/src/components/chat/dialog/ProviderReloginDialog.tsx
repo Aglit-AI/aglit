@@ -7,6 +7,7 @@ import { getProviderLogoFile, providerDisplayLabel } from '@aglit-ai/types';
 import { CheckCircle2, Loader2, LogIn, Terminal } from 'lucide-react';
 
 import { typedApi } from '../../../api/desktop-api';
+import { ProviderDeviceCodePanel } from '../../../components/setup/ProviderDeviceCodePanel';
 import { useProviderAuthFlow } from '../../../hooks/useProviderAuthFlow';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { getAssetPath } from '../../../utils/assets';
@@ -41,10 +42,11 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
     onAuthenticated?.();
   }, [onAuthenticated, refreshProviders]);
 
-  const { status, error, waitingHint, launch, reset } = useProviderAuthFlow({
-    enabled: isOpen,
-    onAuthenticated: handleAuthenticated,
-  });
+  const { status, error, waitingHint, deviceCode, verificationUrl, launch, reset } =
+    useProviderAuthFlow({
+      enabled: isOpen,
+      onAuthenticated: handleAuthenticated,
+    });
 
   useEffect(() => {
     if (isOpen) {
@@ -168,6 +170,11 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
             {waitingHint}
           </div>
         )}
+        <ProviderDeviceCodePanel
+          provider={provider}
+          deviceCode={deviceCode}
+          verificationUrl={verificationUrl}
+        />
 
         <div className="flex items-center justify-between rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
           <span>{t('chat.providerRelogin.needCli')}</span>

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { PROVIDER_MODELS, type Provider, type ProviderModelInfo } from '@aglit-ai/types';
+import {
+  PROVIDER_MODELS,
+  getAglitRouteTargets,
+  type AglitRouteTarget,
+  type Provider,
+  type ProviderModelInfo,
+} from '@aglit-ai/types';
 
 import {
   type LanguagePreference,
@@ -29,6 +35,9 @@ export function useMobileProviderSettings({
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [visionProvider, setVisionProvider] = useState<Provider | null>(null);
+  const [aglitRouteTargets, setAglitRouteTargets] = useState<AglitRouteTarget[]>(
+    getAglitRouteTargets(null)
+  );
   const [visionModelName, setVisionModelName] = useState('');
   const [showVisionProviderDropdown, setShowVisionProviderDropdown] = useState(false);
   const [showVisionModelDropdown, setShowVisionModelDropdown] = useState(false);
@@ -45,6 +54,7 @@ export function useMobileProviderSettings({
       setSelectedProvider(null);
       setModelName('');
       setVisionProvider(null);
+      setAglitRouteTargets(getAglitRouteTargets(null));
       setVisionModelName('');
       return;
     }
@@ -83,6 +93,7 @@ export function useMobileProviderSettings({
         setSelectedProvider(ps.chatProvider || null);
         setModelName(ps.chatModel || '');
         setVisionProvider(ps.visionProvider || null);
+        setAglitRouteTargets(getAglitRouteTargets(ps));
         setVisionModelName(ps.visionModel || '');
       }
 
@@ -109,6 +120,7 @@ export function useMobileProviderSettings({
       chatModel?: string;
       visionProvider?: Provider | null;
       visionModel?: string;
+      aglitRouteTargets?: AglitRouteTarget[];
     }) => {
       try {
         const token = accessTokenRef.current;
@@ -123,6 +135,10 @@ export function useMobileProviderSettings({
           visionProvider:
             settings.visionProvider !== undefined ? settings.visionProvider : visionProvider,
           visionModel: settings.visionModel !== undefined ? settings.visionModel : visionModelName,
+          aglitRouteTargets:
+            settings.aglitRouteTargets !== undefined
+              ? settings.aglitRouteTargets
+              : aglitRouteTargets,
         };
 
         const response = await fetch(`${apiBaseUrl}/users/me/provider-settings`, {
@@ -146,7 +162,15 @@ export function useMobileProviderSettings({
         return false;
       }
     },
-    [accessTokenRef, apiBaseUrl, modelName, selectedProvider, visionModelName, visionProvider]
+    [
+      accessTokenRef,
+      aglitRouteTargets,
+      apiBaseUrl,
+      modelName,
+      selectedProvider,
+      visionModelName,
+      visionProvider,
+    ]
   );
 
   useEffect(() => {
@@ -210,6 +234,20 @@ export function useMobileProviderSettings({
     [saveProviderSettings]
   );
 
+  const handleAglitRouteTargetToggle = useCallback(
+    async (target: AglitRouteTarget) => {
+      const nextTargets = aglitRouteTargets.includes(target)
+        ? aglitRouteTargets.filter(candidate => candidate !== target)
+        : [...aglitRouteTargets, target];
+      if (nextTargets.length === 0) {
+        return;
+      }
+      setAglitRouteTargets(nextTargets);
+      await saveProviderSettings({ aglitRouteTargets: nextTargets });
+    },
+    [aglitRouteTargets, saveProviderSettings]
+  );
+
   const chatModels = selectedProvider ? providerModels[selectedProvider] || [] : [];
   const visionModels = visionProvider
     ? (providerModels[visionProvider] || []).filter(model => model.supportsVision)
@@ -223,6 +261,7 @@ export function useMobileProviderSettings({
     showModelDropdown,
     setShowModelDropdown,
     visionProvider,
+    aglitRouteTargets,
     visionModelName,
     showVisionProviderDropdown,
     setShowVisionProviderDropdown,
@@ -240,5 +279,6 @@ export function useMobileProviderSettings({
     handleModelSelect,
     handleVisionProviderSelect,
     handleVisionModelSelect,
+    handleAglitRouteTargetToggle,
   };
 }

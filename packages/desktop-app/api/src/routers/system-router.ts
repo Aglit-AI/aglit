@@ -1236,11 +1236,124 @@ export function createSystemRouter(
     };
   };
 
+  const determineCopilotLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
+    const authEvidencePaths: string[] = [];
+    const runtimeHints: string[] = [];
+    const homeDir = os.homedir();
+    const copilotConfigDir = PathManager.getCopilotConfigDir();
+    const candidates = Array.from(
+      new Set([
+        copilotConfigDir,
+        path.join(homeDir, '.copilot'),
+        path.join(copilotConfigDir, 'config.json'),
+        path.join(copilotConfigDir, 'session-state'),
+        path.join(homeDir, '.copilot', 'config.json'),
+        path.join(homeDir, '.copilot', 'session-state'),
+      ])
+    );
+
+    if (process.env.COPILOT_GITHUB_TOKEN) {
+      authEvidencePaths.push('Environment variable: COPILOT_GITHUB_TOKEN');
+      return {
+        loggedIn: true,
+        evidencePaths: authEvidencePaths,
+      };
+    }
+    if (process.env.GH_TOKEN) {
+      authEvidencePaths.push('Environment variable: GH_TOKEN');
+      return {
+        loggedIn: true,
+        evidencePaths: authEvidencePaths,
+      };
+    }
+    if (process.env.GITHUB_TOKEN) {
+      authEvidencePaths.push('Environment variable: GITHUB_TOKEN');
+      return {
+        loggedIn: true,
+        evidencePaths: authEvidencePaths,
+      };
+    }
+
+    try {
+      const copilotCliPath = PathManager.getCopilotCliPath();
+      runtimeHints.push(`CLI executable: ${copilotCliPath}`);
+    } catch {}
+
+    const hasCopilotAuthData = (candidatePath: string): boolean => {
+      try {
+        const raw = fs.readFileSync(candidatePath, 'utf8');
+        if (!raw || raw.trim().length === 0) {
+          return false;
+        }
+
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const lastLoggedInUser =
+          typeof parsed.last_logged_in_user === 'string' && parsed.last_logged_in_user.trim();
+        const loggedInUsers = parsed.logged_in_users;
+        const tokenLike =
+          typeof parsed.access_token === 'string' ||
+          typeof parsed.refresh_token === 'string' ||
+          typeof parsed.token === 'string' ||
+          typeof parsed.oauth_token === 'string';
+        const hasUsers =
+          Array.isArray(loggedInUsers) ||
+          (loggedInUsers &&
+            typeof loggedInUsers === 'object' &&
+            Object.keys(loggedInUsers).length > 0);
+
+        return Boolean(lastLoggedInUser || hasUsers || tokenLike);
+      } catch {
+        try {
+          const fallbackRaw = fs.readFileSync(candidatePath, 'utf8');
+          return /logged_in_users|last_logged_in_user|access_token|refresh_token|oauth|copilot|github/i.test(
+            fallbackRaw
+          );
+        } catch {
+          return false;
+        }
+      }
+    };
+
+    const keywords = [
+      'logged_in_users',
+      'last_logged_in_user',
+      'access_token',
+      'refresh_token',
+      'oauth',
+      'copilot',
+      'github',
+      'credentials',
+    ];
+    const pattern = /(config|auth|token|session|settings)\.(json|jsonl)$/i;
+
+    for (const candidate of candidates) {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+      if (fs.statSync(candidate).isFile() && hasCopilotAuthData(candidate)) {
+        authEvidencePaths.push(candidate);
+        continue;
+      }
+      collectFilesWithKeywords(candidate, keywords, pattern).forEach(filePath => {
+        if (hasCopilotAuthData(filePath)) {
+          authEvidencePaths.push(filePath);
+        }
+      });
+    }
+
+    const loggedIn = authEvidencePaths.length > 0;
+    return {
+      loggedIn,
+      evidencePaths: loggedIn ? Array.from(new Set(authEvidencePaths)) : runtimeHints,
+    };
+  };
+
   type CliStatusSnapshot = {
     codex: { loggedIn: boolean; evidencePaths: string[] };
     claude: { loggedIn: boolean; evidencePaths: string[] };
     gemini: { loggedIn: boolean; evidencePaths: string[] };
     qwen: { loggedIn: boolean; evidencePaths: string[] };
+    copilot: { loggedIn: boolean; evidencePaths: string[] };
   };
 
   // Keep this short so auth transitions still feel real-time while avoiding repeated
@@ -1266,6 +1379,7 @@ export function createSystemRouter(
           claude: determineClaudeCodeLoginStatus(),
           gemini: determineGeminiLoginStatus(),
           qwen: determineQwenLoginStatus(),
+          copilot: determineCopilotLoginStatus(),
         };
 
         cliStatusCache = {
@@ -1389,10 +1503,12 @@ export function createSystemRouter(
           claudeCodeLoggedIn: snapshot.claude.loggedIn,
           geminiCodeLoggedIn: snapshot.gemini.loggedIn,
           qwenLoggedIn: snapshot.qwen.loggedIn,
+          copilotLoggedIn: snapshot.copilot.loggedIn,
           codexEvidencePaths: snapshot.codex.evidencePaths,
           claudeCodeEvidencePaths: snapshot.claude.evidencePaths,
           geminiCodeEvidencePaths: snapshot.gemini.evidencePaths,
           qwenEvidencePaths: snapshot.qwen.evidencePaths,
+          copilotEvidencePaths: snapshot.copilot.evidencePaths,
         });
       } catch (error) {
         console.error('❌ [System] Failed to gather CLI authentication status:', error);
@@ -3467,6 +3583,7 @@ export function createSystemRouter(
           codexCliPath?: string | null;
           geminiCliPath?: string | null;
           qwenCliPath?: string | null;
+          copilotCliPath?: string | null;
           environment?: Record<string, string | null>;
         } = {
           appInstallationPath: PathManager.getAppInstallationPath(),
@@ -3513,6 +3630,12 @@ export function createSystemRouter(
         }
 
         console.log('📍 [System] Installation info requested:', installationInfo);
+
+        try {
+          installationInfo.copilotCliPath = PathManager.getCopilotCliPath();
+        } catch (copilotCliError) {
+          installationInfo.copilotCliPath = null;
+        }
 
         res.json({
           success: true,
@@ -4647,7 +4770,9 @@ export function createSystemRouter(
       const safariBridgeService = container.resolve(SafariExtensionBridgeService);
       const type = typeof req.body?.type === 'string' ? req.body.type.trim() : '';
       const payload =
-        req.body?.payload && typeof req.body.payload === 'object' && !Array.isArray(req.body.payload)
+        req.body?.payload &&
+        typeof req.body.payload === 'object' &&
+        !Array.isArray(req.body.payload)
           ? (req.body.payload as Record<string, unknown>)
           : {};
       const timeoutMs =

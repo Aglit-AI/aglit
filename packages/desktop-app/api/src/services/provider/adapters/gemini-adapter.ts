@@ -28,6 +28,7 @@ import type {
   StreamEventResult,
 } from './base-adapter';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+import { resolveProviderPlanInfo } from '../provider-plan-status';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -62,6 +63,14 @@ type GeminiInvocationRuntime = {
 export class GeminiAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'gemini';
   readonly displayName = 'Gemini';
+
+  isPaidPlan(): boolean {
+    return this.getPlanInfo().isPaidPlan;
+  }
+
+  getPlanInfo() {
+    return resolveProviderPlanInfo('gemini');
+  }
   private _cliPath: string | null = null;
   private readonly streamSessions = new Map<
     string,

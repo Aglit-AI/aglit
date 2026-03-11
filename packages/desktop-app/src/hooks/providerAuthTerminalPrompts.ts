@@ -30,3 +30,29 @@ export const isClaudeGoogleLoginPrompt = (chunk: string, compactChunk: string): 
   chunk.includes('sign in with google') ||
   compactChunk.includes('continuewithgoogle') ||
   compactChunk.includes('signinwithgoogle');
+
+export const extractCopilotVerificationUrl = (value: string): string | null => {
+  const normalized = stripAnsiSequences(value);
+  const match = normalized.match(/https:\/\/github\.com\/login\/device[^\s)]*/i);
+  return match?.[0]?.trim() || null;
+};
+
+export const extractCopilotDeviceCode = (value: string): string | null => {
+  const normalized = stripAnsiSequences(value);
+  const patterns = [
+    /one[\s-]?time code[:\s]+([a-z0-9-]{4,})/i,
+    /user code[:\s]+([a-z0-9-]{4,})/i,
+    /enter (?:one[\s-]?time )?code[:\s]+([a-z0-9-]{4,})/i,
+    /code[:\s]+([a-z0-9-]{4,})\s+at\s+https:\/\/github\.com\/login\/device/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = normalized.match(pattern);
+    const deviceCode = match?.[1]?.trim();
+    if (deviceCode) {
+      return deviceCode.toUpperCase();
+    }
+  }
+
+  return null;
+};

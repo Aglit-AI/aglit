@@ -257,4 +257,61 @@ describe('initializeAgentSession', () => {
     expect(sessionConfig.providerSettings.chatProvider).toBe('ollama');
     expect(sessionConfig.providerSettings.chatModel).toBe('qwen3.5:9b');
   });
+
+  it('accepts aglit provider from system settings during session init', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-aglit',
+        version: 1,
+        toolIds: [],
+        providerSettings: {},
+      }),
+      getSettings: jest.fn().mockResolvedValue({
+        providerSettings: { chatProvider: 'aglit', chatModel: 'smart-auto' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-aglit',
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.provider).toBe('aglit');
+    expect(result.body.model).toBe('smart-auto');
+
+    const sessionConfig = await readSessionConfig(root, 'agent-aglit', result.body.sessionId);
+    expect(sessionConfig.providerSettings.chatProvider).toBe('aglit');
+    expect(sessionConfig.providerSettings.chatModel).toBe('smart-auto');
+  });
+
+  it('normalizes GitHub Copilot provider aliases during session init', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-copilot',
+        version: 1,
+        toolIds: [],
+        providerSettings: {},
+      }),
+      getSettings: jest.fn().mockResolvedValue({ providerSettings: {} }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-copilot',
+        provider: 'github-copilot',
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.provider).toBe('copilot');
+
+    const sessionConfig = await readSessionConfig(root, 'agent-copilot', result.body.sessionId);
+    expect(sessionConfig.providerSettings.chatProvider).toBe('copilot');
+  });
 });

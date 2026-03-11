@@ -1,4 +1,4 @@
-import type { Provider } from '@aglit-ai/types';
+import { getAglitRouteTargets, type Provider, type ProviderModelSettings } from '@aglit-ai/types';
 import providerAuthSequences from '../../shared/provider-auth-sequences.json';
 
 export type ProviderAuthMode = 'login' | 'relogin';
@@ -9,6 +9,7 @@ const PROVIDER_UPGRADE_URLS: Partial<Record<Provider, string>> = {
   gemini: `https://one.google.com/intl/en/about/google-ai-plans/?${PROVIDER_QUOTA_UTM}`,
   claude: `https://claude.ai/upgrade?${PROVIDER_QUOTA_UTM}`,
   codex: `https://chatgpt.com/pricing?${PROVIDER_QUOTA_UTM}`,
+  copilot: `https://github.com/features/copilot/plans?${PROVIDER_QUOTA_UTM}`,
 };
 
 export const getProviderUpgradeUrl = (provider?: Provider | null): string | null => {
@@ -35,11 +36,13 @@ export type ProviderCliStatusSnapshot = {
   codexLoggedIn?: boolean;
   geminiCodeLoggedIn?: boolean;
   qwenLoggedIn?: boolean;
+  copilotLoggedIn?: boolean;
 } | null;
 
 export const isProviderAuthenticated = (
   provider: Provider | null | undefined,
-  cliStatus?: ProviderCliStatusSnapshot
+  cliStatus?: ProviderCliStatusSnapshot,
+  providerSettings?: ProviderModelSettings | null
 ): boolean => {
   if (!provider) return false;
 
@@ -48,6 +51,27 @@ export const isProviderAuthenticated = (
   }
 
   switch (provider) {
+    case 'aglit': {
+      const routeTargets = getAglitRouteTargets(providerSettings);
+      return routeTargets.some(target => {
+        if (target === 'ollama') {
+          return true;
+        }
+        if (target === 'claude') {
+          return Boolean(cliStatus?.claudeCodeLoggedIn);
+        }
+        if (target === 'codex') {
+          return Boolean(cliStatus?.codexLoggedIn);
+        }
+        if (target === 'gemini') {
+          return Boolean(cliStatus?.geminiCodeLoggedIn);
+        }
+        if (target === 'copilot') {
+          return Boolean(cliStatus?.copilotLoggedIn);
+        }
+        return false;
+      });
+    }
     case 'claude':
       return Boolean(cliStatus?.claudeCodeLoggedIn);
     case 'codex':
@@ -56,6 +80,8 @@ export const isProviderAuthenticated = (
       return Boolean(cliStatus?.geminiCodeLoggedIn);
     case 'qwen':
       return Boolean(cliStatus?.qwenLoggedIn);
+    case 'copilot':
+      return Boolean(cliStatus?.copilotLoggedIn);
     default:
       return false;
   }

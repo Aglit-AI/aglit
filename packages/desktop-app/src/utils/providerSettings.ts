@@ -1,4 +1,5 @@
 import {
+  getAglitRouteTargets,
   PROVIDER_DEFAULT_MODEL_SELECTION,
   ProviderModelSettings,
   normalizeProviderInput,
@@ -207,6 +208,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         chatModel: resolvedChatModel ?? undefined,
         visionProvider: resolvedVisionProvider ?? normalized,
         visionModel: resolvedVisionModel ?? undefined,
+        aglitRouteTargets: getAglitRouteTargets(providerSettings ?? null),
         avatarModel: avatarModel ?? undefined,
         avatarScene: avatarScene ?? undefined,
         developerModeEnabled,
@@ -232,6 +234,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     chatModel: DEFAULT_MODEL_SELECTION,
     visionProvider: DEFAULT_PROVIDER,
     visionModel: DEFAULT_MODEL_SELECTION,
+    aglitRouteTargets: getAglitRouteTargets(null),
     developerModeEnabled: false,
     toolApprovalMode: 'all',
     proactiveAgentModeEnabled: false,

@@ -349,6 +349,12 @@ const applyProviderAuthEnvironment = (
         environmentVars.HOMEPATH = qwenHomeDir.slice(2) || '\\';
       }
     }
+    return;
+  }
+
+  if (providerId === 'copilot' || providerId === 'github' || providerId === 'githubcopilot') {
+    const copilotConfigDir = PathManager.getCopilotConfigDir();
+    environmentVars.COPILOT_HOME = copilotConfigDir;
   }
 };
 
@@ -1562,6 +1568,17 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         commandTokens = wrapWithNode(cliPath);
         directShellBinary = nodeExecutable;
         directShellArgs = [cliPath];
+      } else if (
+        providerId === 'copilot' ||
+        providerId === 'github' ||
+        providerId === 'githubcopilot'
+      ) {
+        const cliPath = PathManager.getCopilotCliPath();
+        const copilotConfigDir = PathManager.getCopilotConfigDir();
+        commandTokens = wrapWithNode(cliPath);
+        commandTokens.push('--config-dir', copilotConfigDir);
+        directShellBinary = nodeExecutable;
+        directShellArgs = [cliPath, '--config-dir', copilotConfigDir];
       } else {
         res.status(400).json({
           success: false,
@@ -1642,14 +1659,18 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
       const isClaudeProvider = providerId === 'anthropic' || providerId === 'claude';
       const isCodexProvider = providerId === 'openai' || providerId === 'codex';
+      const isCopilotProvider =
+        providerId === 'copilot' || providerId === 'github' || providerId === 'githubcopilot';
       const shouldStartCliDirectly =
         !!directShellBinary &&
         (isGeminiProvider ||
           isClaudeProvider ||
           providerId === 'qwen' ||
-          (isCodexProvider && requestedMode === 'login'));
+          ((isCodexProvider || isCopilotProvider) && requestedMode === 'login'));
       const directLaunchArgs =
-        shouldStartCliDirectly && isCodexProvider && requestedMode === 'login'
+        shouldStartCliDirectly &&
+        (isCodexProvider || isCopilotProvider) &&
+        requestedMode === 'login'
           ? [...directShellArgs, 'login']
           : directShellArgs;
 

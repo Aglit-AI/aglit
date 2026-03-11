@@ -1,6 +1,7 @@
 import { delay, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
 import {
+  sanitizeAglitRouteTargets,
   Provider,
   ProviderModelSettings,
   RegisteredEndpoint,
@@ -384,6 +385,10 @@ export class SystemSettingsService {
       if ('chatModel' in updates.providerSettings) {
         const val = updates.providerSettings.chatModel;
         ps.chatModel = typeof val === 'string' ? val : undefined;
+      }
+      if ('aglitRouteTargets' in updates.providerSettings) {
+        const val = updates.providerSettings.aglitRouteTargets;
+        ps.aglitRouteTargets = Array.isArray(val) ? sanitizeAglitRouteTargets(val) : undefined;
       }
       if ('chatEndpointId' in updates.providerSettings) {
         const val = updates.providerSettings.chatEndpointId;

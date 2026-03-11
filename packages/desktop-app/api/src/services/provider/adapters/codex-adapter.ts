@@ -23,6 +23,7 @@ import type {
   StreamEventResult,
 } from './base-adapter';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+import { resolveProviderPlanInfo } from '../provider-plan-status';
 
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -52,6 +53,14 @@ export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
   private _cliPath: string | null = null;
+
+  isPaidPlan(): boolean {
+    return this.getPlanInfo().isPaidPlan;
+  }
+
+  getPlanInfo() {
+    return resolveProviderPlanInfo('codex');
+  }
 
   /**
    * Lazy-load the CLI path to ensure provider modules are installed first

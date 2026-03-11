@@ -22,7 +22,7 @@ const CONFIG = {
   baseUrl: process.env.AGLIT_API_URL || 'http://localhost:49217',
 };
 
-const PROVIDERS: Provider[] = ['gemini', 'claude', 'codex', 'qwen'];
+const PROVIDERS: Provider[] = ['gemini', 'claude', 'codex', 'qwen', 'copilot'];
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -179,6 +179,9 @@ const buildProviderKickoffCommands = (
   }
   if (provider === 'codex') {
     return { lineBreak: process.platform === 'win32' ? '\r\n' : '\r', commands: ['login'] };
+  }
+  if (provider === 'copilot') {
+    return { lineBreak: process.platform === 'win32' ? '\r\n' : '\r', commands: [] };
   }
   return {
     lineBreak: process.platform === 'win32' ? '\r\n' : '\r',

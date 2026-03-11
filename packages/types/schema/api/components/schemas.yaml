@@ -738,6 +738,10 @@ components:
           $ref: '#/components/schemas/Provider'
         chatModel:
           type: string
+        aglitRouteTargets:
+          type: array
+          items:
+            $ref: '#/components/schemas/Provider'
         chatEndpointId:
           type: string
         visionProvider:
@@ -1125,8 +1129,8 @@ components:
 
     Provider:
       type: string
-      enum: [claude, codex, gemini, qwen, ollama, mock, custom]
-      description: Supported AI providers (includes 'ollama' for local models and 'custom' for user-registered endpoints)
+      enum: [aglit, claude, codex, gemini, qwen, copilot, ollama, mock, custom]
+      description: Supported AI providers (includes 'aglit' for smart provider routing, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
 
     TTSProvider:
       type: string
