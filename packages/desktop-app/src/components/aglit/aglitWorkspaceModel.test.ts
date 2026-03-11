@@ -44,7 +44,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     const [workspace] = createReferenceWorkspaces([reference], agents, null);
 
     expect(workspace.primaryAssistantAgentId).toBe('importcf676e1914_aglit-lucas-agent');
-    expect(workspace.primaryAssistantName).toBe('Lucas (Aglit)');
+    expect(workspace.primaryAssistantName).toBe('Lucas');
     expect(workspace.label).toBe('Aglit AI');
   });
 

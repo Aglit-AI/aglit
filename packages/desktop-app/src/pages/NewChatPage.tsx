@@ -1,7 +1,8 @@
+import { typedApi } from '@/api/desktop-api';
 import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
-import { AglitSelector, toPrimaryWorkspaceName } from '@/components/aglit/AglitSelector';
+import { AglitSelector } from '@/components/aglit/AglitSelector';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
@@ -16,6 +17,7 @@ import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
+import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
 import {
   MYRA_PERSONALIZATION_AGENT_ID,
   ensurePersonalizationRefreshTask,
@@ -40,7 +42,7 @@ import {
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
-import { ListTodo, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { ListTodo, Loader2, RefreshCw, Sparkles, Terminal } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
@@ -152,7 +154,9 @@ const collectExamplePhraseStrings = (
   }
   const normalized = normalizeExamplePhraseList(phraseEntries);
   const filtered =
-    options?.tagFilter != null ? filterExamplePhrasesByTags(normalized, options.tagFilter) : normalized;
+    options?.tagFilter != null
+      ? filterExamplePhrasesByTags(normalized, options.tagFilter)
+      : normalized;
   return examplePhrasesToStrings(filtered);
 };
 
@@ -169,6 +173,51 @@ const buildTryPhraseLabel = (
   phrase: string,
   maxPhraseChars: number
 ): string => `${prefix} "${truncatePhrase(phrase, maxPhraseChars).replace(/"/g, "'")}"`;
+
+const resolveProviderOverrideFromPhrase = (
+  phrase: string
+): 'codex' | 'claude' | 'gemini' | null => {
+  const normalized = phrase.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized.includes('use codex')) {
+    return 'codex';
+  }
+  if (normalized.includes('use claude')) {
+    return 'claude';
+  }
+  if (normalized.includes('use gemini')) {
+    return 'gemini';
+  }
+  return null;
+};
+
+type InstalledProviderCli = 'codex' | 'claude' | 'gemini';
+
+const PROVIDER_CLI_LABELS: Record<InstalledProviderCli, string> = {
+  codex: 'Codex',
+  claude: 'Claude',
+  gemini: 'Gemini',
+};
+
+const CLI_WEBSITE_POTATO_PHRASE_TEMPLATES = [
+  'Use {provider} to make a website about potatoes, launch the local dev server, and open localhost so I can see it.',
+  'Use {provider} to build a potatoes website with a polished homepage, run it locally, and open localhost for preview.',
+] as const;
+
+const buildRandomCliPotatoPhrase = (providers: InstalledProviderCli[]): string | null => {
+  if (!Array.isArray(providers) || providers.length === 0) {
+    return null;
+  }
+  const provider = providers[Math.floor(Math.random() * providers.length)];
+  const template =
+    CLI_WEBSITE_POTATO_PHRASE_TEMPLATES[
+      Math.floor(Math.random() * CLI_WEBSITE_POTATO_PHRASE_TEMPLATES.length)
+    ];
+  const label = PROVIDER_CLI_LABELS[provider];
+  return template.replace('{provider}', label).trim();
+};
 
 const getLocalIsoDate = (value = new Date()): string => {
   const year = value.getFullYear();
@@ -407,10 +456,7 @@ const stableRandomizeRailItems = <T extends { id: string }>(
     return left.id.localeCompare(right.id);
   });
 
-const interleaveRailItems = <T,>(
-  baseItems: readonly T[],
-  insertedItems: readonly T[]
-): T[] => {
+const interleaveRailItems = <T,>(baseItems: readonly T[], insertedItems: readonly T[]): T[] => {
   if (insertedItems.length === 0) {
     return [...baseItems];
   }
@@ -484,14 +530,28 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const agentId = selectedAssistant?.id || selectedAssistantId || ROOT_AGENT_ID;
   const agentDisplayName = selectedWorkspace.primaryAssistantName;
+  const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
   const agentExamplePhrases = React.useMemo(
     () =>
-      collectExamplePhraseStrings(
-        undefined,
-        selectedWorkspace.primaryAssistantExamplePhrases,
-        selectedAssistant?.examplePhrases
-      ),
-    [selectedAssistant?.examplePhrases, selectedWorkspace.primaryAssistantExamplePhrases]
+      agentId === ROOT_AGENT_ID
+        ? collectExamplePhraseStrings(
+            undefined,
+            selectedAssistant?.examplePhrases,
+            selectedWorkspace.primaryAssistantExamplePhrases,
+            detectedCliExamplePhrases
+          )
+        : collectExamplePhraseStrings(
+            undefined,
+            selectedWorkspace.primaryAssistantExamplePhrases,
+            selectedAssistant?.examplePhrases,
+            detectedCliExamplePhrases
+          ),
+    [
+      agentId,
+      detectedCliExamplePhrases,
+      selectedAssistant?.examplePhrases,
+      selectedWorkspace.primaryAssistantExamplePhrases,
+    ]
   );
   const rotatingComposerExamplePhrases = React.useMemo(
     () =>
@@ -524,20 +584,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return `Message ${agentDisplayName}`;
   }, [agentDisplayName, rotatingComposerExamplePhrase]);
   const agentDescription = selectedWorkspace.primaryAssistantShortDescription;
-  const workspaceDisplayName = React.useMemo(
-    () => toPrimaryWorkspaceName(selectedWorkspace),
-    [selectedWorkspace]
-  );
-  const chatTitle =
-    selectedWorkspace.kind === 'reference'
-      ? workspaceDisplayName.toLowerCase() === agentDisplayName.toLowerCase() ||
-        (selectedWorkspace.companyName &&
-          agentDisplayName
-            .toLowerCase()
-            .includes(`(${selectedWorkspace.companyName.trim().toLowerCase()})`))
-        ? `Chat with ${agentDisplayName}`
-        : `Chat with ${agentDisplayName} (${workspaceDisplayName})`
-      : `Chat with ${agentDisplayName}`;
+  const chatTitle = `Chat with ${agentDisplayName}`;
   const scopedTasks = React.useMemo(
     () =>
       tasks.filter(
@@ -704,6 +751,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         message: string;
         photo?: SampledLibraryPhoto;
         enableAutopilot?: boolean;
+        targetAgentId?: string;
+        provider?: 'codex' | 'claude' | 'gemini';
       }) => void)
     | null
   >(null);
@@ -714,6 +763,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [sampledLibraryPhotos]);
 
   const theme = React.useMemo<HomePersonalizationTheme | undefined>(() => undefined, []);
+  const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const themeSurfaceClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
       case 'ocean-mint':
@@ -753,25 +803,33 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [theme?.bodyFontFamily]);
   const pageSurfaceStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!theme) {
-      return bodyFontStyle;
+    const baseFontFamily = workspaceBranding.fontFamily;
+    const workspaceBackgroundLayer = workspaceBranding.backgroundLayer;
+    if (!theme && !bodyFontStyle && !baseFontFamily && !workspaceBackgroundLayer) {
+      return undefined;
     }
     const accentGradient =
-      Array.isArray(theme.accentGradient) && theme.accentGradient.length >= 2
+      Array.isArray(theme?.accentGradient) && theme.accentGradient.length >= 2
         ? `linear-gradient(140deg, ${theme.accentGradient.join(', ')})`
         : undefined;
     const themeLayers = [
-      accentGradient,
-      'radial-gradient(circle at top right, rgba(255,255,255,0.08), transparent 30%)',
-      'radial-gradient(circle at bottom left, rgba(15,23,42,0.16), transparent 36%)',
+      workspaceBackgroundLayer,
+      ...(theme
+        ? [
+            accentGradient,
+            'radial-gradient(circle at top right, rgba(255,255,255,0.08), transparent 30%)',
+            'radial-gradient(circle at bottom left, rgba(15,23,42,0.16), transparent 36%)',
+          ]
+        : []),
     ].filter(Boolean);
     return {
       ...bodyFontStyle,
-      ...(theme.surfaceTint ? { backgroundColor: theme.surfaceTint } : {}),
+      ...(baseFontFamily ? { fontFamily: baseFontFamily } : {}),
+      ...(theme?.surfaceTint ? { backgroundColor: theme.surfaceTint } : {}),
       ...(themeLayers.length > 0 ? { backgroundImage: themeLayers.join(', ') } : {}),
       backgroundAttachment: 'fixed',
     };
-  }, [bodyFontStyle, theme]);
+  }, [bodyFontStyle, theme, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
   const attachmentSessionId = draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const pendingAttachment = useAttachmentStore(
@@ -850,19 +908,42 @@ export const NewChatPage = React.memo(function NewChatPage() {
       workspaceTaskIconUrl,
     ]
   );
-  const agentExamplePhraseRailItems = React.useMemo<AglitCardRailItem[]>(
-    () =>
-      agentExamplePhrases.slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS).map((phrase, index) => ({
+  const agentExamplePhraseRailItems = React.useMemo<AglitCardRailItem[]>(() => {
+    const basePhrases = agentExamplePhrases.slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS);
+    const seen = new Set(basePhrases.map(phrase => phrase.trim().toLowerCase()));
+    const collectUniqueProviderPhrases = (phrases: readonly string[]): string[] =>
+      phrases.filter(phrase => {
+        const normalized = phrase.trim().toLowerCase();
+        if (!normalized || seen.has(normalized)) {
+          return false;
+        }
+        if (!resolveProviderOverrideFromPhrase(phrase)) {
+          return false;
+        }
+        seen.add(normalized);
+        return true;
+      });
+    const extraProviderPhrases = collectUniqueProviderPhrases(
+      agentExamplePhrases.slice(MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS)
+    );
+    const extraCliPhrases = collectUniqueProviderPhrases(detectedCliExamplePhrases);
+    const phrases = [...basePhrases, ...extraProviderPhrases, ...extraCliPhrases];
+    return phrases.map((phrase, index) => {
+      const providerOverride = resolveProviderOverrideFromPhrase(phrase);
+      return {
         id: `agent-example-phrase-${agentId}-${index}`,
         title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
-        icon: Sparkles,
+        icon: providerOverride ? Terminal : Sparkles,
         compact: true,
         onClick: () => {
-          handleExamplePhraseClickRef.current?.({ message: phrase });
+          handleExamplePhraseClickRef.current?.({
+            message: phrase,
+            ...(providerOverride ? { provider: providerOverride } : {}),
+          });
         },
-      })),
-    [agentExamplePhrases, agentId]
-  );
+      };
+    });
+  }, [agentExamplePhrases, agentId, detectedCliExamplePhrases]);
   const displayedRailItems = React.useMemo(() => {
     const railSeed = `${selectedWorkspace.id}:${agentId}`;
     const baseItems = useWorkspaceTaskRailOnly ? taskRailItems : suggestionRailItems;
@@ -1082,8 +1163,61 @@ export const NewChatPage = React.memo(function NewChatPage() {
     });
   }, [selectedWorkspace.kind]);
 
+  React.useEffect(() => {
+    let cancelled = false;
+
+    const loadInstalledCliSuggestions = async () => {
+      try {
+        const response = await typedApi.call<{
+          success?: boolean;
+          installation?: {
+            claudeCliPath?: string | null;
+            codexCliPath?: string | null;
+            geminiCliPath?: string | null;
+          };
+        }>({
+          method: 'GET',
+          path: '/system/installation-info',
+        });
+
+        if (cancelled) {
+          return;
+        }
+
+        const installation = response?.installation;
+        const installedProviders: InstalledProviderCli[] = [];
+        if (typeof installation?.codexCliPath === 'string' && installation.codexCliPath.trim()) {
+          installedProviders.push('codex');
+        }
+        if (typeof installation?.claudeCliPath === 'string' && installation.claudeCliPath.trim()) {
+          installedProviders.push('claude');
+        }
+        if (typeof installation?.geminiCliPath === 'string' && installation.geminiCliPath.trim()) {
+          installedProviders.push('gemini');
+        }
+
+        const phrase = buildRandomCliPotatoPhrase(installedProviders);
+        setDetectedCliExamplePhrases(phrase ? [phrase] : []);
+      } catch (error) {
+        if (!cancelled) {
+          console.warn('[NewChatPage] Failed to load CLI installation info:', error);
+          setDetectedCliExamplePhrases([]);
+        }
+      }
+    };
+
+    void loadInstalledCliSuggestions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const createSession = React.useCallback(
-    async (options?: { autoApproveTools?: boolean }): Promise<string> => {
+    async (options?: {
+      autoApproveTools?: boolean;
+      provider?: 'codex' | 'claude' | 'gemini';
+    }): Promise<string> => {
       const result = await chatAPI.initSession({
         agentId,
         aglitReferenceId:
@@ -1093,6 +1227,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ...(typeof options?.autoApproveTools === 'boolean'
           ? { autoApproveTools: options.autoApproveTools }
           : {}),
+        ...(options?.provider ? { provider: options.provider } : {}),
       });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
@@ -1103,7 +1238,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const createSessionForAgent = React.useCallback(
-    async (targetAgentId: string, options?: { autoApproveTools?: boolean }): Promise<string> => {
+    async (
+      targetAgentId: string,
+      options?: {
+        autoApproveTools?: boolean;
+        provider?: 'codex' | 'claude' | 'gemini';
+      }
+    ): Promise<string> => {
       const result = await chatAPI.initSession({
         agentId: targetAgentId,
         aglitReferenceId:
@@ -1113,6 +1254,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ...(typeof options?.autoApproveTools === 'boolean'
           ? { autoApproveTools: options.autoApproveTools }
           : {}),
+        ...(options?.provider ? { provider: options.provider } : {}),
       });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
@@ -1356,11 +1498,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       photo?: SampledLibraryPhoto;
       enableAutopilot?: boolean;
       targetAgentId?: string;
+      provider?: 'codex' | 'claude' | 'gemini';
     }) => {
       try {
         const trimmedPhrase = selection.message.trim();
         const targetAgentId = selection.targetAgentId?.trim() || agentId;
         const shouldEnableAutopilot = selection.enableAutopilot === true;
+        const providerOverride = selection.provider;
         if (!trimmedPhrase) {
           return;
         }
@@ -1378,6 +1522,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               userInitiated: true,
               focus: false,
               ...(shouldEnableAutopilot ? { autoApproveTools: true } : {}),
+              ...(providerOverride ? { provider: providerOverride } : {}),
             });
             const resolvedSessionId =
               getChatLaunchSessionId(initResult) ??
@@ -1435,11 +1580,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         const sessionId =
           targetAgentId === agentId
-            ? shouldEnableAutopilot
-              ? await createSession({ autoApproveTools: true })
+            ? shouldEnableAutopilot || Boolean(providerOverride)
+              ? await createSession({
+                  ...(shouldEnableAutopilot ? { autoApproveTools: true } : {}),
+                  ...(providerOverride ? { provider: providerOverride } : {}),
+                })
               : await ensureDraftSession()
             : await createSessionForAgent(targetAgentId, {
-                autoApproveTools: shouldEnableAutopilot,
+                ...(shouldEnableAutopilot ? { autoApproveTools: true } : {}),
+                ...(providerOverride ? { provider: providerOverride } : {}),
               });
         if (!sessionId) {
           return;
@@ -1475,6 +1624,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId,
       buildSampledPhotoAttachment,
       canUseWindowedOverlay,
+      createSession,
       createSessionForAgent,
       ensureDraftSession,
       forcedReferenceId,

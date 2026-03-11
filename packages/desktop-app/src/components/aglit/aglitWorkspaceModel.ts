@@ -4,6 +4,26 @@ import type { Agent } from '@/stores/agentStore';
 import { DEFAULT_AGLIT_WORKSPACE_ID } from '@/stores/selectedAglitStore';
 import { matchesWorkspace, resolveManagedAgentSource } from '@/utils/aglitWorkspace';
 
+export type AglitWebsiteBrandingBackground = {
+  path: string;
+  sourceUrl?: string;
+};
+
+export type AglitWebsiteBrandingFont = {
+  family: string;
+  weight?: string;
+  style?: string;
+  path: string;
+  sourceUrl?: string;
+};
+
+export type AglitWebsiteBranding = {
+  capturedAt?: string;
+  sourcePageUrl?: string;
+  background?: AglitWebsiteBrandingBackground;
+  fonts?: AglitWebsiteBrandingFont[];
+};
+
 export type AglitReferenceSummary = {
   id: string;
   slug: string;
@@ -21,6 +41,7 @@ export type AglitReferenceSummary = {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
@@ -42,6 +63,7 @@ export type AglitWorkspace = {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
@@ -69,6 +91,91 @@ const firstNonEmptyString = (...values: Array<string | null | undefined>): strin
     }
   }
   return undefined;
+};
+
+const TRAILING_PARENTHETICAL_SUFFIX_REGEX = /^(.*?)(?:\s*\(([^()]+)\))\s*$/;
+
+const toComparisonToken = (value: string | null | undefined): string =>
+  (value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const shouldStripReferenceAssistantSuffix = (
+  suffix: string,
+  reference: Pick<
+    AglitReferenceSummary,
+    | 'companyName'
+    | 'companyId'
+    | 'organizationName'
+    | 'organizationId'
+    | 'teamName'
+    | 'teamId'
+    | 'displayName'
+    | 'slug'
+  >
+): boolean => {
+  const normalizedSuffix = toComparisonToken(suffix);
+  if (!normalizedSuffix) {
+    return false;
+  }
+
+  const candidates = [
+    reference.companyName,
+    reference.companyId,
+    reference.organizationName,
+    reference.organizationId,
+    reference.teamName,
+    reference.teamId,
+    reference.displayName,
+    reference.slug,
+  ]
+    .map(toComparisonToken)
+    .filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (candidate === normalizedSuffix) {
+      return true;
+    }
+    if (candidate.length >= 3 && normalizedSuffix.includes(candidate)) {
+      return true;
+    }
+    if (normalizedSuffix.length >= 3 && candidate.includes(normalizedSuffix)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const stripReferenceAssistantCompanySuffix = (
+  assistantName: string,
+  reference: Pick<
+    AglitReferenceSummary,
+    | 'companyName'
+    | 'companyId'
+    | 'organizationName'
+    | 'organizationId'
+    | 'teamName'
+    | 'teamId'
+    | 'displayName'
+    | 'slug'
+  >
+): string => {
+  const match = assistantName.match(TRAILING_PARENTHETICAL_SUFFIX_REGEX);
+  if (!match) {
+    return assistantName.trim();
+  }
+
+  const baseName = match[1]?.trim();
+  const suffix = match[2]?.trim();
+  if (!baseName || !suffix) {
+    return assistantName.trim();
+  }
+
+  return shouldStripReferenceAssistantSuffix(suffix, reference) ? baseName : assistantName.trim();
 };
 
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
@@ -263,17 +370,18 @@ const resolvePrimaryAssistant = (
     scopedAgents.find(agent => !agent.hidden && !agent.disabled) ||
     scopedAgents[0] ||
     rootAgent;
+  const resolvedAssistantName =
+    firstNonEmptyString(
+      assistantAgent?.name,
+      reference.primaryAssistantName,
+      rootAgent?.name,
+      'Lucas'
+    ) || 'Lucas';
 
   return {
     primaryAssistantAgentId:
       assistantAgent?.id || explicitAgentId || rootAgent?.id || ROOT_AGENT_ID,
-    primaryAssistantName:
-      firstNonEmptyString(
-        assistantAgent?.name,
-        reference.primaryAssistantName,
-        rootAgent?.name,
-        'Lucas'
-      ) || 'Lucas',
+    primaryAssistantName: stripReferenceAssistantCompanySuffix(resolvedAssistantName, reference),
     primaryAssistantShortDescription:
       firstNonEmptyString(
         assistantAgent?.shortDescription,
@@ -320,6 +428,7 @@ export const createReferenceWorkspaces = (
         organizationName: reference.organizationName,
         teamName: reference.teamName,
         companyLogoUrl: reference.companyLogoUrl,
+        websiteBranding: reference.websiteBranding,
         ...assistant,
       };
     })

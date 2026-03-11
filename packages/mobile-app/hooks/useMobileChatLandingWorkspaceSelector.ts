@@ -30,6 +30,65 @@ const firstLocalNonEmptyString = (
   return undefined;
 };
 
+const TRAILING_PARENTHETICAL_SUFFIX_REGEX = /^(.*?)(?:\s*\(([^()]+)\))\s*$/;
+
+const toComparisonToken = (value?: string | null): string =>
+  (value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const shouldStripAssistantSuffix = (suffix: string, reference: any): boolean => {
+  const normalizedSuffix = toComparisonToken(suffix);
+  if (!normalizedSuffix) {
+    return false;
+  }
+
+  const candidates = [
+    reference.companyName,
+    reference.companyId,
+    reference.organizationName,
+    reference.organizationId,
+    reference.teamName,
+    reference.teamId,
+    reference.displayName,
+    reference.slug,
+  ]
+    .map(toComparisonToken)
+    .filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (candidate === normalizedSuffix) {
+      return true;
+    }
+    if (candidate.length >= 3 && normalizedSuffix.includes(candidate)) {
+      return true;
+    }
+    if (normalizedSuffix.length >= 3 && candidate.includes(normalizedSuffix)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const stripAssistantCompanySuffix = (name: string, reference: any): string => {
+  const match = name.match(TRAILING_PARENTHETICAL_SUFFIX_REGEX);
+  if (!match) {
+    return name.trim();
+  }
+
+  const baseName = match[1]?.trim();
+  const suffix = match[2]?.trim();
+  if (!baseName || !suffix) {
+    return name.trim();
+  }
+
+  return shouldStripAssistantSuffix(suffix, reference) ? baseName : name.trim();
+};
+
 const toMeaningfulScopeValue = (
   ...values: Array<string | null | undefined>
 ): string | undefined => {
@@ -222,6 +281,13 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
         explicitAssistantId ??
         rootChatLandingAssistant.id ??
         rootAgentId;
+      const resolvedAssistantName =
+        firstNonEmptyString(
+          reference.primaryAssistantName,
+          explicitAssistant?.name,
+          resolvedAssistant.name,
+          rootAgentName
+        ) ?? rootAgentName;
 
       const option = {
         id: reference.id,
@@ -236,13 +302,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
         teamName: reference.teamName,
         companyLogoUrl: reference.companyLogoUrl,
         primaryAssistantAgentId: resolvedAssistantId,
-        primaryAssistantName:
-          firstNonEmptyString(
-            reference.primaryAssistantName,
-            explicitAssistant?.name,
-            resolvedAssistant.name,
-            rootAgentName
-          ) ?? rootAgentName,
+        primaryAssistantName: stripAssistantCompanySuffix(resolvedAssistantName, reference),
         primaryAssistantShortDescription:
           firstNonEmptyString(
             explicitAssistant?.shortDescription,
