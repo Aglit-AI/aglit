@@ -158,10 +158,12 @@ export class AppleProvider {
         await tool.ensureAppIsRunning(tool.requiredAppleBundleId);
       }
 
-      // Execute the tool with global lock to prevent concurrent agent interference
-      const result = await GlobalToolLock.runWithLock(`AppleProvider:${toolName}`, async () => {
-        return await tool.execute(args);
-      });
+      const shouldUseGlobalLock = toolName !== 'office_app_photos';
+      const result = shouldUseGlobalLock
+        ? await GlobalToolLock.runWithLock(`AppleProvider:${toolName}`, async () => {
+            return await tool.execute(args);
+          })
+        : await tool.execute(args);
 
       // Add desktopAppleBundleId to result metadata if the tool defines it
       let finalResult = result;

@@ -15,6 +15,7 @@ const SUGGESTION_CARD_WIDTH_CLASS = 'w-[232px]';
 const SUGGESTION_CARD_HEIGHT_CLASS = 'h-[60px]';
 const FALLBACK_AUTO_SCROLL_PX_PER_SECOND = 1.2;
 const LOOP_COPY_COUNT = 3;
+const NEED_MORE_REQUEST_MIN_INTERVAL_MS = 1400;
 
 const isInteractiveEventTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof Element)) {
@@ -67,6 +68,7 @@ interface AglitCardRailProps {
   autoScrollDirection?: 'left' | 'right';
   scrollWithVerticalWheel?: boolean;
   onNeedMoreItems?: () => void;
+  needMoreAheadPx?: number;
 }
 
 type RenderedRailItem = {
@@ -256,11 +258,6 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     </div>
   ) : null;
 
-  // Hide cards when their primary visual asset fails, rather than rendering a broken placeholder.
-  if (imageFailed && hasPrimaryImageAsset) {
-    return null;
-  }
-
   React.useEffect(() => {
     if (!isMusicPreviewOpen) {
       audioRef.current?.pause();
@@ -349,6 +346,11 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     setPendingPreviewPlayback(true);
     setIsMusicPreviewOpen(true);
   }, []);
+
+  // Hide cards when their primary visual asset fails, rather than rendering a broken placeholder.
+  if (imageFailed && hasPrimaryImageAsset) {
+    return null;
+  }
 
   if (isMusicWave) {
     const musicWaveContent = renderCompactCardVisual(item, {
@@ -716,12 +718,13 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   autoScrollDirection = 'left',
   scrollWithVerticalWheel = false,
   onNeedMoreItems,
+  needMoreAheadPx,
 }: AglitCardRailProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const trackRef = React.useRef<HTMLDivElement | null>(null);
   const autoScrollResumeAtRef = React.useRef(0);
   const isHoveringRef = React.useRef(false);
-  const requestMoreItemsReadyRef = React.useRef(true);
+  const lastNeedMoreRequestAtRef = React.useRef(0);
   const dragStateRef = React.useRef({
     pointerId: -1,
     startX: 0,
@@ -817,6 +820,10 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       : maxScrollLeft;
     const nearingBoundaryThresholdPx =
       useLoopCopies && loopWidth > 0 ? Math.max(140, loopWidth * 0.18) : 160;
+    const effectiveNeedMoreThresholdPx =
+      typeof needMoreAheadPx === 'number' && Number.isFinite(needMoreAheadPx)
+        ? Math.max(nearingBoundaryThresholdPx, needMoreAheadPx)
+        : nearingBoundaryThresholdPx;
 
     let frameId = 0;
     let lastTimestamp = performance.now();
@@ -839,27 +846,17 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       const isNearBoundary =
         useLoopCopies && loopWidth > 0
           ? forwardDirection > 0
-            ? scrollLeft >= loopRightBoundary - nearingBoundaryThresholdPx
-            : scrollLeft <= nearingBoundaryThresholdPx
+            ? scrollLeft >= loopRightBoundary - effectiveNeedMoreThresholdPx
+            : scrollLeft <= effectiveNeedMoreThresholdPx
           : maxScrollLeft > 0 &&
-            scrollLeft >= Math.max(0, maxScrollLeft - nearingBoundaryThresholdPx);
+            scrollLeft >= Math.max(0, maxScrollLeft - effectiveNeedMoreThresholdPx);
 
       if (isNearBoundary) {
-        if (requestMoreItemsReadyRef.current) {
-          requestMoreItemsReadyRef.current = false;
+        const now = Date.now();
+        if (now - lastNeedMoreRequestAtRef.current >= NEED_MORE_REQUEST_MIN_INTERVAL_MS) {
+          lastNeedMoreRequestAtRef.current = now;
           onNeedMoreItems();
         }
-        return;
-      }
-
-      const hasMovedAwayFromBoundary =
-        useLoopCopies && loopWidth > 0
-          ? forwardDirection > 0
-            ? scrollLeft < loopRightBoundary - nearingBoundaryThresholdPx * 1.5
-            : scrollLeft > nearingBoundaryThresholdPx * 1.5
-          : scrollLeft < Math.max(0, maxScrollLeft - nearingBoundaryThresholdPx * 1.5);
-      if (hasMovedAwayFromBoundary) {
-        requestMoreItemsReadyRef.current = true;
       }
     };
 
@@ -944,6 +941,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     isAnimatedCarousel,
     layoutVersion,
     loopCopyCount,
+    needMoreAheadPx,
     useLoopCopies,
     renderedItemsSignature,
     onNeedMoreItems,

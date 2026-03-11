@@ -56,6 +56,10 @@ export class PhotosTool extends BaseAppleTool {
         date_range = 'this_month',
         export_path,
         limit = 20,
+        include_asset_url,
+        asset_mode,
+        discovery_max_directories,
+        discovery_max_candidates,
         thumbnail_max_size,
         thumbnail_quality,
       } = args;
@@ -79,6 +83,10 @@ export class PhotosTool extends BaseAppleTool {
           return await this.getRandomPhotos({
             limit,
             thumbnails: false,
+            includeAssetUrl: include_asset_url,
+            assetMode: asset_mode,
+            discoveryMaxDirectories: discovery_max_directories,
+            discoveryMaxCandidates: discovery_max_candidates,
             thumbnailMaxSize: thumbnail_max_size,
             thumbnailQuality: thumbnail_quality,
           });
@@ -86,6 +94,10 @@ export class PhotosTool extends BaseAppleTool {
           return await this.getRandomPhotos({
             limit,
             thumbnails: true,
+            includeAssetUrl: include_asset_url,
+            assetMode: asset_mode,
+            discoveryMaxDirectories: discovery_max_directories,
+            discoveryMaxCandidates: discovery_max_candidates,
             thumbnailMaxSize: thumbnail_max_size,
             thumbnailQuality: thumbnail_quality,
           });
@@ -454,12 +466,34 @@ export class PhotosTool extends BaseAppleTool {
   private async getRandomPhotos(options: {
     limit: number;
     thumbnails: boolean;
+    includeAssetUrl?: unknown;
+    assetMode?: unknown;
+    discoveryMaxDirectories?: unknown;
+    discoveryMaxCandidates?: unknown;
     thumbnailMaxSize?: number;
     thumbnailQuality?: number;
   }): Promise<CallToolResult> {
     const safeLimit = Math.max(1, Math.min(Number(options.limit) || 5, 20));
     const photos = await sampleRandomPhotos({
       count: safeLimit,
+      includeAssetUrl:
+        typeof options.includeAssetUrl === 'boolean' ? options.includeAssetUrl : undefined,
+      assetMode:
+        options.assetMode === 'thumbnail' ||
+        options.assetMode === 'full' ||
+        options.assetMode === 'raw'
+          ? options.assetMode
+          : undefined,
+      discoveryMaxDirectories:
+        typeof options.discoveryMaxDirectories === 'number' &&
+        Number.isFinite(options.discoveryMaxDirectories)
+          ? options.discoveryMaxDirectories
+          : undefined,
+      discoveryMaxCandidates:
+        typeof options.discoveryMaxCandidates === 'number' &&
+        Number.isFinite(options.discoveryMaxCandidates)
+          ? options.discoveryMaxCandidates
+          : undefined,
       thumbnails: options.thumbnails,
       thumbnailMaxSize:
         typeof options.thumbnailMaxSize === 'number' && Number.isFinite(options.thumbnailMaxSize)

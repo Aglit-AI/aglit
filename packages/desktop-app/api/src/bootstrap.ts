@@ -70,6 +70,10 @@ import { BugReportService } from './services/bug/bug-report-service';
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { SemanticMatchingService } from './services/tool/semantic-matching-service';
+import {
+  prewarmRandomPhotoRailAssets,
+  prewarmRandomPhotoSampler,
+} from './services/tool/first-party-providers/app/shared/random-photo-sampler';
 
 export interface BootstrapOptions {
   /**
@@ -334,6 +338,33 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
       `[Bootstrap] Scheduling warm containers for ${agentsToWarm.length}/${allAgentIds.length} agent(s)`
     );
     void warmSessionManager.prewarmAgents(agentsToWarm);
+  }
+
+  if (!options.skipWarmup) {
+    setTimeout(() => {
+      void prewarmRandomPhotoSampler({
+        discoveryMaxDirectories: 240,
+        discoveryMaxCandidates: 120,
+      })
+        .then(() => {
+          console.log('[Bootstrap] Photo sampler cache prewarmed');
+        })
+        .catch(error => {
+          console.warn('[Bootstrap] Photo sampler prewarm failed:', error);
+        });
+
+      void prewarmRandomPhotoRailAssets({
+        count: 8,
+        discoveryMaxDirectories: 240,
+        discoveryMaxCandidates: 120,
+      })
+        .then(() => {
+          console.log('[Bootstrap] Photo rail assets prewarmed');
+        })
+        .catch(error => {
+          console.warn('[Bootstrap] Photo rail asset prewarm failed:', error);
+        });
+    }, 1500);
   }
 
   // Initialize evaluation and PDF services

@@ -20,9 +20,12 @@ export type SampleRandomPhotosOptions = {
   count?: number;
   includeAssetUrl?: boolean;
   thumbnails?: boolean;
+  assetMode?: 'thumbnail' | 'full' | 'raw';
   thumbnailMaxSize?: number;
   thumbnailQuality?: number;
   preferRecent?: boolean;
+  discoveryMaxDirectories?: number;
+  discoveryMaxCandidates?: number;
 };
 
 const PHOTO_EXTENSIONS = new Set([
@@ -91,6 +94,10 @@ const MAX_DIRECTORY_VISITS = 1200;
 const MAX_CANDIDATES = 320;
 const MAX_DEPTH = 8;
 const MAX_CANDIDATE_MULTIPLIER = 4;
+const ROOTS_CACHE_TTL_MS = 30 * 60 * 1000;
+const CANDIDATES_CACHE_TTL_MS = 5 * 60 * 1000;
+const ASSET_PREVIEW_CACHE_TTL_MS = 30 * 60 * 1000;
+const ASSET_PREVIEW_CACHE_LIMIT = 64;
 const RECENCY_HALF_LIFE_DAYS = 45;
 const MIN_RECENCY_WEIGHT = 0.45;
 const MAX_RECENCY_WEIGHT = 1;
@@ -99,6 +106,19 @@ const DEFAULT_THUMBNAIL_MAX_SIZE = 560;
 const DEFAULT_THUMBNAIL_QUALITY = 72;
 const DEFAULT_FULL_PREVIEW_MAX_SIZE = 2048;
 const DEFAULT_FULL_PREVIEW_QUALITY = 88;
+
+let photoRootsCache: { roots: string[]; expiresAt: number } | null = null;
+let photoRootsPromise: Promise<string[]> | null = null;
+const candidateCache = new Map<
+  string,
+  {
+    candidates: PhotoCandidate[];
+    expiresAt: number;
+  }
+>();
+const candidateCollectionPromises = new Map<string, Promise<PhotoCandidate[]>>();
+const assetPreviewCache = new Map<string, { dataUrl: string; expiresAt: number }>();
+const inflightAssetPreviewFetches = new Map<string, Promise<string | null>>();
 
 const clamp = (value: number, min: number, max: number): number => {
   if (!Number.isFinite(value)) {
@@ -367,7 +387,16 @@ const isExcludedDirectoryPath = (
   );
 };
 
-const collectPhotoCandidates = async (roots: readonly string[]): Promise<PhotoCandidate[]> => {
+const collectPhotoCandidates = async (
+  roots: readonly string[],
+  options?: { maxDirectoryVisits?: number; maxCandidates?: number }
+): Promise<PhotoCandidate[]> => {
+  const maxDirectoryVisits = clamp(
+    options?.maxDirectoryVisits ?? MAX_DIRECTORY_VISITS,
+    40,
+    MAX_DIRECTORY_VISITS
+  );
+  const maxCandidates = clamp(options?.maxCandidates ?? MAX_CANDIDATES, 20, MAX_CANDIDATES);
   const results: PhotoCandidate[] = [];
   const seenPaths = new Set<string>();
   const allowedRoots = roots.map(root => path.resolve(root)).filter(shouldAllowHiddenRoot);
@@ -390,7 +419,7 @@ const collectPhotoCandidates = async (roots: readonly string[]): Promise<PhotoCa
     if (!current) {
       continue;
     }
-    if (visitedDirectories >= MAX_DIRECTORY_VISITS) {
+    if (visitedDirectories >= maxDirectoryVisits) {
       break;
     }
     visitedDirectories += 1;
@@ -445,18 +474,78 @@ const collectPhotoCandidates = async (roots: readonly string[]): Promise<PhotoCa
         mtimeMs: Number.isFinite(stat.mtimeMs) ? stat.mtimeMs : 0,
       };
 
-      if (results.length < MAX_CANDIDATES) {
+      if (results.length < maxCandidates) {
         results.push(candidate);
         continue;
       }
       const replacementIndex = Math.floor(Math.random() * visitedPhotos);
-      if (replacementIndex < MAX_CANDIDATES) {
+      if (replacementIndex < maxCandidates) {
         results[replacementIndex] = candidate;
       }
     }
   }
 
   return shuffle(results);
+};
+
+const getPhotoRootsCached = async (): Promise<string[]> => {
+  const now = Date.now();
+  if (photoRootsCache && photoRootsCache.expiresAt > now) {
+    return photoRootsCache.roots;
+  }
+  if (photoRootsPromise) {
+    return photoRootsPromise;
+  }
+  photoRootsPromise = buildPhotoRoots()
+    .then(roots => {
+      photoRootsCache = {
+        roots,
+        expiresAt: Date.now() + ROOTS_CACHE_TTL_MS,
+      };
+      return roots;
+    })
+    .finally(() => {
+      photoRootsPromise = null;
+    });
+  return photoRootsPromise;
+};
+
+const buildCandidateCacheKey = (
+  roots: readonly string[],
+  options: { maxDirectoryVisits: number; maxCandidates: number }
+): string =>
+  `${options.maxDirectoryVisits}:${options.maxCandidates}:${roots.join('|')}`;
+
+const getPhotoCandidatesCached = async (
+  roots: readonly string[],
+  options: { maxDirectoryVisits: number; maxCandidates: number }
+): Promise<PhotoCandidate[]> => {
+  const now = Date.now();
+  const cacheKey = buildCandidateCacheKey(roots, options);
+  const cached = candidateCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.candidates;
+  }
+
+  const inflight = candidateCollectionPromises.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const collectionPromise = collectPhotoCandidates(roots, options)
+    .then(candidates => {
+      candidateCache.set(cacheKey, {
+        candidates,
+        expiresAt: Date.now() + CANDIDATES_CACHE_TTL_MS,
+      });
+      return candidates;
+    })
+    .finally(() => {
+      candidateCollectionPromises.delete(cacheKey);
+    });
+
+  candidateCollectionPromises.set(cacheKey, collectionPromise);
+  return collectionPromise;
 };
 
 const computeRecencyWeight = (mtimeMs: number, nowMs: number): number => {
@@ -567,13 +656,19 @@ const toJpegDataUrl = async (
 const toPreviewDataUrl = async (
   filePath: string,
   options: {
-    thumbnails: boolean;
+    mode: 'thumbnail' | 'full' | 'raw';
     thumbnailMaxSize: number;
     thumbnailQuality: number;
   }
 ): Promise<string | null> => {
-  const maxSize = options.thumbnails ? options.thumbnailMaxSize : DEFAULT_FULL_PREVIEW_MAX_SIZE;
-  const quality = options.thumbnails ? options.thumbnailQuality : DEFAULT_FULL_PREVIEW_QUALITY;
+  if (options.mode === 'raw') {
+    return toRawDataUrl(filePath);
+  }
+
+  const maxSize =
+    options.mode === 'thumbnail' ? options.thumbnailMaxSize : DEFAULT_FULL_PREVIEW_MAX_SIZE;
+  const quality =
+    options.mode === 'thumbnail' ? options.thumbnailQuality : DEFAULT_FULL_PREVIEW_QUALITY;
   const jpegDataUrl = await toJpegDataUrl(filePath, { maxSize, quality });
   if (jpegDataUrl) {
     return jpegDataUrl;
@@ -581,10 +676,77 @@ const toPreviewDataUrl = async (
   return toRawDataUrl(filePath);
 };
 
+const buildAssetPreviewCacheKey = (
+  filePath: string,
+  options: { mode: 'thumbnail' | 'full' | 'raw'; thumbnailMaxSize: number; thumbnailQuality: number }
+): string =>
+  `${path.resolve(filePath)}::${options.mode}::${options.thumbnailMaxSize}::${options.thumbnailQuality}`;
+
+const getPreviewDataUrlCached = async (
+  filePath: string,
+  options: { mode: 'thumbnail' | 'full' | 'raw'; thumbnailMaxSize: number; thumbnailQuality: number }
+): Promise<string | null> => {
+  const cacheKey = buildAssetPreviewCacheKey(filePath, options);
+  const now = Date.now();
+  const cached = assetPreviewCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    // Refresh recency for simple LRU behavior.
+    assetPreviewCache.delete(cacheKey);
+    assetPreviewCache.set(cacheKey, cached);
+    return cached.dataUrl;
+  }
+
+  const inflight = inflightAssetPreviewFetches.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const promise = toPreviewDataUrl(filePath, options)
+    .then(dataUrl => {
+      if (!dataUrl) {
+        return null;
+      }
+      assetPreviewCache.set(cacheKey, {
+        dataUrl,
+        expiresAt: Date.now() + ASSET_PREVIEW_CACHE_TTL_MS,
+      });
+      while (assetPreviewCache.size > ASSET_PREVIEW_CACHE_LIMIT) {
+        const oldestKey = assetPreviewCache.keys().next().value as string | undefined;
+        if (!oldestKey) {
+          break;
+        }
+        assetPreviewCache.delete(oldestKey);
+      }
+      return dataUrl;
+    })
+    .finally(() => {
+      inflightAssetPreviewFetches.delete(cacheKey);
+    });
+
+  inflightAssetPreviewFetches.set(cacheKey, promise);
+  return promise;
+};
+
 export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): Promise<RandomPhotoSample[]> {
   const count = clamp(options?.count ?? 5, 1, 20);
   const includeAssetUrl = options?.includeAssetUrl !== false;
   const thumbnails = options?.thumbnails === true;
+  const mode =
+    options?.assetMode === 'raw' || options?.assetMode === 'full' || options?.assetMode === 'thumbnail'
+      ? options.assetMode
+      : thumbnails
+        ? 'thumbnail'
+        : 'full';
+  const discoveryMaxDirectories = clamp(
+    options?.discoveryMaxDirectories ?? MAX_DIRECTORY_VISITS,
+    40,
+    MAX_DIRECTORY_VISITS
+  );
+  const discoveryMaxCandidates = clamp(
+    options?.discoveryMaxCandidates ?? MAX_CANDIDATES,
+    20,
+    MAX_CANDIDATES
+  );
   const thumbnailMaxSize = clamp(
     options?.thumbnailMaxSize ?? DEFAULT_THUMBNAIL_MAX_SIZE,
     128,
@@ -596,8 +758,11 @@ export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): P
     95
   );
 
-  const roots = await buildPhotoRoots();
-  const candidates = await collectPhotoCandidates(roots);
+  const roots = await getPhotoRootsCached();
+  const candidates = await getPhotoCandidatesCached(roots, {
+    maxDirectoryVisits: discoveryMaxDirectories,
+    maxCandidates: discoveryMaxCandidates,
+  });
   if (candidates.length === 0) {
     return [];
   }
@@ -619,8 +784,8 @@ export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): P
     let assetUrl: string | undefined;
     if (includeAssetUrl) {
       assetUrl =
-        (await toPreviewDataUrl(candidate.filePath, {
-          thumbnails,
+        (await getPreviewDataUrlCached(candidate.filePath, {
+          mode,
           thumbnailMaxSize,
           thumbnailQuality,
         })) ?? undefined;
@@ -643,4 +808,41 @@ export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): P
   }
 
   return sampled;
+}
+
+export async function prewarmRandomPhotoSampler(options?: {
+  discoveryMaxDirectories?: number;
+  discoveryMaxCandidates?: number;
+}): Promise<void> {
+  const discoveryMaxDirectories = clamp(
+    options?.discoveryMaxDirectories ?? 240,
+    40,
+    MAX_DIRECTORY_VISITS
+  );
+  const discoveryMaxCandidates = clamp(
+    options?.discoveryMaxCandidates ?? 120,
+    20,
+    MAX_CANDIDATES
+  );
+
+  const roots = await getPhotoRootsCached();
+  await getPhotoCandidatesCached(roots, {
+    maxDirectoryVisits: discoveryMaxDirectories,
+    maxCandidates: discoveryMaxCandidates,
+  });
+}
+
+export async function prewarmRandomPhotoRailAssets(options?: {
+  count?: number;
+  discoveryMaxDirectories?: number;
+  discoveryMaxCandidates?: number;
+}): Promise<void> {
+  await sampleRandomPhotos({
+    count: clamp(options?.count ?? 8, 1, 20),
+    includeAssetUrl: true,
+    assetMode: 'full',
+    preferRecent: true,
+    discoveryMaxDirectories: options?.discoveryMaxDirectories ?? 240,
+    discoveryMaxCandidates: options?.discoveryMaxCandidates ?? 120,
+  });
 }

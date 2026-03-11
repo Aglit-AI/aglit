@@ -862,13 +862,17 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
       args: {
         tool: 'app',
         app: 'photos',
-        action: 'get_random_photos_thumbnails',
+        action: 'get_random_photos',
         args: {
           limit: safeCount,
+          include_asset_url: true,
+          asset_mode: 'full',
+          discovery_max_directories: 180,
+          discovery_max_candidates: 96,
         },
       },
       x_aglit_ai_tool_reason:
-        'New chat: sample random photo thumbnails for suggestion rails with slight recency preference.',
+        'New chat: sample random user photos for suggestion rails with slight recency preference.',
       userHidden: true,
       hiddenFromConversation: true,
     });
@@ -882,13 +886,10 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     }
 
     if (typeof result.error === 'string' && result.error.trim().length > 0) {
-      console.warn(
-        '[newChatSuggestions] p1_office get_random_photos_thumbnails failed:',
-        result.error
-      );
+      console.warn('[newChatSuggestions] p1_office get_random_photos failed:', result.error);
     }
   } catch (error) {
-    console.warn('[newChatSuggestions] p1_office get_random_photos_thumbnails threw:', error);
+    console.warn('[newChatSuggestions] p1_office get_random_photos threw:', error);
   }
 
   return [];

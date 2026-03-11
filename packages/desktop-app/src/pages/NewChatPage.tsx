@@ -282,7 +282,7 @@ const BANNED_SUGGESTION_TASK_TITLE_PATTERNS = [
 ];
 
 const INITIAL_SUGGESTION_BATCH_COUNT = 2;
-const SUGGESTION_BATCH_PHOTO_COUNT = 8;
+const SUGGESTION_BATCH_PHOTO_COUNT = 4;
 const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
 const MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS = 6;
 const MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS = 72;
@@ -432,58 +432,6 @@ const mergeSampledPhotoLists = (
     }
   }
   return merged.slice(0, 40);
-};
-
-const hashStableSeed = (value: string): number => {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-};
-
-const stableRandomizeRailItems = <T extends { id: string }>(
-  items: readonly T[],
-  seed: string
-): T[] =>
-  [...items].sort((left, right) => {
-    const leftHash = hashStableSeed(`${seed}:${left.id}`);
-    const rightHash = hashStableSeed(`${seed}:${right.id}`);
-    if (leftHash !== rightHash) {
-      return leftHash - rightHash;
-    }
-    return left.id.localeCompare(right.id);
-  });
-
-const interleaveRailItems = <T,>(baseItems: readonly T[], insertedItems: readonly T[]): T[] => {
-  if (insertedItems.length === 0) {
-    return [...baseItems];
-  }
-  if (baseItems.length === 0) {
-    return [...insertedItems];
-  }
-
-  const result: T[] = [];
-  const chunkCount = insertedItems.length + 1;
-  const baseChunkSize = Math.floor(baseItems.length / chunkCount);
-  const remainder = baseItems.length % chunkCount;
-  let baseIndex = 0;
-
-  for (let insertIndex = 0; insertIndex < insertedItems.length; insertIndex += 1) {
-    const chunkSize = baseChunkSize + (insertIndex < remainder ? 1 : 0);
-    if (chunkSize > 0) {
-      result.push(...baseItems.slice(baseIndex, baseIndex + chunkSize));
-      baseIndex += chunkSize;
-    }
-    result.push(insertedItems[insertIndex]);
-  }
-
-  if (baseIndex < baseItems.length) {
-    result.push(...baseItems.slice(baseIndex));
-  }
-
-  return result;
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
@@ -743,6 +691,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [activeDailyGlintSessionEntry]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
   const suggestionBatchCounterRef = React.useRef(0);
+  const suggestionRefreshRequestIdRef = React.useRef(0);
+  const appendingSuggestionBatchRef = React.useRef(false);
   const autoRefreshedWorkspaceIdRef = React.useRef<string | null>(null);
   const sampledLibraryPhotosRef = React.useRef<Awaited<ReturnType<typeof sampleLibraryPhotos>>>([]);
   const lastPersonalizationUpdateRef = React.useRef<string | null>(null);
@@ -945,21 +895,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     });
   }, [agentExamplePhrases, agentId, detectedCliExamplePhrases]);
   const displayedRailItems = React.useMemo(() => {
-    const railSeed = `${selectedWorkspace.id}:${agentId}`;
     const baseItems = useWorkspaceTaskRailOnly ? taskRailItems : suggestionRailItems;
-    const randomizedBaseItems = stableRandomizeRailItems(baseItems, `${railSeed}:base`);
     if (agentExamplePhraseRailItems.length === 0) {
-      return randomizedBaseItems;
+      return baseItems;
     }
-    const randomizedExamplePhraseItems = stableRandomizeRailItems(
-      agentExamplePhraseRailItems,
-      `${railSeed}:phrases`
-    );
-    return interleaveRailItems(randomizedBaseItems, randomizedExamplePhraseItems);
+    return [...baseItems, ...agentExamplePhraseRailItems];
   }, [
     agentExamplePhraseRailItems,
-    agentId,
-    selectedWorkspace.id,
     suggestionRailItems,
     taskRailItems,
     useWorkspaceTaskRailOnly,
@@ -998,46 +940,98 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ),
     [taskRailItems]
   );
+  const appendMoreSuggestionItems = React.useCallback(async () => {
+    if (useWorkspaceTaskRailOnly || appendingSuggestionBatchRef.current) {
+      return;
+    }
+    appendingSuggestionBatchRef.current = true;
+    try {
+      const nextPhotoBatch = await sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT);
+      const mergedPhotos = mergeSampledPhotoLists(sampledLibraryPhotosRef.current, nextPhotoBatch);
+      setSampledLibraryPhotos(mergedPhotos);
+      const nextItems = buildRandomSuggestionBatch(
+        nextPhotoBatch.length > 0 ? nextPhotoBatch : mergedPhotos,
+        nextSuggestionBatchKey('scroll-random')
+      );
+      setSuggestionRailItems(current => [...current, ...nextItems]);
+    } catch (error) {
+      console.warn('[NewChatPage] Failed to append suggestion batch:', error);
+    } finally {
+      appendingSuggestionBatchRef.current = false;
+    }
+  }, [buildRandomSuggestionBatch, nextSuggestionBatchKey, useWorkspaceTaskRailOnly]);
   const refreshRandomSuggestions = React.useCallback(
     async (options?: { prioritizeLibraryPhotos?: boolean }) => {
       const prioritizeLibraryPhotos = options?.prioritizeLibraryPhotos === true;
+      const requestId = ++suggestionRefreshRequestIdRef.current;
       if (useWorkspaceTaskRailOnly) {
         setSuggestionRailItems([]);
         return;
       }
       setRefreshingSuggestedTasks(true);
+
       try {
-        const photoBatches = await Promise.all(
-          Array.from({ length: INITIAL_SUGGESTION_BATCH_COUNT }, () =>
-            sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT)
-          )
-        );
-        const mergedPhotos = mergeSampledPhotoLists(...photoBatches);
-        setSampledLibraryPhotos(mergedPhotos);
-        const nextItems = photoBatches.flatMap((batch, index) =>
-          index === 0 && !prioritizeLibraryPhotos
+        const firstBatch = await sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT);
+        if (suggestionRefreshRequestIdRef.current !== requestId) {
+          return;
+        }
+        const firstMergedPhotos = mergeSampledPhotoLists(firstBatch);
+        setSampledLibraryPhotos(firstMergedPhotos);
+        const firstItems =
+          prioritizeLibraryPhotos === false
             ? buildSuggestionBatch(
-                batch.length > 0 ? batch : mergedPhotos,
-                nextSuggestionBatchKey(`refresh-${index}`)
+                firstBatch.length > 0 ? firstBatch : firstMergedPhotos,
+                nextSuggestionBatchKey('refresh-0')
               )
             : buildRandomSuggestionBatch(
+                firstBatch.length > 0 ? firstBatch : firstMergedPhotos,
+                nextSuggestionBatchKey('refresh-random-0')
+              );
+        setSuggestionRailItems(firstItems);
+        setRefreshingSuggestedTasks(false);
+
+        if (INITIAL_SUGGESTION_BATCH_COUNT <= 1) {
+          return;
+        }
+
+        void Promise.all(
+          Array.from({ length: INITIAL_SUGGESTION_BATCH_COUNT - 1 }, () =>
+            sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT)
+          )
+        )
+          .then(extraBatches => {
+            if (suggestionRefreshRequestIdRef.current !== requestId) {
+              return;
+            }
+            const mergedPhotos = mergeSampledPhotoLists(firstBatch, ...extraBatches);
+            setSampledLibraryPhotos(mergedPhotos);
+            const extraItems = extraBatches.flatMap((batch, index) =>
+              buildRandomSuggestionBatch(
                 batch.length > 0 ? batch : mergedPhotos,
-                nextSuggestionBatchKey(`refresh-random-${index}`)
+                nextSuggestionBatchKey(`refresh-random-${index + 1}`)
               )
-        );
-        setSuggestionRailItems(nextItems);
+            );
+            setSuggestionRailItems(current => [...current, ...extraItems]);
+          })
+          .catch(error => {
+            console.warn('[NewChatPage] Deferred suggestion batch failed:', error);
+          });
       } catch (error) {
         console.error('[NewChatPage] Failed to sample library photos:', error);
         showError(error instanceof Error ? error.message : 'Failed to load random photo tasks.');
       } finally {
-        setRefreshingSuggestedTasks(false);
+        if (suggestionRefreshRequestIdRef.current === requestId) {
+          setRefreshingSuggestedTasks(false);
+        }
       }
     },
     [
+      appendingSuggestionBatchRef,
       buildRandomSuggestionBatch,
       buildSuggestionBatch,
       nextSuggestionBatchKey,
       showError,
+      suggestionRefreshRequestIdRef,
       useWorkspaceTaskRailOnly,
     ]
   );
@@ -2020,6 +2014,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   autoScrollDirection={useWorkspaceTaskRailOnly ? undefined : 'right'}
                   scrollWithVerticalWheel={true}
                   centerTrack={true}
+                  onNeedMoreItems={useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems}
+                  needMoreAheadPx={useWorkspaceTaskRailOnly ? undefined : 1200}
                 />
               </div>
               {!useWorkspaceTaskRailOnly ? (
