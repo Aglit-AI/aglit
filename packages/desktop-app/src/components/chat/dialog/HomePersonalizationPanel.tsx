@@ -5,7 +5,7 @@ import { executeTool } from '@/hooks/useToolsAPI';
 import { usePageStore } from '@/stores/pageStore';
 import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigation';
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomePersonalization } from '@aglit-ai/types';
 import { MapPin, Music4, Pause, Play, StepForward, X } from 'lucide-react';
@@ -37,6 +37,9 @@ interface HomePersonalizationPanelProps {
 
 const BACKGROUND_ROTATE_INTERVAL_MS = 22000;
 const BACKGROUND_FADE_DURATION_MS = 1600;
+const MUSIC_WAVEFORM_BASE_LEVELS = [
+  0.38, 0.6, 0.82, 0.54, 0.28, 0.7, 0.44, 0.76, 0.5, 0.34, 0.68, 0.42,
+];
 
 type ResolvedBackgroundLayer = {
   key: string;
@@ -180,17 +183,145 @@ export function HomePersonalizationPanel({
   const [pendingPlayback, setPendingPlayback] = useState(false);
   const [isAudioReady, setIsAudioReady] = useState(false);
   const [audioLoadFailed, setAudioLoadFailed] = useState(false);
-  const [playbackVisualTimeMs, setPlaybackVisualTimeMs] = useState(0);
+  const [waveformLevels, setWaveformLevels] = useState<number[]>(MUSIC_WAVEFORM_BASE_LEVELS);
   const [isLaunchingBackgroundRemix, setIsLaunchingBackgroundRemix] = useState(false);
   const [isRemovingBackground, setIsRemovingBackground] = useState(false);
   const [isRemovingMusic, setIsRemovingMusic] = useState(false);
   const [brokenBackgroundKeys, setBrokenBackgroundKeys] = useState<Set<string>>(new Set());
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const waveformAudioContextRef = useRef<AudioContext | null>(null);
+  const waveformAnalyserRef = useRef<AnalyserNode | null>(null);
+  const waveformSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const waveformAnimationFrameRef = useRef<number | null>(null);
+  const waveformAudioElementRef = useRef<HTMLAudioElement | null>(null);
   const resumeOnTrackChangeRef = useRef(false);
   const backgroundDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
   const musicDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
   const toast = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
+
+  const resetWaveformLevels = useCallback(() => {
+    setWaveformLevels(MUSIC_WAVEFORM_BASE_LEVELS);
+  }, []);
+
+  const stopWaveformAnimation = useCallback(() => {
+    if (waveformAnimationFrameRef.current !== null) {
+      window.cancelAnimationFrame(waveformAnimationFrameRef.current);
+      waveformAnimationFrameRef.current = null;
+    }
+  }, []);
+
+  const teardownWaveformAnalyser = useCallback(() => {
+    stopWaveformAnimation();
+    waveformSourceRef.current?.disconnect();
+    waveformAnalyserRef.current?.disconnect();
+    waveformSourceRef.current = null;
+    waveformAnalyserRef.current = null;
+    waveformAudioElementRef.current = null;
+    const audioContext = waveformAudioContextRef.current;
+    waveformAudioContextRef.current = null;
+    if (audioContext) {
+      void audioContext.close().catch(() => undefined);
+    }
+    resetWaveformLevels();
+  }, [resetWaveformLevels, stopWaveformAnimation]);
+
+  const resumeWaveformAudioContext = useCallback(async () => {
+    const audioContext = waveformAudioContextRef.current;
+    if (!audioContext || audioContext.state !== 'suspended') {
+      return;
+    }
+    try {
+      await audioContext.resume();
+    } catch {
+      // Ignore waveform resume failures; playback still works via the media element.
+    }
+  }, []);
+
+  const startWaveformAnimation = useCallback(() => {
+    const analyser = waveformAnalyserRef.current;
+    if (!analyser) {
+      resetWaveformLevels();
+      return;
+    }
+
+    stopWaveformAnimation();
+    const data = new Uint8Array(analyser.frequencyBinCount);
+
+    const updateLevels = () => {
+      const currentAnalyser = waveformAnalyserRef.current;
+      if (!currentAnalyser) {
+        resetWaveformLevels();
+        return;
+      }
+
+      currentAnalyser.getByteFrequencyData(data);
+      const nextLevels = MUSIC_WAVEFORM_BASE_LEVELS.map((baseLevel, index, levels) => {
+        const start = Math.floor((index / levels.length) * data.length);
+        const end = Math.max(start + 1, Math.floor(((index + 1) / levels.length) * data.length));
+        let sum = 0;
+        for (let binIndex = start; binIndex < end; binIndex += 1) {
+          sum += data[binIndex] ?? 0;
+        }
+        const average = sum / Math.max(1, end - start) / 255;
+        const normalizedLevel = Math.min(
+          1,
+          Math.max(baseLevel * 0.36, Math.pow(average, 0.82) * 1.12 + baseLevel * 0.18)
+        );
+        return normalizedLevel;
+      });
+
+      setWaveformLevels(previousLevels =>
+        nextLevels.every((level, index) => Math.abs(level - (previousLevels[index] ?? 0)) < 0.018)
+          ? previousLevels
+          : nextLevels
+      );
+
+      waveformAnimationFrameRef.current = window.requestAnimationFrame(updateLevels);
+    };
+
+    waveformAnimationFrameRef.current = window.requestAnimationFrame(updateLevels);
+  }, [resetWaveformLevels, stopWaveformAnimation]);
+
+  const ensureWaveformAnalyser = useCallback(async () => {
+    const audioElement = audioRef.current;
+    if (!audioElement || typeof window === 'undefined') {
+      return;
+    }
+    if (
+      waveformAudioElementRef.current === audioElement &&
+      waveformAudioContextRef.current &&
+      waveformAnalyserRef.current &&
+      waveformSourceRef.current
+    ) {
+      return;
+    }
+
+    teardownWaveformAnalyser();
+
+    try {
+      const audioContext = new AudioContext();
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+
+      const source = audioContext.createMediaElementSource(audioElement);
+      source.connect(analyser);
+      analyser.connect(audioContext.destination);
+
+      waveformAudioContextRef.current = audioContext;
+      waveformAnalyserRef.current = analyser;
+      waveformSourceRef.current = source;
+      waveformAudioElementRef.current = audioElement;
+
+      if (!audioElement.paused) {
+        await resumeWaveformAudioContext();
+        startWaveformAnimation();
+      }
+    } catch {
+      teardownWaveformAnalyser();
+    }
+  }, [resumeWaveformAudioContext, startWaveformAnimation, teardownWaveformAnalyser]);
 
   useEffect(() => {
     setBrokenBackgroundKeys(new Set());
@@ -381,24 +512,38 @@ export function HomePersonalizationPanel({
     resumeOnTrackChangeRef.current = false;
     setIsAudioReady(false);
     setAudioLoadFailed(false);
-    setPlaybackVisualTimeMs(0);
+    resetWaveformLevels();
   }, [activeTrack?.key]);
 
   useEffect(() => {
-    if (!isPlaying) {
+    void ensureWaveformAnalyser();
+  }, [activeTrack?.key, ensureWaveformAnalyser]);
+
+  useEffect(() => {
+    if (audioLoadFailed || !isPlaying) {
+      stopWaveformAnimation();
+      resetWaveformLevels();
       return;
     }
-    let animationFrameId = 0;
-    const updateVisualTime = () => {
-      const currentTimeMs = (audioRef.current?.currentTime ?? 0) * 1000;
-      setPlaybackVisualTimeMs(currentTimeMs);
-      animationFrameId = window.requestAnimationFrame(updateVisualTime);
-    };
-    animationFrameId = window.requestAnimationFrame(updateVisualTime);
+    void resumeWaveformAudioContext();
+    startWaveformAnimation();
     return () => {
-      window.cancelAnimationFrame(animationFrameId);
+      stopWaveformAnimation();
     };
-  }, [isPlaying, activeTrack?.key]);
+  }, [
+    audioLoadFailed,
+    isPlaying,
+    resetWaveformLevels,
+    resumeWaveformAudioContext,
+    startWaveformAnimation,
+    stopWaveformAnimation,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      teardownWaveformAnalyser();
+    };
+  }, [teardownWaveformAnalyser]);
 
   useEffect(() => {
     if (!pendingPlayback || !isAudioReady || audioLoadFailed) {
@@ -524,16 +669,7 @@ export function HomePersonalizationPanel({
     detailsBackgroundLayer?.specialEventLabel ||
     (detailsBackgroundLayer?.sources.length ?? 0) > 0
   );
-  const waveformBars = [0.38, 0.6, 0.82, 0.54, 0.28, 0.7, 0.44, 0.76, 0.5, 0.34, 0.68, 0.42];
-  const dynamicWaveformHeights = waveformBars.map((baseLevel, index) => {
-    if (!isPlaying) {
-      return Math.round(7 + baseLevel * 12);
-    }
-    const phase = playbackVisualTimeMs / 220 + index * 0.85;
-    const sway = (Math.sin(phase) + Math.sin(phase * 1.7 + index * 0.55)) / 2;
-    const normalized = Math.max(0.18, Math.min(1, baseLevel * 0.72 + (sway + 1) * 0.26));
-    return Math.round(7 + normalized * 12);
-  });
+  const dynamicWaveformHeights = waveformLevels.map(level => Math.round(7 + level * 12));
 
   const handleTogglePlayback = async () => {
     const audio = audioRef.current;
@@ -945,7 +1081,11 @@ export function HomePersonalizationPanel({
                             <img
                               src={activeTrack.sources[0].iconSrc}
                               alt=""
-                              className="h-4 w-4 object-contain"
+                              className={`h-4 w-4 object-contain ${
+                                activeTrack.sources[0].needsSolidIconBackground
+                                  ? 'rounded-[5px] border border-white/24 bg-white p-[1px]'
+                                  : ''
+                              }`}
                             />
                           ) : (
                             <Music4 className="h-4 w-4 text-white/88" />
@@ -997,17 +1137,17 @@ export function HomePersonalizationPanel({
                         className="mt-1.5 flex h-[16px] items-end gap-[3px]"
                         aria-label={activeTrack.title}
                       >
-                        {waveformBars.map((level, index) => (
+                        {MUSIC_WAVEFORM_BASE_LEVELS.map((baseLevel, index) => (
                           <span
                             key={`${activeTrack.key}-wave-${index}`}
                             className="w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92 transition-[height,opacity] duration-150 ease-out"
                             style={{
-                              height: `${dynamicWaveformHeights[index] ?? Math.round(7 + level * 12)}px`,
+                              height: `${dynamicWaveformHeights[index] ?? Math.round(7 + baseLevel * 12)}px`,
                               opacity: audioLoadFailed
                                 ? 0.2
                                 : pendingPlayback
                                   ? 0.45
-                                  : 0.62 + level * 0.28,
+                                  : 0.62 + baseLevel * 0.28,
                               animationDelay: `${index * 55}ms`,
                             }}
                           />
@@ -1021,8 +1161,15 @@ export function HomePersonalizationPanel({
                     preload="auto"
                     className="pointer-events-none absolute h-0 w-0 opacity-0"
                     onEnded={handleTrackEnded}
-                    onPause={() => setIsPlaying(false)}
-                    onPlay={() => setIsPlaying(true)}
+                    onPause={() => {
+                      setIsPlaying(false);
+                      stopWaveformAnimation();
+                      resetWaveformLevels();
+                    }}
+                    onPlay={() => {
+                      setIsPlaying(true);
+                      void ensureWaveformAnalyser().then(() => resumeWaveformAudioContext());
+                    }}
                     onLoadedMetadata={() => {
                       setIsAudioReady(true);
                       setAudioLoadFailed(false);
@@ -1048,6 +1195,8 @@ export function HomePersonalizationPanel({
                       setIsAudioReady(false);
                       setPendingPlayback(false);
                       setIsPlaying(false);
+                      stopWaveformAnimation();
+                      resetWaveformLevels();
                     }}
                   />
                 </div>
