@@ -28,6 +28,36 @@ function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
+function parseJsonPayload(text: string): any {
+  const cleaned = stripExecutionIdSuffix(text).trim();
+  const tryParse = (candidate: string): any | undefined => {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct !== undefined) return direct;
+
+  const firstObj = cleaned.indexOf('{');
+  const lastObj = cleaned.lastIndexOf('}');
+  if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
+    const objectParsed = tryParse(cleaned.slice(firstObj, lastObj + 1));
+    if (objectParsed !== undefined) return objectParsed;
+  }
+
+  const firstArr = cleaned.indexOf('[');
+  const lastArr = cleaned.lastIndexOf(']');
+  if (firstArr !== -1 && lastArr !== -1 && lastArr > firstArr) {
+    const arrayParsed = tryParse(cleaned.slice(firstArr, lastArr + 1));
+    if (arrayParsed !== undefined) return arrayParsed;
+  }
+
+  throw new SyntaxError(`Unable to parse JSON payload: ${cleaned.slice(0, 160)}`);
+}
+
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
   const rawContent = result.rawResult?.content?.[0];
   let textToParse = '';
@@ -36,11 +66,11 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   } else {
     textToParse = result.response;
   }
-  const parsed = JSON.parse(stripExecutionIdSuffix(textToParse));
+  const parsed = parseJsonPayload(textToParse);
   if (typeof parsed === 'string') {
     const trimmed = stripExecutionIdSuffix(parsed);
     try {
-      return JSON.parse(trimmed);
+      return parseJsonPayload(trimmed);
     } catch {
       return trimmed;
     }
@@ -132,7 +162,7 @@ async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> 
   if (typeof responseText !== 'string') {
     throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
   }
-  const parsedOuter = normalizeParsedResult(JSON.parse(stripExecutionIdSuffix(responseText)));
+  const parsedOuter = normalizeParsedResult(parseJsonPayload(responseText));
   const parsedResult = unwrapNestedResult(parsedOuter);
   if (parsedResult?.success === false) {
     const errorText =
@@ -230,7 +260,9 @@ function extractTabsFromListResult(result: any): BrowserTabSnapshot[] {
     .map((tab: any) => ({
       tabId: ensureNumericTabId(tab.tabId),
       tabIndex:
-        typeof tab.index === 'number' && Number.isFinite(tab.index) ? Math.trunc(tab.index) : undefined,
+        typeof tab.index === 'number' && Number.isFinite(tab.index)
+          ? Math.trunc(tab.index)
+          : undefined,
     }));
 }
 
@@ -322,10 +354,7 @@ async function cleanupHarness(): Promise<void> {
   await harness.cleanup();
 }
 
-async function invokeTool(
-  payload: Record<string, unknown>,
-  options?: { timeoutMs?: number }
-) {
+async function invokeTool(payload: Record<string, unknown>, options?: { timeoutMs?: number }) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_web_grok', payload },
@@ -340,6 +369,13 @@ async function invokeTool(
       return await waitForDeferredToolResult(deferredExecutionId);
     }
     throw new Error(errorText);
+  }
+
+  const deferredExecutionIdFromResponse = extractToolExecutionId(result.response || '');
+  if (deferredExecutionIdFromResponse) {
+    const deferredResult = await waitForDeferredToolResult(deferredExecutionIdFromResponse);
+    trackWindowAndTab(deferredResult);
+    return deferredResult;
   }
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
@@ -406,18 +442,21 @@ async function main() {
       )
     );
   }
-  const opened = await invokeTool({
-    action: 'open',
-    waitMs: 0,
-    ...(windowIdEnv ? { windowId: windowIdEnv } : {}),
-  }, { timeoutMs: 120_000 });
+  const opened = await invokeTool(
+    {
+      action: 'open',
+      waitMs: 0,
+      ...(windowIdEnv ? { windowId: windowIdEnv } : {}),
+    },
+    { timeoutMs: 120_000 }
+  );
   console.log(typeof opened?.url === 'string' ? '✅ open' : '❌ open');
 
   const result = await invokeTool({
     action: 'imagine',
     imagineType: 'video',
     prompt:
-      'Use the provided start image. Create a short looping video: the sweet potato bounces along the rainbow with sparkles.',
+      'Use the provided start image exactly. Create a short looping video where the icon unravels into flowing ribbon strands, then reforms into the original icon with subtle glow and parallax.',
     startImageFilePath: startImage,
     generationTimeoutMs: 240000,
     downloadResult: true,
@@ -437,20 +476,10 @@ async function main() {
       ? result.data.downloadedResult.filePath.trim()
       : '';
   if (!videoPath) {
-    const generatedUrl =
-      typeof result?.data?.result?.url === 'string' ? result.data.result.url.trim() : '';
-    const generatedFound = result?.data?.result?.found === true;
     const errText =
       typeof result?.data?.downloadedResultError === 'string'
         ? result.data.downloadedResultError
         : null;
-    if (generatedFound && generatedUrl) {
-      console.log('⚠️ download unavailable; using generated result URL fallback:', generatedUrl);
-      console.log('='.repeat(40));
-      console.log('✅ PASS (URL fallback)');
-      await cleanupHarness();
-      return;
-    }
     if (errText) {
       console.log('❌ download error:', errText);
     } else {

@@ -1901,44 +1901,39 @@ const captureStartImage = async (
     : undefined;
 };
 
-const sendPromptViaDesktop = async (params: {
-  windowId: string;
-  appId?: string;
-  prompt: string;
-}) => {
-  if (params.appId) {
-    await runTool({
-      toolName: 'p1_desktop',
-      args: { action: 'focus', appId: params.appId },
-      reason: 'Focus Grok window',
-    });
-  }
-
-  await runBrowserScript(
-    params.windowId,
-    `(() => {
-  const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
-  if (!input) return { focused: false };
-  input.scrollIntoView({ block: 'center', inline: 'center' });
-  input.focus();
-  if (document.execCommand) {
-    document.execCommand('selectAll', false, null);
-    document.execCommand('delete', false, null);
-  } else {
-    input.textContent = '';
-  }
-  return { focused: true };
-})()`,
-    'Focus Grok input'
-  );
-
+const browserClick = async (windowId: string, x: number, y: number, reason: string) => {
   await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'type', text: params.prompt, submit_command: true },
-    reason: 'Type Grok prompt',
+    toolName: 'p1_browser',
+    args: {
+      action: 'click',
+      ...buildBrowserTargetArgs(windowId),
+      x,
+      y,
+      clickType: 'left',
+    },
+    reason,
+    timeoutMs: 60000,
   });
+};
 
-  return { sent: true, method: 'desktop' };
+const browserTypeText = async (
+  windowId: string,
+  text: string,
+  opts: { clearBeforeType: boolean; submitCommand: boolean },
+  reason: string
+) => {
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'type_text',
+      ...buildBrowserTargetArgs(windowId),
+      text,
+      clear_before_type: opts.clearBeforeType,
+      submit_command: opts.submitCommand,
+    },
+    reason,
+    timeoutMs: 60000,
+  });
 };
 
 const getImagineComposerSnapshot = async (
@@ -2009,108 +2004,53 @@ const waitForImagineComposerReady = async (windowId: string, timeoutMs = 3000): 
   }
 };
 
-const sendPrompt = async (windowId: string, prompt: string, appId?: string) => {
-  const script = `(() => {
-  const input = document.querySelector(
-    'textarea[placeholder], textarea, ' +
-    'div[contenteditable="true"][role="textbox"], ' +
-    '[contenteditable="true"][aria-label], ' +
-    '[contenteditable="true"][data-placeholder], ' +
-    '[contenteditable="true"]'
-  );
-  if (!input) {
-    return { sent: false };
-  }
-  const text = ${JSON.stringify(prompt)};
-
-  if (input instanceof HTMLTextAreaElement) {
-    input.focus();
-    input.value = text;
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-  } else {
-    input.focus();
-    const selection = window.getSelection();
-    if (selection) {
-      selection.removeAllRanges();
-      const range = document.createRange();
-      range.selectNodeContents(input);
-      range.collapse(false);
-      selection.addRange(range);
-    }
-    if (document.execCommand) {
-      document.execCommand('selectAll', false, null);
-      document.execCommand('insertText', false, text);
-    } else {
-      input.textContent = text;
-    }
-    input.dispatchEvent(
-      new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: text, inputType: 'insertText' })
-    );
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-
-  const button = document.querySelector(
-    'button[aria-label="Submit"], button[aria-label*="Send" i], ' +
-    'button[data-testid="send-button"], button[data-testid*="submit" i], ' +
-    'button[type="submit"], form button:last-of-type'
-  );
-  const disabled = button instanceof HTMLButtonElement
-    ? (button.disabled || button.getAttribute('aria-disabled') === 'true')
-    : null;
-  if (button instanceof HTMLButtonElement) {
-    button.click();
-    return { sent: true, method: 'button', disabled };
-  }
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-  return { sent: true, method: 'enter', disabled };
-})()`;
-
-  const attempt = async () => runBrowserScript(windowId, script, 'Send Grok prompt');
-  let result = await attempt();
-  if (!result || typeof result !== 'object') {
-    return {
-      sent: false,
-      error: 'send_script_failed',
-    };
-  }
-
-  // If no input found (page may not be ready yet), retry a few times before giving up.
-  if (
-    (result as Record<string, unknown>).sent === false &&
-    !(result as Record<string, unknown>).error
-  ) {
-    for (let retry = 0; retry < 3; retry++) {
-      await sleep(600);
-      const retryResult = await attempt();
-      if (!retryResult || typeof retryResult !== 'object') break;
-      result = retryResult;
-      if ((result as Record<string, unknown>).sent !== false) break;
-    }
-  }
-
-  if ('disabled' in result) {
-    const disabled = Boolean((result as { disabled?: boolean | null }).disabled);
-    if (disabled) {
-      await ensureActiveConversation(windowId);
-      await sleep(DEFAULT_WAIT_MS);
-      result = await attempt();
-      if (!result || typeof result !== 'object') {
-        return {
-          sent: false,
-          error: 'send_script_failed_after_recover',
-        };
+const sendPrompt = async (windowId: string, prompt: string, _appId?: string) => {
+  const locate = await runBrowserScript(
+    windowId,
+    `(() => {
+      const selectors = [
+        'textarea[placeholder]',
+        'textarea',
+        'div[contenteditable="true"][role="textbox"]',
+        '[contenteditable="true"][aria-label]',
+        '[contenteditable="true"][data-placeholder]',
+        '[contenteditable="true"]'
+      ];
+      const isVisible = (el) => {
+        if (!(el instanceof HTMLElement)) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      for (const selector of selectors) {
+        const found = Array.from(document.querySelectorAll(selector)).find(isVisible);
+        if (!found) continue;
+        found.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = found.getBoundingClientRect();
+        return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(20, r.height / 2)) };
       }
-      const stillDisabled =
-        'disabled' in result ? Boolean((result as { disabled?: boolean | null }).disabled) : false;
-      if (stillDisabled) {
-        return sendPromptViaDesktop({ windowId, appId, prompt });
-      }
-    }
+      return { found: false, reason: 'no_prompt_input' };
+    })()`,
+    'Locate Grok prompt input'
+  );
+  if (!locate || typeof locate !== 'object' || (locate as any).found !== true) {
+    return { sent: false, error: 'no_prompt_input' };
   }
 
-  return result;
+  await browserClick(
+    windowId,
+    Number((locate as any).x),
+    Number((locate as any).y),
+    'Focus Grok prompt input'
+  );
+  await browserTypeText(
+    windowId,
+    prompt,
+    { clearBeforeType: true, submitCommand: true },
+    'Type and submit Grok prompt via extension keyboard'
+  );
+  return { sent: true, method: 'browser_click_type_submit' };
 };
 
 const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {
@@ -2180,148 +2120,89 @@ const startImagine = async (params: {
     generationActive: false,
     pendingUpload: false,
   }));
-  const script = `(() => {
-  const desired = ${JSON.stringify(params.imagineType)};
-
-  const clickByText = (texts) => {
-    const candidates = Array.from(document.querySelectorAll('button,[role="tab"],[role="button"],a'));
-    for (const el of candidates) {
-      const t = (el.textContent || '').trim().toLowerCase();
-      if (!t) continue;
-      if (texts.some(x => t === x || t.includes(x))) {
-        el.click();
-        return { clicked: true, text: t };
+  const modeTerms =
+    params.imagineType === 'video'
+      ? ['video', 'animate', 'animation']
+      : ['image', 'images', 'photo', 'picture'];
+  const modePoint = await runBrowserScript(
+    params.windowId,
+    `(() => {
+      const terms = ${JSON.stringify(modeTerms)};
+      const isVisible = (el) => {
+        if (!(el instanceof HTMLElement)) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const nodes = Array.from(document.querySelectorAll('button,[role="tab"],[role="button"],a')).filter(isVisible);
+      for (const el of nodes) {
+        const t = (el.textContent || '').trim().toLowerCase();
+        if (!t) continue;
+        if (!terms.some(term => t === term || t.includes(term))) continue;
+        const r = el.getBoundingClientRect();
+        return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
       }
-    }
-    return { clicked: false };
-  };
-
-  // Best-effort mode selection (UI varies). Don't fail if not found.
-  if (desired === 'video') {
-    clickByText(['video', 'animate', 'animation']);
-  } else {
-    clickByText(['image', 'images', 'photo', 'picture']);
-  }
-
-  const input =
-    document.querySelector('textarea') ||
-    document.querySelector('div[contenteditable="true"][role="textbox"]') ||
-    document.querySelector('[contenteditable="true"]') ||
-    document.querySelector('input[type="text"]');
-
-  if (!input) {
-    const login = Array.from(document.querySelectorAll('button,a')).some(el =>
-      ((el.textContent || '')).toLowerCase().includes('sign in') ||
-      ((el.textContent || '')).toLowerCase().includes('log in')
+      return { found: false };
+    })()`,
+    'Locate Grok imagine mode control'
+  );
+  if (modePoint && typeof modePoint === 'object' && (modePoint as any).found === true) {
+    await browserClick(
+      params.windowId,
+      Number((modePoint as any).x),
+      Number((modePoint as any).y),
+      `Select Grok imagine mode: ${params.imagineType}`
     );
-    return { started: false, reason: login ? 'not_logged_in_or_blocked' : 'no_prompt_input' };
+    await sleep(250);
   }
 
-  const text = ${JSON.stringify(params.prompt)};
-  if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
-    input.focus();
-    input.value = text;
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-  } else {
-    input.focus();
-    if (document.execCommand) {
-      document.execCommand('selectAll', false, null);
-      document.execCommand('insertText', false, text);
-    } else {
-      input.textContent = text;
-    }
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-
-  const isVisible = (el) => {
-    try {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    } catch {
-      return false;
-    }
-  };
-
-  const hasGenerateIntent = (el) => {
-    const aria = (el.getAttribute && (el.getAttribute('aria-label') || '')) || '';
-    const testid = (el.getAttribute && (el.getAttribute('data-testid') || '')) || '';
-    const t = ((el.textContent || '')).trim();
-    const hay = (aria + ' ' + testid + ' ' + t).toLowerCase();
-    return (
-      hay.includes('generate') ||
-      hay.includes('create') ||
-      hay.includes('imagine') ||
-      hay.includes('make') ||
-      hay.includes('go')
-    );
-  };
-
-  const form = (input instanceof Element) ? input.closest('form') : null;
-  if (form) {
-    try {
-      const submit = form.querySelector('button[type="submit"], input[type="submit"]');
-      if (submit && isVisible(submit)) {
-        submit.click();
-        return { started: true, method: 'form_submit_click' };
+  const inputPoint = await runBrowserScript(
+    params.windowId,
+    `(() => {
+      const selectors = ['textarea', 'div[contenteditable="true"][role="textbox"]', '[contenteditable="true"]', 'input[type="text"]'];
+      const isVisible = (el) => {
+        if (!(el instanceof HTMLElement)) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      for (const selector of selectors) {
+        const node = Array.from(document.querySelectorAll(selector)).find(isVisible);
+        if (!node) continue;
+        const r = node.getBoundingClientRect();
+        return { found: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(20, r.height / 2)) };
       }
-      if (typeof form.requestSubmit === 'function') {
-        form.requestSubmit();
-        return { started: true, method: 'form_requestSubmit' };
-      }
-    } catch {
-      // continue to button scan
-    }
-  }
+      const login = Array.from(document.querySelectorAll('button,a')).some(el => {
+        const t = ((el.textContent || '')).toLowerCase();
+        return t.includes('sign in') || t.includes('log in');
+      });
+      return { found: false, reason: login ? 'not_logged_in_or_blocked' : 'no_prompt_input' };
+    })()`,
+    'Locate Grok imagine input'
+  );
 
-  const candidates = Array.from(document.querySelectorAll('button,[role="button"],a,input[type="submit"]'))
-    .filter(isVisible);
-  const generate = candidates.find(el => hasGenerateIntent(el));
-
-  if (generate) {
-    const disabled =
-      (generate instanceof HTMLButtonElement && (generate.disabled || generate.getAttribute('aria-disabled') === 'true')) ||
-      (generate instanceof HTMLInputElement && generate.disabled) ||
-      (generate.getAttribute && generate.getAttribute('aria-disabled') === 'true') ||
-      false;
-    generate.click();
+  if (!inputPoint || typeof inputPoint !== 'object' || (inputPoint as any).found !== true) {
     return {
-      started: true,
-      method: 'click',
-      disabled,
-      label: (generate.textContent || '').trim(),
-      ariaLabel: (generate.getAttribute && generate.getAttribute('aria-label')) || null,
+      started: false,
+      reason: parseString((inputPoint as any)?.reason) || 'no_prompt_input',
     };
   }
 
-  // Last resort: try keyboard submits (some UIs only respond to enter combos).
-  try {
-    const el = input instanceof HTMLElement ? input : null;
-    if (el) {
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, ctrlKey: true }));
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, metaKey: true }));
-      return { started: true, method: 'enter_fallback' };
-    }
-  } catch {
-    // ignore
-  }
-
-  const loginWall = candidates.some(el => ((el.textContent || '')).toLowerCase().includes('sign in') || ((el.textContent || '')).toLowerCase().includes('log in'));
-  return {
-    started: false,
-    reason: loginWall ? 'not_logged_in_or_blocked' : 'no_generate_button',
-    debug: candidates.slice(0, 20).map(el => ({
-      tag: (el.tagName || '').toLowerCase(),
-      text: ((el.textContent || '')).trim().slice(0, 80),
-      aria: (el.getAttribute && el.getAttribute('aria-label')) || null,
-      testid: (el.getAttribute && el.getAttribute('data-testid')) || null,
-    })),
-  };
-})()`;
-
-  const initialResult = await runBrowserScript(params.windowId, script, 'Start Grok imagine');
+  await browserClick(
+    params.windowId,
+    Number((inputPoint as any).x),
+    Number((inputPoint as any).y),
+    'Focus Grok imagine input'
+  );
+  await browserTypeText(
+    params.windowId,
+    params.prompt,
+    { clearBeforeType: true, submitCommand: true },
+    'Type and submit Grok imagine prompt via extension keyboard'
+  );
+  const initialResult = { started: true, method: 'browser_type_text_submit' };
   // Best-effort confirmation only; avoid deep chained retries/fallback submits.
   await sleep(1200);
   const current = await getImagineComposerSnapshot(params.windowId).catch(() => null);

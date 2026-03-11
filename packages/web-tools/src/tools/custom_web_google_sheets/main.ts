@@ -241,7 +241,6 @@ type NormalizedInput = Omit<GoogleSheetsGeminiToolInput, 'action'> & {
   waitForResponse: boolean;
   responseTimeoutMs: number;
   openSheetFirst: boolean;
-  useBrowserActions: boolean;
   returnView: boolean;
   preferGemini: boolean;
   fallbackToDirectEdit: boolean;
@@ -395,8 +394,6 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     waitForResponse:
       parseBoolean(raw.waitForResponse) ?? parseBoolean(raw.wait_for_response) ?? true,
     responseTimeoutMs: normalizedResponseTimeoutMs,
-    useBrowserActions:
-      parseBoolean(raw.useBrowserActions) ?? parseBoolean(raw.use_browser_actions) ?? true,
     sheetWindowId,
     geminiWindowId,
     windowId: fallbackWindowId,
@@ -1672,125 +1669,23 @@ const sendPromptToSheetGemini = async (
     );
   }
 
-  if (input.useBrowserActions) {
-    try {
-      await runTool({
-        toolName: 'p1_browser',
-        args: {
-          action: 'type_text',
-          windowId,
-          text: prompt,
-          clear_before_type: true,
-          submit_command: true,
-        },
-        reason: 'Type prompt and press Enter in Google Sheets Gemini panel',
-        timeoutMs: 90000,
-      });
-
-      return {
-        sent: true,
-        method: 'browser_type_text_enter',
-        ...(focus.selector ? { selector: focus.selector } : {}),
-      };
-    } catch {
-      // Fall through to JS-based fallback when browser typing is unavailable.
-    }
-  }
-
-  const script = `(() => {
-    const value = ${JSON.stringify(prompt)};
-    const isVisible = element => {
-      if (!(element instanceof HTMLElement)) return false;
-      const style = window.getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden') return false;
-      const rect = element.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    };
-
-    const selectors = [
-      '[role="complementary"] textarea[aria-label*="Ask Gemini"]',
-      '[role="complementary"] textarea[placeholder*="Ask Gemini"]',
-      '[role="complementary"] textarea',
-      '[role="complementary"] [contenteditable="true"][aria-label*="Ask Gemini"]',
-      '[role="complementary"] [contenteditable="true"]',
-    ];
-
-    let target = null;
-    let selectorUsed = null;
-    for (const selector of selectors) {
-      const found = Array.from(document.querySelectorAll(selector)).find(isVisible) || null;
-      if (found) {
-        target = found;
-        selectorUsed = selector;
-        break;
-      }
-    }
-
-    if (!target || !selectorUsed) return { sent: false };
-
-    const emitEnter = element => {
-      element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-      element.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', bubbles: true }));
-      element.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
-    };
-
-    const clickSendButton = () => {
-      const sendCandidate = Array.from(
-        document.querySelectorAll('[role="complementary"] button, [role="complementary"] [role="button"]')
-      ).find(element => {
-        if (!(element instanceof HTMLElement)) return false;
-        const label = String(
-          element.getAttribute('aria-label') ||
-            element.getAttribute('title') ||
-            element.textContent ||
-            ''
-        )
-          .replace(/\\s+/g, ' ')
-          .trim()
-          .toLowerCase();
-        return label.includes('send') || label.includes('submit');
-      });
-      if (sendCandidate instanceof HTMLElement) {
-        sendCandidate.click();
-        return true;
-      }
-      return false;
-    };
-
-    if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
-      target.focus();
-      target.value = value;
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      target.dispatchEvent(new Event('change', { bubbles: true }));
-      if (!clickSendButton()) emitEnter(target);
-      return { sent: true, method: 'execute_javascript_input', selector: selectorUsed };
-    }
-
-    if (target instanceof HTMLElement) {
-      target.focus();
-      target.textContent = value;
-      target.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
-      if (!clickSendButton()) emitEnter(target);
-      return { sent: true, method: 'execute_javascript_contenteditable', selector: selectorUsed };
-    }
-
-    return { sent: false };
-  })();`;
-
-  const result = (await runSheetScript(
-    windowId,
-    script,
-    'Send prompt via in-sheet Gemini panel'
-  )) as { sent?: boolean; method?: string; selector?: string } | undefined;
-
-  if (!result?.sent) {
-    throw new Error('Failed to send prompt in the Google Sheets Gemini panel.');
-  }
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'type_text',
+      windowId,
+      text: prompt,
+      clear_before_type: true,
+      submit_command: true,
+    },
+    reason: 'Type prompt and press Enter in Google Sheets Gemini panel',
+    timeoutMs: 90000,
+  });
 
   return {
     sent: true,
-    method: result.method || 'execute_javascript',
-    ...(result.selector ? { selector: result.selector } : {}),
+    method: 'browser_type_text_enter',
+    ...(focus.selector ? { selector: focus.selector } : {}),
   };
 };
 

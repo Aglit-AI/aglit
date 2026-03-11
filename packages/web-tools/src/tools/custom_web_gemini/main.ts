@@ -47,7 +47,8 @@ type ViewSummary = {
 const BASE_URL = 'https://gemini.google.com/app';
 const DEFAULT_WAIT_MS = 1200;
 const NAVIGATION_TIMEOUT_MS = 8000;
-const NAVIGATION_TOOL_TIMEOUT_MS = 15000;
+const NAVIGATION_TOOL_TIMEOUT_MS = 60000;
+const DEFAULT_BROWSER_SCRIPT_TIMEOUT_MS = 20000;
 let lastRequestedAction: GeminiAction | 'unknown' = 'unknown';
 
 const parseString = (value: unknown): string | undefined => {
@@ -84,8 +85,13 @@ const parseNumber = (value: unknown): number | undefined => {
 };
 
 const parseBoolean = (value: unknown): boolean | undefined => {
-  if (typeof value !== 'boolean') return undefined;
-  return value;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'true') return true;
+    if (lower === 'false') return false;
+  }
+  return undefined;
 };
 
 const isMissingTabTargetError = (error: unknown): boolean => {
@@ -176,11 +182,11 @@ type NormalizedInput = Omit<GeminiToolInput, 'action'> & {
   returnView: boolean;
   openFirst: boolean;
   waitForResponse: boolean;
+  submit?: boolean;
   submitOnly: boolean;
   responseTimeoutMs: number;
   imagePath?: string;
   continueUrl?: string;
-  useBrowserActions: boolean;
   // CDP click demo fast-path: allow the caller (E2E) to pre-install the DOM and
   // compute points so this action can stay within the custom tool runtime limit.
   demoSkipSetup: boolean;
@@ -231,18 +237,14 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
         : (parsedAction as CanonicalGeminiAction);
 
   const waitMs = parseNumber(raw.waitMs) ?? parseNumber(raw.wait_ms) ?? parseNumber(raw.waitMS);
-  const waitForResponse =
-    parseBoolean(raw.waitForResponse) ??
-    parseBoolean(raw.wait_for_response) ??
-    parseBoolean(raw.wait_for_response);
-  const responseTimeoutMs =
-    parseNumber(raw.responseTimeoutMs) ?? parseNumber(raw.response_timeout_ms);
-  const useBrowserActions =
-    parseBoolean(raw.useBrowserActions) ??
-    parseBoolean(raw.use_browser_actions) ??
-    parseBoolean(raw.useBrowserToolActions) ??
-    false;
-
+  const waitForResponse = parseBoolean(raw.waitForResponse) ?? parseBoolean(raw.wait_for_response);
+  const responseTimeoutMsExplicit =
+    parseNumber(raw.responseTimeoutMs) ??
+    parseNumber(raw.response_timeout_ms) ??
+    parseNumber((raw as any).generationResultTimeoutMs) ??
+    parseNumber((raw as any).generation_result_timeout_ms) ??
+    parseNumber((raw as any).resultTimeoutMs) ??
+    parseNumber((raw as any).result_timeout_ms);
   const parsePoint = (value: unknown): { x: number; y: number } | undefined => {
     if (!value || typeof value !== 'object') return undefined;
     const x = parseNumber((value as any).x);
@@ -276,38 +278,80 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     parseDemoPoints((raw as any).demo_points) ??
     parseDemoPoints((raw as any).points);
 
+  let normalizedWaitForResponse =
+    waitForResponse ??
+    parseBoolean((raw as any).waitForCompletion) ??
+    parseBoolean((raw as any).wait_for_completion);
+  if (
+    (action === 'generate_image' || action === 'generate_video' || action === 'generate_audio') &&
+    normalizedWaitForResponse === undefined
+  ) {
+    normalizedWaitForResponse = true;
+  }
+
+  const defaultResponseTimeoutMs =
+    action === 'generate_video'
+      ? 180000
+      : action === 'generate_audio'
+        ? 120000
+        : action === 'generate_image' || action === 'attach_image'
+          ? 90000
+          : 15000;
+  const normalizedResponseTimeoutMs =
+    responseTimeoutMsExplicit && responseTimeoutMsExplicit >= 1000
+      ? Math.min(responseTimeoutMsExplicit, 300000)
+      : defaultResponseTimeoutMs;
+  const submitOnly =
+    parseBoolean((raw as any).submitOnly) ?? parseBoolean((raw as any).submit_only) ?? false;
+  const submit =
+    parseBoolean((raw as any).submit) ??
+    parseBoolean((raw as any).shouldSubmit) ??
+    parseBoolean((raw as any).should_submit) ??
+    (submitOnly ? true : undefined);
+
   return {
     action,
     prompt: parseString(raw.prompt),
-  query: parseString(raw.query),
-  windowId: parseStringOrNumber(raw.windowId) ?? parseStringOrNumber(raw.window_id),
-  tabId: parseTabId((raw as any).tabId) ?? parseTabId((raw as any).tab_id),
-  browserType: (parseString(raw.browserType) ??
-    parseString(raw.browser_type)) as GeminiToolInput['browserType'],
-  displayNumber: parseNumber(raw.displayNumber) ?? parseNumber(raw.display_number),
-  waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
-  returnView: parseBoolean(raw.returnView) ?? parseBoolean(raw.return_view) ?? false,
-  openFirst: parseBoolean(raw.openFirst) ?? parseBoolean(raw.open_first) ?? false,
-  waitForResponse:
-    waitForResponse ??
-    parseBoolean((raw as any).waitForCompletion) ??
-    parseBoolean((raw as any).wait_for_completion) ??
-    false,
-  submitOnly:
-    parseBoolean((raw as any).submitOnly) ?? parseBoolean((raw as any).submit_only) ?? false,
-  responseTimeoutMs: responseTimeoutMs ?? 15000,
-  imagePath:
+    query: parseString(raw.query),
+    windowId: parseStringOrNumber(raw.windowId) ?? parseStringOrNumber(raw.window_id),
+    tabId: parseTabId((raw as any).tabId) ?? parseTabId((raw as any).tab_id),
+    browserType: (parseString(raw.browserType) ??
+      parseString(raw.browser_type)) as GeminiToolInput['browserType'],
+    displayNumber: parseNumber(raw.displayNumber) ?? parseNumber(raw.display_number),
+    waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
+    returnView: parseBoolean(raw.returnView) ?? parseBoolean(raw.return_view) ?? false,
+    openFirst: parseBoolean(raw.openFirst) ?? parseBoolean(raw.open_first) ?? false,
+    waitForResponse: normalizedWaitForResponse ?? false,
+    submitOnly,
+    submit,
+    responseTimeoutMs: normalizedResponseTimeoutMs,
+    imagePath:
       parseString(raw.imagePath) ??
       parseString(raw.image_path) ??
       parseString((raw as any).imageFilePath) ??
       parseString((raw as any).filePath) ??
       parseString((raw as any).mediaPath),
-  continueUrl: parseString((raw as any).continueUrl) ?? parseString((raw as any).continue_url),
-  useBrowserActions,
-  demoSkipSetup,
-  demoPoints,
-  demoClickButton,
+    continueUrl: parseString((raw as any).continueUrl) ?? parseString((raw as any).continue_url),
+    demoSkipSetup,
+    demoPoints,
+    demoClickButton,
+  };
 };
+
+const ensurePromptSent = (context: string, sendResult: unknown): void => {
+  if (
+    !sendResult ||
+    typeof sendResult !== 'object' ||
+    (sendResult as Record<string, unknown>).sent !== true
+  ) {
+    const message =
+      sendResult &&
+      typeof sendResult === 'object' &&
+      typeof (sendResult as Record<string, unknown>).error === 'string'
+        ? ((sendResult as Record<string, unknown>).error as string)
+        : 'send returned sent=false';
+    throw new Error(`Gemini ${context} submit did not execute: ${message}`);
+  }
 };
 
 const CDP_DEMO_HTML = `<!doctype html>
@@ -405,7 +449,14 @@ const browserClick = async (
 ) => {
   const response = await runTool({
     toolName: 'p1_browser',
-    args: { action: 'click', windowId, ...(typeof tabId === 'number' ? { tabId } : {}), x, y, clickType: 'left' },
+    args: {
+      action: 'click',
+      windowId,
+      ...(typeof tabId === 'number' ? { tabId } : {}),
+      x,
+      y,
+      clickType: 'left',
+    },
     reason,
     timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   });
@@ -487,13 +538,19 @@ const navigateTo = async (
     const navRecord = navResult as Record<string, unknown>;
     if (navRecord.isError === true || navRecord.success === false) {
       throw new Error(
-        extractToolTextPayload(navRecord) || parseString(navRecord.error) || 'Gemini navigation failed.'
+        extractToolTextPayload(navRecord) ||
+          parseString(navRecord.error) ||
+          'Gemini navigation failed.'
       );
     }
   }
 
   let windowId = parseString((navResult as any)?.windowId) || input.windowId;
   if (!windowId) {
+    throw new Error('Browser windowId missing after navigation.');
+  }
+
+  if (!parseString((navResult as any)?.windowId) && !input.tabId) {
     const retryResponse = await runTool({
       toolName: 'p1_browser',
       args: {
@@ -520,10 +577,7 @@ const navigateTo = async (
         );
       }
     }
-    windowId = parseString((navResult as any)?.windowId) || input.windowId;
-  }
-  if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
+    windowId = parseString((navResult as any).windowId) || windowId;
   }
   const tabId = parseTabId((navResult as any).tabId) ?? input.tabId;
 
@@ -542,7 +596,7 @@ const runBrowserScript = async (
   windowId: string,
   code: string,
   reason: string,
-  timeoutMs: number = 8000,
+  timeoutMs: number = DEFAULT_BROWSER_SCRIPT_TIMEOUT_MS,
   tabId?: number
 ) => {
   let response: unknown;
@@ -903,86 +957,60 @@ const runGoogleLoginAssist = async (
 const sendPrompt = async (
   windowId: string,
   prompt: string,
-  options?: { useBrowserActions?: boolean },
+  options?: { submit?: boolean },
   tabId?: number
 ) => {
-  if (options?.useBrowserActions) {
-    try {
-      const selector =
-        'div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, rich-textarea textarea, textarea, [contenteditable="true"]';
-      const { x, y } = await getElementCenter(
-        windowId,
-        selector,
-        'Locate Gemini input (center point)',
-        tabId
-      );
-      await browserClick(windowId, x, y, 'Browser click Gemini input', tabId);
-      await browserTypeText(
-        windowId,
-        prompt,
-        { submit: true, clear: true },
-        'Browser type Gemini prompt (submit_command)',
-        tabId
-      );
-      return { sent: true, method: 'browser_type_text' };
-    } catch (error) {
-      // Fallback to JS-based injection if browser click/type fails (keeps tool usable).
-      console.error('[custom_web_gemini] Browser click/type path failed, falling back:', error);
-    }
+  const shouldSubmit = options?.submit !== false;
+  try {
+    const selector =
+      'div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, rich-textarea textarea, textarea, [contenteditable="true"]';
+    const { x, y } = await getElementCenter(
+      windowId,
+      selector,
+      'Locate Gemini input (center point)',
+      tabId
+    );
+    await browserClick(windowId, x, y, 'Browser click Gemini input', tabId);
+    await browserTypeText(
+      windowId,
+      prompt,
+      { submit: shouldSubmit, clear: true },
+      'Browser type Gemini prompt (submit_command)',
+      tabId
+    );
+    return {
+      sent: true,
+      method: shouldSubmit ? 'browser_type_text_submit' : 'browser_type_text_no_submit',
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { sent: false, error: `Browser submit path failed: ${message}` };
   }
-
-  const script = `(() => {
-  const input = document.querySelector('div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, rich-textarea textarea, textarea, [contenteditable="true"]');
-  if (!input) {
-    return { sent: false, error: 'Input not found' };
-  }
-
-  input.focus();
-  if (input instanceof HTMLTextAreaElement) {
-    input.value = ${JSON.stringify(prompt)};
-  } else {
-    input.innerText = ${JSON.stringify(prompt)};
-  }
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.dispatchEvent(new Event('change', { bubbles: true }));
-
-  // Try to find the send button
-  const button = document.querySelector('button[aria-label*="Send message"], button.send-button, button[aria-label*="Send"], button[data-testid*="send-button"], button[type="submit"]');
-
-  if (button) {
-    button.click();
-    return { sent: true, method: 'button' };
-  }
-
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
-  return { sent: true, method: 'enter' };
-})()`;
-
-  return runBrowserScript(windowId, script, 'Send Gemini prompt', 8000, tabId);
 };
 
 const submitPendingPrompt = async (windowId: string, tabId?: number) => {
-  const script = `(() => {
-  const input = document.querySelector('div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, rich-textarea textarea, textarea, [contenteditable="true"]');
-  const button = document.querySelector('button[aria-label*="Send message"], button.send-button, button[aria-label*="Send"], button[data-testid*="send-button"], button[type="submit"]');
-  if (button instanceof HTMLElement) {
-    try {
-      button.click();
-      return { sent: true, method: 'button_submit_only' };
-    } catch {
-      // fall through to Enter key.
-    }
+  try {
+    const selector =
+      'div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, rich-textarea textarea, textarea, [contenteditable="true"]';
+    const { x, y } = await getElementCenter(
+      windowId,
+      selector,
+      'Locate Gemini input for submit-only',
+      tabId
+    );
+    await browserClick(windowId, x, y, 'Browser click Gemini input (submit-only)', tabId);
+    await browserTypeText(
+      windowId,
+      '',
+      { submit: true, clear: false },
+      'Browser submit pending Gemini prompt',
+      tabId
+    );
+    return { sent: true, method: 'browser_submit_only' };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { sent: false, error: `Browser submit-only path failed: ${message}` };
   }
-  if (!input) {
-    return { sent: false, error: 'Input not found for submitOnly action.' };
-  }
-  if (input instanceof HTMLElement) {
-    input.focus();
-  }
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
-  return { sent: true, method: 'enter_submit_only' };
-})()`;
-  return runBrowserScript(windowId, script, 'Submit Gemini pending prompt', 8000, tabId);
 };
 
 const waitForResponse = async (
@@ -1073,7 +1101,13 @@ const checkResponseStatus = async (
     };
   })()`;
 
-  const result = await runBrowserScript(windowId, script, 'Check Gemini response status', 8000, tabId);
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Check Gemini response status',
+    8000,
+    tabId
+  );
   if (!result) {
     return { loading: true, error: 'No response data' };
   }
@@ -1138,7 +1172,13 @@ const checkAttachmentStatus = async (windowId: string, tabId?: number) => {
     };
   })()`;
 
-  const result = await runBrowserScript(windowId, script, 'Check Gemini attachment status', 8000, tabId);
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Check Gemini attachment status',
+    8000,
+    tabId
+  );
   if (!result || typeof result !== 'object') {
     return {
       attachmentCount: 0,
@@ -1363,19 +1403,22 @@ const attachImage = async (windowId: string, imagePath: string, tabId?: number) 
       selectorUsed = selector;
       await sleep(250);
       attachmentStatus = await checkAttachmentStatus(windowId, tabId).catch(() => undefined);
-      const hasSelection = attachmentStatus && (
-        (attachmentStatus as any).fileInputHasSelection === true ||
-        ((attachmentStatus as any).attachmentCount ?? 0) > 0 ||
-        ((attachmentStatus as any).previewImageCount ?? 0) > 0 ||
-        ((attachmentStatus as any).previewVideoCount ?? 0) > 0 ||
-        (attachmentStatus as any).pendingUpload === true
-      );
+      const hasSelection =
+        attachmentStatus &&
+        ((attachmentStatus as any).fileInputHasSelection === true ||
+          ((attachmentStatus as any).attachmentCount ?? 0) > 0 ||
+          ((attachmentStatus as any).previewImageCount ?? 0) > 0 ||
+          ((attachmentStatus as any).previewVideoCount ?? 0) > 0 ||
+          (attachmentStatus as any).pendingUpload === true);
       if (hasSelection || (selectResult as any)?.success === true) {
         attached = true;
         break;
       }
     } catch (error) {
-      selectResult = { success: false, error: error instanceof Error ? error.message : String(error) };
+      selectResult = {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 
@@ -1445,12 +1488,9 @@ const run = async () => {
 
   if (input.action === 'check_status') {
     const recoveredTarget = input.windowId ? undefined : await resolveGeminiWindowTarget();
-    const targetWindowId =
-      input.windowId ||
-      (typeof input.tabId === 'number' ? String(input.tabId) : undefined) ||
-      recoveredTarget?.windowId;
+    const targetWindowId = input.windowId || recoveredTarget?.windowId;
     const targetTabId =
-      input.tabId ?? (typeof recoveredTarget?.tabId === 'number' ? recoveredTarget.tabId : undefined);
+      (typeof input.tabId === 'number' ? input.tabId : undefined) || recoveredTarget?.tabId;
     if (!targetWindowId) {
       throw new Error(
         'Unable to resolve Gemini window for check_status. Provide windowId/tabId or run open first.'
@@ -1517,11 +1557,8 @@ const run = async () => {
       checkAttachmentStatus: windowId => checkAttachmentStatus(windowId, nav.tabId),
     });
   } else if (navInput.action === 'submit_prompt') {
-    data = await runSubmitPromptAction(
-      nav.windowId,
-      navInput.prompt,
-      navInput.useBrowserActions,
-      (windowId, prompt, options) => sendPrompt(windowId, prompt, options, nav.tabId)
+    data = await runSubmitPromptAction(nav.windowId, navInput.prompt, (windowId, prompt, options) =>
+      sendPrompt(windowId, prompt, options, nav.tabId)
     );
   } else if (navInput.action === 'attach_image') {
     if (!navInput.imagePath) {
@@ -1531,18 +1568,28 @@ const run = async () => {
       throw new Error('prompt is required for attach_image action.');
     }
     const attachResult = await attachImage(nav.windowId, navInput.imagePath, nav.tabId);
-    const sendResult = await sendPrompt(nav.windowId, navInput.prompt, {
-      useBrowserActions: navInput.useBrowserActions,
-    }, nav.tabId);
+    const sendResult = await sendPrompt(
+      nav.windowId,
+      navInput.prompt,
+      {
+        submit: navInput.submit,
+      },
+      nav.tabId
+    );
+    ensurePromptSent('attach_image', sendResult);
     data = {
       ...attachResult,
       promptSent: Boolean(sendResult?.sent),
       sendResult,
     };
 
-    if (navInput.waitForResponse && sendResult?.sent) {
+    if (navInput.waitForResponse) {
       await sleep(2000);
-      const responseResult = await waitForResponse(nav.windowId, navInput.responseTimeoutMs, nav.tabId);
+      const responseResult = await waitForResponse(
+        nav.windowId,
+        navInput.responseTimeoutMs,
+        nav.tabId
+      );
       data = { ...data, ...responseResult };
     }
   } else if (navInput.action === 'new_chat') {
@@ -1624,10 +1671,11 @@ const run = async () => {
     };
   } else if (navInput.action === 'ask' || navInput.action === 'send_chat') {
     if (!navInput.prompt) {
-      if (navInput.action === 'send_chat' && navInput.submitOnly) {
+      if (navInput.action === 'send_chat' && (navInput.submitOnly || navInput.submit === true)) {
         const submitResult = await submitPendingPrompt(nav.windowId, nav.tabId);
+        ensurePromptSent(`${navInput.action} submit-only`, submitResult);
         data = { ...submitResult };
-        if (navInput.waitForResponse && submitResult?.sent) {
+        if (navInput.waitForResponse) {
           const responseResult = await waitForResponse(
             nav.windowId,
             navInput.responseTimeoutMs,
@@ -1643,14 +1691,19 @@ const run = async () => {
         nav.windowId,
         navInput.prompt,
         {
-          useBrowserActions: navInput.useBrowserActions,
+          submit: navInput.submit,
         },
         nav.tabId
       );
+      ensurePromptSent(navInput.action, sendResult);
       data = { ...sendResult };
 
-      if (navInput.waitForResponse && sendResult?.sent) {
-        const responseResult = await waitForResponse(nav.windowId, navInput.responseTimeoutMs, nav.tabId);
+      if (navInput.waitForResponse) {
+        const responseResult = await waitForResponse(
+          nav.windowId,
+          navInput.responseTimeoutMs,
+          nav.tabId
+        );
         data = { ...data, ...responseResult };
       }
     }
@@ -1676,14 +1729,19 @@ const run = async () => {
       nav.windowId,
       generationPrompt,
       {
-        useBrowserActions: navInput.useBrowserActions,
+        submit: navInput.submit,
       },
       nav.tabId
     );
+    ensurePromptSent(navInput.action, sendResult);
     data = { ...sendResult };
 
-    if (navInput.waitForResponse && sendResult?.sent) {
-      const responseResult = await waitForResponse(nav.windowId, navInput.responseTimeoutMs, nav.tabId);
+    if (navInput.waitForResponse) {
+      const responseResult = await waitForResponse(
+        nav.windowId,
+        navInput.responseTimeoutMs,
+        nav.tabId
+      );
       data = { ...data, ...responseResult };
     }
   } else if (navInput.action === 'search_conversations') {
