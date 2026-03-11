@@ -17,7 +17,8 @@ const generatedDir = path.join(brandingDir, 'generated');
 const cacheStamp = path.join(generatedDir, '.branding-assets.stamp');
 const lockFile = path.join(generatedDir, '.branding-assets.lock');
 
-const sourceIcon = path.join(brandingDir, 'icon-source.png');
+const defaultAppSourceIcon = path.join(brandingDir, 'icon-source.png');
+const defaultTransparentSourceIcon = path.join(brandingDir, 'icon-transparent.png');
 const transparentSquare = path.join(generatedDir, 'icon-square-transparent.png');
 const appSquare = path.join(generatedDir, 'icon-square-app.png');
 const trimmedIcon = path.join(generatedDir, 'icon-trimmed.png');
@@ -25,17 +26,46 @@ const markIcon = path.join(generatedDir, 'icon-mark.png');
 const markMask = path.join(generatedDir, 'icon-mask.png');
 
 const iconSizes = [16, 32, 48, 64, 128, 256, 512, 1024];
+const extensionIconSizes = [16, 32, 48, 128];
 const logoSize = 512;
 const faviconSize = 64;
 const traySize = 32;
+const trayGlyphSize = 26;
 const appBackground = '#1a1c2d';
 const transparentFuzz = '3%';
-const contentScale = 0.9;
-const backgroundFuzz = '12%';
-const markThreshold = '55%';
+const contentScale = 1;
 const lockTimeoutMs = 5 * 60 * 1000;
 // Rounded corner radius as percentage of icon size (22.4% matches macOS superellipse)
 const cornerRadiusPercent = 0.224;
+// The source icon may already include final styling (e.g. liquid glass).
+// Keep post-processing off by default; opt in only when explicitly requested.
+const liquidGlassEnabled = process.env.AGLIT_ICON_LIQUID_GLASS === '1';
+const liquidGlassMinSize = 64;
+
+function parseCliArgs(argv) {
+  const args = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (token === '--app-icon') {
+      args.appIcon = argv[index + 1];
+      index += 1;
+    } else if (token === '--transparent-icon') {
+      args.transparentIcon = argv[index + 1];
+      index += 1;
+    }
+  }
+  return args;
+}
+
+const cliArgs = parseCliArgs(process.argv.slice(2));
+const appSourceIcon = path.resolve(
+  cliArgs.appIcon || process.env.AGLIT_BRAND_APP_ICON || defaultAppSourceIcon
+);
+const transparentSourceIcon = path.resolve(
+  cliArgs.transparentIcon ||
+    process.env.AGLIT_BRAND_TRANSPARENT_ICON ||
+    defaultTransparentSourceIcon
+);
 
 function hasCommand(cmd, label) {
   try {
@@ -69,6 +99,47 @@ function getMtimeMs(filePath) {
 }
 
 function hasFreshOutputs(minMtimeMs) {
+  const mobileAndroidResDir = path.join(
+    repoRoot,
+    'packages',
+    'mobile-app',
+    'android',
+    'app',
+    'src',
+    'main',
+    'res'
+  );
+  const mobileIosAppIcon = path.join(
+    repoRoot,
+    'packages',
+    'mobile-app',
+    'ios',
+    'AglitAI',
+    'Images.xcassets',
+    'AppIcon.appiconset',
+    'App-Icon-1024x1024@1x.png'
+  );
+  const mobileTrimmedIcon = path.join(
+    repoRoot,
+    'packages',
+    'mobile-app',
+    'assets',
+    'icon-trimmed.png'
+  );
+  const desktopDistDirs = [
+    path.join(repoRoot, 'packages', 'desktop-app', 'dist-dev'),
+    path.join(repoRoot, 'packages', 'desktop-app', 'dist'),
+  ];
+  const webDistDirs = [path.join(repoRoot, 'packages', 'web-app', 'dist-app')];
+  const chromeExtensionIconsDir = path.join(repoRoot, 'packages', 'chrome-extension', 'icons');
+  const safariExtensionIconsDir = path.join(repoRoot, 'packages', 'safari-extension', 'icons');
+  const hasMobileAndroidRes = fs.existsSync(mobileAndroidResDir);
+  const hasMobileIosAppIcon = fs.existsSync(mobileIosAppIcon);
+  const hasChatDist = fs.existsSync(path.join(repoRoot, 'packages', 'public-api', 'chat-dist'));
+  const hasIcnsOutput = fs.existsSync(path.join(repoRoot, 'assets', 'icons', 'icon.icns'));
+  const hasChromeExtensionIcons = fs.existsSync(chromeExtensionIconsDir);
+  const hasSafariExtensionIcons = fs.existsSync(safariExtensionIconsDir);
+
   const requiredGenerated = [
     transparentSquare,
     appSquare,
@@ -85,13 +156,17 @@ function hasFreshOutputs(minMtimeMs) {
     path.join(repoRoot, 'assets', 'icons', 'icon.ico.png'),
     path.join(repoRoot, 'assets', 'icons', 'linux-icon.png'),
     path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png'),
+    mobileTrimmedIcon,
     path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'),
     path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png'),
+    path.join(repoRoot, 'packages', 'web-app', 'public', 'logo-icon.png'),
     path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo.png'),
     path.join(repoRoot, 'packages', 'web-app', 'public-store', 'favicon.png'),
+    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo-icon.png'),
     path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo.png'),
     path.join(repoRoot, 'packages', 'desktop-app', 'public', 'favicon.png'),
     path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo-icon.png'),
+    path.join(repoRoot, 'packages', 'desktop-app', 'resources', 'assets', 'icons', 'icon.ico'),
     path.join(
       repoRoot,
       'packages',
@@ -103,6 +178,65 @@ function hasFreshOutputs(minMtimeMs) {
     ),
   ];
 
+  if (hasIcnsOutput) {
+    requiredOutputs.push(path.join(repoRoot, 'assets', 'icons', 'icon.icns'));
+  }
+
+  if (hasMobileAndroidRes) {
+    requiredOutputs.push(
+      path.join(mobileAndroidResDir, 'mipmap-mdpi', 'ic_launcher.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-hdpi', 'ic_launcher.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-xhdpi', 'ic_launcher.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-xxhdpi', 'ic_launcher.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-xxxhdpi', 'ic_launcher.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-mdpi', 'ic_launcher_foreground.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-hdpi', 'ic_launcher_foreground.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-xhdpi', 'ic_launcher_foreground.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-xxhdpi', 'ic_launcher_foreground.webp'),
+      path.join(mobileAndroidResDir, 'mipmap-xxxhdpi', 'ic_launcher_foreground.webp'),
+      path.join(mobileAndroidResDir, 'drawable-mdpi', 'splashscreen_logo.png'),
+      path.join(mobileAndroidResDir, 'drawable-hdpi', 'splashscreen_logo.png'),
+      path.join(mobileAndroidResDir, 'drawable-xhdpi', 'splashscreen_logo.png'),
+      path.join(mobileAndroidResDir, 'drawable-xxhdpi', 'splashscreen_logo.png'),
+      path.join(mobileAndroidResDir, 'drawable-xxxhdpi', 'splashscreen_logo.png')
+    );
+  }
+
+  if (hasMobileIosAppIcon) {
+    requiredOutputs.push(mobileIosAppIcon);
+  }
+
+  if (hasChatDist) {
+    const chatDistDir = path.join(repoRoot, 'packages', 'public-api', 'chat-dist');
+    requiredOutputs.push(
+      path.join(chatDistDir, 'favicon.png'),
+      path.join(chatDistDir, 'logo.png'),
+      path.join(chatDistDir, 'logo-icon.png')
+    );
+  }
+
+  if (hasChromeExtensionIcons) {
+    extensionIconSizes.forEach(size => {
+      requiredOutputs.push(path.join(chromeExtensionIconsDir, `icon-${size}x${size}.png`));
+    });
+  }
+
+  if (hasSafariExtensionIcons) {
+    extensionIconSizes.forEach(size => {
+      requiredOutputs.push(path.join(safariExtensionIconsDir, `icon-${size}x${size}.png`));
+    });
+  }
+
+  [...desktopDistDirs, ...webDistDirs]
+    .filter(distDir => fs.existsSync(distDir))
+    .forEach(distDir => {
+      requiredOutputs.push(
+        path.join(distDir, 'logo.png'),
+        path.join(distDir, 'favicon.png'),
+        path.join(distDir, 'logo-icon.png')
+      );
+    });
+
   return requiredOutputs.every(filePath => {
     const mtime = getMtimeMs(filePath);
     return mtime !== null && mtime >= minMtimeMs;
@@ -110,14 +244,17 @@ function hasFreshOutputs(minMtimeMs) {
 }
 
 function isUpToDate() {
-  const sourceMtime = getMtimeMs(sourceIcon);
+  const sourceMtime = getMtimeMs(appSourceIcon);
+  const transparentSourceMtime = fs.existsSync(transparentSourceIcon)
+    ? getMtimeMs(transparentSourceIcon)
+    : sourceMtime;
   const scriptMtime = getMtimeMs(__filename);
   const stampMtime = getMtimeMs(cacheStamp);
   if (!sourceMtime || !scriptMtime) {
     return false;
   }
 
-  const minMtime = Math.max(sourceMtime, scriptMtime);
+  const minMtime = Math.max(sourceMtime, transparentSourceMtime || 0, scriptMtime);
   return Boolean(stampMtime && stampMtime >= minMtime && hasFreshOutputs(minMtime));
 }
 
@@ -143,6 +280,14 @@ function identifySize(filePath) {
   return { width, height };
 }
 
+function identifyChannels(filePath) {
+  return execSync(`magick identify -format "%[channels]" "${filePath}"`, {
+    encoding: 'utf-8',
+  })
+    .trim()
+    .toLowerCase();
+}
+
 function getPixelColor(filePath, x, y) {
   const output = execSync(`magick "${filePath}" -format "%[pixel:p{${x},${y}}]" info:`, {
     encoding: 'utf-8',
@@ -158,18 +303,33 @@ function getCornerColor(filePath) {
 }
 
 function createTransparentSquare() {
-  if (!fs.existsSync(sourceIcon)) {
-    console.error(`❌ Source icon not found: ${sourceIcon}`);
+  const sourceForTransparent = fs.existsSync(transparentSourceIcon)
+    ? transparentSourceIcon
+    : appSourceIcon;
+  const tempTransparent = path.join(generatedDir, 'temp-transparent-source.png');
+  const tempTrimmed = path.join(generatedDir, 'temp-transparent-trimmed.png');
+
+  if (!fs.existsSync(sourceForTransparent)) {
+    console.error(`❌ Transparent source icon not found: ${sourceForTransparent}`);
     process.exit(1);
   }
 
-  const { width, height } = identifySize(sourceIcon);
-  const size = Math.max(width, height);
+  // Prefer explicit transparent-source pixels as-is. Fallback to color-key removal if no alpha channel.
+  if (identifyChannels(sourceForTransparent).includes('a')) {
+    run(`magick "${sourceForTransparent}" -background none "${tempTransparent}"`);
+  } else {
+    const backgroundColor = getCornerColor(sourceForTransparent);
+    run(
+      `magick "${sourceForTransparent}" -fuzz ${transparentFuzz} -transparent "${backgroundColor}" "${tempTransparent}"`
+    );
+  }
 
-  // Remove background to create transparent version for logo-icon usage
-  const backgroundColor = getCornerColor(sourceIcon);
+  // Remove excess transparent margin so tray/logo/foreground assets use a zoomed-in glyph.
+  run(`magick "${tempTransparent}" -alpha set -trim +repage "${tempTrimmed}"`);
+  const { width, height } = identifySize(tempTrimmed);
+  const size = Math.max(width, height);
   run(
-    `magick "${sourceIcon}" -fuzz ${backgroundFuzz} -transparent "${backgroundColor}" "${trimmedIcon}"`
+    `magick "${tempTrimmed}" -background none -gravity center -extent ${size}x${size} "${trimmedIcon}"`
   );
 
   // Create black silhouette for tray icon and startup screen
@@ -181,19 +341,31 @@ function createTransparentSquare() {
   run(
     `magick "${trimmedIcon}" -background none -gravity center -extent ${size}x${size} "${transparentSquare}"`
   );
+
+  fs.rmSync(tempTransparent, { force: true });
+  fs.rmSync(tempTrimmed, { force: true });
 }
 
 function createAppSquare() {
-  // For the app icon, use the source directly (it already has the correct background)
-  // Add padding by making the content smaller relative to the final square
-  const { width, height } = identifySize(sourceIcon);
+  if (!fs.existsSync(appSourceIcon)) {
+    console.error(`❌ App source icon not found: ${appSourceIcon}`);
+    process.exit(1);
+  }
+
+  // Trim transparent borders from the app-icon source so imported assets do not keep excess padding.
+  const trimmedAppSource = path.join(generatedDir, 'temp-app-source-trimmed.png');
+  run(`magick "${appSourceIcon}" -alpha set -trim +repage "${trimmedAppSource}"`);
+
+  // For app icons, preserve source composition and avoid extra shrink/padding after trim.
+  const { width, height } = identifySize(trimmedAppSource);
   const size = Math.max(width, height);
-  const paddedSize = Math.round(size * 1.15); // 15% padding on each side
-  const contentSize = Math.round(size * 0.85); // Scale down content to 85%
+  const paddedSize = size;
+  const contentSize = Math.round(size * contentScale);
 
   run(
-    `magick "${sourceIcon}" -resize ${contentSize}x${contentSize} -background "${appBackground}" -gravity center -extent ${paddedSize}x${paddedSize} "${appSquare}"`
+    `magick "${trimmedAppSource}" -resize ${contentSize}x${contentSize} -background "${appBackground}" -gravity center -extent ${paddedSize}x${paddedSize} -background "${appBackground}" -alpha remove -alpha off "${appSquare}"`
   );
+  fs.rmSync(trimmedAppSource, { force: true });
 }
 
 function generateSizedIcons(baseFile, prefix) {
@@ -208,13 +380,15 @@ function applyRoundedCorners(iconFile, size) {
   const maskFile = path.join(generatedDir, `mask-${size}.png`);
   const tempFile = path.join(generatedDir, `temp-rounded-${size}.png`);
 
-  // Create rounded rectangle mask
+  // Create an explicit alpha mask: white rounded rect on black background.
   run(
-    `magick -size ${size}x${size} xc:none -draw "roundrectangle 0,0 ${size - 1},${size - 1} ${radius},${radius}" "${maskFile}"`
+    `magick -size ${size}x${size} xc:black -fill white -stroke none -draw "roundrectangle 0,0 ${size - 1},${size - 1} ${radius},${radius}" "${maskFile}"`
   );
 
-  // Apply mask to icon for rounded corners with transparency
-  run(`magick "${iconFile}" "${maskFile}" -compose dst-in -composite "${tempFile}"`);
+  // Copy mask luminance to alpha, preserving icon color channels.
+  run(
+    `magick "${iconFile}" "${maskFile}" -alpha off -compose copy_opacity -composite "${tempFile}"`
+  );
 
   // Replace original with rounded version
   fs.renameSync(tempFile, iconFile);
@@ -227,6 +401,69 @@ function applyRoundedCornersToAllIcons() {
   for (const size of iconSizes) {
     const iconFile = path.join(generatedDir, `icon-${size}x${size}.png`);
     applyRoundedCorners(iconFile, size);
+  }
+}
+
+function applyLiquidGlassEffect(iconFile, size) {
+  if (!liquidGlassEnabled || size < liquidGlassMinSize) {
+    return;
+  }
+
+  const alphaFile = path.join(generatedDir, `alpha-${size}.png`);
+  const glossGradient = path.join(generatedDir, `gloss-gradient-${size}.png`);
+  const glossSpot = path.join(generatedDir, `gloss-spot-${size}.png`);
+  const glossCombined = path.join(generatedDir, `gloss-combined-${size}.png`);
+  const glossMasked = path.join(generatedDir, `gloss-masked-${size}.png`);
+  const rimFile = path.join(generatedDir, `rim-${size}.png`);
+  const rimMasked = path.join(generatedDir, `rim-masked-${size}.png`);
+  const tempFile = path.join(generatedDir, `temp-glass-${size}.png`);
+  const finalFile = path.join(generatedDir, `temp-glass-final-${size}.png`);
+
+  const radius = Math.round(size * cornerRadiusPercent);
+  const inset = Math.max(1, Math.round(size * 0.02));
+  const rimRadius = Math.max(1, radius - inset);
+  const rimStroke = Math.max(1, Math.round(size * 0.012));
+  const topHighlightHeight = Math.max(2, Math.round(size * 0.68));
+  const spotW = Math.max(2, Math.round(size * 0.88));
+  const spotH = Math.max(2, Math.round(size * 0.46));
+  const spotBlur = Math.max(2, Math.round(size * 0.012));
+  const spotYOffset = Math.round(size * 0.03);
+
+  run(`magick "${iconFile}" -alpha extract "${alphaFile}"`);
+  run(
+    `magick -size ${size}x${size} xc:none \\( -size ${size}x${topHighlightHeight} gradient:#FFFFFF66-#FFFFFF00 \\) -gravity north -composite "${glossGradient}"`
+  );
+  run(
+    `magick -size ${spotW}x${spotH} radial-gradient:#FFFFFF59-#FFFFFF00 -blur 0x${spotBlur} "${glossSpot}"`
+  );
+  run(
+    `magick "${glossGradient}" "${glossSpot}" -gravity north -geometry +0+${spotYOffset} -compose screen -composite "${glossCombined}"`
+  );
+  run(`magick "${glossCombined}" "${alphaFile}" -compose copy_opacity -composite "${glossMasked}"`);
+  run(
+    `magick -size ${size}x${size} xc:none -fill none -stroke "rgba(255,255,255,0.24)" -strokewidth ${rimStroke} -draw "roundrectangle ${inset},${inset} ${size - 1 - inset},${size - 1 - inset} ${rimRadius},${rimRadius}" "${rimFile}"`
+  );
+  run(`magick "${rimFile}" "${alphaFile}" -compose copy_opacity -composite "${rimMasked}"`);
+  run(`magick "${iconFile}" "${glossMasked}" -compose screen -composite "${tempFile}"`);
+  run(`magick "${tempFile}" "${rimMasked}" -compose over -composite "${finalFile}"`);
+
+  fs.renameSync(finalFile, iconFile);
+  [
+    alphaFile,
+    glossGradient,
+    glossSpot,
+    glossCombined,
+    glossMasked,
+    rimFile,
+    rimMasked,
+    tempFile,
+  ].forEach(file => fs.rmSync(file, { force: true }));
+}
+
+function applyLiquidGlassToAllIcons() {
+  for (const size of iconSizes) {
+    const iconFile = path.join(generatedDir, `icon-${size}x${size}.png`);
+    applyLiquidGlassEffect(iconFile, size);
   }
 }
 
@@ -291,6 +528,30 @@ function copyOutputs() {
     'icons',
     'aglit-trayTemplate.png'
   );
+  const mobileIosAppIcon = path.join(
+    repoRoot,
+    'packages',
+    'mobile-app',
+    'ios',
+    'AglitAI',
+    'Images.xcassets',
+    'AppIcon.appiconset',
+    'App-Icon-1024x1024@1x.png'
+  );
+  const mobileTrimmedIcon = path.join(
+    repoRoot,
+    'packages',
+    'mobile-app',
+    'assets',
+    'icon-trimmed.png'
+  );
+  const runtimeDistDirs = [
+    path.join(repoRoot, 'packages', 'desktop-app', 'dist-dev'),
+    path.join(repoRoot, 'packages', 'desktop-app', 'dist'),
+    path.join(repoRoot, 'packages', 'web-app', 'dist-app'),
+  ];
+  const chromeExtensionIconsDir = path.join(repoRoot, 'packages', 'chrome-extension', 'icons');
+  const safariExtensionIconsDir = path.join(repoRoot, 'packages', 'safari-extension', 'icons');
 
   ensureDir(assetsDir);
 
@@ -301,6 +562,24 @@ function copyOutputs() {
     );
   }
 
+  if (fs.existsSync(chromeExtensionIconsDir)) {
+    extensionIconSizes.forEach(size => {
+      copyFile(
+        path.join(generatedDir, `icon-${size}x${size}.png`),
+        path.join(chromeExtensionIconsDir, `icon-${size}x${size}.png`)
+      );
+    });
+  }
+
+  if (fs.existsSync(safariExtensionIconsDir)) {
+    extensionIconSizes.forEach(size => {
+      copyFile(
+        path.join(generatedDir, `icon-${size}x${size}.png`),
+        path.join(safariExtensionIconsDir, `icon-${size}x${size}.png`)
+      );
+    });
+  }
+
   copyFile(path.join(generatedDir, 'icon-1024x1024.png'), path.join(assetsDir, 'icon.png'));
   copyFile(path.join(generatedDir, 'icon-256x256.png'), path.join(assetsDir, 'icon.ico.png'));
   copyFile(path.join(generatedDir, 'icon-512x512.png'), path.join(assetsDir, 'linux-icon.png'));
@@ -309,6 +588,10 @@ function copyOutputs() {
     path.join(generatedDir, 'icon-1024x1024.png'),
     path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png')
   );
+  copyFile(trimmedIcon, mobileTrimmedIcon);
+  if (fs.existsSync(path.dirname(mobileIosAppIcon))) {
+    copyFile(path.join(generatedDir, 'icon-1024x1024.png'), mobileIosAppIcon);
+  }
 
   // Update Android launcher icons if the native project exists.
   if (fs.existsSync(androidResDir)) {
@@ -334,6 +617,23 @@ function copyOutputs() {
         `magick "${foregroundSource}" -resize ${foregroundSize}x${foregroundSize} "${foregroundTarget}"`
       );
     });
+
+    // Keep Android splash logos aligned with the current mark icon.
+    const splashSizes = {
+      'drawable-mdpi': 288,
+      'drawable-hdpi': 432,
+      'drawable-xhdpi': 576,
+      'drawable-xxhdpi': 864,
+      'drawable-xxxhdpi': 1152,
+    };
+    Object.entries(splashSizes).forEach(([folder, size]) => {
+      const dir = path.join(androidResDir, folder);
+      ensureDir(dir);
+      const splashLogoTarget = path.join(dir, 'splashscreen_logo.png');
+      run(
+        `magick "${foregroundSource}" -resize ${size}x${size} -background none -gravity center -extent ${size}x${size} "${splashLogoTarget}"`
+      );
+    });
   }
 
   copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'));
@@ -346,16 +646,23 @@ function copyOutputs() {
 
   copyFile(logoSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo.png'));
   copyFile(faviconSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'favicon.png'));
+  runtimeDistDirs
+    .filter(distDir => fs.existsSync(distDir))
+    .forEach(distDir => {
+      copyFile(logoSource, path.join(distDir, 'logo.png'));
+      copyFile(faviconSource, path.join(distDir, 'favicon.png'));
+    });
 
   // Public API chat-dist (built output checked into repo)
   const chatDistDir = path.join(repoRoot, 'packages', 'public-api', 'chat-dist');
   if (fs.existsSync(chatDistDir)) {
     copyFile(faviconSource, path.join(chatDistDir, 'favicon.png'));
+    copyFile(logoSource, path.join(chatDistDir, 'logo.png'));
   }
 
   // Create tray icon as a template glyph (transparent background with A silhouette).
   run(
-    `magick "${markIcon}" -resize 22x22 -gravity center -background none -extent ${traySize}x${traySize} "${trayTarget}"`
+    `magick "${markIcon}" -resize ${trayGlyphSize}x${trayGlyphSize} -gravity center -background none -extent ${traySize}x${traySize} "${trayTarget}"`
   );
 
   // Create logo-icon.png (black silhouette for startup screen on light backgrounds)
@@ -370,6 +677,14 @@ function copyOutputs() {
     logoIconTarget,
     path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo-icon.png')
   );
+  if (fs.existsSync(chatDistDir)) {
+    copyFile(logoIconTarget, path.join(chatDistDir, 'logo-icon.png'));
+  }
+  runtimeDistDirs
+    .filter(distDir => fs.existsSync(distDir))
+    .forEach(distDir => {
+      copyFile(logoIconTarget, path.join(distDir, 'logo-icon.png'));
+    });
 
   // Copy Windows .ico to desktop-app resources so extraResources includes it in packaged builds
   const icoSource = path.join(repoRoot, 'assets', 'icons', 'icon.ico');
@@ -401,8 +716,12 @@ async function runSharpFallback() {
 
   const sourceForApp = fs.existsSync(path.join(generatedDir, 'icon-1024x1024.png'))
     ? path.join(generatedDir, 'icon-1024x1024.png')
-    : sourceIcon;
-  const sourceForForeground = fs.existsSync(trimmedIcon) ? trimmedIcon : sourceIcon;
+    : appSourceIcon;
+  const sourceForForeground = fs.existsSync(trimmedIcon)
+    ? trimmedIcon
+    : fs.existsSync(transparentSourceIcon)
+      ? transparentSourceIcon
+      : appSourceIcon;
 
   const mobileIconTarget = path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png');
   await resizeWithSharp(sourceForApp, mobileIconTarget, 1024, 'png');
@@ -462,16 +781,22 @@ function main() {
       return;
     }
 
-    console.log('🎨 Generating branding assets from icon-source.png...');
+    console.log(
+      `🎨 Generating branding assets:\n  app icon: ${appSourceIcon}\n  transparent icon: ${
+        fs.existsSync(transparentSourceIcon) ? transparentSourceIcon : `(fallback) ${appSourceIcon}`
+      }`
+    );
     createTransparentSquare();
     createAppSquare();
     generateSizedIcons(appSquare, 'icon');
     // Apply rounded corners to app icons (macOS-style superellipse)
     applyRoundedCornersToAllIcons();
+    applyLiquidGlassToAllIcons();
     // Logo should have the dark background, same as app icons (also with rounded corners)
     const logoFile = path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`);
     run(`magick "${appSquare}" -resize ${logoSize}x${logoSize} "${logoFile}"`);
     applyRoundedCorners(logoFile, logoSize);
+    applyLiquidGlassEffect(logoFile, logoSize);
     if (hasIconutil) {
       generateIcns();
     } else {
