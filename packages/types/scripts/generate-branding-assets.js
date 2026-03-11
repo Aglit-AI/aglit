@@ -31,9 +31,12 @@ const logoSize = 512;
 const faviconSize = 64;
 const traySize = 32;
 const trayGlyphSize = 26;
-const appBackground = '#1a1c2d';
+const appBackground = '#071326';
 const transparentFuzz = '3%';
 const contentScale = 1;
+const appContentScale = 0.84;
+const appGlyphOffsetXPercent = -0.035;
+const appGlyphOffsetYPercent = 0.055;
 const lockTimeoutMs = 5 * 60 * 1000;
 // Rounded corner radius as percentage of icon size (22.4% matches macOS superellipse)
 const cornerRadiusPercent = 0.224;
@@ -347,31 +350,45 @@ function createTransparentSquare() {
 }
 
 function createAppSquare() {
-  if (!fs.existsSync(appSourceIcon)) {
-    console.error(`❌ App source icon not found: ${appSourceIcon}`);
+  const sourceForApp = fs.existsSync(trimmedIcon)
+    ? trimmedIcon
+    : fs.existsSync(transparentSourceIcon)
+      ? transparentSourceIcon
+      : appSourceIcon;
+
+  if (!fs.existsSync(sourceForApp)) {
+    console.error(`❌ App source icon not found: ${sourceForApp}`);
     process.exit(1);
   }
 
-  // Trim transparent borders from the app-icon source so imported assets do not keep excess padding.
+  // Build the app icon from the transparent glyph when available so the background
+  // is created here instead of being baked into the source artwork.
   const trimmedAppSource = path.join(generatedDir, 'temp-app-source-trimmed.png');
-  run(`magick "${appSourceIcon}" -alpha set -trim +repage "${trimmedAppSource}"`);
+  const resizedAppSource = path.join(generatedDir, 'temp-app-source-resized.png');
+  run(`magick "${sourceForApp}" -alpha set -trim +repage "${trimmedAppSource}"`);
 
   // For app icons, preserve source composition and avoid extra shrink/padding after trim.
   const { width, height } = identifySize(trimmedAppSource);
   const size = Math.max(width, height);
   const paddedSize = size;
-  const contentSize = Math.round(size * contentScale);
+  const contentSize = Math.round(size * appContentScale);
+  const offsetX = Math.round(paddedSize * appGlyphOffsetXPercent);
+  const offsetY = Math.round(paddedSize * appGlyphOffsetYPercent);
 
+  run(`magick "${trimmedAppSource}" -resize ${contentSize}x${contentSize} "${resizedAppSource}"`);
   run(
-    `magick "${trimmedAppSource}" -resize ${contentSize}x${contentSize} -background "${appBackground}" -gravity center -extent ${paddedSize}x${paddedSize} -background "${appBackground}" -alpha remove -alpha off "${appSquare}"`
+    `magick -size ${paddedSize}x${paddedSize} xc:"${appBackground}" "${resizedAppSource}" -gravity center -geometry ${offsetX >= 0 ? '+' : ''}${offsetX}${offsetY >= 0 ? '+' : ''}${offsetY} -compose over -composite -alpha remove -alpha off "${appSquare}"`
   );
   fs.rmSync(trimmedAppSource, { force: true });
+  fs.rmSync(resizedAppSource, { force: true });
 }
 
 function generateSizedIcons(baseFile, prefix) {
   for (const size of iconSizes) {
     const outputFile = path.join(generatedDir, `${prefix}-${size}x${size}.png`);
-    run(`magick "${baseFile}" -resize ${size}x${size} "${outputFile}"`);
+    run(
+      `magick "${baseFile}" -resize ${size}x${size} -type TrueColorMatte -define png:color-type=6 "${outputFile}"`
+    );
   }
 }
 
@@ -468,31 +485,40 @@ function applyLiquidGlassToAllIcons() {
 }
 
 function generateIcns() {
-  const iconsetDir = path.join(generatedDir, 'icon.iconset');
-  if (fs.existsSync(iconsetDir)) {
-    fs.rmSync(iconsetDir, { recursive: true, force: true });
-  }
-  fs.mkdirSync(iconsetDir);
-
-  const macIconMap = {
-    16: ['icon_16x16.png'],
-    32: ['icon_16x16@2x.png', 'icon_32x32.png'],
-    128: ['icon_128x128.png'],
-    256: ['icon_128x128@2x.png', 'icon_256x256.png'],
-    512: ['icon_256x256@2x.png', 'icon_512x512.png'],
-    1024: ['icon_512x512@2x.png'],
-  };
-
-  for (const [size, names] of Object.entries(macIconMap)) {
-    const source = path.join(generatedDir, `icon-${size}x${size}.png`);
-    for (const name of names) {
-      fs.copyFileSync(source, path.join(iconsetDir, name));
-    }
-  }
-
   const icnsTarget = path.join(repoRoot, 'assets', 'icons', 'icon.icns');
-  run(`iconutil -c icns "${iconsetDir}" -o "${icnsTarget}"`);
-  fs.rmSync(iconsetDir, { recursive: true, force: true });
+  const tempIcnsDir = path.join(generatedDir, 'icns-pngs');
+  ensureDir(tempIcnsDir);
+
+  const icnsTypeMap = [
+    { size: 16, type: 'icp4' },
+    { size: 32, type: 'icp5' },
+    { size: 64, type: 'icp6' },
+    { size: 128, type: 'ic07' },
+    { size: 256, type: 'ic08' },
+    { size: 512, type: 'ic09' },
+    { size: 1024, type: 'ic10' },
+  ];
+
+  const chunks = [];
+  for (const { size, type } of icnsTypeMap) {
+    const source = path.join(generatedDir, `icon-${size}x${size}.png`);
+    const normalized = path.join(tempIcnsDir, `${size}.png`);
+    run(
+      `magick "${source}" -depth 8 -type TrueColorAlpha -define png:color-type=6 PNG32:"${normalized}"`
+    );
+    const png = fs.readFileSync(normalized);
+    const header = Buffer.alloc(8);
+    header.write(type, 0, 4, 'ascii');
+    header.writeUInt32BE(png.length + 8, 4);
+    chunks.push(header, png);
+  }
+
+  const totalLength = 8 + chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const fileHeader = Buffer.alloc(8);
+  fileHeader.write('icns', 0, 4, 'ascii');
+  fileHeader.writeUInt32BE(totalLength, 4);
+  fs.writeFileSync(icnsTarget, Buffer.concat([fileHeader, ...chunks], totalLength));
+  fs.rmSync(tempIcnsDir, { recursive: true, force: true });
 }
 
 function generateIco() {
@@ -767,8 +793,6 @@ function main() {
     return;
   }
 
-  const hasIconutil = hasCommand('command -v iconutil', 'iconutil');
-
   ensureDir(generatedDir);
 
   if (!acquireLock()) {
@@ -797,11 +821,7 @@ function main() {
     run(`magick "${appSquare}" -resize ${logoSize}x${logoSize} "${logoFile}"`);
     applyRoundedCorners(logoFile, logoSize);
     applyLiquidGlassEffect(logoFile, logoSize);
-    if (hasIconutil) {
-      generateIcns();
-    } else {
-      console.warn('⚠️  Skipping icon.icns generation (iconutil not available).');
-    }
+    generateIcns();
     generateIco();
     copyOutputs();
 
