@@ -158,6 +158,18 @@ body,
   overflow: hidden;
   overscroll-behavior: none;
 }
+
+:root {
+  --aglit-theme-primary-rgb: 56 189 248;
+  --aglit-theme-secondary-rgb: 59 130 246;
+  --aglit-theme-app-bg: #020617;
+  --aglit-theme-bg-start: #030712;
+  --aglit-theme-bg-end: #0b1328;
+  --aglit-theme-sidebar-start: rgba(30, 41, 59, 0.95);
+  --aglit-theme-sidebar-end: rgba(15, 23, 42, 0.98);
+  --aglit-theme-text-gradient-start: #2563eb;
+  --aglit-theme-text-gradient-end: #38bdf8;
+}
 html {
   color-scheme: light dark;
   /* Ensure background extends into iOS safe areas - matches slate-950 */
@@ -806,6 +818,15 @@ h6 {
   }
 }
 
+@keyframes active-chat-border-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 220% 50%;
+  }
+}
+
 .assistant-text-glow {
   position: relative;
   font-style: italic;
@@ -930,6 +951,47 @@ h6 {
   animation: pulse-inner 2.5s ease-in-out infinite;
 }
 
+.active-chat-flow-border {
+  position: relative;
+  border: 1px solid rgba(103, 232, 249, 0.2);
+  box-shadow:
+    0 25px 50px -12px rgba(0, 0, 0, 0.5),
+    0 0 36px rgba(34, 211, 238, 0.45),
+    0 0 18px rgba(56, 189, 248, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.active-chat-flow-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    110deg,
+    rgba(34, 211, 238, 0.15) 0%,
+    rgba(56, 189, 248, 0.88) 28%,
+    rgba(34, 211, 238, 0.72) 46%,
+    rgba(16, 185, 129, 0.72) 64%,
+    rgba(56, 189, 248, 0.2) 100%
+  );
+  background-size: 220% 100%;
+  animation: active-chat-border-flow 2.2s linear infinite;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .active-chat-flow-border::before {
+    animation: none;
+    background-position: 50% 50%;
+  }
+}
+
 /* Glass morphism effect tuned to electric blue accent */
 .glass {
   background: var(--accent-electric-soft);
@@ -957,24 +1019,41 @@ h6 {
 
 /* App background - matches sidebar slate-950/85 tone */
 .app-background {
-  background: #020617;
+  background: var(--aglit-theme-app-bg, #020617);
 }
 
 .app-background.dark {
-  background: #020617;
+  background: var(--aglit-theme-app-bg, #020617);
 }
 
 .app-cosmos-base {
   background:
-    radial-gradient(860px 520px at 14% 12%, rgba(56, 189, 248, 0.14), transparent 62%),
-    radial-gradient(840px 560px at 86% 86%, rgba(37, 99, 235, 0.16), transparent 64%),
-    linear-gradient(165deg, #030712, #020617 58%, #0b1328);
+    radial-gradient(
+      860px 520px at 14% 12%,
+      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.16),
+      transparent 62%
+    ),
+    radial-gradient(
+      840px 560px at 86% 86%,
+      rgb(var(--aglit-theme-secondary-rgb, 37 99 235) / 0.18),
+      transparent 64%
+    ),
+    linear-gradient(
+      165deg,
+      var(--aglit-theme-bg-start, #030712),
+      var(--aglit-theme-app-bg, #020617) 58%,
+      var(--aglit-theme-bg-end, #0b1328)
+    );
 }
 
 .app-cosmos-grid {
   background-image:
-    linear-gradient(rgba(125, 211, 252, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(125, 211, 252, 0.035) 1px, transparent 1px);
+    linear-gradient(rgb(var(--aglit-theme-primary-rgb, 125 211 252) / 0.1) 1px, transparent 1px),
+    linear-gradient(
+      90deg,
+      rgb(var(--aglit-theme-primary-rgb, 125 211 252) / 0.1) 1px,
+      transparent 1px
+    );
   background-size: 108px 108px;
   mask-image: radial-gradient(ellipse 82% 54% at 50% 50%, #000 72%, transparent 112%);
 }
@@ -996,7 +1075,14 @@ h6 {
 }
 
 .section-title-script {
-  font-family: 'Sora', 'Manrope', 'Inter Tight', 'Segoe UI', sans-serif;
+  font-family: var(
+    --aglit-workspace-font-family,
+    'Sora',
+    'Manrope',
+    'Inter Tight',
+    'Segoe UI',
+    sans-serif
+  );
   font-weight: 600;
   font-style: normal;
   letter-spacing: -0.02em;
@@ -1006,14 +1092,14 @@ h6 {
   background-image:
     radial-gradient(
       circle at 86% 16%,
-      rgba(59, 130, 246, 0.2) 0 30px,
-      rgba(59, 130, 246, 0.08) 31px,
+      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.24) 0 30px,
+      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.08) 31px,
       transparent 56px
     ),
     radial-gradient(
       circle at 13% 78%,
-      rgba(56, 189, 248, 0.16) 0 22px,
-      rgba(56, 189, 248, 0.06) 23px,
+      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.2) 0 22px,
+      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.06) 23px,
       transparent 42px
     ),
     radial-gradient(circle at 83% 14%, rgba(248, 250, 252, 0.2) 0 1.4px, transparent 1.8px),
@@ -1022,7 +1108,14 @@ h6 {
 }
 
 .dashboard-title {
-  font-family: 'Sora', 'Manrope', 'Inter Tight', 'Segoe UI', sans-serif;
+  font-family: var(
+    --aglit-workspace-font-family,
+    'Sora',
+    'Manrope',
+    'Inter Tight',
+    'Segoe UI',
+    sans-serif
+  );
   font-weight: 600;
   font-style: normal;
   letter-spacing: -0.02em;
@@ -1030,8 +1123,12 @@ h6 {
 
 /* Sidebar selected item - darker slate with subtle blue accent */
 .sidebar-selected {
-  background: linear-gradient(135deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.98));
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: linear-gradient(
+    135deg,
+    var(--aglit-theme-sidebar-start, rgba(30, 41, 59, 0.95)),
+    var(--aglit-theme-sidebar-end, rgba(15, 23, 42, 0.98))
+  );
+  border: 1px solid rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.26);
   color: #ffffff;
   box-shadow:
     0 12px 32px rgba(2, 6, 23, 0.5),
@@ -1039,8 +1136,12 @@ h6 {
 }
 
 .sidebar-selected.dark {
-  background: linear-gradient(135deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.98));
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: linear-gradient(
+    135deg,
+    var(--aglit-theme-sidebar-start, rgba(30, 41, 59, 0.95)),
+    var(--aglit-theme-sidebar-end, rgba(15, 23, 42, 0.98))
+  );
+  border: 1px solid rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.26);
   color: #ffffff;
   box-shadow:
     0 14px 36px rgba(2, 6, 23, 0.6),
@@ -1049,7 +1150,11 @@ h6 {
 
 /* Sidebar selected text color for tabs */
 .sidebar-selected-text {
-  background: linear-gradient(90deg, #2563eb 0%, /* blue-600 */ #38bdf8 100% /* sky-400 */);
+  background: linear-gradient(
+    90deg,
+    var(--aglit-theme-text-gradient-start, #2563eb) 0%,
+    var(--aglit-theme-text-gradient-end, #38bdf8) 100%
+  );
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;

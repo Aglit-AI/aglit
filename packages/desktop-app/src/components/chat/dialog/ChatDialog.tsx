@@ -6641,9 +6641,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       filePath: '',
       metadata: {
         resolvedToolId: pendingTool?.resolvedId ?? pendingTool?.name ?? toolId,
+        ...(approvalPreview?.streamLabel
+          ? {
+              streamLabel: approvalPreview.streamLabel,
+              windowName: approvalPreview.streamLabel,
+            }
+          : {}),
+        ...(effectivePendingApproval?.windowName
+          ? { windowName: effectivePendingApproval.windowName }
+          : {}),
+        ...(effectivePendingApproval?.tabName ? { tabName: effectivePendingApproval.tabName } : {}),
+        ...(effectivePendingApproval?.appName ? { appName: effectivePendingApproval.appName } : {}),
       },
     };
-  }, [effectivePendingApproval]);
+  }, [approvalPreview?.streamLabel, effectivePendingApproval]);
 
   const approvalDialog =
     effectivePendingApproval && shouldShowApprovalDialog && approvalMockExecution ? (
@@ -7018,10 +7029,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Windowed mode - compact floating window with simplified header
   // Used by the Electron overlay window (chat or speak mode)
   if (windowed) {
+    const windowedContainerClass = `relative w-full h-full flex flex-col overflow-hidden ${
+      sessionIsActive ? 'active-chat-flow-border' : ''
+    }`;
     return (
       <RemoteCameraProvider {...remoteCameraProviderProps}>
         <div
-          className="relative w-full h-full flex flex-col overflow-hidden"
+          className={windowedContainerClass}
           style={{
             background:
               'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
