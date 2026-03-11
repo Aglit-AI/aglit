@@ -81,11 +81,7 @@ describe('FileSearchTool', () => {
     const command =
       "RIPGREP_CONFIG_PATH= rg --files --glob '*.{jpg,jpeg,png,webp,heic}' --glob '!.git/' '/Users/allen/Pictures'";
 
-    const lines = [
-      command,
-      '/Users/allen/Pictures/vacation/photo-01.jpg',
-      '__AGLIT_RG_STATUS__=0',
-    ];
+    const lines = [command, '/Users/allen/Pictures/vacation/photo-01.jpg', '__AGLIT_RG_STATUS__=0'];
 
     const filtered = (tool as any).stripTerminalCommandArtifacts(lines, command);
 
@@ -101,5 +97,40 @@ describe('FileSearchTool', () => {
     const filtered = (tool as any).stripTerminalCommandArtifacts(lines, command);
 
     expect(filtered).toEqual([]);
+  });
+
+  it('falls back to filesystem file search when terminal preview output is missing', async () => {
+    const tool = new FileSearchTool();
+
+    jest.spyOn(tool as any, 'runViaTerminalType').mockResolvedValue({
+      content: [],
+      isError: false,
+      _meta: {
+        terminal: {
+          lastOutputPreview: '',
+        },
+      },
+    });
+
+    const filesystemResult = {
+      content: [{ type: 'text', text: 'Found 1 file matching "*.png" in /tmp\n\n  /tmp/a.png' }],
+      isError: false,
+      _meta: { action: 'file_search', searchMode: 'file', executionMode: 'filesystem' },
+    };
+    const fallbackSpy = jest
+      .spyOn(tool as any, 'executeFileSearchWithFilesystem')
+      .mockResolvedValue(filesystemResult);
+
+    const result = await (tool as any).executeFileSearch(
+      {} as any,
+      { file_pattern: '*.png' },
+      '/tmp',
+      20,
+      'session-1',
+      'window-1'
+    );
+
+    expect(fallbackSpy).toHaveBeenCalledTimes(1);
+    expect(result).toBe(filesystemResult);
   });
 });

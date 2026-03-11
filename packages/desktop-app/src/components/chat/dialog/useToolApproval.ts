@@ -145,7 +145,7 @@ export const buildPendingApprovalFromToolStart = ({
 }: BuildPendingApprovalFromToolStartParams): SessionPausedAction => {
   const approvalSignal = resolveToolApprovalSignal(toolData);
   const metadata = approvalSignal?.metadata ?? {};
-  const argumentsRecord = (approvalSignal?.argumentsRecord ?? {}) as Record<string, any>;
+  const argumentsRecord = { ...((approvalSignal?.argumentsRecord ?? {}) as Record<string, any>) };
   const resolvedToolId =
     typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
       ? metadata.resolvedToolId.trim()
@@ -174,6 +174,34 @@ export const buildPendingApprovalFromToolStart = ({
     argumentsRecord.x_aglit_ai_tool_reason.trim().length > 0
       ? argumentsRecord.x_aglit_ai_tool_reason.trim()
       : undefined;
+
+  const normalizedToolId = (resolvedToolId ?? toolName ?? '').trim().toLowerCase();
+  const isBrowserPendingTool =
+    normalizedToolId === 'p1_browser' || normalizedToolId.startsWith('p1_browser_');
+  if (isBrowserPendingTool) {
+    const browserHintKeys = [
+      'url',
+      'currentUrl',
+      'href',
+      'domain',
+      'website',
+      'websiteName',
+      'siteName',
+      'tabName',
+      'windowName',
+      'streamLabel',
+      'title',
+    ] as const;
+    for (const key of browserHintKeys) {
+      if (
+        (argumentsRecord[key] === undefined || argumentsRecord[key] === null) &&
+        typeof metadata[key] === 'string' &&
+        (metadata[key] as string).trim().length > 0
+      ) {
+        argumentsRecord[key] = (metadata[key] as string).trim();
+      }
+    }
+  }
 
   return {
     id: executionId,

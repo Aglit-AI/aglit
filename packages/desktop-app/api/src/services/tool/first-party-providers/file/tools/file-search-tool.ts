@@ -361,6 +361,25 @@ export class FileSearchTool {
 
     const { cleanedOutput, exitCode } = this.extractCommandOutput(typeResult, statusMarker);
 
+    // Terminal preview output can intermittently be empty/corrupted for high-volume scans.
+    // In that case, avoid a false "0 files" result by falling back to direct filesystem walk.
+    if (exitCode === null && cleanedOutput.trim().length === 0) {
+      console.warn(
+        '[FileSearchTool] Missing ripgrep status marker/output from terminal preview; falling back to filesystem search.',
+        {
+          searchPath,
+          pattern: args.file_pattern,
+        }
+      );
+      return this.executeFileSearchWithFilesystem(
+        args,
+        searchPath,
+        maxResults,
+        sessionId,
+        windowId
+      );
+    }
+
     if (exitCode !== null && exitCode > 1) {
       const timeoutHint =
         exitCode === SEARCH_TIMEOUT_EXIT_CODE

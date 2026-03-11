@@ -26,6 +26,15 @@ describe('toolDisplay utilities', () => {
     expect(resolveToolOperationLabel(execution)).toBe('Create Task');
   });
 
+  it('shows operation label for website-backed browser tools', () => {
+    const execution = {
+      toolName: 'p1_browser',
+      arguments: { action: 'query_dom', url: 'https://www.yahoo.com' },
+    } as any;
+
+    expect(resolveToolOperationLabel(execution)).toBe('Query Dom');
+  });
+
   it('detects todo tool identifiers used in chat UI', () => {
     expect(isTodoToolName('p1_todo')).toBe(true);
     expect(isTodoToolName('p1_system_add_todos')).toBe(true);
@@ -208,6 +217,230 @@ describe('toolDisplay utilities', () => {
     expect(displayName).toBe('Google');
   });
 
+  it('falls back to browser display name when no website is available', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      arguments: { action: 'query_dom' },
+    } as any);
+
+    expect(displayName).toBe('Browser');
+  });
+
+  it('ignores malformed browser metadata displayName and still falls back to Browser', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_browser',
+      displayName: '2026 03 11t06',
+      metadata: {
+        displayName: '2026-03-11t06',
+        timestamp: '2026-03-11T06:30:34.704Z',
+      },
+      arguments: { action: 'select_file' },
+    } as any);
+
+    expect(displayName).toBe('Browser');
+  });
+
+  it('derives browser display name from favicon domain when url is unavailable', () => {
+    const displayName = resolveToolDisplayName(
+      {
+        toolName: 'p1_browser',
+        arguments: { action: 'click' },
+      } as any,
+      {
+        id: 'pending-browser-1',
+        status: 'pending',
+        appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
+        tool: { name: 'p1_browser', arguments: { action: 'click' } },
+      } as any
+    );
+
+    expect(displayName).toBe('ChatGPT');
+  });
+
+  it('resolves browser website name from pending approval tool metadata url', () => {
+    const displayName = resolveToolDisplayName(
+      {
+        toolName: 'p1_browser',
+        arguments: { action: 'click' },
+      } as any,
+      {
+        id: 'pending-browser-2',
+        status: 'pending',
+        tool: {
+          name: 'p1_browser',
+          arguments: { action: 'click' },
+          metadata: {
+            currentUrl: 'https://chatgpt.com/c/abc123',
+          },
+        },
+      } as any
+    );
+
+    expect(displayName).toBe('ChatGPT');
+  });
+
+  it('resolves browser website name from stream label metadata when url is unavailable', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_browser',
+      arguments: { action: 'click' },
+      metadata: {
+        streamLabel: 'Google Chrome: ChatGPT',
+      },
+    } as any);
+
+    expect(displayName).toBe('ChatGPT');
+  });
+
+  it('resolves browser favicon from stream label metadata when url is unavailable', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_browser',
+      arguments: { action: 'click' },
+      metadata: {
+        streamLabel: 'Google Chrome: ChatGPT',
+      },
+    } as any);
+
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://chatgpt.com'));
+  });
+
+  it('does not use website display metadata for browser-agnostic list_tabs', () => {
+    const execution = {
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      arguments: { action: 'list_tabs' },
+      metadata: {
+        streamLabel: 'Google Chrome: ChatGPT',
+      },
+    } as any;
+
+    expect(resolveToolDisplayName(execution)).toBe('Browser');
+    expect(resolveToolAppIcon(execution)).toBe('icon:p1_browser');
+  });
+
+  it('does not use website url metadata for browser-agnostic list_history', () => {
+    const execution = {
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      arguments: { action: 'list_history' },
+      result: {
+        _meta: {
+          url: 'https://chatgpt.com/c/abc123',
+        },
+      },
+    } as any;
+
+    expect(resolveToolDisplayName(execution)).toBe('Browser');
+    expect(resolveToolAppIcon(execution)).toBe('icon:p1_browser');
+  });
+
+  it('resolves browser website name from approval request text when url is unavailable', () => {
+    const displayName = resolveToolDisplayName(
+      {
+        toolName: 'p1_browser',
+        arguments: {
+          action: 'click',
+          x_aglit_ai_approval_request: 'Can I click Send in ChatGPT?',
+        },
+      } as any,
+      {
+        id: 'pending-browser-approval-request',
+        status: 'pending',
+        tool: {
+          name: 'p1_browser',
+          arguments: {
+            action: 'click',
+            x_aglit_ai_approval_request: 'Can I click Send in ChatGPT?',
+          },
+        },
+      } as any
+    );
+
+    expect(displayName).toBe('ChatGPT');
+  });
+
+  it('does not map non-website system tools to provider names from approval text', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_system',
+      displayName: 'System',
+      arguments: {
+        action: 'wait',
+        x_aglit_ai_approval_request: 'Can I wait for Gemini to finish the image generation?',
+      },
+    } as any);
+
+    expect(displayName).toBe('System');
+  });
+
+  it('resolves browser favicon from pending approval tool metadata url', () => {
+    const icon = resolveToolAppIcon(
+      {
+        toolName: 'p1_browser',
+        arguments: { action: 'click' },
+      } as any,
+      {
+        id: 'pending-browser-3',
+        status: 'pending',
+        tool: {
+          name: 'p1_browser',
+          arguments: { action: 'click' },
+          metadata: {
+            url: 'https://chatgpt.com/c/abc123',
+          },
+        },
+      } as any
+    );
+
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://chatgpt.com'));
+  });
+
+  it('ignores non-domain hosts like "users" and falls back to Browser', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      result: {
+        _meta: {
+          url: 'https://users/me/push/devices',
+        },
+      },
+    } as any);
+
+    expect(displayName).toBe('Browser');
+  });
+
+  it('ignores numeric/date-like hosts and falls back to Browser', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      result: {
+        _meta: {
+          url: 'https://2026.03.11/upload',
+        },
+      },
+    } as any);
+
+    expect(displayName).toBe('Browser');
+  });
+
+  it('ignores timestamp fields with decimals and still resolves chatgpt url', () => {
+    const displayName = resolveToolDisplayName({
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      metadata: {
+        timestamp: '2026-03-11T06:30:34.704Z',
+      },
+      result: {
+        _meta: {
+          url: 'https://chatgpt.com/c/69b108bb-cb24-8320-8e65-a34690a9c753',
+        },
+      },
+    } as any);
+
+    expect(displayName).toBe('ChatGPT');
+  });
+
   it('maps reddit browser actions to Reddit label and favicon', () => {
     const execution = {
       toolName: 'p1_browser',
@@ -224,6 +457,46 @@ describe('toolDisplay utilities', () => {
     const icon = resolveToolAppIcon(execution);
     expect(icon).toContain('google.com/s2/favicons');
     expect(icon).toContain(encodeURIComponent('https://www.reddit.com'));
+  });
+
+  it('resolves nested browser URLs from payload metadata for pill label/icon', () => {
+    const execution = {
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      arguments: {
+        action: 'invoke',
+        payload: {
+          target: {
+            href: 'https://finance.yahoo.com/quote/AAPL',
+          },
+        },
+      },
+    } as any;
+
+    expect(resolveToolDisplayName(execution)).toBe('Yahoo');
+    const icon = resolveToolAppIcon(execution);
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://finance.yahoo.com'));
+  });
+
+  it('treats legacy browser tool identifiers as website-backed', () => {
+    const execution = {
+      toolName: 'p1_custom',
+      arguments: { toolName: 'browser_open' },
+      metadata: {
+        resolvedToolId: 'browser_open',
+      },
+      result: {
+        _meta: {
+          url: 'https://news.ycombinator.com/',
+        },
+      },
+    } as any;
+
+    expect(resolveToolDisplayName(execution)).toBe('Ycombinator');
+    const icon = resolveToolAppIcon(execution);
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://news.ycombinator.com'));
   });
 
   it('matches pending approvals by id or tool name', () => {
