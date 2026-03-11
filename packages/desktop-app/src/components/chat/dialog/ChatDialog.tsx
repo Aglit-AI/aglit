@@ -882,7 +882,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       try {
         const status = await fetchProviderSetupStatus();
         for (const provider of uniqueProviders) {
-          if (!isProviderAuthenticated(provider, status.cliStatus)) {
+          if (
+            !isProviderAuthenticated(provider, status.cliStatus, status.providerSettings ?? null)
+          ) {
             return provider;
           }
         }

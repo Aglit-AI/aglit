@@ -701,7 +701,7 @@ export const mobileAppStyles = StyleSheet.create({
   providerIcon: {
     width: 20,
     height: 20,
-    borderRadius: 4,
+    borderRadius: 8,
   },
   providerDropdownMenu: {
     marginTop: 4,
