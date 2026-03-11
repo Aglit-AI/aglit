@@ -818,12 +818,23 @@ h6 {
   }
 }
 
-@keyframes active-chat-border-flow {
+@keyframes autopilot-attention-flare {
   0% {
-    background-position: 0% 50%;
+    background-position: -140% 0;
+    box-shadow:
+      0 0 0 rgba(56, 189, 248, 0),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  45% {
+    box-shadow:
+      0 0 24px rgba(56, 189, 248, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
   }
   100% {
-    background-position: 220% 50%;
+    background-position: 140% 0;
+    box-shadow:
+      0 0 0 rgba(56, 189, 248, 0),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 }
 
@@ -951,44 +962,47 @@ h6 {
   animation: pulse-inner 2.5s ease-in-out infinite;
 }
 
-.active-chat-flow-border {
-  position: relative;
-  border: 1px solid rgba(103, 232, 249, 0.2);
-  box-shadow:
-    0 25px 50px -12px rgba(0, 0, 0, 0.5),
-    0 0 36px rgba(34, 211, 238, 0.45),
-    0 0 18px rgba(56, 189, 248, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+.chat-chrome-main-gradient {
+  background:
+    radial-gradient(
+      680px 220px at 20% 0%,
+      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.1),
+      transparent 62%
+    ),
+    radial-gradient(
+      680px 220px at 82% 100%,
+      rgb(var(--aglit-theme-secondary-rgb, 37 99 235) / 0.1),
+      transparent 62%
+    ),
+    linear-gradient(
+      165deg,
+      var(--aglit-theme-bg-start, #030712),
+      var(--aglit-theme-app-bg, #020617) 58%,
+      var(--aglit-theme-bg-end, #0b1328)
+    );
 }
 
-.active-chat-flow-border::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(
+.autopilot-attention-flare {
+  background-image: linear-gradient(
     110deg,
-    rgba(34, 211, 238, 0.15) 0%,
-    rgba(56, 189, 248, 0.88) 28%,
-    rgba(34, 211, 238, 0.72) 46%,
-    rgba(16, 185, 129, 0.72) 64%,
-    rgba(56, 189, 248, 0.2) 100%
+    rgba(15, 23, 42, 0.96) 0%,
+    rgba(30, 41, 59, 0.84) 38%,
+    rgba(56, 189, 248, 0.34) 50%,
+    rgba(30, 41, 59, 0.84) 62%,
+    rgba(15, 23, 42, 0.96) 100%
   );
-  background-size: 220% 100%;
-  animation: active-chat-border-flow 2.2s linear infinite;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
+  background-size: 240% 100%;
+  background-repeat: no-repeat;
+  animation: autopilot-attention-flare 2.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .active-chat-flow-border::before {
+  .autopilot-attention-flare {
     animation: none;
-    background-position: 50% 50%;
+    background-position: 50% 0;
+    box-shadow:
+      0 0 14px rgba(56, 189, 248, 0.16),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 }
 
