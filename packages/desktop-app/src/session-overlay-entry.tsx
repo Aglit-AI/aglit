@@ -31,6 +31,8 @@ import { useSessionConversationStore } from './stores/sessionConversationStore';
 // Ensure session streaming store syncs from main window on startup
 // This is critical for stop button to work - activeSessions state comes from main window
 import { useSessionStreamingStore } from './stores/sessionStreamingStore';
+// Ensure sketch scenes sync from main window on startup
+import { useSketchStreamStore } from './stores/sketchStreamStore';
 // Ensure theme is applied on startup (cross-window sync will keep it in sync)
 import { useThemeStore } from './stores/themeStore';
 
@@ -62,6 +64,10 @@ useSessionStreamingStore.getState();
 // Initialize session conversation store (triggers crossWindowSync request-state to main window)
 // This ensures conversation messages from voice mode are available in overlay
 useSessionConversationStore.getState();
+
+// Initialize sketch stream store (triggers crossWindowSync request-state to main window)
+// This ensures sketch scenes are available in windowed chat when launched from new chat page
+useSketchStreamStore.getState();
 
 // Create a QueryClient for the overlay (same config as main window)
 const queryClient = new QueryClient({

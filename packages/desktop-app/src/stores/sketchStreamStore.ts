@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+import { crossWindowSync } from './crossWindowSync';
+
 type SketchSceneState = {
   elements: readonly unknown[];
   appState: Record<string, unknown>;
@@ -21,41 +23,46 @@ interface SketchStreamStoreState {
   clearScene: (streamId: string) => void;
 }
 
-export const useSketchStreamStore = create<SketchStreamStoreState>((set, get) => ({
-  scenes: {},
+export const useSketchStreamStore = create<SketchStreamStoreState>()(
+  crossWindowSync<SketchStreamStoreState>('sketch-stream-store', {
+    include: ['scenes'],
+    debounceMs: 50,
+  })((set, get) => ({
+    scenes: {},
 
-  getScene: streamId => {
-    if (!streamId) {
-      return null;
-    }
-    return get().scenes[streamId] ?? null;
-  },
+    getScene: streamId => {
+      if (!streamId) {
+        return null;
+      }
+      return get().scenes[streamId] ?? null;
+    },
 
-  updateScene: (streamId, scene) => {
-    if (!streamId) {
-      return;
-    }
-    set(state => ({
-      scenes: {
-        ...state.scenes,
-        [streamId]: {
-          elements: scene.elements,
-          appState: scene.appState,
-          files: scene.files,
-          updatedAt: Date.now(),
+    updateScene: (streamId, scene) => {
+      if (!streamId) {
+        return;
+      }
+      set(state => ({
+        scenes: {
+          ...state.scenes,
+          [streamId]: {
+            elements: scene.elements,
+            appState: scene.appState,
+            files: scene.files,
+            updatedAt: Date.now(),
+          },
         },
-      },
-    }));
-  },
+      }));
+    },
 
-  clearScene: streamId => {
-    if (!streamId) {
-      return;
-    }
-    set(state => {
-      const next = { ...state.scenes };
-      delete next[streamId];
-      return { scenes: next };
-    });
-  },
-}));
+    clearScene: streamId => {
+      if (!streamId) {
+        return;
+      }
+      set(state => {
+        const next = { ...state.scenes };
+        delete next[streamId];
+        return { scenes: next };
+      });
+    },
+  }))
+);

@@ -49,6 +49,15 @@ function is3DModelMimeType(mimeType: string): boolean {
   return MODEL_MIME_HINTS.some(hint => normalized.includes(hint));
 }
 
+function isSketchDerivedAttachmentPath(filePath: string, mimeType: string): boolean {
+  const normalizedMime = (mimeType || '').toLowerCase();
+  if (!normalizedMime.startsWith('image/')) {
+    return false;
+  }
+  const fileName = path.basename(filePath).toLowerCase();
+  return fileName.includes('sketch-canvas-');
+}
+
 export class ViewFileTool {
   get name(): string {
     return 'p1_file_view';
@@ -161,6 +170,7 @@ export class ViewFileTool {
       // Check if binary file
       const mimeType = inferMimeTypeFromPath(absolutePath);
       const isImage = mimeType.startsWith('image/');
+      const isSketchDerivedImage = isSketchDerivedAttachmentPath(absolutePath, mimeType);
       const is3DModel = is3DModelMimeType(mimeType);
       const isPdf = mimeType === 'application/pdf' || absolutePath.toLowerCase().endsWith('.pdf');
 
@@ -387,6 +397,8 @@ export class ViewFileTool {
                 operation: 'file_view',
                 sharedPath,
                 fileSize: stats.size,
+                // Keep sketch views in the sketch stream; avoid duplicate file stream cards.
+                ...(isSketchDerivedImage ? { suppressLiveStreamRender: true } : {}),
                 // Image-specific fields for file-provider to build visual frame
                 isImage: true,
                 imagePath: sessionAssetUri,
