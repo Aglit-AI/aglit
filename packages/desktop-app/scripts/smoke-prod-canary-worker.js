@@ -1598,6 +1598,9 @@ function getProviderOAuthHostHints(providerId) {
       return ['claude.ai', 'console.anthropic.com', 'api.anthropic.com'];
     case 'qwen':
       return ['chat.qwen.ai', 'www.aliyun.com', 'aliyun.com'];
+    case 'github':
+    case 'copilot':
+      return ['github.com', 'api.github.com', 'copilot.github.com'];
     default:
       return [];
   }
@@ -1698,10 +1701,19 @@ function normalizeOAuthProviderId(value) {
   if (normalized === 'anthropic') {
     return 'claude';
   }
+  if (normalized === 'github' || normalized === 'githubcopilot') {
+    return 'copilot';
+  }
   return normalized;
 }
 
-const SUPPORTED_PROVIDER_SHELL_CANARY_IDS = new Set(['gemini', 'codex', 'claude', 'qwen']);
+const SUPPORTED_PROVIDER_SHELL_CANARY_IDS = new Set([
+  'gemini',
+  'codex',
+  'claude',
+  'qwen',
+  'copilot',
+]);
 
 function parseProviderIdList(raw, fallbackRaw = '') {
   const source = String(raw || '').trim() || String(fallbackRaw || '').trim();
@@ -2542,6 +2554,9 @@ function isProviderLoggedInFromCliSnapshot(providerId, snapshot) {
   if (normalizedProvider === 'qwen') {
     return Boolean(status.qwenLoggedIn);
   }
+  if (normalizedProvider === 'copilot') {
+    return Boolean(status.copilotLoggedIn);
+  }
   return false;
 }
 
@@ -2559,6 +2574,9 @@ function listLoggedInProvidersFromCliSnapshot(snapshot) {
   }
   if (status.geminiCodeLoggedIn) {
     providers.push('gemini');
+  }
+  if (status.copilotLoggedIn) {
+    providers.push('copilot');
   }
   return providers;
 }

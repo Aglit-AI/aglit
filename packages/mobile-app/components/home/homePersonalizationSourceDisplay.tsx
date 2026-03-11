@@ -1,15 +1,17 @@
+import type { ImageSourcePropType, StyleProp, TextStyle, ViewStyle } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
+
 import type {
   HomeBackgroundPersonalization,
   HomeMusicPersonalization,
   HomePersonalization,
 } from '@aglit-ai/types';
-import type { ImageSourcePropType, StyleProp, TextStyle, ViewStyle } from 'react-native';
-import { Image, StyleSheet, Text, View } from 'react-native';
 
 export type MobileHomePersonalizationSourceDescriptor = {
   id: string;
   label: string;
   iconSource?: ImageSourcePropType;
+  needsSolidIconBackground?: boolean;
 };
 
 const SOURCE_ICON_MAP: Record<string, ImageSourcePropType | undefined> = {
@@ -18,6 +20,7 @@ const SOURCE_ICON_MAP: Record<string, ImageSourcePropType | undefined> = {
   grok: require('../../assets/grok.png'),
   claude: require('../../assets/anthropic.png'),
   qwen: require('../../assets/qwen.png'),
+  copilot: require('../../assets/copilot.png'),
   suno: require('../../assets/suno.png'),
   spotify: require('../../assets/spotify.png'),
 };
@@ -99,10 +102,22 @@ const resolveSourceDescriptor = (
     normalized === 'xai' ||
     normalized === 'x.ai'
   ) {
-    return { id: 'grok', label: 'Grok', iconSource: SOURCE_ICON_MAP.grok };
+    return {
+      id: 'grok',
+      label: 'Grok',
+      iconSource: SOURCE_ICON_MAP.grok,
+      needsSolidIconBackground: true,
+    };
   }
   if (normalized.includes('claude') || normalized === 'anthropic') {
     return { id: 'claude', label: 'Claude', iconSource: SOURCE_ICON_MAP.claude };
+  }
+  if (
+    normalized.includes('copilot') ||
+    normalized === 'github' ||
+    normalized === 'github copilot'
+  ) {
+    return { id: 'copilot', label: 'GitHub Copilot', iconSource: SOURCE_ICON_MAP.copilot };
   }
   if (normalized.includes('qwen') || normalized === 'tongyi') {
     return { id: 'qwen', label: 'Qwen', iconSource: SOURCE_ICON_MAP.qwen };
@@ -185,11 +200,16 @@ export const normalizeHomePersonalizationSources = (
 };
 
 export const collectBackgroundSourceDescriptors = (
-  background?:
-    | Pick<HomeBackgroundPersonalization, 'sourceTypes' | 'imageGenProvider' | 'provider'>
-    | null
+  background?: Pick<
+    HomeBackgroundPersonalization,
+    'sourceTypes' | 'imageGenProvider' | 'provider'
+  > | null
 ): MobileHomePersonalizationSourceDescriptor[] =>
-  collectSourceDescriptors(background?.sourceTypes, background?.imageGenProvider, background?.provider);
+  collectSourceDescriptors(
+    background?.sourceTypes,
+    background?.imageGenProvider,
+    background?.provider
+  );
 
 export const buildGenerationPromptLabel = (
   primarySource?: MobileHomePersonalizationSourceDescriptor | null
@@ -217,13 +237,23 @@ export function MobileHomeSourceInline({
       {source?.iconSource ? (
         <Image
           source={source.iconSource}
-          style={{
-            width: iconSize,
-            height: iconSize,
-            borderRadius: Math.max(4, Math.round(iconSize * 0.32)),
-            borderWidth: 0.75,
-            borderColor: 'rgba(255,255,255,0.18)',
-          }}
+          style={[
+            {
+              width: iconSize,
+              height: iconSize,
+              borderRadius: Math.max(4, Math.round(iconSize * 0.32)),
+              borderWidth: 0.75,
+              borderColor: source.needsSolidIconBackground
+                ? 'rgba(255,255,255,0.24)'
+                : 'rgba(255,255,255,0.18)',
+            },
+            source.needsSolidIconBackground
+              ? {
+                  backgroundColor: 'rgba(255,255,255,0.98)',
+                  padding: Math.max(1, Math.round(iconSize * 0.08)),
+                }
+              : null,
+          ]}
           resizeMode="contain"
         />
       ) : source ? (

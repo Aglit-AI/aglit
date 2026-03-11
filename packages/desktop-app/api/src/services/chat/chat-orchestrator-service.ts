@@ -86,6 +86,7 @@ import type {
   StreamEventResult,
 } from '../provider/adapters/base-adapter';
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
+import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
@@ -2949,6 +2950,7 @@ export class ChatOrchestratorService {
   private readonly claudeAdapter: ClaudeAdapter;
   private readonly geminiAdapter: GeminiAdapter;
   private readonly qwenAdapter: QwenAdapter;
+  private readonly copilotAdapter: CopilotAdapter;
   private readonly mockAdapter: MockAdapter;
   private readonly ollamaAdapter: OllamaAdapter;
   private cachedMcpStandalonePath: string | null = null;
@@ -2966,6 +2968,7 @@ export class ChatOrchestratorService {
     this.claudeAdapter = new ClaudeAdapter();
     this.geminiAdapter = new GeminiAdapter();
     this.qwenAdapter = new QwenAdapter();
+    this.copilotAdapter = new CopilotAdapter();
     this.mockAdapter = new MockAdapter();
     this.ollamaAdapter = new OllamaAdapter();
   }
@@ -2980,6 +2983,8 @@ export class ChatOrchestratorService {
         return this.geminiAdapter;
       case 'qwen':
         return this.qwenAdapter;
+      case 'copilot':
+        return this.copilotAdapter;
       case 'ollama':
         return this.ollamaAdapter;
       case 'mock':
@@ -3261,6 +3266,10 @@ export class ChatOrchestratorService {
           finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
           finalProviderArgs.push('--aglit-disable-tools');
           break;
+        case 'copilot':
+          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
+          finalProviderArgs.push('--aglit-disable-tools');
+          break;
         // Gemini is handled separately below with --allowed-mcp-server-names
         default:
           break;
@@ -3325,6 +3334,9 @@ export class ChatOrchestratorService {
           break;
         case 'qwen':
           invocationEnv.QWEN_MODEL = requestedModel;
+          break;
+        case 'copilot':
+          invocationEnv.COPILOT_MODEL = requestedModel;
           break;
         default:
           break;
@@ -3456,6 +3468,9 @@ export class ChatOrchestratorService {
         case 'qwen':
           configEnv.QWEN_MODEL = requestedModel;
           break;
+        case 'copilot':
+          configEnv.COPILOT_MODEL = requestedModel;
+          break;
         default:
           break;
       }
@@ -3532,6 +3547,7 @@ export class ChatOrchestratorService {
     const keepStdinOpenForProvider =
       normalizedProvider.includes('gemini') ||
       normalizedProvider.includes('google') ||
+      normalizedProvider.includes('copilot') ||
       normalizedProvider.includes('ollama') ||
       normalizedProvider.includes('custom');
     const closeStdinImmediately = keepStdinOpenForProvider ? false : !sanitized.isInteractive;

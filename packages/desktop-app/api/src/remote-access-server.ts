@@ -771,7 +771,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const { providerSettings } = req.body || {};
 
       if (providerSettings && typeof providerSettings === 'object') {
-        const validProviders = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
+        const validProviders = ['aglit', 'claude', 'codex', 'gemini', 'qwen', 'copilot', 'ollama'];
         const { chatProvider, visionProvider } = providerSettings as Record<string, any>;
         if (
           (chatProvider !== undefined &&

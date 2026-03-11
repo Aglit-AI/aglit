@@ -141,7 +141,7 @@ const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
-const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
+const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen', 'copilot', 'ollama'];
 
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
@@ -150,10 +150,12 @@ const stripPastedTags = (text: string): string => {
 };
 
 const PROVIDER_ICONS: Record<Provider, string> = {
+  aglit: '/logo.png',
   claude: '/anthropic.png',
   codex: '/chat-gpt.png',
   gemini: '/google.png',
   qwen: '/qwen.png',
+  copilot: '/logo-icon.png',
   mock: '/logo.png',
   custom: '/logo.png',
   ollama: '/logo.png',

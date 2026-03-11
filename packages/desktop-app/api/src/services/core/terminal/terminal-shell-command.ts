@@ -51,7 +51,14 @@ export const buildProviderLoginLaunchCommand = ({
   requestedMode: 'login' | 'relogin' | null;
 }): string => {
   const normalizedProvider = providerId.trim().toLowerCase();
-  if ((normalizedProvider === 'openai' || normalizedProvider === 'codex') && requestedMode) {
+  if (
+    (normalizedProvider === 'openai' ||
+      normalizedProvider === 'codex' ||
+      normalizedProvider === 'copilot' ||
+      normalizedProvider === 'github' ||
+      normalizedProvider === 'githubcopilot') &&
+    requestedMode
+  ) {
     if (requestedMode === 'relogin') {
       const logoutCommand = formatShellInvocation([...commandTokens, 'logout'], shellFlavor);
       const loginCommand = formatShellInvocation([...commandTokens, 'login'], shellFlavor);

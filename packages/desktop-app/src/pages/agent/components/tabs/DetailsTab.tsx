@@ -336,10 +336,12 @@ export function DetailsTab({
 
   const getProviderIcon = (provider: Provider): string => {
     const iconMap: Record<Provider, string> = {
+      aglit: 'logo.png',
       claude: 'anthropic.png',
       codex: 'chat-gpt.png',
       gemini: 'google.png',
       qwen: 'qwen.png',
+      copilot: 'copilot.png',
       ollama: 'ollama.png',
       mock: 'chat-gpt.png',
       custom: 'logo.png',
@@ -353,10 +355,12 @@ export function DetailsTab({
   ): string => {
     if (!provider || provider === 'system') {
       const labelMap: Record<Provider, string> = {
+        aglit: 'Aglit',
         claude: 'Anthropic',
         codex: 'OpenAI',
         gemini: 'Google',
         qwen: 'Qwen',
+        copilot: 'GitHub Copilot',
         ollama: 'Ollama',
         mock: 'Mock',
         custom: 'Custom',
@@ -365,10 +369,12 @@ export function DetailsTab({
       return labelMap[systemProv] || providerDisplayLabel(systemProv);
     }
     const labelMap: Record<Provider, string> = {
+      aglit: 'Aglit',
       claude: 'Anthropic',
       codex: 'OpenAI',
       gemini: 'Google',
       qwen: 'Qwen',
+      copilot: 'GitHub Copilot',
       ollama: 'Ollama',
       mock: 'Mock',
       custom: 'Custom',

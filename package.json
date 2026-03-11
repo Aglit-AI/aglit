@@ -103,6 +103,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-code": "^2.1.50",
+    "@github/copilot": "^1.0.3",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@google/gemini-cli": "^0.29.5",
     "@google/gemini-cli-core": "^0.29.5",

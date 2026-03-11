@@ -1177,7 +1177,7 @@ p1_agent:
 
       Provider:
         type: string
-        enum: [ claude, codex, gemini, qwen, ollama, mock, custom ]
+        enum: [ aglit, claude, codex, gemini, qwen, copilot, ollama, mock, custom ]
         description: "Supported AI providers."
 
       TTSProvider:
@@ -1362,6 +1362,11 @@ p1_agent:
           chatModel:
             type: string
             description: "Model ID for chat completions."
+          aglitRouteTargets:
+            type: array
+            description: "Providers that the Aglit router may target."
+            items:
+              $ref: '#/$defs/Provider'
           chatEndpointId:
             type: string
             description: "Custom endpoint ID when chatProvider is."

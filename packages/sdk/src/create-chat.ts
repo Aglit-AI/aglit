@@ -23,7 +23,7 @@ export type CreateChatInput = {
   targetAgentId?: string;
   initialText: string;
   context?: string;
-  provider?: 'claude' | 'codex' | 'gemini' | 'qwen' | string;
+  provider?: 'claude' | 'codex' | 'gemini' | 'qwen' | 'copilot' | string;
   enableAgentMode?: boolean;
   attachments?: CreateChatAttachment[];
   sessionId?: string;

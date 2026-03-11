@@ -66,8 +66,7 @@ export function parseToolId(toolId: string): { displayName: string; category: st
 
 // Directory variable tooltips
 export const DIRECTORY_TOOLTIPS: Record<string, string> = {
-  '${session}':
-    'Sandboxed session directory for this agent run.',
+  '${session}': 'Sandboxed session directory for this agent run.',
 };
 
 /**
@@ -85,7 +84,10 @@ export const APP_ID_DISPLAY: Record<string, { name: string; iconType: 'chrome' |
 /**
  * Get display info for an app ID
  */
-export function getAppDisplay(appId: string): { name: string; iconType: 'chrome' | 'default' | null } {
+export function getAppDisplay(appId: string): {
+  name: string;
+  iconType: 'chrome' | 'default' | null;
+} {
   const display = APP_ID_DISPLAY[appId.toLowerCase()];
   if (display) {
     return display;
@@ -98,6 +100,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   claude: 'Claude',
   codex: 'Codex',
   gemini: 'Gemini',
+  copilot: 'GitHub Copilot',
 };
 
 // Platform display names

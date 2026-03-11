@@ -5,6 +5,7 @@ const EXTERNAL_RUNTIME_PROVIDER_PACKAGES = [
   '@google/gemini-cli',
   '@google/gemini-cli-core',
   '@anthropic-ai/claude-code',
+  '@github/copilot',
   '@openai/codex',
   '@qwen-code/qwen-code',
   'cloudflared',

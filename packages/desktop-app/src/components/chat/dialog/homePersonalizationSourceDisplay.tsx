@@ -6,6 +6,7 @@ export interface HomePersonalizationSourceDescriptor {
   id: string;
   label: string;
   iconSrc?: string;
+  needsSolidIconBackground?: boolean;
 }
 
 const SOURCE_ICON_MAP: Record<string, string | undefined> = {
@@ -14,7 +15,8 @@ const SOURCE_ICON_MAP: Record<string, string | undefined> = {
   grok: getAssetPath('grok.png'),
   claude: getAssetPath('claude.png'),
   qwen: getAssetPath('qwen.png'),
-  suno: getAssetPath('suno.svg'),
+  copilot: getAssetPath('copilot.png'),
+  suno: getAssetPath('suno.png'),
   spotify: getAssetPath('spotify.svg'),
 };
 
@@ -70,6 +72,7 @@ const resolveHomeSourceType = (
       id: 'grok',
       label: 'Grok',
       iconSrc: SOURCE_ICON_MAP.grok,
+      needsSolidIconBackground: true,
     };
   }
   if (normalized.includes('claude') || normalized === 'anthropic') {
@@ -77,6 +80,17 @@ const resolveHomeSourceType = (
       id: 'claude',
       label: 'Claude',
       iconSrc: SOURCE_ICON_MAP.claude,
+    };
+  }
+  if (
+    normalized.includes('copilot') ||
+    normalized === 'github' ||
+    normalized === 'github copilot'
+  ) {
+    return {
+      id: 'copilot',
+      label: 'GitHub Copilot',
+      iconSrc: SOURCE_ICON_MAP.copilot,
     };
   }
   if (normalized.includes('qwen') || normalized === 'tongyi') {
@@ -181,7 +195,9 @@ export function HomeSourceBadge({
         <img
           src={source.iconSrc}
           alt=""
-          className="h-3.5 w-3.5 shrink-0 rounded-[5px] border border-white/16 object-contain"
+          className={`h-3.5 w-3.5 shrink-0 rounded-[5px] border object-contain ${
+            source.needsSolidIconBackground ? 'border-white/24 bg-white p-[1px]' : 'border-white/16'
+          }`}
         />
       ) : (
         <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-[9px] uppercase text-white/82">

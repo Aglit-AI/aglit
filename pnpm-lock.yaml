@@ -19,6 +19,9 @@ importers:
       '@ffmpeg-installer/ffmpeg':
         specifier: ^1.1.0
         version: 1.1.0
+      '@github/copilot':
+        specifier: ^1.0.3
+        version: 1.0.3
       '@google/gemini-cli':
         specifier: ^0.29.5
         version: 0.29.5(@grpc/grpc-js@1.14.3)(@opentelemetry/core@2.5.1(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.5.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(express@5.2.1)(react-devtools-core@6.1.5)
@@ -184,6 +187,9 @@ importers:
       '@fontsource/sora':
         specifier: ^5.2.8
         version: 5.2.8
+      '@github/copilot':
+        specifier: ^1.0.3
+        version: 1.0.3
       '@google/gemini-cli':
         specifier: ^0.29.5
         version: 0.29.5(@grpc/grpc-js@1.14.3)(@opentelemetry/core@2.5.1(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.5.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(express@5.2.1)(react-devtools-core@6.1.5)
@@ -831,6 +837,8 @@ importers:
       typescript:
         specifier: ^5.0.0
         version: 5.9.3
+
+  packages/safari-extension: {}
 
   packages/sdk:
     dependencies:
@@ -2907,6 +2915,46 @@ packages:
 
   '@fontsource/sora@5.2.8':
     resolution: {integrity: sha512-1G6iTXUx8rcCKzi3mjaTQ1DE8PQz0OmW3Qnku+64S+bqRr1o/gGeiw8fxIQhhBU9ZP8ZofIqai7o00DNOPnlDw==}
+
+  '@github/copilot-darwin-arm64@1.0.3':
+    resolution: {integrity: sha512-gWeMjR6yP+F1SIY4RNm54C35ryYEyOg8ejOyM3lO3I9Xbq9IzBFCdOxhXSSeNPz6x1VF3vOIh/sxLPIOL1Y/Gg==}
+    cpu: [arm64]
+    os: [darwin]
+    hasBin: true
+
+  '@github/copilot-darwin-x64@1.0.3':
+    resolution: {integrity: sha512-kPvMctqiPW6Jq8yxxgbGzYvgtOj9U7Hk8MJknt+9nhrf/duvUobWuYJ6/FivMowGisYYtDbGjknM351vOUC7qA==}
+    cpu: [x64]
+    os: [darwin]
+    hasBin: true
+
+  '@github/copilot-linux-arm64@1.0.3':
+    resolution: {integrity: sha512-AVveXRt3QKXSCYIbHTQABLRw4MbmJeRxZgHrR2h3qHMmpUkXf5dM+9Ott12LPENILU962w3kB/j1Q+QqJUhAUw==}
+    cpu: [arm64]
+    os: [linux]
+    hasBin: true
+
+  '@github/copilot-linux-x64@1.0.3':
+    resolution: {integrity: sha512-adCgNMBeeMqs3C0jumjv/ewIvBo37b3QGFSm21pBpvZIA9Td9gZXVF4+1uBMeUrOLy/8okNGuO7ao9r8jhrR5g==}
+    cpu: [x64]
+    os: [linux]
+    hasBin: true
+
+  '@github/copilot-win32-arm64@1.0.3':
+    resolution: {integrity: sha512-vmHkjwzr4VZFOTE17n5GxL2qP9GPr6Z39xzdtLfGnv1uJOIk1UPKdpzBUoFNVTumtz0I0ZnRPJI1jF+MgKiafQ==}
+    cpu: [arm64]
+    os: [win32]
+    hasBin: true
+
+  '@github/copilot-win32-x64@1.0.3':
+    resolution: {integrity: sha512-hIbzYdpXuM6PoSTS4NX8UOlbOPwCJ7bSsAe8JvJdo7lRv6Fcj4Xj/ZQmC9gDsiTZxBL2aIxQtn0WVYLFWnvMjQ==}
+    cpu: [x64]
+    os: [win32]
+    hasBin: true
+
+  '@github/copilot@1.0.3':
+    resolution: {integrity: sha512-5J68wbShQq8biIgHD3ixlEg9hdj4kE72L2U7VwNXnhQ6tJNJtnXPHIyNbcc4L5ncu3k7IRmHMquJ76OApwvHxA==}
+    hasBin: true
 
   '@google-cloud/common@5.0.2':
     resolution: {integrity: sha512-V7bmBKYQyu0eVG2BFejuUjlBt+zrya6vtsKdY+JxMM/dNntPF41vZ9+LhOshEUH01zOHEqBSvI7Dad7ZS6aUeA==}
@@ -15500,6 +15548,33 @@ snapshots:
   '@fontsource/parisienne@5.2.8': {}
 
   '@fontsource/sora@5.2.8': {}
+
+  '@github/copilot-darwin-arm64@1.0.3':
+    optional: true
+
+  '@github/copilot-darwin-x64@1.0.3':
+    optional: true
+
+  '@github/copilot-linux-arm64@1.0.3':
+    optional: true
+
+  '@github/copilot-linux-x64@1.0.3':
+    optional: true
+
+  '@github/copilot-win32-arm64@1.0.3':
+    optional: true
+
+  '@github/copilot-win32-x64@1.0.3':
+    optional: true
+
+  '@github/copilot@1.0.3':
+    optionalDependencies:
+      '@github/copilot-darwin-arm64': 1.0.3
+      '@github/copilot-darwin-x64': 1.0.3
+      '@github/copilot-linux-arm64': 1.0.3
+      '@github/copilot-linux-x64': 1.0.3
+      '@github/copilot-win32-arm64': 1.0.3
+      '@github/copilot-win32-x64': 1.0.3
 
   '@google-cloud/common@5.0.2(encoding@0.1.13)':
     dependencies:

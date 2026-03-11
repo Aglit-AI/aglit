@@ -229,6 +229,7 @@ module.exports = async function beforePack(context) {
     { name: 'playwright-core', required: true },
     { name: 'playwright-extra', required: true },
     { name: '@anthropic-ai/claude-code', required: true },
+    { name: '@github/copilot', required: true },
     { name: '@openai/codex', required: true },
     { name: '@qwen-code/qwen-code', required: true },
   ];

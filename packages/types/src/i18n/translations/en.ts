@@ -5426,8 +5426,9 @@ export const en = {
           providerDescriptions: {
             gemini: 'Free to start. Upgrading can unlock higher quotas.',
             claude: 'Requires a paid subscription.',
-            codex: 'Requires a paid subscription.',
-            qwen: 'Free to use.',
+            codex: 'Free to use with quotas.',
+            qwen: 'Free to use with quotas.',
+            copilot: 'Free to use with quotas.',
             ollama: 'Runs locally on your machine.',
             default: 'Configure this provider in settings.',
           },
