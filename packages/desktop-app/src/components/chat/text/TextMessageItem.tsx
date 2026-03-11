@@ -129,10 +129,22 @@ const shouldHideToolPill = (tool: ToolExecutionRecord | null | undefined): boole
     return false;
   }
   const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-  if (normalizedToolId === 'p1_avatar' && resolveToolAction(tool) === 'speak') {
+  const action = resolveToolAction(tool);
+  if (normalizedToolId === 'p1_avatar' && action === 'speak') {
     return true;
   }
-  return normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_');
+  if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
+    const suffixAction = normalizedToolId.startsWith('p1_system_')
+      ? normalizedToolId.slice('p1_system_'.length)
+      : '';
+    const effectiveAction = action || suffixAction;
+    return (
+      effectiveAction === 'respond_to_user' ||
+      effectiveAction === 'request_clarification' ||
+      effectiveAction === 'speak'
+    );
+  }
+  return false;
 };
 
 const formatAttachmentUrl = (

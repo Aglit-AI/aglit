@@ -5137,8 +5137,66 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhrases,
   ]);
 
-  // Deduplicate streams by session+stream identity
+  // Deduplicate streams by highest-priority identity: tab -> window -> app.
   const orderedStreams = useMemo(() => {
+    const normalizeIdentityValue = (value: unknown): string | null => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(Math.trunc(value));
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      }
+      return null;
+    };
+
+    const isBrowserLikeStream = (stream: (typeof liveStreams)[number]): boolean => {
+      const streamType = typeof stream.type === 'string' ? stream.type.toLowerCase() : '';
+      if (streamType === 'browser') {
+        return true;
+      }
+      const appId = normalizeIdentityValue(stream.appId)?.toLowerCase() ?? '';
+      return (
+        appId.includes('chrome') ||
+        appId.includes('safari') ||
+        appId.includes('firefox') ||
+        appId.includes('edge') ||
+        appId.includes('brave') ||
+        appId.includes('opera') ||
+        appId.includes('browser')
+      );
+    };
+
+    const resolveTabIdentity = (stream: (typeof liveStreams)[number]): string | null => {
+      const rawTabId = normalizeIdentityValue(stream.tabId);
+      if (rawTabId) {
+        const tabMatch = rawTabId.match(/tab:(\d+)/i);
+        return tabMatch?.[1] ?? rawTabId;
+      }
+
+      const rawWindowId = normalizeIdentityValue(stream.windowId);
+      if (rawWindowId && /^\d+$/.test(rawWindowId) && isBrowserLikeStream(stream)) {
+        return rawWindowId;
+      }
+
+      const rawStreamId =
+        typeof stream.streamId === 'string' ? stream.streamId.trim() : String(stream.streamId);
+      if (!rawStreamId) {
+        return null;
+      }
+
+      const streamTabMatch = rawStreamId.match(/tab:(\d+)(?::|$)/i);
+      if (streamTabMatch?.[1]) {
+        return streamTabMatch[1];
+      }
+
+      if (/^\d+$/.test(rawStreamId) && isBrowserLikeStream(stream)) {
+        return rawStreamId;
+      }
+
+      return null;
+    };
+
     const resolveWindowIdentity = (stream: (typeof liveStreams)[number]): string | null => {
       const rawWindowId =
         typeof stream.windowId === 'string'
@@ -5169,6 +5227,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return null;
     };
 
+    const resolveAppIdentity = (stream: (typeof liveStreams)[number]): string | null => {
+      const appId = normalizeIdentityValue(stream.appId);
+      return appId ? appId.toLowerCase() : null;
+    };
+
+    const resolvePriorityIdentityKey = (stream: (typeof liveStreams)[number]): string | null => {
+      const tabKey = resolveTabIdentity(stream);
+      if (tabKey) {
+        return `tab:${tabKey}`;
+      }
+      const windowKey = resolveWindowIdentity(stream);
+      if (windowKey) {
+        return windowKey;
+      }
+      const appKey = resolveAppIdentity(stream);
+      if (appKey) {
+        return `app:${appKey}`;
+      }
+      return null;
+    };
+
     // Deduplicate by session-qualified stream key (defensive check).
     // Some providers can reuse numeric streamIds across sessions.
     const seenStreamKeys = new Set<string>();
@@ -5184,16 +5263,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
 
     const normalizedStreams: typeof liveStreams = [];
-    const windowKeyIndex = new Map<string, number>();
+    const identityKeyIndex = new Map<string, number>();
     dedupedStreams.forEach(stream => {
-      const windowKey = resolveWindowIdentity(stream);
-      if (!windowKey) {
+      const identityKey = resolvePriorityIdentityKey(stream);
+      if (!identityKey) {
         normalizedStreams.push(stream);
         return;
       }
-      const existingIndex = windowKeyIndex.get(windowKey);
+      const existingIndex = identityKeyIndex.get(identityKey);
       if (existingIndex === undefined) {
-        windowKeyIndex.set(windowKey, normalizedStreams.length);
+        identityKeyIndex.set(identityKey, normalizedStreams.length);
         normalizedStreams.push(stream);
         return;
       }

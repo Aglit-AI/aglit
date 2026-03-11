@@ -4335,6 +4335,21 @@ try {
 
         if (requestSessionId) {
           const pendingToolStartTimestamp = new Date().toISOString();
+          const pendingStartMetadata: Record<string, unknown> = {
+            provider: 'mcp',
+            agentId,
+            sessionId: requestSessionId ?? null,
+            source: _meta?.source === 'user' ? 'user' : 'automation',
+            displayName: toolDisplayName,
+            resolvedToolId,
+            ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
+            ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
+            hiddenFromConversation: false,
+            isExecuting: false,
+            requiresApprovalConfigured: requiresApproval,
+            requiresApproval: true,
+            approvalStatus: 'pending',
+          };
           const pendingToolStartEvent = {
             type: 'tool_start' as const,
             provider: cachedSessionConfig?.provider,
@@ -4345,25 +4360,21 @@ try {
               displayName: toolDisplayName,
               arguments: argsWithPreview,
               timestamp: pendingToolStartTimestamp,
-              metadata: {
-                provider: 'mcp',
-                agentId,
-                sessionId: requestSessionId ?? null,
-                source: _meta?.source === 'user' ? 'user' : 'automation',
-                displayName: toolDisplayName,
-                resolvedToolId,
-                ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
-                ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
-                hiddenFromConversation: false,
-                isExecuting: false,
-                requiresApprovalConfigured: requiresApproval,
-                requiresApproval: true,
-                approvalStatus: 'pending',
-              },
+              metadata: pendingStartMetadata,
             },
           };
           emitEventToSession(requestSessionId, pendingToolStartEvent);
           pendingToolStartEmitted = true;
+          await this.annotateLiveStreamToolStart({
+            agentId,
+            sessionId: requestSessionId,
+            toolName,
+            resolvedToolId,
+            args: argsWithPreview,
+            toolExecutionId: pendingEntry.id,
+            toolDisplayName,
+            baseMetadata: pendingStartMetadata,
+          });
 
           // Update the active session's pending approval status for SSE broadcast
           setSessionPendingApproval(requestSessionId, true);
@@ -4609,6 +4620,16 @@ try {
           metadata: { ...baseMetadata },
         });
       }
+      await this.annotateLiveStreamToolStart({
+        agentId,
+        sessionId: requestSessionId,
+        toolName,
+        resolvedToolId: resolvedToolIdForMetadata,
+        args,
+        toolExecutionId,
+        toolDisplayName,
+        baseMetadata,
+      });
 
       // Write initial tool-use file with isExecuting: true
       if (sessionPath) {
@@ -8530,6 +8551,97 @@ try {
       );
       this.liveStreamControllerService = null;
       return null;
+    }
+  }
+
+  private normalizeToolAnnotationReason(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private async annotateLiveStreamToolStart(params: {
+    agentId: string;
+    sessionId?: string;
+    toolName: string;
+    resolvedToolId?: string;
+    args: Record<string, any>;
+    toolExecutionId: string;
+    toolDisplayName: string;
+    baseMetadata: Record<string, unknown>;
+  }): Promise<void> {
+    const { agentId, sessionId, toolName, resolvedToolId, args, toolExecutionId } = params;
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    const liveStreamController = this.getLiveStreamController();
+    if (!liveStreamController) {
+      return;
+    }
+
+    const streamIdentity = await this.resolvePendingApprovalStreamIdentity({
+      agentId,
+      sessionId,
+      toolName,
+      resolvedToolId,
+      args,
+    });
+    const streamId =
+      typeof streamIdentity.streamId === 'string' && streamIdentity.streamId.trim().length > 0
+        ? streamIdentity.streamId.trim()
+        : null;
+    if (!streamId) {
+      return;
+    }
+
+    const action =
+      typeof args?.action === 'string' && args.action.trim().length > 0
+        ? args.action.trim()
+        : 'invoke';
+    const toolReason =
+      this.normalizeToolAnnotationReason(args?.toolReason) ??
+      this.normalizeToolAnnotationReason(args?.reason) ??
+      this.normalizeToolAnnotationReason(args?.x_aglit_ai_tool_reason) ??
+      this.normalizeToolAnnotationReason(
+        (args?.metadata as Record<string, unknown> | undefined)?.toolReason
+      ) ??
+      this.normalizeToolAnnotationReason(
+        (args?._meta as Record<string, unknown> | undefined)?.toolReason
+      );
+
+    const metadata: Record<string, unknown> = {
+      ...params.baseMetadata,
+      action,
+      toolId: toolName,
+      toolName,
+      displayName: params.toolDisplayName,
+      executionId: toolExecutionId,
+      streamId,
+      ...(toolReason ? { toolReason } : {}),
+      ...(streamIdentity.appId ? { appId: streamIdentity.appId } : {}),
+      ...(streamIdentity.windowId ? { windowId: streamIdentity.windowId } : {}),
+      ...(streamIdentity.tabId ? { tabId: streamIdentity.tabId } : {}),
+    };
+
+    try {
+      await liveStreamController.annotateStreamAction({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'app',
+        toolResult: {
+          _meta: metadata,
+          metadata,
+        },
+      });
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to annotate live stream at tool_start:',
+        error instanceof Error ? error.message : error
+      );
     }
   }
 

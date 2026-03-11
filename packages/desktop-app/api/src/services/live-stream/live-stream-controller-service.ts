@@ -1360,17 +1360,13 @@ export class LiveStreamControllerService implements LiveStreamController {
       return null;
     }
 
-    const bundleCandidates = this.extractBundleIdentifiers(metadata);
-    if (bundleCandidates.length === 0) {
-      return null;
-    }
-
-    const bundleSet = new Set(bundleCandidates);
+    const tabSet = new Set(this.extractTabIdentifiers(metadata));
     const windowCandidates = this.extractWindowIdentifiers(metadata);
     const windowSet = new Set(windowCandidates);
-    const requireWindowMatch = windowSet.size > 0;
-
-    let bestMatch: { streamId: string; score: number; updatedAt: number } | null = null;
+    const bundleSet = new Set(this.extractBundleIdentifiers(metadata));
+    const tabMatches: Array<{ streamId: string; updatedAt: number }> = [];
+    const windowMatches: Array<{ streamId: string; updatedAt: number }> = [];
+    const appMatches: Array<{ streamId: string; updatedAt: number }> = [];
 
     for (const [candidateId, entry] of Object.entries(state)) {
       // Derive streamType from appId if not present
@@ -1385,32 +1381,35 @@ export class LiveStreamControllerService implements LiveStreamController {
         continue;
       }
 
-      const entryBundles = this.extractBundleIdentifiers(entryMetadata);
-      if (!entryBundles.some(bundle => bundleSet.has(bundle))) {
+      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : 0;
+      const entryTabs = this.extractTabIdentifiers(entryMetadata);
+      const hasTabMatch = tabSet.size > 0 && entryTabs.some(tabId => tabSet.has(tabId));
+      if (hasTabMatch) {
+        tabMatches.push({ streamId: candidateId, updatedAt });
         continue;
       }
 
       const entryWindows = this.extractWindowIdentifiers(entryMetadata);
       const hasWindowMatch =
         windowSet.size > 0 && entryWindows.some(windowId => windowSet.has(windowId));
-
-      if (requireWindowMatch && !hasWindowMatch) {
+      if (hasWindowMatch) {
+        windowMatches.push({ streamId: candidateId, updatedAt });
         continue;
       }
 
-      const score = hasWindowMatch ? 2 : 1;
-      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : 0;
-
-      if (
-        !bestMatch ||
-        score > bestMatch.score ||
-        (score === bestMatch.score && updatedAt > bestMatch.updatedAt)
-      ) {
-        bestMatch = { streamId: candidateId, score, updatedAt };
+      const entryBundles = this.extractBundleIdentifiers(entryMetadata);
+      const hasAppMatch = bundleSet.size > 0 && entryBundles.some(bundle => bundleSet.has(bundle));
+      if (hasAppMatch) {
+        appMatches.push({ streamId: candidateId, updatedAt });
       }
     }
 
-    return bestMatch?.streamId ?? null;
+    return (
+      this.pickMostRecentMatchingStreamId(tabMatches) ??
+      this.pickMostRecentMatchingStreamId(windowMatches) ??
+      this.pickMostRecentMatchingStreamId(appMatches) ??
+      null
+    );
   }
 
   private resolveStreamMetadata(
@@ -1462,12 +1461,58 @@ export class LiveStreamControllerService implements LiveStreamController {
     return trimmed.length > 0 ? trimmed.toLowerCase() : null;
   }
 
+  private pickMostRecentMatchingStreamId(
+    matches: Array<{ streamId: string; updatedAt: number }>
+  ): string | null {
+    if (!matches.length) {
+      return null;
+    }
+    let best = matches[0];
+    for (const candidate of matches) {
+      if (candidate.updatedAt > best.updatedAt) {
+        best = candidate;
+      }
+    }
+    return best.streamId;
+  }
+
+  private extractTabIdentifiers(record?: Record<string, unknown> | null): string[] {
+    if (!record) {
+      return [];
+    }
+    const candidateKeys = ['tabId', 'tabID', 'tabIdentifier', 'browserTabId'];
+    const tabs = new Set<string>();
+    for (const key of candidateKeys) {
+      const value = (record as Record<string, unknown>)[key];
+      const normalized = this.normalizeTabIdentifier(value);
+      if (normalized) {
+        tabs.add(normalized);
+      }
+    }
+    return Array.from(tabs);
+  }
+
+  private normalizeTabIdentifier(value: unknown): string | null {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(Math.trunc(value));
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const match = trimmed.match(/tab:(\d+)/i);
+      return match?.[1] ?? trimmed;
+    }
+    return null;
+  }
+
   private extractWindowIdentifiers(record?: Record<string, unknown> | null): string[] {
     if (!record) {
       return [];
     }
 
-    // ONLY use windowId for deduplication - nothing else is a reliable unique identifier
+    // Window-level dedupe fallback after tab-level match.
     const windowId = (record as Record<string, unknown>).windowId;
     if (windowId === undefined || windowId === null) {
       return [];
