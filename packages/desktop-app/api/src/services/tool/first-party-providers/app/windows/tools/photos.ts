@@ -30,6 +30,7 @@ type DateRange = {
 type PhotoEntry = {
   name: string;
   path: string;
+  location: string;
   size: number;
   modifiedAt: Date;
 };
@@ -69,6 +70,14 @@ export class WindowsPhotosTool extends BaseTool {
     }
 
     switch (action) {
+      case 'list':
+        return this.listPhotos({
+          sort: args.sort,
+          thumbnails: args.thumbnails,
+          limit: args.limit,
+          thumbnailMaxSize: args.thumbnail_max_size,
+          thumbnailQuality: args.thumbnail_quality,
+        });
       case 'list_albums':
         return this.listAlbums();
       case 'create_album':
@@ -81,6 +90,7 @@ export class WindowsPhotosTool extends BaseTool {
         return this.getRandomPhotos(args.limit, false, args.thumbnail_max_size, args.thumbnail_quality);
       case 'get_random_photos_thumbnails':
         return this.getRandomPhotos(args.limit, true, args.thumbnail_max_size, args.thumbnail_quality);
+      case 'search':
       case 'search_photos':
         return this.searchPhotos(args.query, args.date_range, args.limit);
       case 'get_photo_info':
@@ -89,9 +99,37 @@ export class WindowsPhotosTool extends BaseTool {
         return this.exportPhoto(args.photo_name, args.export_path);
       default:
         return this.createErrorResult(
-          `Unsupported action: ${action}. Available actions: list_albums, create_album, add_to_album, get_recent_photos, get_random_photos, get_random_photos_thumbnails, search_photos, get_photo_info, export_photo.`
+          `Unsupported action: ${action}. Available actions: list, list_albums, create_album, add_to_album, get_recent_photos, get_random_photos, get_random_photos_thumbnails, search, search_photos, get_photo_info, export_photo.`
         );
     }
+  }
+
+  private async listPhotos(options: {
+    sort?: unknown;
+    thumbnails?: unknown;
+    limit?: unknown;
+    thumbnailMaxSize?: number;
+    thumbnailQuality?: number;
+  }): Promise<CallToolResult> {
+    const normalizedSort =
+      typeof options.sort === 'string' && options.sort.trim().length > 0
+        ? options.sort.trim().toLowerCase()
+        : 'recent';
+
+    if (normalizedSort === 'recent') {
+      return this.getRecentPhotos(options.limit as number | undefined);
+    }
+
+    if (normalizedSort === 'random') {
+      return this.getRandomPhotos(
+        options.limit as number | undefined,
+        options.thumbnails === true,
+        options.thumbnailMaxSize,
+        options.thumbnailQuality
+      );
+    }
+
+    return this.createErrorResult('Invalid sort value. Use "recent" or "random".');
   }
 
   private getPicturesRoot(): string {
@@ -110,6 +148,10 @@ export class WindowsPhotosTool extends BaseTool {
     } catch {
       throw new Error('Pictures folder not found. Unable to access photos.');
     }
+  }
+
+  private getPhotoLocation(filePath: string): string {
+    return path.dirname(path.normalize(filePath));
   }
 
   private async listAlbums(): Promise<CallToolResult> {
@@ -336,6 +378,7 @@ export class WindowsPhotosTool extends BaseTool {
       const info = {
         name: path.basename(photoPath),
         path: photoPath,
+        location: this.getPhotoLocation(photoPath),
         size: stat.size,
         modifiedAt: stat.mtime,
       };
@@ -416,6 +459,7 @@ export class WindowsPhotosTool extends BaseTool {
               ? row.name.trim()
               : path.basename(normalizedPath),
           path: normalizedPath,
+          location: this.getPhotoLocation(normalizedPath),
           size: stat.size,
           modifiedAt,
         });
@@ -620,6 +664,7 @@ $rows | ConvertTo-Json -Compress
         results.push({
           name: entry.name,
           path: fullPath,
+          location: this.getPhotoLocation(fullPath),
           size: stat.size,
           modifiedAt: stat.mtime,
         });

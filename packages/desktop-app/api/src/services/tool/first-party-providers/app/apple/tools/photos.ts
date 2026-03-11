@@ -55,6 +55,8 @@ export class PhotosTool extends BaseAppleTool {
         photo_name,
         date_range = 'this_month',
         export_path,
+        sort,
+        thumbnails,
         limit = 20,
         include_asset_url,
         asset_mode,
@@ -69,6 +71,19 @@ export class PhotosTool extends BaseAppleTool {
       }
 
       switch (action) {
+        case 'list':
+          return await this.listPhotos({
+            sort,
+            thumbnails,
+            limit,
+            includeAssetUrl: include_asset_url,
+            assetMode: asset_mode,
+            discoveryMaxDirectories: discovery_max_directories,
+            discoveryMaxCandidates: discovery_max_candidates,
+            thumbnailMaxSize: thumbnail_max_size,
+            thumbnailQuality: thumbnail_quality,
+          });
+        case 'search':
         case 'search_photos':
           return await this.searchPhotos(query, date_range, limit);
         case 'list_albums':
@@ -461,6 +476,42 @@ export class PhotosTool extends BaseAppleTool {
     }
 
     return this.formatSuccessResult(`**Recent Photos**\n\n${result.output}`);
+  }
+
+  private async listPhotos(options: {
+    sort?: unknown;
+    thumbnails?: unknown;
+    limit: number;
+    includeAssetUrl?: unknown;
+    assetMode?: unknown;
+    discoveryMaxDirectories?: unknown;
+    discoveryMaxCandidates?: unknown;
+    thumbnailMaxSize?: number;
+    thumbnailQuality?: number;
+  }): Promise<CallToolResult> {
+    const normalizedSort =
+      typeof options.sort === 'string' && options.sort.trim().length > 0
+        ? options.sort.trim().toLowerCase()
+        : 'recent';
+
+    if (normalizedSort === 'recent') {
+      return this.getRecentPhotos(options.limit);
+    }
+
+    if (normalizedSort === 'random') {
+      return this.getRandomPhotos({
+        limit: options.limit,
+        thumbnails: options.thumbnails === true,
+        includeAssetUrl: options.includeAssetUrl,
+        assetMode: options.assetMode,
+        discoveryMaxDirectories: options.discoveryMaxDirectories,
+        discoveryMaxCandidates: options.discoveryMaxCandidates,
+        thumbnailMaxSize: options.thumbnailMaxSize,
+        thumbnailQuality: options.thumbnailQuality,
+      });
+    }
+
+    return this.formatErrorResult('Invalid sort value. Use "recent" or "random".');
   }
 
   private async getRandomPhotos(options: {

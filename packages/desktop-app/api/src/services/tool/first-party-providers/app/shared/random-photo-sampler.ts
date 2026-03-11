@@ -11,6 +11,7 @@ type PhotoCandidate = {
 export type RandomPhotoSample = {
   filePath: string;
   assetUrl?: string;
+  location?: string;
   locationLabel?: string;
   caption?: string;
   modifiedAt: string;
@@ -797,6 +798,7 @@ export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): P
     sampled.push({
       filePath: candidate.filePath,
       ...(assetUrl ? { assetUrl } : {}),
+      location: path.dirname(candidate.filePath),
       locationLabel: buildLocationLabel(candidate.filePath),
       caption: buildCaption(candidate.filePath),
       modifiedAt: new Date(candidate.mtimeMs || Date.now()).toISOString(),
