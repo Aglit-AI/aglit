@@ -13,6 +13,7 @@ import {
   resolveToolAppIcon,
   resolveToolDisplayName,
   resolveToolOperationLabel,
+  resolveWebsiteDisplayContext,
 } from './toolDisplay';
 
 describe('toolDisplay utilities', () => {
@@ -170,6 +171,17 @@ describe('toolDisplay utilities', () => {
     expect(icon).toContain(encodeURIComponent('https://chatgpt.com'));
   });
 
+  it('falls back to known Grok provider icon when only display name is available', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'custom_web_grok',
+      displayName: 'Grok',
+      metadata: {},
+    } as any);
+
+    expect(icon).toContain('google.com/s2/favicons');
+    expect(icon).toContain(encodeURIComponent('https://grok.com'));
+  });
+
   it('prefers display name sources in priority order', () => {
     // Metadata display name should win, otherwise execution or pending tool names.
     const execution = {
@@ -290,6 +302,13 @@ describe('toolDisplay utilities', () => {
     } as any);
 
     expect(displayName).toBe('ChatGPT');
+  });
+
+  it('resolves website context from stream window labels', () => {
+    const context = resolveWebsiteDisplayContext('Storybook Spring Park Wallpaper - Grok');
+
+    expect(context?.displayName).toBe('Grok');
+    expect(context?.faviconUrl).toContain(encodeURIComponent('https://grok.com'));
   });
 
   it('resolves browser favicon from stream label metadata when url is unavailable', () => {

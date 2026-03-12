@@ -10,6 +10,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 
+import { resolveWebsiteDisplayContext } from '../chat/utils/toolDisplay';
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { LiveStreamWindow } from '../chat/live-stream/LiveStreamWindow';
 
@@ -149,6 +150,34 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
 
   // Prefer store data once available (more up-to-date), use direct data only for initial render
   const liveEntry = storeEntry ?? directData;
+  const browserWebsiteContext = useMemo(() => {
+    if (!liveEntry) {
+      return null;
+    }
+    const appId = typeof liveEntry.appId === 'string' ? liveEntry.appId.toLowerCase() : '';
+    const appName = typeof liveEntry.appName === 'string' ? liveEntry.appName.toLowerCase() : '';
+    const looksLikeBrowserApp =
+      appId.includes('chrome') ||
+      appId.includes('safari') ||
+      appId.includes('firefox') ||
+      appId.includes('edge') ||
+      appName.includes('browser') ||
+      appName.includes('chrome') ||
+      appName.includes('safari') ||
+      appName.includes('firefox') ||
+      appName.includes('edge');
+    if (!looksLikeBrowserApp) {
+      return null;
+    }
+    return resolveWebsiteDisplayContext(liveEntry.tabName, liveEntry.windowName, liveEntry.appName);
+  }, [liveEntry]);
+  const overlayIcon = useMemo(() => {
+    const appIcon =
+      liveEntry && typeof liveEntry.appIcon === 'string' && liveEntry.appIcon.trim().length > 0
+        ? liveEntry.appIcon.trim()
+        : null;
+    return browserWebsiteContext?.faviconUrl ?? appIcon;
+  }, [browserWebsiteContext, liveEntry]);
 
   // Handle click - open stream in main app (closes overlay and shows stream fullscreen)
   const handleClick = useCallback(() => {
@@ -190,9 +219,9 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
       onMouseEnter={() => setIgnoreMouse(false)}
       onMouseLeave={() => setIgnoreMouse(true)}
     >
-      {typeof liveEntry.appIcon === 'string' && liveEntry.appIcon.trim().length > 0 ? (
+      {overlayIcon ? (
         <div className="pointer-events-none absolute left-1.5 top-1.5 z-20 rounded-md border border-slate-700/80 bg-slate-900/90 p-1 shadow-sm">
-          <img src={liveEntry.appIcon} alt="" className="h-4 w-4 object-contain" />
+          <img src={overlayIcon} alt="" className="h-4 w-4 object-contain" />
         </div>
       ) : null}
       <LiveStreamWindow event={liveEntry} variant="preview" showControls={false} compact={true} />

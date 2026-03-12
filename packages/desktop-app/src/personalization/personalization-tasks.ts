@@ -42,7 +42,7 @@ const REFRESH_TASK_DESCRIPTION =
 const DAILY_GLINT_TASK_NAME = 'Daily Glint';
 const DAILY_GLINT_TASK_DESCRIPTION =
   'Run Myra once a day in Autopilot mode to refresh personalized backgrounds and music.';
-const LEGACY_PERSONALIZATION_REFRESH_KINDS = ['background', 'music', 'tasks'] as const;
+const PREVIOUS_PERSONALIZATION_REFRESH_KINDS = ['background', 'music', 'tasks'] as const;
 let ensureGlintTasksPromise: Promise<{
   refreshTaskId: string;
   dailyTaskId: string;
@@ -98,9 +98,10 @@ Output contract (strict):
 - Generate exactly 3 new home music items and save them with p1_system action="update_home_music".
 
 Provider auth and parallelization contract (strict):
-- Before any generation/edit actions, run a single parallel provider preflight with \`p1_system_execute_tools\` and \`waitForResults: true\` across the providers you will use in this run (at minimum: custom_web_chatgpt, custom_web_gemini, custom_web_grok, custom_web_suno) using each tool's currently supported lightweight action (\`open\` where available, otherwise \`send_message\`).
-- Parse the preflight results. For every provider that reports not logged in/signed out/needs auth, run a second \`p1_system_execute_tools\` call to perform provider login actions for all blocked providers in parallel (use \`login_with_google\` where supported), then retry the first generation call once for those providers.
-- After providers are ready, run image/music/video generation/edit calls via \`p1_system_execute_tools\` in parallel whenever the calls are independent.
+- Before any generation/edit actions, run a single parallel provider preflight with \`p1_system\` action=\`execute_tools\` and \`waitForResults: true\` across the providers you will use in this run (at minimum: custom_web_chatgpt, custom_web_gemini, custom_web_grok, custom_web_suno) using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`open\`, custom_web_suno=\`open\`.
+- Canonical ChatGPT/Gemini action policy: use \`send_message\` for preflight and generation, and use \`login_with_google\` only when blocked by auth.
+- Parse the preflight results. For every provider that reports not logged in/signed out/needs auth, run a second \`p1_system\` action=\`execute_tools\` call to perform provider login actions for all blocked providers in parallel (use \`login_with_google\` where supported), then retry the first generation call once for those providers.
+- After providers are ready, run image/music/video generation/edit calls via \`p1_system\` action=\`execute_tools\` in parallel whenever the calls are independent.
 - For fire-and-forget parallel calls, use returned \`toolExecutionId\` values and monitor completion with \`p1_system\` action="wait" (\`tool_execution_id\`) followed by \`p1_system\` action="view_tool_result" (\`toolExecutionId\`).
 
 Background goals:
@@ -112,7 +113,7 @@ Background goals:
 - Express food and restaurant ideas as playful/funny visual concepts (for example stylized scenes of the user with the dish) instead of DoorDash/Yelp tasks.
 - Include at least 1 animated background/video variant when motion improves the concept.
 - Avoid text overlays, CTA copy, logos, and watermark-like artifacts.
-- If a provider tab/window was opened for generation, close it after assets are saved.
+- If a provider tab/window was opened for generation, close it with p1_browser action="close_tab" after assets are saved.
 
 Music goals:
 - Match the user's taste signals and current interests.
@@ -135,12 +136,12 @@ const hasCategory = (task: TaskRecord, category: string): boolean =>
 const isSystemTaskKeyMatch = (task: TaskRecord, key: string): boolean =>
   task.isSystemTask === true && normalizeSystemTaskKey(task.systemTaskKey) === key.toLowerCase();
 
-const isLegacyRefreshTask = (task: TaskRecord): boolean =>
+const isPreviousRefreshTask = (task: TaskRecord): boolean =>
   hasCategory(task, PERSONALIZATION_REFRESH_CATEGORY) &&
-  LEGACY_PERSONALIZATION_REFRESH_KINDS.some(kind => hasCategory(task, kind));
+  PREVIOUS_PERSONALIZATION_REFRESH_KINDS.some(kind => hasCategory(task, kind));
 
 const isOnDemandRefreshTask = (task: TaskRecord): boolean => {
-  if (isLegacyRefreshTask(task)) {
+  if (isPreviousRefreshTask(task)) {
     return false;
   }
   if (isSystemTaskKeyMatch(task, PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY)) {
@@ -206,9 +207,9 @@ const sortTasksByRecency = (left: TaskRecord, right: TaskRecord) => {
   return right.id.localeCompare(left.id);
 };
 
-async function deleteLegacyRefreshTasks(tasks: TaskRecord[]): Promise<void> {
+async function deletePreviousRefreshTasks(tasks: TaskRecord[]): Promise<void> {
   for (const task of tasks) {
-    if (!task.id || !isLegacyRefreshTask(task)) {
+    if (!task.id || !isPreviousRefreshTask(task)) {
       continue;
     }
 
@@ -218,12 +219,12 @@ async function deleteLegacyRefreshTasks(tasks: TaskRecord[]): Promise<void> {
         action: 'delete',
         taskId: task.id,
       },
-      x_aglit_ai_tool_reason: 'UI: Delete legacy personalization refresh task',
+      x_aglit_ai_tool_reason: 'UI: Delete previous personalization refresh task',
     });
 
     if (!deleteResult.success) {
       throw new Error(
-        deleteResult.error || `Failed to delete legacy personalization refresh task ${task.id}.`
+        deleteResult.error || `Failed to delete previous personalization refresh task ${task.id}.`
       );
     }
   }
@@ -372,7 +373,7 @@ async function ensureGlintTasks(
     ? (((listResult.data as { tasks?: unknown[] }).tasks ?? []) as TaskRecord[])
     : [];
 
-  await deleteLegacyRefreshTasks(existingTasks);
+  await deletePreviousRefreshTasks(existingTasks);
 
   const existingRefreshTask = await keepLatestTaskAndDeleteDuplicates(
     existingTasks,

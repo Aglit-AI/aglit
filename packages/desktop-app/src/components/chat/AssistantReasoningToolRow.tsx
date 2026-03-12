@@ -151,11 +151,12 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   const toolName = typeof row.tool?.toolName === 'string' ? row.tool.toolName : '';
   const specialSystemIcon = toolName ? getSpecialSystemIcon(toolName) : null;
   const coreToolGlyph = resolveCoreToolPillGlyph(toolName);
+  const resolvedToolIcon = resolveToolAppIcon(row.tool, pendingToolApproval);
   const toolIcon =
     specialSystemIcon || coreToolGlyph
       ? null
-      : resolveToolAppIcon(row.tool, pendingToolApproval) ||
-        row.streamIcon ||
+      : row.streamIcon ||
+        resolvedToolIcon ||
         row.stream?.appIcon ||
         null;
   const actionLabel = resolveToolOperationLabel(row.tool);

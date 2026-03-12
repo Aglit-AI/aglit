@@ -225,6 +225,8 @@ const WEBSITE_LABEL_HINTS: Array<{ match: string; label: string; domain: string 
   { match: 'chatgpt', label: 'ChatGPT', domain: 'chatgpt.com' },
   { match: 'openai', label: 'OpenAI', domain: 'openai.com' },
   { match: 'gemini', label: 'Gemini', domain: 'gemini.google.com' },
+  { match: 'grok', label: 'Grok', domain: 'grok.com' },
+  { match: 'suno', label: 'Suno', domain: 'suno.com' },
   { match: 'github', label: 'GitHub', domain: 'github.com' },
   { match: 'youtube', label: 'YouTube', domain: 'youtube.com' },
   { match: 'linkedin', label: 'LinkedIn', domain: 'linkedin.com' },
@@ -854,6 +856,88 @@ const resolveWebsiteDisplayNameFromIcon = (iconSrc?: string | null): string | nu
   return null;
 };
 
+export type WebsiteDisplayContext = {
+  displayName: string;
+  domain: string | null;
+  faviconUrl: string | null;
+};
+
+const resolveWebsiteDisplayContextFromUnknown = (
+  value: unknown,
+  visited: Set<object>,
+  depth: number
+): WebsiteDisplayContext | null => {
+  if (depth > 4 || value == null) {
+    return null;
+  }
+
+  if (typeof value === 'string') {
+    const host = extractHostFromWebsiteValue(value);
+    if (host) {
+      return {
+        displayName: resolveWebsiteDisplayNameFromHost(host),
+        domain: host,
+        faviconUrl: resolveWebsiteFaviconUrl(host),
+      };
+    }
+    const hint = resolveWebsiteHintFromValue(value);
+    if (hint) {
+      return {
+        displayName: hint.label,
+        domain: hint.domain,
+        faviconUrl: resolveWebsiteFaviconUrl(hint.domain),
+      };
+    }
+    return null;
+  }
+
+  if (typeof value !== 'object') {
+    return null;
+  }
+
+  if (visited.has(value)) {
+    return null;
+  }
+  visited.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const resolved = resolveWebsiteDisplayContextFromUnknown(item, visited, depth + 1);
+      if (resolved) {
+        return resolved;
+      }
+    }
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  for (const key of WEBSITE_HINT_KEYS) {
+    const resolved = resolveWebsiteDisplayContextFromUnknown(record[key], visited, depth + 1);
+    if (resolved) {
+      return resolved;
+    }
+  }
+
+  for (const nestedValue of Object.values(record)) {
+    const resolved = resolveWebsiteDisplayContextFromUnknown(nestedValue, visited, depth + 1);
+    if (resolved) {
+      return resolved;
+    }
+  }
+
+  return null;
+};
+
+export const resolveWebsiteDisplayContext = (...values: unknown[]): WebsiteDisplayContext | null => {
+  for (const value of values) {
+    const resolved = resolveWebsiteDisplayContextFromUnknown(value, new Set<object>(), 0);
+    if (resolved) {
+      return resolved;
+    }
+  }
+  return null;
+};
+
 const resolveKnownProviderIcon = (value?: string | null): string | null => {
   if (!value || typeof value !== 'string') {
     return null;
@@ -867,6 +951,12 @@ const resolveKnownProviderIcon = (value?: string | null): string | null => {
   }
   if (normalized.includes('gemini')) {
     return resolveWebsiteFaviconUrl('gemini.google.com');
+  }
+  if (normalized.includes('grok')) {
+    return resolveWebsiteFaviconUrl('grok.com');
+  }
+  if (normalized.includes('suno')) {
+    return resolveWebsiteFaviconUrl('suno.com');
   }
   return null;
 };

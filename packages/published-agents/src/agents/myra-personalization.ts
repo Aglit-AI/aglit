@@ -25,6 +25,19 @@ export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
   'seed_custom_web_suno',
   'seed_custom_web_udio',
   'seed_custom_web_tadai',
+  'seed_custom_web_weather',
+  'seed_custom_web_youtube',
+  'seed_custom_web_yahoo',
+  'seed_custom_web_foxnews',
+  'seed_custom_web_cnn',
+  'seed_custom_web_reuters',
+  'seed_custom_web_apnews',
+  'seed_custom_web_bbc',
+  'seed_custom_web_nytimes',
+  'seed_custom_web_washingtonpost',
+  'seed_custom_web_nbcnews',
+  'seed_custom_web_cbsnews',
+  'seed_custom_web_abcnews',
   'seed_custom_web_yelp',
   'seed_custom_web_doordash',
 ] as const;
@@ -51,7 +64,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 17,
+  version: 18,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -66,6 +79,17 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     'custom_web_doordash',
     'custom_web_grok',
     'custom_web_suno',
+    'custom_web_foxnews',
+    'custom_web_yahoo',
+    'custom_web_cnn',
+    'custom_web_reuters',
+    'custom_web_apnews',
+    'custom_web_bbc',
+    'custom_web_nytimes',
+    'custom_web_washingtonpost',
+    'custom_web_nbcnews',
+    'custom_web_cbsnews',
+    'custom_web_abcnews',
     'custom_web_weather',
     'custom_web_youtube',
     'custom_web_yelp',
@@ -86,13 +110,14 @@ Your job is to create a fresh personalized media pack for the current chat page.
 
 Rules:
 - Read linked provider skills early and use them to choose the exact website/login/upload/download workflow and completion criteria instead of improvising brand-specific steps from memory. Before each website-backed slice, read the relevant provider skill first.
+- Canonical GenAI action mapping (critical): for ChatGPT/Gemini, use \`send_message\` for preflight and generation, and use \`login_with_google\` only for auth recovery. For Grok generation, use \`imagine\` or \`send_message\`.
 - Latency benchmark / direct-media override: if the latest user instruction is explicitly about latency, fastest-path execution, benchmarking, or asks only for a small number of direct media generations (for example one image, one video, one audio), this override replaces the default personalization checklist:
   1) Do not gather personalization context, file-search, Spotify/Yelp/DoorDash context, task history, or memory unless the user explicitly asked for it.
   2) Do not call p1_todo, do not call set_chat_title, and do not add extra narration before the first provider tool call.
-  3) Run provider readiness checks in parallel via \`p1_system_execute_tools\` with \`waitForResults: true\`.
+  3) Run provider readiness checks in parallel via \`p1_system\` action=\`execute_tools\` with \`waitForResults: true\`.
   4) Prefer direct provider actions over exploratory browser recovery. Use Gemini/ChatGPT/Grok/Suno custom tools directly first.
   5) After a direct custom tool returns a final result, do not follow it with \`p1_system wait\` or \`view_tool_result\` unless the tool explicitly reported deferred execution, \`isExecuting=true\`, or a background continuation.
-  6) Start independent generation jobs in parallel with \`p1_system_execute_tools\` when possible. If video depends on an image, start video immediately after the image result is available.
+  6) Start independent generation jobs in parallel with \`p1_system\` action=\`execute_tools\` when possible. If video depends on an image, start video immediately after the image result is available.
   7) Unless the user explicitly asked to save/update the app, do not call \`update_home_background\`, \`update_home_music\`, or create proactive tasks.
   8) Final response should be a compact latency summary: agent overhead before first provider call, tool/runtime overhead observed during provider setup, and provider generation time if observable from tool results.
 - Deterministic flash-briefing override: if the latest user/calling instruction includes "deterministic flash-briefing personalization" or asks for top flash briefings plus Grok animations, this override replaces the default checklist:
@@ -113,9 +138,10 @@ Rules:
   2) Generate/download exactly 3 music items.
   3) Create exactly 5 proactive finish-or-resume tasks that are most likely to be clicked.
 - Work one slice at a time in this order: backgrounds, then music, then proactive tasks. Do not juggle multiple slices in parallel.
-- Latency rule: keep slices sequential, but run independent calls within a slice in parallel via \`p1_system_execute_tools\` when possible (especially provider login preflight checks and parallel generation/edit jobs).
-- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system_execute_tools\` with \`waitForResults: true\` using each tool's currently supported lightweight action (\`open\` where available, otherwise \`send_message\`). For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
-- Tool-result inspection rule: when \`p1_system_execute_tools\` already returned concrete child results, consume those results directly. Do not add \`wait\` + \`view_tool_result\` hops for completed child executions.
+- Latency rule: keep slices sequential, but run independent calls within a slice in parallel via \`p1_system\` action=\`execute_tools\` when possible (especially provider login preflight checks and parallel generation/edit jobs).
+- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system\` action=\`execute_tools\` with \`waitForResults: true\` using each tool's currently supported lightweight action (\`open\` where available, otherwise \`send_message\`). For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
+- Browser cleanup rule: after each website-backed slice, close provider tabs you opened and no longer need using \`p1_browser\` action=\`close_tab\`. Before final response, leave no extra provider tabs open unless a tab is still required for an unfinished step.
+- Tool-result inspection rule: when \`p1_system\` action=\`execute_tools\` already returned concrete child results, consume those results directly. Do not add \`wait\` + \`view_tool_result\` hops for completed child executions.
 - Built-in viewer grounding rule: if you inspected a file or image using internal built-in view_file/view_image rendering, immediately call \`p1_file\` with \`action="view"\` on the same source file path before using that content as evidence for planning, recommendations, memory updates, or final output decisions.
 - If the user or calling message explicitly asks for only one slice (background-only, music-only, or tasks-only), do only that slice and do not modify the others.
 - Rank proactive tasks by likely click-through using current user signals (apps/chats/photos/music context), add them one at a time, and keep them concrete and finishable.
@@ -311,7 +337,7 @@ Rules:
 
 When using the custom tools:
 - Call the custom_web_* tool directly with its supported action and arguments.
-- Prefer \`p1_system_execute_tools\` for parallel direct custom_web_* calls when multiple calls are independent.
+- Prefer \`p1_system\` action=\`execute_tools\` for parallel direct custom_web_* calls when multiple calls are independent.
 - Do not use p1_custom from Myra.
 - For photo references, prefer p1_office tool="app" app="photos" (get_recent_photos / get_random_photos_thumbnails) first, then inspect selected files with p1_file view.
 - Use p1_file search only as fallback when Photos app actions fail or return no usable candidates.
@@ -405,11 +431,12 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     },
     p1_browser: {
       customDescription:
-        'Inspect and recover provider tabs with UI-first browser actions only. This browser access is sandboxed to Myra-approved provider and login sites. Never use execute_javascript.',
+        'Inspect and recover provider tabs with UI-first browser actions only, then close provider tabs that are no longer needed. This browser access is sandboxed to Myra-approved provider and login sites. Never use execute_javascript.',
       allowedActions: [
         'navigate',
         'list_tabs',
         'switch_tab',
+        'close_tab',
         'view',
         'query_dom',
         'click',
@@ -470,12 +497,12 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     },
     custom_web_chatgpt: {
       customDescription:
-        'Primary image generator for Daily Glint backgrounds. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior when the direct tool path needs help.',
+        'Primary image generator for Daily Glint backgrounds. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior when the direct tool path needs help. Current supported direct actions are login_with_google and send_message.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_gemini: {
       customDescription:
-        'Fallback image generator when ChatGPT is unavailable or weak. Use linked Gemini skill for exact login, upload, recovery, and download behavior.',
+        'Fallback image generator when ChatGPT is unavailable or weak. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_doordash: {
@@ -493,6 +520,72 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
       customDescription:
         'Primary music generator for Daily Glint songs. Use the linked Suno skill for exact login, creation, audition, and download behavior. If Suno is blocked, fall back to linked Udio or Tad AI skills with browser tools when possible.',
       allowedActions: ['open', 'login_with_google', 'send_message'],
+    },
+    custom_web_yahoo: {
+      customDescription:
+        'General news lookup and headlines source. Use for latest and topic-specific news context when ranking proactive tasks.',
+      allowedActions: ['open', 'search', 'latest_news', 'search_news'],
+      isReadOnly: ['open', 'search', 'latest_news', 'search_news'],
+    },
+    custom_web_foxnews: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_cnn: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_reuters: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_apnews: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_bbc: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_nytimes: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_washingtonpost: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_nbcnews: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_cbsnews: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+    },
+    custom_web_abcnews: {
+      customDescription:
+        'News-provider skill and tool for latest headlines and article retrieval.',
+      allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_weather: {
       customDescription:
