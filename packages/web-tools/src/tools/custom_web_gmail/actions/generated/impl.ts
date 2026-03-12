@@ -212,33 +212,67 @@ const escapeHtml = (value: string): string =>
     .replace(/\"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const parseRichBody = (body: string): { html: string; markdown: string; imagePaths: string[] } => {
-  const imagePaths: string[] = [];
+const htmlToPlainText = (html: string): string =>
+  String(html || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
 
-  const imagePattern = /!\[[^\]]*\]\(([^)]+)\)/g;
-  let withoutImages = body;
-  withoutImages = withoutImages.replace(imagePattern, (_match, imagePath) => {
-    const parsed = String(imagePath || '').trim();
-    if (parsed) imagePaths.push(parsed);
-    return '';
-  });
+type BodyRun = {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  linkUrl: string;
+  newline: boolean;
+};
 
-  let html = escapeHtml(withoutImages);
-  html = html.replace(/\*\*(.+?)\*\*/gs, '<b>$1</b>');
-  html = html.replace(/__(.+?)__/gs, '<b>$1</b>');
-  html = html.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<i>$2</i>');
-  html = html.replace(/(^|[^_])_([^_]+)_(?!_)/g, '$1<i>$2</i>');
-  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
-  html = html.replace(/\r?\n/g, '<br>');
+const parseBodyRuns = (value: unknown): BodyRun[] => {
+  if (!Array.isArray(value)) return [];
+  const runs: BodyRun[] = [];
+  for (const entry of value) {
+    const item = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    const text = typeof item.text === 'string' ? item.text : '';
+    const linkUrl = typeof item.linkUrl === 'string' ? item.linkUrl.trim() : '';
+    runs.push({
+      text,
+      bold: item.bold === true,
+      italic: item.italic === true,
+      linkUrl: /^https?:\/\//i.test(linkUrl) ? linkUrl : '',
+      newline: item.newline === true,
+    });
+  }
+  return runs;
+};
 
-  return { html, markdown: withoutImages, imagePaths };
+const renderBodyRuns = (runs: BodyRun[]): { html: string; plainText: string } => {
+  let html = '';
+  let plainText = '';
+  for (const run of runs) {
+    let segmentHtml = escapeHtml(run.text || '');
+    if (run.bold) segmentHtml = `<b>${segmentHtml}</b>`;
+    if (run.italic) segmentHtml = `<i>${segmentHtml}</i>`;
+    if (run.linkUrl) segmentHtml = `<a href="${escapeHtml(run.linkUrl)}">${segmentHtml}</a>`;
+    html += segmentHtml;
+    plainText += run.text || '';
+    if (run.newline) {
+      html += '<br>';
+      plainText += '\n';
+    }
+  }
+  return { html, plainText };
 };
 
 const setComposeBodyHtml = async (
   runtime: { runTool: any; sleep: any; unwrapToolResult: any },
   target: { tabId?: string | number; appId?: string },
   html: string,
-  markdown: string,
+  plainText: string,
   reasonPrefix: string
 ): Promise<{ applied: boolean; selector?: string; mode?: 'html' | 'text' }> => {
   const payload = await executeScript(
@@ -261,7 +295,7 @@ const setComposeBodyHtml = async (
         }
       };
       const html = ${JSON.stringify(html)};
-      const markdown = ${JSON.stringify(markdown)};
+      const plainText = ${JSON.stringify(plainText)};
       for (const selector of selectors) {
         const nodes = Array.from(document.querySelectorAll(selector));
         const node = nodes[nodes.length - 1];
@@ -277,74 +311,10 @@ const setComposeBodyHtml = async (
             return false;
           }
         };
-        const insertMarkdownWithExec = () => {
-          try {
-            const text = String(markdown || '');
-            if (!text) return false;
-            document.execCommand('selectAll', false);
-            document.execCommand('delete', false);
-
-            const lines = text.split(/\\r?\\n/);
-            for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-              let line = lines[lineIndex];
-              while (line.length > 0) {
-                const bold = line.match(/^\\*\\*([^*]+)\\*\\*/);
-                if (bold) {
-                  document.execCommand('bold', false);
-                  document.execCommand('insertText', false, bold[1]);
-                  document.execCommand('bold', false);
-                  line = line.slice(bold[0].length);
-                  continue;
-                }
-
-                const italicStar = line.match(/^\\*([^*]+)\\*/);
-                if (italicStar) {
-                  document.execCommand('italic', false);
-                  document.execCommand('insertText', false, italicStar[1]);
-                  document.execCommand('italic', false);
-                  line = line.slice(italicStar[0].length);
-                  continue;
-                }
-
-                const italicUnderscore = line.match(/^_([^_]+)_/);
-                if (italicUnderscore) {
-                  document.execCommand('italic', false);
-                  document.execCommand('insertText', false, italicUnderscore[1]);
-                  document.execCommand('italic', false);
-                  line = line.slice(italicUnderscore[0].length);
-                  continue;
-                }
-
-                const link = line.match(/^\\[([^\\]]+)\\]\\((https?:\\/\\/[^)]+)\\)/);
-                if (link) {
-                  document.execCommand('insertText', false, String(link[1]) + ' (' + String(link[2]) + ')');
-                  line = line.slice(link[0].length);
-                  continue;
-                }
-
-                const next = line.search(/(\\*\\*|\\*[^*]+\\*|_[^_]+_|\\[[^\\]]+\\]\\(https?:\\/\\/[^)]+\\))/);
-                if (next <= 0) {
-                  document.execCommand('insertText', false, line);
-                  line = '';
-                } else {
-                  const chunk = line.slice(0, next);
-                  document.execCommand('insertText', false, chunk);
-                  line = line.slice(next);
-                }
-              }
-              if (lineIndex < lines.length - 1) {
-                document.execCommand('insertLineBreak', false);
-              }
-            }
-
-            return true;
-          } catch {
-            return false;
-          }
-        };
         const insertAsPlainText = () => {
           try {
-            const plain = String(html || '').replace(/<br\\s*\\/?>/gi, '\\n').replace(/<[^>]+>/g, '');
+            const plain = String(plainText || '');
+            if (!plain) return false;
             const selected = document.execCommand('selectAll', false);
             const deleted = document.execCommand('delete', false);
             const inserted = document.execCommand('insertText', false, plain);
@@ -354,9 +324,8 @@ const setComposeBodyHtml = async (
           }
         };
         const insertedHtml = insertWithExecCommand();
-        const insertedMarkdown = insertedHtml ? false : insertMarkdownWithExec();
-        const insertedText = insertedHtml || insertedMarkdown ? false : insertAsPlainText();
-        if (!insertedHtml && !insertedMarkdown && !insertedText) {
+        const insertedText = insertedHtml ? false : insertAsPlainText();
+        if (!insertedHtml && !insertedText) {
           return { applied: false, selector };
         }
         node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
@@ -364,7 +333,7 @@ const setComposeBodyHtml = async (
         return {
           applied: true,
           selector,
-          mode: insertedHtml ? 'html' : insertedMarkdown ? 'html' : 'text',
+          mode: insertedHtml ? 'html' : 'text',
         };
       }
       return { applied: false };
@@ -436,12 +405,20 @@ export const runToolAction = async (
   const recipients = readStringArray(context.input, ['recipients'], ['to', 'recipient', 'email']);
   const to = recipients.length > 0 ? recipients.join(', ') : readString(context.input, ['to', 'recipient']);
   const subject = readString(context.input, ['subject']);
-  const body = readString(context.input, ['body']);
+  const bodyHtmlInput = readString(context.input, ['bodyHtml']);
+  const bodyTextInput = readString(context.input, ['bodyText']);
+  const bodyRuns = parseBodyRuns(context.input.bodyRuns);
+  const renderedBodyRuns = bodyRuns.length > 0 ? renderBodyRuns(bodyRuns) : undefined;
   const attachmentFiles = readStringArray(
     context.input,
     ['filePaths', 'attachments', 'imagePaths'],
     ['filePath', 'attachmentPath', 'imagePath']
   );
+  const fallbackBodyTextForTyping = bodyHtmlInput
+    ? bodyTextInput || htmlToPlainText(bodyHtmlInput)
+    : renderedBodyRuns
+      ? renderedBodyRuns.plainText
+      : bodyTextInput || '';
 
   if (context.action === 'view_inbox') {
     const opened = await navigate(buildMailboxUrl(accountIndex, 'inbox'), { accountIndex });
@@ -488,14 +465,30 @@ export const runToolAction = async (
     context.action === 'compose_email' ||
     context.action === 'send_email'
   ) {
-    const richBody = body ? parseRichBody(body) : { html: '', markdown: '', imagePaths: [] };
-    const allFiles = Array.from(new Set([...attachmentFiles, ...richBody.imagePaths]));
+    let composeBodyHtml = '';
+    let composeBodyText = '';
+    let bodyInputMode: 'body_html' | 'body_runs' | 'body_text' | 'none' = 'none';
+    if (bodyHtmlInput) {
+      composeBodyHtml = bodyHtmlInput;
+      composeBodyText = bodyTextInput || htmlToPlainText(bodyHtmlInput);
+      bodyInputMode = 'body_html';
+    } else if (renderedBodyRuns) {
+      composeBodyHtml = renderedBodyRuns.html;
+      composeBodyText = renderedBodyRuns.plainText;
+      bodyInputMode = 'body_runs';
+    } else if (bodyTextInput) {
+      composeBodyHtml = escapeHtml(bodyTextInput).replace(/\r?\n/g, '<br>');
+      composeBodyText = bodyTextInput;
+      bodyInputMode = 'body_text';
+    }
+
+    const allFiles = Array.from(new Set(attachmentFiles));
     const url = buildComposeUrl(accountIndex, to, subject, undefined);
     const result = await navigate(url, {
       accountIndex,
       to,
       subject,
-      bodyPresent: Boolean(body),
+      bodyPresent: Boolean(composeBodyHtml || composeBodyText),
       attachmentCount: allFiles.length,
     });
     const authIntervention = await maybeAuthIntervention(
@@ -507,12 +500,12 @@ export const runToolAction = async (
     let richBodyApplied = false;
     let bodySelector: string | undefined;
     let bodyMode: 'html' | 'text' | 'typed' | undefined;
-    if (body) {
+    if (composeBodyHtml || composeBodyText) {
       const applied = await setComposeBodyHtml(
         runtime,
         target,
-        richBody.html,
-        richBody.markdown,
+        composeBodyHtml,
+        composeBodyText,
         reasonPrefix
       );
       if (applied.applied) {
@@ -529,7 +522,7 @@ export const runToolAction = async (
             'div[role="textbox"]',
             'div[contenteditable="true"]',
           ],
-          body,
+          composeBodyText || fallbackBodyTextForTyping,
           `${reasonPrefix}: type email body`,
           false,
           false
@@ -567,6 +560,7 @@ export const runToolAction = async (
           richBodyApplied,
           bodySelector,
           bodyMode,
+          bodyInputMode,
           attachmentCount: allFiles.length,
           uploadedFiles,
           failedFiles,
@@ -582,6 +576,7 @@ export const runToolAction = async (
         richBodyApplied,
         bodySelector,
         bodyMode,
+        bodyInputMode,
         attachmentCount: allFiles.length,
         uploadedFiles,
         failedFiles,
@@ -611,12 +606,16 @@ export const runToolAction = async (
     }
 
     if (target.tabId === undefined) {
-      const opened = await navigate(buildComposeUrl(accountIndex, to, subject, body), {
-        accountIndex,
-      });
+      const opened = await navigate(
+        buildComposeUrl(accountIndex, to, subject, fallbackBodyTextForTyping || undefined),
+        {
+          accountIndex,
+        }
+      );
       const authIntervention = await maybeAuthIntervention(
         opened,
-        toNonEmptyString(opened.url) || buildComposeUrl(accountIndex, to, subject, body)
+        toNonEmptyString(opened.url) ||
+          buildComposeUrl(accountIndex, to, subject, fallbackBodyTextForTyping || undefined)
       );
       if (authIntervention) return authIntervention;
       target = {
@@ -666,12 +665,12 @@ export const runToolAction = async (
     );
     if (authIntervention) return authIntervention;
 
-    if (context.action === 'draft_reply' && body) {
+    if (context.action === 'draft_reply' && fallbackBodyTextForTyping) {
       const clicked = await typeIntoSelectors(
         runtime,
         target,
         ['div[aria-label*="reply" i]', 'div[role="textbox"]', 'div[contenteditable="true"]'],
-        body,
+        fallbackBodyTextForTyping,
         `${reasonPrefix}: draft reply`,
         false,
         false
