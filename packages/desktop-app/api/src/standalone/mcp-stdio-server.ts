@@ -899,6 +899,7 @@ function setupMCPHandlers(server: Server) {
             },
             _meta: {
               userId: '3p-integration',
+              source: 'mcp_stdio',
               sessionId: mcpSessionId,
               conversationSessionId: mcpSessionId,
               sessionPath: effectiveSessionPath,

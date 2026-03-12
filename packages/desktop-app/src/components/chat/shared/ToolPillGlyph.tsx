@@ -5,7 +5,6 @@ import {
   Bug,
   CalendarClock,
   FileText,
-  Globe,
   Image,
   Layers,
   ListChecks,
@@ -41,8 +40,10 @@ export const resolveCoreToolPillGlyph = (
   if (normalized === 'p1_custom' || normalized.startsWith('p1_custom_')) {
     return null;
   }
+  // Browser pills should prefer resolved site favicon when available.
+  // Returning null here lets callers fall back to resolveToolAppIcon().
   if (normalized.startsWith('p1_browser_') || normalized === 'p1_browser') {
-    return <Globe className={className} aria-hidden="true" />;
+    return null;
   }
   if (
     normalized.startsWith('p1_terminal_') ||

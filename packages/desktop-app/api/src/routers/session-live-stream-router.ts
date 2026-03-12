@@ -71,6 +71,110 @@ const parseBooleanFlag = (value: unknown, defaultValue: boolean): boolean => {
   return defaultValue;
 };
 
+const PHOTO_STREAM_ICON_FALLBACK = (() => {
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+      <defs>
+        <radialGradient id="center" cx="50%" cy="50%" r="55%">
+          <stop offset="0%" stop-color="#f8fafc" />
+          <stop offset="100%" stop-color="#fde68a" />
+        </radialGradient>
+      </defs>
+      <rect width="48" height="48" rx="12" fill="#0f172a" />
+      <g transform="translate(24 24)">
+        <ellipse rx="6" ry="14" fill="#ec4899" />
+        <ellipse rx="6" ry="14" transform="rotate(45)" fill="#f97316" />
+        <ellipse rx="6" ry="14" transform="rotate(90)" fill="#eab308" />
+        <ellipse rx="6" ry="14" transform="rotate(135)" fill="#22c55e" />
+      </g>
+      <circle cx="24" cy="24" r="6" fill="url(#center)" />
+    </svg>
+  `;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+})();
+
+const PHOTO_ACTION_REASON_MAP: Record<string, string> = {
+  get_recent_photos: 'Get recent photos',
+  get_random_photos: 'Get random photos',
+  get_random_photos_thumbnails: 'Get random photo thumbnails',
+  search: 'Search photos',
+  search_photos: 'Search photos',
+  list: 'List photos',
+};
+
+const isOfficePhotoStream = (snapshot: LiveStream): boolean =>
+  snapshot.appId === 'file' &&
+  typeof snapshot.streamId === 'string' &&
+  snapshot.streamId.startsWith('photo-');
+
+const normalizeOfficePhotoReason = (annotation: NonNullable<LiveStream['annotations']>[number]) => {
+  const action =
+    typeof annotation.action === 'string' && annotation.action.trim().length > 0
+      ? annotation.action.trim()
+      : null;
+  const fallbackReason =
+    action && PHOTO_ACTION_REASON_MAP[action] ? PHOTO_ACTION_REASON_MAP[action] : 'View photo';
+  const existingReason =
+    typeof annotation.toolReason === 'string' && annotation.toolReason.trim().length > 0
+      ? annotation.toolReason.trim()
+      : '';
+  const reasonBase =
+    existingReason.toLowerCase() === 'view photo' || existingReason.length === 0
+      ? fallbackReason
+      : existingReason;
+  return reasonBase.toLowerCase().startsWith('office:') ? reasonBase : `Office: ${reasonBase}`;
+};
+
+const normalizeOfficePhotoSnapshot = (snapshot: LiveStream): LiveStream => {
+  if (!isOfficePhotoStream(snapshot)) {
+    return snapshot;
+  }
+
+  let changed = false;
+  const normalizedAppName =
+    typeof snapshot.appName === 'string' && snapshot.appName.trim().toLowerCase() === 'photo'
+      ? 'Photos'
+      : snapshot.appName;
+  if (normalizedAppName !== snapshot.appName) {
+    changed = true;
+  }
+
+  const normalizedAppIcon =
+    typeof snapshot.appIcon === 'string' && snapshot.appIcon.trim().length > 0
+      ? snapshot.appIcon
+      : PHOTO_STREAM_ICON_FALLBACK;
+  if (normalizedAppIcon !== snapshot.appIcon) {
+    changed = true;
+  }
+
+  const normalizedAnnotations = Array.isArray(snapshot.annotations)
+    ? snapshot.annotations.map(annotation => {
+        const normalizedReason = normalizeOfficePhotoReason(annotation);
+        const existingReason =
+          typeof annotation.toolReason === 'string' ? annotation.toolReason.trim() : '';
+        if (normalizedReason === existingReason) {
+          return annotation;
+        }
+        changed = true;
+        return {
+          ...annotation,
+          toolReason: normalizedReason,
+        };
+      })
+    : snapshot.annotations;
+
+  if (!changed) {
+    return snapshot;
+  }
+
+  return {
+    ...snapshot,
+    appName: normalizedAppName,
+    appIcon: normalizedAppIcon,
+    annotations: normalizedAnnotations,
+  };
+};
+
 const applyEventWindowing = (
   events: LiveStream[],
   options: { sinceTimestamp: number | null; tail: number | null }
@@ -103,6 +207,90 @@ const filterSnapshotsByAppId = (
   }
   return filtered;
 };
+
+const normalizeAssetPathForRequest = (
+  value: string,
+  requestedAgentId: string,
+  sessionId: string
+): string => {
+  if (!value) {
+    return value;
+  }
+
+  // Re-scope session-assets URLs to the requested agent so remote-access
+  // middleware does not reject cross-agent asset paths.
+  const scopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (scopedMatch) {
+    const [, sourceAgentId, rawSessionId, remainder] = scopedMatch;
+    let decodedSessionId = rawSessionId;
+    try {
+      decodedSessionId = decodeURIComponent(rawSessionId);
+    } catch {
+      decodedSessionId = rawSessionId;
+    }
+    if (decodedSessionId === sessionId && sourceAgentId !== requestedAgentId) {
+      return `/session-assets/${encodeURIComponent(requestedAgentId)}/${rawSessionId}/${remainder}`;
+    }
+    return value;
+  }
+
+  // Absolute host paths cannot be fetched by the browser directly; route through
+  // session-assets host-file proxy for safe access.
+  if (path.isAbsolute(value) && !value.startsWith('/session-assets/')) {
+    return `/session-assets/${encodeURIComponent(requestedAgentId)}/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(value)}`;
+  }
+
+  return value;
+};
+
+const normalizeSnapshotForRequest = (
+  snapshot: LiveStream,
+  requestedAgentId: string,
+  sessionId: string
+): LiveStream => {
+  const normalizedOfficeSnapshot = normalizeOfficePhotoSnapshot(snapshot);
+  let changed = normalizedOfficeSnapshot !== snapshot;
+  const normalizedFrames = Array.isArray(normalizedOfficeSnapshot.frames)
+    ? normalizedOfficeSnapshot.frames.map(frame => {
+        if (!frame || typeof frame !== 'object') {
+          return frame;
+        }
+        const record = frame as unknown as { path?: string } & Record<string, unknown>;
+        if (typeof record.path !== 'string' || record.path.length === 0) {
+          return frame;
+        }
+        const normalizedPath = normalizeAssetPathForRequest(
+          record.path,
+          requestedAgentId,
+          sessionId
+        );
+        if (normalizedPath === record.path) {
+          return frame;
+        }
+        changed = true;
+        return {
+          ...record,
+          path: normalizedPath,
+        } as typeof frame;
+      })
+    : normalizedOfficeSnapshot.frames;
+
+  if (!changed) {
+    return snapshot;
+  }
+
+  return {
+    ...normalizedOfficeSnapshot,
+    frames: normalizedFrames,
+  };
+};
+
+const normalizeEventsForRequest = (
+  events: LiveStream[],
+  requestedAgentId: string,
+  sessionId: string
+): LiveStream[] =>
+  events.map(event => normalizeSnapshotForRequest(event, requestedAgentId, sessionId));
 
 const normalizeAgentId = (value: string): string => value.trim();
 
@@ -324,7 +512,8 @@ const mergeSnapshotEntry = (existing: LiveStream, incoming: LiveStream): LiveStr
 const mergeSnapshotsAcrossAgents = (
   liveStreamStateService: StreamStateRepository,
   agentCandidates: string[],
-  sessionId: string
+  sessionId: string,
+  requestedAgentId: string
 ): Record<string, LiveStream> => {
   const merged = new Map<string, LiveStream>();
   for (const candidateAgentId of agentCandidates) {
@@ -340,7 +529,11 @@ const mergeSnapshotsAcrossAgents = (
     }
   }
 
-  return Object.fromEntries(merged.entries());
+  const normalizedEntries = Array.from(merged.entries()).map(([streamId, snapshot]) => [
+    streamId,
+    normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId),
+  ]);
+  return Object.fromEntries(normalizedEntries);
 };
 
 export function createSessionLiveStreamRouter(
@@ -376,13 +569,17 @@ export function createSessionLiveStreamRouter(
     const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
 
     const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
-    const events = mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId);
+    const events = normalizeEventsForRequest(
+      mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId),
+      agentId,
+      sessionId
+    );
     const windowedEvents = applyEventWindowing(events, { sinceTimestamp, tail });
 
     // Use loadStateWithFrames to include frame history for visual streams (desktop, browser, app)
     const snapshots =
       includeSnapshots && liveStreamStateService
-        ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId)
+        ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId, agentId)
         : null;
 
     const requestedStreamId =
@@ -469,11 +666,15 @@ export function createSessionLiveStreamRouter(
       const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
 
       const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
-      const events = mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId);
+      const events = normalizeEventsForRequest(
+        mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId),
+        agentId,
+        sessionId
+      );
       const windowedEvents = applyEventWindowing(events, { sinceTimestamp, tail });
       const snapshots =
         includeSnapshots && liveStreamStateService
-          ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId)
+          ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId, agentId)
           : null;
 
       const filteredEvents = filterByAppId(windowedEvents, appId);

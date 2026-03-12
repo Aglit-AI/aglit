@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
@@ -195,13 +196,101 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => {};
 
 type LiveStreamSnapshot = Record<string, unknown>;
+type SnapshotAnnotation = {
+  action?: unknown;
+  toolReason?: unknown;
+  [key: string]: unknown;
+};
 
 const LIVE_STREAM_STATE_SEGMENTS = ['live-streams', 'state.json'] as const;
+const HOST_FILE_SEGMENT = 'host-file' as const;
+const PHOTO_STREAM_ICON_FALLBACK = (() => {
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+      <defs>
+        <radialGradient id="center" cx="50%" cy="50%" r="55%">
+          <stop offset="0%" stop-color="#f8fafc" />
+          <stop offset="100%" stop-color="#fde68a" />
+        </radialGradient>
+      </defs>
+      <rect width="48" height="48" rx="12" fill="#0f172a" />
+      <g transform="translate(24 24)">
+        <ellipse rx="6" ry="14" fill="#ec4899" />
+        <ellipse rx="6" ry="14" transform="rotate(45)" fill="#f97316" />
+        <ellipse rx="6" ry="14" transform="rotate(90)" fill="#eab308" />
+        <ellipse rx="6" ry="14" transform="rotate(135)" fill="#22c55e" />
+      </g>
+      <circle cx="24" cy="24" r="6" fill="url(#center)" />
+    </svg>
+  `;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+})();
+const PHOTO_ACTION_REASON_MAP: Record<string, string> = {
+  get_recent_photos: 'Get recent photos',
+  get_random_photos: 'Get random photos',
+  get_random_photos_thumbnails: 'Get random photo thumbnails',
+  search: 'Search photos',
+  search_photos: 'Search photos',
+  list: 'List photos',
+};
+const isSnapshotAnnotation = (value: unknown): value is SnapshotAnnotation =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const normalizeOfficePhotoAnnotationReason = (annotation: SnapshotAnnotation): string => {
+  const action =
+    typeof annotation.action === 'string' && annotation.action.trim().length > 0
+      ? annotation.action.trim()
+      : null;
+  const fallbackReason =
+    action && PHOTO_ACTION_REASON_MAP[action] ? PHOTO_ACTION_REASON_MAP[action] : 'View photo';
+  const existingReason =
+    typeof annotation.toolReason === 'string' && annotation.toolReason.trim().length > 0
+      ? annotation.toolReason.trim()
+      : '';
+  const reasonBase =
+    existingReason.toLowerCase() === 'view photo' || existingReason.length === 0
+      ? fallbackReason
+      : existingReason;
+  return reasonBase.toLowerCase().startsWith('office:') ? reasonBase : `Office: ${reasonBase}`;
+};
 
 const isLiveStreamStateRequest = (segments: string[]): boolean =>
   segments.length === LIVE_STREAM_STATE_SEGMENTS.length &&
   segments[0] === LIVE_STREAM_STATE_SEGMENTS[0] &&
   segments[1] === LIVE_STREAM_STATE_SEGMENTS[1];
+
+const isHostFileRequest = (segments: string[]): boolean =>
+  segments.length === 1 && segments[0] === HOST_FILE_SEGMENT;
+
+const isPathWithinRoot = (targetPath: string, rootPath: string): boolean =>
+  targetPath === rootPath || targetPath.startsWith(`${rootPath}${path.sep}`);
+
+const resolveHostFilePath = (req: Request): string | null => {
+  const rawPath =
+    typeof req.query.path === 'string'
+      ? req.query.path
+      : Array.isArray(req.query.path) && typeof req.query.path[0] === 'string'
+        ? req.query.path[0]
+        : null;
+  if (!rawPath) {
+    return null;
+  }
+  return path.resolve(rawPath);
+};
+
+const isAllowedHostFilePath = (
+  candidatePath: string,
+  storageManager: FileStorageManager
+): boolean => {
+  const homeDir = os.homedir();
+  const allowedRoots = [
+    path.resolve(storageManager.userDataPath, 'agents'),
+    path.resolve(homeDir, 'Pictures'),
+    path.resolve(homeDir, 'Downloads'),
+    path.resolve(homeDir, 'Desktop'),
+  ];
+
+  return allowedRoots.some(root => isPathWithinRoot(candidatePath, root));
+};
 
 const readSnapshotTime = (entry: LiveStreamSnapshot): number => {
   const updatedAt = entry.updatedAt;
@@ -303,6 +392,109 @@ const mergeSnapshotEntries = (
   };
 };
 
+const normalizeAssetPathForRequest = (
+  value: string,
+  requestedAgentId: string,
+  sessionId: string
+): string => {
+  if (!value) {
+    return value;
+  }
+
+  const scopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (scopedMatch) {
+    const [, sourceAgentId, rawSessionId, remainder] = scopedMatch;
+    let decodedSessionId = rawSessionId;
+    try {
+      decodedSessionId = decodeURIComponent(rawSessionId);
+    } catch {
+      decodedSessionId = rawSessionId;
+    }
+    if (decodedSessionId === sessionId && sourceAgentId !== requestedAgentId) {
+      return `/session-assets/${encodeURIComponent(requestedAgentId)}/${rawSessionId}/${remainder}`;
+    }
+    return value;
+  }
+
+  if (path.isAbsolute(value) && !value.startsWith('/session-assets/')) {
+    return `/session-assets/${encodeURIComponent(requestedAgentId)}/${encodeURIComponent(sessionId)}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
+  }
+
+  return value;
+};
+
+const normalizeSnapshotForRequest = (
+  snapshot: LiveStreamSnapshot,
+  requestedAgentId: string,
+  sessionId: string
+): LiveStreamSnapshot => {
+  let changed = false;
+
+  const normalizedSnapshot: LiveStreamSnapshot = { ...snapshot };
+  const streamId = typeof snapshot.streamId === 'string' ? snapshot.streamId : '';
+  const appId = typeof snapshot.appId === 'string' ? snapshot.appId : '';
+  if (appId === 'file' && streamId.startsWith('photo-')) {
+    const appName = typeof snapshot.appName === 'string' ? snapshot.appName : '';
+    if (appName.trim().toLowerCase() === 'photo') {
+      normalizedSnapshot.appName = 'Photos';
+      changed = true;
+    }
+    const appIcon = typeof snapshot.appIcon === 'string' ? snapshot.appIcon.trim() : '';
+    if (!appIcon) {
+      normalizedSnapshot.appIcon = PHOTO_STREAM_ICON_FALLBACK;
+      changed = true;
+    }
+    if (Array.isArray(snapshot.annotations)) {
+      const normalizedAnnotations = snapshot.annotations.map(annotation => {
+        if (!isSnapshotAnnotation(annotation)) {
+          return annotation;
+        }
+        const normalizedReason = normalizeOfficePhotoAnnotationReason(annotation);
+        const existingReason =
+          typeof annotation.toolReason === 'string' ? annotation.toolReason.trim() : '';
+        if (normalizedReason === existingReason) {
+          return annotation;
+        }
+        changed = true;
+        return {
+          ...annotation,
+          toolReason: normalizedReason,
+        };
+      });
+      normalizedSnapshot.annotations = normalizedAnnotations;
+    }
+  }
+
+  const frames = Array.isArray(normalizedSnapshot.frames) ? normalizedSnapshot.frames : [];
+  const normalizedFrames = frames.map(frame => {
+    if (!frame || typeof frame !== 'object') {
+      return frame;
+    }
+    const record = frame as Record<string, unknown>;
+    if (typeof record.path !== 'string' || record.path.length === 0) {
+      return frame;
+    }
+    const normalizedPath = normalizeAssetPathForRequest(record.path, requestedAgentId, sessionId);
+    if (normalizedPath === record.path) {
+      return frame;
+    }
+    changed = true;
+    return {
+      ...record,
+      path: normalizedPath,
+    };
+  });
+
+  if (!changed) {
+    return snapshot;
+  }
+
+  return {
+    ...normalizedSnapshot,
+    frames: normalizedFrames,
+  };
+};
+
 const candidateAgentsForSession = (
   requestedAgentId: string,
   sessionId: string,
@@ -387,7 +579,11 @@ const loadMergedLiveStreamState = (
     return null;
   }
 
-  return Object.fromEntries(merged.entries());
+  const normalized = Array.from(merged.entries()).map(([streamId, snapshot]) => [
+    streamId,
+    normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId),
+  ]);
+  return Object.fromEntries(normalized);
 };
 
 export function createSessionAssetsRouter(
@@ -437,24 +633,40 @@ export function createSessionAssetsRouter(
         }
       }
 
-      const sessionRoot = deps.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId],
-        { ensureDirectory: false }
-      );
+      const isHostFile = isHostFileRequest(relativeSegments);
+      let resolvedAgentIdForAsset = agentId;
+      let sessionRoot: string | null = null;
+      let relativeAssetPath: string | null = null;
+      let assetPath: string;
 
-      const relativeAssetPath = path.join(...relativeSegments);
-      const assetPath = path.resolve(sessionRoot, relativeAssetPath);
+      if (isHostFile) {
+        const hostFilePath = resolveHostFilePath(req);
+        if (!hostFilePath) {
+          return res.status(400).json({ error: 'Missing host file path' });
+        }
+        if (!isAllowedHostFilePath(hostFilePath, deps.storageManager)) {
+          return res.status(403).json({ error: 'Host file path is not allowed' });
+        }
+        assetPath = hostFilePath;
+      } else {
+        sessionRoot = deps.storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', sessionId],
+          { ensureDirectory: false }
+        );
+        relativeAssetPath = path.join(...relativeSegments);
+        assetPath = path.resolve(sessionRoot, relativeAssetPath);
+      }
 
       verboseLog(
         `🔍 [SessionAssetsRouter] Resolved paths:`,
-        JSON.stringify({ sessionRoot, assetPath }, null, 2)
+        JSON.stringify({ sessionRoot, assetPath, isHostFile }, null, 2)
       );
 
-      if (assetPath === sessionRoot) {
+      if (sessionRoot && assetPath === sessionRoot) {
         return res.status(400).json({ error: 'Asset path must reference a file' });
       }
 
-      if (!assetPath.startsWith(sessionRoot)) {
+      if (sessionRoot && !assetPath.startsWith(sessionRoot)) {
         console.warn(
           '⚠️ [SessionAssetsRouter] Path traversal attempt blocked',
           JSON.stringify({ assetPath, sessionRoot }, null, 2)
@@ -503,7 +715,7 @@ export function createSessionAssetsRouter(
       }
 
       if (lastError) {
-        if ((lastError as NodeJS.ErrnoException).code === 'ENOENT') {
+        if ((lastError as NodeJS.ErrnoException).code === 'ENOENT' && !isHostFile) {
           verboseLog(
             `⌛ [SessionAssetsRouter] Asset still processing`,
             JSON.stringify({ agentId, sessionId, assetPath, attemptCount: maxRetries }, null, 2)
@@ -525,12 +737,45 @@ export function createSessionAssetsRouter(
         );
       }
 
+      if ((!stat || !stat.isFile()) && !isHostFile && relativeAssetPath) {
+        const candidateAgents = candidateAgentsForSession(
+          agentId,
+          sessionId,
+          deps.storageManager
+        ).filter(candidate => candidate !== agentId);
+        for (const candidateAgentId of candidateAgents) {
+          const candidateRoot = deps.storageManager.getFullFilePath(
+            ['agents', candidateAgentId, 'sessions', sessionId],
+            { ensureDirectory: false }
+          );
+          const candidateAssetPath = path.resolve(candidateRoot, relativeAssetPath);
+          if (!isPathWithinRoot(candidateAssetPath, candidateRoot)) {
+            continue;
+          }
+
+          try {
+            const candidateStat = await fs.promises.stat(candidateAssetPath);
+            if (!candidateStat.isFile()) {
+              continue;
+            }
+            sessionRoot = candidateRoot;
+            assetPath = candidateAssetPath;
+            stat = candidateStat;
+            resolvedAgentIdForAsset = candidateAgentId;
+            break;
+          } catch {
+            // Continue scanning sibling agents.
+          }
+        }
+      }
+
       if (!stat || !stat.isFile()) {
         console.warn(
           '⚠️ [SessionAssetsRouter] Asset not found',
           JSON.stringify(
             {
               agentId,
+              resolvedAgentIdForAsset,
               sessionId,
               assetPath,
               sessionRoot,
@@ -574,41 +819,39 @@ export function createSessionAssetsRouter(
         headers['Content-Type'] = contentType;
       }
 
-      res.sendFile(
-        relativeAssetPath,
-        {
-          root: sessionRoot,
-          headers,
-        },
-        error => {
-          if (error) {
-            // Request aborted errors are expected for live streams (browser cancels when new frame arrives)
-            const isAborted =
-              error.message === 'Request aborted' || (error as any).code === 'ECONNABORTED';
+      const sendFilePath = isHostFile ? assetPath : (relativeAssetPath ?? assetPath);
+      const sendFileOptions: { root?: string; headers: Record<string, string> } = { headers };
+      if (!isHostFile && sessionRoot) {
+        sendFileOptions.root = sessionRoot;
+      }
 
-            if (isAborted) {
-              // Only log aborted requests at verbose level since they're expected for live streams
-              verboseLog(
-                '🔄 [SessionAssetsRouter] Request aborted (likely new frame superseded this one):',
-                JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
-              );
-            } else {
-              // Log unexpected errors normally
-              console.error(
-                '❌ [SessionAssetsRouter] sendFile error:',
-                error,
-                JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
-              );
-            }
+      res.sendFile(sendFilePath, sendFileOptions, error => {
+        if (error) {
+          // Request aborted errors are expected for live streams (browser cancels when new frame arrives)
+          const isAborted =
+            error.message === 'Request aborted' || (error as any).code === 'ECONNABORTED';
 
-            if (!res.headersSent) {
-              const status =
-                typeof (error as any).status === 'number' ? (error as any).status : 500;
-              res.status(status).json({ error: error.message || 'Failed to load asset' });
-            }
+          if (isAborted) {
+            // Only log aborted requests at verbose level since they're expected for live streams
+            verboseLog(
+              '🔄 [SessionAssetsRouter] Request aborted (likely new frame superseded this one):',
+              JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
+            );
+          } else {
+            // Log unexpected errors normally
+            console.error(
+              '❌ [SessionAssetsRouter] sendFile error:',
+              error,
+              JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
+            );
+          }
+
+          if (!res.headersSent) {
+            const status = typeof (error as any).status === 'number' ? (error as any).status : 500;
+            res.status(status).json({ error: error.message || 'Failed to load asset' });
           }
         }
-      );
+      });
     } catch (error) {
       console.error('❌ [SessionAssetsRouter] Failed to serve asset:', error);
       res.status(500).json({ error: 'Failed to load session asset' });

@@ -10,6 +10,7 @@ import { container } from 'tsyringe';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { getAppIconBase64 } from '../../../../core/window/window-management-service';
 import { PlotTool } from './plot-tool';
 import { SlidesTool } from './slides-tool';
 import { SpreadsheetsTool } from './spreadsheets-tool';
@@ -42,6 +43,28 @@ const PHOTO_ACTIONS_WITH_FILE_RESULTS = new Set<string>([
   'list',
 ]);
 const MAX_PHOTO_STREAMS_PER_CALL = 6;
+const MACOS_PHOTOS_APP_ID = 'com.apple.Photos';
+const PHOTO_APP_ICON_FALLBACK = (() => {
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+      <defs>
+        <radialGradient id="center" cx="50%" cy="50%" r="55%">
+          <stop offset="0%" stop-color="#f8fafc" />
+          <stop offset="100%" stop-color="#fde68a" />
+        </radialGradient>
+      </defs>
+      <rect width="48" height="48" rx="12" fill="#0f172a" />
+      <g transform="translate(24 24)">
+        <ellipse rx="6" ry="14" fill="#ec4899" />
+        <ellipse rx="6" ry="14" transform="rotate(45)" fill="#f97316" />
+        <ellipse rx="6" ry="14" transform="rotate(90)" fill="#eab308" />
+        <ellipse rx="6" ry="14" transform="rotate(135)" fill="#22c55e" />
+      </g>
+      <circle cx="24" cy="24" r="6" fill="url(#center)" />
+    </svg>
+  `;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+})();
 
 const normalizeOs = (value: string): string => value.toLowerCase();
 const normalizeAction = (value: string): string => value.trim();
@@ -177,6 +200,7 @@ export class OfficeTool extends BaseTool {
       if (appTarget === 'photos') {
         return this.maybePublishPhotoFileStreams({
           action: normalizedAction,
+          executionArgs: forwardedArgs,
           result,
           context,
         });
@@ -195,6 +219,7 @@ export class OfficeTool extends BaseTool {
       if (appTarget === 'photos') {
         return this.maybePublishPhotoFileStreams({
           action: normalizedAction,
+          executionArgs: forwardedArgs,
           result,
           context,
         });
@@ -207,10 +232,11 @@ export class OfficeTool extends BaseTool {
 
   private async maybePublishPhotoFileStreams(params: {
     action: string;
+    executionArgs: Record<string, any>;
     result: CallToolResult;
     context?: ToolExecutionContext;
   }): Promise<CallToolResult> {
-    const { action, result, context } = params;
+    const { action, executionArgs, result, context } = params;
     if (result.isError) {
       return result;
     }
@@ -225,6 +251,10 @@ export class OfficeTool extends BaseTool {
     if (candidates.length === 0) {
       return result;
     }
+    const annotationReason = this.withToolDisplayNamePrefix(
+      this.resolvePhotoAnnotationReason(action, executionArgs, result)
+    );
+    const photoAppIcon = await this.resolvePhotoAppIcon(result);
 
     let controller: LiveStreamControllerService;
     try {
@@ -248,7 +278,8 @@ export class OfficeTool extends BaseTool {
         sessionId: context.sessionId,
         agentId: context.agentId,
         appId: WELL_KNOWN_APP_IDS.FILE,
-        appName: 'Photo',
+        appName: 'Photos',
+        appIcon: photoAppIcon,
         windowId: candidate.filePath,
         windowName: candidate.name,
         timestamp: now,
@@ -258,7 +289,7 @@ export class OfficeTool extends BaseTool {
         annotations: [
           {
             timestamp: now,
-            toolReason: 'View photo',
+            toolReason: annotationReason,
             action,
             toolId: this.id,
             ...(context.id ? { executionId: context.id } : {}),
@@ -301,6 +332,99 @@ export class OfficeTool extends BaseTool {
         photoStreamIds: publishedStreamIds,
       },
     };
+  }
+
+  private resolvePhotoAnnotationReason(
+    action: string,
+    executionArgs: Record<string, any>,
+    result: CallToolResult
+  ): string {
+    const resultMeta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : undefined;
+    const explicitReason =
+      this.pickNonEmptyString(resultMeta?.toolReason) ??
+      this.pickNonEmptyString(resultMeta?.reason) ??
+      this.pickNonEmptyString(executionArgs?.x_aglit_ai_tool_reason) ??
+      this.pickNonEmptyString(executionArgs?.reason);
+    if (explicitReason) {
+      return explicitReason;
+    }
+
+    switch (action) {
+      case 'get_recent_photos': {
+        const limit = this.parsePositiveInteger(executionArgs?.limit);
+        return limit ? `Get recent photos (last ${limit})` : 'Get recent photos';
+      }
+      case 'get_random_photos': {
+        const limit = this.parsePositiveInteger(executionArgs?.limit);
+        return limit ? `Get random photos (count ${limit})` : 'Get random photos';
+      }
+      case 'get_random_photos_thumbnails': {
+        const limit = this.parsePositiveInteger(executionArgs?.limit);
+        return limit
+          ? `Get random photo thumbnails (count ${limit})`
+          : 'Get random photo thumbnails';
+      }
+      case 'search':
+      case 'search_photos': {
+        const query = this.pickNonEmptyString(executionArgs?.query);
+        return query ? `Search photos for "${query}"` : 'Search photos';
+      }
+      case 'list':
+        return 'List photos';
+      default:
+        return 'View photo';
+    }
+  }
+
+  private withToolDisplayNamePrefix(reason: string): string {
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      return this.displayName;
+    }
+    const prefix = `${this.displayName}:`;
+    if (trimmed.toLowerCase().startsWith(prefix.toLowerCase())) {
+      return trimmed;
+    }
+    return `${prefix} ${trimmed}`;
+  }
+
+  private parsePositiveInteger(value: unknown): number | null {
+    const raw =
+      typeof value === 'number'
+        ? value
+        : typeof value === 'string'
+          ? Number.parseInt(value, 10)
+          : Number.NaN;
+    if (!Number.isFinite(raw)) {
+      return null;
+    }
+    const normalized = Math.trunc(raw);
+    return normalized > 0 ? normalized : null;
+  }
+
+  private async resolvePhotoAppIcon(result: CallToolResult): Promise<string> {
+    const resultMeta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : undefined;
+    const explicitIcon = this.pickNonEmptyString(resultMeta?.appIcon);
+    if (explicitIcon) {
+      return explicitIcon;
+    }
+
+    try {
+      const icon = await getAppIconBase64(MACOS_PHOTOS_APP_ID);
+      if (icon && icon.trim().length > 0) {
+        return icon;
+      }
+    } catch {
+      // Ignore icon lookup failures and fallback to built-in icon.
+    }
+
+    return PHOTO_APP_ICON_FALLBACK;
   }
 
   private extractPhotoCandidates(result: CallToolResult): PhotoCandidate[] {

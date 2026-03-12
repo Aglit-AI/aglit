@@ -4363,7 +4363,7 @@ export function useChatDialogController({
           includeSnapshots: true,
         });
 
-        const events: LiveStream[] = Array.isArray(response?.events)
+        let events: LiveStream[] = Array.isArray(response?.events)
           ? response.events.map(event => event as unknown as LiveStream)
           : [];
         let snapshotValues: LiveStream[] =
@@ -4375,9 +4375,99 @@ export function useChatDialogController({
           .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId))
           .filter((entry): entry is LiveStream => Boolean(entry));
 
+        if (events.length === 0 && snapshotEntries.length === 0) {
+          const candidateAgentIds = Array.from(
+            new Set(
+              useAgentStore
+                .getState()
+                .agents.map(entry => entry.id)
+                .filter(
+                  (candidate): candidate is string =>
+                    typeof candidate === 'string' &&
+                    candidate.trim().length > 0 &&
+                    candidate !== targetAgentId
+                )
+            )
+          );
+
+          for (const candidateAgentId of candidateAgentIds) {
+            try {
+              const candidateResponse = await chatAPI.getLiveStreamSnapshots(
+                targetSessionId,
+                candidateAgentId,
+                {
+                  tail: LIVE_STREAM_HYDRATION_TAIL,
+                  includeSnapshots: true,
+                }
+              );
+
+              const candidateEvents: LiveStream[] = Array.isArray(candidateResponse?.events)
+                ? candidateResponse.events.map(event => event as unknown as LiveStream)
+                : [];
+              const candidateSnapshotValues: LiveStream[] =
+                candidateResponse?.snapshots && typeof candidateResponse.snapshots === 'object'
+                  ? Object.values(candidateResponse.snapshots).map(
+                      snapshot => snapshot as unknown as LiveStream
+                    )
+                  : [];
+              const candidateSnapshotEntries = candidateSnapshotValues
+                .map(snapshot =>
+                  snapshotToLiveStreamEvent(snapshot, targetSessionId, candidateAgentId)
+                )
+                .filter((entry): entry is LiveStream => Boolean(entry));
+
+              if (candidateEvents.length === 0 && candidateSnapshotEntries.length === 0) {
+                const candidateState = await chatAPI.getLiveStreamState(
+                  targetSessionId,
+                  candidateAgentId
+                );
+                if (candidateState) {
+                  const stateSnapshotEntries = Object.values(candidateState)
+                    .map(snapshot =>
+                      snapshotToLiveStreamEvent(
+                        snapshot as LiveStream,
+                        targetSessionId,
+                        candidateAgentId
+                      )
+                    )
+                    .filter((entry): entry is LiveStream => Boolean(entry));
+                  if (stateSnapshotEntries.length > 0) {
+                    snapshotEntries = stateSnapshotEntries;
+                    debugLogToMain('hydrateSessionLiveStreams:fallback-agent-hit', {
+                      sessionId: targetSessionId,
+                      requestedAgentId: targetAgentId,
+                      fallbackAgentId: candidateAgentId,
+                      events: 0,
+                      snapshots: stateSnapshotEntries.length,
+                    });
+                    break;
+                  }
+                }
+                continue;
+              }
+
+              events = candidateEvents;
+              snapshotEntries = candidateSnapshotEntries;
+              debugLogToMain('hydrateSessionLiveStreams:fallback-agent-hit', {
+                sessionId: targetSessionId,
+                requestedAgentId: targetAgentId,
+                fallbackAgentId: candidateAgentId,
+                events: candidateEvents.length,
+                snapshots: candidateSnapshotEntries.length,
+              });
+              break;
+            } catch {
+              // Best-effort fallback across agents; ignore per-agent failures.
+            }
+          }
+        }
+
         debugLogToMain('hydrateSessionLiveStreams:response', {
           sessionId: targetSessionId,
           agentId: targetAgentId,
+          sourceAgentIds: Array.isArray((response as any)?.sourceAgentIds)
+            ? (response as any).sourceAgentIds
+            : [],
           events: events.length,
           snapshots: snapshotValues.length,
           snapshotEntries: snapshotEntries.length,

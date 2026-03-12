@@ -1080,6 +1080,14 @@ export class AgentManagementService {
     );
   }
 
+  private isMcpStdioToolSource(source?: string | null): boolean {
+    if (typeof source !== 'string') {
+      return false;
+    }
+    const normalized = source.trim().toLowerCase();
+    return normalized === 'mcp_stdio' || normalized === 'mcp-stdio' || normalized === 'mcpstdio';
+  }
+
   private resolveToolResponseSoftTimeoutMillis(
     toolId?: string,
     toolArgs?: Record<string, any> | null,
@@ -1088,6 +1096,12 @@ export class AgentManagementService {
       source?: string | null;
     }
   ): number | null {
+    // Scope response soft-timeouts to MCP stdio callers only.
+    // Desktop/web/native callers should receive final tool completion directly.
+    if (!this.isMcpStdioToolSource(options?.source)) {
+      return null;
+    }
+
     if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
       return null;
     }
