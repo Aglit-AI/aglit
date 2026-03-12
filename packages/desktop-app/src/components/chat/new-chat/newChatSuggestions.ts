@@ -953,7 +953,44 @@ const extractPhotoCandidatesFromToolData = (value: unknown): unknown[] => {
 export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhoto[]> {
   const safeCount = Math.max(1, Math.min(Number(count) || 5, 20));
 
+  const mapCandidates = (value: unknown): SampledLibraryPhoto[] =>
+    extractPhotoCandidatesFromToolData(value)
+      .map(candidate => toSampledLibraryPhoto(candidate))
+      .filter((photo): photo is SampledLibraryPhoto => Boolean(photo))
+      .slice(0, safeCount);
+
   try {
+    const thumbnailResult = await executeTool({
+      toolName: 'p1_office',
+      args: {
+        tool: 'app',
+        app: 'photos',
+        action: 'get_random_photos_thumbnails',
+        args: {
+          limit: safeCount,
+        },
+      },
+      x_aglit_ai_tool_reason:
+        'New chat: sample random user photos for suggestion rails with slight recency preference.',
+      userHidden: true,
+      hiddenFromConversation: true,
+    });
+
+    if (thumbnailResult.success) {
+      const sampled = mapCandidates(thumbnailResult.data);
+      if (sampled.length > 0) {
+        return sampled;
+      }
+    } else if (
+      typeof thumbnailResult.error === 'string' &&
+      thumbnailResult.error.trim().length > 0
+    ) {
+      console.warn(
+        '[newChatSuggestions] p1_office get_random_photos_thumbnails failed:',
+        thumbnailResult.error
+      );
+    }
+
     const result = await executeTool({
       toolName: 'p1_office',
       args: {
@@ -975,11 +1012,7 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     });
 
     if (result.success) {
-      const candidates = extractPhotoCandidatesFromToolData(result.data);
-      return candidates
-        .map(candidate => toSampledLibraryPhoto(candidate))
-        .filter((photo): photo is SampledLibraryPhoto => Boolean(photo))
-        .slice(0, safeCount);
+      return mapCandidates(result.data);
     }
 
     if (typeof result.error === 'string' && result.error.trim().length > 0) {
@@ -1018,7 +1051,10 @@ export function buildRandomSuggestionRailItems(
       return leftTitle.localeCompare(rightTitle);
     })
     .slice(0, 4);
-  const allPhotos = uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl).slice(0, 5);
+  const allPhotos = shuffle(uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl)).slice(
+    0,
+    5
+  );
   // Partition photos: first half for image styling, second half for video — no overlap
   const imagePhotoCount = Math.min(3, Math.ceil(allPhotos.length * 0.6));
   const imagePhotos = allPhotos.slice(0, imagePhotoCount);

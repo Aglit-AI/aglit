@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { type LucideIcon, X } from 'lucide-react';
+import { useDialogLayout } from '../Dialog';
 
 interface SettingsSectionShellItem {
   id: string;
@@ -18,6 +19,7 @@ interface SettingsSectionShellProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  compact?: boolean;
 }
 
 function SettingsSectionFooter({ children }: { children: ReactNode }) {
@@ -36,9 +38,33 @@ export function SettingsSectionShell({
   onClose,
   children,
   footer,
+  compact = false,
 }: SettingsSectionShellProps) {
+  const { isCompact } = useDialogLayout();
+  const useSmallSidebarLayout = !compact && isCompact;
+  const rootClassName = compact
+    ? 'relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-1 overflow-hidden bg-slate-950'
+    : useSmallSidebarLayout
+      ? 'relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-[108px,minmax(0,1fr)] overflow-hidden bg-slate-950 sm:grid-cols-[132px,minmax(0,1fr)]'
+      : 'relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-1 overflow-hidden bg-slate-950 md:grid-cols-[236px,minmax(0,1fr)]';
+  const asideClassName = compact
+    ? 'min-h-0 overflow-x-auto overflow-y-hidden border-b border-slate-800/90 bg-slate-900/95 p-2'
+    : useSmallSidebarLayout
+      ? 'min-h-0 overflow-x-hidden overflow-y-auto border-r border-slate-800/90 bg-slate-900/95 p-1 sm:p-2'
+      : 'min-h-0 overflow-x-auto overflow-y-hidden border-b border-slate-800/90 bg-slate-900/95 p-2 md:overflow-x-hidden md:overflow-y-auto md:border-b-0 md:border-r md:p-4';
+  const itemListClassName = compact
+    ? 'flex min-w-max gap-1'
+    : useSmallSidebarLayout
+      ? 'block min-w-0 space-y-1'
+      : 'flex min-w-max gap-1 md:block md:min-w-0 md:space-y-1';
+  const contentClassName = compact
+    ? 'min-h-0 flex-1 overflow-y-auto px-4 py-5'
+    : useSmallSidebarLayout
+      ? 'min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4 sm:py-4'
+      : 'min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5 sm:py-6 md:px-7';
+
   return (
-    <div className="relative grid h-[76vh] max-h-[76vh] min-h-0 grid-cols-[224px,minmax(0,1fr)] overflow-hidden bg-slate-950 sm:grid-cols-[236px,minmax(0,1fr)]">
+    <div className={rootClassName}>
       <button
         type="button"
         onClick={onClose}
@@ -47,12 +73,18 @@ export function SettingsSectionShell({
       >
         <X className="h-4 w-4" />
       </button>
-      <aside className="min-h-0 overflow-y-auto border-r border-slate-800/90 bg-slate-900/95 p-3.5 sm:p-4">
+      <aside className={asideClassName}>
         {sectionLabel ? (
-          <p className="px-3 pb-2 text-[11px] font-medium text-slate-500">{sectionLabel}</p>
+          <p
+            className={`pb-2 font-medium text-slate-500 ${
+              useSmallSidebarLayout ? 'px-1.5 text-[10px]' : 'px-3 text-[11px]'
+            }`}
+          >
+            {sectionLabel}
+          </p>
         ) : null}
 
-        <div className="space-y-1">
+        <div className={itemListClassName}>
           {items.map(item => {
             const selected = item.id === activeItemId;
 
@@ -61,14 +93,30 @@ export function SettingsSectionShell({
                 key={item.id}
                 type="button"
                 onClick={() => onItemSelect(item.id)}
-                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors ${
-                  selected
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
-                }`}
+                className={
+                  compact
+                    ? `inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors ${
+                        selected
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
+                      }`
+                    : useSmallSidebarLayout
+                      ? `flex w-full items-center gap-1 rounded-lg px-1 py-1 text-left transition-colors sm:gap-1.5 sm:px-1.5 sm:py-1.5 ${
+                          selected
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
+                        }`
+                      : `inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors md:flex md:w-full ${
+                          selected
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
+                        }`
+                }
               >
                 <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
+                  className={`flex shrink-0 items-center justify-center rounded-md border ${
+                    useSmallSidebarLayout ? 'h-5 w-5' : 'h-6 w-6'
+                  } ${
                     selected
                       ? 'border-slate-700 bg-slate-800 text-white'
                       : 'border-slate-800 bg-slate-900 text-slate-400'
@@ -77,7 +125,13 @@ export function SettingsSectionShell({
                   <item.Icon className="h-[11px] w-[11px]" />
                 </span>
                 <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                  <span className="truncate text-[12px] font-medium">{item.label}</span>
+                  <span
+                    className={`truncate font-medium ${
+                      useSmallSidebarLayout ? 'text-[11px]' : 'text-[12px]'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
                   {item.status ? (
                     <span className="shrink-0 text-[10px] text-slate-500">{item.status}</span>
                   ) : null}
@@ -89,7 +143,7 @@ export function SettingsSectionShell({
       </aside>
 
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-950/92">
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5 md:px-6">{children}</div>
+        <div className={contentClassName}>{children}</div>
         {footer ? <SettingsSectionFooter>{footer}</SettingsSectionFooter> : null}
       </div>
     </div>

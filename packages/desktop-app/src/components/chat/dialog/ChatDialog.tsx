@@ -4,6 +4,7 @@ import ReactDOM from 'react-dom';
 import type {
   AgentSecurityConfig,
   LiveStream,
+  P1ChatInput,
   Provider,
   ProviderModelSettings,
   SessionConversation,
@@ -20,7 +21,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Brain, Settings, X } from 'lucide-react';
+import { Brain, BrainCircuit, MoreHorizontal, Settings, Shield, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { chatAPI } from '../../../api/chat-api';
@@ -80,7 +81,12 @@ import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { AnchoredDialog } from '../../AnchoredDialog';
+import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
 import { Dialog } from '../../Dialog';
+import {
+  type HomeAgentSettingsDialogKey,
+  HomeAgentSettingsDialogs,
+} from '../../home/HomeAgentSettingsDialogs';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { stripPastedTags } from '../PastedContentInput';
@@ -148,6 +154,10 @@ import { useSessionConfigSummary } from './useSessionConfigSummary';
 import { useSessionProfiles } from './useSessionProfiles';
 import { buildPendingApprovalFromToolStart, resolveToolApprovalSignal } from './useToolApproval';
 import { useToolSummary } from './useToolSummary';
+
+type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
+type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
+type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
@@ -772,6 +782,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // System provider settings from SSOT store
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
+  const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
+  const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
   // Note: TTS voice is now managed by voice-websocket-service.ts
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
@@ -1680,14 +1692,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     autoApproveSyncRef.current = { sessionId: activeSessionId, value: override.value };
     updateLocalSessionContext(activeSessionId, { autoApproveTools: override.value });
+    const setAgentModeArgs: SetAgentModeInput = {
+      action: 'set_agent_mode',
+      sessionId: activeSessionId,
+      agentId,
+      autoApproveTools: override.value,
+    };
     void executeTool({
       toolName: 'p1_chat',
-      args: {
-        action: 'set_agent_mode',
-        sessionId: activeSessionId,
-        agentId,
-        autoApproveTools: override.value,
-      },
+      args: setAgentModeArgs,
       agentId: 'root-agent',
       sessionId: activeSessionId,
       x_aglit_ai_tool_reason: 'UI: Sync autopilot after session init',
@@ -2960,14 +2973,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     lastPersistedVoiceModeRef.current = { sessionId: targetSessionId, voiceMode: isVoiceMode };
 
     // Fire-and-forget tool call to persist voice mode (uses correct backend routing)
+    const setVoiceModeArgs: SetVoiceModeInput = {
+      action: 'set_voice_mode',
+      sessionId: targetSessionId,
+      agentId,
+      voiceMode: isVoiceMode,
+    };
     void executeTool({
       toolName: 'p1_chat',
-      args: {
-        action: 'set_voice_mode',
-        sessionId: targetSessionId,
-        agentId,
-        voiceMode: isVoiceMode,
-      },
+      args: setVoiceModeArgs,
       agentId: 'root-agent',
       x_aglit_ai_tool_reason: 'UI: Update voice mode',
     }).catch(error => {
@@ -3429,6 +3443,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const [isAssistantReasoningOpen, setIsAssistantReasoningOpen] = useState(false);
   const [isMemoryDialogOpen, setIsMemoryDialogOpen] = useState(false);
+  const overlayAgentMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [overlayAgentMenuOpen, setOverlayAgentMenuOpen] = useState(false);
+  const [overlayAgentSettingsDialog, setOverlayAgentSettingsDialog] =
+    useState<HomeAgentSettingsDialogKey>(null);
   const [assistantReasoningMessages, setAssistantReasoningMessages] = useState<
     AssistantChainMessage[] | null
   >(null);
@@ -3585,6 +3603,32 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => agent?.name ?? currentSession?.agentName ?? agentId,
     [agent?.name, currentSession?.agentName, agentId]
   );
+  const readActionsAutoApproved = toolApprovalMode === 'read_only';
+  const overlayAgentForSettingsDialogs = useMemo(
+    () =>
+      ({
+        id: agentId,
+        name: resolvedAgentName,
+        description: agent?.description,
+        shortDescription: agent?.shortDescription,
+        picture: agent?.picture ?? undefined,
+        toolIds: agent?.toolIds,
+        securityConfig: agent?.securityConfig as Agent['securityConfig'],
+        systemPrompt: '',
+      }) as Agent,
+    [
+      agent?.description,
+      agent?.picture,
+      agent?.securityConfig,
+      agent?.shortDescription,
+      agent?.toolIds,
+      agentId,
+      resolvedAgentName,
+    ]
+  );
+  const handleToggleReadActionApprovals = useCallback(() => {
+    void setToolApprovalMode(readActionsAutoApproved ? 'all' : 'read_only');
+  }, [readActionsAutoApproved, setToolApprovalMode]);
 
   // Sync session metadata (agentId, agentName) to voiceSessionStore
   // This enables VoiceChatContainer to read agent info from the store instead of props
@@ -5771,14 +5815,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         visionProvider: sessionProviderSettings.visionProvider ?? undefined,
         visionModel: normalizeModelValue(sessionProviderSettings.visionModel) ?? undefined,
       };
+      const setProviderSettingsArgs: SetProviderSettingsInput = {
+        action: 'set_provider_settings',
+        sessionId: effectiveSessionId,
+        agentId: normalizedAgentId,
+        providerSettings: cleanedSettings,
+      };
       const result = await executeTool({
         toolName: 'p1_chat',
-        args: {
-          action: 'set_provider_settings',
-          sessionId: effectiveSessionId,
-          agentId: normalizedAgentId,
-          providerSettings: cleanedSettings,
-        },
+        args: setProviderSettingsArgs,
         agentId: 'root-agent',
         x_aglit_ai_tool_reason: 'UI: Update session providers',
       });
@@ -6799,6 +6844,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }}
     />
   ) : null;
+  const autopilotConfirmBullets = [
+    t('chat.autopilotDialog.bullet1'),
+    t('chat.autopilotDialog.bullet2'),
+    t('chat.autopilotDialog.bullet3'),
+  ].map(bullet => bullet.replace(/^\s*•\s*/u, ''));
   const autopilotConfirmDialog = autopilotConfirmOpen
     ? ReactDOM.createPortal(
         <div className="fixed inset-0 z-[100016]">
@@ -6831,9 +6881,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     {t('chat.autopilotDialog.warning')}
                   </div>
                   <ul className="list-disc space-y-1 pl-4 text-[11px] text-slate-300">
-                    <li>{t('chat.autopilotDialog.bullet1')}</li>
-                    <li>{t('chat.autopilotDialog.bullet2')}</li>
-                    <li>{t('chat.autopilotDialog.bullet3')}</li>
+                    {autopilotConfirmBullets.map((bullet, index) => (
+                      <li key={`${index}-${bullet}`}>{bullet}</li>
+                    ))}
                   </ul>
                 </div>
               </AnchoredDialog>
@@ -7071,6 +7121,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     <span className="text-xs font-medium text-slate-300 truncate">
                       {resolvedAgentName}
                     </span>
+                    <button
+                      ref={overlayAgentMenuButtonRef}
+                      type="button"
+                      data-window-drag-ignore="true"
+                      onClick={() => setOverlayAgentMenuOpen(open => !open)}
+                      className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-md border border-slate-700/60 bg-slate-900/60 text-slate-300 transition hover:border-sky-400/40 hover:text-white"
+                      title="Open agent menu"
+                      aria-label="Open agent menu"
+                    >
+                      <MoreHorizontal size={12} />
+                    </button>
                   </div>
                   <p
                     className="text-[9px] leading-tight text-slate-400 truncate"
@@ -7154,6 +7215,68 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   <X size={12} />
                 </button>
               </div>
+              <AnchoredLauncherMenu
+                isOpen={overlayAgentMenuOpen}
+                onClose={() => setOverlayAgentMenuOpen(false)}
+                anchorRef={overlayAgentMenuButtonRef}
+                side="bottom"
+                align="end"
+                widthClassName="w-[280px]"
+              >
+                <div className="pb-1">
+                  <div className="px-3 py-2">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-[10px] font-medium text-slate-200">
+                          Approvals
+                        </div>
+                        <div className="truncate text-[9px] text-slate-500">
+                          Auto-approve read actions
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={readActionsAutoApproved}
+                        aria-label="Toggle auto-approve read actions"
+                        onClick={handleToggleReadActionApprovals}
+                        disabled={autoApproveTools}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
+                          readActionsAutoApproved
+                            ? 'border-emerald-300/60 bg-emerald-400/30'
+                            : 'border-slate-600/80 bg-slate-700/70'
+                        } ${autoApproveTools ? 'cursor-not-allowed opacity-45' : ''}`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            readActionsAutoApproved ? 'translate-x-4' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="px-1">
+                    <LauncherMenuItem
+                      icon={<Shield className="h-[11px] w-[11px]" />}
+                      label="Permissions"
+                      subtitle="Websites, folders, terminal, apps"
+                      onClick={() => {
+                        setOverlayAgentMenuOpen(false);
+                        setOverlayAgentSettingsDialog('security');
+                      }}
+                    />
+                    <LauncherMenuItem
+                      icon={<BrainCircuit className="h-[11px] w-[11px]" />}
+                      label="Intelligence"
+                      subtitle="Memories and instructions"
+                      onClick={() => {
+                        setOverlayAgentMenuOpen(false);
+                        setOverlayAgentSettingsDialog('intelligence');
+                      }}
+                    />
+                  </div>
+                </div>
+              </AnchoredLauncherMenu>
             </div>
 
             {/* Main Content - uses existing mainPanel with hideHeader */}
@@ -7182,6 +7305,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               }}
               agentId={agentId}
               agentName={resolvedAgentName}
+            />
+            <HomeAgentSettingsDialogs
+              agent={overlayAgentForSettingsDialogs}
+              activeDialog={overlayAgentSettingsDialog}
+              onClose={() => setOverlayAgentSettingsDialog(null)}
             />
           </div>
         </div>

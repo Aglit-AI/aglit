@@ -23,28 +23,42 @@ export type KeyValueRow = {
   mono?: boolean;
 };
 
-export const KeyValueGrid = memo(({ rows }: { rows: KeyValueRow[] }) => {
-  const items = rows
-    .map(row => ({ ...row, displayValue: formatValue(row.value) }))
-    .filter(row => row.displayValue);
+export const KeyValueGrid = memo(
+  ({ rows, valueLineClamp = 3 }: { rows: KeyValueRow[]; valueLineClamp?: number }) => {
+    const items = rows
+      .map(row => ({ ...row, displayValue: formatValue(row.value) }))
+      .filter((row): row is KeyValueRow & { displayValue: string } => Boolean(row.displayValue));
 
-  if (items.length === 0) return null;
+    if (items.length === 0) return null;
 
-  return (
-    <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[10px]">
-      {items.map(item => (
-        <div key={item.label} className="contents">
-          <div className="text-slate-500 truncate">{item.label}</div>
-          <div
-            className={`text-slate-300 text-right break-words ${
-              item.mono ? 'font-mono' : ''
-            }`}
-          >
-            {item.displayValue}
+    const valueClampStyle =
+      valueLineClamp > 0
+        ? {
+            display: '-webkit-box',
+            WebkitBoxOrient: 'vertical' as const,
+            WebkitLineClamp: valueLineClamp,
+            overflow: 'hidden',
+          }
+        : undefined;
+
+    return (
+      <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[10px]">
+        {items.map(item => (
+          <div key={item.label} className="contents">
+            <div className="text-slate-500 truncate">{item.label}</div>
+            <div
+              title={item.displayValue}
+              style={valueClampStyle}
+              className={`text-slate-300 text-right break-words ${
+                item.mono ? 'font-mono' : ''
+              }`}
+            >
+              {item.displayValue}
+            </div>
           </div>
-        </div>
-      ))}
-    </div>
-  );
-});
+        ))}
+      </div>
+    );
+  }
+);
 KeyValueGrid.displayName = 'KeyValueGrid';

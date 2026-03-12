@@ -14,8 +14,6 @@ import { ToolsPagination } from './ToolsPagination';
 
 // System tools that are mandatory and cannot be disabled
 const MANDATORY_TOOL_IDS = new Set<string>([
-  'get_system_prompt',
-  'p1_system_get_system_prompt',
   ...ALWAYS_ENABLED_TOOL_IDS,
 ]);
 

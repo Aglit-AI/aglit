@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 
-import type { SessionPausedAction } from '@aglit-ai/types';
+import type { P1ChatInput, SessionPausedAction } from '@aglit-ai/types';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -16,6 +16,8 @@ interface AutoApproveHandlerOptions {
   requireApproval?: (reason: string) => Promise<boolean>;
   onClearPendingApproval?: () => void;
 }
+
+type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 
 export const useAutoApproveHandler = ({
   agentId,
@@ -55,14 +57,15 @@ export const useAutoApproveHandler = ({
       }
 
       try {
+        const setAgentModeArgs: SetAgentModeInput = {
+          action: 'set_agent_mode',
+          sessionId: targetSessionId,
+          agentId: normalizedAgentId,
+          autoApproveTools: enabled,
+        };
         const result = await executeTool({
           toolName: 'p1_chat',
-          args: {
-            action: 'set_agent_mode',
-            sessionId: targetSessionId,
-            agentId: normalizedAgentId,
-            autoApproveTools: enabled,
-          },
+          args: setAgentModeArgs,
           agentId: 'root-agent',
           sessionId: targetSessionId,
           x_aglit_ai_tool_reason: 'UI: Update autopilot',

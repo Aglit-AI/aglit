@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 import { BrowserSecurityCard, DesktopAppSecurityCard, StringListEditor } from '@aglit-ai/shared-ui';
 import {
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  type AgentFact,
   type TerminalProfile,
   type TerminalSecuritySettings,
 } from '@aglit-ai/types';
@@ -23,6 +24,7 @@ import {
 
 import { p1_profileTools } from '../../generated/tool-client';
 import { useUpdateAgent } from '../../hooks/useAgents';
+import { executeTool } from '../../hooks/useToolsAPI';
 import { useToast } from '../../hooks/useToast';
 import type { Agent } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
@@ -45,6 +47,7 @@ interface HomeAgentSettingsDialogsProps {
   agent: Agent;
   activeDialog: HomeAgentSettingsDialogKey;
   onClose: () => void;
+  compact?: boolean;
 }
 
 interface BrowserProfile {
@@ -83,14 +86,40 @@ interface DesktopAppProfile {
   };
 }
 
+interface EntityMemory {
+  id: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface AgentMemoryOverview {
+  overall: {
+    text: string | null;
+    updatedAt: string | null;
+    sizeBytes: number;
+    memoryEnabled: boolean;
+  } | null;
+  apps: Record<string, EntityMemory[]>;
+  websites: Record<string, EntityMemory[]>;
+  facts: AgentFact[];
+}
+
+const truncateText = (value: string, maxLength: number): string => {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  return `${value.slice(0, Math.max(0, maxLength - 1)).trimEnd()}...`;
+};
+
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
 const inputClassName =
-  'w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-3 text-[13px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
+  'w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-3 text-[12px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
 const textareaClassName = `${inputClassName} min-h-[120px] resize-y`;
 const mutedButtonClassName =
-  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[13px] font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[12px] font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
 const primaryButtonClassName =
-  'inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300/30 bg-gradient-to-r from-sky-400 via-blue-400 to-cyan-300 px-3 py-2 text-[13px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.85)] transition hover:from-sky-300 hover:via-blue-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300/30 bg-gradient-to-r from-sky-400 via-blue-400 to-cyan-300 px-3 py-2 text-[12px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.85)] transition hover:from-sky-300 hover:via-blue-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-50';
 
 const detailsItems: SettingsSectionShellItem[] = [
   {
@@ -366,6 +395,115 @@ function useAgentSecurityProfiles(agent: Agent, enabled: boolean) {
   };
 }
 
+function useAgentMemoryOverview(agentId: string, enabled: boolean) {
+  const [memoryOverview, setMemoryOverview] = useState<AgentMemoryOverview | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadMemoryOverview = useCallback(async () => {
+    if (!agentId) {
+      setMemoryOverview(null);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const [agentResult, memoriesResult, appMemoriesResult, websiteMemoriesResult] =
+        await Promise.all([
+          executeTool({
+            toolName: 'p1_agent',
+            args: { action: 'get', agentId },
+            x_aglit_ai_tool_reason: 'UI: Fetch agent memory overview config',
+          }),
+          executeTool({
+            toolName: 'p1_agent',
+            args: { action: 'get_memories', agentId },
+            x_aglit_ai_tool_reason: 'UI: Fetch agent memory overview',
+          }),
+          executeTool({
+            toolName: 'p1_memory',
+            args: { action: 'list', type: 'app', agentId },
+            x_aglit_ai_tool_reason: 'UI: Fetch agent app memory overview',
+          }),
+          executeTool({
+            toolName: 'p1_memory',
+            args: { action: 'list', type: 'website', agentId },
+            x_aglit_ai_tool_reason: 'UI: Fetch agent website memory overview',
+          }),
+        ]);
+
+      if (!agentResult.success || !agentResult.data) {
+        throw new Error(agentResult.error || 'Failed to load agent config');
+      }
+      if (!memoriesResult.success || !memoriesResult.data) {
+        throw new Error(memoriesResult.error || 'Failed to load agent memories');
+      }
+      if (!appMemoriesResult.success || !appMemoriesResult.data) {
+        throw new Error(appMemoriesResult.error || 'Failed to load app memories');
+      }
+      if (!websiteMemoriesResult.success || !websiteMemoriesResult.data) {
+        throw new Error(websiteMemoriesResult.error || 'Failed to load website memories');
+      }
+
+      const agentPayload = (agentResult.data as { agent?: Record<string, unknown> }).agent ?? {};
+      const memoryPayload = memoriesResult.data as {
+        memories?: {
+          text?: string;
+          updatedAt?: string;
+          sizeBytes?: number;
+          memoryEnabled?: boolean;
+        };
+      };
+      const appPayload = appMemoriesResult.data as {
+        memories?: Record<string, EntityMemory[]>;
+      };
+      const websitePayload = websiteMemoriesResult.data as {
+        memories?: Record<string, EntityMemory[]>;
+      };
+
+      setMemoryOverview({
+        overall: memoryPayload.memories
+          ? {
+              text: memoryPayload.memories.text ?? null,
+              updatedAt: memoryPayload.memories.updatedAt ?? null,
+              sizeBytes: memoryPayload.memories.sizeBytes ?? 0,
+              memoryEnabled:
+                typeof memoryPayload.memories.memoryEnabled === 'boolean'
+                  ? memoryPayload.memories.memoryEnabled
+                  : ((agentPayload as { memoryEnabled?: boolean }).memoryEnabled ?? true),
+            }
+          : null,
+        apps: appPayload.memories ?? {},
+        websites: websitePayload.memories ?? {},
+        facts: ((agentPayload as { facts?: AgentFact[] }).facts ?? []).filter(
+          fact => typeof fact?.content === 'string'
+        ),
+      });
+    } catch (memoryError) {
+      setError(memoryError instanceof Error ? memoryError.message : 'Failed to load memory overview');
+      setMemoryOverview(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [agentId]);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    void loadMemoryOverview();
+  }, [enabled, loadMemoryOverview]);
+
+  return {
+    memoryOverview,
+    loading,
+    error,
+    refresh: loadMemoryOverview,
+  };
+}
+
 function HomeDialogActions({
   onClose,
   onSave,
@@ -413,7 +551,7 @@ function HomeDialogActions({
 
 function ReadOnlyNotice({ message }: { message: string }) {
   return (
-    <div className="rounded-2xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-[13px] leading-5 text-amber-100/90">
+    <div className="rounded-2xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-[12px] leading-5 text-amber-100/90">
       {message}
     </div>
   );
@@ -422,8 +560,8 @@ function ReadOnlyNotice({ message }: { message: string }) {
 function SectionIntro({ title, description }: { title: string; description: string }) {
   return (
     <div className="mb-5">
-      <h2 className="text-base font-semibold text-slate-50">{title}</h2>
-      <p className="mt-1 text-[13px] leading-5 text-slate-400">{description}</p>
+      <h2 className="text-[15px] font-semibold text-slate-50">{title}</h2>
+      <p className="mt-1 text-[12px] leading-5 text-slate-400">{description}</p>
     </div>
   );
 }
@@ -432,6 +570,7 @@ export function HomeAgentSettingsDialogs({
   agent,
   activeDialog,
   onClose,
+  compact = false,
 }: HomeAgentSettingsDialogsProps) {
   const { t } = useTypedTranslation();
   const toast = useToast();
@@ -447,6 +586,14 @@ export function HomeAgentSettingsDialogs({
     useState<HomeAgentSecurityItemKey>('websites');
   const [activeIntelligenceItem, setActiveIntelligenceItem] =
     useState<HomeAgentIntelligenceItemKey>('memories');
+  const shouldLoadMemoryOverview =
+    activeDialog === 'intelligence' && activeIntelligenceItem === 'memories';
+  const {
+    memoryOverview,
+    loading: memoryOverviewLoading,
+    error: memoryOverviewError,
+    refresh: refreshMemoryOverview,
+  } = useAgentMemoryOverview(agent.id, shouldLoadMemoryOverview);
   const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
 
   const [detailsName, setDetailsName] = useState(agent.name ?? '');
@@ -836,6 +983,41 @@ export function HomeAgentSettingsDialogs({
       writeDirectories: canWriteFolders ? (terminalSecurity?.allowedWriteDirectories ?? []) : [],
     };
   }, [canReadFolders, canWriteFolders, terminalSecurity]);
+  const factPreview = useMemo(
+    () => (memoryOverview?.facts ?? []).filter(fact => fact.content.trim().length > 0).slice(0, 5),
+    [memoryOverview?.facts]
+  );
+  const appMemoryPreview = useMemo(
+    () =>
+      Object.entries(memoryOverview?.apps ?? {})
+        .map(([key, entries]) => ({
+          key,
+          entries: entries.filter(entry => entry.content.trim().length > 0),
+        }))
+        .filter(group => group.entries.length > 0)
+        .slice(0, 3),
+    [memoryOverview?.apps]
+  );
+  const appMemoryCount = useMemo(
+    () => Object.values(memoryOverview?.apps ?? {}).reduce((total, entries) => total + entries.length, 0),
+    [memoryOverview?.apps]
+  );
+  const websiteMemoryPreview = useMemo(
+    () =>
+      Object.entries(memoryOverview?.websites ?? {})
+        .map(([key, entries]) => ({
+          key,
+          entries: entries.filter(entry => entry.content.trim().length > 0),
+        }))
+        .filter(group => group.entries.length > 0)
+        .slice(0, 3),
+    [memoryOverview?.websites]
+  );
+  const websiteMemoryCount = useMemo(
+    () =>
+      Object.values(memoryOverview?.websites ?? {}).reduce((total, entries) => total + entries.length, 0),
+    [memoryOverview?.websites]
+  );
 
   const detailsFooter = (
     <HomeDialogActions
@@ -889,7 +1071,7 @@ export function HomeAgentSettingsDialogs({
           onSave={browserProfile && !browserReadOnly ? () => void handleSaveWebsites() : undefined}
           saveDisabled={!browserProfile || browserReadOnly}
           saving={profileSaving}
-          secondaryLabel={browserProfile ? 'Open browser profile' : undefined}
+          secondaryLabel={browserProfile ? 'Open' : undefined}
           onSecondary={
             browserProfile ? () => openProfileManager('browser', browserProfile.id) : undefined
           }
@@ -902,7 +1084,7 @@ export function HomeAgentSettingsDialogs({
             description="Review and edit the browser websites this agent can access."
           />
           {loading ? (
-            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[13px] text-slate-300">
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[12px] text-slate-300">
               Loading profile access...
             </div>
           ) : error ? (
@@ -956,7 +1138,7 @@ export function HomeAgentSettingsDialogs({
             description="Review and edit the folders this agent can access."
           />
           {loading ? (
-            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[13px] text-slate-300">
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[12px] text-slate-300">
               Loading profile access...
             </div>
           ) : error ? (
@@ -978,7 +1160,7 @@ export function HomeAgentSettingsDialogs({
                     <FolderOpen className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="text-[13px] font-semibold text-white">
+                    <div className="text-[12px] font-semibold text-white">
                       {terminalProfile?.name ?? 'Folder scope'}
                     </div>
                     <div className="text-[11px] text-slate-400">
@@ -1048,7 +1230,7 @@ export function HomeAgentSettingsDialogs({
             description="Review how this agent can use the terminal environment."
           />
           {loading ? (
-            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[13px] text-slate-300">
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[12px] text-slate-300">
               Loading profile access...
             </div>
           ) : error ? (
@@ -1068,7 +1250,7 @@ export function HomeAgentSettingsDialogs({
                     <SquareTerminal className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="text-[13px] font-semibold text-white">
+                    <div className="text-[12px] font-semibold text-white">
                       {terminalProfile.name}
                     </div>
                     <div className="text-[11px] text-slate-400">
@@ -1109,7 +1291,7 @@ export function HomeAgentSettingsDialogs({
           description="Review and edit the desktop applications this agent can control."
         />
         {loading ? (
-          <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[13px] text-slate-300">
+          <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[12px] text-slate-300">
             Loading profile access...
           </div>
         ) : error ? (
@@ -1136,9 +1318,19 @@ export function HomeAgentSettingsDialogs({
     );
   })();
 
+  const memoryStatusLabel = !memoryOverview
+    ? 'Memory status unavailable.'
+    : memoryOverview.overall?.memoryEnabled === false
+      ? 'Memory is disabled for this agent.'
+      : 'Memory is enabled for this agent.';
+
   const intelligenceFooter =
     activeIntelligenceItem === 'memories' ? (
-      <HomeDialogActions onClose={onClose} />
+      <HomeDialogActions
+        onClose={onClose}
+        secondaryLabel="Open editor"
+        onSecondary={() => setMemoryDialogOpen(true)}
+      />
     ) : (
       <HomeDialogActions
         onClose={onClose}
@@ -1154,29 +1346,114 @@ export function HomeAgentSettingsDialogs({
           title="Memories"
           description="Review long-term memory, app and website memories, facts, and learning proposals."
         />
-        <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-5">
-          <div className="flex items-start gap-3">
-            <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-900/80 text-sky-200">
-              <MessageSquareText className="h-5 w-5" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold text-white">Agent memory editor</div>
-              <p className="mt-1 text-[13px] leading-5 text-slate-400">
-                Open the full memory workspace to review overall learnings, facts, website and app
-                memories, mishearings, and proposals for {agent.name}.
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/65 px-3 py-1 text-[11px] text-slate-300">
+            <MessageSquareText className="h-3.5 w-3.5 text-sky-200" />
+            <span>{memoryStatusLabel}</span>
           </div>
-          <div className="mt-5 flex justify-end">
-            <button
-              type="button"
-              onClick={() => setMemoryDialogOpen(true)}
-              className={primaryButtonClassName}
-            >
-              Open memory editor
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void refreshMemoryOverview()}
+            disabled={memoryOverviewLoading}
+            className={mutedButtonClassName}
+          >
+            {memoryOverviewLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : null}
+            Refresh
+          </button>
         </div>
+        {memoryOverviewLoading ? (
+          <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[12px] text-slate-300">
+            Loading memory data...
+          </div>
+        ) : memoryOverviewError ? (
+          <ReadOnlyNotice message={memoryOverviewError} />
+        ) : (
+          <>
+            <section className="rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
+              <h3 className="text-[12px] font-semibold text-slate-100">Overall memory</h3>
+              {memoryOverview?.overall?.text ? (
+                <p className="mt-2 whitespace-pre-wrap text-[12px] leading-5 text-slate-300">
+                  {truncateText(memoryOverview.overall.text, 1000)}
+                </p>
+              ) : (
+                <p className="mt-2 text-[12px] text-slate-400">
+                  No overall memory summary has been saved yet.
+                </p>
+              )}
+              {memoryOverview?.overall?.updatedAt ? (
+                <div className="mt-2 text-[11px] text-slate-500">
+                  Last updated {new Date(memoryOverview.overall.updatedAt).toLocaleString()}
+                </div>
+              ) : null}
+            </section>
+
+            <div className="grid gap-4 lg:grid-cols-3">
+              <section className="rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
+                <h3 className="text-[12px] font-semibold text-slate-100">
+                  Facts ({memoryOverview?.facts?.length ?? 0})
+                </h3>
+                {factPreview.length === 0 ? (
+                  <p className="mt-2 text-[12px] text-slate-400">No user facts saved yet.</p>
+                ) : (
+                  <ul className="mt-2 space-y-2">
+                    {factPreview.map(fact => (
+                      <li key={fact.id} className="text-[12px] leading-5 text-slate-300">
+                        {fact.category ? (
+                          <span className="mr-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                            {fact.category}
+                          </span>
+                        ) : null}
+                        {truncateText(fact.content, 180)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
+                <h3 className="text-[12px] font-semibold text-slate-100">App memories ({appMemoryCount})</h3>
+                {appMemoryPreview.length === 0 ? (
+                  <p className="mt-2 text-[12px] text-slate-400">No app memory entries yet.</p>
+                ) : (
+                  <ul className="mt-2 space-y-2">
+                    {appMemoryPreview.map(group => (
+                      <li key={group.key} className="rounded-lg border border-slate-800/80 bg-slate-900/50 p-2">
+                        <div className="text-[11px] font-medium text-slate-200">
+                          {truncateText(group.key, 28)} ({group.entries.length})
+                        </div>
+                        <p className="mt-1 text-[12px] text-slate-400">
+                          {truncateText(group.entries[0]?.content ?? '', 130)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
+                <h3 className="text-[12px] font-semibold text-slate-100">
+                  Website memories ({websiteMemoryCount})
+                </h3>
+                {websiteMemoryPreview.length === 0 ? (
+                  <p className="mt-2 text-[12px] text-slate-400">No website memory entries yet.</p>
+                ) : (
+                  <ul className="mt-2 space-y-2">
+                    {websiteMemoryPreview.map(group => (
+                      <li key={group.key} className="rounded-lg border border-slate-800/80 bg-slate-900/50 p-2">
+                        <div className="text-[11px] font-medium text-slate-200">
+                          {truncateText(group.key, 28)} ({group.entries.length})
+                        </div>
+                        <p className="mt-1 text-[12px] text-slate-400">
+                          {truncateText(group.entries[0]?.content ?? '', 130)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+          </>
+        )}
       </div>
     ) : (
       <div className="space-y-5">
@@ -1190,7 +1467,7 @@ export function HomeAgentSettingsDialogs({
         <textarea
           value={instructionsValue}
           onChange={event => setInstructionsValue(event.target.value)}
-          className="min-h-[320px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-[13px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60"
+          className="min-h-[320px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-[12px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60"
           placeholder={t('agents.detailsTab.systemPromptPlaceholder')}
           disabled={agentReadOnly || updateAgent.isPending}
         />
@@ -1202,13 +1479,14 @@ export function HomeAgentSettingsDialogs({
       <Dialog
         isOpen={activeDialog === 'details'}
         onClose={onClose}
-        maxWidth="6xl"
+        maxWidth={compact ? '4xl' : '6xl'}
         showCloseButton={false}
         headerContent={null}
         contentClassName="p-0"
         contentScrollable={false}
       >
         <SettingsSectionShell
+          compact={compact}
           activeItemId="details"
           items={detailsItems}
           onItemSelect={() => {}}
@@ -1222,13 +1500,14 @@ export function HomeAgentSettingsDialogs({
       <Dialog
         isOpen={activeDialog === 'security'}
         onClose={onClose}
-        maxWidth="6xl"
+        maxWidth={compact ? '4xl' : '6xl'}
         showCloseButton={false}
         headerContent={null}
         contentClassName="p-0"
         contentScrollable={false}
       >
         <SettingsSectionShell
+          compact={compact}
           activeItemId={activeSecurityItem}
           items={securityItems}
           onItemSelect={itemId => setActiveSecurityItem(itemId as HomeAgentSecurityItemKey)}
@@ -1242,13 +1521,14 @@ export function HomeAgentSettingsDialogs({
       <Dialog
         isOpen={activeDialog === 'intelligence'}
         onClose={onClose}
-        maxWidth="6xl"
+        maxWidth={compact ? '4xl' : '6xl'}
         showCloseButton={false}
         headerContent={null}
         contentClassName="p-0"
         contentScrollable={false}
       >
         <SettingsSectionShell
+          compact={compact}
           activeItemId={activeIntelligenceItem}
           items={intelligenceItems}
           onItemSelect={itemId => setActiveIntelligenceItem(itemId as HomeAgentIntelligenceItemKey)}

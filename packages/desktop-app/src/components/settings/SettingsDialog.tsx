@@ -15,6 +15,7 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   type AggregatedBugReport,
+  type P1SystemInput,
   type Provider,
   getProviderLogoFile,
   normalizeProviderInput,
@@ -118,6 +119,8 @@ type CompanyMembershipRow = {
   roleLabel: string;
   updatedAt: string;
 };
+
+type UpdateSystemInput = Extract<P1SystemInput, { action: 'update' }>;
 
 type CompanyJoinRequestRow = {
   id: string;
@@ -2616,8 +2619,12 @@ export const SettingsDialog = memo(function SettingsDialog({
                   onClick={
                     updateStatus.version
                       ? async () => {
+                          const updateArgs: UpdateSystemInput = {
+                            action: 'update',
+                            updateAction: 'download',
+                          };
                           await p1_systemTools.system(
-                            { action: 'update', updateAction: 'download' },
+                            updateArgs,
                             'User clicked download update button'
                           );
                         }

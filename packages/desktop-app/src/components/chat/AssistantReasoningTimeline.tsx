@@ -500,6 +500,10 @@ export const AssistantReasoningTimeline = memo(
       resolveStreamCandidate,
       findStreamByExecutionId,
     ]);
+    const allToolExecutions = useMemo(
+      () => rows.filter((row): row is ToolSegment => row.kind === 'tool').map(row => row.tool),
+      [rows]
+    );
 
     const containerClassName = className
       ? `max-h-[70vh] overflow-y-auto pr-1 ${className}`
@@ -600,6 +604,7 @@ export const AssistantReasoningTimeline = memo(
                 row={toolRow}
                 timestampLabel={timestampLabel}
                 liveStreams={liveStreams}
+                allToolsForMatching={allToolExecutions}
                 resolveStreamById={resolveStreamById}
                 onToolClick={onToolClick}
                 onStreamPreviewClick={onStreamPreviewClick}

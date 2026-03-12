@@ -1,17 +1,36 @@
 import { getChatAPI } from '../api/chat-api';
 import { getRemoteScopedReferenceIdFromUrl } from './remoteScopedNavigation';
 
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const readNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 export const getChatLaunchSessionId = (result: unknown): string | null => {
+  const top = asRecord(result);
+  const data = asRecord(top?.data);
+  const raw = asRecord(top?.raw);
+  const rawMeta = asRecord(raw?._meta);
+  const meta = asRecord(top?._meta);
   const candidates = [
-    (result as any)?.sessionId,
-    (result as any)?.data?.sessionId,
-    (result as any)?.raw?._meta?.sessionId,
-    (result as any)?._meta?.sessionId,
+    top?.sessionId,
+    data?.sessionId,
+    rawMeta?.sessionId,
+    meta?.sessionId,
   ];
 
   for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
+    const parsed = readNonEmptyString(candidate);
+    if (parsed) {
+      return parsed;
     }
   }
 
@@ -19,11 +38,13 @@ export const getChatLaunchSessionId = (result: unknown): string | null => {
 };
 
 export const getChatLaunchError = (result: unknown, fallback: string): string => {
-  const candidate =
-    (result as any)?.error ??
-    (result as any)?.raw?.content?.[0]?.text ??
-    (result as any)?.raw?.error?.message;
-  return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate : fallback;
+  const top = asRecord(result);
+  const raw = asRecord(top?.raw);
+  const rawError = asRecord(raw?.error);
+  const rawContent = Array.isArray(raw?.content) ? raw.content : null;
+  const firstContent = rawContent ? asRecord(rawContent[0]) : null;
+  const candidate = top?.error ?? firstContent?.text ?? rawError?.message;
+  return readNonEmptyString(candidate) ?? fallback;
 };
 
 export const resolveLatestChatSessionId = async (

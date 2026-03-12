@@ -1,12 +1,22 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useTypedTranslation } from '@/i18n';
 
-import React, { memo } from 'react';
+import React, { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
 
 type DialogVariant = 'default' | 'chromeless' | 'floating-window';
+
+type DialogLayoutContextValue = {
+  isCompact: boolean;
+};
+
+const DialogLayoutContext = createContext<DialogLayoutContextValue>({ isCompact: false });
+
+export function useDialogLayout(): DialogLayoutContextValue {
+  return useContext(DialogLayoutContext);
+}
 
 interface DialogProps {
   isOpen: boolean;
@@ -56,10 +66,14 @@ export const Dialog = memo(function Dialog({
   contentScrollable = true,
 }: DialogProps) {
   const { t } = useTypedTranslation();
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window === 'undefined' ? 1440 : window.innerWidth,
+    height: typeof window === 'undefined' ? 900 : window.innerHeight,
+  }));
   useEscapeToClose(isOpen, onClose, zIndex);
 
   // Prevent body scroll while dialog is open
-  React.useEffect(() => {
+  useEffect(() => {
     if (!isOpen) {
       document.body.style.overflow = 'unset';
       return;
@@ -71,6 +85,29 @@ export const Dialog = memo(function Dialog({
       document.body.style.overflow = 'unset';
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') {
+      return;
+    }
+
+    const updateViewportSize = () => {
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    };
+
+    updateViewportSize();
+    window.addEventListener('resize', updateViewportSize);
+    return () => window.removeEventListener('resize', updateViewportSize);
+  }, [isOpen]);
+
+  const isCompact = viewportSize.width < 980 || viewportSize.height < 760;
+  const dialogLayoutContextValue = useMemo<DialogLayoutContextValue>(
+    () => ({ isCompact }),
+    [isCompact]
+  );
 
   const maxWidthClass = {
     sm: 'max-w-sm',
@@ -146,49 +183,51 @@ export const Dialog = memo(function Dialog({
     'px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]';
 
   const dialogContent = (
-    <div
-      data-dialog-root="true"
-      className={`fixed inset-0 animate-fade-in-up ${overlayBaseClasses} ${overlayClassName ?? ''}`}
-      style={{ zIndex }}
-    >
-      {/* Inner container for positioning content with topOffset */}
+    <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
-        className={`absolute inset-0 flex items-center justify-center ${overlayPadding}`}
-        style={{ top: topOffset ?? 0 }}
+        data-dialog-root="true"
+        className={`fixed inset-0 animate-fade-in-up ${overlayBaseClasses} ${overlayClassName ?? ''}`}
+        style={{ zIndex }}
       >
+        {/* Inner container for positioning content with topOffset */}
         <div
-          className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
-          style={{
-            maxHeight: topOffset ? `calc(96vh - ${topOffset})` : '96vh',
-          }}
-          onClick={e => e.stopPropagation()}
+          className={`absolute inset-0 flex items-center justify-center ${overlayPadding}`}
+          style={{ top: topOffset ?? 0 }}
         >
-          {/* Header */}
-          {renderHeader}
-          {!renderHeader && closeButton ? (
-            <div className="absolute top-3 right-3 z-10">{closeButton}</div>
-          ) : null}
-
-          {/* Content */}
           <div
-            className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
-              contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
-            }`.trim()}
+            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
+            style={{
+              maxHeight: topOffset ? `calc(96vh - ${topOffset})` : '96vh',
+            }}
+            onClick={e => e.stopPropagation()}
           >
-            {children}
-          </div>
-          {footer ? (
+            {/* Header */}
+            {renderHeader}
+            {!renderHeader && closeButton ? (
+              <div className="absolute top-3 right-3 z-10">{closeButton}</div>
+            ) : null}
+
+            {/* Content */}
             <div
-              className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${
-                footerClassName ?? ''
+              className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
+                contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
               }`.trim()}
             >
-              {footer}
+              {children}
             </div>
-          ) : null}
+            {footer ? (
+              <div
+                className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${
+                  footerClassName ?? ''
+                }`.trim()}
+              >
+                {footer}
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
-    </div>
+    </DialogLayoutContext.Provider>
   );
 
   // Render in a portal to ensure it's always on top

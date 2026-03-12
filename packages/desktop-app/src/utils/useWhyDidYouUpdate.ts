@@ -19,20 +19,24 @@ function isRenderDebugEnabled(): boolean {
  * Logs which props changed between renders
  * Only runs when explicitly enabled in development mode
  */
-export function useWhyDidYouUpdate(name: string, props: Record<string, any>) {
+export function useWhyDidYouUpdate<TProps extends Record<string, unknown>>(
+  name: string,
+  props: TProps
+) {
   if (!isRenderDebugEnabled()) return;
 
-  const previousProps = useRef<Record<string, any>>(undefined);
+  const previousProps = useRef<TProps | undefined>(undefined);
 
   useEffect(() => {
-    if (previousProps.current) {
-      const allKeys = Object.keys({ ...previousProps.current, ...props });
-      const changedProps: Record<string, { from: any; to: any }> = {};
+    const previous = previousProps.current;
+    if (previous) {
+      const allKeys = Object.keys({ ...previous, ...props }) as Array<keyof TProps>;
+      const changedProps: Partial<Record<keyof TProps, { from: unknown; to: unknown }>> = {};
 
       allKeys.forEach(key => {
-        if (previousProps.current![key] !== props[key]) {
+        if (previous[key] !== props[key]) {
           changedProps[key] = {
-            from: previousProps.current![key],
+            from: previous[key],
             to: props[key],
           };
         }

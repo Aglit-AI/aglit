@@ -227,7 +227,7 @@ export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
 });
 ExecuteToolRequest.displayName = 'ExecuteToolRequest';
 
-// p1_system_execute_tools
+// p1_system action: execute_tools
 export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const tools = args.tools as unknown[] | undefined;
@@ -269,7 +269,7 @@ export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
 });
 ExecuteToolsRequest.displayName = 'ExecuteToolsRequest';
 
-// p1_system_list_tools
+// p1_system action: list_tools
 export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const provider = args.provider as string | undefined;

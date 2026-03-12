@@ -946,7 +946,7 @@ export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolR
 });
 ExecuteToolResponse.displayName = 'ExecuteToolResponse';
 
-// p1_system_execute_tools
+// p1_system action: execute_tools
 export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const tools = args.tools as unknown[] | undefined;
@@ -1001,7 +1001,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
 });
 ExecuteToolsResponse.displayName = 'ExecuteToolsResponse';
 
-// p1_system_list_tools
+// p1_system action: list_tools
 export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const output = extractTypedOutput<{ tools?: unknown[]; count?: number }>(result, _meta);

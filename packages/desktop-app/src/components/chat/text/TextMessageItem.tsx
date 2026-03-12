@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   SessionConversation,
@@ -15,14 +15,20 @@ import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/ses
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
+import { ExecuteToolsChildrenList, ToolExecutionPill } from '../shared/ToolExecutionPill';
 import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
+  buildExecuteToolsChildren,
+  isSystemExecuteToolsTool,
+  resolveExecuteToolsParentId,
+  resolveToolAction,
+} from '../shared/toolExecutionPillUtils';
+import {
   doesExecutionMatchPendingApproval,
   resolveToolAppIcon,
   resolveToolDisplayName,
-  resolveToolOperationLabel,
 } from '../utils/toolDisplay';
 import {
   decodeCodexMarkersForPlainText,
@@ -106,24 +112,6 @@ const isChatSendMessageTool = (tool: ToolExecutionRecord | null | undefined): bo
   return action === 'send_message' || action === 'send_messages';
 };
 
-const resolveToolAction = (tool: ToolExecutionRecord): string => {
-  const toolArgs =
-    tool.arguments && typeof tool.arguments === 'object'
-      ? (tool.arguments as Record<string, unknown>)
-      : null;
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  const action =
-    typeof toolArgs?.action === 'string'
-      ? toolArgs.action.trim().toLowerCase()
-      : typeof metadata?.action === 'string'
-        ? metadata.action.trim().toLowerCase()
-        : '';
-  return action;
-};
-
 const shouldHideToolPill = (tool: ToolExecutionRecord | null | undefined): boolean => {
   if (!tool) {
     return false;
@@ -141,7 +129,10 @@ const shouldHideToolPill = (tool: ToolExecutionRecord | null | undefined): boole
     return (
       effectiveAction === 'respond_to_user' ||
       effectiveAction === 'request_clarification' ||
-      effectiveAction === 'speak'
+      effectiveAction === 'speak' ||
+      effectiveAction === 'wait' ||
+      effectiveAction === 'wait_for_message' ||
+      effectiveAction === 'view_tool_result'
     );
   }
   return false;
@@ -586,8 +577,9 @@ export const MessageItem = memo(function MessageItem({
     : truncatedPlainText;
 
   const toolDisplayList = useMemo(() => {
+    const expandedTools: ToolExecutionRecord[] = [...tools];
     const seen = new Set<string>();
-    return tools.filter((tool, toolIdx) => {
+    return expandedTools.filter((tool, toolIdx) => {
       if (!tool) {
         return false;
       }
@@ -605,9 +597,43 @@ export const MessageItem = memo(function MessageItem({
       return true;
     });
   }, [tools, item.timestamp]);
+  const [expandedExecuteToolsParentId, setExpandedExecuteToolsParentId] = useState<string | null>(
+    null
+  );
+  const expandedExecuteToolsChildren = useMemo(() => {
+    if (!expandedExecuteToolsParentId) {
+      return [] as ToolExecutionRecord[];
+    }
+    const parentIdx = toolDisplayList.findIndex((tool, listIdx) => {
+      if (!tool || !isSystemExecuteToolsTool(tool)) {
+        return false;
+      }
+      const parentId = resolveExecuteToolsParentId(tool, listIdx);
+      return parentId === expandedExecuteToolsParentId;
+    });
+    if (parentIdx < 0) {
+      return [] as ToolExecutionRecord[];
+    }
+    return buildExecuteToolsChildren(toolDisplayList[parentIdx], parentIdx, item.timestamp);
+  }, [expandedExecuteToolsParentId, item.timestamp, toolDisplayList]);
   const previousToolCountRef = useRef<number>(toolDisplayList.length);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
+  useEffect(() => {
+    if (!expandedExecuteToolsParentId) {
+      return;
+    }
+    const stillExists = toolDisplayList.some((tool, listIdx) => {
+      if (!tool || !isSystemExecuteToolsTool(tool)) {
+        return false;
+      }
+      const parentId = resolveExecuteToolsParentId(tool, listIdx);
+      return parentId === expandedExecuteToolsParentId;
+    });
+    if (!stillExists) {
+      setExpandedExecuteToolsParentId(null);
+    }
+  }, [expandedExecuteToolsParentId, toolDisplayList]);
   const handleToolPillWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
     if (event.shiftKey) {
       return;
@@ -811,147 +837,118 @@ export const MessageItem = memo(function MessageItem({
             }
 
             return (
-              <div
-                ref={toolScrollContainerRef}
-                className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
-                onScroll={event => {
-                  const container = event.currentTarget;
-                  const maxScrollLeft = container.scrollWidth - container.clientWidth;
-                  wasToolScrollAtEndRef.current =
-                    maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
-                  lastToolScrollLeftRef.current = container.scrollLeft;
-                }}
-                onWheel={handleToolPillWheel}
-                onWheelCapture={handleToolPillWheel}
-              >
-                {toolDisplayList.map((tool, toolIdx) => {
-                  const normalizedToolId = String(tool.toolId || tool.toolName || 'unknown_tool');
-                  const normalizedExecutionToolId = normalizeToolIdentifier(normalizedToolId);
-                  const normalizedPendingToolId = normalizeToolIdentifier(
-                    pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
-                  );
-                  const isPendingApproval = doesExecutionMatchPendingApproval(
-                    tool,
-                    pendingToolApproval
-                  );
-                  const usePendingBrowserContext =
-                    normalizedExecutionToolId === 'p1_browser' &&
-                    normalizedPendingToolId === 'p1_browser' &&
-                    pendingToolApproval?.status === 'pending';
-                  const pendingContextForDisplay =
-                    isPendingApproval || usePendingBrowserContext ? pendingToolApproval : null;
-                  const displayName = String(
-                    resolveToolDisplayName(tool, pendingContextForDisplay) || normalizedToolId
-                  );
-                  const operationLabel = resolveToolOperationLabel(tool);
-                  const toolLabel = operationLabel
-                    ? `${displayName}: ${operationLabel}`
-                    : displayName;
-                  const coreToolGlyph = resolveCoreToolPillGlyph(
-                    normalizedToolId,
-                    'h-3.5 w-3.5 shrink-0 text-white'
-                  );
-                  const toolIcon = resolveToolAppIcon(tool, pendingContextForDisplay);
-                  const isBeingApproved = Boolean(
-                    approvingToolId &&
-                    (tool.toolUseId === approvingToolId || tool.id === approvingToolId)
-                  );
-                  const executionStatus = tool.toolExecutionContext?.status;
-                  const isExecutionPending =
-                    executionStatus === 'pending' || executionStatus === 'executing';
-                  const isApprovalPending = tool.approvalStatus === 'pending';
-                  const showLoadingState =
-                    isPendingApproval || isBeingApproved || isExecutionPending || isApprovalPending;
-                  const pillClass = showLoadingState
-                    ? 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition'
-                    : 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100';
-                  return (
-                    <button
-                      key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIdx}`}
-                      onClick={event => {
-                        event.stopPropagation();
-                        onToolBadgeClick?.(tool);
-                      }}
-                      onKeyDown={event => {
-                        event.stopPropagation();
-                      }}
-                      className={pillClass}
-                    >
-                      {coreToolGlyph ? (
-                        coreToolGlyph
-                      ) : toolIcon ? (
-                        <ToolPillIcon src={toolIcon} className="rounded-sm" />
-                      ) : null}
-                      <span className="font-medium">
-                        {toolLabel.length > 32 ? `${toolLabel.slice(0, 29)}…` : toolLabel}
-                      </span>
-                      {showLoadingState && (
-                        <Loader2
-                          size={12}
-                          className="text-amber-300 animate-spin"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-                {showSyntheticPill && pendingToolApproval?.tool && (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
-                    {(() => {
-                      const coreToolGlyph = resolveCoreToolPillGlyph(
-                        pendingToolApproval.tool.name,
-                        'h-3.5 w-3.5 shrink-0 text-white'
-                      );
-                      const syntheticExecution = {
-                        toolName: pendingToolApproval.tool.name,
-                        arguments: pendingToolApproval.tool.arguments,
-                      } as ToolExecutionRecord;
-                      const syntheticIcon =
-                        resolveToolAppIcon(syntheticExecution, pendingToolApproval) ||
-                        pendingToolApproval.appIcon ||
-                        deriveToolIcon(pendingToolApproval.tool.name);
-                      const resolvedDisplayName = resolveToolDisplayName(
-                        syntheticExecution,
-                        pendingToolApproval
-                      );
-                      const displayName =
-                        resolvedDisplayName ||
-                        pendingToolApproval.tool.displayName ||
-                        pendingToolApproval.tool.name ||
-                        'Tool';
-                      const args = pendingToolApproval.tool.arguments;
-                      const actionValue =
-                        args?.action ?? args?.operation ?? args?.mode ?? args?.command;
-                      const actionLabel =
-                        typeof actionValue === 'string' && actionValue.trim().length > 0
-                          ? actionValue
-                              .trim()
-                              .replace(/_/g, ' ')
-                              .replace(/([a-z])([A-Z])/g, '$1 $2')
-                              .split(' ')
-                              .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-                              .join(' ')
-                          : null;
-                      const fullLabel = actionLabel
-                        ? `${displayName}: ${actionLabel}`
-                        : displayName;
-                      const truncatedLabel =
-                        fullLabel.length > 32 ? `${fullLabel.slice(0, 29)}…` : fullLabel;
-                      return (
-                        <>
-                          {coreToolGlyph ? (
-                            coreToolGlyph
-                          ) : syntheticIcon ? (
-                            <ToolPillIcon src={syntheticIcon} className="rounded-sm" />
-                          ) : null}
-                          <span className="font-medium">{truncatedLabel}</span>
-                        </>
-                      );
-                    })()}
-                    <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
-                  </span>
-                )}
-              </div>
+              <>
+                <div
+                  ref={toolScrollContainerRef}
+                  className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
+                  onScroll={event => {
+                    const container = event.currentTarget;
+                    const maxScrollLeft = container.scrollWidth - container.clientWidth;
+                    wasToolScrollAtEndRef.current =
+                      maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+                    lastToolScrollLeftRef.current = container.scrollLeft;
+                  }}
+                  onWheel={handleToolPillWheel}
+                  onWheelCapture={handleToolPillWheel}
+                >
+                  {toolDisplayList.map((tool, toolIdx) => {
+                    const executeToolsChildren = buildExecuteToolsChildren(
+                      tool,
+                      toolIdx,
+                      item.timestamp
+                    );
+                    const isExecuteToolsGroup = executeToolsChildren.length > 0;
+                    const parentExecutionId = resolveExecuteToolsParentId(tool, toolIdx);
+                    const isExecuteToolsExpanded =
+                      isExecuteToolsGroup && expandedExecuteToolsParentId === parentExecutionId;
+                    const isApproving = Boolean(
+                      approvingToolId &&
+                      (tool.toolUseId === approvingToolId || tool.id === approvingToolId)
+                    );
+                    return (
+                      <ToolExecutionPill
+                        key={`${tool.toolUseId || tool.id || tool.toolId || tool.toolName || 'unknown_tool'}-${toolIdx}`}
+                        tool={tool}
+                        toolIndex={toolIdx}
+                        pendingToolApproval={pendingToolApproval}
+                        isApproving={isApproving}
+                        executeToolsChildren={executeToolsChildren}
+                        isExecuteToolsExpanded={isExecuteToolsExpanded}
+                        onToggleExecuteTools={() => {
+                          setExpandedExecuteToolsParentId(current =>
+                            current === parentExecutionId ? null : parentExecutionId
+                          );
+                        }}
+                        onToolClick={clickedTool => {
+                          setExpandedExecuteToolsParentId(null);
+                          onToolBadgeClick?.(clickedTool);
+                        }}
+                      />
+                    );
+                  })}
+                  {showSyntheticPill && pendingToolApproval?.tool && (
+                    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
+                      {(() => {
+                        const coreToolGlyph = resolveCoreToolPillGlyph(
+                          pendingToolApproval.tool.name,
+                          'h-3.5 w-3.5 shrink-0 text-white'
+                        );
+                        const syntheticExecution = {
+                          toolName: pendingToolApproval.tool.name,
+                          arguments: pendingToolApproval.tool.arguments,
+                        } as ToolExecutionRecord;
+                        const syntheticIcon =
+                          resolveToolAppIcon(syntheticExecution, pendingToolApproval) ||
+                          pendingToolApproval.appIcon ||
+                          deriveToolIcon(pendingToolApproval.tool.name);
+                        const resolvedDisplayName = resolveToolDisplayName(
+                          syntheticExecution,
+                          pendingToolApproval
+                        );
+                        const displayName =
+                          resolvedDisplayName ||
+                          pendingToolApproval.tool.displayName ||
+                          pendingToolApproval.tool.name ||
+                          'Tool';
+                        const args = pendingToolApproval.tool.arguments;
+                        const actionValue =
+                          args?.action ?? args?.operation ?? args?.mode ?? args?.command;
+                        const actionLabel =
+                          typeof actionValue === 'string' && actionValue.trim().length > 0
+                            ? actionValue
+                                .trim()
+                                .replace(/_/g, ' ')
+                                .replace(/([a-z])([A-Z])/g, '$1 $2')
+                                .split(' ')
+                                .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+                                .join(' ')
+                            : null;
+                        const fullLabel = actionLabel
+                          ? `${displayName}: ${actionLabel}`
+                          : displayName;
+                        const truncatedLabel =
+                          fullLabel.length > 32 ? `${fullLabel.slice(0, 29)}…` : fullLabel;
+                        return (
+                          <>
+                            {coreToolGlyph ? (
+                              coreToolGlyph
+                            ) : syntheticIcon ? (
+                              <ToolPillIcon src={syntheticIcon} className="rounded-sm" />
+                            ) : null}
+                            <span className="font-medium">{truncatedLabel}</span>
+                          </>
+                        );
+                      })()}
+                      <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
+                <ExecuteToolsChildrenList
+                  childTools={expandedExecuteToolsChildren}
+                  allToolsForMatching={toolDisplayList}
+                  onToolClick={onToolBadgeClick}
+                />
+              </>
             );
           })()}
         </div>

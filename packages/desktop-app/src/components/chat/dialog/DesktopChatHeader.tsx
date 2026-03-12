@@ -1,12 +1,28 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
-import { Bot, Brain, Maximize2, Monitor, Settings, Terminal } from 'lucide-react';
+import {
+  Bot,
+  Brain,
+  BrainCircuit,
+  Maximize2,
+  Monitor,
+  MoreHorizontal,
+  Settings,
+  Shield,
+  Terminal,
+} from 'lucide-react';
 
 import { useTypedTranslation } from '../../../i18n';
+import { useAgentStore, type Agent as LocalAgent } from '../../../stores/agentStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import type { ApiAgent } from '../../../types/api';
+import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
 import { DocsButton } from '../../DocsButton';
 import { GradientButton } from '../../GradientButton';
+import {
+  type HomeAgentSettingsDialogKey,
+  HomeAgentSettingsDialogs,
+} from '../../home/HomeAgentSettingsDialogs';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { ChatDocsDialog } from './ChatDocsDialog';
@@ -36,6 +52,10 @@ type DesktopChatHeaderBarProps = {
   terminalDisabled?: boolean;
   onExpand?: () => void;
   showDeveloperControls: boolean;
+  readActionsAutoApproved?: boolean;
+  onToggleReadActionsAutoApprove?: () => void;
+  onOpenPermissionsDialog?: () => void;
+  onOpenIntelligenceDialog?: () => void;
 };
 
 const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
@@ -61,8 +81,14 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   terminalDisabled = false,
   onExpand,
   showDeveloperControls,
+  readActionsAutoApproved = false,
+  onToggleReadActionsAutoApprove,
+  onOpenPermissionsDialog,
+  onOpenIntelligenceDialog,
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const showSettingsButton = showDeveloperControls && typeof onOpenSettings === 'function';
@@ -104,6 +130,10 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const dragStyle = isWindowed ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined;
   const noDrag = isWindowed ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined;
   const showComputerButton = Boolean(onOpenComputer);
+  const showAgentMenu =
+    typeof onToggleReadActionsAutoApprove === 'function' ||
+    typeof onOpenPermissionsDialog === 'function' ||
+    typeof onOpenIntelligenceDialog === 'function';
   const autopilotFlareClass = isWindowed && !autopilotEnabled ? 'autopilot-attention-flare' : '';
   const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
     autopilotEnabled
@@ -175,6 +205,19 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     {agentDisplayName}
                   </span>
                 )}
+                {showAgentMenu ? (
+                  <button
+                    ref={menuButtonRef}
+                    type="button"
+                    onClick={() => setMenuOpen(open => !open)}
+                    className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    title="Open agent menu"
+                    aria-label="Open agent menu"
+                    style={noDrag}
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
                 {/* Settings button for non-public chat variants (public chat shows it on the right) */}
                 {showSettingsButton && !isPublicChat ? (
                   <button
@@ -397,6 +440,74 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
           </div>
         )}
       </div>
+      {showAgentMenu ? (
+        <AnchoredLauncherMenu
+          isOpen={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          anchorRef={menuButtonRef}
+          side="bottom"
+          align="end"
+          widthClassName="w-[280px]"
+        >
+          <div className="pb-1">
+            {typeof onToggleReadActionsAutoApprove === 'function' ? (
+              <div className="px-3 py-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-[10px] font-medium text-slate-200">Approvals</div>
+                    <div className="truncate text-[9px] text-slate-500">
+                      Auto-approve read actions
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={readActionsAutoApproved}
+                    aria-label="Toggle auto-approve read actions"
+                    onClick={onToggleReadActionsAutoApprove}
+                    disabled={autopilotEnabled}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
+                      readActionsAutoApproved
+                        ? 'border-emerald-300/60 bg-emerald-400/30'
+                        : 'border-slate-600/80 bg-slate-700/70'
+                    } ${autopilotEnabled ? 'cursor-not-allowed opacity-45' : ''}`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        readActionsAutoApproved ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <div className="px-1">
+              {typeof onOpenPermissionsDialog === 'function' ? (
+                <LauncherMenuItem
+                  icon={<Shield className="h-[11px] w-[11px]" />}
+                  label="Permissions"
+                  subtitle="Websites, folders, terminal, apps"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenPermissionsDialog();
+                  }}
+                />
+              ) : null}
+              {typeof onOpenIntelligenceDialog === 'function' ? (
+                <LauncherMenuItem
+                  icon={<BrainCircuit className="h-[11px] w-[11px]" />}
+                  label="Intelligence"
+                  subtitle="Memories and instructions"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenIntelligenceDialog();
+                  }}
+                />
+              ) : null}
+            </div>
+          </div>
+        </AnchoredLauncherMenu>
+      ) : null}
     </header>
   );
 });
@@ -439,11 +550,30 @@ export function DesktopChatHeader({
   const [publishLoading, setPublishLoading] = useState(false);
   const [docsDialogOpen, setDocsDialogOpen] = useState(false);
   const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
+  const [activeAgentDialog, setActiveAgentDialog] = useState<HomeAgentSettingsDialogKey>(null);
 
   const openSettings = useChatSettingsStore(state => state.openSettings);
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const providerSettingsInitialized = useProviderSettingsStore(state => state.isInitialized);
   const refreshProviderSettings = useProviderSettingsStore(state => state.refresh);
+  const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
+  const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
+  const storedAgent = useAgentStore(state =>
+    state.agents.find(candidate => candidate.id === agentId)
+  );
+  const readActionsAutoApproved = toolApprovalMode === 'read_only';
+  const agentForDialogs: LocalAgent =
+    storedAgent ??
+    ({
+      id: agentId,
+      name: agent?.name ?? agentId,
+      description: agent?.description,
+      shortDescription: agent?.shortDescription,
+      picture: agent?.picture ?? undefined,
+      toolIds: agent?.toolIds,
+      securityConfig: agent?.securityConfig,
+      systemPrompt: '',
+    } as LocalAgent);
 
   useEffect(() => {
     if (providerSettingsInitialized || typeof window === 'undefined') {
@@ -491,6 +621,9 @@ export function DesktopChatHeader({
   const handleOpenMemory = useCallback(() => {
     setMemoryDialogOpen(true);
   }, []);
+  const handleToggleReadApprovals = useCallback(() => {
+    void setToolApprovalMode(readActionsAutoApproved ? 'all' : 'read_only');
+  }, [readActionsAutoApproved, setToolApprovalMode]);
 
   return (
     <>
@@ -519,6 +652,10 @@ export function DesktopChatHeader({
         terminalDisabled={terminalDisabled}
         onExpand={onExpand}
         showDeveloperControls={developerModeEnabled}
+        readActionsAutoApproved={readActionsAutoApproved}
+        onToggleReadActionsAutoApprove={handleToggleReadApprovals}
+        onOpenPermissionsDialog={() => setActiveAgentDialog('security')}
+        onOpenIntelligenceDialog={() => setActiveAgentDialog('intelligence')}
       />
 
       <ChatPublishDialog
@@ -540,6 +677,12 @@ export function DesktopChatHeader({
         onClose={() => setMemoryDialogOpen(false)}
         agentId={agentId}
         agentName={agent?.name ?? agentId}
+      />
+
+      <HomeAgentSettingsDialogs
+        agent={agentForDialogs}
+        activeDialog={activeAgentDialog}
+        onClose={() => setActiveAgentDialog(null)}
       />
     </>
   );

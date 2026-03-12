@@ -1,4 +1,4 @@
-import React, { type ReactNode, useEffect, useRef, useState } from 'react';
+import React, { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   LiveStream,
@@ -7,29 +7,17 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import {
-  AlertCircle,
-  Bot,
-  Clock,
-  ExternalLink,
-  Globe,
-  Loader2,
-  Settings,
-  Terminal,
-  Wrench,
-} from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
-import { resolveCoreToolPillGlyph } from './shared/ToolPillGlyph';
-import { ToolPillIcon } from './shared/ToolPillIcon';
+import { ExecuteToolsChildrenList, ToolExecutionPill } from './shared/ToolExecutionPill';
 import {
-  doesExecutionMatchPendingApproval,
-  resolveToolAppIcon,
-  resolveToolOperationLabel,
-} from './utils/toolDisplay';
+  buildExecuteToolsChildren,
+  resolveExecuteToolsParentId,
+} from './shared/toolExecutionPillUtils';
 
 export type ToolSegment = {
   key: string;
@@ -51,31 +39,6 @@ export type ToolSegment = {
 };
 
 const TERMINAL_APP_ID = WELL_KNOWN_APP_IDS.TERMINAL;
-
-const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
-  const normalized = toolId.toLowerCase();
-  if (!normalized.startsWith('p1_system_')) {
-    return null;
-  }
-  const iconClass = 'h-3.5 w-3.5 text-white';
-  if (
-    normalized.includes('create_or_update_tool') ||
-    normalized.includes('publish_local_agent_tool') ||
-    normalized.includes('unpublish_local_agent_tool')
-  ) {
-    return <Wrench className={iconClass} />;
-  }
-  if (normalized.includes('browser_profile')) {
-    return <Globe className={iconClass} />;
-  }
-  if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
-    return <Terminal className={iconClass} />;
-  }
-  if (normalized.includes('agent')) {
-    return <Bot className={iconClass} />;
-  }
-  return <Settings className={iconClass} />;
-};
 
 const LazyPreview = ({
   children,
@@ -126,6 +89,7 @@ type AssistantReasoningToolRowProps = {
   row: ToolSegment;
   timestampLabel: string;
   liveStreams: LiveStream[];
+  allToolsForMatching?: ToolExecutionRecord[];
   resolveStreamById?: (streamId: string) => LiveStream | null;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
@@ -139,82 +103,31 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   row,
   timestampLabel,
   liveStreams,
+  allToolsForMatching,
   resolveStreamById,
   onToolClick,
   onStreamPreviewClick,
   pendingToolApproval,
   isApproving,
 }) => {
-  const interactive = typeof onToolClick === 'function';
-  const truncatedDisplayName =
-    row.toolDisplayName.length > 26 ? `${row.toolDisplayName.slice(0, 23)}…` : row.toolDisplayName;
-  const toolName = typeof row.tool?.toolName === 'string' ? row.tool.toolName : '';
-  const specialSystemIcon = toolName ? getSpecialSystemIcon(toolName) : null;
-  const coreToolGlyph = resolveCoreToolPillGlyph(toolName);
-  const resolvedToolIcon = resolveToolAppIcon(row.tool, pendingToolApproval);
-  const toolIcon =
-    specialSystemIcon || coreToolGlyph
-      ? null
-      : row.streamIcon ||
-        resolvedToolIcon ||
-        row.stream?.appIcon ||
-        null;
-  const actionLabel = resolveToolOperationLabel(row.tool);
-
-  // Check if this tool matches the current pending approval
-  const isPendingApproval = doesExecutionMatchPendingApproval(row.tool, pendingToolApproval);
-  const showLoadingState = isPendingApproval || isApproving;
-
-  const getPillStyleClass = (): string => {
-    if (row.isError) {
-      return 'border-red-500/60 bg-red-500/10 text-red-200';
-    }
-    if (row.timedOut) {
-      return 'border-amber-500/60 bg-amber-500/10 text-amber-200';
-    }
-    if (showLoadingState) {
-      return 'border-amber-500/60 bg-amber-500/10 text-amber-200';
-    }
-    if (interactive) {
-      return 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900';
-    }
-    return 'border-slate-700/60 bg-slate-900/50 text-slate-300';
-  };
-  const pillClass = [
-    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
-    getPillStyleClass(),
-  ].join(' ');
-
-  const statusIcon = row.isError ? (
-    <AlertCircle size={12} className="text-red-300" aria-hidden="true" />
-  ) : row.timedOut ? (
-    <Clock size={12} className="text-amber-300" aria-hidden="true" />
-  ) : showLoadingState ? (
-    <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
-  ) : null;
-
-  const pillContent = (
-    <>
-      {specialSystemIcon ? (
-        specialSystemIcon
-      ) : coreToolGlyph ? (
-        coreToolGlyph
-      ) : toolIcon ? (
-        <ToolPillIcon src={toolIcon} className="rounded-[3px]" />
-      ) : (
-        <Wrench size={12} className="text-white" aria-hidden="true" />
-      )}
-      <span className="font-medium">{truncatedDisplayName}</span>
-      {actionLabel && <span className="text-slate-400 font-normal">· {actionLabel}</span>}
-      {statusIcon}
-    </>
+  const executeToolsChildren = useMemo(
+    () => buildExecuteToolsChildren(row.tool, 0, row.timestamp),
+    [row.tool, row.timestamp]
   );
-
-  const handleToolClick = () => {
-    if (interactive) {
-      onToolClick?.(row.tool);
+  const executeToolsParentId = useMemo(() => resolveExecuteToolsParentId(row.tool, 0), [row.tool]);
+  const [expandedExecuteToolsParentId, setExpandedExecuteToolsParentId] = useState<string | null>(
+    null
+  );
+  const isExecuteToolsExpanded =
+    executeToolsChildren.length > 0 && expandedExecuteToolsParentId === executeToolsParentId;
+  useEffect(() => {
+    if (executeToolsChildren.length > 0) {
+      return;
     }
-  };
+    if (expandedExecuteToolsParentId) {
+      setExpandedExecuteToolsParentId(null);
+    }
+  }, [executeToolsChildren.length, expandedExecuteToolsParentId]);
 
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);
@@ -303,14 +216,31 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             })()}
           </span>
         </div>
-        <div className="flex items-center">
-          {interactive ? (
-            <button type="button" onClick={handleToolClick} className={pillClass}>
-              {pillContent}
-            </button>
-          ) : (
-            <span className={pillClass}>{pillContent}</span>
-          )}
+        <div className="flex flex-col items-start gap-0">
+          <ToolExecutionPill
+            tool={row.tool}
+            toolIndex={0}
+            pendingToolApproval={pendingToolApproval}
+            isApproving={Boolean(isApproving)}
+            executeToolsChildren={executeToolsChildren}
+            isExecuteToolsExpanded={isExecuteToolsExpanded}
+            onToggleExecuteTools={() => {
+              setExpandedExecuteToolsParentId(current =>
+                current === executeToolsParentId ? null : executeToolsParentId
+              );
+            }}
+            onToolClick={onToolClick}
+            visualState={{ isError: row.isError, timedOut: row.timedOut }}
+          />
+          <ExecuteToolsChildrenList
+            childTools={isExecuteToolsExpanded ? executeToolsChildren : []}
+            allToolsForMatching={
+              Array.isArray(allToolsForMatching) && allToolsForMatching.length > 0
+                ? allToolsForMatching
+                : [row.tool]
+            }
+            onToolClick={onToolClick}
+          />
         </div>
         {previewNode}
       </div>

@@ -107,29 +107,28 @@ export const HomeAgentCard = memo(function HomeAgentCard({
             : ''
         }`}
       >
-        <div
-          className="absolute right-3 top-3 z-10 sm:right-4 sm:top-4"
-          onClick={stopCardNavigation}
-          onMouseDown={stopCardNavigation}
-        >
-          <button
-            ref={gearButtonRef}
-            type="button"
-            aria-label={`Open ${agent.name} settings`}
-            onClick={event => {
-              event.stopPropagation();
-              setMenuOpen(open => !open);
-            }}
-            className="inline-flex h-6 w-6 items-center justify-center bg-transparent p-0 text-slate-500 opacity-0 transition hover:text-slate-100 group-hover:opacity-100 group-focus-within:opacity-100"
+        <div className="space-y-2.5">
+          <div
+            className="flex items-start gap-2"
+            onClick={stopCardNavigation}
+            onMouseDown={stopCardNavigation}
           >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="space-y-2.5 pr-7">
-          <h3 className="text-[15px] font-semibold text-left text-slate-50 line-clamp-2 sm:text-base">
-            {agent.name}
-          </h3>
+            <h3 className="flex-1 text-[15px] font-semibold text-left text-slate-50 line-clamp-2 sm:text-base">
+              {agent.name}
+            </h3>
+            <button
+              ref={gearButtonRef}
+              type="button"
+              aria-label={`Open ${agent.name} menu`}
+              onClick={event => {
+                event.stopPropagation();
+                setMenuOpen(open => !open);
+              }}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-slate-400 transition hover:border-slate-700/70 hover:text-slate-100"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </div>
           <p className="text-xs text-slate-300 line-clamp-3 sm:text-sm">{displayDescription}</p>
         </div>
         <div
@@ -173,8 +172,8 @@ export const HomeAgentCard = memo(function HomeAgentCard({
             />
             <LauncherMenuItem
               icon={<Shield className="h-[11px] w-[11px]" />}
-              label="Security"
-              subtitle="Websites, folders, terminal, apps"
+              label="Permissions"
+              subtitle="Terminal, file, browser, apps"
               onClick={() => openDialog('security')}
             />
             <LauncherMenuItem
