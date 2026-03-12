@@ -274,3 +274,15 @@ packages/mobile-app/android/debug-repro-artifacts/*
 /packages/mobile-app/android/bundle_info.txt
 /packages/mobile-app/android/dep_release.txt
 /packages/mobile-app/android/app/google-services.json.bak.*
+
+# OS / IDE junk
+.DS_Store
+Microsoft/
+.gradle-local/
+.vscode/
+Thumbs.db
+Desktop.ini
+
+# Scratch/temp scripts
+tmp-*
+*.tmp-*
