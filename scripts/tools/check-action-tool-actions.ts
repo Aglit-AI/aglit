@@ -44,16 +44,27 @@ const findSpecFiles = () => {
   return specFiles;
 };
 
-const loadMainSource = (toolDir: string): { path: string | null; contents: string } => {
+const loadImplementationSources = (toolDir: string): Array<{ path: string; contents: string }> => {
+  const sources: Array<{ path: string; contents: string }> = [];
   const tsPath = path.join(toolDir, 'main.ts');
   const jsPath = path.join(toolDir, 'main.js');
   if (fs.existsSync(tsPath)) {
-    return { path: tsPath, contents: fs.readFileSync(tsPath, 'utf-8') };
+    sources.push({ path: tsPath, contents: fs.readFileSync(tsPath, 'utf-8') });
   }
-  if (fs.existsSync(jsPath)) {
-    return { path: jsPath, contents: fs.readFileSync(jsPath, 'utf-8') };
+
+  if (sources.length === 0 && fs.existsSync(jsPath)) {
+    sources.push({ path: jsPath, contents: fs.readFileSync(jsPath, 'utf-8') });
   }
-  return { path: null, contents: '' };
+
+  const generatedIndexTs = path.join(toolDir, 'actions', 'generated', 'index.ts');
+  const generatedIndexJs = path.join(toolDir, 'actions', 'generated', 'index.js');
+  if (fs.existsSync(generatedIndexTs)) {
+    sources.push({ path: generatedIndexTs, contents: fs.readFileSync(generatedIndexTs, 'utf-8') });
+  } else if (fs.existsSync(generatedIndexJs)) {
+    sources.push({ path: generatedIndexJs, contents: fs.readFileSync(generatedIndexJs, 'utf-8') });
+  }
+
+  return sources;
 };
 
 const run = () => {
@@ -81,16 +92,21 @@ const run = () => {
     }
 
     const toolDir = path.dirname(specPath);
-    const mainSource = loadMainSource(toolDir);
-    if (!mainSource.path) {
-      missing.push(`${toolId}: missing main.ts/main.js`);
+    const implementationSources = loadImplementationSources(toolDir);
+    if (implementationSources.length === 0) {
+      missing.push(`${toolId}: missing implementation source (main.ts/main.js/actions/generated/index.ts)`);
       continue;
     }
 
+    const combinedSource = implementationSources.map(entry => entry.contents).join('\n');
+
     for (const action of actions) {
       const pattern = new RegExp(`["'\`]${escapeRegex(String(action))}["'\`]`);
-      if (!pattern.test(mainSource.contents)) {
-        missing.push(`${toolId}: action "${action}" not referenced in ${path.relative(monorepoRoot, mainSource.path)}`);
+      if (!pattern.test(combinedSource)) {
+        const sourcePaths = implementationSources
+          .map(entry => path.relative(monorepoRoot, entry.path))
+          .join(', ');
+        missing.push(`${toolId}: action "${action}" not referenced in ${sourcePaths}`);
       }
     }
   }

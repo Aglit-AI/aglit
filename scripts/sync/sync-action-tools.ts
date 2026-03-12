@@ -28,6 +28,12 @@ const packagesRoot = path.join(monorepoRoot, 'packages');
 const sharedRoot = path.join(packagesRoot, 'web-tools', 'src', 'shared-runtime');
 const generatedTypesPath = path.join(packagesRoot, 'web-tools', 'src', 'generated', 'action-tool-types.ts');
 const sdkDistRoot = path.join(packagesRoot, 'sdk', 'dist');
+const MCP_FLAT_MINIMAL_TOOL_IDS = new Set([
+  'custom_web_chatgpt',
+  'custom_web_gemini',
+  'custom_web_grok',
+  'custom_web_suno',
+]);
 
 type ToolPackage = {
   id: string;
@@ -183,6 +189,70 @@ type SampleUtteranceConfig = {
   utterance: string;
   fixedInputs?: Record<string, unknown>;
 };
+
+const toStringActionEnum = (schema: any): string[] => {
+  const values = schema?.properties?.action?.enum;
+  if (!Array.isArray(values)) return [];
+  return values.map((value: unknown) => String(value)).filter(Boolean);
+};
+
+const buildFlatMcpMinimalInputSchema = (actions: string[]): Record<string, unknown> => ({
+  type: 'object',
+  additionalProperties: false,
+  required: ['action'],
+  properties: {
+    action: {
+      type: 'string',
+      enum: actions,
+      description: 'Action to execute.',
+    },
+    prompt: {
+      type: 'string',
+      description: 'Prompt text.',
+    },
+    fileAssetPaths: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Local file asset paths to upload/use.',
+    },
+    tabId: {
+      type: 'string',
+      description: 'Target browser tab ID (string).',
+    },
+  },
+});
+
+const buildFlatMcpMinimalOutputSchema = (): Record<string, unknown> => ({
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    response: {
+      type: 'string',
+      description: 'Assistant response text.',
+    },
+    attachments: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Downloaded file paths.',
+    },
+    error: {
+      type: 'string',
+      description: 'Error code/message (for example, not_logged_in).',
+    },
+    windowId: {
+      type: 'string',
+      description: 'Browser window ID.',
+    },
+    tabId: {
+      type: 'string',
+      description: 'Browser tab ID.',
+    },
+    appId: {
+      type: 'string',
+      description: 'Browser app identifier.',
+    },
+  },
+});
 
 const buildMetadata = (params: {
   toolId: string;
@@ -415,6 +485,13 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 
   const resolvedInputSchema = resolveSchema(inputSchema, spec);
   const resolvedOutputSchema = resolveSchema(outputSchema, spec);
+  const actionEnum = toStringActionEnum(resolvedInputSchema);
+  const metadataInputSchema = MCP_FLAT_MINIMAL_TOOL_IDS.has(toolId)
+    ? buildFlatMcpMinimalInputSchema(actionEnum)
+    : resolvedInputSchema;
+  const metadataOutputSchema = MCP_FLAT_MINIMAL_TOOL_IDS.has(toolId)
+    ? buildFlatMcpMinimalOutputSchema()
+    : resolvedOutputSchema;
 
   const srcToolDir = path.join(toolPackage.toolsRoot, toolId);
   const distToolDir = path.join(toolPackage.distToolsRoot, toolId);
@@ -446,8 +523,8 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     name,
     description,
     categories,
-    inputSchema: resolvedInputSchema,
-    outputSchema: resolvedOutputSchema,
+    inputSchema: metadataInputSchema,
+    outputSchema: metadataOutputSchema,
     entryPoint,
     language,
     sessionId: toolPackage.sessionId,

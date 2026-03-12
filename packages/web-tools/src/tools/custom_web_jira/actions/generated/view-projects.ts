@@ -1,0 +1,13 @@
+import type { GeneratedActionContext, GeneratedActionResult } from './types';
+
+export const runViewProjectsAction = async (
+  context: GeneratedActionContext
+): Promise<GeneratedActionResult> => {
+  void context;
+  return {
+    success: false,
+    needsUserAction: true,
+    reason: 'not_implemented',
+    error: 'custom_web_jira:view_projects is not implemented yet.',
+  };
+};

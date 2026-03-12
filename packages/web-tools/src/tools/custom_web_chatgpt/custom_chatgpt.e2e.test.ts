@@ -1,11 +1,11 @@
 import * as fs from 'fs';
+import * as path from 'path';
 
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 const TOOL_ID = 'custom_web_chatgpt';
 const SESSION_ID = `chatgpt-simple-e2e-${Date.now().toString(36)}`;
-const INVOKE_TIMEOUT_MS = Number(process.env.AGLIT_E2E_INVOKE_TIMEOUT_MS || 30_000);
 const TOOL_WAIT_SECONDS = 300;
 const TOOL_WAIT_TIMEOUT_MS = 360_000;
 
@@ -14,11 +14,17 @@ const stripExecutionIdSuffix = (text: string): string =>
 
 const parseResult = (value: { rawResult?: any; response: string }): any => {
   const rawText =
-    value.rawResult?.content?.find?.((entry: any) => entry?.type === 'text')?.text || value.response;
+    value.rawResult?.content?.find?.((entry: any) => entry?.type === 'text')?.text ||
+    value.response;
   const cleaned = stripExecutionIdSuffix(String(rawText || '')).trim();
   try {
     const parsed = JSON.parse(cleaned);
-    if (parsed && typeof parsed === 'object' && parsed.result && typeof parsed.result === 'object') {
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.result &&
+      typeof parsed.result === 'object'
+    ) {
       return parsed.result;
     }
     if (typeof parsed === 'string') {
@@ -38,7 +44,12 @@ const parseResultText = (text: string): any => {
   const cleaned = stripExecutionIdSuffix(String(text || '')).trim();
   try {
     const parsed = JSON.parse(cleaned);
-    if (parsed && typeof parsed === 'object' && parsed.result && typeof parsed.result === 'object') {
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.result &&
+      typeof parsed.result === 'object'
+    ) {
       return parsed.result;
     }
     if (typeof parsed === 'string') {
@@ -61,7 +72,10 @@ const extractToolExecutionId = (text: string): string | undefined => {
   return inline?.[1];
 };
 
-const extractToolUseFilePath = (waitResult: { rawResult?: any; response?: string }): string | undefined => {
+const extractToolUseFilePath = (waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined => {
   const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
   if (typeof metaPath === 'string' && metaPath.trim()) return metaPath.trim();
   const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
@@ -86,7 +100,9 @@ async function waitForDeferredToolResult(agentId: string, toolExecutionId: strin
     }
   );
   if (!waitResult.success) {
-    throw new Error(waitResult.error || waitResult.response || `wait failed for ${toolExecutionId}`);
+    throw new Error(
+      waitResult.error || waitResult.response || `wait failed for ${toolExecutionId}`
+    );
   }
 
   const toolUseFilePath = extractToolUseFilePath(waitResult);
@@ -95,7 +111,9 @@ async function waitForDeferredToolResult(agentId: string, toolExecutionId: strin
   }
   const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
   const record = JSON.parse(rawFile) as any;
-  const deferredText = record?.response?.content?.find?.((entry: any) => entry?.type === 'text')?.text;
+  const deferredText = record?.response?.content?.find?.(
+    (entry: any) => entry?.type === 'text'
+  )?.text;
   if (typeof deferredText !== 'string') {
     throw new Error(`Deferred tool output missing text for ${toolExecutionId}`);
   }
@@ -113,7 +131,7 @@ async function invoke(agentId: string, payload: Record<string, unknown>): Promis
     } as any,
     agentId,
     {
-      timeout: INVOKE_TIMEOUT_MS,
+      timeout: null,
       sessionId: SESSION_ID,
     }
   );
@@ -174,10 +192,10 @@ async function main(): Promise<void> {
       ...(login.tabId ? { tabId: login.tabId } : {}),
     });
 
-    if (send.error && send.error !== 'not_logged_in') {
-      throw new Error(`send_message unexpected error: ${JSON.stringify(send)}`);
+    if (send.error) {
+      throw new Error(`send_message returned error: ${JSON.stringify(send)}`);
     }
-    if (!send.error && typeof send.response !== 'string') {
+    if (typeof send.response !== 'string') {
       throw new Error(`send_message missing response: ${JSON.stringify(send)}`);
     }
     if (!Array.isArray(send.attachments)) {
@@ -185,10 +203,42 @@ async function main(): Promise<void> {
     }
     assertIds(send, 'send_message');
 
-    console.log('✅ login_with_google/send_message contract works');
-    if (send.error === 'not_logged_in') {
-      console.log('ℹ️ send_message returned not_logged_in as expected for signed-out session');
+    const imagePath = path.resolve(
+      process.cwd(),
+      'packages/web-tools/src/tools/custom_web_gemini/test_blue_square.png'
+    );
+    if (!fs.existsSync(imagePath)) {
+      throw new Error(`Missing image fixture for edit test: ${imagePath}`);
     }
+
+    const edit = await invoke(agent.id, {
+      action: 'send_message',
+      prompt:
+        'Edit this image into a clean icon: transparent background, smooth edges, bright cyan fill, and return the edited image.',
+      fileAssetPaths: [imagePath],
+      ...(send.tabId || login.tabId ? { tabId: send.tabId || login.tabId } : {}),
+    });
+
+    if (edit.error) {
+      throw new Error(`image edit returned error: ${JSON.stringify(edit)}`);
+    }
+    if (typeof edit.response !== 'string' || edit.response.length === 0) {
+      throw new Error(`image edit missing response: ${JSON.stringify(edit)}`);
+    }
+    if (!Array.isArray(edit.attachments) || edit.attachments.length === 0) {
+      throw new Error(`image edit missing downloaded attachments: ${JSON.stringify(edit)}`);
+    }
+    for (const attachmentPath of edit.attachments) {
+      if (typeof attachmentPath !== 'string' || !attachmentPath.trim()) {
+        throw new Error(`image edit attachment path invalid: ${JSON.stringify(edit.attachments)}`);
+      }
+      if (!fs.existsSync(attachmentPath)) {
+        throw new Error(`downloaded attachment does not exist: ${attachmentPath}`);
+      }
+    }
+    assertIds(edit, 'send_message(image_edit)');
+
+    console.log('✅ login_with_google/send_message contract works with edited image download');
   } finally {
     await harness.cleanup();
   }

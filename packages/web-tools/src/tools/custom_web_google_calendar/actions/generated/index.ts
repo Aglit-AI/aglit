@@ -1,0 +1,28 @@
+import type { GeneratedActionHandler } from './types';
+import { runOpenAction } from './open';
+import { runViewDayAction } from './view-day';
+import { runViewWeekAction } from './view-week';
+import { runViewMonthAction } from './view-month';
+import { runSearchEventsAction } from './search-events';
+import { runCreateEventAction } from './create-event';
+import { runSwitchAccountAction } from './switch-account';
+
+export const GENERATED_ACTION_IDS = [
+  'open',
+  'view_day',
+  'view_week',
+  'view_month',
+  'search_events',
+  'create_event',
+  'switch_account',
+] as const;
+
+export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
+  open: runOpenAction,
+  view_day: runViewDayAction,
+  view_week: runViewWeekAction,
+  view_month: runViewMonthAction,
+  search_events: runSearchEventsAction,
+  create_event: runCreateEventAction,
+  switch_account: runSwitchAccountAction,
+};

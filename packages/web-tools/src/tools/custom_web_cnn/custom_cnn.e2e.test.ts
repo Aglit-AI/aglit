@@ -112,6 +112,55 @@ async function main() {
     results.push({ name: 'open', passed: false });
   }
 
+  let firstHeadlineUrl: string | undefined;
+  try {
+    const result = await invokeTool({ action: 'get_news_stores', waitMs: 1500, limit: 5 });
+    const headlines = Array.isArray(result?.data?.headlines) ? result.data.headlines : null;
+    firstHeadlineUrl = Array.isArray(headlines)
+      ? headlines
+          .map((entry: any) => (typeof entry?.url === 'string' ? entry.url : undefined))
+          .find((url: string | undefined) => Boolean(url))
+      : undefined;
+    const ok =
+      typeof result?.url === 'string' &&
+      Array.isArray(headlines) &&
+      headlines.length > 0 &&
+      (result?.success === undefined || result?.success === true);
+    results.push({ name: 'get_news_stores', passed: ok });
+    console.log(ok ? '✅ get_news_stores' : '❌ get_news_stores');
+    if (!ok) {
+      console.log('❌ get_news_stores result:', result);
+    }
+  } catch (error) {
+    console.error('❌ get_news_stores threw:', error);
+    results.push({ name: 'get_news_stores', passed: false });
+  }
+
+  try {
+    const result = await invokeTool({
+      action: 'get_news_article',
+      articleUrl: firstHeadlineUrl,
+      limit: 1,
+      waitMs: 1200,
+    });
+    const articles = Array.isArray(result?.data?.articles) ? result.data.articles : null;
+    const firstArticle = Array.isArray(articles) ? articles[0] : null;
+    const ok =
+      Array.isArray(articles) &&
+      articles.length > 0 &&
+      typeof firstArticle?.content === 'string' &&
+      firstArticle.content.length > 50 &&
+      (result?.success === undefined || result?.success === true);
+    results.push({ name: 'get_news_article', passed: ok });
+    console.log(ok ? '✅ get_news_article' : '❌ get_news_article');
+    if (!ok) {
+      console.log('❌ get_news_article result:', result);
+    }
+  } catch (error) {
+    console.error('❌ get_news_article threw:', error);
+    results.push({ name: 'get_news_article', passed: false });
+  }
+
   const passed = results.filter(r => r.passed).length;
   const total = results.length;
 

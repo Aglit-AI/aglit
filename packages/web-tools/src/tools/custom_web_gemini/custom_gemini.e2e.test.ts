@@ -1,20 +1,29 @@
+import * as fs from 'fs';
+
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 const TOOL_ID = 'custom_web_gemini';
 const SESSION_ID = `gemini-simple-e2e-${Date.now().toString(36)}`;
-const INVOKE_TIMEOUT_MS = Number(process.env.AGLIT_E2E_INVOKE_TIMEOUT_MS || 30_000);
+const TOOL_WAIT_SECONDS = 300;
+const TOOL_WAIT_TIMEOUT_MS = 360_000;
 
 const stripExecutionIdSuffix = (text: string): string =>
   text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 
 const parseResult = (value: { rawResult?: any; response: string }): any => {
   const rawText =
-    value.rawResult?.content?.find?.((entry: any) => entry?.type === 'text')?.text || value.response;
+    value.rawResult?.content?.find?.((entry: any) => entry?.type === 'text')?.text ||
+    value.response;
   const cleaned = stripExecutionIdSuffix(String(rawText || '')).trim();
   try {
     const parsed = JSON.parse(cleaned);
-    if (parsed && typeof parsed === 'object' && parsed.result && typeof parsed.result === 'object') {
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.result &&
+      typeof parsed.result === 'object'
+    ) {
       return parsed.result;
     }
     if (typeof parsed === 'string') {
@@ -30,6 +39,86 @@ const parseResult = (value: { rawResult?: any; response: string }): any => {
   }
 };
 
+const parseResultText = (text: string): any => {
+  const cleaned = stripExecutionIdSuffix(String(text || '')).trim();
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.result &&
+      typeof parsed.result === 'object'
+    ) {
+      return parsed.result;
+    }
+    if (typeof parsed === 'string') {
+      try {
+        return JSON.parse(stripExecutionIdSuffix(parsed));
+      } catch {
+        return { response: parsed };
+      }
+    }
+    return parsed;
+  } catch {
+    return { response: cleaned };
+  }
+};
+
+const extractToolExecutionId = (text: string): string | undefined => {
+  const direct = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (direct?.[1]) return direct[1];
+  const inline = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  return inline?.[1];
+};
+
+const extractToolUseFilePath = (waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined => {
+  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+  if (typeof metaPath === 'string' && metaPath.trim()) return metaPath.trim();
+  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
+  const match = responseText.match(/toolUseFile:\s*(.+)/i);
+  return match?.[1]?.trim();
+};
+
+async function waitForDeferredToolResult(agentId: string, toolExecutionId: string): Promise<any> {
+  const waitResult = await harness.executeTool(
+    'p1_system',
+    {
+      action: 'wait',
+      seconds: TOOL_WAIT_SECONDS,
+      tool_execution_id: toolExecutionId,
+      poll_interval_ms: 1000,
+    } as any,
+    agentId,
+    {
+      timeout: TOOL_WAIT_TIMEOUT_MS,
+      sessionId: SESSION_ID,
+      reason: `Wait for deferred custom tool execution ${toolExecutionId}`,
+    }
+  );
+  if (!waitResult.success) {
+    throw new Error(
+      waitResult.error || waitResult.response || `wait failed for ${toolExecutionId}`
+    );
+  }
+
+  const toolUseFilePath = extractToolUseFilePath(waitResult);
+  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
+  }
+  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
+  const record = JSON.parse(rawFile) as any;
+  const deferredText = record?.response?.content?.find?.(
+    (entry: any) => entry?.type === 'text'
+  )?.text;
+  if (typeof deferredText !== 'string') {
+    throw new Error(`Deferred tool output missing text for ${toolExecutionId}`);
+  }
+  return parseResultText(deferredText);
+}
+
 async function invoke(agentId: string, payload: Record<string, unknown>): Promise<any> {
   console.log(`➡️ ${TOOL_ID}.${String(payload.action)}`);
   const result = await harness.executeTool(
@@ -41,14 +130,23 @@ async function invoke(agentId: string, payload: Record<string, unknown>): Promis
     } as any,
     agentId,
     {
-      timeout: INVOKE_TIMEOUT_MS,
+      timeout: null,
       sessionId: SESSION_ID,
     }
   );
   if (!result.success) {
+    const deferredExecutionId = extractToolExecutionId(String(result.error || ''));
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(agentId, deferredExecutionId);
+    }
     throw new Error(result.error || `invoke failed: ${JSON.stringify(payload)}`);
   }
-  return parseResult(result);
+  const parsed = parseResult(result);
+  const deferredExecutionId = extractToolExecutionId(String(parsed?.response || ''));
+  if (deferredExecutionId) {
+    return await waitForDeferredToolResult(agentId, deferredExecutionId);
+  }
+  return parsed;
 }
 
 function assertIds(value: any, label: string): void {

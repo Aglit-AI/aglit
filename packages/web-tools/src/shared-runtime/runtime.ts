@@ -306,7 +306,6 @@ const resetConnection = (configPath: string): void => {
 
 const SOCKET_RETRYABLE_PATTERNS = [
   /Local SDK IPC connection closed/i,
-  /Local SDK IPC timeout/i,
   /Local SDK IPC handshake/i,
   /Local SDK IPC connection reset/i,
   /ECONNREFUSED/i,
@@ -960,6 +959,8 @@ const toCompactToolOutput = (
   const keepKeys = [
     'success',
     'action',
+    'response',
+    'attachments',
     'error',
     'prompt',
     'query',
@@ -1049,7 +1050,7 @@ export const finalizeWebToolOutput = <T extends object>(
   if (resolvedWindowId) {
     normalized.windowId = resolvedWindowId;
   } else if (Object.prototype.hasOwnProperty.call(normalized, 'windowId')) {
-    delete normalized.windowId;
+    normalized.windowId = '';
   }
   if (resolvedTabId) {
     normalized.tabId = resolvedTabId;
@@ -1392,8 +1393,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     }
 
     const explicitTabId = toNonEmptyIdentifier(requestArgs.tabId);
-    const preferActiveTab =
-      requestArgs.preferActiveTab === true || requestArgs.useActiveTab === true;
     const includeAllWindows = requestArgs.includeAllWindows === true;
 
     if (Object.prototype.hasOwnProperty.call(requestArgs, 'reuseWindowId')) {
@@ -1403,7 +1402,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       delete requestArgs.reuseExistingWindow;
     }
 
-    if (action === 'navigate' && !preferActiveTab) {
+    if (action === 'navigate') {
       const hasExplicitTabId = Boolean(explicitTabId);
 
       // Without an explicit tab target, open a dedicated tab.

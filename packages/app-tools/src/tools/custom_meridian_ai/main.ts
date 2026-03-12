@@ -208,8 +208,6 @@ const askMeridian = async (input: MeridianAiInput): Promise<MeridianAiOutput> =>
       runtime: 'electron-automation',
       windowId,
       electronAutomationAppId: bundleId,
-      // Preserve explicit Electron window attach context in app-tools runtime.
-      preferActiveTab: true,
       openInBackground: true,
       background: true,
       active: false,

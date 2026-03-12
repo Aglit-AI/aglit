@@ -1,5 +1,9 @@
-import { runMinimalWebAction } from '../../../shared/minimal-ai-web';
-import { runTool, sleep, unwrapToolResult } from '../../shared/runtime';
+import {
+  runMinimalWebAction,
+  runTool,
+  sleep,
+  unwrapToolResult,
+} from '../../../../shared-runtime/web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 export const runToolAction = async (
