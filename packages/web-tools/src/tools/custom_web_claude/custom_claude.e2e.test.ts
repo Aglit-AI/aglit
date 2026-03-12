@@ -98,18 +98,19 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'new_chat', waitMs: 0 });
     const ok =
-      typeof result?.url === 'string' &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+      result?.success === true &&
+      result?.action === 'new_chat' &&
+      typeof result?.tabId === 'string';
+    results.push({ name: 'new_chat', passed: ok });
+    console.log(ok ? '✅ new_chat' : '❌ new_chat');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ new_chat result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ new_chat threw:', error);
+    results.push({ name: 'new_chat', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

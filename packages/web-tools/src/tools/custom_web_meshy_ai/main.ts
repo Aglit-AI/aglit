@@ -1,4 +1,11 @@
 #!/usr/bin/env -S npx ts-node
+import type { MeshyWebToolOutput } from './shared/action-tool-types';
+import {
+  resolveToolInput,
+  finalizeWebToolOutput,
+  resetWebToolRuntimeState,
+} from '../../web-sdk';
+import { GENERATED_ACTION_HANDLERS } from './actions/generated';
 
 type MeshyTabSnapshot = {
   tabId?: string | number;
@@ -155,17 +162,53 @@ export const __internal_resolveMeshySessionWindowId = (input: {
   return saved === requested ? saved : undefined;
 };
 
+const TOOL_ID = 'custom_web_meshy_ai';
+
+const parseAction = (input: Record<string, unknown>): string => {
+  const value = input.action;
+  return typeof value === 'string' ? value.trim() : '';
+};
+
+const emitAndExit = (payload: MeshyWebToolOutput) => {
+  const serialized = JSON.stringify(finalizeWebToolOutput(payload));
+  process.stdout.write(`${serialized}\n`, () => process.exit(0));
+};
+
+const runCli = async () => {
+  try {
+    resetWebToolRuntimeState();
+    const rawInput = resolveToolInput({ requireAction: true });
+    const action = parseAction(rawInput);
+    const handler = GENERATED_ACTION_HANDLERS[action];
+    if (!handler) {
+      throw new Error(`Unsupported action "${action}" for ${TOOL_ID}.`);
+    }
+
+    const data = await handler({ toolId: TOOL_ID, action, input: rawInput });
+    const dataRecord =
+      data && typeof data === 'object' ? (data as Record<string, unknown>) : ({} as Record<string, unknown>);
+    const successValue =
+      typeof dataRecord.success === 'boolean'
+        ? dataRecord.success
+        : typeof dataRecord.error === 'string'
+          ? false
+          : true;
+    const output = {
+      ...dataRecord,
+      success: successValue,
+      action,
+    } as unknown as MeshyWebToolOutput;
+    emitAndExit(output);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || 'unknown_error');
+    emitAndExit({ success: false, error: message } as MeshyWebToolOutput);
+  }
+};
+
 const maybeRunAsCli = (): void => {
   const argvEntry = process.argv[1] || '';
   if (!argvEntry.includes('/custom_web_meshy_ai/main')) return;
-  console.log(
-    JSON.stringify({
-      success: false,
-      needsUserAction: true,
-      reason: 'not_implemented',
-      error: 'custom_web_meshy_ai implementation removed; schema retained.',
-    })
-  );
+  void runCli();
 };
 
 maybeRunAsCli();

@@ -365,7 +365,7 @@ async function main() {
   testAgentId = agent.id;
 
   const results: { name: string; passed: boolean }[] = [];
-  let windowId: string | undefined;
+  let tabId: string | undefined;
   let textCreatedUrl: string | undefined;
   let imageCreatedUrl: string | undefined;
   let existingAssetUrl: string | undefined;
@@ -374,42 +374,32 @@ async function main() {
   let texturedImageUrl: string | undefined;
 
   try {
-    const out = await invokeTool({ action: 'open', waitMs: 0 });
-    const ok = out?.success === true && out?.action === 'open' && typeof out?.windowId === 'string';
-    windowId = typeof out?.windowId === 'string' ? out.windowId : undefined;
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
-    if (!ok) {
-      console.log('Result:', out);
-    }
-
-    if (windowId) {
-      const loginRaw = await invokeTool({
-        action: 'login',
-        windowId,
-        waitMs: 0,
-        // Do not block the test by default; user may need to complete Google auth.
-        mode: 'start',
-      });
-      const loginOut = hydratePossiblyTruncatedResult(loginRaw);
-      const loginAttempted = loginOut?.success === true && loginOut?.action === 'login';
-      const loginComplete = loginOut?.data?.loginOk === true;
-      results.push({ name: 'login', passed: loginAttempted });
-      console.log(
-        loginComplete ? '✅ login' : loginAttempted ? '✅ login (requires user action)' : '❌ login'
-      );
-      if (!loginAttempted) console.log('Result:', loginOut);
-    }
+    const loginRaw = await invokeTool({
+      action: 'login',
+      waitMs: 0,
+      // Do not block the test by default; user may need to complete Google auth.
+      mode: 'start',
+    });
+    const loginOut = hydratePossiblyTruncatedResult(loginRaw);
+    const loginAttempted =
+      loginOut?.success === true && loginOut?.action === 'login' && typeof loginOut?.tabId === 'string';
+    tabId = typeof loginOut?.tabId === 'string' ? loginOut.tabId : undefined;
+    const loginComplete = loginOut?.data?.loginOk === true;
+    results.push({ name: 'login', passed: loginAttempted });
+    console.log(
+      loginComplete ? '✅ login' : loginAttempted ? '✅ login (requires user action)' : '❌ login'
+    );
+    if (!loginAttempted) console.log('Result:', loginOut);
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ login threw:', error);
+    results.push({ name: 'login', passed: false });
   }
 
   try {
-    if (!windowId) {
-      throw new Error('Missing windowId from open');
+    if (!tabId) {
+      throw new Error('Missing tabId from login');
     }
-    const out: any = await invokeTool({ action: 'list_assets', windowId, waitMs: 0 });
+    const out: any = await invokeTool({ action: 'list_assets', tabId, waitMs: 0 });
     const loginRequired =
       out?.success === false &&
       typeof out?.error === 'string' &&
@@ -499,10 +489,10 @@ async function main() {
     console.log('✅ create_3d_from_text (skipped; set MESHY_E2E_FULL=1 to run)');
   } else
     try {
-      if (!windowId) throw new Error('Missing windowId from open');
+      if (!tabId) throw new Error('Missing tabId from login');
       const out = await invokeTool({
         action: 'create_3d_from_text',
-        windowId,
+        tabId,
         waitMs: 0,
         prompt: 'E2E test: simple low-poly treasure chest, clean topology, no text, centered',
         mode: 'await',
@@ -544,7 +534,7 @@ async function main() {
     console.log('✅ create_3d_from_image (skipped; set MESHY_E2E_FULL=1 to run)');
   } else
     try {
-      if (!windowId) throw new Error('Missing windowId from open');
+      if (!tabId) throw new Error('Missing tabId from login');
       const imagePath =
         typeof IMAGE_PATH_ENV === 'string' && IMAGE_PATH_ENV.trim()
           ? path.resolve(IMAGE_PATH_ENV.trim())
@@ -554,7 +544,7 @@ async function main() {
 
       const out = await invokeTool({
         action: 'create_3d_from_image',
-        windowId,
+        tabId,
         waitMs: 0,
         imageFilePath: imagePath,
         prompt: 'E2E test: keep shape accurate, generate clean geometry, no floating parts',
@@ -597,7 +587,7 @@ async function main() {
     console.log('✅ texture_existing_asset (skipped; set MESHY_E2E_FULL=1 to run)');
   } else
     try {
-      if (!windowId) throw new Error('Missing windowId from open');
+      if (!tabId) throw new Error('Missing tabId from login');
       // Prefer texturing the image-created asset (matches the "image mode -> texture" pipeline),
       // otherwise fall back to an existing asset from the user library.
       const target = imageCreatedUrl || existingAssetUrl;
@@ -609,7 +599,7 @@ async function main() {
 
       const out = await invokeTool({
         action: 'texture_with_images',
-        windowId,
+        tabId,
         waitMs: 0,
         assetUrl: target,
         textureImageFilePaths: [texturePath],
@@ -655,7 +645,7 @@ async function main() {
     console.log('✅ rig_existing_asset (skipped; set MESHY_E2E_FULL=1 to run)');
   } else
     try {
-      if (!windowId) throw new Error('Missing windowId from open');
+      if (!tabId) throw new Error('Missing tabId from login');
       // Rigging only makes sense for humanoid-ish meshes. Prefer an existing humanoid asset from the
       // library, and fall back to the textured asset only if needed.
       const target = existingAssetUrl || texturedImageUrl;
@@ -663,7 +653,7 @@ async function main() {
 
       const out = await invokeTool({
         action: 'rig_humanoid',
-        windowId,
+        tabId,
         waitMs: 0,
         assetUrl: target,
         mode: 'await',
@@ -701,7 +691,7 @@ async function main() {
 
   // Always attempt to download something at the end.
   try {
-    if (!windowId) throw new Error('Missing windowId from open');
+    if (!tabId) throw new Error('Missing tabId from login');
     const looksLikeTask = (u: string | undefined) => !!u && /\/task\/|\/tasks\//i.test(u);
     const candidate =
       (looksLikeTask(riggedExistingUrl) ? riggedExistingUrl : undefined) ||
@@ -713,7 +703,7 @@ async function main() {
 
     const out = await invokeTool({
       action: 'download_asset',
-      windowId,
+      tabId,
       waitMs: 0,
       assetUrl: candidate,
       // GLB is the most reliable to export/download and preserves materials; STL is geometry only.

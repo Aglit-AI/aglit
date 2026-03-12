@@ -113,17 +113,24 @@ async function main() {
 
   const results: Array<{ name: string; passed: boolean; skipped?: boolean }> = [];
   let toolUnavailable = false;
+  const propertyUrl = process.env.GSC_E2E_PROPERTY_URL;
+  const sitemapUrl = process.env.GSC_E2E_SITEMAP_URL || 'sitemap.xml';
 
   try {
-    const openResult = await invokeTool({ action: 'open', waitMs: 0 });
-    const openPassed =
-      openResult?.success === true &&
-      typeof openResult?.url === 'string' &&
-      openResult.url.includes('search.google.com/search-console');
-    results.push({ name: 'open', passed: openPassed });
-    console.log(openPassed ? '✅ open' : '❌ open');
-    if (!openPassed) {
-      console.log('open result:', openResult);
+    const openSitemapsResult = await invokeTool({
+      action: 'open_sitemaps',
+      ...(propertyUrl ? { propertyUrl } : {}),
+      waitMs: 0,
+    });
+    const openSitemapsPassed =
+      openSitemapsResult?.success === true &&
+      typeof openSitemapsResult?.tabId === 'string' &&
+      typeof openSitemapsResult?.url === 'string' &&
+      openSitemapsResult.url.includes('/sitemaps');
+    results.push({ name: 'open_sitemaps', passed: openSitemapsPassed });
+    console.log(openSitemapsPassed ? '✅ open_sitemaps' : '❌ open_sitemaps');
+    if (!openSitemapsPassed) {
+      console.log('open_sitemaps result:', openSitemapsResult);
     }
   } catch (error) {
     const errorText = error instanceof Error ? error.message : String(error);
@@ -134,16 +141,13 @@ async function main() {
       console.log(
         'ℹ️ Skipping: custom_web_google_search_console is not installed on this endpoint.'
       );
-      results.push({ name: 'open', passed: true, skipped: true });
+      results.push({ name: 'open_sitemaps', passed: true, skipped: true });
       toolUnavailable = true;
     } else {
-      console.error('❌ open threw:', error);
-      results.push({ name: 'open', passed: false });
+      console.error('❌ open_sitemaps threw:', error);
+      results.push({ name: 'open_sitemaps', passed: false });
     }
   }
-
-  const propertyUrl = process.env.GSC_E2E_PROPERTY_URL;
-  const sitemapUrl = process.env.GSC_E2E_SITEMAP_URL || 'sitemap.xml';
 
   if (toolUnavailable) {
     console.log('ℹ️ Skipping submit_sitemap dry-run test (tool not installed on this endpoint).');
