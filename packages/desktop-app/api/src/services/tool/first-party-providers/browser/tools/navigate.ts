@@ -213,7 +213,10 @@ export class NavigateTool extends BaseBrowserTool {
       }
     }
 
-    if (args.tabId !== undefined && this.getTabId(args) === undefined) {
+    const explicitTabId = this.getTabId({ tabId: args?.tabId }, undefined, {
+      includeWindowFallback: false,
+    });
+    if (args.tabId !== undefined && explicitTabId === undefined) {
       throw new Error('tabId must be a number');
     }
   }
@@ -244,8 +247,10 @@ export class NavigateTool extends BaseBrowserTool {
         ? args.windowId.trim()
         : String(args.windowId)
       : undefined;
-    const tabId = this.getTabId(args);
-    const explicitTabIdProvided = args.tabId !== undefined && tabId !== undefined;
+    const tabId = this.getTabId({ tabId: args?.tabId }, undefined, {
+      includeWindowFallback: false,
+    });
+    const explicitTabIdProvided = tabId !== undefined;
     const explicitBrowserTargetProvided = explicitTabIdProvided;
     // Treat a tabId as the only explicit "reuse this exact tab" signal.
     // A lone windowId still defaults to opening a new tab to avoid clobbering an existing tab.
@@ -406,16 +411,11 @@ export class NavigateTool extends BaseBrowserTool {
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
           : windowId;
-      const isExtensionSession = Boolean(
-        resolvedBrowserId &&
-        this.browserService.isExtensionSession(resolvedSessionId, agentId, resolvedBrowserId)
-      );
-      const resolvedTabId =
-        isExtensionSession &&
-        typeof resolvedBrowserId === 'string' &&
-        /^\d+$/.test(resolvedBrowserId)
-          ? Number(resolvedBrowserId)
-          : tabId;
+      const resolvedNavigationTabId =
+        typeof navigationResult.tabId === 'number' && Number.isFinite(navigationResult.tabId)
+          ? Math.trunc(navigationResult.tabId)
+          : undefined;
+      const resolvedTabId = resolvedNavigationTabId ?? tabId;
 
       // If we reused an existing window, avoid forcing focus/activation
       const usedExistingWindow = Boolean(windowId);

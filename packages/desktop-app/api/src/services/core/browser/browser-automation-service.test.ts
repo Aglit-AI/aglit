@@ -442,6 +442,51 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
   });
 
+  it('fails new-tab Chrome extension navigation when openTab reuses an existing tab and fallback is disallowed', async () => {
+    const service = createService();
+    const openTab = jest.fn().mockResolvedValue({ success: true, tabId: 1555 });
+    const listTabs = jest.fn().mockResolvedValue([
+      {
+        id: 1555,
+        index: 1,
+        url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
+        title: 'most populate browsers ranked - Google Search',
+        active: true,
+        windowId: 17,
+      },
+    ]);
+    service.chromeExtensionService = {
+      openTab,
+      listTabs,
+    };
+
+    jest.spyOn(service as any, 'resolveChromeExtensionAllowedOrigins').mockResolvedValue(null);
+    jest.spyOn(service as any, 'applyChromeExtensionNetworkPolicy').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'captureExtensionHtmlSnapshot').mockResolvedValue(undefined);
+
+    const result = await (
+      BrowserAutomationService.prototype as any
+    ).navigateWithChromeExtension.call(
+      service,
+      'session-1',
+      undefined,
+      'https://chatgpt.com/images',
+      {
+        tabId: 1555,
+        openInNewTab: true,
+        openInBackground: true,
+        timeoutMs: 8000,
+      },
+      'root-agent'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Refusing to take over an existing tab');
+    expect(openTab).toHaveBeenCalledTimes(1);
+    expect(listTabs).toHaveBeenCalledTimes(1);
+    expect(service.extensionSessions.get('session-1')).toBeUndefined();
+  });
+
   it('restores previously active Chrome tab after opening a background extension tab', async () => {
     const service = createService();
     const openTab = jest.fn().mockResolvedValue({ success: true, tabId: 2001 });

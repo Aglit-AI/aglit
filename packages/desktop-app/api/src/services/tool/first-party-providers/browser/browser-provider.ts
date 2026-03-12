@@ -33,6 +33,110 @@ export class BrowserProvider {
   private tools: Map<string, any> = new Map();
   private defaultBrowserIds: Map<string, string> = new Map();
 
+  private normalizePreviewString(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private normalizePreviewUrl(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (/^javascript:/i.test(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  private extractWebsiteDomain(urlValue: string | null): string | null {
+    if (!urlValue) {
+      return null;
+    }
+    const candidate = urlValue.trim();
+    if (!candidate) {
+      return null;
+    }
+    const withScheme = /^[a-z]+:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+    try {
+      const parsed = new URL(withScheme);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
+      }
+      const hostname = parsed.hostname.trim().toLowerCase();
+      return hostname.length > 0 ? hostname : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private parseNumericTabId(value: unknown): number | null {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.trunc(value);
+    }
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+  }
+
+  private async resolveBrowserPreviewPageContext(
+    args: Record<string, any>,
+    sessionId?: string
+  ): Promise<{ url: string | null; title: string | null }> {
+    let resolvedUrl =
+      this.normalizePreviewUrl(args.currentUrl) ??
+      this.normalizePreviewUrl(args.url) ??
+      this.normalizePreviewUrl(args.href);
+    let resolvedTitle =
+      this.normalizePreviewString(args.tabName) ??
+      this.normalizePreviewString(args.title) ??
+      this.normalizePreviewString(args.windowName) ??
+      this.normalizePreviewString(args.pageTitle);
+
+    const effectiveSessionId =
+      this.normalizePreviewString(sessionId) ?? this.normalizePreviewString(args.sessionId);
+    if ((!resolvedUrl || !resolvedTitle) && effectiveSessionId) {
+      try {
+        const pageInfo = await this.browserService.getPageInfo(effectiveSessionId);
+        resolvedUrl = resolvedUrl ?? this.normalizePreviewUrl(pageInfo?.url);
+        resolvedTitle = resolvedTitle ?? this.normalizePreviewString(pageInfo?.title);
+      } catch {
+        // best-effort preview enrichment
+      }
+    }
+
+    const targetTabId = this.parseNumericTabId(args.tabId) ?? this.parseNumericTabId(args.windowId);
+    if ((!resolvedUrl || !resolvedTitle) && targetTabId !== null) {
+      try {
+        const tabs = await this.chromeExtensionService.listTabs({ skipAvailabilityCheck: true });
+        const tab = tabs.find(entry => entry.id === targetTabId);
+        if (tab) {
+          resolvedUrl = resolvedUrl ?? this.normalizePreviewUrl(tab.url);
+          resolvedTitle = resolvedTitle ?? this.normalizePreviewString(tab.title);
+        }
+      } catch {
+        // best-effort preview enrichment
+      }
+    }
+
+    return {
+      url: resolvedUrl ?? null,
+      title: resolvedTitle ?? null,
+    };
+  }
+
   private getConversationKey(context?: ToolExecutionContext): string | null {
     if (!context) {
       return null;
@@ -479,7 +583,10 @@ export class BrowserProvider {
         sessionOperation === 'attach_debugger' ||
         sessionOperation === 'navigate_with_debugger' ||
         sessionOperation === 'navigate_with_network_logs';
-      const shouldResolveImplicitBrowserId = requestedAction !== 'list_history';
+      const isNavigateOperation = isBrowserSessionTool && sessionOperation === 'navigate';
+      const isListTabsOperation = requestedAction === 'list_tabs';
+      const shouldResolveImplicitBrowserId =
+        requestedAction !== 'list_history' && !isListTabsOperation;
       const desktopToolAllowsImplicitBrowserId =
         isBrowserSessionTool && isSessionNavigationOperation;
 
@@ -503,16 +610,13 @@ export class BrowserProvider {
             : undefined;
       const syntheticWebToolBrowserId =
         typeof suppliedBrowserId === 'string' && suppliedBrowserId.startsWith('web-auto-');
+      const isUntargetedNavigate = isNavigateOperation && !suppliedBrowserId && !suppliedTabId;
       const hasConcreteConversationSession =
         typeof context.sessionId === 'string' &&
         context.sessionId.trim().length > 0 &&
         context.sessionId.trim() !== 'hidden';
       const shouldStartFreshNavigationContext =
-        isBrowserSessionTool &&
-        sessionOperation === 'navigate' &&
-        !hasConcreteConversationSession &&
-        !suppliedBrowserId &&
-        !suppliedTabId;
+        isUntargetedNavigate && !hasConcreteConversationSession && !suppliedBrowserId;
       const conversationKey = this.getConversationKey(context);
 
       let resolvedBrowserId: string | undefined;
@@ -590,8 +694,11 @@ export class BrowserProvider {
         context.sessionId;
       const shouldEnsureSession =
         Boolean(resolvedSessionId) &&
+        !isUntargetedNavigate &&
         !shouldStartFreshNavigationContext &&
-        (requestedAction ? requestedAction !== 'list' && requestedAction !== 'list_history' : true);
+        (requestedAction
+          ? requestedAction !== 'list' && requestedAction !== 'list_history' && !isListTabsOperation
+          : true);
       const shouldSkipEnsureForElectronAutomation =
         this.isElectronAutomationWindowId(resolvedBrowserId) &&
         (toolArgs.runtime === 'electron-automation' ||
@@ -622,7 +729,13 @@ export class BrowserProvider {
             this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
           }
         }
-        if (typeof ensured.tabId === 'number' && Number.isFinite(ensured.tabId)) {
+        const shouldAdoptEnsuredTab =
+          !isNavigateOperation || (suppliedTabId && resolvedTabId !== undefined);
+        if (
+          shouldAdoptEnsuredTab &&
+          typeof ensured.tabId === 'number' &&
+          Number.isFinite(ensured.tabId)
+        ) {
           resolvedTabId = ensured.tabId;
         }
       }
@@ -838,6 +951,44 @@ export class BrowserProvider {
    */
   getBackgroundManager(): BackgroundExecutionManager {
     return this.backgroundManager;
+  }
+
+  async getToolPreview(
+    toolName: string,
+    args: Record<string, any>,
+    sessionId?: string
+  ): Promise<Record<string, any> | null> {
+    const normalizedToolName = typeof toolName === 'string' ? toolName.trim().toLowerCase() : '';
+    if (
+      !normalizedToolName ||
+      (normalizedToolName !== 'p1_browser' &&
+        normalizedToolName !== 'p1_browser_session' &&
+        normalizedToolName !== 'p1_browser_action' &&
+        !normalizedToolName.startsWith('p1_browser_'))
+    ) {
+      return null;
+    }
+
+    const safeArgs = args && typeof args === 'object' ? args : {};
+    const pageContext = await this.resolveBrowserPreviewPageContext(safeArgs, sessionId);
+    const domain = this.extractWebsiteDomain(pageContext.url);
+
+    const preview: Record<string, any> = {};
+    if (pageContext.url) {
+      preview.currentUrl = pageContext.url;
+      preview.url = pageContext.url;
+    }
+    if (domain) {
+      preview.domain = domain;
+      preview.website = domain;
+    }
+    if (pageContext.title) {
+      preview.tabName = pageContext.title;
+      preview.windowName = pageContext.title;
+      preview.title = pageContext.title;
+    }
+
+    return Object.keys(preview).length > 0 ? preview : null;
   }
 
   // ToolProvider interface implementation

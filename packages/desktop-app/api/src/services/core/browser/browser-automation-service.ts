@@ -1767,14 +1767,46 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       }
       const reusedExistingTab = preExistingTabIds.has(tabId);
-      if (reusedExistingTab && canFallbackToNewWindow) {
+      if (reusedExistingTab) {
+        if (!canFallbackToNewWindow) {
+          console.warn(
+            `⚠️ [BrowserAutomationService] openTab reused existing tab ${tabId} and fallback is disallowed; refusing tab takeover`
+          );
+          return {
+            success: false,
+            sessionId,
+            error:
+              'Chrome extension reused an existing tab while a new tab was required. Refusing to take over an existing tab.',
+            url,
+            title: '',
+          };
+        }
         console.warn(
           `⚠️ [BrowserAutomationService] openTab returned existing tab ${tabId}; retrying with newWindow=true to avoid tab takeover`
         );
         const reopened = await openTab(true);
-        if (reopened.success && typeof reopened.tabId === 'number') {
-          tabId = reopened.tabId;
+        if (!reopened.success || typeof reopened.tabId !== 'number') {
+          return {
+            success: false,
+            sessionId,
+            error:
+              reopened.error ||
+              'Chrome extension failed to open a dedicated new tab after existing-tab reuse.',
+            url,
+            title: '',
+          };
         }
+        if (preExistingTabIds.has(reopened.tabId)) {
+          return {
+            success: false,
+            sessionId,
+            error:
+              'Chrome extension returned an existing tab even after dedicated-window retry. Refusing tab takeover.',
+            url,
+            title: '',
+          };
+        }
+        tabId = reopened.tabId;
       }
       if (typeof trackedSessionTabId === 'number' && tabId === trackedSessionTabId) {
         console.warn(

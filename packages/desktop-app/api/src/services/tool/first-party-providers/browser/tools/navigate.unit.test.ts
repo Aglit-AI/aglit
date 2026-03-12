@@ -211,9 +211,9 @@ describe('NavigateTool electron automation runtime', () => {
 
     expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
     expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
-      tabId: 123,
       openInNewTab: true,
     });
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]?.tabId).toBeUndefined();
   });
 
   it('reuses the tab when tabId is explicitly provided', async () => {
@@ -244,6 +244,41 @@ describe('NavigateTool electron automation runtime', () => {
       tabId: 123,
       openInNewTab: false,
     });
+  });
+
+  it('ignores context tabId unless tabId is explicitly passed in args', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: false,
+      error: 'expected test stop',
+      sessionId: 'session-1',
+      url: 'https://chatgpt.com',
+      title: '',
+    } as any);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    await (tool as any).executeWithBrowser(
+      {
+        agentId: 'root-agent',
+        url: 'https://chatgpt.com',
+      },
+      {
+        agentId: 'root-agent',
+        sessionId: 'session-1',
+        tabId: 987654,
+      }
+    );
+
+    expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
+      openInNewTab: true,
+    });
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]?.tabId).toBeUndefined();
   });
 
   it('reuses any non-hidden context session id to keep browser tabs in the same window', async () => {
