@@ -129,6 +129,49 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(result).toEqual(delegatedResult);
   });
 
+  it('routes p1_system action=list_tools through the list-tools dispatcher', async () => {
+    const provider = createProviderWithStubs();
+    const delegatedResult = {
+      content: [{ type: 'text' as const, text: 'listed' }],
+      isError: false,
+    };
+    const listToolsSpy = jest
+      .spyOn((provider as any).listToolsTool, 'execute')
+      .mockResolvedValue(delegatedResult as any);
+
+    const args = {
+      action: 'list_tools',
+      provider: 'p1_system',
+    };
+    const context = { id: 'list-tools-1', sessionId: 'session-1', agentId: 'root-agent' } as any;
+    const result = await provider.executeTool('p1_system', args, context);
+
+    expect(listToolsSpy).toHaveBeenCalledWith(args, context);
+    expect(result).toEqual(delegatedResult);
+  });
+
+  it('routes p1_system action=get_system_prompt through system-prompt handler', async () => {
+    const provider = createProviderWithStubs();
+    const delegatedResult = {
+      content: [{ type: 'text' as const, text: 'prompt' }],
+      isError: false,
+    };
+    const promptSpy = jest
+      .spyOn(provider as any, 'getSystemPrompt')
+      .mockResolvedValue(delegatedResult as any);
+
+    const args = { action: 'get_system_prompt' };
+    const context = {
+      id: 'get-prompt-1',
+      sessionId: 'session-1',
+      agentId: 'root-agent',
+    } as any;
+    const result = await provider.executeTool('p1_system', args, context);
+
+    expect(promptSpy).toHaveBeenCalledWith(args, context);
+    expect(result).toEqual(delegatedResult);
+  });
+
   it('returns speech transcripts within the requested window', async () => {
     const provider = createProviderWithStubs();
     const tmpPath = path.join(os.tmpdir(), `voice-ws-${Date.now()}.log`);

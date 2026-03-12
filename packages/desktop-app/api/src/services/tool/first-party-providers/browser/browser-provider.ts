@@ -177,6 +177,15 @@ export class BrowserProvider {
     );
   }
 
+  private resolveExtensionAppId(browserType?: string): string {
+    const normalized = typeof browserType === 'string' ? browserType.trim().toLowerCase() : '';
+    const extensionBrowserType = normalized === 'safari' ? 'safari' : 'chrome';
+    if (typeof (this.browserService as any).getExtensionAppId === 'function') {
+      return this.browserService.getExtensionAppId(extensionBrowserType);
+    }
+    return extensionBrowserType === 'safari' ? 'com.apple.Safari' : 'com.google.Chrome';
+  }
+
   private createActionRecordingResponse(
     data: Record<string, unknown>,
     isError: boolean = false,
@@ -624,15 +633,9 @@ export class BrowserProvider {
         suppliedTabId && suppliedTabTarget && !Number.isNaN(Number(suppliedTabTarget))
           ? Number(suppliedTabTarget)
           : undefined;
-      const windowRequiredTabScopedActions = new Set(['select_file']);
-      const mustPreserveWindowIdWithTab =
-        typeof sessionOperation === 'string' &&
-        windowRequiredTabScopedActions.has(sessionOperation) &&
-        Boolean(suppliedBrowserId);
       if (suppliedTabId) {
-        // Browser automation is tab-scoped. Ignore browser windowId when a tabId is available,
-        // except for actions that still require windowId at validation time (for example select_file).
-        resolvedBrowserId = mustPreserveWindowIdWithTab ? suppliedBrowserId : undefined;
+        // Tab id is the primary target. Resolve and attach the matching window id later.
+        resolvedBrowserId = undefined;
       } else if (suppliedBrowserId) {
         const canonicalId = suppliedBrowserId;
         resolvedBrowserId = canonicalId;
@@ -750,10 +753,41 @@ export class BrowserProvider {
         toolArgs.tabId = resolvedTabId;
       }
 
+      if (suppliedTabId && !resolvedBrowserId && resolvedSessionId) {
+        const resolvedSessionInfo =
+          typeof (this.browserService as any).getSessionInfo === 'function'
+            ? this.browserService.getSessionInfo(resolvedSessionId)
+            : undefined;
+        if (
+          resolvedSessionInfo?.windowId &&
+          typeof resolvedSessionInfo.windowId === 'string' &&
+          resolvedSessionInfo.windowId.trim().length > 0
+        ) {
+          resolvedBrowserId = resolvedSessionInfo.windowId.trim();
+        }
+      }
+
+      const explicitAppId =
+        typeof toolArgs.appId === 'string' && toolArgs.appId.trim().length > 0
+          ? toolArgs.appId.trim()
+          : undefined;
+      let resolvedAppId = explicitAppId;
+      if (!resolvedAppId && suppliedTabId) {
+        const sessionBrowserType = resolvedSessionId
+          ? typeof (this.browserService as any).getSessionInfo === 'function'
+            ? this.browserService.getSessionInfo(resolvedSessionId)?.browserType
+            : undefined
+          : undefined;
+        resolvedAppId = this.resolveExtensionAppId(sessionBrowserType);
+      }
+      if (resolvedAppId) {
+        toolArgs.appId = resolvedAppId;
+      }
+
       const shouldKeepBrowserWindowId =
         Boolean(
           resolvedBrowserId &&
-            (this.isElectronAutomationWindowId(resolvedBrowserId) || mustPreserveWindowIdWithTab)
+            (this.isElectronAutomationWindowId(resolvedBrowserId) || suppliedTabId)
         );
       if (shouldKeepBrowserWindowId) {
         toolArgs.windowId = resolvedBrowserId;
@@ -766,6 +800,7 @@ export class BrowserProvider {
         agentId: context.agentId,
         sessionId: resolvedSessionId,
         browserProfileId,
+        ...(resolvedAppId ? { appId: resolvedAppId } : {}),
         ...(shouldKeepBrowserWindowId ? { windowId: resolvedBrowserId } : {}),
         ...(resolvedTabId !== undefined ? { tabId: resolvedTabId } : {}),
       };
@@ -831,6 +866,25 @@ export class BrowserProvider {
       }
 
       const result = await (tool as any).execute(toolArgsWithContext, executionContext);
+      if (resolvedAppId) {
+        if (!result._meta || typeof result._meta !== 'object') {
+          result._meta = {};
+        }
+        const resultMeta = result._meta as Record<string, unknown>;
+        if (typeof resultMeta.appId !== 'string' || resultMeta.appId.trim().length === 0) {
+          resultMeta.appId = resolvedAppId;
+        }
+        if (!result.metadata || typeof result.metadata !== 'object') {
+          result.metadata = {};
+        }
+        const resultMetadata = result.metadata as Record<string, unknown>;
+        if (
+          typeof resultMetadata.appId !== 'string' ||
+          resultMetadata.appId.trim().length === 0
+        ) {
+          resultMetadata.appId = resolvedAppId;
+        }
+      }
       // Automatically trigger background capture after successful tool execution
       // This ensures screenshots and network dumps are captured for all browser interactions
       if (!result.isError) {

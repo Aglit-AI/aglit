@@ -55,10 +55,6 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
       throw new Error('filePath must be an absolute path (starts with / on macOS).');
     }
 
-    if (!args?.windowId) {
-      throw new Error('windowId is required.');
-    }
-
     if (args.selector !== undefined && typeof args.selector !== 'string') {
       throw new Error('selector must be a string when provided.');
     }

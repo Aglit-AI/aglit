@@ -112,6 +112,82 @@ const PROVIDER_AUTH_CX_POLICIES: Array<{ key: string; policy: ProviderAuthCxPoli
   },
 ];
 
+const MCP_PROVIDER_BRANDING_HINTS: Array<{
+  keys: string[];
+  displayName: string;
+  website: string;
+}> = [
+  { keys: ['notion'], displayName: 'Notion', website: 'https://www.notion.so' },
+  { keys: ['linear'], displayName: 'Linear', website: 'https://linear.app' },
+  { keys: ['github', 'copilot'], displayName: 'GitHub', website: 'https://github.com' },
+  { keys: ['slack'], displayName: 'Slack', website: 'https://slack.com' },
+  { keys: ['jira'], displayName: 'Jira', website: 'https://www.atlassian.com/software/jira' },
+  {
+    keys: ['confluence'],
+    displayName: 'Confluence',
+    website: 'https://www.atlassian.com/software/confluence',
+  },
+  { keys: ['asana'], displayName: 'Asana', website: 'https://asana.com' },
+  { keys: ['hubspot'], displayName: 'HubSpot', website: 'https://www.hubspot.com' },
+  { keys: ['dropbox'], displayName: 'Dropbox', website: 'https://www.dropbox.com' },
+  { keys: ['box'], displayName: 'Box', website: 'https://www.box.com' },
+  { keys: ['clickup'], displayName: 'ClickUp', website: 'https://clickup.com' },
+  { keys: ['trello'], displayName: 'Trello', website: 'https://trello.com' },
+];
+
+const DISPLAY_NAME_ACRONYMS = new Set([
+  'api',
+  'csv',
+  'dns',
+  'faq',
+  'html',
+  'http',
+  'https',
+  'id',
+  'json',
+  'jwt',
+  'llm',
+  'mcp',
+  'oauth',
+  'pdf',
+  'sdk',
+  'sql',
+  'ssh',
+  'ui',
+  'url',
+  'uuid',
+  'ux',
+  'xml',
+]);
+
+const toTrimmedString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const resolveWebsiteFaviconUrl = (website?: string | null): string | null => {
+  const normalizedWebsite = toTrimmedString(website);
+  if (!normalizedWebsite) {
+    return null;
+  }
+  const withScheme = /^[a-z]+:\/\//i.test(normalizedWebsite)
+    ? normalizedWebsite
+    : `https://${normalizedWebsite}`;
+  try {
+    const url = new URL(withScheme);
+    const domain = url.hostname.trim().toLowerCase();
+    if (!domain) {
+      return null;
+    }
+    return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
+  } catch {
+    return null;
+  }
+};
+
 const buildMcpBrowserFallbackHint = (authUrl?: string): string => {
   const target = authUrl ? `at ${authUrl}` : 'in the same browser tab';
   return `LLM fallback: use p1_browser to continue OAuth recovery ${target} instead of restarting this MCP integration.`;
@@ -237,6 +313,90 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     } catch (error) {
       console.warn(`⚠️ [ToolsProviderService] Failed to open auth URL ${url}:`, error);
     }
+  }
+
+  private resolveProviderBranding(provider: MCPServerConfig): {
+    displayName: string;
+    website?: string;
+    appIcon?: string;
+  } {
+    const haystack =
+      `${provider.id || ''} ${provider.name || ''} ${provider.url || ''} ${provider.description || ''}`.toLowerCase();
+    for (const branding of MCP_PROVIDER_BRANDING_HINTS) {
+      if (branding.keys.some(key => haystack.includes(key))) {
+        const appIcon = resolveWebsiteFaviconUrl(branding.website) || undefined;
+        return {
+          displayName: branding.displayName,
+          website: branding.website,
+          ...(appIcon ? { appIcon } : {}),
+        };
+      }
+    }
+
+    const inferredName = this.humanizeDisplayNameToken(provider.name || provider.id || 'MCP');
+    const inferredWebsite = toTrimmedString(provider.url) || undefined;
+    const appIcon = resolveWebsiteFaviconUrl(inferredWebsite) || undefined;
+
+    return {
+      displayName: inferredName || 'MCP',
+      ...(inferredWebsite ? { website: inferredWebsite } : {}),
+      ...(appIcon ? { appIcon } : {}),
+    };
+  }
+
+  private resolveProviderToolName(tool: any): string {
+    const candidateName = toTrimmedString(tool?.name);
+    if (candidateName) {
+      return candidateName;
+    }
+    const candidateDisplayName = toTrimmedString(tool?.displayName);
+    if (candidateDisplayName) {
+      return candidateDisplayName;
+    }
+    const candidateId = toTrimmedString(tool?.id);
+    if (candidateId) {
+      return candidateId;
+    }
+    return 'unnamed_tool';
+  }
+
+  private humanizeDisplayNameToken(value: string): string {
+    const cleaned = value
+      .replace(/^mcp[-_: ]*/i, '')
+      .replace(/[-_:./]+/g, ' ')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .trim();
+    if (!cleaned) {
+      return value;
+    }
+
+    return cleaned
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(word => {
+        const lower = word.toLowerCase();
+        if (DISPLAY_NAME_ACRONYMS.has(lower)) {
+          return lower.toUpperCase();
+        }
+        return lower.charAt(0).toUpperCase() + lower.slice(1);
+      })
+      .join(' ');
+  }
+
+  private resolveToolDisplayName(tool: any, providerToolName: string): string {
+    const candidates = [
+      toTrimmedString(tool?.displayName),
+      toTrimmedString(tool?.title),
+      toTrimmedString(tool?.annotations?.title),
+      providerToolName,
+    ];
+    for (const candidate of candidates) {
+      if (!candidate) {
+        continue;
+      }
+      return this.humanizeDisplayNameToken(candidate);
+    }
+    return this.humanizeDisplayNameToken(providerToolName);
   }
 
   /**
@@ -811,35 +971,31 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
       const normalizedBase = normalizeProviderId(provider.id);
       const providerDescriptorId = `mcp-3p:${normalizedBase}`;
+      const providerBranding = this.resolveProviderBranding(provider);
 
       for (const tool of provider.tools) {
-        const fallbackName = String(tool.name ?? tool.id ?? '').trim();
-        const displayName = String(tool.displayName ?? fallbackName).trim();
-        if (!displayName) {
+        const providerToolName = this.resolveProviderToolName(tool);
+        if (!providerToolName) {
           continue;
         }
 
+        const displayName = this.resolveToolDisplayName(tool, providerToolName);
         const normalizedName =
           typeof tool.normalizedName === 'string' && tool.normalizedName.trim().length > 0
             ? tool.normalizedName.trim()
-            : normalizeToolName(displayName);
+            : normalizeToolName(providerToolName);
 
-        // Tools loaded from storage may already be normalized by convertMCPToolsToFormat().
-        // Reusing existing canonical/id values avoids "double-prefix" MCP IDs.
-        const canonicalName =
-          typeof tool.name === 'string' && tool.name.trim().length > 0
-            ? tool.name.trim()
-            : `${providerDescriptorId}:${normalizedName}`;
+        const canonicalName = `${providerDescriptorId}:${normalizedName}`;
         const toolId =
           typeof tool.id === 'string' && tool.id.startsWith('mcp_')
             ? tool.id
             : buildToolId(providerDescriptorId, normalizedName);
         const providerMeta = deriveProviderMetadata(toolId);
-
-        const providerToolName =
-          typeof tool.displayName === 'string' && tool.displayName.trim().length > 0
-            ? tool.displayName.trim()
-            : displayName;
+        const toolWebsite = toTrimmedString((tool as any).website) || providerBranding.website;
+        const toolAppIcon =
+          toTrimmedString((tool as any).appIcon) ||
+          resolveWebsiteFaviconUrl(toolWebsite) ||
+          providerBranding.appIcon;
 
         result.push({
           id: toolId,
@@ -851,7 +1007,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           shortDescription: tool.shortDescription || tool.description?.slice(0, 100) || '',
           categories: Array.isArray(tool.categories) ? tool.categories : [],
           providerType: providerMeta.providerType,
-          providerName: providerMeta.providerName,
+          providerName: providerBranding.displayName.toLowerCase(),
+          ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
+          ...(toolWebsite ? { website: toolWebsite } : {}),
           inputSchema: tool.inputSchema,
           outputSchema: tool.outputSchema,
           requiresAuth: tool.requiresAuth,
@@ -1996,25 +2154,32 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   private convertMCPToolsToFormat(mcpTools: any[], provider: MCPServerConfig): MCPTool[] {
     const providerId = provider.id;
     const normalizedProvider = normalizeProviderId(providerId);
+    const providerBranding = this.resolveProviderBranding(provider);
     return mcpTools.map(tool => {
-      const displayName = tool.name || tool.id || 'Unnamed Tool';
-      const normalizedName = normalizeToolName(displayName);
-      const canonicalName = `mcp-3p:${normalizedProvider}:${normalizedName}`;
+      const providerToolName = this.resolveProviderToolName(tool);
+      const displayName = this.resolveToolDisplayName(tool, providerToolName);
+      const normalizedName = normalizeToolName(providerToolName);
       const providerIdFull = `mcp-3p:${normalizedProvider}`;
-
       const toolId = buildToolId(providerIdFull, normalizedName);
       const providerMeta = deriveProviderMetadata(toolId);
+      const toolWebsite = toTrimmedString(tool.website) || providerBranding.website;
+      const toolAppIcon =
+        toTrimmedString(tool.appIcon) ||
+        resolveWebsiteFaviconUrl(toolWebsite) ||
+        providerBranding.appIcon;
 
       return {
         id: toolId,
-        name: canonicalName,
+        name: providerToolName,
         displayName,
         description: tool.description || '',
         shortDescription: (tool.description || '').substring(0, 100),
         categories: this.inferToolCategories(tool, provider),
         providerId: providerIdFull,
         providerType: providerMeta.providerType,
-        providerName: providerMeta.providerName,
+        providerName: providerBranding.displayName.toLowerCase(),
+        ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
+        ...(toolWebsite ? { website: toolWebsite } : {}),
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
         requiresAuth: provider.requiresAuth ?? false,
@@ -2033,6 +2198,8 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
     // Add provider-specific categories
     if (providerHints.includes('github')) categories.push('GitHub', 'Development');
+    else if (providerHints.includes('notion')) categories.push('Notion', 'Productivity');
+    else if (providerHints.includes('linear')) categories.push('Linear', 'Project Management');
     else if (providerHints.includes('google')) categories.push('Google', 'Productivity');
     else if (providerHints.includes('slack')) categories.push('Slack', 'Communication');
     else if (providerHints.includes('apple')) categories.push('Apple', 'System Integration');

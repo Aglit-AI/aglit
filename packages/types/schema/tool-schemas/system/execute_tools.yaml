@@ -24,6 +24,13 @@ $defs:
             x_aglit_ai_tool_reason:
               type: string
               description: Optional reason override for this child call.
+            x_aglit_ai_approval_request:
+              type: string
+              description:
+                Optional user-facing approval question for this child call. Required by approval-gated tools.
+            x_aglit_approval_request:
+              type: string
+              description: Legacy alias for x_aglit_ai_approval_request.
             toolExecutionId:
               type: string
               description: Optional deterministic toolExecutionId for child execution.

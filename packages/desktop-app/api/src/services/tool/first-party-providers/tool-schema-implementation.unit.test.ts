@@ -150,10 +150,6 @@ describe('First-party tool schema coverage', () => {
       'p1_system_delete_website_memory',
 
       // Legacy system tools - replaced by consolidated tools
-      'p1_system_list_tools',
-      'p1_system_list_tool_names',
-      'p1_system_execute_tools',
-      'p1_system_get_system_prompt',
       'p1_system',
       'p1_system_speak',
       'p1_system_wait',

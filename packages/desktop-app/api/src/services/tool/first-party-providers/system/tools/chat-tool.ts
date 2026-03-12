@@ -19,7 +19,12 @@ import {
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
 type SendMessageTextInput = Extract<P1ChatInput, { action: 'send_message'; message: string }>;
 type SendMessageAudioInput = Extract<P1ChatInput, { action: 'send_message'; audio_path: string }>;
+type QueueMessageInput = Extract<P1ChatInput, { action: 'queue_message' }>;
 type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
+type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
+type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
+type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
+type SetAgentModeArgs = SetAgentModeInput & { agent_id?: string };
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
 
 // All valid actions handled by ChatTool
@@ -185,31 +190,15 @@ export class ChatTool extends ChatInvocationTool {
       case 'send_message':
         return this.sendMessage(normalizedArgs as SendMessageInput, context);
       case 'queue_message':
-        return this.queueMessage(
-          normalizedArgs as { session_id?: string; message?: string },
-          context
-        );
+        return this.queueMessage(normalizedArgs as QueueMessageInput, context);
       case 'view':
         return this.viewChat(normalizedArgs as ViewInput, context);
       case 'set_agent_mode':
-        return this.setAgentMode(
-          normalizedArgs as { sessionId?: string; autoApproveTools?: boolean },
-          context
-        );
+        return this.setAgentMode(normalizedArgs as SetAgentModeArgs, context);
       case 'set_voice_mode':
-        return this.setVoiceMode(
-          normalizedArgs as { sessionId?: string; agentId?: string; voiceMode?: boolean },
-          context
-        );
+        return this.setVoiceMode(normalizedArgs as SetVoiceModeInput, context);
       case 'set_provider_settings':
-        return this.setProviderSettings(
-          normalizedArgs as {
-            sessionId?: string;
-            agentId?: string;
-            providerSettings?: ProviderModelSettings | null;
-          },
-          context
-        );
+        return this.setProviderSettings(normalizedArgs as SetProviderSettingsInput, context);
 
       // History actions delegated to ChatHistoryTool
       case 'list':
@@ -233,7 +222,7 @@ export class ChatTool extends ChatInvocationTool {
    * Queue a message to be injected into the next tool response as x_aglit_user_msg
    */
   private async queueMessage(
-    args: { session_id?: string; message?: string; agent_id?: string },
+    args: QueueMessageInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const message = args.message?.trim();
@@ -2314,7 +2303,7 @@ export class ChatTool extends ChatInvocationTool {
    * Set agent mode (auto-approve tools) for a session
    */
   private async setAgentMode(
-    args: { sessionId?: string; autoApproveTools?: boolean; agentId?: string; agent_id?: string },
+    args: SetAgentModeArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const contextAgentId = this.resolveAgentId(undefined, context);
@@ -2373,7 +2362,7 @@ export class ChatTool extends ChatInvocationTool {
    * Set voice mode for a session
    */
   private async setVoiceMode(
-    args: { sessionId?: string; agentId?: string; voiceMode?: boolean },
+    args: SetVoiceModeInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const agentId = args.agentId || this.resolveAgentId(undefined, context);
@@ -2424,11 +2413,7 @@ export class ChatTool extends ChatInvocationTool {
    * Update provider settings for an existing session (inactive only).
    */
   private async setProviderSettings(
-    args: {
-      sessionId?: string;
-      agentId?: string;
-      providerSettings?: ProviderModelSettings | null;
-    },
+    args: SetProviderSettingsInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const agentId = args.agentId || this.resolveAgentId(undefined, context);

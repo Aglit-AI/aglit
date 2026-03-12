@@ -1884,7 +1884,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private findStreamMatchingHints(
-    normalizedToolId: string,
+    _normalizedToolId: string,
     hints: StreamIdentityHints,
     streams: LiveStream[]
   ): LiveStream | null {
@@ -1900,142 +1900,40 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
     }
 
-    const windowIdHint =
-      typeof hints.windowId === 'number'
-        ? String(hints.windowId)
-        : typeof hints.windowId === 'string'
-          ? hints.windowId
-          : (hints.windowId ?? undefined);
-    const tabIdHint =
-      typeof hints.tabId === 'number'
-        ? String(hints.tabId)
-        : typeof hints.tabId === 'string'
-          ? hints.tabId
-          : (hints.tabId ?? undefined);
-    const tabNameHint = typeof hints.tabName === 'string' ? hints.tabName : undefined;
-    if (tabIdHint) {
-      const byTabId = streams.find(
-        stream => stream.tabId === tabIdHint || stream.windowId === tabIdHint
-      );
-      if (byTabId) {
-        return byTabId;
+    const windowIdHint = this.toIdentifierString(hints.windowId);
+    const tabIdHint = this.toIdentifierString(hints.tabId);
+    const appIdHint =
+      typeof hints.appId === 'string' && hints.appId.trim().length > 0
+        ? hints.appId.trim().toLowerCase()
+        : undefined;
+
+    const tabMatches: LiveStream[] = [];
+    const windowMatches: LiveStream[] = [];
+    const appMatches: LiveStream[] = [];
+
+    for (const stream of streams) {
+      if (tabIdHint && (stream.tabId === tabIdHint || stream.windowId === tabIdHint)) {
+        tabMatches.push(stream);
+        continue;
       }
-    }
-    if (tabNameHint) {
-      const byTabName = streams.find(stream => stream.tabName === tabNameHint);
-      if (byTabName) {
-        return byTabName;
+      if (windowIdHint && stream.windowId === windowIdHint) {
+        windowMatches.push(stream);
+        continue;
       }
-    }
-    if (windowIdHint) {
-      const byWindowId = streams.find(stream => stream.windowId === windowIdHint);
-      if (byWindowId) {
-        return byWindowId;
+      if (appIdHint && stream.appId?.toLowerCase() === appIdHint) {
+        appMatches.push(stream);
       }
     }
 
-    const findByAppId = (appId: string, predicate?: (stream: LiveStream) => boolean) => {
-      const normalizedAppId = appId.toLowerCase();
-      return (
-        streams.find(stream => {
-          if (!stream.appId) {
-            return false;
-          }
-          if (stream.appId.toLowerCase() !== normalizedAppId) {
-            return false;
-          }
-          return predicate ? predicate(stream) : true;
-        }) ?? null
-      );
+    const pickLatest = (candidates: LiveStream[]): LiveStream | null => {
+      if (!candidates.length) {
+        return null;
+      }
+      candidates.sort((a, b) => this.getStreamUpdatedAt(b) - this.getStreamUpdatedAt(a));
+      return candidates[0] ?? null;
     };
 
-    const desktopMatch = () => {
-      const displayId = hints.displayId ?? undefined;
-      if (displayId) {
-        const directDisplay = streams.find(
-          stream =>
-            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
-            (stream.windowId === displayId || stream.windowName?.includes(displayId))
-        );
-        if (directDisplay) {
-          return directDisplay;
-        }
-      }
-      const screenIndex = hints.screenIndex ?? undefined;
-      if (screenIndex) {
-        const byIndex = streams.find(
-          stream =>
-            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
-            Boolean(stream.windowName?.includes(screenIndex))
-        );
-        if (byIndex) {
-          return byIndex;
-        }
-      }
-      return findByAppId(WELL_KNOWN_APP_IDS.DESKTOP);
-    };
-
-    const appMatch = () => {
-      const appId = hints.appId ?? undefined;
-      const windowId =
-        typeof hints.windowId === 'number'
-          ? String(hints.windowId)
-          : typeof hints.windowId === 'string'
-            ? hints.windowId
-            : undefined;
-      const tabId =
-        typeof hints.tabId === 'number'
-          ? String(hints.tabId)
-          : typeof hints.tabId === 'string'
-            ? hints.tabId
-            : undefined;
-      const tabName = typeof hints.tabName === 'string' ? hints.tabName : undefined;
-      if (appId) {
-        const exact = streams.find(
-          stream =>
-            stream.appId?.toLowerCase() === appId.toLowerCase() &&
-            (!windowId || stream.windowId === windowId) &&
-            (!tabId || stream.tabId === tabId || stream.windowId === tabId) &&
-            (!tabName || stream.tabName === tabName)
-        );
-        if (exact) {
-          return exact;
-        }
-        return streams.find(stream => stream.appId?.toLowerCase() === appId.toLowerCase()) ?? null;
-      }
-      return null;
-    };
-
-    if (normalizedToolId.startsWith('p1_browser_')) {
-      // Browsers are apps - they use actual bundle IDs (e.g., com.google.Chrome)
-      const target = appMatch();
-      if (target) {
-        return target;
-      }
-    }
-
-    if (normalizedToolId.startsWith('p1_desktop_')) {
-      const target = desktopMatch();
-      if (target) {
-        return target;
-      }
-    }
-
-    if (normalizedToolId === 'p1_office' || normalizedToolId.startsWith('p1_office_')) {
-      const target = appMatch();
-      if (target) {
-        return target;
-      }
-    }
-
-    if (normalizedToolId.startsWith('p1_terminal_')) {
-      const target = findByAppId(WELL_KNOWN_APP_IDS.TERMINAL);
-      if (target) {
-        return target;
-      }
-    }
-
-    return null;
+    return pickLatest(tabMatches) ?? pickLatest(windowMatches) ?? pickLatest(appMatches) ?? null;
   }
 
   private pickLatestStreamForTool(

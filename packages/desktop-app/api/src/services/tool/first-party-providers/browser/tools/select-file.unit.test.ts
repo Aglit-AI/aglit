@@ -103,6 +103,33 @@ describe('BrowserSelectFileTool', () => {
     ).rejects.toThrow('Browser ID is required');
   });
 
+  it('allows tab-only targeting by deriving a synthetic browser id', async () => {
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
+    mockBrowserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: JSON.stringify({
+        success: true,
+        fileName: 'upload.txt',
+        fileSize: 18,
+        fileType: 'text/plain',
+      }),
+    });
+
+    const result = await tool.execute({
+      filePath: tempFile,
+      tabId: 644937837,
+      agentId: 'test-agent',
+    });
+
+    expect(result.isError).toBe(false);
+    expect(mockBrowserService.setFileInputFiles).toHaveBeenCalledWith(
+      'tab-644937837',
+      'input[type="file"]',
+      [tempFile],
+      { tabId: 644937837 }
+    );
+  });
+
   it('validates that filePath must be absolute', async () => {
     const tool = new BrowserSelectFileTool(mockBrowserService as any);
 

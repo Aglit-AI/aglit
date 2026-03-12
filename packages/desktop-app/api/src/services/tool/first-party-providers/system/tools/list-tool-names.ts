@@ -75,11 +75,11 @@ const CORE_SYSTEM_TOOL_IDS = [...ALWAYS_ENABLED_TOOL_IDS] as const;
  */
 export class ListToolNamesTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'p1_system_list_tools';
+    return 'system_list_tools_internal';
   }
 
   get name(): string {
-    return 'p1_system_list_tools';
+    return 'system_list_tools_internal';
   }
 
   get displayName(): string {

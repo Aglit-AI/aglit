@@ -70,7 +70,7 @@ describe('LiveStreamControllerService tabId stream matching', () => {
     expect(matched?.streamId).toBe('200');
   });
 
-  it('matches browser streams by tabName hint', () => {
+  it('prioritizes tabId over windowId and appId', () => {
     const streams = [
       {
         streamId: '300',
@@ -78,7 +78,7 @@ describe('LiveStreamControllerService tabId stream matching', () => {
         appName: 'Google Chrome',
         windowId: '300',
         tabId: '300',
-        tabName: 'Datadog Dashboards',
+        updatedAt: 100,
         windowName: 'Google Chrome',
       },
       {
@@ -87,15 +87,50 @@ describe('LiveStreamControllerService tabId stream matching', () => {
         appName: 'Google Chrome',
         windowId: '301',
         tabId: '301',
-        tabName: 'ChatGPT',
+        updatedAt: 200,
         windowName: 'Google Chrome',
       },
     ];
 
-    const matched = findStreamMatchingHints(
-      { appId: 'com.google.Chrome', tabName: 'ChatGPT' },
-      streams
-    );
-    expect(matched?.streamId).toBe('301');
+    const matched = findStreamMatchingHints({ tabId: '300', windowId: '301' }, streams);
+    expect(matched?.streamId).toBe('300');
+  });
+
+  it('aggregates matches in tabId -> windowId -> appId order and picks latest in each bucket', () => {
+    const streams = [
+      {
+        streamId: '400',
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        windowId: '400',
+        tabId: '400',
+        updatedAt: 100,
+      },
+      {
+        streamId: '401',
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        windowId: '401',
+        tabId: '401',
+        updatedAt: 300,
+      },
+      {
+        streamId: '402',
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        windowId: '402',
+        tabId: '402',
+        updatedAt: 200,
+      },
+    ];
+
+    const tabMatch = findStreamMatchingHints({ tabId: '401', appId: 'com.google.Chrome' }, streams);
+    expect(tabMatch?.streamId).toBe('401');
+
+    const windowMatch = findStreamMatchingHints({ windowId: '402', appId: 'com.google.Chrome' }, streams);
+    expect(windowMatch?.streamId).toBe('402');
+
+    const appMatch = findStreamMatchingHints({ appId: 'com.google.Chrome' }, streams);
+    expect(appMatch?.streamId).toBe('401');
   });
 });

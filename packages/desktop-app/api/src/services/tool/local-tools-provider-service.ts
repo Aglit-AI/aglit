@@ -58,6 +58,8 @@ type StoredToolDefinition = {
   outputSchema: ExtendedJSONSchema;
   type: 'script' | 'actions';
   isReadOnly?: boolean | string[];
+  requiresAuth?: boolean;
+  oauthProviderId?: string;
   security?: {
     browserProfileId?: string;
     terminalProfileId?: string;
@@ -109,6 +111,7 @@ const ACTION_TOOLS_EDITABLE_STORAGE_DIR = 'action-tools';
 const ACTION_TOOL_PACKAGE_IDS = ['web-tools', 'app-tools', 'device-tools'] as const;
 type ActionToolPackageId = (typeof ACTION_TOOL_PACKAGE_IDS)[number];
 const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
+const DEFAULT_TOOL_OAUTH_USER_ID = 'default-user';
 // Some action tools can install their backing app, or run useful headless actions even when the
 // GUI app is not installed yet. These should remain discoverable in p1_custom.
 const ACTION_TOOLS_ALLOW_MISSING_APP = new Set<string>(['custom_kdenlive', 'custom_musescore']);
@@ -350,6 +353,8 @@ interface ActionToolMetadata {
   dependencyAlias?: string;
   dependencies?: Record<string, unknown>;
   isReadOnly?: boolean | string[];
+  requiresAuth?: boolean;
+  oauthProviderId?: string;
 }
 
 const ACTION_TOOLS_WATCH_KEY = '__aglit_action_tools_watchers__';
@@ -363,6 +368,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private actionToolsRoots: string[] = [];
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
   private actionToolDirectories: Map<string, string> = new Map();
+  private actionToolOauthProviderIds: Map<string, string> = new Map();
   private actionToolsInitialized = false;
   private actionToolsMetadataSignature = '';
   private actionToolsWatchTimer: NodeJS.Timeout | null = null;
@@ -484,8 +490,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         .filter(entry => entry.isDirectory())
         .map(entry => entry.name);
       for (const toolDir of toolDirs) {
-        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir);
-        if (metadataPath) {
+        const descriptorPath = this.resolveActionToolDescriptorPathForRoot(toolsRoot, toolDir);
+        if (descriptorPath) {
           count += 1;
         }
       }
@@ -503,15 +509,15 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         .map(entry => entry.name)
         .sort();
       for (const toolDir of toolDirs) {
-        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir);
-        if (!metadataPath) {
+        const descriptorPath = this.resolveActionToolDescriptorPathForRoot(toolsRoot, toolDir);
+        if (!descriptorPath) {
           continue;
         }
         try {
-          const stat = fs.statSync(metadataPath);
-          parts.push(`${toolDir}:${metadataPath}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+          const stat = fs.statSync(descriptorPath);
+          parts.push(`${toolDir}:${descriptorPath}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
         } catch {
-          parts.push(`${toolDir}:${metadataPath}:missing`);
+          parts.push(`${toolDir}:${descriptorPath}:missing`);
         }
       }
     }
@@ -548,6 +554,31 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return null;
   }
 
+  private resolveActionToolContractPathForRoot(toolsRoot: string, toolDir: string): string | null {
+    const directPath = path.join(toolsRoot, toolDir, 'action-schemas.generated.json');
+    if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
+      return directPath;
+    }
+
+    const peerDistRoot = this.getPeerDistToolsPath(toolsRoot);
+    if (!peerDistRoot) {
+      return null;
+    }
+
+    const peerDistPath = path.join(peerDistRoot, toolDir, 'action-schemas.generated.json');
+    if (fs.existsSync(peerDistPath) && fs.statSync(peerDistPath).isFile()) {
+      return peerDistPath;
+    }
+    return null;
+  }
+
+  private resolveActionToolDescriptorPathForRoot(toolsRoot: string, toolDir: string): string | null {
+    return (
+      this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir) ||
+      this.resolveActionToolContractPathForRoot(toolsRoot, toolDir)
+    );
+  }
+
   private resolveActionToolMetadataPathForDirectory(toolDirectory: string): string | null {
     const directPath = path.join(toolDirectory, 'metadata.json');
     if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
@@ -564,6 +595,203 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return peerDistPath;
     }
     return null;
+  }
+
+  private resolveActionToolContractPathForDirectory(toolDirectory: string): string | null {
+    const directPath = path.join(toolDirectory, 'action-schemas.generated.json');
+    if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
+      return directPath;
+    }
+
+    const peerDistDirectory = this.getPeerDistToolsPath(toolDirectory);
+    if (!peerDistDirectory) {
+      return null;
+    }
+
+    const peerDistPath = path.join(peerDistDirectory, 'action-schemas.generated.json');
+    if (fs.existsSync(peerDistPath) && fs.statSync(peerDistPath).isFile()) {
+      return peerDistPath;
+    }
+    return null;
+  }
+
+  private resolveActionToolSpecPathForDirectory(toolDirectory: string): string | null {
+    const directPath = path.join(toolDirectory, 'spec.openapi.json');
+    if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
+      return directPath;
+    }
+
+    const peerDistDirectory = this.getPeerDistToolsPath(toolDirectory);
+    if (!peerDistDirectory) {
+      return null;
+    }
+
+    const peerDistPath = path.join(peerDistDirectory, 'spec.openapi.json');
+    if (fs.existsSync(peerDistPath) && fs.statSync(peerDistPath).isFile()) {
+      return peerDistPath;
+    }
+    return null;
+  }
+
+  private inferActionToolSessionIdFromDirectory(toolDirectory: string): string {
+    const normalized = path.normalize(toolDirectory);
+    if (normalized.includes(`${path.sep}packages${path.sep}app-tools${path.sep}`)) {
+      return 'app-tools';
+    }
+    if (normalized.includes(`${path.sep}packages${path.sep}device-tools${path.sep}`)) {
+      return 'device-tools';
+    }
+    return 'web-tools';
+  }
+
+  private buildActionToolMetadataFromContracts(
+    toolId: string,
+    toolDirectory: string,
+    contractPath: string
+  ): ActionToolMetadata | null {
+    try {
+      const contractRaw = JSON.parse(fs.readFileSync(contractPath, 'utf-8')) as Record<string, unknown>;
+      const specPath = this.resolveActionToolSpecPathForDirectory(toolDirectory);
+      const specRaw = specPath
+        ? (JSON.parse(fs.readFileSync(specPath, 'utf-8')) as Record<string, unknown>)
+        : {};
+
+      const info =
+        specRaw.info && typeof specRaw.info === 'object'
+          ? (specRaw.info as Record<string, unknown>)
+          : {};
+      const inputSchema =
+        contractRaw.inputSchema && typeof contractRaw.inputSchema === 'object'
+          ? (contractRaw.inputSchema as ExtendedJSONSchema)
+          : ensureObjectSchema(undefined);
+      const outputSchema =
+        contractRaw.outputSchema && typeof contractRaw.outputSchema === 'object'
+          ? (contractRaw.outputSchema as ExtendedJSONSchema)
+          : ensureObjectSchema(undefined);
+
+      const categories = Array.isArray(specRaw['x-tool-categories'])
+        ? specRaw['x-tool-categories']
+            .map((entry: unknown) => String(entry).trim())
+            .filter(Boolean)
+        : ['Web'];
+
+      const autoExecuteRaw = specRaw['x_aglit_ai_autoexecute'];
+      const isReadOnly =
+        typeof autoExecuteRaw === 'boolean'
+          ? autoExecuteRaw
+          : Array.isArray(autoExecuteRaw)
+            ? autoExecuteRaw
+                .map((entry: unknown) => String(entry).trim())
+                .filter(Boolean)
+            : undefined;
+
+      const entryPoint = fs.existsSync(path.join(toolDirectory, 'main.ts')) ? 'main.ts' : 'main.js';
+      const sessionId = this.inferActionToolSessionIdFromDirectory(toolDirectory);
+
+      return {
+        name:
+          (typeof specRaw['x-tool-name'] === 'string' && specRaw['x-tool-name'].trim()) ||
+          (typeof info.title === 'string' && info.title.trim()) ||
+          toolId,
+        description:
+          (typeof info.description === 'string' && info.description.trim()) ||
+          `Action tool for ${toolId}.`,
+        categories: categories.length > 0 ? categories : ['Web'],
+        type: 'script',
+        sessionId,
+        storagePath: `${sessionId}/${toolId}`,
+        inputSchema,
+        outputSchema,
+        entryPoint,
+        language: entryPoint.endsWith('.ts') ? 'typescript' : 'javascript',
+        ...(typeof specRaw['x-tool-website'] === 'string' && specRaw['x-tool-website'].trim()
+          ? { website: specRaw['x-tool-website'].trim() }
+          : {}),
+        ...(typeof specRaw['x-tool-app-id'] === 'string' && specRaw['x-tool-app-id'].trim()
+          ? { appId: specRaw['x-tool-app-id'].trim() }
+          : {}),
+        ...(typeof specRaw['x-tool-app-icon'] === 'string' && specRaw['x-tool-app-icon'].trim()
+          ? { appIcon: specRaw['x-tool-app-icon'].trim() }
+          : {}),
+        ...(Array.isArray(specRaw['x-tool-sample-utterances'])
+          ? {
+              sampleUtterances: specRaw['x-tool-sample-utterances']
+                .map((entry: unknown): SampleUtteranceConfig | null => {
+                  if (typeof entry === 'string') {
+                    const utterance = entry.trim();
+                    return utterance ? { utterance } : null;
+                  }
+                  if (
+                    entry &&
+                    typeof entry === 'object' &&
+                    typeof (entry as Record<string, unknown>).utterance === 'string'
+                  ) {
+                    const utterance = String((entry as Record<string, unknown>).utterance).trim();
+                    if (!utterance) return null;
+                    const fixedInputs =
+                      (entry as Record<string, unknown>).fixedInputs &&
+                      typeof (entry as Record<string, unknown>).fixedInputs === 'object' &&
+                      !Array.isArray((entry as Record<string, unknown>).fixedInputs)
+                        ? ((entry as Record<string, unknown>).fixedInputs as Record<string, unknown>)
+                        : undefined;
+                    return fixedInputs ? { utterance, fixedInputs } : { utterance };
+                  }
+                  return null;
+                })
+                .filter((entry: SampleUtteranceConfig | null): entry is SampleUtteranceConfig =>
+                  Boolean(entry)
+                ),
+            }
+          : {}),
+        ...(normalizeIsReadOnlySetting(isReadOnly) !== undefined
+          ? { isReadOnly: normalizeIsReadOnlySetting(isReadOnly) }
+          : {}),
+        ...(typeof specRaw['x-tool-requires-auth'] === 'boolean'
+          ? { requiresAuth: specRaw['x-tool-requires-auth'] }
+          : {}),
+        ...(typeof specRaw['x-tool-oauth-provider-id'] === 'string' &&
+        specRaw['x-tool-oauth-provider-id'].trim()
+          ? { oauthProviderId: specRaw['x-tool-oauth-provider-id'].trim() }
+          : {}),
+        ...(typeof specRaw['x-tool-dependency-alias'] === 'string' &&
+        specRaw['x-tool-dependency-alias'].trim()
+          ? { dependencyAlias: specRaw['x-tool-dependency-alias'].trim() }
+          : {}),
+        ...(specRaw['x-tool-dependencies'] &&
+        typeof specRaw['x-tool-dependencies'] === 'object' &&
+        !Array.isArray(specRaw['x-tool-dependencies'])
+          ? { dependencies: specRaw['x-tool-dependencies'] as Record<string, unknown> }
+          : {}),
+      };
+    } catch (error) {
+      console.warn(`[ACTION-TOOLS] Failed to build metadata from contracts for ${toolId}:`, error);
+      return null;
+    }
+  }
+
+  private loadActionToolMetadata(
+    toolId: string,
+    toolDirectory: string
+  ): { metadata: ActionToolMetadata; sourcePath: string } | null {
+    const metadataPath = this.resolveActionToolMetadataPathForDirectory(toolDirectory);
+    if (metadataPath) {
+      try {
+        const metadata: ActionToolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+        return { metadata, sourcePath: metadataPath };
+      } catch (error) {
+        console.warn(`[ACTION-TOOLS] Failed to parse metadata for ${toolId}:`, error);
+      }
+    }
+
+    const contractPath = this.resolveActionToolContractPathForDirectory(toolDirectory);
+    if (!contractPath) {
+      return null;
+    }
+    const metadata = this.buildActionToolMetadataFromContracts(toolId, toolDirectory, contractPath);
+    if (!metadata) {
+      return null;
+    }
+    return { metadata, sourcePath: contractPath };
   }
 
   private async refreshActionToolsCacheIfStale(): Promise<void> {
@@ -594,6 +822,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     this.actionToolsMetadataSignature = '';
     this.actionToolsCache.clear();
     this.actionToolDirectories.clear();
+    this.actionToolOauthProviderIds.clear();
     this.listToolsCache = null;
     this.listToolsCacheTime = 0;
     // Also clear custom tools cache
@@ -889,9 +1118,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const fingerprintParts: string[] = [];
       for (const toolDir of toolDirs) {
         const toolRoot = path.join(sourceRoot, toolDir);
-        const metadataPath = this.resolveActionToolMetadataPathForRoot(sourceRoot, toolDir);
-        if (!metadataPath) continue;
-        const metadataStats = fs.statSync(metadataPath);
+        const descriptorPath = this.resolveActionToolDescriptorPathForRoot(sourceRoot, toolDir);
+        if (!descriptorPath) continue;
+        const descriptorStats = fs.statSync(descriptorPath);
         const mainJsPath = path.join(toolRoot, 'main.js');
         const mainTsPath = path.join(toolRoot, 'main.ts');
         const mainJsStats = fs.existsSync(mainJsPath) ? fs.statSync(mainJsPath) : null;
@@ -899,8 +1128,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         fingerprintParts.push(
           [
             toolDir,
-            metadataStats.mtimeMs.toString(36),
-            metadataStats.size.toString(36),
+            descriptorStats.mtimeMs.toString(36),
+            descriptorStats.size.toString(36),
             mainJsStats
               ? `${mainJsStats.mtimeMs.toString(36)}:${mainJsStats.size.toString(36)}`
               : '-',
@@ -992,8 +1221,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const entries = fs.readdirSync(toolsRoot, { withFileTypes: true });
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
-        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, entry.name);
-        if (metadataPath) {
+        const descriptorPath = this.resolveActionToolDescriptorPathForRoot(toolsRoot, entry.name);
+        if (descriptorPath) {
           return true;
         }
       }
@@ -1019,24 +1248,24 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         .map(entry => entry.name);
 
       for (const toolDir of toolDirs) {
-        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir);
-        if (!metadataPath) {
+        const toolDirectory = path.join(toolsRoot, toolDir);
+        const loadedMetadata = this.loadActionToolMetadata(toolDir, toolDirectory);
+        if (!loadedMetadata) {
           continue;
         }
 
         if (this.actionToolsCache.has(toolDir)) {
           console.warn(
-            `[ACTION-TOOLS] Duplicate tool ID "${toolDir}" found at ${metadataPath}; skipping.`
+            `[ACTION-TOOLS] Duplicate tool ID "${toolDir}" found at ${loadedMetadata.sourcePath}; skipping.`
           );
           continue;
         }
 
-        try {
-          const metadata: ActionToolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-          this.actionToolsCache.set(toolDir, metadata);
-          this.actionToolDirectories.set(toolDir, path.join(toolsRoot, toolDir));
-        } catch (error) {
-          console.warn(`[ACTION-TOOLS] Failed to load metadata for ${toolDir}:`, error);
+        const metadata = loadedMetadata.metadata;
+        this.actionToolsCache.set(toolDir, metadata);
+        this.actionToolDirectories.set(toolDir, toolDirectory);
+        if (typeof metadata.oauthProviderId === 'string' && metadata.oauthProviderId.trim()) {
+          this.actionToolOauthProviderIds.set(toolDir, metadata.oauthProviderId.trim());
         }
       }
     }
@@ -1101,6 +1330,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           ...(normalizeIsReadOnlySetting(metadata.isReadOnly) !== undefined
             ? { isReadOnly: normalizeIsReadOnlySetting(metadata.isReadOnly) }
             : {}),
+          ...(metadata.requiresAuth === true ? { requiresAuth: true } : {}),
+          ...(typeof metadata.oauthProviderId === 'string' && metadata.oauthProviderId.trim()
+            ? { oauthProviderId: metadata.oauthProviderId.trim() }
+            : {}),
           appId: metadata.appId,
           appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
           website: metadata.website,
@@ -1129,57 +1362,60 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!toolDir) {
       return null;
     }
-    const metadataPath = this.resolveActionToolMetadataPathForDirectory(toolDir);
-    if (!metadataPath) {
+    const loadedMetadata = this.loadActionToolMetadata(toolId, toolDir);
+    if (!loadedMetadata) {
       return null;
     }
-    try {
-      const metadata: ActionToolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-      if (
-        metadata.appId &&
-        !ACTION_TOOLS_ALLOW_MISSING_APP.has(toolId) &&
-        !this.isAppInstalled(metadata.appId)
-      ) {
-        return null;
-      }
-      this.actionToolsCache.set(toolId, metadata);
-      this.actionToolDirectories.set(toolId, toolDir);
-      const now = new Date().toISOString();
-      return {
+
+    const metadata = loadedMetadata.metadata;
+    if (
+      metadata.appId &&
+      !ACTION_TOOLS_ALLOW_MISSING_APP.has(toolId) &&
+      !this.isAppInstalled(metadata.appId)
+    ) {
+      return null;
+    }
+    this.actionToolsCache.set(toolId, metadata);
+    this.actionToolDirectories.set(toolId, toolDir);
+    if (typeof metadata.oauthProviderId === 'string' && metadata.oauthProviderId.trim()) {
+      this.actionToolOauthProviderIds.set(toolId, metadata.oauthProviderId.trim());
+    }
+    const now = new Date().toISOString();
+    return {
+      id: toolId,
+      tool: {
         id: toolId,
-        tool: {
-          id: toolId,
-          name: metadata.name,
-          normalizedName: normalizeToolName(metadata.name),
-          description: metadata.description,
-          categories: metadata.categories || ['Web'],
-          inputSchema: metadata.inputSchema,
-          outputSchema: metadata.outputSchema,
-          type: 'script',
-          ...(Array.isArray(metadata.sampleUtterances)
-            ? { sampleUtterances: metadata.sampleUtterances }
-            : {}),
-          ...(normalizeIsReadOnlySetting(metadata.isReadOnly) !== undefined
-            ? { isReadOnly: normalizeIsReadOnlySetting(metadata.isReadOnly) }
-            : {}),
-          appId: metadata.appId,
-          appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
-          website: metadata.website,
-        },
-        createdAt: now,
-        updatedAt: now,
-        testCases: [],
-        version: 1,
-        isLatest: true,
-        storage: {
-          sessionId: metadata.sessionId,
-          relativePath: metadata.storagePath,
-        },
-      };
-    } catch (error) {
-      console.warn(`[ACTION-TOOLS] Failed to load metadata for ${toolId}:`, error);
-      return null;
-    }
+        name: metadata.name,
+        normalizedName: normalizeToolName(metadata.name),
+        description: metadata.description,
+        categories: metadata.categories || ['Web'],
+        inputSchema: metadata.inputSchema,
+        outputSchema: metadata.outputSchema,
+        type: 'script',
+        ...(Array.isArray(metadata.sampleUtterances)
+          ? { sampleUtterances: metadata.sampleUtterances }
+          : {}),
+        ...(normalizeIsReadOnlySetting(metadata.isReadOnly) !== undefined
+          ? { isReadOnly: normalizeIsReadOnlySetting(metadata.isReadOnly) }
+          : {}),
+        ...(metadata.requiresAuth === true ? { requiresAuth: true } : {}),
+        ...(typeof metadata.oauthProviderId === 'string' && metadata.oauthProviderId.trim()
+          ? { oauthProviderId: metadata.oauthProviderId.trim() }
+          : {}),
+        appId: metadata.appId,
+        appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
+        website: metadata.website,
+      },
+      createdAt: now,
+      updatedAt: now,
+      testCases: [],
+      version: 1,
+      isLatest: true,
+      storage: {
+        sessionId: metadata.sessionId,
+        relativePath: metadata.storagePath,
+      },
+    };
   }
 
   /**
@@ -1392,7 +1628,21 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return this.executeCustomToolRecord(customTool, args, context);
   }
 
-  getOAuthProviderIdForTool(): string | undefined {
+  getOAuthProviderIdForTool(toolId: string): string | undefined {
+    if (!toolId) return undefined;
+    const normalizedToolId = toolId.trim();
+    if (!normalizedToolId) return undefined;
+
+    const cached = this.actionToolOauthProviderIds.get(normalizedToolId);
+    if (cached) {
+      return cached;
+    }
+
+    const metadata = this.actionToolsCache.get(normalizedToolId);
+    if (metadata?.oauthProviderId && metadata.oauthProviderId.trim()) {
+      return metadata.oauthProviderId.trim();
+    }
+
     return undefined;
   }
 
@@ -1474,7 +1724,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ? ensureObjectSchema(record.tool.outputSchema)
         : undefined,
       isReadOnly: normalizeIsReadOnlySetting(record.tool.isReadOnly),
-      requiresAuth: false,
+      requiresAuth: record.tool.requiresAuth === true,
       security,
     };
   }
@@ -1560,15 +1810,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     // Check if this is an action tool from tool packages
     const actionToolDir = this.getActionToolDirectory(customTool.id);
     if (actionToolDir) {
-      const metadataPath = this.resolveActionToolMetadataPathForDirectory(actionToolDir);
-      let toolMetadata: Record<string, any> = {};
-      if (metadataPath) {
-        try {
-          toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
-        } catch (e) {
-          console.warn(`[ACTION-TOOLS] Failed to parse metadata for ${customTool.id}:`, e);
-        }
-      }
+      const loadedActionMetadata = this.loadActionToolMetadata(customTool.id, actionToolDir);
+      const toolMetadata: Record<string, any> = loadedActionMetadata?.metadata || {};
       return this.executeCodeCustomTool(
         customTool,
         execution,
@@ -1915,6 +2158,59 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return deduped.join(path.delimiter);
   }
 
+  private resolveOAuthAccessTokenForTool(toolId: string):
+    | { providerId: string; accessToken: string }
+    | undefined {
+    const oauthProviderId = this.getOAuthProviderIdForTool(toolId);
+    if (!oauthProviderId) {
+      return undefined;
+    }
+
+    const connection = this.oauthManager.getConnection(DEFAULT_TOOL_OAUTH_USER_ID, oauthProviderId);
+    const accessToken =
+      typeof connection?.tokens?.accessToken === 'string'
+        ? connection.tokens.accessToken.trim()
+        : '';
+    if (!accessToken) {
+      return undefined;
+    }
+
+    return {
+      providerId: oauthProviderId,
+      accessToken,
+    };
+  }
+
+  private injectToolOAuthEnvironmentVariables(
+    toolId: string,
+    environmentVariables: Record<string, string>
+  ): void {
+    const oauth = this.resolveOAuthAccessTokenForTool(toolId);
+    if (!oauth) {
+      return;
+    }
+
+    const setIfMissing = (key: string, value: string) => {
+      if (!environmentVariables[key]) {
+        environmentVariables[key] = value;
+      }
+    };
+
+    if (oauth.providerId === 'facebook') {
+      // Keep tokens write-only in env and never emit them in tool output.
+      setIfMissing('META_GRAPH_ACCESS_TOKEN', oauth.accessToken);
+      if (toolId.startsWith('custom_web_facebook')) {
+        setIfMissing('FACEBOOK_GRAPH_ACCESS_TOKEN', oauth.accessToken);
+      }
+      if (toolId === 'custom_web_instagram') {
+        setIfMissing('INSTAGRAM_GRAPH_ACCESS_TOKEN', oauth.accessToken);
+      }
+      if (toolId === 'custom_web_threads') {
+        setIfMissing('THREADS_GRAPH_ACCESS_TOKEN', oauth.accessToken);
+      }
+    }
+  }
+
   private convertJsonToCliArgs(args: Record<string, any>): string {
     const cliParts: string[] = [];
 
@@ -1931,6 +2227,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       if (typeof value === 'boolean') {
         if (value === true) {
           cliParts.push(`--${key}`);
+        } else {
+          // Preserve explicit false values for tools that need boolean overrides.
+          const escaped = this.escapeShellArg('false');
+          cliParts.push(`--${key} ${escaped}`);
         }
       } else if (typeof value === 'string') {
         const escaped = this.escapeShellArg(value);
@@ -2246,6 +2546,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (nodePathEnv) {
       environmentVariables.NODE_PATH = nodePathEnv;
     }
+    this.injectToolOAuthEnvironmentVariables(customTool.id, environmentVariables);
 
     const executionResult = await this.runCustomToolCommand(shellCommand, execution, {
       workingDirectory: normalizedToolDir,

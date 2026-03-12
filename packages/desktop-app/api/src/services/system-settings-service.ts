@@ -250,7 +250,7 @@ export class SystemSettingsService {
 
   /**
    * Get the default tool approval mode.
-   * Default: 'read_only' (auto-approve read-only tools).
+   * Default: 'all' (require approval for all tool actions, including reads).
    */
   async getToolApprovalMode(): Promise<'all' | 'read_only' | 'none'> {
     const setting = await this.getSetting<'all' | 'read_only' | 'none'>('toolApprovalMode');
@@ -260,7 +260,7 @@ export class SystemSettingsService {
     if (setting === 'none') {
       return setting;
     }
-    return 'read_only';
+    return 'all';
   }
 
   /**

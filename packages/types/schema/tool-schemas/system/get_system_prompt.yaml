@@ -1,0 +1,29 @@
+$defs:
+  P1SystemGetSystemPromptInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_system_prompt
+        description: Action to perform.
+  P1SystemGetSystemPromptOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - prompt
+    properties:
+      action:
+        type: string
+        const: get_system_prompt
+        description: Action performed.
+      success:
+        type: boolean
+        description: Whether prompt retrieval succeeded.
+      prompt:
+        type: string
+        description: Resolved system prompt and supporting context.

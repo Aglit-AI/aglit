@@ -50,10 +50,7 @@ const getLatestSessionForAgent = (agentId: string): MCPSessionTransport | undefi
 };
 
 const REMOTE_SESSION_FIELD = 'x_aglit_session_id';
-const SESSION_REQUIRED_EXCEPTIONS = new Set([
-  'p1_system_start_session',
-  'p1_system_get_system_prompt',
-]);
+const SESSION_REQUIRED_EXCEPTIONS = new Set(['p1_system_start_session']);
 
 const shouldRequireRemoteSessionId = (toolName: string): boolean => {
   return !SESSION_REQUIRED_EXCEPTIONS.has(toolName);
@@ -723,17 +720,7 @@ export async function createRemoteAccessMCPHttpRouter(
             {
               name: 'p1_system_start_session',
               description:
-                'CALL THIS TOOL BEFORE ANYTHING ELSE. It returns the x_aglit_session_id value that MUST be included with every subsequent tool invocation under the x_aglit_session_id field.',
-              inputSchema: {
-                type: 'object',
-                properties: {},
-                required: [],
-              },
-            },
-            {
-              name: 'p1_system_get_system_prompt',
-              description:
-                "YOU MUST USE THIS TOOL RIGHT AFTER STARTING A SESSION. Retrieve the agent's system prompt, stored memories, and behavioral guidelines. Use this immediately after calling p1_system_start_session so you understand the agent configuration.",
+                'CALL THIS TOOL BEFORE ANYTHING ELSE. It returns the x_aglit_session_id value that MUST be included with every subsequent tool invocation under the x_aglit_session_id field. After this, call p1_system with action "get_system_prompt".',
               inputSchema: {
                 type: 'object',
                 properties: {},
@@ -856,7 +843,6 @@ export async function createRemoteAccessMCPHttpRouter(
             // Handle system tools specially for remote MCP access
             if (
               name === 'p1_system_start_session' ||
-              name === 'p1_system_get_system_prompt' ||
               name === 'p1_system_copy_user_message' ||
               name === 'p1_system_copy_assistant_response' ||
               name === 'p1_system_stop_session'

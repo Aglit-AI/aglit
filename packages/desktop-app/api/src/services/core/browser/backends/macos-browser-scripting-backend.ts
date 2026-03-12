@@ -470,7 +470,16 @@ export class BrowserScriptingBackend implements IBrowserScriptingBackend {
     // Try Chrome extension first if this is Chrome (cross-platform)
     if (browserType === 'chrome' && this.chromeExtensionService) {
       try {
-        const extensionResult = await this.chromeExtensionService.executeJavaScript(code);
+        const parsedTabId =
+          typeof windowId === 'number' && Number.isFinite(windowId)
+            ? Math.trunc(windowId)
+            : typeof windowId === 'string' && /^\d+$/.test(windowId.trim())
+              ? Math.trunc(Number(windowId.trim()))
+              : undefined;
+        const extensionResult = await this.chromeExtensionService.executeJavaScript(
+          code,
+          typeof parsedTabId === 'number' ? { tabId: parsedTabId } : undefined
+        );
         if (extensionResult.success) {
           console.log('✅ [BrowserScriptingBackend] JavaScript executed via Chrome extension');
           // Return result as JSON string to match AppleScript behavior

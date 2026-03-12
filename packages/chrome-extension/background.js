@@ -1351,18 +1351,9 @@ async function resolveIndicatorTabId(message) {
     return explicitTabId;
   }
 
-  const type = typeof message?.type === 'string' ? message.type : '';
-  switch (type) {
-    case 'executeScript':
-    case 'setFileInputFiles':
-    case 'evalRuntime':
-    case 'navigateTab': {
-      const activeTab = await getActiveTab().catch(() => null);
-      return normalizeTabId(activeTab?.id);
-    }
-    default:
-      return null;
-  }
+  // Do not infer from active tab: this can show indicators on unrelated user tabs
+  // when callers omit tabId.
+  return null;
 }
 
 async function sendBrowserActionIndicator(tabId, command, labelText) {

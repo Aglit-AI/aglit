@@ -4,6 +4,7 @@ import { inject, singleton } from 'tsyringe';
 import {
   DEFAULT_WORKFLOW_CONTEXT_ENV,
   FirstPartyToolId,
+  P1ChatInput,
   Task,
   TaskActionNode,
   TaskRunDetail,
@@ -70,6 +71,8 @@ interface NodeExecutionResult {
   result?: unknown;
   error?: Error;
 }
+
+type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 
 const TOOL_IDS = {
   chat: 'p1_chat' as const satisfies FirstPartyToolId,
@@ -1203,13 +1206,15 @@ export class TaskSchedulerService {
           );
         } else if (seededSessionId) {
           try {
+            const setAgentModeArgs: SetAgentModeInput = {
+              action: 'set_agent_mode',
+              sessionId: seededSessionId,
+              agentId: seedAgentId,
+              autoApproveTools: taskExecution.autoApproveTools,
+            };
             await this.toolsProviderService.executeTool(
               TOOL_IDS.chat,
-              {
-                action: 'set_agent_mode',
-                sessionId: seededSessionId,
-                autoApproveTools: taskExecution.autoApproveTools,
-              },
+              setAgentModeArgs,
               {
                 ...executionContext,
                 id: `${executionContext.id}:seed_set_agent_mode`,
@@ -1348,13 +1353,15 @@ export class TaskSchedulerService {
         this.appendLog(context, 'error', autopilotEnforcementError);
       } else {
         try {
+          const setAgentModeArgs: SetAgentModeInput = {
+            action: 'set_agent_mode',
+            sessionId,
+            agentId: chatAgentId,
+            autoApproveTools: taskExecution.autoApproveTools,
+          };
           const autopilotResult = await this.toolsProviderService.executeTool(
             TOOL_IDS.chat,
-            {
-              action: 'set_agent_mode',
-              sessionId,
-              autoApproveTools: taskExecution.autoApproveTools,
-            },
+            setAgentModeArgs,
             {
               ...executionContext,
               id: `${executionContext.id}:set_agent_mode`,

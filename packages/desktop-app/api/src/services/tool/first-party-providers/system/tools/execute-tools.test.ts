@@ -69,6 +69,8 @@ describe('ExecuteToolsTool', () => {
     const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
     expect(firstCall?.body?._meta?.requestedToolExecutionId).toBe('exec-chatgpt-1');
     expect(secondCall?.body?._meta?.requestedToolExecutionId).toBe('exec-grok-1');
+    expect(firstCall?.body?._meta?.useDesktopApprovals).toBe(true);
+    expect(secondCall?.body?._meta?.useDesktopApprovals).toBe(true);
   });
 
   it('supports waitForResults mode for synchronous result collection', async () => {
@@ -113,6 +115,34 @@ describe('ExecuteToolsTool', () => {
           error: 'not allowed',
         }),
       ])
+    );
+  });
+
+  it('injects fallback approval requests so approval-gated child tools can pause correctly', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    await tool.execute(
+      {
+        waitForResults: true,
+        tools: [
+          {
+            toolName: 'p1_browser',
+            x_aglit_ai_tool_reason: 'open the account settings',
+            parameters: { action: 'navigate', url: 'https://example.com/account' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+    const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(call?.body?._meta?.useDesktopApprovals).toBe(true);
+    expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
+      'Can I open the account settings?'
     );
   });
 });

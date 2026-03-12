@@ -22,6 +22,8 @@ p1_system:
     - windows
     - list_deep_links
     - open_deep_link
+    - list_tools
+    - get_system_prompt
     - execute_tools
   inputSchema:
     oneOf:
@@ -38,6 +40,8 @@ p1_system:
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
+      - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsInput
+      - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
       - $ref: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveInput
@@ -81,6 +85,8 @@ p1_system:
         computer_metrics: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
         open_deep_link: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
+        list_tools: ./list_tools.yaml#/$defs/P1SystemListToolsInput
+        get_system_prompt: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
         view_live_streams: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
         set_chat_title: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
         approve: ./approve.yaml#/$defs/P1SystemApproveInput
@@ -122,6 +128,8 @@ p1_system:
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsOutput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksOutput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkOutput
+      - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsOutput
+      - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptOutput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleOutput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveOutput
       - $ref: ./reject.yaml#/$defs/P1SystemRejectOutput

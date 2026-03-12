@@ -1624,15 +1624,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
 
         if (!suppressUserMessageLog) {
+          const queuedAt = new Date();
+          const queuedMessageMetadata = {
+            source: 'queued_user_message',
+            sourceDetail,
+          } as const;
           try {
             const chatHistoryService = container.resolve(ChatHistoryService);
             await chatHistoryService.logUserMessage(targetSessionId, agentId, {
               content: trimmedQuery,
-              timestamp: new Date(),
-              metadata: {
-                source: 'queued_user_message',
-                sourceDetail,
-              },
+              timestamp: queuedAt,
+              metadata: queuedMessageMetadata,
             });
           } catch (logError) {
             console.warn(
@@ -1640,6 +1642,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               logError
             );
           }
+          // Mirror queued follow-ups into the live stream so text chat renders immediately.
+          emitEventToSession(targetSessionId, {
+            type: 'message_added',
+            message: {
+              role: 'user',
+              content: trimmedQuery,
+              timestamp: queuedAt.toISOString(),
+              metadata: queuedMessageMetadata,
+            },
+          });
         }
 
         try {

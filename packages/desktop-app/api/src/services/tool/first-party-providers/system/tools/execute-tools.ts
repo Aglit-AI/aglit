@@ -8,6 +8,7 @@ interface ToolCall {
   toolName: string;
   parameters: Record<string, any>;
   x_aglit_ai_tool_reason?: string;
+  x_aglit_ai_approval_request?: string;
   toolExecutionId?: string;
   tool_execution_id?: string;
 }
@@ -19,11 +20,11 @@ interface ToolCall {
  */
 export class ExecuteToolsTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'p1_system_execute_tools';
+    return 'system_execute_tools_internal';
   }
 
   get name(): string {
-    return 'p1_system_execute_tools';
+    return 'system_execute_tools_internal';
   }
 
   get displayName(): string {
@@ -74,6 +75,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       _meta: {
         sessionId,
         conversationSessionId: sessionId,
+        // Ensure child tools participate in desktop approval flows when required.
+        useDesktopApprovals: true,
         ...(requestedToolExecutionId ? { requestedToolExecutionId } : {}),
       },
     };
@@ -99,7 +102,30 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         throw new Error(result.body.error.message || 'Tool execution failed');
       }
       return result.body?.result || result.body;
-    });
+      });
+  }
+
+  private buildApprovalRequest(
+    toolName: string,
+    toolReason?: string,
+    explicitApprovalRequest?: string
+  ): string {
+    const explicit = explicitApprovalRequest?.trim();
+    if (explicit) {
+      return explicit;
+    }
+
+    const reason = toolReason?.trim();
+    if (reason) {
+      return `Can I ${reason.replace(/[?.!]+$/g, '').trim()}?`;
+    }
+
+    const normalizedTool = toolName
+      .replace(/^p\d+_/, '')
+      .replace(/^custom_web_/, '')
+      .replace(/_/g, ' ')
+      .trim();
+    return normalizedTool ? `Can I use ${normalizedTool}?` : 'Can I run this tool?';
   }
 
   private dispatchViaEndpoint(
@@ -156,7 +182,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       // Execute all tools in parallel (await mode).
       if (waitForResults) {
         const promises = tools.map(async (toolCall: ToolCall) => {
-          const { parameters = {}, x_aglit_ai_tool_reason } = toolCall;
+          const { parameters = {}, x_aglit_ai_tool_reason, x_aglit_ai_approval_request } = toolCall;
 
           // Support toolName at top level OR inside parameters
           // Some models incorrectly nest all args inside parameters
@@ -174,6 +200,10 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           // Support x_aglit_ai_tool_reason at top level OR inside parameters
           // Some models incorrectly put the reason inside parameters
           const effectiveReason = x_aglit_ai_tool_reason || parameters.x_aglit_ai_tool_reason;
+          const effectiveApprovalRequest =
+            x_aglit_ai_approval_request ||
+            parameters.x_aglit_ai_approval_request ||
+            parameters.x_aglit_approval_request;
           const requestedToolExecutionIdRaw =
             toolCall.toolExecutionId || toolCall.tool_execution_id || parameters.toolExecutionId;
           const requestedToolExecutionId =
@@ -187,6 +217,16 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           delete cleanedParameters.toolName;
           delete cleanedParameters.toolExecutionId;
           delete cleanedParameters.tool_execution_id;
+          if (
+            typeof cleanedParameters.x_aglit_ai_approval_request !== 'string' ||
+            cleanedParameters.x_aglit_ai_approval_request.trim().length === 0
+          ) {
+            cleanedParameters.x_aglit_ai_approval_request = this.buildApprovalRequest(
+              effectiveToolName,
+              effectiveReason,
+              effectiveApprovalRequest
+            );
+          }
 
           try {
             const result = await this.executeViaEndpoint(
@@ -233,7 +273,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
 
       // Fire-and-forget mode: dispatch all tools and return execution IDs immediately.
       const dispatchResults = tools.map((toolCall: ToolCall) => {
-        const { parameters = {}, x_aglit_ai_tool_reason } = toolCall;
+        const { parameters = {}, x_aglit_ai_tool_reason, x_aglit_ai_approval_request } = toolCall;
 
         // Support toolName at top level OR inside parameters
         // Some models incorrectly nest all args inside parameters
@@ -251,6 +291,10 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         // Support x_aglit_ai_tool_reason at top level OR inside parameters
         // Some models incorrectly put the reason inside parameters
         const effectiveReason = x_aglit_ai_tool_reason || parameters.x_aglit_ai_tool_reason;
+        const effectiveApprovalRequest =
+          x_aglit_ai_approval_request ||
+          parameters.x_aglit_ai_approval_request ||
+          parameters.x_aglit_approval_request;
         const requestedToolExecutionIdRaw =
           toolCall.toolExecutionId || toolCall.tool_execution_id || parameters.toolExecutionId;
         const requestedToolExecutionId =
@@ -264,6 +308,16 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         delete cleanedParameters.toolName;
         delete cleanedParameters.toolExecutionId;
         delete cleanedParameters.tool_execution_id;
+        if (
+          typeof cleanedParameters.x_aglit_ai_approval_request !== 'string' ||
+          cleanedParameters.x_aglit_ai_approval_request.trim().length === 0
+        ) {
+          cleanedParameters.x_aglit_ai_approval_request = this.buildApprovalRequest(
+            effectiveToolName,
+            effectiveReason,
+            effectiveApprovalRequest
+          );
+        }
 
         this.dispatchViaEndpoint(
           agentId,

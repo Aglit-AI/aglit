@@ -17,7 +17,7 @@ export type ProviderTool = MCPTool & {
   providerName: string;
   providerType: string;
   normalizedName?: string;
-  /** Normalized tool name (lowercase alphanumeric)./
+  /** Normalized tool name (lowercase alphanumeric). */
   name?: string;
   /** Human friendly display name */
   displayName?: string;

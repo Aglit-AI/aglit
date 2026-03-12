@@ -8,7 +8,7 @@ const agentManagementPath = path.join(__dirname, '../packages/desktop-app/api/sr
 // Map of old tool IDs to new tool IDs
 const toolIdMapping = {
   // System tools
-  'get_system_prompt': 'p1_system_get_system_prompt',
+  'get_system_prompt': 'p1_system',
   'conversation_complete': 'p1_system_finalize_message',
   'delegate': 'p1_system_create_chat',
   'create_chat': 'p1_system_create_chat',
@@ -49,8 +49,8 @@ const toolIdMapping = {
   'update_agent': 'p1_system_update_agent',
   'list_agents': 'p1_system_list_agents',
   'get_agent': 'p1_system_get_agent',
-  'list_tool_names': 'p1_system_list_tools',
-  'list_tools': 'p1_system_list_tools',
+  'list_tool_names': 'p1_system',
+  'list_tools': 'p1_system',
   'execute_tool': 'p1_system_execute_tool',
   'clear_evaluation': 'p1_system_clear_evaluation',
   'get_evaluation': 'p1_system_get_evaluation',

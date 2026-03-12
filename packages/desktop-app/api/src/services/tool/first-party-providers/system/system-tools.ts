@@ -580,15 +580,6 @@ export class SystemToolsProvider {
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // SYSTEM RUNTIME TOOLS
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      case 'p1_system_list_tools':
-        return this.listToolsTool.execute(args, context);
-
-      case 'p1_system_execute_tools':
-        return this.executeToolsTool.execute(args, context);
-
-      case 'p1_system_get_system_prompt':
-        return this.getSystemPrompt(args, context);
-
       case 'p1_camera':
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
@@ -616,10 +607,12 @@ export class SystemToolsProvider {
             ? 'respond_to_user'
             : undefined);
         switch (action) {
+          case 'list_tools':
+            return this.listToolsTool.execute(args, context);
+          case 'get_system_prompt':
+            return this.getSystemPrompt(args, context);
           case 'execute_tools':
-            // Backward-compatible alias for p1_system_execute_tools.
-            // Keep the dedicated tool ID for legacy callers while allowing the
-            // consolidated p1_system action path.
+            // Parallel tool dispatch is consolidated under p1_system.
             return this.executeToolsTool.execute(args, context);
           case 'wait':
             return this.waitTool.execute(args, context);

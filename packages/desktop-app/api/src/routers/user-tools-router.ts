@@ -22,6 +22,7 @@ export interface UserToolsRouterDependencies {
 
 export function createUserToolsRouter(deps: UserToolsRouterDependencies, config: BaseRouterConfig) {
   const baseRouter = new BaseRouter(config);
+  const TOOL_OAUTH_USER_ID = 'default-user';
 
   // Initialize services
   const userToolsService = container.resolve(LocalToolsProviderService);
@@ -34,7 +35,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const getUserToolsHandler = createTypedHandler<'/user/tools', 'get'>(async (req, res) => {
     try {
       // Note: For OAuth-required tools, we still check userId for OAuth connections
-      const userId = 'default-user'; // Used only for OAuth connection lookups
+      const userId = TOOL_OAUTH_USER_ID; // Used only for OAuth connection lookups
 
       // Parse optional toolIds filter from query params
       const toolIdsParam = req.query.toolIds as string | undefined;
@@ -274,6 +275,138 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     }
   );
 
+  const listOauthProvidersHandler = async (_req: any, res: any) => {
+    try {
+      const providers = deps.oauthManager.getAllProviders().map(provider => ({
+        id: provider.id,
+        name: provider.name,
+        scopes: provider.config.scopes,
+        authUrl: provider.config.authUrl,
+      }));
+      res.json({ providers });
+    } catch (error) {
+      console.error('List OAuth providers error:', error);
+      sendServerError(res, 'Failed to list OAuth providers');
+    }
+  };
+
+  const startOauthHandler = async (req: any, res: any) => {
+    try {
+      const providerId = String(req.params?.providerId || '').trim();
+      if (!providerId) {
+        sendBadRequest(res, 'providerId is required');
+        return;
+      }
+      const redirectUrl =
+        typeof req.body?.redirectUrl === 'string' && req.body.redirectUrl.trim()
+          ? req.body.redirectUrl.trim()
+          : undefined;
+      const authUrl = deps.oauthManager.generateAuthUrl(providerId, TOOL_OAUTH_USER_ID, redirectUrl);
+      res.json({ providerId, authUrl });
+    } catch (error) {
+      console.error('Start OAuth error:', error);
+      sendServerError(res, `Failed to start OAuth: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const authorizeOauthHandler = async (req: any, res: any) => {
+    try {
+      const providerId = String(req.params?.providerId || '').trim();
+      if (!providerId) {
+        sendBadRequest(res, 'providerId is required');
+        return;
+      }
+      const redirectUrl =
+        typeof req.query?.redirectUrl === 'string' && req.query.redirectUrl.trim()
+          ? req.query.redirectUrl.trim()
+          : undefined;
+      const authUrl = deps.oauthManager.generateAuthUrl(providerId, TOOL_OAUTH_USER_ID, redirectUrl);
+      res.redirect(302, authUrl);
+    } catch (error) {
+      console.error('Authorize OAuth error:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      sendServerError(res, `Failed to authorize OAuth: ${message}`);
+    }
+  };
+
+  const oauthCallbackHandler = async (req: any, res: any) => {
+    try {
+      const state = String(req.query?.state || '').trim();
+      const code = String(req.query?.code || '').trim();
+      const error = typeof req.query?.error === 'string' ? req.query.error.trim() : undefined;
+      if (!state) {
+        sendBadRequest(res, 'Missing OAuth state');
+        return;
+      }
+      if (!code && !error) {
+        sendBadRequest(res, 'Missing OAuth code');
+        return;
+      }
+
+      const connection = await deps.oauthManager.handleCallback(state, code, error);
+      const payload = {
+        success: true,
+        providerId: connection.providerId,
+        providerName: connection.providerName,
+      };
+
+      const acceptsHtml = String(req.headers?.accept || '').toLowerCase().includes('text/html');
+      if (acceptsHtml) {
+        const html = `<!doctype html><html><body><h3>OAuth complete</h3><p>${connection.providerName} connected. You can close this window.</p><script>window.close();</script></body></html>`;
+        res.status(200).set('Content-Type', 'text/html; charset=utf-8').send(html);
+        return;
+      }
+      res.json(payload);
+    } catch (callbackError) {
+      console.error('OAuth callback error:', callbackError);
+      const message = callbackError instanceof Error ? callbackError.message : String(callbackError);
+      const acceptsHtml = String(req.headers?.accept || '').toLowerCase().includes('text/html');
+      if (acceptsHtml) {
+        const html = `<!doctype html><html><body><h3>OAuth failed</h3><pre>${message}</pre></body></html>`;
+        res.status(500).set('Content-Type', 'text/html; charset=utf-8').send(html);
+        return;
+      }
+      sendServerError(res, `OAuth callback failed: ${message}`);
+    }
+  };
+
+  const listOauthConnectionsHandler = async (_req: any, res: any) => {
+    try {
+      const connections = deps.oauthManager.getConnections(TOOL_OAUTH_USER_ID).map(connection => ({
+        id: connection.id,
+        providerId: connection.providerId,
+        providerName: connection.providerName,
+        createdAt: connection.createdAt,
+        updatedAt: connection.updatedAt,
+        expiresAt: connection.tokens.expiresAt,
+        scopes: connection.tokens.scopes,
+      }));
+      res.json({ connections });
+    } catch (error) {
+      console.error('List OAuth connections error:', error);
+      sendServerError(res, 'Failed to list OAuth connections');
+    }
+  };
+
+  const revokeOauthConnectionHandler = async (req: any, res: any) => {
+    try {
+      const providerId = String(req.params?.providerId || '').trim();
+      if (!providerId) {
+        sendBadRequest(res, 'providerId is required');
+        return;
+      }
+      const revoked = await deps.oauthManager.revokeConnection(TOOL_OAUTH_USER_ID, providerId);
+      if (!revoked) {
+        sendNotFound(res, 'OAuth connection');
+        return;
+      }
+      res.json({ success: true, providerId });
+    } catch (error) {
+      console.error('Revoke OAuth connection error:', error);
+      sendServerError(res, 'Failed to revoke OAuth connection');
+    }
+  };
+
   // Register unified routes that work for both REST and IPC
   baseRouter.registerRoutes([
     {
@@ -320,6 +453,38 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       path: '/tools/:toolId/rollback',
       method: 'POST',
       handler: rollbackToVersionHandler,
+    },
+    {
+      path: '/oauth/providers',
+      method: 'GET',
+      handler: listOauthProvidersHandler,
+    },
+    {
+      path: '/oauth/:providerId/start',
+      method: 'POST',
+      handler: startOauthHandler,
+    },
+    {
+      path: '/oauth/:providerId/authorize',
+      method: 'GET',
+      handler: authorizeOauthHandler,
+      vmProxy: false,
+    },
+    {
+      path: '/oauth/:providerId/callback',
+      method: 'GET',
+      handler: oauthCallbackHandler,
+      vmProxy: false,
+    },
+    {
+      path: '/oauth/connections',
+      method: 'GET',
+      handler: listOauthConnectionsHandler,
+    },
+    {
+      path: '/oauth/connections/:providerId',
+      method: 'DELETE',
+      handler: revokeOauthConnectionHandler,
     },
   ]);
 
