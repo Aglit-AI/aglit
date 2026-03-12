@@ -321,8 +321,7 @@ export class ChatHistoryService {
     for (
       let i = 0;
       i < orderedMetadata.length &&
-      matchedConversationCount < targetMatchCount &&
-      conversations.length < limit;
+      matchedConversationCount < targetMatchCount;
       i += PARALLEL_BATCH_SIZE
     ) {
       const batch = orderedMetadata.slice(i, i + PARALLEL_BATCH_SIZE);
@@ -407,19 +406,19 @@ export class ChatHistoryService {
       return true;
     }
 
-    if (
-      sessionContext?.hiddenUntilUserMessage === true ||
-      sessionContext?.awaitingUserMessage === true
-    ) {
-      return false;
-    }
-
     const firstUserMessage =
       typeof sessionContext?.firstUserMessage === 'string'
         ? sessionContext.firstUserMessage.trim()
         : '';
     if (firstUserMessage.length > 0) {
       return true;
+    }
+
+    if (
+      sessionContext?.hiddenUntilUserMessage === true ||
+      sessionContext?.awaitingUserMessage === true
+    ) {
+      return false;
     }
 
     return false;

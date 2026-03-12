@@ -939,7 +939,7 @@ export const Sidebar = memo(function Sidebar({
           {!remoteScoped ? (
             <>
               <div
-                className={`flex-1 overflow-hidden flex flex-col transition-[margin,opacity] duration-500 ease-out ${
+                className={`flex min-h-0 flex-1 overflow-hidden flex-col transition-[margin,opacity] duration-500 ease-out ${
                   collapsed ? 'mt-3 opacity-95' : 'mt-3.5 opacity-100'
                 }`}
               >

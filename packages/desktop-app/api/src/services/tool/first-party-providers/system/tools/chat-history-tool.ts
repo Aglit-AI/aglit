@@ -757,18 +757,21 @@ export class ChatHistoryTool extends BaseTool {
         return true;
       }
 
+      const firstUserMessage =
+        typeof sessionContext?.firstUserMessage === 'string'
+          ? sessionContext.firstUserMessage.trim()
+          : '';
+      if (firstUserMessage.length > 0) {
+        return true;
+      }
+
       if (
         sessionContext?.hiddenUntilUserMessage === true ||
         sessionContext?.awaitingUserMessage === true
       ) {
         return false;
       }
-
-      const firstUserMessage =
-        typeof sessionContext?.firstUserMessage === 'string'
-          ? sessionContext.firstUserMessage.trim()
-          : '';
-      return firstUserMessage.length > 0;
+      return false;
     };
 
     const isHiddenSession = (conversation: SessionConversation): boolean => {

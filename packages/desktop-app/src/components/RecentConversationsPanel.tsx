@@ -1106,12 +1106,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     const { scrollTop, scrollHeight, clientHeight } = element;
     const remaining = scrollHeight - scrollTop - clientHeight;
-
-    if (scrollHeight <= clientHeight + 16) {
-      return;
-    }
-
-    if (remaining <= 160) {
+    const notScrollableYet = scrollHeight <= clientHeight + 16;
+    if (notScrollableYet || remaining <= 160) {
       void handleLoadMoreHistory();
     }
   }, [handleLoadMoreHistory, showSearchResults]);
@@ -1141,6 +1137,26 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       element.removeEventListener('scroll', onScroll);
     };
   }, [runHistoryScrollChecks]);
+
+  React.useEffect(() => {
+    if (showSearchResults || !hasMore || isLoadingMoreHistory) {
+      return;
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      runHistoryScrollChecks();
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    displaySummaries.length,
+    hasMore,
+    isLoadingMoreHistory,
+    runHistoryScrollChecks,
+    showSearchResults,
+  ]);
   /*
   const pendingApprovals = React.useMemo<PendingApprovalRow[]>(() => {
     const rows: PendingApprovalRow[] = [];
@@ -1359,8 +1375,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   if (compact) {
     return (
-      <div className="relative flex flex-1 flex-col overflow-hidden px-1 pb-2">
-        <div ref={conversationListRef} className="flex-1 overflow-y-auto scrollbar-hide">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-1 pb-2">
+        <div ref={conversationListRef} className="min-h-0 flex-1 overflow-y-auto scrollbar-hide">
           {loading && displaySummaries.length === 0 ? (
             <div className="flex justify-center py-2">
               <div className="h-4 w-4 rounded-full border border-slate-500 border-t-transparent animate-spin" />
@@ -1469,18 +1485,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 <div className="flex justify-center py-1">
                   <div className="h-3.5 w-3.5 rounded-full border border-slate-500 border-t-transparent animate-spin" />
                 </div>
-              ) : hasMore ? (
-                <div className="flex justify-center py-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleLoadMoreHistory();
-                    }}
-                    className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-medium text-slate-300 transition hover:bg-white/10"
-                  >
-                    Load more
-                  </button>
-                </div>
               ) : null}
             </div>
           )}
@@ -1494,7 +1498,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }
 
   return (
-    <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[18px]">
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
@@ -1577,7 +1581,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* Search Results */}
       {showSearchResults && searchResults.length > 0 && (
-        <div className="flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide">
           <div className="text-[10px] text-slate-500 px-2 pb-1">
             {t('common.sessionHistory.searchResultsFor', {
               count: searchResults.length,
@@ -1636,7 +1640,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* Conversations List */}
       {!showSearchResults && (
-        <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide">
+        <div
+          ref={conversationListRef}
+          className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide"
+        >
           {loading && displaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">
               {t('common.status.loading')}
@@ -1800,18 +1807,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               {isLoadingMoreHistory ? (
                 <div className="py-2 text-center text-xs text-slate-400">
                   {t('chat.loadingMore')}
-                </div>
-              ) : hasMore ? (
-                <div className="flex justify-center py-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleLoadMoreHistory();
-                    }}
-                    className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/10"
-                  >
-                    Load more
-                  </button>
                 </div>
               ) : null}
             </div>

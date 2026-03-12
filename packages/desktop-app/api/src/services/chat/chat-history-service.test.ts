@@ -162,4 +162,104 @@ describe('ChatHistoryService', () => {
 
     expect(result.conversations.map(conversation => conversation.id)).not.toContain(sessionId);
   });
+
+  it('includes recent sessions when firstUserMessage exists even if awaitingUserMessage is true', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-awaiting-with-first-user';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+          updatedAt: '2026-03-10T12:00:00.000Z',
+          hiddenUntilUserMessage: true,
+          awaitingUserMessage: true,
+          firstUserMessage: 'Please fix recents pagination.',
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Please fix recents pagination.',
+      timestamp: '2026-03-10T12:00:00.500Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_todo',
+      tool_use_id: 'tool-awaiting',
+      content: 'Todo List:\n(No todos matching filter)',
+      arguments: { action: 'view' },
+      is_error: false,
+      timestamp: '2026-03-10T12:00:01.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true, isExecuting: false },
+    });
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(result.conversations.map(conversation => conversation.id)).toContain(sessionId);
+  });
+
+  it('returns hasMore=true when more sessions exist beyond the page limit', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+
+    for (let index = 0; index < 2; index += 1) {
+      const sessionId = `session-pagination-${index}`;
+      const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+      fs.mkdirSync(sessionPath, { recursive: true });
+
+      fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify(
+          {
+            providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+            updatedAt: `2026-03-10T12:00:0${index}.000Z`,
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: `User message ${index}`,
+        timestamp: `2026-03-10T12:00:0${index}.100Z`,
+      });
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'tool',
+        tool_name: 'p1_todo',
+        tool_use_id: `tool-pagination-${index}`,
+        content: 'Todo List:\n(No todos matching filter)',
+        arguments: { action: 'view' },
+        is_error: false,
+        timestamp: `2026-03-10T12:00:0${index}.200Z`,
+      });
+    }
+
+    const service = await createService(tmpRoot);
+    const page1 = await service.getRecentConversations({ agentId, limit: 1, offset: 0 });
+    const page2 = await service.getRecentConversations({ agentId, limit: 1, offset: 1 });
+
+    expect(page1.conversations).toHaveLength(1);
+    expect(page1.hasMore).toBe(true);
+    expect(page2.conversations).toHaveLength(1);
+    expect(page1.conversations[0].id).not.toBe(page2.conversations[0].id);
+  });
 });
