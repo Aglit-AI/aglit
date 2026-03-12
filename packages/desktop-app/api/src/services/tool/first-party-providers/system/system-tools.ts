@@ -616,6 +616,11 @@ export class SystemToolsProvider {
             ? 'respond_to_user'
             : undefined);
         switch (action) {
+          case 'execute_tools':
+            // Backward-compatible alias for p1_system_execute_tools.
+            // Keep the dedicated tool ID for legacy callers while allowing the
+            // consolidated p1_system action path.
+            return this.executeToolsTool.execute(args, context);
           case 'wait':
             return this.waitTool.execute(args, context);
           case 'wait_for_message':

@@ -96,9 +96,6 @@ export abstract class BaseBrowserTool extends BaseTool {
     context?: ToolExecutionContext
   ): string {
     const explicitTabId = this.getTabId(args, context, { includeWindowFallback: false });
-    if (explicitTabId !== undefined) {
-      return String(explicitTabId);
-    }
     if (args && typeof args.windowId === 'string' && args.windowId.trim().length > 0) {
       return args.windowId.trim();
     }
@@ -120,6 +117,10 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (context && typeof context.windowId === 'string' && context.windowId.trim().length > 0) {
       return context.windowId.trim();
     }
+    if (explicitTabId !== undefined) {
+      // Last-resort synthetic target. Never treat tab id as a native window id.
+      return `tab-${explicitTabId}`;
+    }
     throw new Error(
       'Browser ID is required. Run p1_browser with action "navigate" to create a browser session.'
     );
@@ -130,7 +131,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     context?: ToolExecutionContext,
     options?: { includeWindowFallback?: boolean }
   ): number | undefined {
-    const includeWindowFallback = options?.includeWindowFallback !== false;
+    const includeWindowFallback = options?.includeWindowFallback === true;
     const parse = (raw: unknown): number | undefined => {
       if (typeof raw === 'number' && Number.isFinite(raw)) {
         return raw;

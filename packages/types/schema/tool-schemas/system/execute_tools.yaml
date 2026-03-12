@@ -1,0 +1,65 @@
+title: p1_system execute_tools schema
+$defs:
+  P1SystemExecuteToolsInput:
+    type: object
+    additionalProperties: true
+    properties:
+      action:
+        type: string
+        const: execute_tools
+      tools:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: true
+          properties:
+            toolName:
+              type: string
+              description: Tool name/ID to execute.
+            parameters:
+              type: object
+              description: Arguments for the child tool call.
+              additionalProperties: true
+            x_aglit_ai_tool_reason:
+              type: string
+              description: Optional reason override for this child call.
+            toolExecutionId:
+              type: string
+              description: Optional deterministic toolExecutionId for child execution.
+            tool_execution_id:
+              type: string
+              description: Snake-case alias for toolExecutionId.
+          required:
+            - toolName
+      waitForResults:
+        type: boolean
+        description: Await all child results and return them in-line.
+      wait_for_results:
+        type: boolean
+        description: Snake-case alias for waitForResults.
+    required:
+      - action
+      - tools
+
+  P1SystemExecuteToolsOutput:
+    type: object
+    additionalProperties: true
+    properties:
+      action:
+        type: string
+        const: execute_tools
+      mode:
+        type: string
+        enum:
+          - await_results
+          - fire_and_forget
+      successCount:
+        type: number
+      errorCount:
+        type: number
+      results:
+        type: array
+        items:
+          type: object
+          additionalProperties: true

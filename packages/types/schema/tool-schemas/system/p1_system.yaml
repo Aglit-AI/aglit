@@ -22,6 +22,7 @@ p1_system:
     - windows
     - list_deep_links
     - open_deep_link
+    - execute_tools
   inputSchema:
     oneOf:
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
@@ -48,6 +49,7 @@ p1_system:
       - $ref: ./view_speech.yaml#/$defs/P1SystemViewSpeechInput
       - $ref: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsInput
       - $ref: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
+      - $ref: ./execute_tools.yaml#/$defs/P1SystemExecuteToolsInput
       - $ref: ./update.yaml#/$defs/P1SystemUpdateInput
       - $ref: ./emit_live_stream.yaml#/$defs/P1SystemEmitLiveStreamInput
       - $ref: ./expand_live_stream.yaml#/$defs/P1SystemExpandLiveStreamInput
@@ -90,6 +92,7 @@ p1_system:
         view_speech: ./view_speech.yaml#/$defs/P1SystemViewSpeechInput
         list_speech_clips: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsInput
         view_tool_result: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
+        execute_tools: ./execute_tools.yaml#/$defs/P1SystemExecuteToolsInput
         update: ./update.yaml#/$defs/P1SystemUpdateInput
         emit_live_stream: ./emit_live_stream.yaml#/$defs/P1SystemEmitLiveStreamInput
         expand_live_stream: ./expand_live_stream.yaml#/$defs/P1SystemExpandLiveStreamInput
@@ -136,6 +139,7 @@ p1_system:
       - $ref: ./replay_speech.yaml#/$defs/P1SystemReplaySpeechOutput
       - $ref: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsOutput
       - $ref: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultOutput
+      - $ref: ./execute_tools.yaml#/$defs/P1SystemExecuteToolsOutput
       - $ref: ./play_video.yaml#/$defs/P1SystemPlayVideoOutput
       - $ref: ./update_home_background.yaml#/$defs/P1SystemUpdateHomeBackgroundOutput
       - $ref: ./remove_home_background.yaml#/$defs/P1SystemRemoveHomeBackgroundOutput

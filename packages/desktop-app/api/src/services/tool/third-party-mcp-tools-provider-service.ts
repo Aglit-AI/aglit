@@ -21,6 +21,102 @@ import {
 
 const DEFAULT_EXTERNAL_CATEGORY = 'Desktop';
 
+type ProviderAuthCxPolicy = {
+  loginUrl: string;
+  adminHint: string;
+};
+
+const DEFAULT_PROVIDER_ADMIN_HINT =
+  'A workspace/org admin may need to approve this OAuth app and scopes before API automation can continue.';
+
+const ADMIN_REQUIRED_PATTERN =
+  /\b(contact your admin|ask your admin|admin consent|administrator approval|workspace admin|org admin|tenant consent|not authorized by your organization|app is blocked|requires admin approval)\b/i;
+
+const PROVIDER_AUTH_CX_POLICIES: Array<{ key: string; policy: ProviderAuthCxPolicy }> = [
+  {
+    key: 'microsoft',
+    policy: {
+      loginUrl: 'https://login.microsoftonline.com/',
+      adminHint: 'A Microsoft Entra/365 admin may need to grant tenant consent for this app.',
+    },
+  },
+  {
+    key: 'slack',
+    policy: {
+      loginUrl: 'https://slack.com/signin',
+      adminHint: 'A Slack workspace admin may need to approve app install/scopes.',
+    },
+  },
+  {
+    key: 'notion',
+    policy: {
+      loginUrl: 'https://www.notion.so/login',
+      adminHint: 'A Notion workspace admin may need to approve integration permissions.',
+    },
+  },
+  {
+    key: 'jira',
+    policy: {
+      loginUrl: 'https://id.atlassian.com/login',
+      adminHint: 'An Atlassian org/site admin may need to approve Jira app access/scopes.',
+    },
+  },
+  {
+    key: 'confluence',
+    policy: {
+      loginUrl: 'https://id.atlassian.com/login',
+      adminHint: 'An Atlassian org/site admin may need to approve Confluence app access/scopes.',
+    },
+  },
+  {
+    key: 'asana',
+    policy: {
+      loginUrl: 'https://app.asana.com/-/login',
+      adminHint: 'An Asana workspace admin may need to allow this app/scopes.',
+    },
+  },
+  {
+    key: 'hubspot',
+    policy: {
+      loginUrl: 'https://app.hubspot.com/login',
+      adminHint: 'A HubSpot super admin may need to approve this app and account scopes.',
+    },
+  },
+  {
+    key: 'quickbooks',
+    policy: {
+      loginUrl: 'https://accounts.intuit.com/',
+      adminHint: 'An Intuit company admin may need to authorize this app for the company.',
+    },
+  },
+  {
+    key: 'dropbox',
+    policy: {
+      loginUrl: 'https://www.dropbox.com/login',
+      adminHint: 'A Dropbox team admin may need to approve this app/scopes.',
+    },
+  },
+  {
+    key: 'box',
+    policy: {
+      loginUrl: 'https://account.box.com/login',
+      adminHint: 'A Box enterprise admin may need to approve this app in Admin Console.',
+    },
+  },
+  {
+    key: 'github',
+    policy: {
+      loginUrl: 'https://github.com/login',
+      adminHint: 'A GitHub org admin may need to approve OAuth app access for the organization.',
+    },
+  },
+];
+
+const buildMcpBrowserFallbackHint = (authUrl?: string): string => {
+  const target = authUrl ? `at ${authUrl}` : 'in the same browser tab';
+  return `LLM fallback: use p1_browser to continue OAuth recovery ${target} instead of restarting this MCP integration.`;
+};
+
 export interface MCPServerConfig {
   id: string;
   name: string;
@@ -111,6 +207,35 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     } catch (error) {
       console.error('❌ [ToolsProviderService] Failed to save providers:', error);
       throw error;
+    }
+  }
+
+  private resolveProviderAuthPolicy(provider: {
+    id?: string;
+    name?: string;
+    url?: string;
+  }): ProviderAuthCxPolicy {
+    const haystack = `${provider.id || ''} ${provider.name || ''} ${provider.url || ''}`.toLowerCase();
+    for (const entry of PROVIDER_AUTH_CX_POLICIES) {
+      if (haystack.includes(entry.key)) {
+        return entry.policy;
+      }
+    }
+    return {
+      loginUrl: provider.url || '',
+      adminHint: DEFAULT_PROVIDER_ADMIN_HINT,
+    };
+  }
+
+  private async openExternalAuthUrl(url: string): Promise<void> {
+    if (!url) return;
+    try {
+      const { shell } = require('electron');
+      if (shell && typeof shell.openExternal === 'function') {
+        await shell.openExternal(url);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [ToolsProviderService] Failed to open auth URL ${url}:`, error);
     }
   }
 
@@ -311,7 +436,26 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     }
 
     if (!provider.authConfig?.authUrl || !provider.authConfig?.clientId) {
-      throw new Error(`Provider ${providerId} is missing OAuth configuration`);
+      const policy = this.resolveProviderAuthPolicy(provider);
+      const manualAuthUrl = provider.pendingOAuthUrl || policy.loginUrl;
+      if (manualAuthUrl) {
+        const adminRequired = ADMIN_REQUIRED_PATTERN.test(String(provider.errorMessage || ''));
+        const browserFallbackHint = buildMcpBrowserFallbackHint(manualAuthUrl);
+        provider.status = 'authenticating';
+        provider.pendingOAuthUrl = manualAuthUrl;
+        provider.errorMessage = adminRequired
+          ? `OAuth for ${provider.name || providerId} appears blocked by org admin policy. Opened manual sign-in page. ${policy.adminHint} ${browserFallbackHint}`
+          : `OAuth metadata for ${provider.name || providerId} is incomplete. Opened manual sign-in page. ${policy.adminHint} ${browserFallbackHint}`;
+        await this.saveProviders();
+        await this.openExternalAuthUrl(manualAuthUrl);
+        return {
+          authUrl: manualAuthUrl,
+          state: this.generateStateParameter(),
+        };
+      }
+      throw new Error(
+        `Provider ${providerId} is missing OAuth configuration. ${policy.adminHint}`
+      );
     }
 
     // Update status
@@ -1102,14 +1246,29 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Handle auth requirement detection and initiation for MCP servers using MCP SDK
    */
-  private async handleAuthRequirement(providerId: string, _error: any): Promise<void> {
+  private async handleAuthRequirement(providerId: string, authError: any): Promise<void> {
     const provider = this.providers.get(providerId);
     if (!provider) return;
+    const policy = this.resolveProviderAuthPolicy(provider);
+    const authErrorMessage =
+      authError instanceof Error
+        ? authError.message
+        : typeof authError === 'string'
+          ? authError
+          : JSON.stringify(authError || '');
+    const adminRequired = ADMIN_REQUIRED_PATTERN.test(authErrorMessage);
+    const initialAuthUrl = provider.pendingOAuthUrl || policy.loginUrl || provider.url || '';
+    const browserFallbackHint = buildMcpBrowserFallbackHint(initialAuthUrl);
 
     if (!provider.url) {
       console.warn(
         `⚠️ [ToolsProviderService] Provider ${providerId} requires auth but no URL is available. Skipping OAuth flow.`
       );
+      provider.status = 'error';
+      provider.requiresAuth = true;
+      provider.authType = 'oauth';
+      provider.errorMessage = `OAuth required but no provider URL is available. ${policy.adminHint} ${browserFallbackHint}`;
+      await this.saveProviders();
       return;
     }
 
@@ -1224,10 +1383,16 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           // Discover OAuth configuration from the MCP server
           const oauthConfig = await this.discoverMCPOAuthConfig(providerUrl);
           if (!oauthConfig) {
-            // Unable to auto-discover OAuth config, but don't error - provide helpful message
-            provider.status = 'error';
-            provider.errorMessage = `Unable to auto-discover OAuth configuration for ${providerUrl}. The MCP server may require manual OAuth setup or may not support OAuth. Please check the server documentation.`;
+            // Unable to auto-discover OAuth config: move user to manual sign-in UX
+            const manualAuthUrl = provider.pendingOAuthUrl || policy.loginUrl || providerUrl;
+            const manualFallbackHint = buildMcpBrowserFallbackHint(manualAuthUrl);
+            provider.status = 'authenticating';
+            provider.pendingOAuthUrl = manualAuthUrl;
+            provider.errorMessage = adminRequired
+              ? `OAuth appears blocked by organization policy for ${provider.name || providerId}. Opened manual sign-in page. ${policy.adminHint} ${manualFallbackHint}`
+              : `Unable to auto-discover OAuth configuration for ${providerUrl}. Opened manual sign-in page for manual OAuth. ${policy.adminHint} ${manualFallbackHint}`;
             await this.saveProviders();
+            await this.openExternalAuthUrl(manualAuthUrl);
             return;
           }
 
@@ -1301,9 +1466,20 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       }
     } catch (authError) {
       console.error(`❌ [ToolsProviderService] OAuth flow failed for ${providerId}:`, authError);
+      const failureMessage =
+        authError instanceof Error
+          ? authError.message
+          : typeof authError === 'string'
+            ? authError
+            : JSON.stringify(authError || 'Unknown error');
+      const failureAdminRequired = ADMIN_REQUIRED_PATTERN.test(failureMessage);
+      const failureAuthUrl = provider.pendingOAuthUrl || policy.loginUrl || provider.url || '';
+      const failureFallbackHint = buildMcpBrowserFallbackHint(failureAuthUrl);
 
       provider.status = 'error';
-      provider.errorMessage = `OAuth authentication failed: ${authError instanceof Error ? authError.message : 'Unknown error'}`;
+      provider.errorMessage = failureAdminRequired
+        ? `OAuth authentication failed due to org admin policy restrictions. ${policy.adminHint} ${failureFallbackHint} Original error: ${failureMessage}`
+        : `OAuth authentication failed: ${failureMessage}. ${policy.adminHint} ${failureFallbackHint}`;
       await this.saveProviders();
     }
   }

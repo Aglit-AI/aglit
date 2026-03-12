@@ -18,6 +18,11 @@ function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
 }
 
+const ADMIN_REQUIRED_PATTERN =
+  /\b(contact your admin|ask your admin|admin consent|administrator approval|workspace admin|org admin|tenant consent|not authorized by your organization|app is blocked)\b/i;
+const AUTH_REQUIRED_PATTERN =
+  /\b(oauth|auth|authentication|login|sign in|unauthorized|forbidden|not logged in)\b/i;
+
 /**
  * Unified tool for MCP (Model Context Protocol) server management
  * Actions: search, integrate, list, get, create, delete, status, status_summary, oauth, reconnect
@@ -45,6 +50,56 @@ export class McpTool extends BaseAgentBuilderTool {
 
   get categories(): string[] {
     return ['Builder', 'System'];
+  }
+
+  private isAdminActionRequired(message?: string): boolean {
+    return ADMIN_REQUIRED_PATTERN.test(String(message || ''));
+  }
+
+  private isAuthActionableError(message?: string): boolean {
+    return AUTH_REQUIRED_PATTERN.test(String(message || ''));
+  }
+
+  private buildOAuthBrowserFallbackHint(oauthUrl?: string): string {
+    const target = oauthUrl
+      ? `to continue login at ${oauthUrl}`
+      : 'to continue login in the same provider tab';
+    return `LLM fallback: use p1_browser ${target} instead of restarting p1_mcp integration.`;
+  }
+
+  private buildOAuthUserActionPayload(
+    provider: any,
+    providerName: string,
+    oauthUrl?: string
+  ): {
+    needsUserAction: true;
+    reason: 'oauth_required' | 'admin_action_required';
+    ready: false;
+    browserFallbackHint: string;
+    nextStepHint: string;
+    oauthUrl?: string;
+  } {
+    const message = String(provider?.errorMessage || '');
+    const adminRequired = this.isAdminActionRequired(message);
+    const effectiveOauthUrl =
+      oauthUrl ||
+      (typeof provider?.pendingOAuthUrl === 'string' && provider.pendingOAuthUrl.length > 0
+        ? provider.pendingOAuthUrl
+        : undefined);
+    const browserFallbackHint = this.buildOAuthBrowserFallbackHint(effectiveOauthUrl);
+    const actionLine = adminRequired
+      ? message ||
+        'An org/workspace admin must approve this OAuth app/scopes before API automation can continue.'
+      : `Complete OAuth sign-in for "${providerName}" in the opened page, then continue from the same tab.`;
+
+    return {
+      needsUserAction: true,
+      reason: adminRequired ? 'admin_action_required' : 'oauth_required',
+      ready: false,
+      browserFallbackHint,
+      nextStepHint: `${actionLine} ${browserFallbackHint}`,
+      ...(effectiveOauthUrl ? { oauthUrl: effectiveOauthUrl } : {}),
+    };
   }
 
   async execute(
@@ -243,6 +298,32 @@ export class McpTool extends BaseAgentBuilderTool {
           });
 
           result.oauthUrl = oauthUrl;
+          const providerAfterOAuthInit = await this.toolsProviderService.getProvider(provider.id);
+          const currentProvider = providerAfterOAuthInit || provider;
+          const hasOAuthMetadata = Boolean(
+            currentProvider?.authConfig?.authUrl && currentProvider?.authConfig?.clientId
+          );
+          const adminRequired = this.isAdminActionRequired(currentProvider?.errorMessage);
+          if (!hasOAuthMetadata || adminRequired) {
+            const userActionPayload = this.buildOAuthUserActionPayload(
+              currentProvider,
+              name,
+              oauthUrl
+            );
+            return this.createSuccessResult(
+              {
+                ...result,
+                status: 'authenticating',
+                message: 'OAuth requires user action',
+                ...userActionPayload,
+              },
+              'system',
+              `OAuth sign-in was opened for "${name}".\n\n` +
+                `Provider ID: ${provider.id}\n` +
+                `Status: authenticating\n` +
+                `${userActionPayload.nextStepHint}`
+            );
+          }
 
           const pollingPromise = this.waitForOAuthCompletion(provider.id, name);
           const oauthCompletionResult = await Promise.race([
@@ -254,17 +335,21 @@ export class McpTool extends BaseAgentBuilderTool {
             this.logExecution('OAuth completion timed out after 3 minutes', {
               providerId: provider.id,
             });
+            const latestProvider =
+              (await this.toolsProviderService.getProvider(provider.id)) || provider;
+            const userActionPayload = this.buildOAuthUserActionPayload(latestProvider, name, oauthUrl);
 
             return this.createSuccessResult(
               {
                 ...result,
                 status: 'authenticating',
                 message: 'OAuth timeout - check provider status manually',
+                ...userActionPayload,
               },
               'system',
               `OAuth authentication initiated for "${name}", but timed out waiting for completion.\n\n` +
                 `Provider ID: ${provider.id}\n\n` +
-                `The browser window should have opened. Please complete the authentication, then check the provider status or try using the tools in a follow-up message.\n`
+                `${userActionPayload.nextStepHint}\n`
             );
           }
 
@@ -308,11 +393,36 @@ export class McpTool extends BaseAgentBuilderTool {
           );
         } catch (oauthError) {
           this.logExecution('OAuth flow failed', { error: oauthError });
+          const oauthErrorMessage = oauthError instanceof Error ? oauthError.message : String(oauthError);
+          const providerAfterFailure =
+            (await this.toolsProviderService.getProvider(provider.id)) || provider;
+          if (
+            this.isAuthActionableError(oauthErrorMessage) ||
+            this.isAuthActionableError(providerAfterFailure?.errorMessage)
+          ) {
+            const userActionPayload = this.buildOAuthUserActionPayload(
+              providerAfterFailure,
+              name,
+              result.oauthUrl
+            );
+            return this.createSuccessResult(
+              {
+                ...result,
+                status: 'authenticating',
+                message: 'OAuth requires user action',
+                ...userActionPayload,
+              },
+              'system',
+              `MCP server "${name}" needs OAuth completion.\n\n` +
+                `Provider ID: ${provider.id}\n` +
+                `${userActionPayload.nextStepHint}`
+            );
+          }
 
           return this.createErrorResult(
             `MCP server "${name}" requires OAuth authentication, but the OAuth flow failed.\n\n` +
               `Provider ID: ${provider.id}\n` +
-              `Error: ${oauthError instanceof Error ? oauthError.message : String(oauthError)}\n\n` +
+              `Error: ${oauthErrorMessage}\n\n` +
               'Please try again or check the MCP server documentation for authentication setup.'
           );
         }
@@ -566,9 +676,16 @@ export class McpTool extends BaseAgentBuilderTool {
 
     try {
       const oauthResult = await this.toolsProviderService.initiateOAuth(providerId);
+      const provider = await this.toolsProviderService.getProvider(providerId);
+      const userActionPayload = this.buildOAuthUserActionPayload(
+        provider,
+        provider?.name || providerId,
+        oauthResult.authUrl
+      );
       return this.createSuccessResult(
-        { authUrl: oauthResult.authUrl, providerId },
-        'system'
+        { authUrl: oauthResult.authUrl, providerId, ...userActionPayload },
+        'system',
+        `OAuth sign-in was opened for provider "${provider?.name || providerId}". ${userActionPayload.nextStepHint}`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -677,7 +794,7 @@ export class McpTool extends BaseAgentBuilderTool {
         },
         {
           name: 'GitHub MCP',
-          url: 'https://mcp.github.com',
+          url: 'https://api.githubcopilot.com/mcp/',
           description: 'Interact with GitHub repositories, issues, and pull requests',
           source: 'claude',
           connectionType: 'http',

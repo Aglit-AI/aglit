@@ -40,7 +40,10 @@ test('Myra enables prewarm and encodes a direct-media latency override', () => {
   assert.equal(MYRA_PERSONALIZATION_AGENT.prewarmOnStartup, true);
   assert.match(prompt, /Latency benchmark \/ direct-media override:/);
   assert.match(prompt, /Do not call p1_todo, do not call set_chat_title/);
-  assert.match(prompt, /Run provider readiness checks in parallel via `p1_system_execute_tools`/);
+  assert.match(
+    prompt,
+    /Run provider readiness checks in parallel via `p1_system` action=`execute_tools`/
+  );
   assert.match(prompt, /do not follow it with `p1_system wait` or `view_tool_result`/);
   assert.match(prompt, /Final response should be a compact latency summary/);
 });

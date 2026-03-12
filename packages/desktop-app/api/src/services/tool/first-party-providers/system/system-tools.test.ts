@@ -106,6 +106,29 @@ describe('SystemToolsProvider voice helpers', () => {
     );
   });
 
+  it('routes p1_system action=execute_tools through the parallel dispatcher', async () => {
+    const provider = createProviderWithStubs();
+    const delegatedResult = {
+      content: [{ type: 'text' as const, text: 'delegated' }],
+      isError: false,
+      _meta: { result: { mode: 'await_results' } },
+    };
+    const executeToolsSpy = jest
+      .spyOn((provider as any).executeToolsTool, 'execute')
+      .mockResolvedValue(delegatedResult as any);
+
+    const args = {
+      action: 'execute_tools',
+      waitForResults: true,
+      tools: [{ toolName: 'custom_web_chatgpt', parameters: { action: 'send_message' } }],
+    };
+    const context = { id: 'exec-tools-1', sessionId: 'session-1', agentId: 'root-agent' } as any;
+    const result = await provider.executeTool('p1_system', args, context);
+
+    expect(executeToolsSpy).toHaveBeenCalledWith(args, context);
+    expect(result).toEqual(delegatedResult);
+  });
+
   it('returns speech transcripts within the requested window', async () => {
     const provider = createProviderWithStubs();
     const tmpPath = path.join(os.tmpdir(), `voice-ws-${Date.now()}.log`);
