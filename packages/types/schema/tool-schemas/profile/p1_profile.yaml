@@ -1,0 +1,24 @@
+p1_profile:
+  displayName: Profile
+  description: Manage browser/terminal/desktop profiles.
+  x_aglit_ai_autoexecute:
+    - list
+    - get
+    - list_sessions
+    - get_sessions
+    - get_resources
+  inputSchema:
+    oneOf:
+      - $ref: ./browser.yaml#/$defs/P1ProfileBrowserInput
+      - $ref: ./terminal.yaml#/$defs/P1ProfileTerminalInput
+      - $ref: ./desktop.yaml#/$defs/P1ProfileDesktopInput
+    discriminator:
+      propertyName: profile
+      mapping:
+        browser: ./browser.yaml#/$defs/P1ProfileBrowserInput
+        terminal: ./terminal.yaml#/$defs/P1ProfileTerminalInput
+        desktop: ./desktop.yaml#/$defs/P1ProfileDesktopInput
+  outputSchema:
+    oneOf:
+      - $ref: ./success.yaml#/$defs/P1ProfileSuccessOutput
+      - $ref: ./error.yaml#/$defs/P1ProfileErrorOutput

@@ -1,0 +1,13 @@
+$defs:
+  P1CameraSuccessOutput:
+    type: object
+    required:
+      - success
+    properties:
+      success:
+        type: boolean
+        const: true
+    not:
+      required:
+        - action
+    additionalProperties: true

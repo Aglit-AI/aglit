@@ -1,0 +1,9 @@
+$defs:
+  P1ProfileSuccessOutput:
+    type: object
+    required:
+      - success
+    properties:
+      success:
+        type: boolean
+        const: true

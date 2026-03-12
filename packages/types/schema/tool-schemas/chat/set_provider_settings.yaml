@@ -1,0 +1,41 @@
+$defs:
+  P1ChatSetProviderSettingsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+      - agentId
+      - providerSettings
+    properties:
+      action:
+        type: string
+        const: set_provider_settings
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session id.
+      agentId:
+        type: string
+        description: Agent id.
+      providerSettings:
+        $ref: "#/$defs/ProviderSettings"
+        description: Provider settings.
+  P1ChatSetProviderSettingsOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - providerSettings
+    properties:
+      action:
+        type: string
+        const: set_provider_settings
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      providerSettings:
+        $ref: "#/$defs/ProviderSettings"
+        description: Provider settings.

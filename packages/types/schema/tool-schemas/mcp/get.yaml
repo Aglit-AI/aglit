@@ -1,0 +1,33 @@
+$defs:
+  P1McpGetInput:
+    type: object
+    required:
+      - action
+      - providerId
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      providerId:
+        type: string
+        description: Provider ID to retrieve.
+    additionalProperties: false
+  P1McpGetOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      provider:
+        $ref: "#/$defs/McpProviderDef"
+        description: Provider details.
+    additionalProperties: false

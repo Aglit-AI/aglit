@@ -1,0 +1,25 @@
+$defs:
+  P1VideoInstallInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: install
+        description: Install/prepare local ComfyUI runtime.
+      comfy_root:
+        type: string
+        description: Optional ComfyUI root override.
+      python_path:
+        type: string
+        description: Optional Python executable path.
+      port:
+        type: integer
+        default: 8188
+        description: ComfyUI HTTP port.
+      force_install_requirements:
+        type: boolean
+        default: false
+        description: Force reinstall Python requirements.

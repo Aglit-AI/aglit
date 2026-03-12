@@ -1,0 +1,61 @@
+$defs:
+  PendingApprovalSummary:
+    type: object
+    properties:
+      id:
+        type: string
+        description: Tool execution ID.
+      toolName:
+        type: string
+        description: Name of the tool awaiting approval.
+      displayName:
+        type: string
+        description: Human-readable tool name.
+      requestedAt:
+        type: string
+        description: ISO timestamp when approval was requested.
+      agentId:
+        type: string
+        description: Agent that requested the tool.
+    required:
+      - id
+      - toolName
+      - requestedAt
+    additionalProperties: false
+  P1ApprovalsListInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session ID to list pending approvals.
+  P1ApprovalsListOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      pendingApprovals:
+        type: array
+        items:
+          $ref: "#/$defs/PendingApprovalSummary"
+        description: Pending approvals.
+      count:
+        type: integer
+        description: Count.
+    required:
+      - action
+      - success
+      - pendingApprovals
+      - count
+    additionalProperties: false

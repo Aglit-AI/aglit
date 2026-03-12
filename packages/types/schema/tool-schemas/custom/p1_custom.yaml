@@ -1,0 +1,96 @@
+p1_custom:
+  displayName: Custom Tool
+  description: Execute custom tools.
+  x_aglit_ai_autoexecute:
+    - describe
+    - get_schema
+  inputSchema:
+    oneOf:
+      - $ref: ./describe.yaml#/$defs/P1CustomDescribeInput
+      - $ref: ./invoke.yaml#/$defs/P1CustomInvokeInput
+      - $ref: ./get_schema.yaml#/$defs/P1CustomGetSchemaInput
+    discriminator:
+      propertyName: action
+      mapping:
+        describe: ./describe.yaml#/$defs/P1CustomDescribeInput
+        invoke: ./invoke.yaml#/$defs/P1CustomInvokeInput
+        get_schema: ./get_schema.yaml#/$defs/P1CustomGetSchemaInput
+  outputSchema:
+    $defs:
+      ParameterInfoDef:
+        type: object
+        required:
+          - name
+          - type
+          - required
+        properties:
+          name:
+            type: string
+            description: Parameter name.
+          type:
+            type: string
+            description: Parameter type (string, number, object, etc.).
+          description:
+            type: string
+            description: Parameter description.
+          required:
+            type: boolean
+            description: Whether the parameter is required.
+          enum:
+            type: array
+            items:
+              type: string
+            description: Allowed values if parameter is an.
+        additionalProperties: false
+      ToolDescriptionDef:
+        type: object
+        required:
+          - id
+          - name
+          - description
+        properties:
+          id:
+            type: string
+            description: Tool ID (e.g., "custom_spotify").
+          name:
+            type: string
+            description: Display name.
+          description:
+            type: string
+            description: Tool description.
+          categories:
+            type: array
+            items:
+              type: string
+            description: Categories.
+          actions:
+            type: array
+            items:
+              type: string
+            description: Available actions if tool uses action.
+          parameters:
+            type: array
+            items:
+              $ref: "#/$defs/ParameterInfoDef"
+            description: Tool parameters extracted from input schema.
+          sampleUtterances:
+            type: array
+            items:
+              type: string
+            description: Sample utterances.
+          inputSchema:
+            type: object
+            additionalProperties: true
+            description: Only included if verbose=true.
+          outputSchema:
+            type: object
+            additionalProperties: true
+            description: Only included if verbose=true.
+        additionalProperties: false
+    oneOf:
+      - $ref: ./describe.yaml#/$defs/P1CustomDescribeOutput
+      - $ref: ./invoke.yaml#/$defs/P1CustomInvokeOutput
+      - $ref: ./get_schema.yaml#/$defs/P1CustomGetSchemaOutput
+      - $ref: ./error.yaml#/$defs/P1CustomErrorOutput
+    discriminator:
+      propertyName: action

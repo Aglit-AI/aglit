@@ -1,0 +1,72 @@
+$defs:
+  P1McpIntegrateInput:
+    type: object
+    required:
+      - action
+      - url
+    properties:
+      action:
+        type: string
+        const: integrate
+        description: Action to perform.
+      name:
+        type: string
+        description: Friendly name for the MCP server.
+      url:
+        type: string
+        description: Base URL of the MCP server.
+      description:
+        type: string
+        description: Optional description.
+      connectionType:
+        type: string
+        enum:
+          - http
+          - sse
+          - streamable-http
+          - stdio
+        description: Connection type.
+    additionalProperties: false
+  P1McpIntegrateOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: integrate
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      providerId:
+        type: string
+        description: ID of the registered provider.
+      status:
+        type: string
+        enum:
+          - connected
+          - authenticating
+          - disconnected
+          - error
+        description: Connection status.
+      requiresAuth:
+        type: boolean
+        description: Whether OAuth is required.
+      toolsDiscovered:
+        type: number
+        description: Number of tools discovered.
+      tools:
+        type: array
+        items:
+          $ref: "#/$defs/McpToolDef"
+        description: Available tools.
+      errorMessage:
+        type: string
+        description: Error message if failed.
+      oauthUrl:
+        type: string
+        description: OAuth URL if auth required.
+    additionalProperties: false

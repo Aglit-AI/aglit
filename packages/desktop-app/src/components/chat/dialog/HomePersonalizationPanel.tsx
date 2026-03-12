@@ -764,14 +764,25 @@ export function HomePersonalizationPanel({
     }
     setIsRemovingBackground(true);
     try {
+      const removeArgs = detailsBackgroundLayer.filePath
+        ? {
+            action: 'remove_home_background' as const,
+            agentId,
+            filePath: detailsBackgroundLayer.filePath,
+          }
+        : detailsBackgroundLayer.assetUrl
+          ? {
+              action: 'remove_home_background' as const,
+              agentId,
+              assetUrl: detailsBackgroundLayer.assetUrl,
+            }
+          : null;
+      if (!removeArgs) {
+        throw new Error('Selected background is missing filePath/assetUrl.');
+      }
       const result = await executeTool({
         toolName: 'p1_system',
-        args: {
-          action: 'remove_home_background',
-          agentId,
-          ...(detailsBackgroundLayer.filePath ? { filePath: detailsBackgroundLayer.filePath } : {}),
-          ...(detailsBackgroundLayer.assetUrl ? { assetUrl: detailsBackgroundLayer.assetUrl } : {}),
-        },
+        args: removeArgs,
         x_aglit_ai_tool_reason: 'UI: Remove saved home background personalization item',
       });
       if (!result.success) {
@@ -796,14 +807,25 @@ export function HomePersonalizationPanel({
     }
     setIsRemovingMusic(true);
     try {
+      const removeArgs = activeTrack.filePath
+        ? {
+            action: 'remove_home_music' as const,
+            agentId,
+            filePath: activeTrack.filePath,
+          }
+        : activeTrack.assetUrl
+          ? {
+              action: 'remove_home_music' as const,
+              agentId,
+              assetUrl: activeTrack.assetUrl,
+            }
+          : null;
+      if (!removeArgs) {
+        throw new Error('Selected music item is missing filePath/assetUrl.');
+      }
       const result = await executeTool({
         toolName: 'p1_system',
-        args: {
-          action: 'remove_home_music',
-          agentId,
-          ...(activeTrack.filePath ? { filePath: activeTrack.filePath } : {}),
-          ...(activeTrack.assetUrl ? { assetUrl: activeTrack.assetUrl } : {}),
-        },
+        args: removeArgs,
         x_aglit_ai_tool_reason: 'UI: Remove saved home music personalization item',
       });
       if (!result.success) {

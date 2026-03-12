@@ -1,0 +1,73 @@
+$defs:
+  P1CustomDescribeInput:
+    type: object
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: describe
+        description: Get descriptions of available custom tools.
+      category:
+        type: string
+        description: Optional category filter.
+      search:
+        type: string
+        description: Search tools by name or description.
+      limit:
+        type: number
+        default: 15
+        minimum: 1
+        maximum: 100
+        description: Maximum number of tools to return.
+      offset:
+        type: number
+        default: 0
+        minimum: 0
+        description: Number of tools to skip for.
+      verbose:
+        type: boolean
+        default: false
+        description: Include full input/output schemas in descriptions.
+    additionalProperties: false
+  P1CustomDescribeOutput:
+    type: object
+    required:
+      - action
+      - success
+      - tools
+      - description
+      - totalCount
+      - limit
+      - offset
+      - hasMore
+    properties:
+      action:
+        type: string
+        const: describe
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      description:
+        type: string
+        description: Human-readable description of tools.
+      tools:
+        type: array
+        items:
+          $ref: "#/$defs/ToolDescriptionDef"
+        description: Paginated list of tools.
+      totalCount:
+        type: number
+        description: Total number of custom tools matching.
+      limit:
+        type: number
+        description: Number of tools requested per page.
+      offset:
+        type: number
+        description: Number of tools skipped.
+      hasMore:
+        type: boolean
+        description: Whether there are more tools available.
+    additionalProperties: false

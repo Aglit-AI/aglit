@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopStartRecordingInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start_recording
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopStartRecordingOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start_recording
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

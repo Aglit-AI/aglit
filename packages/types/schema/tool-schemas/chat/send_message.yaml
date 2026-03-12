@@ -1,0 +1,105 @@
+$defs:
+  P1ChatSendMessageInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - message
+      - agent_id
+    properties:
+      action:
+        type: string
+        const: send_message
+        description: Action to perform.
+      message:
+        type: string
+        description: Message text.
+      attachments:
+        type: array
+        description: Attachments.
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+              description: Local path.
+            label:
+              type: string
+              description: Label.
+          required:
+            - path
+          additionalProperties: false
+      image_attachment:
+        type: object
+        description: Image attachment.
+        properties:
+          path:
+            type: string
+            description: Local path.
+          mime_type:
+            type: string
+            description: MIME type.
+        additionalProperties: false
+      agent_id:
+        type: string
+        description: Agent id.
+      session_id:
+        type: string
+        description: Session id (omit for new).
+      create_session_id:
+        type: string
+        description: Preferred session id to use when creating a new chat.
+      provider:
+        type: string
+        description: Provider override.
+      context:
+        type: string
+        description: Hidden context.
+      enable_agent_mode:
+        type: boolean
+        description: Enable autopilot.
+      history_limit:
+        type: number
+        description: History entries.
+      await_response:
+        type: boolean
+        description: Wait for response.
+      await_final_message:
+        type: boolean
+        description: Wait for respond_to_user.
+      hidden:
+        type: boolean
+        description: Hidden mode.
+      focus:
+        type: boolean
+        default: true
+        description: Open/focus the chat session UI when true. Defaults to true.
+      mode:
+        type: string
+        enum:
+          - text
+          - voice
+        description: When focus=true, open the chat in this mode (default text).
+  P1ChatSendMessageOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: send_message
+        description: Action to perform.
+      content:
+        type: array
+        description: Result content.
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Failed.
+      _meta:
+        type: object
+        description: Session metadata.
+    required:
+      - action
+      - content
+      - isError
+    additionalProperties: false

@@ -1,0 +1,31 @@
+$defs:
+  P1SystemGetChatConfigInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_chat_config
+        description: Fetch remote chat configuration.
+      agentId:
+        type: string
+        description: Agent ID (defaults to current agent context).
+  P1SystemGetChatConfigOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_chat_config
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+    required:
+      - action
+      - success
+    additionalProperties: true

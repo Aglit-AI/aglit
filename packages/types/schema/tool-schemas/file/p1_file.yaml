@@ -1,0 +1,52 @@
+p1_file:
+  displayName: File
+  description: Unified file operations tool.
+  x_aglit_ai_autoexecute:
+    - view
+    - search
+    - annotate
+    - image_to_text
+    - session_write
+  inputSchema:
+    oneOf:
+      - $ref: ./view.yaml#/$defs/P1FileViewInput
+      - $ref: ./write.yaml#/$defs/P1FileWriteInput
+      - $ref: ./update.yaml#/$defs/P1FileUpdateInput
+      - $ref: ./delete.yaml#/$defs/P1FileDeleteInput
+      - $ref: ./image_to_text.yaml#/$defs/P1FileImageToTextInput
+      - $ref: ./annotate.yaml#/$defs/P1FileAnnotateInput
+      - $ref: ./search.yaml#/$defs/P1FileSearchInput
+      - $ref: ./open.yaml#/$defs/P1FileOpenInput
+      - $ref: ./patch.yaml#/$defs/P1FilePatchInput
+      - $ref: ./session_write.yaml#/$defs/P1FileSessionWriteInput
+      - $ref: ./revert.yaml#/$defs/P1FileRevertInput
+    discriminator:
+      propertyName: action
+      mapping:
+        view: ./view.yaml#/$defs/P1FileViewInput
+        write: ./write.yaml#/$defs/P1FileWriteInput
+        update: ./update.yaml#/$defs/P1FileUpdateInput
+        delete: ./delete.yaml#/$defs/P1FileDeleteInput
+        image_to_text: ./image_to_text.yaml#/$defs/P1FileImageToTextInput
+        annotate: ./annotate.yaml#/$defs/P1FileAnnotateInput
+        search: ./search.yaml#/$defs/P1FileSearchInput
+        open: ./open.yaml#/$defs/P1FileOpenInput
+        patch: ./patch.yaml#/$defs/P1FilePatchInput
+        session_write: ./session_write.yaml#/$defs/P1FileSessionWriteInput
+        revert: ./revert.yaml#/$defs/P1FileRevertInput
+  outputSchema:
+    oneOf:
+      - $ref: ./view.yaml#/$defs/P1FileViewOutput
+      - $ref: ./write.yaml#/$defs/P1FileWriteOutput
+      - $ref: ./update.yaml#/$defs/P1FileUpdateOutput
+      - $ref: ./delete.yaml#/$defs/P1FileDeleteOutput
+      - $ref: ./image_to_text.yaml#/$defs/P1FileImageToTextOutput
+      - $ref: ./annotate.yaml#/$defs/P1FileAnnotateOutput
+      - $ref: ./search.yaml#/$defs/P1FileSearchOutput
+      - $ref: ./open.yaml#/$defs/P1FileOpenOutput
+      - $ref: ./patch.yaml#/$defs/P1FilePatchOutput
+      - $ref: ./session_write.yaml#/$defs/P1FileSessionWriteOutput
+      - $ref: ./revert.yaml#/$defs/P1FileRevertOutput
+      - $ref: ./error.yaml#/$defs/P1FileErrorOutput
+    discriminator:
+      propertyName: action

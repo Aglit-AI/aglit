@@ -1,0 +1,35 @@
+$defs:
+  P1TerminalQueryInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: query
+      command:
+        type: string
+    required:
+      - action
+      - command
+    additionalProperties: true
+  P1TerminalQueryOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: query
+      success:
+        type: boolean
+      windowId:
+        type: string
+      workingDirectory:
+        type: string
+      shell:
+        type: string
+      output:
+        type: string
+      exitCode:
+        type: integer
+    required:
+      - success
+      - action
+    additionalProperties: true

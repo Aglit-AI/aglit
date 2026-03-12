@@ -1,0 +1,25 @@
+$defs:
+  P1DesktopCloseInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: close
+      appId:
+        type: string
+    required:
+      - action
+      - appId
+    additionalProperties: true
+  P1DesktopCloseOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: close
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

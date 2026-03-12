@@ -1,0 +1,22 @@
+$defs:
+  P1CodeStartInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start
+      provider:
+        type: string
+        enum:
+          - claude
+          - codex
+          - gemini
+      projectPath:
+        type: string
+      task:
+        type: string
+    required:
+      - provider
+      - projectPath
+      - task
+    additionalProperties: true

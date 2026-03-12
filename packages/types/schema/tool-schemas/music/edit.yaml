@@ -1,0 +1,214 @@
+$defs:
+  P1MusicEditInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - prompt
+      - assets
+    properties:
+      action:
+        type: string
+        const: edit
+        description: Edit an existing music file (lyric/content change while preserving style where possible).
+      model:
+        type: string
+        default: ace_step_legacy_edit
+        description: Model identifier.
+      prompt:
+        type: string
+        description: Target prompt for the edited result.
+      lyrics:
+        type: string
+        description: Target lyrics to enforce.
+      duration_seconds:
+        type: number
+        minimum: 1
+        maximum: 600
+        description: Optional target duration override.
+      assets:
+        type: object
+        additionalProperties: false
+        required:
+          - source_audio_path
+        properties:
+          source_audio_path:
+            type: string
+            description: Input audio path to edit.
+          reference_audio_path:
+            type: string
+            description: Optional style reference audio path.
+          mask:
+            type: object
+            additionalProperties: false
+            description: Optional repaint mask window in seconds.
+            required:
+              - start_sec
+              - end_sec
+            properties:
+              start_sec:
+                type: number
+                description: Mask start time (seconds).
+              end_sec:
+                type: number
+                description: Mask end time (seconds).
+      install:
+        type: object
+        additionalProperties: false
+        description: Optional install override. If omitted, install tries GitHub release first, then local fallback paths.
+        properties:
+          source:
+            type: string
+            enum:
+              - bundled
+              - local_path
+              - url
+            description: Force a specific runtime source.
+          runtime_path:
+            type: string
+            description: For source=local_path, absolute path to runtime root.
+          download_url:
+            type: string
+            description: For source=url, downloadable archive URL.
+          checkpoint_path:
+            type: string
+            description: Optional explicit checkpoints directory.
+          python_path:
+            type: string
+            description: Optional explicit Python executable path.
+          force:
+            type: boolean
+            default: false
+            description: Force reinstall before running this job.
+          install_deps:
+            type: boolean
+            default: true
+            description: Install Python dependencies from requirements.txt when available.
+      config:
+        type: object
+        additionalProperties: true
+        description: Engine config for edit/repaint/flowedit. Includes ACE-Step controls (steps, seed(s), guidance scales, edit_n_* flowedit knobs, repaint controls, and runtime backend options).
+        properties:
+          backend:
+            type: string
+            enum:
+              - mlx
+              - torch
+              - pytorch
+            description: Preferred backend. On macOS, MLX is default when available.
+          use_mlx:
+            type: boolean
+            description: Force-enable/disable MLX backend selection on macOS.
+          use_server:
+            type: boolean
+            description: Use warm long-lived server process for faster repeated edits.
+          timeout_ms:
+            type: integer
+            minimum: 30000
+            maximum: 1800000
+            description: Per-job timeout for server mode.
+          device:
+            type: string
+            description: Torch device preference (auto/mps/cpu/cuda).
+          strict_device:
+            type: boolean
+            description: Fail instead of silently falling back to CPU.
+          fp16:
+            type: boolean
+            description: Enable fp16 where supported.
+          bf16:
+            type: boolean
+            description: Enable bf16 where supported.
+          torch_compile:
+            type: boolean
+            description: Enable torch.compile in Torch backend.
+          mps_sdpa:
+            type: string
+            enum:
+              - auto
+              - sdpa
+              - matmul
+            description: MPS attention implementation preference for Torch backend.
+          steps:
+            type: integer
+            minimum: 1
+            maximum: 200
+            description: ACE-Step infer_step.
+          seed:
+            oneOf:
+              - type: integer
+              - type: array
+                items:
+                  type: integer
+            description: Single seed or list of seeds.
+          scheduler_type:
+            type: string
+            description: Scheduler (for example euler/heun/pingpong).
+          cfg_type:
+            type: string
+            description: CFG mode (for example apg/cfg).
+          guidance_scale:
+            type: number
+            description: Primary guidance scale.
+          guidance_scale_text:
+            type: number
+            description: Text guidance scale (double-condition guidance).
+          guidance_scale_lyric:
+            type: number
+            description: Lyric guidance scale (double-condition guidance).
+          omega_scale:
+            type: number
+            description: APG omega scale.
+          guidance_interval:
+            type: number
+            description: Guidance interval schedule control.
+          guidance_interval_decay:
+            type: number
+            description: Guidance interval decay schedule control.
+          min_guidance_scale:
+            type: number
+            description: Minimum guidance scale for guidance decay.
+          retake_variance:
+            type: number
+            description: Retake/repaint variance strength.
+          output_format:
+            type: string
+            enum:
+              - wav
+            description: Output format.
+          overlapped_decode:
+            type: boolean
+            description: Enable overlapped decode path when available.
+          mask_mode:
+            type: string
+            enum:
+              - edit
+              - repaint
+            description: With mask, choose FlowEdit-style edit vs native repaint.
+          source_prompt:
+            type: string
+            description: Optional source prompt for FlowEdit source conditioning.
+          source_lyrics:
+            type: string
+            description: Optional source lyrics for FlowEdit source conditioning.
+          edit_n_min:
+            type: number
+            description: FlowEdit min step ratio (default 0.7).
+          edit_n_max:
+            type: number
+            description: FlowEdit max step ratio (default 1.0).
+          edit_n_avg:
+            type: integer
+            description: FlowEdit averaging count.
+          repaint_clip_context_sec:
+            type: number
+            description: Clip context around masked region before edit/repaint.
+          repaint_clip_margin_sec:
+            type: number
+            description: Alias for repaint clip context.
+          repaint_splice_crossfade_sec:
+            type: number
+            description: Crossfade duration when splicing edited clip back.
+          flowedit_fastpath:
+            type: boolean
+            description: Enable FlowEdit fastpath in Torch runner.

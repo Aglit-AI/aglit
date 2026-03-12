@@ -1,0 +1,36 @@
+$defs:
+  P1AgentGetInput:
+    type: object
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID to retrieve.
+    additionalProperties: false
+  P1AgentGetOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      agent:
+        $ref: "#/$defs/AgentConfigDef"
+        description: Agent.
+      found:
+        type: boolean
+        description: Found.
+    additionalProperties: false

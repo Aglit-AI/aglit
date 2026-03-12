@@ -1,0 +1,44 @@
+$defs:
+  P1CustomInvokeInput:
+    type: object
+    required:
+      - action
+      - x_aglit_tool_name
+    properties:
+      action:
+        type: string
+        const: invoke
+        description: Execute a custom tool.
+      x_aglit_tool_name:
+        type: string
+        description: The custom tool ID to invoke.
+      payload:
+        type: object
+        additionalProperties: true
+        description: Arguments to pass to the custom.
+    additionalProperties: false
+  P1CustomInvokeOutput:
+    type: object
+    required:
+      - action
+      - success
+      - toolId
+    properties:
+      action:
+        type: string
+        const: invoke
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      toolId:
+        type: string
+        description: The tool that was invoked.
+      result:
+        type: object
+        additionalProperties: true
+        description: The result from the custom tool.
+      error:
+        type: string
+        description: Error message if execution failed.
+    additionalProperties: false

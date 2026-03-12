@@ -1,0 +1,24 @@
+$defs:
+  P1TerminalErrorOutput:
+    type: object
+    required:
+      - success
+    properties:
+      success:
+        type: boolean
+        const: false
+      action:
+        type: string
+      error:
+        type: string
+      windowId:
+        type: string
+      workingDirectory:
+        type: string
+      shell:
+        type: string
+      output:
+        type: string
+      exitCode:
+        type: integer
+    additionalProperties: true

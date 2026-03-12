@@ -1,0 +1,40 @@
+$defs:
+  P1SystemPreviewAgentInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: preview_agent
+        description: Preview a published agent without importing.
+      url:
+        type: string
+        description: Agent store URL to preview.
+      ownerId:
+        type: string
+        description: Agent owner ID (required if url not provided).
+      agentId:
+        type: string
+        description: Agent ID (required if url not provided).
+  P1SystemPreviewAgentOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: preview_agent
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agents:
+        type: array
+        items:
+          type: object
+      profiles:
+        type: object
+    required:
+      - action
+      - success
+    additionalProperties: true

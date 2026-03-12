@@ -1,0 +1,33 @@
+$defs:
+  P1AvatarEmotionInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: emotion
+      emotion:
+        type: string
+        enum:
+          - neutral
+          - happy
+          - sad
+          - angry
+          - surprised
+          - thinking
+          - confused
+    required:
+      - action
+      - emotion
+    additionalProperties: true
+  P1AvatarEmotionOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: emotion
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

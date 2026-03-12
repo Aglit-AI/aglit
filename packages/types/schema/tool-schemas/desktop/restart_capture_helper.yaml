@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopRestartCaptureHelperInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: restart_capture_helper
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopRestartCaptureHelperOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: restart_capture_helper
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,58 @@
+$defs:
+  P1ChatGetInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+      - agentId
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      includeMessages:
+        type: boolean
+        description: Include full message history (default true).
+      includeToolExecutions:
+        type: boolean
+        description: Include tool execution records (default true).
+      includeFullToolData:
+        type: boolean
+        description: Hydrate full tool-use JSON payloads for each tool execution (default true).
+      messageLimit:
+        type: number
+        description: Number of newest messages to include.
+      messageOffset:
+        type: number
+        description: Newest-offset for message pagination (0 = latest).
+      toolExecutionLimit:
+        type: number
+        description: Number of newest tool executions to include.
+      toolExecutionOffset:
+        type: number
+        description: Newest-offset for tool pagination (0 = latest).
+  P1ChatGetOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - conversation
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      conversation:
+        $ref: "#/$defs/P1ChatConversation"
+        description: Conversation.

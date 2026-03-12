@@ -1,0 +1,25 @@
+$defs:
+  P1AglitGetSourceZipUrlInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_source_zip_url
+      referenceId:
+        type: string
+    required:
+      - action
+      - referenceId
+    additionalProperties: true
+  P1AglitGetSourceZipUrlOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_source_zip_url
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

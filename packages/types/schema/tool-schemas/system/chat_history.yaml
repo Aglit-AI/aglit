@@ -1,0 +1,50 @@
+$defs:
+  P1SystemChatHistoryInput:
+    type: object
+    additionalProperties: true
+    required:
+      - action
+      - chat_action
+    properties:
+      action:
+        type: string
+        const: chat_history
+        description: Chat history operations (list/get/search/rename/delete).
+      chat_action:
+        type: string
+        enum:
+          - list
+          - get
+          - search
+          - rename
+          - delete
+          - delete_all
+          - refresh
+          - errors
+        description: Chat history action to perform.
+      sessionId:
+        type: string
+        description: Session ID for get/delete/rename.
+      query:
+        type: string
+        description: Search query for search.
+      title:
+        type: string
+        description: New title for rename.
+  P1SystemChatHistoryOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: chat_history
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      data:
+        type: object
+        description: Chat history response payload.
+    required:
+      - action
+      - success
+    additionalProperties: true

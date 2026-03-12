@@ -1,0 +1,32 @@
+$defs:
+  P1SystemSetChatTitleInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - title
+    properties:
+      action:
+        type: string
+        const: set_chat_title
+        description: Set the chat session title.
+      title:
+        type: string
+        description: Short descriptive title for the chat session.
+  P1SystemSetChatTitleOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: set_chat_title
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      title:
+        type: string
+        description: The applied title.
+    required:
+      - action
+      - success
+    additionalProperties: false

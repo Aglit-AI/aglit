@@ -1,0 +1,44 @@
+$defs:
+  P1TaskCreateApiKeyInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - name
+    properties:
+      action:
+        type: string
+        const: create_api_key
+        description: Action to perform.
+      name:
+        type: string
+        description: Name for the API key.
+  P1TaskCreateApiKeyOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: create_api_key
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      key:
+        type: object
+        properties:
+          key:
+            type: string
+            description: Key.
+          name:
+            type: string
+            description: Name.
+          createdAt:
+            type: string
+            description: Created at.
+        description: Key.
+        additionalProperties: false
+    additionalProperties: false

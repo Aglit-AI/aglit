@@ -1,0 +1,199 @@
+$defs:
+  P1MusicCreateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - prompt
+    properties:
+      action:
+        type: string
+        const: create
+        description: Create a new music track from prompt (+ optional lyrics/assets).
+      model:
+        type: string
+        default: ace_step_legacy_edit
+        description: Model identifier.
+      prompt:
+        type: string
+        description: Prompt describing target style/content.
+      lyrics:
+        type: string
+        description: Optional lyrics to enforce.
+      duration_seconds:
+        type: number
+        minimum: 1
+        maximum: 600
+        default: 30
+        description: Target output duration in seconds.
+      assets:
+        type: object
+        additionalProperties: false
+        description: Optional reference assets.
+        properties:
+          reference_audio_path:
+            type: string
+            description: Optional style/reference audio file path. In Torch ACE-Step create mode this maps to ref_audio_input and can auto-enable audio2audio.
+      install:
+        type: object
+        additionalProperties: false
+        description: Optional install override. If omitted, install tries GitHub release first, then local fallback paths.
+        properties:
+          source:
+            type: string
+            enum:
+              - bundled
+              - local_path
+              - url
+            description: Force a specific runtime source.
+          runtime_path:
+            type: string
+            description: For source=local_path, absolute path to runtime root.
+          download_url:
+            type: string
+            description: For source=url, downloadable archive URL.
+          checkpoint_path:
+            type: string
+            description: Optional explicit checkpoints directory.
+          python_path:
+            type: string
+            description: Optional explicit Python executable path.
+          force:
+            type: boolean
+            default: false
+            description: Force reinstall before running this job.
+          install_deps:
+            type: boolean
+            default: true
+            description: Install Python dependencies from requirements.txt when available.
+      config:
+        type: object
+        additionalProperties: true
+        description: Engine config. Includes ACE-Step controls (steps, seed(s), guidance scales, scheduler/cfg, ERG toggles, LoRA, audio2audio/reference-audio, and runtime backend options).
+        properties:
+          backend:
+            type: string
+            enum:
+              - mlx
+              - torch
+              - pytorch
+            description: Preferred backend. On macOS, MLX is default when available.
+          use_mlx:
+            type: boolean
+            description: Force-enable/disable MLX backend selection on macOS.
+          use_server:
+            type: boolean
+            description: Use warm long-lived server process for faster repeated generations.
+          timeout_ms:
+            type: integer
+            minimum: 30000
+            maximum: 1800000
+            description: Per-job timeout for server mode.
+          device:
+            type: string
+            description: Torch device preference (auto/mps/cpu/cuda).
+          strict_device:
+            type: boolean
+            description: Fail instead of silently falling back to CPU.
+          fp16:
+            type: boolean
+            description: Enable fp16 where supported.
+          bf16:
+            type: boolean
+            description: Enable bf16 where supported.
+          torch_compile:
+            type: boolean
+            description: Enable torch.compile in Torch backend.
+          mps_sdpa:
+            type: string
+            enum:
+              - auto
+              - sdpa
+              - matmul
+            description: MPS attention implementation preference for Torch backend.
+          steps:
+            type: integer
+            minimum: 1
+            maximum: 200
+            description: ACE-Step infer_step.
+          seed:
+            oneOf:
+              - type: integer
+              - type: array
+                items:
+                  type: integer
+            description: Single seed or list of seeds.
+          retake_seeds:
+            type: array
+            items:
+              type: integer
+            description: Optional retake seed list (Torch ACE-Step).
+          scheduler_type:
+            type: string
+            description: Scheduler (for example euler/heun/pingpong).
+          cfg_type:
+            type: string
+            description: CFG mode (for example apg/cfg).
+          guidance_scale:
+            type: number
+            description: Primary guidance scale.
+          guidance_scale_text:
+            type: number
+            description: Text guidance scale (double-condition guidance).
+          guidance_scale_lyric:
+            type: number
+            description: Lyric guidance scale (double-condition guidance).
+          omega_scale:
+            type: number
+            description: APG omega scale.
+          guidance_interval:
+            type: number
+            description: Guidance interval schedule control.
+          guidance_interval_decay:
+            type: number
+            description: Guidance interval decay schedule control.
+          min_guidance_scale:
+            type: number
+            description: Minimum guidance scale for guidance decay.
+          retake_variance:
+            type: number
+            description: Retake/repaint variance strength.
+          use_erg_tag:
+            type: boolean
+            description: Enable ERG tag branch (Torch ACE-Step).
+          use_erg_lyric:
+            type: boolean
+            description: Enable ERG lyric branch (Torch ACE-Step).
+          use_erg_diffusion:
+            type: boolean
+            description: Enable ERG diffusion branch (Torch ACE-Step).
+          oss_steps:
+            oneOf:
+              - type: string
+              - type: array
+                items:
+                  type: integer
+            description: Optional OSS step list (string like "1,2,3" or array).
+          output_format:
+            type: string
+            enum:
+              - wav
+            description: Output format.
+          overlapped_decode:
+            type: boolean
+            description: Enable overlapped decode path when available.
+          audio2audio_enable:
+            type: boolean
+            description: Enable ACE-Step audio2audio mode (Torch backend).
+          ref_audio_input:
+            type: string
+            description: Reference audio path for audio2audio (Torch backend).
+          ref_audio_strength:
+            type: number
+            description: Reference audio strength for audio2audio (Torch backend).
+          lora_name_or_path:
+            type: string
+            description: LoRA path or id (Torch backend).
+          lora_weight:
+            type: number
+            description: LoRA weight (Torch backend).

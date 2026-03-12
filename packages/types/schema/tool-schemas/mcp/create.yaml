@@ -1,0 +1,50 @@
+$defs:
+  P1McpCreateInput:
+    type: object
+    required:
+      - action
+      - name
+    properties:
+      action:
+        type: string
+        const: create
+        description: Action to perform.
+      name:
+        type: string
+        description: Name for the provider.
+      url:
+        type: string
+        description: URL for HTTP-based providers.
+      description:
+        type: string
+        description: Optional description.
+      connectionType:
+        type: string
+        enum:
+          - http
+          - sse
+          - streamable-http
+          - stdio
+        description: Connection type.
+      cliConfig:
+        $ref: "#/$defs/CliConfigDef"
+        description: CLI config for stdio providers.
+    additionalProperties: false
+  P1McpCreateOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: create
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      provider:
+        $ref: "#/$defs/McpProviderDef"
+        description: Created provider.
+    additionalProperties: false

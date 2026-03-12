@@ -1,0 +1,22 @@
+$defs:
+  P1TaskErrorOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: error
+        description: Action to perform.
+      success:
+        type: boolean
+        const: false
+        description: Success.
+      error:
+        type: string
+        description: Error.
+      message:
+        type: string
+        description: Message.
+    additionalProperties: false

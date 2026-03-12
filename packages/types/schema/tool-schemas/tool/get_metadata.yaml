@@ -1,0 +1,33 @@
+$defs:
+  P1ToolGetMetadataInput:
+    type: object
+    required:
+      - action
+      - toolId
+    properties:
+      action:
+        type: string
+        const: get_metadata
+        description: Action to perform.
+      toolId:
+        type: string
+        description: Tool ID.
+    additionalProperties: false
+  P1ToolGetMetadataOutput:
+    type: object
+    required:
+      - action
+      - success
+    properties:
+      action:
+        type: string
+        const: get_metadata
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      metadata:
+        type: object
+        description: Tool metadata.
+    additionalProperties: false

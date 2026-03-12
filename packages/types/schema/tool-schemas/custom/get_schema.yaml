@@ -1,0 +1,53 @@
+$defs:
+  P1CustomGetSchemaInput:
+    type: object
+    required:
+      - action
+      - x_aglit_tool_name
+    properties:
+      action:
+        type: string
+        const: get_schema
+        description: Get the full schema for a.
+      x_aglit_tool_name:
+        type: string
+        description: The custom tool ID to get.
+    additionalProperties: false
+  P1CustomGetSchemaOutput:
+    type: object
+    required:
+      - action
+      - success
+      - toolId
+    properties:
+      action:
+        type: string
+        const: get_schema
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      toolId:
+        type: string
+        description: Tool ID.
+      name:
+        type: string
+        description: Name.
+      description:
+        type: string
+        description: Description.
+      inputSchema:
+        type: object
+        additionalProperties: true
+        description: Input schema.
+      outputSchema:
+        type: object
+        additionalProperties: true
+        description: Output schema.
+      sampleUtterances:
+        type: array
+        items:
+          type: string
+        description: Sample utterances.
+    additionalProperties: false

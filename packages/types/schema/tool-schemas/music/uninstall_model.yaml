@@ -1,0 +1,19 @@
+$defs:
+  P1MusicUninstallModelInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: uninstall_model
+        description: Uninstall a previously installed music model/runtime.
+      model:
+        type: string
+        description: Model identifier.
+        default: ace_step_legacy_edit
+      remove_outputs:
+        type: boolean
+        default: false
+        description: Also remove generated outputs for this model.

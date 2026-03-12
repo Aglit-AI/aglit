@@ -1,0 +1,33 @@
+$defs:
+  P1DesktopScrollInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: scroll
+      appId:
+        type: string
+      direction:
+        type: string
+        enum:
+          - up
+          - down
+          - left
+          - right
+    required:
+      - action
+      - appId
+      - direction
+    additionalProperties: true
+  P1DesktopScrollOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: scroll
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

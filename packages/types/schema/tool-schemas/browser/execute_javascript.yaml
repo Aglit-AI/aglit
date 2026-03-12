@@ -1,0 +1,25 @@
+$defs:
+  P1BrowserExecuteJavascriptInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: execute_javascript
+      code:
+        type: string
+    required:
+      - action
+      - code
+    additionalProperties: true
+  P1BrowserExecuteJavascriptOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: execute_javascript
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

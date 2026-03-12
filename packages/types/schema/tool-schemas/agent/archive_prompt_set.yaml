@@ -1,0 +1,36 @@
+$defs:
+  P1AgentArchivePromptSetInput:
+    type: object
+    required:
+      - action
+      - promptSetId
+    properties:
+      action:
+        type: string
+        const: archive_prompt_set
+        description: Action to perform.
+      promptSetId:
+        type: string
+        description: Prompt set version ID to archive.
+    additionalProperties: false
+  P1AgentArchivePromptSetOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: archive_prompt_set
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      promptSetId:
+        type: string
+        description: Prompt set ID.
+      archived:
+        type: boolean
+        description: Archived.
+    additionalProperties: false

@@ -1,0 +1,28 @@
+$defs:
+  P1BrowserSelectFileInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: select_file
+      filePath:
+        type: string
+      windowId:
+        type: string
+    required:
+      - action
+      - filePath
+      - windowId
+    additionalProperties: true
+  P1BrowserSelectFileOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: select_file
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,41 @@
+$defs:
+  P1ChatSetVoiceModeInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+      - agentId
+      - voiceMode
+    properties:
+      action:
+        type: string
+        const: set_voice_mode
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session id.
+      agentId:
+        type: string
+        description: Agent id.
+      voiceMode:
+        type: boolean
+        description: Enable voice mode.
+  P1ChatSetVoiceModeOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - voiceMode
+    properties:
+      action:
+        type: string
+        const: set_voice_mode
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      voiceMode:
+        type: boolean
+        description: Voice mode.

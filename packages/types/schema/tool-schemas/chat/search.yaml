@@ -1,0 +1,46 @@
+$defs:
+  P1ChatSearchInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - query
+    properties:
+      action:
+        type: string
+        const: search
+        description: Action to perform.
+      query:
+        type: string
+        description: Query.
+      limit:
+        type: number
+        description: Limit.
+  P1ChatSearchOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - results
+      - query
+      - count
+    properties:
+      action:
+        type: string
+        const: search
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      results:
+        type: array
+        items:
+          $ref: "#/$defs/SearchResult"
+        description: Results.
+      query:
+        type: string
+        description: Query.
+      count:
+        type: number
+        description: Count.

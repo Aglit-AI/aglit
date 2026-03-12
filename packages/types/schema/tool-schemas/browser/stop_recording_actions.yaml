@@ -1,0 +1,22 @@
+$defs:
+  P1BrowserStopRecordingActionsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stop_recording_actions
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserStopRecordingActionsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stop_recording_actions
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

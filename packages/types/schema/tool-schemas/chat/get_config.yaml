@@ -1,0 +1,53 @@
+$defs:
+  P1ChatGetConfigInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: get_config
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent id.
+  P1ChatGetConfigOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - agentId
+    properties:
+      action:
+        type: string
+        const: get_config
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      preferences:
+        type: object
+        additionalProperties: true
+        properties:
+          showBrowserStream:
+            type: boolean
+            description: Show browser stream.
+          showTerminalStream:
+            type: boolean
+            description: Show terminal stream.
+          hideToolUse:
+            type: boolean
+            description: Hide tool use.
+        description: Preferences.
+      requireApiKey:
+        type: boolean
+        description: Require API key.
+      customThemeCss:
+        type: string
+        description: Custom theme css.

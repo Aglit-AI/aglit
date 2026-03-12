@@ -1,0 +1,32 @@
+$defs:
+  P1DesktopFocusInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: focus
+      appId:
+        type: string
+      appName:
+        type: string
+      windowTitle:
+        type: string
+      windowId:
+        oneOf:
+          - type: string
+          - type: number
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopFocusOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: focus
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,88 @@
+p1_browser:
+  displayName: Browser
+  description: Automate browser sessions. If page HTML is captured (index.html), use core file reader tools to inspect layout.
+  x_aglit_ai_autoexecute:
+    - list
+    - list_history
+    - list_tabs
+    - view
+    - view_logs
+    - query_dom
+    - scroll
+    - check_download_progress
+  inputSchema:
+    oneOf:
+      - $ref: ./navigate.yaml#/$defs/P1BrowserNavigateInput
+      - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
+      - $ref: ./list.yaml#/$defs/P1BrowserListInput
+      - $ref: ./view.yaml#/$defs/P1BrowserViewInput
+      - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
+      - $ref: ./query_dom.yaml#/$defs/P1BrowserQueryDomInput
+      - $ref: ./add_script.yaml#/$defs/P1BrowserAddScriptInput
+      - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
+      - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
+      - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+      - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
+      - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
+      - $ref: ./open_tab.yaml#/$defs/P1BrowserOpenTabInput
+      - $ref: ./close_tab.yaml#/$defs/P1BrowserCloseTabInput
+      - $ref: ./switch_tab.yaml#/$defs/P1BrowserSwitchTabInput
+      - $ref: ./click.yaml#/$defs/P1BrowserClickInput
+      - $ref: ./scroll.yaml#/$defs/P1BrowserScrollInput
+      - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
+      - $ref: ./view_logs.yaml#/$defs/P1BrowserViewLogsInput
+      - $ref: ./select_file.yaml#/$defs/P1BrowserSelectFileInput
+      - $ref: ./download_file.yaml#/$defs/P1BrowserDownloadFileInput
+      - $ref: ./check_download_progress.yaml#/$defs/P1BrowserCheckDownloadProgressInput
+    discriminator:
+      propertyName: action
+      mapping:
+        navigate: ./navigate.yaml#/$defs/P1BrowserNavigateInput
+        attach_debugger: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerInput
+        list: ./list.yaml#/$defs/P1BrowserListInput
+        view: ./view.yaml#/$defs/P1BrowserViewInput
+        execute_javascript: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptInput
+        query_dom: ./query_dom.yaml#/$defs/P1BrowserQueryDomInput
+        add_script: ./add_script.yaml#/$defs/P1BrowserAddScriptInput
+        update_script: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
+        start_recording_actions: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
+        stop_recording_actions: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+        list_tabs: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
+        list_history: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
+        open_tab: ./open_tab.yaml#/$defs/P1BrowserOpenTabInput
+        close_tab: ./close_tab.yaml#/$defs/P1BrowserCloseTabInput
+        switch_tab: ./switch_tab.yaml#/$defs/P1BrowserSwitchTabInput
+        click: ./click.yaml#/$defs/P1BrowserClickInput
+        scroll: ./scroll.yaml#/$defs/P1BrowserScrollInput
+        type_text: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
+        view_logs: ./view_logs.yaml#/$defs/P1BrowserViewLogsInput
+        select_file: ./select_file.yaml#/$defs/P1BrowserSelectFileInput
+        download_file: ./download_file.yaml#/$defs/P1BrowserDownloadFileInput
+        check_download_progress: ./check_download_progress.yaml#/$defs/P1BrowserCheckDownloadProgressInput
+  outputSchema:
+    oneOf:
+      - $ref: ./navigate.yaml#/$defs/P1BrowserNavigateOutput
+      - $ref: ./attach_debugger.yaml#/$defs/P1BrowserAttachDebuggerOutput
+      - $ref: ./list.yaml#/$defs/P1BrowserListOutput
+      - $ref: ./view.yaml#/$defs/P1BrowserViewOutput
+      - $ref: ./execute_javascript.yaml#/$defs/P1BrowserExecuteJavascriptOutput
+      - $ref: ./query_dom.yaml#/$defs/P1BrowserQueryDomOutput
+      - $ref: ./add_script.yaml#/$defs/P1BrowserAddScriptOutput
+      - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptOutput
+      - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsOutput
+      - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsOutput
+      - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsOutput
+      - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryOutput
+      - $ref: ./open_tab.yaml#/$defs/P1BrowserOpenTabOutput
+      - $ref: ./close_tab.yaml#/$defs/P1BrowserCloseTabOutput
+      - $ref: ./switch_tab.yaml#/$defs/P1BrowserSwitchTabOutput
+      - $ref: ./click.yaml#/$defs/P1BrowserClickOutput
+      - $ref: ./scroll.yaml#/$defs/P1BrowserScrollOutput
+      - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextOutput
+      - $ref: ./view_logs.yaml#/$defs/P1BrowserViewLogsOutput
+      - $ref: ./select_file.yaml#/$defs/P1BrowserSelectFileOutput
+      - $ref: ./download_file.yaml#/$defs/P1BrowserDownloadFileOutput
+      - $ref: ./check_download_progress.yaml#/$defs/P1BrowserCheckDownloadProgressOutput
+      - $ref: ./error.yaml#/$defs/P1BrowserErrorOutput
+    discriminator:
+      propertyName: action

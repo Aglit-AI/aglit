@@ -1,0 +1,36 @@
+$defs:
+  P1SystemExpandLiveStreamInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - stream_id
+    properties:
+      action:
+        type: string
+        const: expand_live_stream
+        description: Action to perform.
+      stream_id:
+        type: string
+        description: The ID of the live stream.
+  P1SystemExpandLiveStreamOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: expand_live_stream
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      stream_id:
+        type: string
+        description: The stream ID that was expanded.
+      message:
+        type: string
+        description: Status message.
+    required:
+      - action
+      - success
+      - stream_id
+    additionalProperties: false

@@ -1,0 +1,46 @@
+$defs:
+  P1ApprovalsApproveAllInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: approve_all
+        description: Action to perform.
+      reason:
+        type: string
+        description: Optional reason extracted from user's voice.
+      sessionId:
+        type: string
+        description: Session ID to approve all pending.
+      skipTouchId:
+        type: boolean
+        description: Skip Touch ID prompt (UI already validated).
+  P1ApprovalsApproveAllOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: approve_all
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      approvedCount:
+        type: integer
+        description: Approved count.
+      approvedTools:
+        type: array
+        items:
+          type: string
+        description: Approved tools.
+      message:
+        type: string
+        description: Message.
+    required:
+      - action
+      - success
+      - approvedCount
+    additionalProperties: false

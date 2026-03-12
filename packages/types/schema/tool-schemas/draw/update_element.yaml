@@ -1,0 +1,22 @@
+$defs:
+  P1DrawUpdateElementInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_element
+    required:
+      - action
+    additionalProperties: true
+  P1DrawUpdateElementOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_element
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

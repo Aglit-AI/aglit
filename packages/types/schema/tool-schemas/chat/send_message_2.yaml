@@ -1,0 +1,62 @@
+$defs:
+  P1ChatSendMessage2Input:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - agent_id
+      - audio_path
+    properties:
+      action:
+        type: string
+        const: send_message
+        description: Action to perform.
+      audio_path:
+        type: string
+        description: Local WAV path.
+      wake_word:
+        type: string
+        description: Expected wake word.
+      record_conversation_audio:
+        type: boolean
+        description: Record assistant audio.
+      include_input_audio:
+        type: boolean
+        description: Include input audio.
+      simulate_realtime:
+        type: boolean
+        description: Stream in real time.
+      agent_id:
+        type: string
+        description: Agent id.
+      session_id:
+        type: string
+        description: Session id (omit for new).
+      create_session_id:
+        type: string
+        description: Preferred session id to use when creating a new chat.
+      provider:
+        type: string
+        description: Provider override.
+      context:
+        type: string
+        description: Hidden context.
+      enable_agent_mode:
+        type: boolean
+        description: Enable autopilot.
+      await_response:
+        type: boolean
+        description: Wait for response.
+      await_final_message:
+        type: boolean
+        description: Wait for respond_to_user.
+      focus:
+        type: boolean
+        default: true
+        description: Open/focus the chat session UI when true. Defaults to true.
+      mode:
+        type: string
+        enum:
+          - text
+          - voice
+        description: When focus=true, open the chat in this mode (default text).

@@ -1,0 +1,22 @@
+$defs:
+  P1AglitImportLocalInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: import_local
+    required:
+      - action
+    additionalProperties: true
+  P1AglitImportLocalOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: import_local
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

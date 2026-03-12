@@ -1,0 +1,31 @@
+$defs:
+  P1DesktopKeyInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: key
+      key:
+        type: string
+      keys:
+        type: array
+        items:
+          type: string
+      appId:
+        type: string
+    required:
+      - action
+      - appId
+    additionalProperties: true
+  P1DesktopKeyOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: key
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

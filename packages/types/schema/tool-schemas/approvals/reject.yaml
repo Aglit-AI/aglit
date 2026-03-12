@@ -1,0 +1,47 @@
+$defs:
+  P1ApprovalsRejectInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - reason
+    properties:
+      action:
+        type: string
+        const: reject
+        description: Action to perform.
+      toolExecutionId:
+        type: string
+        description: The ID of the pending tool.
+      reason:
+        type: string
+        description: The reason for rejection extracted from.
+      sessionId:
+        type: string
+        description: Session ID where the tool is.
+  P1ApprovalsRejectOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: reject
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      toolExecutionId:
+        type: string
+        description: Tool execution ID.
+      toolName:
+        type: string
+        description: Tool name.
+      reason:
+        type: string
+        description: Reason.
+      message:
+        type: string
+        description: Message.
+    required:
+      - action
+      - success
+    additionalProperties: false

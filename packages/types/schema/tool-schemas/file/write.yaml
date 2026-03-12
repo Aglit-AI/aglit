@@ -1,0 +1,28 @@
+$defs:
+  P1FileWriteInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: write
+      file_path:
+        type: string
+      content:
+        type: string
+    required:
+      - action
+      - file_path
+      - content
+    additionalProperties: true
+  P1FileWriteOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: write
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

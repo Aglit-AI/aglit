@@ -1,0 +1,16 @@
+$defs:
+  P1ImageStatusInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: status
+      comfyRoot:
+        type: string
+      pythonPath:
+        type: string
+      port:
+        type: integer

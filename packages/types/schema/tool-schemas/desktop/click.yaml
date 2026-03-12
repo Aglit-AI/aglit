@@ -1,0 +1,31 @@
+$defs:
+  P1DesktopClickInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: click
+      appId:
+        type: string
+      x:
+        type: number
+      y:
+        type: number
+    required:
+      - action
+      - appId
+      - x
+      - y
+    additionalProperties: true
+  P1DesktopClickOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: click
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

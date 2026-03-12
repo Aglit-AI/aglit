@@ -1,0 +1,91 @@
+p1_model:
+  displayName: Model
+  description: Manage custom model providers and models.
+  inputSchema:
+    $defs:
+      Header:
+        type: object
+        properties:
+          name:
+            type: string
+            description: Name.
+          value:
+            type: string
+            description: Value.
+        additionalProperties: false
+      ProviderTransport:
+        type: object
+        properties:
+          type:
+            type: string
+            enum:
+              - stdout
+              - stdio
+            description: Type.
+          url:
+            type: string
+            description: URL for stdout transport.
+          command:
+            type: string
+            description: Command for stdio transport.
+          args:
+            type: array
+            items:
+              type: string
+            description: Arguments for stdio transport.
+          env:
+            type: object
+            additionalProperties:
+              type: string
+            description: Environment variables for stdio transport.
+          cwd:
+            type: string
+            description: Working directory for stdio transport.
+          headers:
+            type: array
+            items:
+              $ref: "#/$defs/Header"
+            description: Headers for stdout transport.
+        additionalProperties: false
+    oneOf:
+      - $ref: ./list_providers.yaml#/$defs/P1ModelListProvidersInput
+      - $ref: ./get_provider.yaml#/$defs/P1ModelGetProviderInput
+      - $ref: ./register_provider.yaml#/$defs/P1ModelRegisterProviderInput
+      - $ref: ./update_provider.yaml#/$defs/P1ModelUpdateProviderInput
+      - $ref: ./delete_provider.yaml#/$defs/P1ModelDeleteProviderInput
+      - $ref: ./list_models.yaml#/$defs/P1ModelListModelsInput
+      - $ref: ./get_model.yaml#/$defs/P1ModelGetModelInput
+      - $ref: ./register_model.yaml#/$defs/P1ModelRegisterModelInput
+      - $ref: ./update_model.yaml#/$defs/P1ModelUpdateModelInput
+      - $ref: ./delete_model.yaml#/$defs/P1ModelDeleteModelInput
+      - $ref: ./test.yaml#/$defs/P1ModelTestInput
+    discriminator:
+      propertyName: action
+      mapping:
+        list_providers: ./list_providers.yaml#/$defs/P1ModelListProvidersInput
+        get_provider: ./get_provider.yaml#/$defs/P1ModelGetProviderInput
+        register_provider: ./register_provider.yaml#/$defs/P1ModelRegisterProviderInput
+        update_provider: ./update_provider.yaml#/$defs/P1ModelUpdateProviderInput
+        delete_provider: ./delete_provider.yaml#/$defs/P1ModelDeleteProviderInput
+        list_models: ./list_models.yaml#/$defs/P1ModelListModelsInput
+        get_model: ./get_model.yaml#/$defs/P1ModelGetModelInput
+        register_model: ./register_model.yaml#/$defs/P1ModelRegisterModelInput
+        update_model: ./update_model.yaml#/$defs/P1ModelUpdateModelInput
+        delete_model: ./delete_model.yaml#/$defs/P1ModelDeleteModelInput
+        test: ./test.yaml#/$defs/P1ModelTestInput
+  outputSchema:
+    oneOf:
+      - $ref: ./list_providers.yaml#/$defs/P1ModelListProvidersOutput
+      - $ref: ./get_provider.yaml#/$defs/P1ModelGetProviderOutput
+      - $ref: ./register_provider.yaml#/$defs/P1ModelRegisterProviderOutput
+      - $ref: ./update_provider.yaml#/$defs/P1ModelUpdateProviderOutput
+      - $ref: ./delete_provider.yaml#/$defs/P1ModelDeleteProviderOutput
+      - $ref: ./list_models.yaml#/$defs/P1ModelListModelsOutput
+      - $ref: ./get_model.yaml#/$defs/P1ModelGetModelOutput
+      - $ref: ./register_model.yaml#/$defs/P1ModelRegisterModelOutput
+      - $ref: ./update_model.yaml#/$defs/P1ModelUpdateModelOutput
+      - $ref: ./delete_model.yaml#/$defs/P1ModelDeleteModelOutput
+      - $ref: ./test.yaml#/$defs/P1ModelTestOutput
+      - $ref: ./error.yaml#/$defs/P1ModelErrorOutput
+    discriminator:
+      propertyName: action

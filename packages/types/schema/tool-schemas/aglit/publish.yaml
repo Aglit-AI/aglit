@@ -1,0 +1,25 @@
+$defs:
+  P1AglitPublishInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: publish
+      referenceId:
+        type: string
+    required:
+      - action
+      - referenceId
+    additionalProperties: true
+  P1AglitPublishOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: publish
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

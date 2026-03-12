@@ -1,0 +1,74 @@
+$defs:
+  P1SystemListDeepLinksInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list_deep_links
+        description: List allowlisted deep-link patterns for in-app navigation help.
+  P1SystemListDeepLinksOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_deep_links
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      count:
+        type: integer
+        description: Number of deep-link patterns.
+      disallowsCreatingNewChat:
+        type: boolean
+        description: Always true. Registry cannot launch new chats.
+      patterns:
+        type: array
+        description: Allowlisted deep-link patterns.
+        items:
+          type: object
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+            title:
+              type: string
+            description:
+              type: string
+            template:
+              type: string
+            disallowsCreatingNewChat:
+              type: boolean
+            params:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                properties:
+                  name:
+                    type: string
+                  required:
+                    type: boolean
+                  description:
+                    type: string
+                required:
+                  - name
+                  - required
+                  - description
+          required:
+            - id
+            - title
+            - description
+            - template
+            - disallowsCreatingNewChat
+            - params
+    required:
+      - action
+      - success
+      - count
+      - patterns
+      - disallowsCreatingNewChat
+    additionalProperties: false

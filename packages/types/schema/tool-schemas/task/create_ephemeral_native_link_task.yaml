@@ -1,0 +1,67 @@
+$defs:
+  P1TaskCreateEphemeralNativeLinkTaskInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - url
+    properties:
+      action:
+        type: string
+        const: create_ephemeral_native_link_task
+        description: Action to perform.
+      url:
+        type: string
+        description: Absolute URL to open in the native browser when the task runs.
+      title:
+        type: string
+        description: Optional title shown on the task card/pill.
+      description:
+        type: string
+        description: Optional short summary shown with the task.
+      imageUrl:
+        type: string
+        description: Optional preview image URL shown on the task card/pill.
+      source:
+        type: string
+        description: Optional source label (for example NYTimes, The Verge).
+      topic:
+        type: string
+        description: Optional topic label (for example news, weather, shopping, entertainment).
+      expiresAt:
+        type: string
+        description: Optional explicit expiry timestamp (ISO 8601).
+      expiresInMinutes:
+        type: number
+        description: Optional expiry offset in minutes (defaults to 1440).
+      openNow:
+        type: boolean
+        description: If true, run the task immediately after creating it.
+  P1TaskCreateEphemeralNativeLinkTaskOutput:
+    type: object
+    required:
+      - success
+      - taskId
+      - action
+    properties:
+      action:
+        type: string
+        const: create_ephemeral_native_link_task
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      taskId:
+        type: string
+        description: Task ID.
+      runId:
+        type: string
+        description: Run ID when openNow=true.
+      expiresAt:
+        type: string
+        description: ISO expiry timestamp for this ephemeral task.
+      task:
+        $ref: "#/$defs/TaskDef"
+        description: Task.
+    additionalProperties: false

@@ -1,0 +1,18 @@
+$defs:
+  P1VideoStopInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: stop
+        description: Stop ComfyUI process.
+      port:
+        type: integer
+        default: 8188
+        description: ComfyUI HTTP port.
+      pid:
+        type: integer
+        description: Optional explicit process id.

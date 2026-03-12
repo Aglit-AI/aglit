@@ -1,0 +1,36 @@
+$defs:
+  P1ToolGetInput:
+    type: object
+    required:
+      - action
+      - toolId
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      toolId:
+        type: string
+        description: Tool ID to retrieve.
+      version:
+        type: number
+        description: Tool version.
+    additionalProperties: false
+  P1ToolGetOutput:
+    type: object
+    required:
+      - action
+      - success
+    properties:
+      action:
+        type: string
+        const: get
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      tool:
+        $ref: "#/$defs/CustomToolRecordDef"
+        description: Tool record.
+    additionalProperties: false

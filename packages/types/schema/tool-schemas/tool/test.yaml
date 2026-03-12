@@ -1,0 +1,60 @@
+$defs:
+  P1ToolTestInput:
+    type: object
+    required:
+      - action
+      - toolId
+    properties:
+      action:
+        type: string
+        const: test
+        description: Action to perform.
+      toolId:
+        type: string
+        description: Tool ID to test.
+      commitId:
+        type: string
+        description: Git commit ID for versioned test.
+      toolDefinition:
+        $ref: "#/$defs/ToolDefinitionDef"
+        description: Tool definition.
+      testAction:
+        type: string
+        description: Action/command to pass to tool.
+      args:
+        type: object
+        description: Arguments for tool test.
+      timeout:
+        type: number
+        description: Test timeout in ms.
+    additionalProperties: false
+  P1ToolTestOutput:
+    type: object
+    required:
+      - action
+      - success
+    properties:
+      action:
+        type: string
+        const: test
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      toolId:
+        type: string
+        description: Tool ID.
+      exitCode:
+        type: number
+        description: Test exit code.
+      stdout:
+        type: string
+        description: Test stdout.
+      stderr:
+        type: string
+        description: Test stderr.
+      executionTime:
+        type: number
+        description: Test execution time in ms.
+    additionalProperties: false

@@ -1,0 +1,35 @@
+$defs:
+  P1TerminalChangeDirectoryInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: change_directory
+      path:
+        type: string
+    required:
+      - action
+      - path
+    additionalProperties: true
+  P1TerminalChangeDirectoryOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: change_directory
+      success:
+        type: boolean
+      windowId:
+        type: string
+      workingDirectory:
+        type: string
+      shell:
+        type: string
+      output:
+        type: string
+      exitCode:
+        type: integer
+    required:
+      - success
+      - action
+    additionalProperties: true

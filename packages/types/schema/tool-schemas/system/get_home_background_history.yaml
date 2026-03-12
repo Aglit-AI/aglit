@@ -1,0 +1,56 @@
+$defs:
+  P1SystemGetHomeBackgroundHistoryInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_home_background_history
+        description: Read recent processed background-photo/tool combinations for an agent.
+      agentId:
+        type: string
+        description: Target agent ID (defaults to current context).
+      originalPhotoFilePath:
+        type: string
+        description: Optional source photo path filter.
+      provider:
+        type: string
+        description: Optional provider filter.
+      toolName:
+        type: string
+        description: Optional producing tool filter, for example custom_web_chatgpt.
+      limit:
+        type: number
+        minimum: 1
+        description: Optional maximum number of history entries to return.
+  P1SystemGetHomeBackgroundHistoryOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_home_background_history
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      hasBeenProcessed:
+        type: boolean
+        description: Whether any matching history entries were found.
+      count:
+        type: number
+        description: Number of history entries returned.
+      entries:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+    required:
+      - action
+      - success
+      - agentId
+    additionalProperties: false

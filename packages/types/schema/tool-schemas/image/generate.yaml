@@ -1,0 +1,49 @@
+$defs:
+  P1ImageGenerateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - prompt
+    properties:
+      action:
+        type: string
+        const: generate
+      prompt:
+        type: string
+      imagePath:
+        type: string
+        description: ComfyUI only. Optional reference image to guide generation.
+      outputPath:
+        type: string
+      filenamePrefix:
+        type: string
+        description: ComfyUI only. SaveImage prefix.
+      width:
+        type: integer
+      height:
+        type: integer
+      steps:
+        type: integer
+      guidance:
+        type: number
+        description: ComfyUI only. CFG scale.
+      seed:
+        type: integer
+      quantize:
+        type: integer
+        description: mflux only. Quantization level (e.g. 8).
+      timeoutMs:
+        type: integer
+      comfyRoot:
+        type: string
+      pythonPath:
+        type: string
+      port:
+        type: integer
+      headed:
+        type: boolean
+      startupTimeoutMs:
+        type: integer
+      forceInstallRequirements:
+        type: boolean

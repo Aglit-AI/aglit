@@ -1,0 +1,238 @@
+p1_mcp:
+  displayName: MCP
+  description: Manage MCP (Model Context Protocol) servers.
+  x_aglit_ai_autoexecute:
+    - search
+  inputSchema:
+    $defs:
+      CliConfigDef:
+        type: object
+        properties:
+          provider:
+            type: string
+            enum:
+              - codex
+              - claude
+            description: Provider.
+          command:
+            type: string
+            description: Command.
+          args:
+            type: array
+            items:
+              type: string
+            description: Args.
+          env:
+            type: object
+            additionalProperties:
+              type: string
+            description: Env.
+          projectPath:
+            type: string
+            description: Project path.
+        additionalProperties: false
+    oneOf:
+      - $ref: ./search.yaml#/$defs/P1McpSearchInput
+      - $ref: ./integrate.yaml#/$defs/P1McpIntegrateInput
+      - $ref: ./list.yaml#/$defs/P1McpListInput
+      - $ref: ./get.yaml#/$defs/P1McpGetInput
+      - $ref: ./create.yaml#/$defs/P1McpCreateInput
+      - $ref: ./delete.yaml#/$defs/P1McpDeleteInput
+      - $ref: ./status.yaml#/$defs/P1McpStatusInput
+      - $ref: ./status_summary.yaml#/$defs/P1McpStatusSummaryInput
+      - $ref: ./oauth.yaml#/$defs/P1McpOauthInput
+      - $ref: ./reconnect.yaml#/$defs/P1McpReconnectInput
+    discriminator:
+      propertyName: action
+      mapping:
+        search: ./search.yaml#/$defs/P1McpSearchInput
+        integrate: ./integrate.yaml#/$defs/P1McpIntegrateInput
+        list: ./list.yaml#/$defs/P1McpListInput
+        get: ./get.yaml#/$defs/P1McpGetInput
+        create: ./create.yaml#/$defs/P1McpCreateInput
+        delete: ./delete.yaml#/$defs/P1McpDeleteInput
+        status: ./status.yaml#/$defs/P1McpStatusInput
+        status_summary: ./status_summary.yaml#/$defs/P1McpStatusSummaryInput
+        oauth: ./oauth.yaml#/$defs/P1McpOauthInput
+        reconnect: ./reconnect.yaml#/$defs/P1McpReconnectInput
+  outputSchema:
+    $defs:
+      McpServerSearchResult:
+        type: object
+        properties:
+          name:
+            type: string
+            description: Name.
+          url:
+            type: string
+            description: URL.
+          description:
+            type: string
+            description: Description.
+          source:
+            type: string
+            description: Source.
+          connectionType:
+            type: string
+            description: Connection type.
+          requiresAuth:
+            type: boolean
+            description: Requires auth.
+          categories:
+            type: array
+            items:
+              type: string
+            description: Categories.
+        additionalProperties: false
+      McpToolDef:
+        type: object
+        properties:
+          name:
+            type: string
+            description: Name.
+          description:
+            type: string
+            description: Description.
+        additionalProperties: false
+      CliConfigDef:
+        type: object
+        properties:
+          provider:
+            type: string
+            enum:
+              - codex
+              - claude
+            description: Provider.
+          command:
+            type: string
+            description: Command.
+          args:
+            type: array
+            items:
+              type: string
+            description: Args.
+          env:
+            type: object
+            additionalProperties:
+              type: string
+            description: Env.
+          projectPath:
+            type: string
+            description: Project path.
+        additionalProperties: false
+      McpProviderDef:
+        type: object
+        required:
+          - id
+          - name
+          - requiresAuth
+          - status
+        properties:
+          id:
+            type: string
+            description: ID.
+          name:
+            type: string
+            description: Name.
+          description:
+            type: string
+            description: Description.
+          url:
+            type: string
+            description: URL.
+          version:
+            type: string
+            description: Version.
+          status:
+            type: string
+            enum:
+              - connected
+              - disconnected
+              - error
+              - authenticating
+            description: Status.
+          requiresAuth:
+            type: boolean
+            description: Requires auth.
+          authType:
+            type: string
+            enum:
+              - oauth
+              - api_key
+              - basic
+              - none
+            description: Auth type.
+          lastConnected:
+            type: string
+            description: Last connected.
+          errorMessage:
+            type: string
+            description: Error message.
+          capabilities:
+            type: array
+            items:
+              type: string
+            description: Capabilities.
+          connectionType:
+            type: string
+            enum:
+              - http
+              - sse
+              - streamable-http
+              - stdio
+            description: Connection type.
+          tools:
+            type: array
+            items:
+              $ref: "#/$defs/McpToolDef"
+            description: Tools.
+          cliConfig:
+            $ref: "#/$defs/CliConfigDef"
+            description: Cli config.
+          source:
+            type: string
+            description: Source.
+        additionalProperties: false
+      McpStatusSummaryDef:
+        type: object
+        properties:
+          total:
+            type: number
+            description: Total.
+          connected:
+            type: number
+            description: Connected.
+          disconnected:
+            type: number
+            description: Disconnected.
+          errors:
+            type: number
+            description: Errors.
+          authenticating:
+            type: number
+            description: Authenticating.
+        additionalProperties: false
+      McpConnectionStatusDef:
+        type: object
+        properties:
+          status:
+            type: string
+            description: Status.
+          message:
+            type: string
+            description: Message.
+        additionalProperties: false
+    oneOf:
+      - $ref: ./search.yaml#/$defs/P1McpSearchOutput
+      - $ref: ./integrate.yaml#/$defs/P1McpIntegrateOutput
+      - $ref: ./list.yaml#/$defs/P1McpListOutput
+      - $ref: ./get.yaml#/$defs/P1McpGetOutput
+      - $ref: ./create.yaml#/$defs/P1McpCreateOutput
+      - $ref: ./delete.yaml#/$defs/P1McpDeleteOutput
+      - $ref: ./status.yaml#/$defs/P1McpStatusOutput
+      - $ref: ./status_summary.yaml#/$defs/P1McpStatusSummaryOutput
+      - $ref: ./oauth.yaml#/$defs/P1McpOauthOutput
+      - $ref: ./reconnect.yaml#/$defs/P1McpReconnectOutput
+      - $ref: ./error.yaml#/$defs/P1McpErrorOutput
+    discriminator:
+      propertyName: action

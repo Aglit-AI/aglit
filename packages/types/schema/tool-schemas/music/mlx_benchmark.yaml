@@ -1,0 +1,23 @@
+$defs:
+  P1MusicMlxBenchmarkInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: mlx_benchmark
+        description: Run a strict MLX (Metal) GPU benchmark. Fails if MLX is not using the GPU.
+      size:
+        type: integer
+        minimum: 256
+        maximum: 8192
+        default: 2048
+        description: Square matrix dimension for the matmul benchmark.
+      iterations:
+        type: integer
+        minimum: 5
+        maximum: 500
+        default: 50
+        description: Number of timed iterations.

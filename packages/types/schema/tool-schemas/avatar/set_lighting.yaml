@@ -1,0 +1,22 @@
+$defs:
+  P1AvatarSetLightingInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: set_lighting
+    required:
+      - action
+    additionalProperties: true
+  P1AvatarSetLightingOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: set_lighting
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

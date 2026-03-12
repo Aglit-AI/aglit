@@ -1,0 +1,22 @@
+$defs:
+  P1CameraCaptureInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: capture
+    required:
+      - action
+    additionalProperties: true
+  P1CameraCaptureOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: capture
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

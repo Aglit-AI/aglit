@@ -1,0 +1,23 @@
+p1_image:
+  displayName: Image
+  description: |
+    Local image generation/editing/upscaling.
+    Backends:
+      - macOS Apple Silicon: uses mflux (MLX) for generate/inpaint/upscale.
+      - Windows/Linux: uses local ComfyUI for generate/inpaint/upscale.
+
+    Tip for macOS (16GB unified memory): prefer smaller images (e.g. 256x384) and fewer steps (2), then upscale if needed.
+  categories:
+    - App
+    - Image
+  inputSchema:
+    oneOf:
+      - $ref: ./status.yaml#/$defs/P1ImageStatusInput
+      - $ref: ./load.yaml#/$defs/P1ImageLoadInput
+      - $ref: ./unload.yaml#/$defs/P1ImageUnloadInput
+      - $ref: ./generate.yaml#/$defs/P1ImageGenerateInput
+      - $ref: ./inpaint.yaml#/$defs/P1ImageInpaintInput
+      - $ref: ./upscale.yaml#/$defs/P1ImageUpscaleInput
+  outputSchema:
+    type: object
+    additionalProperties: true

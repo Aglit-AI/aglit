@@ -1,0 +1,41 @@
+$defs:
+  P1AgentCompareVersionsInput:
+    type: object
+    required:
+      - action
+      - agentId
+      - fromVersion
+      - toVersion
+    properties:
+      action:
+        type: string
+        const: compare_versions
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+      fromVersion:
+        type: number
+        description: Source version number.
+      toVersion:
+        type: number
+        description: Target version number.
+    additionalProperties: false
+  P1AgentCompareVersionsOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: compare_versions
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      delta:
+        $ref: "#/$defs/P1AgentVersionDelta"
+        description: Delta.
+    additionalProperties: false

@@ -1,0 +1,13 @@
+$defs:
+  P1DevicePrintersInput:
+    type: object
+    properties:
+      device:
+        type: string
+        const: printers
+      action:
+        type: string
+    required:
+      - device
+      - action
+    additionalProperties: true

@@ -1,0 +1,22 @@
+$defs:
+  P1BrowserStartRecordingActionsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start_recording_actions
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserStartRecordingActionsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start_recording_actions
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

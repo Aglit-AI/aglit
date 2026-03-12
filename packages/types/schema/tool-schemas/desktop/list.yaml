@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopListInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopListOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

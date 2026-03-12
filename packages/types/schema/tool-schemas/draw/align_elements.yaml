@@ -1,0 +1,22 @@
+$defs:
+  P1DrawAlignElementsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: align_elements
+    required:
+      - action
+    additionalProperties: true
+  P1DrawAlignElementsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: align_elements
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

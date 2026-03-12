@@ -1,0 +1,22 @@
+$defs:
+  P1AvatarListAvatarsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_avatars
+    required:
+      - action
+    additionalProperties: true
+  P1AvatarListAvatarsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_avatars
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

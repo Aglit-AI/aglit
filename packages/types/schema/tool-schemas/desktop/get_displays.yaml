@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopGetDisplaysInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_displays
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopGetDisplaysOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_displays
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

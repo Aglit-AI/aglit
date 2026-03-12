@@ -1,0 +1,22 @@
+$defs:
+  P1BrowserListHistoryInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_history
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserListHistoryOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_history
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

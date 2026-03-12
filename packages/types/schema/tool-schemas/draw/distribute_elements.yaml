@@ -1,0 +1,22 @@
+$defs:
+  P1DrawDistributeElementsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: distribute_elements
+    required:
+      - action
+    additionalProperties: true
+  P1DrawDistributeElementsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: distribute_elements
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

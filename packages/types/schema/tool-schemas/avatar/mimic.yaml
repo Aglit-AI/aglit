@@ -1,0 +1,33 @@
+$defs:
+  P1AvatarMimicInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: mimic
+      mimicMode:
+        type: string
+        enum:
+          - start
+          - stop
+          - record
+          - playback
+          - list_recordings
+          - delete_recording
+          - import_recording
+    required:
+      - action
+      - mimicMode
+    additionalProperties: true
+  P1AvatarMimicOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: mimic
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

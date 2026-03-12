@@ -1,0 +1,52 @@
+$defs:
+  P1McpSearchInput:
+    type: object
+    required:
+      - action
+      - query
+    properties:
+      action:
+        type: string
+        const: search
+        description: Action to perform.
+      query:
+        type: string
+        description: Search query for servers.
+      registry:
+        type: string
+        enum:
+          - all
+          - claude
+          - rube
+          - github
+        description: Registry to search.
+      limit:
+        type: number
+        description: Maximum number of results.
+    additionalProperties: false
+  P1McpSearchOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: search
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      servers:
+        type: array
+        items:
+          $ref: "#/$defs/McpServerSearchResult"
+        description: List of MCP servers found.
+      totalResults:
+        type: number
+        description: Total results found.
+      searchQuery:
+        type: string
+        description: Search query used.
+    additionalProperties: false

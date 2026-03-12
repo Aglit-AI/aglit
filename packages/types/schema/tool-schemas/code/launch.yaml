@@ -1,0 +1,64 @@
+$defs:
+  P1CodeLaunchInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: launch
+      provider:
+        type: string
+        enum:
+          - claude
+          - codex
+          - gemini
+      projectPath:
+        type: string
+      task:
+        type: string
+    required:
+      - provider
+      - projectPath
+      - task
+    additionalProperties: true
+  P1CodeLaunchOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: launch
+      success:
+        type: boolean
+      provider:
+        type: string
+        enum:
+          - claude
+          - codex
+          - gemini
+      projectPath:
+        type: string
+      terminalId:
+        oneOf:
+          - type: string
+          - type: number
+      streamId:
+        type: string
+      codeSessionId:
+        type: string
+      oneshot:
+        type: boolean
+      mode:
+        type: string
+        enum:
+          - oneshot
+          - interactive
+    required:
+      - action
+      - success
+      - provider
+      - projectPath
+      - terminalId
+      - streamId
+      - codeSessionId
+      - oneshot
+      - mode
+    additionalProperties: true

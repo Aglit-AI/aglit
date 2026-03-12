@@ -1,0 +1,32 @@
+p1_camera:
+  displayName: Camera
+  description: Access the user's camera to see their physical environment — objects they are holding, their surroundings, or anything in the real world. Use 'capture' to start a camera feed. Use 'view' to retrieve the latest captured frame. Use this tool when the user asks about something physical (e.g. 'what is this?', 'look at this', 'what am I holding?').
+  x_aglit_ai_autoexecute:
+    - list
+    - view
+  inputSchema:
+    oneOf:
+      - $ref: ./list.yaml#/$defs/P1CameraListInput
+      - $ref: ./view.yaml#/$defs/P1CameraViewInput
+      - $ref: ./capture.yaml#/$defs/P1CameraCaptureInput
+      - $ref: ./update.yaml#/$defs/P1CameraUpdateInput
+      - $ref: ./delete.yaml#/$defs/P1CameraDeleteInput
+    discriminator:
+      propertyName: action
+      mapping:
+        list: ./list.yaml#/$defs/P1CameraListInput
+        view: ./view.yaml#/$defs/P1CameraViewInput
+        capture: ./capture.yaml#/$defs/P1CameraCaptureInput
+        update: ./update.yaml#/$defs/P1CameraUpdateInput
+        delete: ./delete.yaml#/$defs/P1CameraDeleteInput
+  outputSchema:
+    oneOf:
+      - $ref: ./list.yaml#/$defs/P1CameraListOutput
+      - $ref: ./view.yaml#/$defs/P1CameraViewOutput
+      - $ref: ./capture.yaml#/$defs/P1CameraCaptureOutput
+      - $ref: ./update.yaml#/$defs/P1CameraUpdateOutput
+      - $ref: ./delete.yaml#/$defs/P1CameraDeleteOutput
+      - $ref: ./success.yaml#/$defs/P1CameraSuccessOutput
+      - $ref: ./error.yaml#/$defs/P1CameraErrorOutput
+    discriminator:
+      propertyName: action

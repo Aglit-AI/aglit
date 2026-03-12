@@ -1,0 +1,48 @@
+$defs:
+  P1ChatListInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent id filter.
+      limit:
+        type: number
+        description: Max results.
+      includeHidden:
+        type: boolean
+        description: Include hidden/ephemeral sessions.
+  P1ChatListOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - summaries
+      - totalCount
+      - lastScanTime
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      summaries:
+        type: array
+        items:
+          $ref: "#/$defs/P1ChatConversationSummary"
+        description: Summaries.
+      totalCount:
+        type: number
+        description: Total count.
+      lastScanTime:
+        type: string
+        description: Last scan time.

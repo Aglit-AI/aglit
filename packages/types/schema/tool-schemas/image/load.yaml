@@ -1,0 +1,41 @@
+$defs:
+  P1ImageLoadInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: load
+      quantize:
+        type: integer
+        description: mflux quantization level (e.g. 8). Lower is higher quality but uses more memory.
+      loadSeedvr2:
+        type: boolean
+        description: Also load the SeedVR2 upscaler into the worker.
+      warmup:
+        type: boolean
+        description: Run a small warmup inference to reduce next-call latency.
+      warmupWidth:
+        type: integer
+        description: Warmup image width (default 256).
+      warmupHeight:
+        type: integer
+        description: Warmup image height (default 256).
+      warmupSteps:
+        type: integer
+        description: Warmup steps (default 2; clamped to >=2).
+      comfyRoot:
+        type: string
+      pythonPath:
+        type: string
+      port:
+        type: integer
+      headed:
+        type: boolean
+        description: When true, opens the ComfyUI browser UI after starting.
+      startupTimeoutMs:
+        type: integer
+      forceInstallRequirements:
+        type: boolean

@@ -1,0 +1,25 @@
+$defs:
+  P1FileAnnotateInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: annotate
+      assetPath:
+        type: string
+    required:
+      - action
+      - assetPath
+    additionalProperties: true
+  P1FileAnnotateOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: annotate
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

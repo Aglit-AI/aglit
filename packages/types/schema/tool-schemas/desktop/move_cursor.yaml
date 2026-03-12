@@ -1,0 +1,28 @@
+$defs:
+  P1DesktopMoveCursorInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: move_cursor
+      x:
+        type: number
+      y:
+        type: number
+    required:
+      - action
+      - x
+      - y
+    additionalProperties: true
+  P1DesktopMoveCursorOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: move_cursor
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

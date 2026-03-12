@@ -1,0 +1,22 @@
+$defs:
+  P1AglitRegisterReferenceInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: register_reference
+    required:
+      - action
+    additionalProperties: true
+  P1AglitRegisterReferenceOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: register_reference
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

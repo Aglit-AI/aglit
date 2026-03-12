@@ -1,0 +1,33 @@
+$defs:
+  P1BrowserAddScriptInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: add_script
+      name:
+        type: string
+      code:
+        type: string
+      matches:
+        type: array
+        items:
+          type: string
+    required:
+      - action
+      - name
+      - code
+      - matches
+    additionalProperties: true
+  P1BrowserAddScriptOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: add_script
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

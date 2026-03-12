@@ -1,0 +1,37 @@
+p1_terminal:
+  displayName: Terminal
+  description: Terminal session management. Use 'query' action for read-only shell commands (ls, find, grep, git status) - it auto-executes without approval. Use 'type' for interactive or write commands. For file searches, prefer p1_file search action as it's faster.
+  x_aglit_ai_autoexecute:
+    - list
+    - change_directory
+    - query
+    - open
+  inputSchema:
+    oneOf:
+      - $ref: ./open.yaml#/$defs/P1TerminalOpenInput
+      - $ref: ./type.yaml#/$defs/P1TerminalTypeInput
+      - $ref: ./list.yaml#/$defs/P1TerminalListInput
+      - $ref: ./close.yaml#/$defs/P1TerminalCloseInput
+      - $ref: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryInput
+      - $ref: ./query.yaml#/$defs/P1TerminalQueryInput
+    discriminator:
+      propertyName: action
+      mapping:
+        open: ./open.yaml#/$defs/P1TerminalOpenInput
+        type: ./type.yaml#/$defs/P1TerminalTypeInput
+        list: ./list.yaml#/$defs/P1TerminalListInput
+        close: ./close.yaml#/$defs/P1TerminalCloseInput
+        change_directory: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryInput
+        query: ./query.yaml#/$defs/P1TerminalQueryInput
+  outputSchema:
+    oneOf:
+      - $ref: ./open.yaml#/$defs/P1TerminalOpenOutput
+      - $ref: ./type.yaml#/$defs/P1TerminalTypeOutput
+      - $ref: ./list.yaml#/$defs/P1TerminalListOutput
+      - $ref: ./close.yaml#/$defs/P1TerminalCloseOutput
+      - $ref: ./change_directory.yaml#/$defs/P1TerminalChangeDirectoryOutput
+      - $ref: ./query.yaml#/$defs/P1TerminalQueryOutput
+      - $ref: ./success.yaml#/$defs/P1TerminalSuccessOutput
+      - $ref: ./error.yaml#/$defs/P1TerminalErrorOutput
+    discriminator:
+      propertyName: action

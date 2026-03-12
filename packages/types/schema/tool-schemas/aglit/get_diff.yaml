@@ -1,0 +1,25 @@
+$defs:
+  P1AglitGetDiffInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_diff
+      referenceId:
+        type: string
+    required:
+      - action
+      - referenceId
+    additionalProperties: true
+  P1AglitGetDiffOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_diff
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

@@ -1,0 +1,21 @@
+p1_remote:
+  displayName: Remote MCP
+  description: Remote MCP session utilities.
+  inputSchema:
+    oneOf:
+      - $ref: ./copy_message.yaml#/$defs/P1RemoteCopyMessageInput
+      - $ref: ./stop_session.yaml#/$defs/P1RemoteStopSessionInput
+      - $ref: ./get_system_prompt.yaml#/$defs/P1RemoteGetSystemPromptInput
+    discriminator:
+      propertyName: action
+      mapping:
+        copy_message: ./copy_message.yaml#/$defs/P1RemoteCopyMessageInput
+        stop_session: ./stop_session.yaml#/$defs/P1RemoteStopSessionInput
+        get_system_prompt: ./get_system_prompt.yaml#/$defs/P1RemoteGetSystemPromptInput
+  outputSchema:
+    oneOf:
+      - $ref: ./copy_message.yaml#/$defs/P1RemoteCopyMessageOutput
+      - $ref: ./stop_session.yaml#/$defs/P1RemoteStopSessionOutput
+      - $ref: ./get_system_prompt.yaml#/$defs/P1RemoteGetSystemPromptOutput
+    discriminator:
+      propertyName: action

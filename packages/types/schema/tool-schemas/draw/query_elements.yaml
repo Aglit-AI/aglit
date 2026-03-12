@@ -1,0 +1,22 @@
+$defs:
+  P1DrawQueryElementsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: query_elements
+    required:
+      - action
+    additionalProperties: true
+  P1DrawQueryElementsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: query_elements
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

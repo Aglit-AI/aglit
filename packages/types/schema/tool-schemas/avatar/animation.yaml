@@ -1,0 +1,44 @@
+$defs:
+  P1AvatarAnimationInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: animation
+      animation:
+        type: string
+        enum:
+          - idle
+          - walk
+          - walking
+          - jump
+          - wave
+          - greeting
+          - nod
+          - head_nod_yes
+          - shake_head
+          - shake_head_no
+          - arm_stretching
+          - neck_stretching
+          - thinking
+          - dance
+          - celebrate
+          - listening
+          - typing
+          - running
+    required:
+      - action
+      - animation
+    additionalProperties: true
+  P1AvatarAnimationOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: animation
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

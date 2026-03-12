@@ -1,0 +1,21 @@
+$defs:
+  P1McpErrorOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        description: The action that failed.
+      success:
+        type: boolean
+        const: false
+        description: Success.
+      error:
+        type: string
+        description: Error.
+      message:
+        type: string
+        description: Message.
+    additionalProperties: false

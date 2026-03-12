@@ -1,0 +1,49 @@
+$defs:
+  P1BrowserUpdateScriptInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_script
+      name:
+        type: string
+      code:
+        type: string
+      matches:
+        type: array
+        items:
+          type: string
+      excludeMatches:
+        type: array
+        items:
+          type: string
+      runAt:
+        type: string
+        enum:
+          - document_start
+          - document_end
+          - document_idle
+      enabled:
+        type: boolean
+      observeDom:
+        type: boolean
+      requiresDebugger:
+        type: boolean
+      scriptId:
+        type: string
+    required:
+      - action
+      - scriptId
+    additionalProperties: true
+  P1BrowserUpdateScriptOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_script
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

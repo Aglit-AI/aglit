@@ -1,0 +1,40 @@
+$defs:
+  P1AgentClearEvaluationInput:
+    type: object
+    required:
+      - action
+      - evaluationIds
+    properties:
+      action:
+        type: string
+        const: clear_evaluation
+        description: Action to perform.
+      evaluationIds:
+        type: array
+        items:
+          type: string
+        description: Evaluation IDs to mark as addressed.
+    additionalProperties: false
+  P1AgentClearEvaluationOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: clear_evaluation
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      clearedCount:
+        type: number
+        description: Number of entries marked as addressed.
+      evaluationIds:
+        type: array
+        items:
+          type: string
+        description: Evaluation IDs marked as addressed.
+    additionalProperties: false

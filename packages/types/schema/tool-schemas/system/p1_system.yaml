@@ -1,0 +1,148 @@
+p1_system:
+  displayName: System
+  description: Core session/system actions.
+  x_aglit_ai_autoexecute:
+    - wait
+    - wait_for_message
+    - request_clarification
+    - respond_to_user
+    - set_chat_title
+    - execute_app_js
+    - view_app_logs
+    - emulate_voice_input
+    - list_speech_clips
+    - view_tool_result
+    - update
+    - list
+    - get
+    - search
+    - refresh
+    - errors
+    - running_applications
+    - windows
+    - list_deep_links
+    - open_deep_link
+  inputSchema:
+    oneOf:
+      - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
+      - $ref: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageInput
+      - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
+      - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
+      - $ref: ./chat_history.yaml#/$defs/P1SystemChatHistoryInput
+      - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
+      - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
+      - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
+      - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
+      - $ref: ./desktop_session.yaml#/$defs/P1SystemDesktopSessionInput
+      - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
+      - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
+      - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
+      - $ref: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
+      - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
+      - $ref: ./approve.yaml#/$defs/P1SystemApproveInput
+      - $ref: ./reject.yaml#/$defs/P1SystemRejectInput
+      - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
+      - $ref: ./execute_app_js.yaml#/$defs/P1SystemExecuteAppJsInput
+      - $ref: ./view_app_logs.yaml#/$defs/P1SystemViewAppLogsInput
+      - $ref: ./emulate_voice_input.yaml#/$defs/P1SystemEmulateVoiceInputInput
+      - $ref: ./view_speech.yaml#/$defs/P1SystemViewSpeechInput
+      - $ref: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsInput
+      - $ref: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
+      - $ref: ./update.yaml#/$defs/P1SystemUpdateInput
+      - $ref: ./emit_live_stream.yaml#/$defs/P1SystemEmitLiveStreamInput
+      - $ref: ./expand_live_stream.yaml#/$defs/P1SystemExpandLiveStreamInput
+      - $ref: ./replay_speech.yaml#/$defs/P1SystemReplaySpeechInput
+      - $ref: ./play_audio.yaml#/$defs/P1SystemPlayAudioInput
+      - $ref: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingInput
+      - $ref: ./end_audio_recording.yaml#/$defs/P1SystemEndAudioRecordingInput
+      - $ref: ./play_video.yaml#/$defs/P1SystemPlayVideoInput
+      - $ref: ./update_home_background.yaml#/$defs/P1SystemUpdateHomeBackgroundInput
+      - $ref: ./remove_home_background.yaml#/$defs/P1SystemRemoveHomeBackgroundInput
+      - $ref: ./get_home_background_history.yaml#/$defs/P1SystemGetHomeBackgroundHistoryInput
+      - $ref: ./get_current_home_background.yaml#/$defs/P1SystemGetCurrentHomeBackgroundInput
+      - $ref: ./update_home_music.yaml#/$defs/P1SystemUpdateHomeMusicInput
+      - $ref: ./remove_home_music.yaml#/$defs/P1SystemRemoveHomeMusicInput
+      - $ref: ./update_home_theme.yaml#/$defs/P1SystemUpdateHomeThemeInput
+    discriminator:
+      propertyName: action
+      mapping:
+        wait: ./wait.yaml#/$defs/P1SystemWaitInput
+        wait_for_message: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageInput
+        request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
+        respond_to_user: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
+        chat_history: ./chat_history.yaml#/$defs/P1SystemChatHistoryInput
+        create_api_key: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
+        preview_agent: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
+        get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
+        update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
+        desktop_session: ./desktop_session.yaml#/$defs/P1SystemDesktopSessionInput
+        computer_metrics: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
+        list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
+        open_deep_link: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
+        view_live_streams: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
+        set_chat_title: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
+        approve: ./approve.yaml#/$defs/P1SystemApproveInput
+        reject: ./reject.yaml#/$defs/P1SystemRejectInput
+        stop_session: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
+        execute_app_js: ./execute_app_js.yaml#/$defs/P1SystemExecuteAppJsInput
+        view_app_logs: ./view_app_logs.yaml#/$defs/P1SystemViewAppLogsInput
+        emulate_voice_input: ./emulate_voice_input.yaml#/$defs/P1SystemEmulateVoiceInputInput
+        view_speech: ./view_speech.yaml#/$defs/P1SystemViewSpeechInput
+        list_speech_clips: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsInput
+        view_tool_result: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
+        update: ./update.yaml#/$defs/P1SystemUpdateInput
+        emit_live_stream: ./emit_live_stream.yaml#/$defs/P1SystemEmitLiveStreamInput
+        expand_live_stream: ./expand_live_stream.yaml#/$defs/P1SystemExpandLiveStreamInput
+        replay_speech: ./replay_speech.yaml#/$defs/P1SystemReplaySpeechInput
+        play_audio: ./play_audio.yaml#/$defs/P1SystemPlayAudioInput
+        start_audio_recording: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingInput
+        end_audio_recording: ./end_audio_recording.yaml#/$defs/P1SystemEndAudioRecordingInput
+        play_video: ./play_video.yaml#/$defs/P1SystemPlayVideoInput
+        update_home_background: ./update_home_background.yaml#/$defs/P1SystemUpdateHomeBackgroundInput
+        remove_home_background: ./remove_home_background.yaml#/$defs/P1SystemRemoveHomeBackgroundInput
+        get_home_background_history: ./get_home_background_history.yaml#/$defs/P1SystemGetHomeBackgroundHistoryInput
+        get_current_home_background: ./get_current_home_background.yaml#/$defs/P1SystemGetCurrentHomeBackgroundInput
+        update_home_music: ./update_home_music.yaml#/$defs/P1SystemUpdateHomeMusicInput
+        remove_home_music: ./remove_home_music.yaml#/$defs/P1SystemRemoveHomeMusicInput
+        update_home_theme: ./update_home_theme.yaml#/$defs/P1SystemUpdateHomeThemeInput
+  outputSchema:
+    oneOf:
+      - $ref: ./wait.yaml#/$defs/P1SystemWaitOutput
+      - $ref: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageOutput
+      - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
+      - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
+      - $ref: ./chat_history.yaml#/$defs/P1SystemChatHistoryOutput
+      - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyOutput
+      - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentOutput
+      - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput
+      - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigOutput
+      - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsOutput
+      - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksOutput
+      - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkOutput
+      - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleOutput
+      - $ref: ./approve.yaml#/$defs/P1SystemApproveOutput
+      - $ref: ./reject.yaml#/$defs/P1SystemRejectOutput
+      - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionOutput
+      - $ref: ./execute_app_js.yaml#/$defs/P1SystemExecuteAppJsOutput
+      - $ref: ./view_app_logs.yaml#/$defs/P1SystemViewAppLogsOutput
+      - $ref: ./emulate_voice_input.yaml#/$defs/P1SystemEmulateVoiceInputOutput
+      - $ref: ./update.yaml#/$defs/P1SystemUpdateOutput
+      - $ref: ./emit_live_stream.yaml#/$defs/P1SystemEmitLiveStreamOutput
+      - $ref: ./expand_live_stream.yaml#/$defs/P1SystemExpandLiveStreamOutput
+      - $ref: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsOutput
+      - $ref: ./play_audio.yaml#/$defs/P1SystemPlayAudioOutput
+      - $ref: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingOutput
+      - $ref: ./end_audio_recording.yaml#/$defs/P1SystemEndAudioRecordingOutput
+      - $ref: ./replay_speech.yaml#/$defs/P1SystemReplaySpeechOutput
+      - $ref: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsOutput
+      - $ref: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultOutput
+      - $ref: ./play_video.yaml#/$defs/P1SystemPlayVideoOutput
+      - $ref: ./update_home_background.yaml#/$defs/P1SystemUpdateHomeBackgroundOutput
+      - $ref: ./remove_home_background.yaml#/$defs/P1SystemRemoveHomeBackgroundOutput
+      - $ref: ./get_home_background_history.yaml#/$defs/P1SystemGetHomeBackgroundHistoryOutput
+      - $ref: ./get_current_home_background.yaml#/$defs/P1SystemGetCurrentHomeBackgroundOutput
+      - $ref: ./update_home_music.yaml#/$defs/P1SystemUpdateHomeMusicOutput
+      - $ref: ./remove_home_music.yaml#/$defs/P1SystemRemoveHomeMusicOutput
+      - $ref: ./update_home_theme.yaml#/$defs/P1SystemUpdateHomeThemeOutput
+    discriminator:
+      propertyName: action

@@ -1,0 +1,43 @@
+$defs:
+  P1TaskCloneInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - cloneFrom
+    properties:
+      action:
+        type: string
+        const: clone
+        description: Action to perform.
+      cloneFrom:
+        type: string
+        description: ID of task to clone from.
+      name:
+        type: string
+        description: Optional name for the cloned task.
+  P1TaskCloneOutput:
+    type: object
+    required:
+      - success
+      - taskId
+      - action
+    properties:
+      action:
+        type: string
+        const: clone
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      taskId:
+        type: string
+        description: Task ID.
+      clonedFrom:
+        type: string
+        description: Cloned from.
+      task:
+        $ref: "#/$defs/TaskDef"
+        description: Task.
+    additionalProperties: false

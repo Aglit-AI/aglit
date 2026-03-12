@@ -1,0 +1,36 @@
+$defs:
+  P1ChatUnpublishInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: unpublish
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent id.
+  P1ChatUnpublishOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - agentId
+    properties:
+      action:
+        type: string
+        const: unpublish
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      message:
+        type: string
+        description: Message.

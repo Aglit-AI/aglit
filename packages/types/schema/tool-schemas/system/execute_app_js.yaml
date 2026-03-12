@@ -1,0 +1,55 @@
+$defs:
+  P1SystemExecuteAppJsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - code
+    properties:
+      action:
+        type: string
+        const: execute_app_js
+        description: Action to perform.
+      code:
+        type: string
+        description: JavaScript code to execute.
+      timeout:
+        type: number
+        minimum: 1000
+        maximum: 60000
+        description: Execution timeout (ms).
+  P1SystemExecuteAppJsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: execute_app_js
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      result:
+        oneOf:
+          - type: string
+          - type: number
+          - type: boolean
+          - type: object
+            additionalProperties: true
+          - type: array
+            items:
+              oneOf:
+                - type: string
+                - type: number
+                - type: boolean
+                - type: object
+                  additionalProperties: true
+                - type: "null"
+          - type: "null"
+        description: Execution result.
+      error:
+        type: string
+        description: Error message.
+    required:
+      - action
+      - success
+    additionalProperties: false

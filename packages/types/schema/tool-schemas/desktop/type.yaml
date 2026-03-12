@@ -1,0 +1,28 @@
+$defs:
+  P1DesktopTypeInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type
+      appId:
+        type: string
+      text:
+        type: string
+    required:
+      - action
+      - appId
+      - text
+    additionalProperties: true
+  P1DesktopTypeOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

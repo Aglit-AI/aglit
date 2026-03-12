@@ -1,0 +1,35 @@
+$defs:
+  P1AgentListApiKeysInput:
+    type: object
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: list_api_keys
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+    additionalProperties: false
+  P1AgentListApiKeysOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: list_api_keys
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      apiKeys:
+        type: array
+        items:
+          $ref: "#/$defs/AgentApiKey"
+        description: API keys.
+    additionalProperties: false

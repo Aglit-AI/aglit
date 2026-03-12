@@ -1,0 +1,22 @@
+$defs:
+  P1AglitSyncServerReferencesInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: sync_server_references
+    required:
+      - action
+    additionalProperties: true
+  P1AglitSyncServerReferencesOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: sync_server_references
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

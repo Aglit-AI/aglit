@@ -1,14 +1,14 @@
 import {
   CallToolResult,
-  OauthInput,
   P1McpInput,
-  P1Mcp_SearchInput,
-  P1Mcp_IntegrateInput,
-  P1Mcp_GetInput,
-  P1Mcp_CreateInput,
-  P1Mcp_DeleteInput,
-  P1Mcp_StatusInput,
-  P1Mcp_ReconnectInput,
+  P1McpOauthInput,
+  P1McpSearchInput,
+  P1McpIntegrateInput,
+  P1McpGetInput,
+  P1McpCreateInput,
+  P1McpDeleteInput,
+  P1McpStatusInput,
+  P1McpReconnectInput,
 } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -84,7 +84,7 @@ export class McpTool extends BaseAgentBuilderTool {
   /**
    * Search MCP server registries
    */
-  private async searchServers(args: P1Mcp_SearchInput): Promise<CallToolResult> {
+  private async searchServers(args: P1McpSearchInput): Promise<CallToolResult> {
     try {
       const query = (args.query || '').toLowerCase().trim();
       const registry = args.registry || 'all';
@@ -149,7 +149,7 @@ export class McpTool extends BaseAgentBuilderTool {
    * Integrate with an MCP server
    */
   private async integrateWithMcp(
-    args: P1Mcp_IntegrateInput,
+    args: P1McpIntegrateInput,
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
@@ -382,7 +382,7 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async getProvider(args: P1Mcp_GetInput): Promise<CallToolResult> {
+  private async getProvider(args: P1McpGetInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
@@ -452,7 +452,7 @@ export class McpTool extends BaseAgentBuilderTool {
     return undefined;
   }
 
-  private async createProvider(args: P1Mcp_CreateInput): Promise<CallToolResult> {
+  private async createProvider(args: P1McpCreateInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
@@ -504,7 +504,7 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async removeProvider(args: P1Mcp_DeleteInput): Promise<CallToolResult> {
+  private async removeProvider(args: P1McpDeleteInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
@@ -524,7 +524,7 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async getProviderStatus(args: P1Mcp_StatusInput): Promise<CallToolResult> {
+  private async getProviderStatus(args: P1McpStatusInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
@@ -557,7 +557,7 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async initiateProviderOAuth(args: OauthInput): Promise<CallToolResult> {
+  private async initiateProviderOAuth(args: P1McpOauthInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
@@ -576,7 +576,7 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async reconnectProvider(args: P1Mcp_ReconnectInput): Promise<CallToolResult> {
+  private async reconnectProvider(args: P1McpReconnectInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }

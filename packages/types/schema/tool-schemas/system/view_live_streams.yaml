@@ -1,0 +1,30 @@
+$defs:
+  P1SystemViewLiveStreamsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: view_live_streams
+        description: List active live streams.
+  P1SystemViewLiveStreamsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_live_streams
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      streams:
+        type: array
+        items:
+          type: object
+        description: Active live streams.
+    required:
+      - action
+      - success
+    additionalProperties: true

@@ -1,0 +1,72 @@
+$defs:
+  P1SystemRequestClarificationInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - summary
+    properties:
+      action:
+        type: string
+        const: request_clarification
+        description: Request clarification from user with action choices. Use this when you need user input while todos are pending.
+      summary:
+        type: string
+        description: Short description shown in paused UI.
+      details:
+        type: string
+        description: "Optional: Additional context shown in paused UI."
+      detect_cutoff:
+        type: boolean
+        description: "Optional: Detect if recent speech was cut off (default: false)."
+      actions:
+        type: array
+        description: 1-2 manual action choices presented to the user.
+        maxItems: 2
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - id
+            - label
+          properties:
+            id:
+              type: string
+              description: Stable identifier for the action choice.
+            label:
+              type: string
+              description: Action label shown to the user (1-3 words).
+              pattern: ^\\s*\\S+(\\s+\\S+){0,2}\\s*$
+  P1SystemRequestClarificationOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: request_clarification
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      message:
+        type: string
+        description: Result message with selected action.
+      selectedActionId:
+        type: string
+        description: Selected action ID.
+      selectedActionLabel:
+        type: string
+        description: Selected action label.
+      cutoffSuspected:
+        type: boolean
+        description: Whether speech cutoff was detected.
+      cutoffSnippets:
+        type: array
+        items:
+          type: string
+        description: Speech snippets suggesting cutoff.
+    required:
+      - action
+      - success
+      - message
+    additionalProperties: false

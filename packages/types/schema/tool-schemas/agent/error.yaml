@@ -1,0 +1,17 @@
+$defs:
+  P1AgentErrorOutput:
+    type: object
+    required:
+      - success
+    properties:
+      success:
+        type: boolean
+        const: false
+        description: Success.
+      error:
+        type: string
+        description: Error.
+      message:
+        type: string
+        description: Message.
+    additionalProperties: false

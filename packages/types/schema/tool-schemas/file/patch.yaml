@@ -1,0 +1,25 @@
+$defs:
+  P1FilePatchInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: patch
+      patch:
+        type: string
+    required:
+      - action
+      - patch
+    additionalProperties: true
+  P1FilePatchOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: patch
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

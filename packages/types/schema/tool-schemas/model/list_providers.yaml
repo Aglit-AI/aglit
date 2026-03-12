@@ -1,0 +1,22 @@
+$defs:
+  P1ModelListProvidersInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_providers
+    required:
+      - action
+    additionalProperties: true
+  P1ModelListProvidersOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_providers
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

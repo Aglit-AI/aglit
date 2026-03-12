@@ -1,0 +1,38 @@
+$defs:
+  P1TaskListRunsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - taskId
+    properties:
+      action:
+        type: string
+        const: list_runs
+        description: Action to perform.
+      taskId:
+        type: string
+        description: Task ID to list runs for.
+  P1TaskListRunsOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: list_runs
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      taskId:
+        type: string
+        description: Task ID.
+      runs:
+        type: array
+        items:
+          $ref: "#/$defs/TaskRunDef"
+        description: Runs.
+    additionalProperties: false

@@ -1,0 +1,25 @@
+$defs:
+  P1BrowserDownloadFileInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: download_file
+      url:
+        type: string
+    required:
+      - action
+      - url
+    additionalProperties: true
+  P1BrowserDownloadFileOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: download_file
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,335 @@
+p1_task:
+  displayName: Task
+  description: Unified automation task management.
+  x_aglit_ai_autoexecute:
+    - get
+    - list
+  inputSchema:
+    $defs:
+      TaskTrigger:
+        oneOf:
+          - $ref: "#/$defs/TimeBasedTrigger"
+          - $ref: "#/$defs/WebhookTrigger"
+          - $ref: "#/$defs/ScenarioTrigger"
+      TimeBasedTrigger:
+        type: object
+        additionalProperties: false
+        required:
+          - type
+          - frequency
+          - startDate
+          - timeOfDay
+          - timezone
+        properties:
+          type:
+            type: string
+            enum:
+              - time
+            description: Type.
+          frequency:
+            type: string
+            enum:
+              - once
+              - hourly
+              - daily
+              - weekly
+              - monthly
+              - custom
+            description: Frequency.
+          startDate:
+            type: string
+            description: Start date.
+          timeOfDay:
+            type: string
+            description: Time of day.
+          timezone:
+            type: string
+            description: Timezone.
+          daysOfWeek:
+            type: array
+            items:
+              type: integer
+              minimum: 0
+              maximum: 6
+            description: Days of week.
+          cronExpression:
+            type: string
+            description: Cron expression.
+          runOnNextAvailability:
+            type: boolean
+            description: Run on the next available laptop wake if the scheduled time was missed.
+      WebhookTrigger:
+        type: object
+        additionalProperties: false
+        required:
+          - type
+          - eventType
+        properties:
+          type:
+            type: string
+            enum:
+              - webhook
+            description: Type.
+          eventType:
+            type: string
+            description: Event type.
+      ScenarioTrigger:
+        type: object
+        additionalProperties: false
+        required:
+          - type
+          - scenarioId
+        properties:
+          type:
+            type: string
+            enum:
+              - scenario
+            description: Type.
+          scenarioId:
+            type: string
+            description: Stable scenario identifier mapped onto a task-backed automation.
+          initialInput:
+            type: object
+            additionalProperties: true
+            description: Optional default input payload injected when the scenario is launched.
+      TaskSequenceGraph:
+        type: object
+        additionalProperties: false
+        required:
+          - tool
+        properties:
+          tool:
+            $ref: "#/$defs/ToolActionNode"
+            description: |
+              Single task entry point. Use one of: (1) create chat (`p1_chat` send_message), (2) lambda inline (`p1_system` execute_app_js with lambda metadata), (3) lambda entry path (`p1_system` execute_app_js with lambda metadata).
+      TaskActionNode:
+        $ref: "#/$defs/ToolActionNode"
+      TaskActionNodeBase:
+        type: object
+        additionalProperties: false
+        required:
+          - id
+          - type
+        properties:
+          id:
+            type: string
+            description: ID.
+          type:
+            type: string
+            description: Type.
+          label:
+            type: string
+            description: Label.
+          description:
+            type: string
+            description: Description.
+      ToolActionNode:
+        allOf:
+          - $ref: "#/$defs/TaskActionNodeBase"
+          - type: object
+            required:
+              - type
+              - config
+            properties:
+              type:
+                type: string
+                enum:
+                  - call-tool
+                description: Type.
+              config:
+                type: object
+                additionalProperties: false
+                required:
+                  - toolId
+                properties:
+                  toolId:
+                    type: string
+                    description: Tool ID.
+                  arguments:
+                    type: object
+                    description: |
+                      Arguments for the selected entry point. For lambda entry points, author automation logic with the Aglit SDK helper (`aglit.executeTool(...)`) and propagate `workflow.sessionId` (from `AGLIT_WORKFLOW_CONTEXT`) through child calls for auditing.
+                  resultKey:
+                    type: string
+                    description: Result key.
+                  injectWorkflowContext:
+                    type: boolean
+                    description: Inject workflow context.
+                  contextEnvironmentVariable:
+                    type: string
+                    description: Context environment variable.
+                  stopOnError:
+                    type: boolean
+                    description: Stop on error.
+                  timeoutMs:
+                    type: number
+                    description: Timeout ms.
+                  metadata:
+                    type: object
+                    description: Metadata.
+                description: Config.
+            additionalProperties: false
+    oneOf:
+      - $ref: ./create.yaml#/$defs/P1TaskCreateInput
+      - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
+      - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
+      - $ref: ./clone.yaml#/$defs/P1TaskCloneInput
+      - $ref: ./list.yaml#/$defs/P1TaskListInput
+      - $ref: ./get.yaml#/$defs/P1TaskGetInput
+      - $ref: ./run.yaml#/$defs/P1TaskRunInput
+      - $ref: ./cancel.yaml#/$defs/P1TaskCancelInput
+      - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsInput
+      - $ref: ./get_run.yaml#/$defs/P1TaskGetRunInput
+      - $ref: ./record_run.yaml#/$defs/P1TaskRecordRunInput
+      - $ref: ./get_config.yaml#/$defs/P1TaskGetConfigInput
+      - $ref: ./enable.yaml#/$defs/P1TaskEnableInput
+      - $ref: ./disable.yaml#/$defs/P1TaskDisableInput
+      - $ref: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyInput
+      - $ref: ./create_ephemeral_browser_link_task.yaml#/$defs/P1TaskCreateEphemeralBrowserLinkTaskInput
+      - $ref: ./create_ephemeral_native_link_task.yaml#/$defs/P1TaskCreateEphemeralNativeLinkTaskInput
+      - $ref: ./create_ephemeral_play_music_task.yaml#/$defs/P1TaskCreateEphemeralPlayMusicTaskInput
+      - $ref: ./create_ephemeral_play_video_task.yaml#/$defs/P1TaskCreateEphemeralPlayVideoTaskInput
+    discriminator:
+      propertyName: action
+      mapping:
+        create: ./create.yaml#/$defs/P1TaskCreateInput
+        update: ./update.yaml#/$defs/P1TaskUpdateInput
+        delete: ./delete.yaml#/$defs/P1TaskDeleteInput
+        clone: ./clone.yaml#/$defs/P1TaskCloneInput
+        list: ./list.yaml#/$defs/P1TaskListInput
+        get: ./get.yaml#/$defs/P1TaskGetInput
+        run: ./run.yaml#/$defs/P1TaskRunInput
+        cancel: ./cancel.yaml#/$defs/P1TaskCancelInput
+        list_runs: ./list_runs.yaml#/$defs/P1TaskListRunsInput
+        get_run: ./get_run.yaml#/$defs/P1TaskGetRunInput
+        record_run: ./record_run.yaml#/$defs/P1TaskRecordRunInput
+        get_config: ./get_config.yaml#/$defs/P1TaskGetConfigInput
+        enable: ./enable.yaml#/$defs/P1TaskEnableInput
+        disable: ./disable.yaml#/$defs/P1TaskDisableInput
+        create_api_key: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyInput
+        create_ephemeral_browser_link_task: ./create_ephemeral_browser_link_task.yaml#/$defs/P1TaskCreateEphemeralBrowserLinkTaskInput
+        create_ephemeral_native_link_task: ./create_ephemeral_native_link_task.yaml#/$defs/P1TaskCreateEphemeralNativeLinkTaskInput
+        create_ephemeral_play_music_task: ./create_ephemeral_play_music_task.yaml#/$defs/P1TaskCreateEphemeralPlayMusicTaskInput
+        create_ephemeral_play_video_task: ./create_ephemeral_play_video_task.yaml#/$defs/P1TaskCreateEphemeralPlayVideoTaskInput
+  outputSchema:
+    $defs:
+      TaskDef:
+        type: object
+        required:
+          - id
+          - name
+          - status
+          - trigger
+          - sequence
+          - createdAt
+          - updatedAt
+        properties:
+          id:
+            type: string
+            description: ID.
+          name:
+            type: string
+            description: Name.
+          description:
+            type: string
+            description: Description.
+          categories:
+            type: array
+            items:
+              type: string
+            description: Categories.
+          status:
+            type: string
+            enum:
+              - draft
+              - active
+              - paused
+            description: Status.
+          trigger:
+            type: array
+            items:
+              $ref: "#/p1_task/inputSchema/$defs/TaskTrigger"
+            description: Trigger.
+          sequence:
+            $ref: "#/p1_task/inputSchema/$defs/TaskSequenceGraph"
+            description: Sequence.
+          nextRunAt:
+            type: string
+            description: Next run at.
+          lastRunAt:
+            type: string
+            description: Last run at.
+          createdAt:
+            type: string
+            description: Created at.
+          updatedAt:
+            type: string
+            description: Updated at.
+        additionalProperties: false
+      TaskRunDef:
+        type: object
+        required:
+          - id
+          - taskId
+          - status
+          - startedAt
+        properties:
+          id:
+            type: string
+            description: ID.
+          taskId:
+            type: string
+            description: Task ID.
+          status:
+            type: string
+            enum:
+              - pending
+              - running
+              - succeeded
+              - failed
+              - cancelled
+            description: Status.
+          startedAt:
+            type: string
+            description: Started at.
+          finishedAt:
+            type: string
+            description: Finished at.
+          summary:
+            type: string
+            description: Summary.
+          errorDetails:
+            type: string
+            description: Error details.
+          triggerSnapshot:
+            type: object
+            additionalProperties: true
+            description: Trigger snapshot.
+          actionSnapshot:
+            type: object
+            additionalProperties: true
+            description: Action snapshot.
+        additionalProperties: false
+    oneOf:
+      - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
+      - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
+      - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput
+      - $ref: ./clone.yaml#/$defs/P1TaskCloneOutput
+      - $ref: ./list.yaml#/$defs/P1TaskListOutput
+      - $ref: ./get.yaml#/$defs/P1TaskGetOutput
+      - $ref: ./run.yaml#/$defs/P1TaskRunOutput
+      - $ref: ./cancel.yaml#/$defs/P1TaskCancelOutput
+      - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsOutput
+      - $ref: ./get_run.yaml#/$defs/P1TaskGetRunOutput
+      - $ref: ./record_run.yaml#/$defs/P1TaskRecordRunOutput
+      - $ref: ./get_config.yaml#/$defs/P1TaskGetConfigOutput
+      - $ref: ./enable.yaml#/$defs/P1TaskEnableOutput
+      - $ref: ./disable.yaml#/$defs/P1TaskDisableOutput
+      - $ref: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyOutput
+      - $ref: ./create_ephemeral_browser_link_task.yaml#/$defs/P1TaskCreateEphemeralBrowserLinkTaskOutput
+      - $ref: ./create_ephemeral_native_link_task.yaml#/$defs/P1TaskCreateEphemeralNativeLinkTaskOutput
+      - $ref: ./create_ephemeral_play_music_task.yaml#/$defs/P1TaskCreateEphemeralPlayMusicTaskOutput
+      - $ref: ./create_ephemeral_play_video_task.yaml#/$defs/P1TaskCreateEphemeralPlayVideoTaskOutput
+      - $ref: ./error.yaml#/$defs/P1TaskErrorOutput
+    discriminator:
+      propertyName: action

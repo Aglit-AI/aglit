@@ -1,0 +1,113 @@
+$defs:
+  P1SystemWaitForMessageInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: wait_for_message
+        description: Wait for user message. When actions provided, creates paused UI with action choices.
+      session_id:
+        type: string
+        description: Optional session ID to wait on (defaults to current session).
+      greetingText:
+        type: string
+        description: Optional greeting text to show while waiting (e.g., an intro phrase).
+      examplePhrases:
+        type: array
+        items:
+          type: string
+        description: Optional example phrases to suggest while waiting.
+      summary:
+        type: string
+        description: "Optional: Short description shown in paused UI when actions provided."
+      details:
+        type: string
+        description: "Optional: Additional context shown in paused UI."
+      detect_cutoff:
+        type: boolean
+        description: "Optional: Detect if recent speech was cut off (default: false)."
+      actions:
+        type: array
+        description: "Optional: 1-2 manual action choices. When provided, creates paused UI state."
+        maxItems: 2
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - id
+            - label
+          properties:
+            id:
+              type: string
+              description: Stable identifier for the action choice.
+            label:
+              type: string
+              description: Action label shown to the user (1-3 words).
+              pattern: ^\\s*\\S+(\\s+\\S+){0,2}\\s*$
+  P1SystemWaitForMessageOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: wait_for_message
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      message:
+        type: string
+        description: User message received or selected action label.
+      recommendedCustomTools:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            description:
+              type: string
+          required:
+            - id
+            - name
+            - description
+          additionalProperties: false
+        description: Recommended custom tools based on the user message.
+      frontMostApps:
+        type: string
+        description: Frontmost window labels.
+      frontMostAppTitle:
+        type: string
+        description: Frontmost window title.
+      macroContext:
+        type: string
+        description: Knowledge macro placeholders for downstream substitution.
+      examplePhrases:
+        type: array
+        items:
+          type: string
+        description: Example phrases for the agent.
+      selectedActionId:
+        type: string
+        description: Selected action ID (when actions were provided).
+      selectedActionLabel:
+        type: string
+        description: Selected action label (when actions were provided).
+      cutoffSuspected:
+        type: boolean
+        description: Whether speech cutoff was detected.
+      cutoffSnippets:
+        type: array
+        items:
+          type: string
+        description: Speech snippets suggesting cutoff.
+    required:
+      - action
+      - success
+      - message
+    additionalProperties: false

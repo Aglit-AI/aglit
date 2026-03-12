@@ -1,0 +1,75 @@
+$defs:
+  P1TaskCreateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - name
+    properties:
+      action:
+        type: string
+        const: create
+        description: Action to perform.
+      name:
+        type: string
+        description: Task name.
+      description:
+        type: string
+        description: Task description.
+      categories:
+        type: array
+        items:
+          type: string
+        description: Task categories.
+      source:
+        type: string
+        description: Optional source tag for UI grouping.
+      isSystemTask:
+        type: boolean
+        description: True when the task is app-managed infrastructure rather than user-facing work.
+      systemTaskKey:
+        type: string
+        description: Stable identity used to dedupe app-managed system tasks.
+      status:
+        type: string
+        enum:
+          - draft
+          - active
+          - paused
+        description: Task status.
+      trigger:
+        type: array
+        description: Task trigger configuration (schedule, events, etc.).
+        items:
+          $ref: "#/$defs/TaskTrigger"
+      sequence:
+        $ref: "#/$defs/TaskSequenceGraph"
+        description: Sequence of actions to execute.
+      imageUrl:
+        type: string
+        description: Optional preview/background image URL or path to attach to the task's UI preview metadata.
+      nextRunAt:
+        type: string
+        description: Next scheduled run time (ISO 8601).
+  P1TaskCreateOutput:
+    type: object
+    required:
+      - success
+      - taskId
+      - action
+    properties:
+      action:
+        type: string
+        const: create
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      taskId:
+        type: string
+        description: Task ID.
+      task:
+        $ref: "#/$defs/TaskDef"
+        description: Task.
+    additionalProperties: false

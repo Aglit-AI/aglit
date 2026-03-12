@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopGetMenuInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_menu
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopGetMenuOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_menu
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

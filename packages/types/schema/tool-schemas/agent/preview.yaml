@@ -1,0 +1,77 @@
+$defs:
+  P1AgentPreviewInput:
+    type: object
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: preview
+        description: Action to perform.
+      url:
+        type: string
+        description: Share URL of the agent to.
+      ownerId:
+        type: string
+        description: Owner ID of the published agent.
+      agentId:
+        type: string
+        description: Public agent ID (alternative to url).
+    additionalProperties: false
+  P1AgentPreviewOutput:
+    type: object
+    required:
+      - success
+      - agents
+      - action
+    properties:
+      action:
+        type: string
+        const: preview
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      agents:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: ID.
+            name:
+              type: string
+              description: Name.
+            description:
+              type: string
+              description: Description.
+            toolIds:
+              type: array
+              items:
+                type: string
+              description: Tool ids.
+          additionalProperties: false
+        description: Preview of the agents in the.
+      profiles:
+        type: object
+        properties:
+          browser:
+            type: array
+            items:
+              type: object
+            description: Browser.
+          terminal:
+            type: array
+            items:
+              type: object
+            description: Terminal.
+          desktopApp:
+            type: array
+            items:
+              type: object
+            description: Desktop app.
+        description: Profiles included in the agent package.
+        additionalProperties: false
+    additionalProperties: false

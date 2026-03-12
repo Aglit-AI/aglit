@@ -1,0 +1,28 @@
+$defs:
+  P1ModelGetModelInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_model
+      providerId:
+        type: string
+      modelId:
+        type: string
+    required:
+      - action
+      - providerId
+      - modelId
+    additionalProperties: true
+  P1ModelGetModelOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_model
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

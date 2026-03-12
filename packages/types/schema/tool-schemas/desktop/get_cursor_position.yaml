@@ -1,0 +1,26 @@
+$defs:
+  P1DesktopGetCursorPositionInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_cursor_position
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopGetCursorPositionOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_cursor_position
+      success:
+        type: boolean
+      x:
+        type: number
+      y:
+        type: number
+    required:
+      - success
+      - action
+    additionalProperties: true

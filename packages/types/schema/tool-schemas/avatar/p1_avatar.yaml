@@ -1,0 +1,73 @@
+p1_avatar:
+  displayName: Avatar
+  categories:
+    - System
+    - Avatar
+  description: Control avatar expressions, animations, speech, scene,.
+  x_aglit_ai_autoexecute:
+    - emotion
+    - animation
+    - speak
+    - walk_to
+    - look_at
+    - custom
+    - set_background
+    - set_lighting
+    - spawn_object
+    - remove_object
+    - modify_material
+    - mimic
+    - list_avatars
+    - test_avatar
+  inputSchema:
+    oneOf:
+      - $ref: ./emotion.yaml#/$defs/P1AvatarEmotionInput
+      - $ref: ./animation.yaml#/$defs/P1AvatarAnimationInput
+      - $ref: ./speak.yaml#/$defs/P1AvatarSpeakInput
+      - $ref: ./walk_to.yaml#/$defs/P1AvatarWalkToInput
+      - $ref: ./look_at.yaml#/$defs/P1AvatarLookAtInput
+      - $ref: ./custom.yaml#/$defs/P1AvatarCustomInput
+      - $ref: ./set_background.yaml#/$defs/P1AvatarSetBackgroundInput
+      - $ref: ./set_lighting.yaml#/$defs/P1AvatarSetLightingInput
+      - $ref: ./spawn_object.yaml#/$defs/P1AvatarSpawnObjectInput
+      - $ref: ./remove_object.yaml#/$defs/P1AvatarRemoveObjectInput
+      - $ref: ./modify_material.yaml#/$defs/P1AvatarModifyMaterialInput
+      - $ref: ./mimic.yaml#/$defs/P1AvatarMimicInput
+      - $ref: ./list_avatars.yaml#/$defs/P1AvatarListAvatarsInput
+      - $ref: ./test_avatar.yaml#/$defs/P1AvatarTestAvatarInput
+    discriminator:
+      propertyName: action
+      mapping:
+        emotion: ./emotion.yaml#/$defs/P1AvatarEmotionInput
+        animation: ./animation.yaml#/$defs/P1AvatarAnimationInput
+        speak: ./speak.yaml#/$defs/P1AvatarSpeakInput
+        walk_to: ./walk_to.yaml#/$defs/P1AvatarWalkToInput
+        look_at: ./look_at.yaml#/$defs/P1AvatarLookAtInput
+        custom: ./custom.yaml#/$defs/P1AvatarCustomInput
+        set_background: ./set_background.yaml#/$defs/P1AvatarSetBackgroundInput
+        set_lighting: ./set_lighting.yaml#/$defs/P1AvatarSetLightingInput
+        spawn_object: ./spawn_object.yaml#/$defs/P1AvatarSpawnObjectInput
+        remove_object: ./remove_object.yaml#/$defs/P1AvatarRemoveObjectInput
+        modify_material: ./modify_material.yaml#/$defs/P1AvatarModifyMaterialInput
+        mimic: ./mimic.yaml#/$defs/P1AvatarMimicInput
+        list_avatars: ./list_avatars.yaml#/$defs/P1AvatarListAvatarsInput
+        test_avatar: ./test_avatar.yaml#/$defs/P1AvatarTestAvatarInput
+  outputSchema:
+    oneOf:
+      - $ref: ./emotion.yaml#/$defs/P1AvatarEmotionOutput
+      - $ref: ./animation.yaml#/$defs/P1AvatarAnimationOutput
+      - $ref: ./speak.yaml#/$defs/P1AvatarSpeakOutput
+      - $ref: ./walk_to.yaml#/$defs/P1AvatarWalkToOutput
+      - $ref: ./look_at.yaml#/$defs/P1AvatarLookAtOutput
+      - $ref: ./custom.yaml#/$defs/P1AvatarCustomOutput
+      - $ref: ./set_background.yaml#/$defs/P1AvatarSetBackgroundOutput
+      - $ref: ./set_lighting.yaml#/$defs/P1AvatarSetLightingOutput
+      - $ref: ./spawn_object.yaml#/$defs/P1AvatarSpawnObjectOutput
+      - $ref: ./remove_object.yaml#/$defs/P1AvatarRemoveObjectOutput
+      - $ref: ./modify_material.yaml#/$defs/P1AvatarModifyMaterialOutput
+      - $ref: ./mimic.yaml#/$defs/P1AvatarMimicOutput
+      - $ref: ./list_avatars.yaml#/$defs/P1AvatarListAvatarsOutput
+      - $ref: ./test_avatar.yaml#/$defs/P1AvatarTestAvatarOutput
+      - $ref: ./error.yaml#/$defs/P1AvatarErrorOutput
+    discriminator:
+      propertyName: action

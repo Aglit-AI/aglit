@@ -110,19 +110,22 @@ const parsePayloadRecord = (payload: unknown): Record<string, unknown> | null =>
   return toRecord(payload);
 };
 
-const normalizePayloadValue = (payload: unknown): unknown => {
-  if (typeof payload !== 'string') {
-    return payload;
+const normalizePayloadValue = (payload: unknown): Record<string, unknown> | undefined => {
+  if (payload == null) {
+    return undefined;
   }
-  const trimmed = payload.trim();
-  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) {
-    return payload;
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    try {
+      return toRecord(JSON.parse(trimmed)) ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return payload;
-  }
+  return toRecord(payload) ?? undefined;
 };
 
 const payloadHasSeriesPoints = (payload: unknown): boolean => {
@@ -425,6 +428,8 @@ const readWidgetDataDocument = async (
           .filter((entry): entry is AglitWidgetMediaItem => entry !== null)
       : undefined;
 
+    const normalizedPayload = hasOwn(parsed, 'payload') ? normalizePayloadValue(parsed.payload) : undefined;
+
     return {
       data: {
         schemaVersion,
@@ -432,7 +437,7 @@ const readWidgetDataDocument = async (
         ...(sessionId ? { sessionId } : {}),
         updatedAt,
         status,
-        ...(hasOwn(parsed, 'payload') ? { payload: normalizePayloadValue(parsed.payload) } : {}),
+        ...(normalizedPayload ? { payload: normalizedPayload } : {}),
         ...(typeof parsed.error === 'string' && parsed.error.trim().length > 0
           ? { error: parsed.error.trim() }
           : {}),
@@ -786,8 +791,9 @@ export class WidgetTool extends BaseTool {
     }
 
     const hasPayloadArg = hasOwn(args, 'payload');
-    let nextPayload = hasPayloadArg ? args.payload : existing?.payload;
-    nextPayload = normalizePayloadValue(nextPayload);
+    let nextPayload: Record<string, unknown> | undefined = hasPayloadArg
+      ? normalizePayloadValue(args.payload)
+      : existing?.payload;
 
     const hasErrorArg = hasOwn(args, 'error');
     let nextError =
@@ -837,11 +843,11 @@ export class WidgetTool extends BaseTool {
       status,
     };
     if (hasPayloadArg) {
-      if (args.payload !== undefined) {
+      if (nextPayload !== undefined) {
         document.payload = nextPayload;
       }
     } else if (existing && existing.payload !== undefined) {
-      document.payload = nextPayload;
+      document.payload = existing.payload;
     }
     if (nextError) {
       document.error = nextError;

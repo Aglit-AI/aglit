@@ -1,0 +1,57 @@
+$defs:
+  P1SystemPlayAudioInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - path
+    properties:
+      action:
+        type: string
+        const: play_audio
+        description: Action to perform.
+      path:
+        type: string
+        description: Path to the audio file to.
+      start_time:
+        type: number
+        description: Start time in seconds.
+        minimum: 0
+      end_time:
+        type: number
+        description: End time in seconds.
+        minimum: 0
+      duration:
+        type: number
+        description: Duration in seconds to play.
+        minimum: 0
+      copy_to_session:
+        type: boolean
+        default: false
+        description: If true, copy the file to.
+  P1SystemPlayAudioOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: play_audio
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      path:
+        type: string
+        description: The path to the audio file.
+      sessionAssetUri:
+        type: string
+        description: Session asset URI if file was.
+      duration:
+        type: number
+        description: Duration of the audio in seconds.
+      message:
+        type: string
+        description: Status message.
+    required:
+      - action
+      - success
+    additionalProperties: false

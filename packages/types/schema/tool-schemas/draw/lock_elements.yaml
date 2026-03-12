@@ -1,0 +1,22 @@
+$defs:
+  P1DrawLockElementsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: lock_elements
+    required:
+      - action
+    additionalProperties: true
+  P1DrawLockElementsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: lock_elements
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

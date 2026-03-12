@@ -1,0 +1,22 @@
+$defs:
+  P1BrowserOpenTabInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: open_tab
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserOpenTabOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: open_tab
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

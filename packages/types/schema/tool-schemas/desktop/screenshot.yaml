@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopScreenshotInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: screenshot
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopScreenshotOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: screenshot
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,40 @@
+$defs:
+  P1TaskGetRunInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - taskId
+      - runId
+    properties:
+      action:
+        type: string
+        const: get_run
+        description: Action to perform.
+      taskId:
+        type: string
+        description: Task ID.
+      runId:
+        type: string
+        description: Run ID to retrieve.
+  P1TaskGetRunOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: get_run
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      taskId:
+        type: string
+        description: Task ID.
+      run:
+        $ref: "#/$defs/TaskRunDef"
+        description: Run.
+    additionalProperties: false

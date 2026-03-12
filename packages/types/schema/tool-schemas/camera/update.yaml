@@ -1,0 +1,25 @@
+$defs:
+  P1CameraUpdateInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update
+      streamId:
+        type: string
+    required:
+      - action
+      - streamId
+    additionalProperties: true
+  P1CameraUpdateOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

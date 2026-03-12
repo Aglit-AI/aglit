@@ -1,0 +1,40 @@
+p1_approvals:
+  displayName: Tool Approvals
+  description: Manage pending tool approvals via voice.
+  x_aglit_ai_autoexecute: true
+  $defs:
+    PendingApprovalSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Tool execution ID.
+        toolName:
+          type: string
+          description: Name of the tool awaiting approval.
+        displayName:
+          type: string
+          description: Human-readable tool name.
+        requestedAt:
+          type: string
+          description: ISO timestamp when approval was requested.
+        agentId:
+          type: string
+          description: Agent that requested the tool.
+      required:
+        - id
+        - toolName
+        - requestedAt
+      additionalProperties: false
+  inputSchema:
+    oneOf:
+      - $ref: ./list.yaml#/$defs/P1ApprovalsListInput
+      - $ref: ./approve.yaml#/$defs/P1ApprovalsApproveInput
+      - $ref: ./reject.yaml#/$defs/P1ApprovalsRejectInput
+      - $ref: ./approve_all.yaml#/$defs/P1ApprovalsApproveAllInput
+  outputSchema:
+    oneOf:
+      - $ref: ./list.yaml#/$defs/P1ApprovalsListOutput
+      - $ref: ./approve.yaml#/$defs/P1ApprovalsApproveOutput
+      - $ref: ./reject.yaml#/$defs/P1ApprovalsRejectOutput
+      - $ref: ./approve_all.yaml#/$defs/P1ApprovalsApproveAllOutput

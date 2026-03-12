@@ -1,0 +1,42 @@
+$defs:
+  P1RemoteCopyMessageInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - type
+      - message
+    properties:
+      action:
+        type: string
+        const: copy_message
+        description: Action to perform.
+      type:
+        type: string
+        enum:
+          - assistant_response
+          - user_message
+        description: Type of message to copy.
+      message:
+        type: string
+        description: The message content to copy to.
+  P1RemoteCopyMessageOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: copy_message
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      type:
+        type: string
+        description: Type.
+      message:
+        type: string
+        description: Message.
+    required:
+      - action
+      - success
+    additionalProperties: false

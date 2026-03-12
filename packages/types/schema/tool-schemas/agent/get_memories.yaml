@@ -1,0 +1,33 @@
+$defs:
+  P1AgentGetMemoriesInput:
+    type: object
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: get_memories
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+    additionalProperties: false
+  P1AgentGetMemoriesOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: get_memories
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      memories:
+        $ref: "#/$defs/AgentMemories"
+        description: Memories.
+    additionalProperties: false

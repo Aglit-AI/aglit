@@ -1,0 +1,25 @@
+$defs:
+  P1CameraDeleteInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: delete
+      streamId:
+        type: string
+    required:
+      - action
+      - streamId
+    additionalProperties: true
+  P1CameraDeleteOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: delete
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

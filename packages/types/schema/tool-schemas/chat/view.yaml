@@ -1,0 +1,41 @@
+$defs:
+  P1ChatViewInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - session_id
+    properties:
+      action:
+        type: string
+        const: view
+        description: Action to perform.
+      session_id:
+        type: string
+        description: Session id.
+      limit:
+        type: number
+        description: Max entries.
+  P1ChatViewOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+        description: Action to perform.
+      content:
+        type: array
+        description: Result content.
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Failed.
+      _meta:
+        type: object
+        description: Session metadata.
+    required:
+      - action
+      - content
+      - isError
+    additionalProperties: false

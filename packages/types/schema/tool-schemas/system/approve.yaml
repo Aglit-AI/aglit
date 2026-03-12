@@ -1,0 +1,44 @@
+$defs:
+  P1SystemApproveInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - toolExecutionId
+    properties:
+      action:
+        type: string
+        const: approve
+        description: Action to perform.
+      toolExecutionId:
+        type: string
+        description: The ID of the tool execution.
+      manualActionId:
+        type: string
+        description: Optional action identifier when resolving a.
+      tool:
+        type: object
+        description: Tool info as fallback.
+      targetSessionId:
+        type: string
+        description: Session ID where the tool is.
+  P1SystemApproveOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: approve
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      toolExecutionId:
+        type: string
+        description: Tool execution ID.
+      message:
+        type: string
+        description: Message.
+    required:
+      - action
+      - success
+    additionalProperties: false

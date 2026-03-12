@@ -1,0 +1,25 @@
+$defs:
+  P1BrowserNavigateInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: navigate
+      url:
+        type: string
+    required:
+      - action
+      - url
+    additionalProperties: true
+  P1BrowserNavigateOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: navigate
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

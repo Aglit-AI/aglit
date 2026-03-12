@@ -1,0 +1,49 @@
+$defs:
+  P1SystemUpdateChatConfigInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: update_chat_config
+        description: Update remote chat configuration.
+      agentId:
+        type: string
+        description: Agent ID (defaults to current agent context).
+      preferences:
+        type: object
+        properties:
+          showBrowserStream:
+            type: boolean
+          showTerminalStream:
+            type: boolean
+          hideToolUse:
+            type: boolean
+        additionalProperties: false
+      requireApiKey:
+        type: boolean
+      initialMessage:
+        type: string
+      customThemeCss:
+        type: string
+      defaultVoiceMode:
+        type: boolean
+  P1SystemUpdateChatConfigOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_chat_config
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+    required:
+      - action
+      - success
+    additionalProperties: true

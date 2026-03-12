@@ -1,0 +1,43 @@
+$defs:
+  P1ChatQueueMessageInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - session_id
+      - message
+    properties:
+      action:
+        type: string
+        const: queue_message
+        description: Action to perform.
+      agent_id:
+        type: string
+        description: Agent id owning the session.
+      session_id:
+        type: string
+        description: Session id.
+      message:
+        type: string
+        description: Message to queue.
+  P1ChatQueueMessageOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - sessionId
+    properties:
+      action:
+        type: string
+        const: queue_message
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      sessionId:
+        type: string
+        description: Session ID.
+      message:
+        type: string
+        description: Confirmation message.

@@ -1,0 +1,25 @@
+$defs:
+  P1AglitUpdateResourceSelectionInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_resource_selection
+      referenceId:
+        type: string
+    required:
+      - action
+      - referenceId
+    additionalProperties: true
+  P1AglitUpdateResourceSelectionOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_resource_selection
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

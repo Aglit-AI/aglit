@@ -1,0 +1,22 @@
+$defs:
+  P1DrawUnlockElementsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: unlock_elements
+    required:
+      - action
+    additionalProperties: true
+  P1DrawUnlockElementsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: unlock_elements
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

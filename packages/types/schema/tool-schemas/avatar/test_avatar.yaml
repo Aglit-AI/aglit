@@ -1,0 +1,22 @@
+$defs:
+  P1AvatarTestAvatarInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: test_avatar
+    required:
+      - action
+    additionalProperties: true
+  P1AvatarTestAvatarOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: test_avatar
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

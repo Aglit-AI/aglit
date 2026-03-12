@@ -1,0 +1,38 @@
+$defs:
+  P1DesktopUpdateBoundsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_bounds
+      x:
+        type: number
+      y:
+        type: number
+      width:
+        type: number
+      height:
+        type: number
+      appId:
+        type: string
+      windowId:
+        oneOf:
+          - type: string
+          - type: number
+    required:
+      - action
+      - appId
+      - windowId
+    additionalProperties: true
+  P1DesktopUpdateBoundsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_bounds
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

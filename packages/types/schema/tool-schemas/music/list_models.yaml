@@ -1,0 +1,19 @@
+$defs:
+  P1MusicListModelsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list_models
+        description: List bundled and installed music models.
+      include_bundled:
+        type: boolean
+        default: true
+        description: Include models available from bundled runtime assets.
+      include_installed:
+        type: boolean
+        default: true
+        description: Include models currently installed in user data.

@@ -1,0 +1,95 @@
+$defs:
+  P1SystemPlayVideoInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - path
+    properties:
+      action:
+        type: string
+        const: play_video
+        description: Action to perform.
+      path:
+        type: string
+        description: Path to the video file to.
+      subtitle_path:
+        type: string
+        description: Optional subtitle sidecar path (e.g., .vtt or .srt).
+      subtitle_paths:
+        type: array
+        items:
+          type: string
+        description: Optional list of subtitle sidecar paths (e.g., .vtt or .srt).
+      start_time:
+        type: number
+        description: Start time in seconds.
+        minimum: 0
+      end_time:
+        type: number
+        description: End time in seconds.
+        minimum: 0
+      duration:
+        type: number
+        description: Duration in seconds to play.
+        minimum: 0
+      copy_to_session:
+        type: boolean
+        default: true
+        description: If true.
+  P1SystemPlayVideoOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: play_video
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      path:
+        type: string
+        description: The path to the video file.
+      sessionAssetUri:
+        type: string
+        description: Session asset URI if file was.
+      subtitleTracks:
+        type: array
+        description: Optional subtitle tracks (sidecar subtitle files) associated with the played video.
+        items:
+          type: object
+          additionalProperties: false
+          properties:
+            path:
+              type: string
+              description: Session asset URI (or absolute path) to the subtitle file.
+            language:
+              type: string
+              description: Optional language code inferred from filename (e.g., eng, en-US).
+            label:
+              type: string
+              description: Optional user-visible label.
+            kind:
+              type: string
+              enum:
+                - subtitles
+                - captions
+                - descriptions
+                - chapters
+                - metadata
+              description: HTML track kind.
+            default:
+              type: boolean
+              description: Whether this track should be enabled by default.
+          required:
+            - path
+      duration:
+        type: number
+        description: Duration of the video in seconds.
+      message:
+        type: string
+        description: Status message.
+    required:
+      - action
+      - success
+    additionalProperties: false

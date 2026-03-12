@@ -1,0 +1,70 @@
+$defs:
+  P1AgentTestInput:
+    type: object
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: test
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID to test.
+      agentConfig:
+        type: object
+        description: Full agent config to test without.
+      updates:
+        type: object
+        description: Partial updates to apply before testing.
+      prompts:
+        type: array
+        items:
+          type: string
+        description: Prompts to test.
+      sessionId:
+        type: string
+        description: Optional session ID to reuse.
+      maxPrompts:
+        type: number
+        minimum: 1
+        description: Max prompts to execute.
+      waitSeconds:
+        type: number
+        minimum: 10
+        description: Seconds to wait before checking results.
+      filterTags:
+        type: array
+        items:
+          type: string
+        description: Filter example phrases by tags.
+      provider:
+        type: string
+        description: Provider to use for test.
+    additionalProperties: false
+  P1AgentTestOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: test
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      sessionId:
+        type: string
+        description: Session ID.
+      provider:
+        type: string
+        description: Provider.
+      promptsTested:
+        type: array
+        items:
+          type: string
+        description: Prompts tested.
+    additionalProperties: false

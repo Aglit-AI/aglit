@@ -1,0 +1,33 @@
+$defs:
+  P1BrowserScrollInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: scroll
+      direction:
+        type: string
+        enum:
+          - up
+          - down
+          - left
+          - right
+      deltaX:
+        type: number
+      deltaY:
+        type: number
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserScrollOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: scroll
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

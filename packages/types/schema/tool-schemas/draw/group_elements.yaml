@@ -1,0 +1,22 @@
+$defs:
+  P1DrawGroupElementsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: group_elements
+    required:
+      - action
+    additionalProperties: true
+  P1DrawGroupElementsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: group_elements
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

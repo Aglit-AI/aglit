@@ -1,0 +1,58 @@
+$defs:
+  P1OfficeInput2Input:
+    type: object
+    additionalProperties: false
+    required:
+      - tool
+      - action
+    properties:
+      tool:
+        type: string
+        const: plot
+        description: Create interactive Plotly charts. The 'create' action with data will auto-render and open the chart in a browser live stream.
+      action:
+        type: string
+        enum:
+          - create
+          - update
+          - render
+          - open
+          - close
+        description: Plot action. Use 'create' with data to generate and display the chart in one step.
+      args:
+        type: object
+        description: Plot arguments.
+        additionalProperties: true
+        properties:
+          title:
+            type: string
+            description: Chart title.
+          type:
+            type: string
+            description: Chart type (e.g. bar, line, scatter, pie, waterfall). Maps to Plotly trace type.
+          data:
+            type: array
+            description: 'Array of data records, e.g. [{"Category": "Forecast", "Value": 100}]. Auto-converted to Plotly traces.'
+            items:
+              type: object
+          xAxis:
+            type: string
+            description: Key name in data records to use as x-axis labels.
+          yAxis:
+            type: string
+            description: Key name in data records to use as y-axis values.
+          theme:
+            type: string
+            enum:
+              - business_light
+              - business_dark
+            description: Chart color theme. Defaults to business_light.
+          plot_id:
+            type: string
+            description: Plot ID (returned from create). Required for update/render/open/close.
+          width:
+            type: number
+            description: Chart width in pixels (320-2400). Default 1200.
+          height:
+            type: number
+            description: Chart height in pixels (320-2400). Default 720.

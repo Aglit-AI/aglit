@@ -1,0 +1,21 @@
+$defs:
+  P1OfficeInput1Input:
+    type: object
+    additionalProperties: false
+    required:
+      - tool
+      - action
+    properties:
+      tool:
+        type: string
+        enum:
+          - slides
+          - spreadsheets
+        description: Office tool.
+      action:
+        type: string
+        description: Tool action.
+      args:
+        type: object
+        description: Tool-specific arguments.
+        additionalProperties: true

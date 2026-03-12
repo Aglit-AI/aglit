@@ -1,0 +1,30 @@
+$defs:
+  P1AgentClearSuggestedPhrasesInput:
+    type: object
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: clear_suggested_phrases
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+    additionalProperties: false
+  P1AgentClearSuggestedPhrasesOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: clear_suggested_phrases
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+    additionalProperties: false

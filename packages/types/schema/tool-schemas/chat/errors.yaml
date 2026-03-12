@@ -1,0 +1,51 @@
+$defs:
+  P1ChatErrorsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+      - agentId
+    properties:
+      action:
+        type: string
+        const: errors
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session ID.
+      agentId:
+        type: string
+        description: Agent ID.
+  P1ChatErrorsOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - sessionId
+      - agentId
+      - errorCount
+      - errors
+    properties:
+      action:
+        type: string
+        const: errors
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      sessionId:
+        type: string
+        description: Session ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      errorCount:
+        type: number
+        description: Error count.
+      errors:
+        type: array
+        items:
+          $ref: "#/$defs/ToolExecutionError"
+        description: Errors.

@@ -1,0 +1,22 @@
+$defs:
+  P1DrawGetResourceInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_resource
+    required:
+      - action
+    additionalProperties: true
+  P1DrawGetResourceOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_resource
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

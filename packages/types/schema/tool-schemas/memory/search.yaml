@@ -1,0 +1,39 @@
+$defs:
+  P1MemorySearchInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - agentId
+      - query
+    properties:
+      action:
+        type: string
+        const: search
+        description: Search memories (and optionally related session history).
+      agentId:
+        type: string
+        description: ID of the agent.
+      query:
+        type: string
+        description: Search query.
+      type:
+        type: string
+        enum:
+          - all
+          - app
+          - website
+          - global
+          - session
+        description: Source filter. Defaults to all.
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 100
+        description: Maximum number of results.
+      includeSessions:
+        type: boolean
+        description: Include indexed session/chat matches in results.
+      semanticRerank:
+        type: boolean
+        description: "Enable hybrid semantic reranking (default: true)."

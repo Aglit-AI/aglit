@@ -1,0 +1,52 @@
+$defs:
+  P1SystemUpdateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - updateAction
+    properties:
+      action:
+        type: string
+        const: update
+        description: Action to perform.
+      updateAction:
+        type: string
+        enum:
+          - check
+          - download
+          - install
+        description: 'Update operation: "check" to check.'
+  P1SystemUpdateOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      updateAction:
+        type: string
+        description: The update operation that was performed.
+      updateAvailable:
+        type: boolean
+        description: Whether an update is available.
+      currentVersion:
+        type: string
+        description: Current app version.
+      availableVersion:
+        type: string
+        description: Available update version.
+      updateDownloaded:
+        type: boolean
+        description: Whether an update has been downloaded.
+      message:
+        type: string
+        description: Human-readable status message.
+    required:
+      - action
+      - success
+      - message
+    additionalProperties: false

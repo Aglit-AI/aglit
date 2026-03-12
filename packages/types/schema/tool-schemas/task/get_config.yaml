@@ -1,0 +1,32 @@
+$defs:
+  P1TaskGetConfigInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_config
+        description: Action to perform.
+  P1TaskGetConfigOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: get_config
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      enabled:
+        type: boolean
+        description: Enabled.
+      webhookUrl:
+        type: string
+        description: Webhook URL.
+    additionalProperties: false

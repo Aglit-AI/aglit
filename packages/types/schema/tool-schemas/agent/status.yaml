@@ -1,0 +1,33 @@
+$defs:
+  P1AgentStatusInput:
+    type: object
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: status
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+    additionalProperties: false
+  P1AgentStatusOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: status
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      agentStatus:
+        $ref: "#/$defs/AgentStatusDef"
+        description: Agent status.
+    additionalProperties: false

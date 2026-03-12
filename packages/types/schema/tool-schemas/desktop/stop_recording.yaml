@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopStopRecordingInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stop_recording
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopStopRecordingOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stop_recording
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

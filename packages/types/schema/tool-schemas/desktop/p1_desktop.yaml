@@ -1,0 +1,86 @@
+p1_desktop:
+  displayName: Desktop
+  description: Desktop automation for window management and native app control. For browser interactions, prefer p1_browser execute_javascript instead (faster and more reliable).
+  x_aglit_ai_autoexecute:
+    - list
+    - view
+    - screenshot
+    - update_bounds
+    - get_menu
+    - select_menu
+    - get_displays
+    - start_recording
+    - stop_recording
+    - restart_capture_helper
+    - accessibility
+    - get_cursor_position
+  inputSchema:
+    oneOf:
+      - $ref: ./list.yaml#/$defs/P1DesktopListInput
+      - $ref: ./open.yaml#/$defs/P1DesktopOpenInput
+      - $ref: ./close.yaml#/$defs/P1DesktopCloseInput
+      - $ref: ./focus.yaml#/$defs/P1DesktopFocusInput
+      - $ref: ./view.yaml#/$defs/P1DesktopViewInput
+      - $ref: ./screenshot.yaml#/$defs/P1DesktopScreenshotInput
+      - $ref: ./update_bounds.yaml#/$defs/P1DesktopUpdateBoundsInput
+      - $ref: ./get_menu.yaml#/$defs/P1DesktopGetMenuInput
+      - $ref: ./select_menu.yaml#/$defs/P1DesktopSelectMenuInput
+      - $ref: ./get_displays.yaml#/$defs/P1DesktopGetDisplaysInput
+      - $ref: ./start_recording.yaml#/$defs/P1DesktopStartRecordingInput
+      - $ref: ./stop_recording.yaml#/$defs/P1DesktopStopRecordingInput
+      - $ref: ./restart_capture_helper.yaml#/$defs/P1DesktopRestartCaptureHelperInput
+      - $ref: ./accessibility.yaml#/$defs/P1DesktopAccessibilityInput
+      - $ref: ./click.yaml#/$defs/P1DesktopClickInput
+      - $ref: ./key.yaml#/$defs/P1DesktopKeyInput
+      - $ref: ./type.yaml#/$defs/P1DesktopTypeInput
+      - $ref: ./scroll.yaml#/$defs/P1DesktopScrollInput
+      - $ref: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorInput
+      - $ref: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionInput
+    discriminator:
+      propertyName: action
+      mapping:
+        list: ./list.yaml#/$defs/P1DesktopListInput
+        open: ./open.yaml#/$defs/P1DesktopOpenInput
+        close: ./close.yaml#/$defs/P1DesktopCloseInput
+        focus: ./focus.yaml#/$defs/P1DesktopFocusInput
+        view: ./view.yaml#/$defs/P1DesktopViewInput
+        screenshot: ./screenshot.yaml#/$defs/P1DesktopScreenshotInput
+        update_bounds: ./update_bounds.yaml#/$defs/P1DesktopUpdateBoundsInput
+        get_menu: ./get_menu.yaml#/$defs/P1DesktopGetMenuInput
+        select_menu: ./select_menu.yaml#/$defs/P1DesktopSelectMenuInput
+        get_displays: ./get_displays.yaml#/$defs/P1DesktopGetDisplaysInput
+        start_recording: ./start_recording.yaml#/$defs/P1DesktopStartRecordingInput
+        stop_recording: ./stop_recording.yaml#/$defs/P1DesktopStopRecordingInput
+        restart_capture_helper: ./restart_capture_helper.yaml#/$defs/P1DesktopRestartCaptureHelperInput
+        accessibility: ./accessibility.yaml#/$defs/P1DesktopAccessibilityInput
+        click: ./click.yaml#/$defs/P1DesktopClickInput
+        key: ./key.yaml#/$defs/P1DesktopKeyInput
+        type: ./type.yaml#/$defs/P1DesktopTypeInput
+        scroll: ./scroll.yaml#/$defs/P1DesktopScrollInput
+        move_cursor: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorInput
+        get_cursor_position: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionInput
+  outputSchema:
+    oneOf:
+      - $ref: ./list.yaml#/$defs/P1DesktopListOutput
+      - $ref: ./open.yaml#/$defs/P1DesktopOpenOutput
+      - $ref: ./close.yaml#/$defs/P1DesktopCloseOutput
+      - $ref: ./focus.yaml#/$defs/P1DesktopFocusOutput
+      - $ref: ./view.yaml#/$defs/P1DesktopViewOutput
+      - $ref: ./screenshot.yaml#/$defs/P1DesktopScreenshotOutput
+      - $ref: ./update_bounds.yaml#/$defs/P1DesktopUpdateBoundsOutput
+      - $ref: ./get_menu.yaml#/$defs/P1DesktopGetMenuOutput
+      - $ref: ./select_menu.yaml#/$defs/P1DesktopSelectMenuOutput
+      - $ref: ./get_displays.yaml#/$defs/P1DesktopGetDisplaysOutput
+      - $ref: ./start_recording.yaml#/$defs/P1DesktopStartRecordingOutput
+      - $ref: ./stop_recording.yaml#/$defs/P1DesktopStopRecordingOutput
+      - $ref: ./restart_capture_helper.yaml#/$defs/P1DesktopRestartCaptureHelperOutput
+      - $ref: ./accessibility.yaml#/$defs/P1DesktopAccessibilityOutput
+      - $ref: ./click.yaml#/$defs/P1DesktopClickOutput
+      - $ref: ./key.yaml#/$defs/P1DesktopKeyOutput
+      - $ref: ./type.yaml#/$defs/P1DesktopTypeOutput
+      - $ref: ./scroll.yaml#/$defs/P1DesktopScrollOutput
+      - $ref: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorOutput
+      - $ref: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionOutput
+      - $ref: ./error.yaml#/$defs/P1DesktopErrorOutput
+    discriminator:
+      propertyName: action

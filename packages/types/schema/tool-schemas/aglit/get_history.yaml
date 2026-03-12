@@ -1,0 +1,25 @@
+$defs:
+  P1AglitGetHistoryInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_history
+      referenceId:
+        type: string
+    required:
+      - action
+      - referenceId
+    additionalProperties: true
+  P1AglitGetHistoryOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_history
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

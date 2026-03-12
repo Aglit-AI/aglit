@@ -1,0 +1,22 @@
+$defs:
+  P1AglitStatusInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: status
+    required:
+      - action
+    additionalProperties: true
+  P1AglitStatusOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: status
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

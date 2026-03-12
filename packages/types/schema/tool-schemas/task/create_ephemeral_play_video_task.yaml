@@ -1,0 +1,82 @@
+$defs:
+  P1TaskCreateEphemeralPlayVideoTaskInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    oneOf:
+      - required:
+          - path
+      - required:
+          - url
+    properties:
+      action:
+        type: string
+        const: create_ephemeral_play_video_task
+        description: Action to perform.
+      path:
+        type: string
+        description: Local video path to play with the built-in media player.
+      url:
+        type: string
+        description: Absolute video URL to open when the task runs.
+      subtitlePath:
+        type: string
+        description: Optional local subtitle sidecar path for built-in playback.
+      subtitlePaths:
+        type: array
+        items:
+          type: string
+        description: Optional local subtitle sidecar paths for built-in playback.
+      title:
+        type: string
+        description: Optional title shown on the task card/pill.
+      description:
+        type: string
+        description: Optional short summary shown with the task.
+      imageUrl:
+        type: string
+        description: Optional preview image URL shown on the task card/pill.
+      source:
+        type: string
+        description: Optional source label (for example YouTube, Files).
+      topic:
+        type: string
+        description: Optional topic label (for example video, entertainment, learning).
+      expiresAt:
+        type: string
+        description: Optional explicit expiry timestamp (ISO 8601).
+      expiresInMinutes:
+        type: number
+        description: Optional expiry offset in minutes (defaults to 1440).
+      openNow:
+        type: boolean
+        description: If true, run the task immediately after creating it.
+  P1TaskCreateEphemeralPlayVideoTaskOutput:
+    type: object
+    required:
+      - success
+      - taskId
+      - action
+    properties:
+      action:
+        type: string
+        const: create_ephemeral_play_video_task
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      taskId:
+        type: string
+        description: Task ID.
+      runId:
+        type: string
+        description: Run ID when openNow=true.
+      expiresAt:
+        type: string
+        description: ISO expiry timestamp for this ephemeral task.
+      task:
+        $ref: "#/$defs/TaskDef"
+        description: Task.
+    additionalProperties: false

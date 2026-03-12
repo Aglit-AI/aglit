@@ -1,0 +1,28 @@
+$defs:
+  P1BrowserSwitchTabInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: switch_tab
+      tabIndex:
+        type: integer
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserSwitchTabOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: switch_tab
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,33 @@
+$defs:
+  P1McpDeleteInput:
+    type: object
+    required:
+      - action
+      - providerId
+    properties:
+      action:
+        type: string
+        const: delete
+        description: Action to perform.
+      providerId:
+        type: string
+        description: Provider ID to delete.
+    additionalProperties: false
+  P1McpDeleteOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: delete
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      providerId:
+        type: string
+        description: Deleted provider ID.
+    additionalProperties: false

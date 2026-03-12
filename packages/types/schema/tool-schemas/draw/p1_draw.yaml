@@ -1,0 +1,57 @@
+p1_draw:
+  displayName: Draw
+  description: |
+    Wrapper for Excalidraw MCP tools. Use it to create, update, and query drawing elements in an Excalidraw canvas. For analysis workflows, you can export Excalidraw content as images (PNG/SVG) for vision analysis, or inspect the raw `.excalidraw` JSON/resources directly.
+  inputSchema:
+    oneOf:
+      - $ref: ./list_actions.yaml#/$defs/P1DrawListActionsInput
+      - $ref: ./create_element.yaml#/$defs/P1DrawCreateElementInput
+      - $ref: ./update_element.yaml#/$defs/P1DrawUpdateElementInput
+      - $ref: ./delete_element.yaml#/$defs/P1DrawDeleteElementInput
+      - $ref: ./query_elements.yaml#/$defs/P1DrawQueryElementsInput
+      - $ref: ./get_resource.yaml#/$defs/P1DrawGetResourceInput
+      - $ref: ./group_elements.yaml#/$defs/P1DrawGroupElementsInput
+      - $ref: ./ungroup_elements.yaml#/$defs/P1DrawUngroupElementsInput
+      - $ref: ./align_elements.yaml#/$defs/P1DrawAlignElementsInput
+      - $ref: ./distribute_elements.yaml#/$defs/P1DrawDistributeElementsInput
+      - $ref: ./lock_elements.yaml#/$defs/P1DrawLockElementsInput
+      - $ref: ./unlock_elements.yaml#/$defs/P1DrawUnlockElementsInput
+      - $ref: ./create_from_mermaid.yaml#/$defs/P1DrawCreateFromMermaidInput
+      - $ref: ./batch_create_elements.yaml#/$defs/P1DrawBatchCreateElementsInput
+    discriminator:
+      propertyName: action
+      mapping:
+        list_actions: ./list_actions.yaml#/$defs/P1DrawListActionsInput
+        create_element: ./create_element.yaml#/$defs/P1DrawCreateElementInput
+        update_element: ./update_element.yaml#/$defs/P1DrawUpdateElementInput
+        delete_element: ./delete_element.yaml#/$defs/P1DrawDeleteElementInput
+        query_elements: ./query_elements.yaml#/$defs/P1DrawQueryElementsInput
+        get_resource: ./get_resource.yaml#/$defs/P1DrawGetResourceInput
+        group_elements: ./group_elements.yaml#/$defs/P1DrawGroupElementsInput
+        ungroup_elements: ./ungroup_elements.yaml#/$defs/P1DrawUngroupElementsInput
+        align_elements: ./align_elements.yaml#/$defs/P1DrawAlignElementsInput
+        distribute_elements: ./distribute_elements.yaml#/$defs/P1DrawDistributeElementsInput
+        lock_elements: ./lock_elements.yaml#/$defs/P1DrawLockElementsInput
+        unlock_elements: ./unlock_elements.yaml#/$defs/P1DrawUnlockElementsInput
+        create_from_mermaid: ./create_from_mermaid.yaml#/$defs/P1DrawCreateFromMermaidInput
+        batch_create_elements: ./batch_create_elements.yaml#/$defs/P1DrawBatchCreateElementsInput
+  outputSchema:
+    oneOf:
+      - $ref: ./list_actions.yaml#/$defs/P1DrawListActionsOutput
+      - $ref: ./create_element.yaml#/$defs/P1DrawCreateElementOutput
+      - $ref: ./update_element.yaml#/$defs/P1DrawUpdateElementOutput
+      - $ref: ./delete_element.yaml#/$defs/P1DrawDeleteElementOutput
+      - $ref: ./query_elements.yaml#/$defs/P1DrawQueryElementsOutput
+      - $ref: ./get_resource.yaml#/$defs/P1DrawGetResourceOutput
+      - $ref: ./group_elements.yaml#/$defs/P1DrawGroupElementsOutput
+      - $ref: ./ungroup_elements.yaml#/$defs/P1DrawUngroupElementsOutput
+      - $ref: ./align_elements.yaml#/$defs/P1DrawAlignElementsOutput
+      - $ref: ./distribute_elements.yaml#/$defs/P1DrawDistributeElementsOutput
+      - $ref: ./lock_elements.yaml#/$defs/P1DrawLockElementsOutput
+      - $ref: ./unlock_elements.yaml#/$defs/P1DrawUnlockElementsOutput
+      - $ref: ./create_from_mermaid.yaml#/$defs/P1DrawCreateFromMermaidOutput
+      - $ref: ./batch_create_elements.yaml#/$defs/P1DrawBatchCreateElementsOutput
+      - $ref: ./success.yaml#/$defs/P1DrawSuccessOutput
+      - $ref: ./error.yaml#/$defs/P1DrawErrorOutput
+    discriminator:
+      propertyName: action

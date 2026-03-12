@@ -1,0 +1,53 @@
+$defs:
+  P1ImageUpscaleInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - imagePath
+    properties:
+      action:
+        type: string
+        const: upscale
+      imagePath:
+        type: string
+      resolution:
+        type: string
+        description: |
+          mflux supports values like 2x. ComfyUI: you can also pass 2x to infer width/height.
+      width:
+        type: integer
+        description: ComfyUI only when resolution not provided.
+      height:
+        type: integer
+        description: ComfyUI only when resolution not provided.
+      softness:
+        type: number
+        description: mflux only. 0..1.
+      lowRam:
+        type: boolean
+        description: mflux only. Prefer lower memory mode for SeedVR2 (recommended on 16GB Macs).
+      seed:
+        type: integer
+      quantize:
+        type: integer
+        description: mflux only. Quantization level (e.g. 8).
+      outputPath:
+        type: string
+      filenamePrefix:
+        type: string
+        description: ComfyUI only. SaveImage prefix.
+      timeoutMs:
+        type: integer
+      comfyRoot:
+        type: string
+      pythonPath:
+        type: string
+      port:
+        type: integer
+      headed:
+        type: boolean
+      startupTimeoutMs:
+        type: integer
+      forceInstallRequirements:
+        type: boolean

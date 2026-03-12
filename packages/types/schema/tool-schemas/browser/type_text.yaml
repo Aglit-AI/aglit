@@ -1,0 +1,25 @@
+$defs:
+  P1BrowserTypeTextInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type_text
+      text:
+        type: string
+    required:
+      - action
+      - text
+    additionalProperties: true
+  P1BrowserTypeTextOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type_text
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,22 @@
+$defs:
+  P1DesktopAccessibilityInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: accessibility
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopAccessibilityOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: accessibility
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

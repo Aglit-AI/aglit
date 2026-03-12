@@ -1,0 +1,24 @@
+$defs:
+  P1SystemViewSpeechInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: view_speech
+        description: Action to perform.
+      startTime:
+        type: string
+        format: date-time
+        description: ISO timestamp to start from.
+      endTime:
+        type: string
+        format: date-time
+        description: ISO timestamp to end at.
+      windowSeconds:
+        type: integer
+        minimum: 5
+        maximum: 600
+        description: Fallback window in seconds when startTime.

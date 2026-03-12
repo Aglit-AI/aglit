@@ -1,0 +1,34 @@
+$defs:
+  P1FileRevertInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: revert
+      file_path:
+        type: string
+      target_content:
+        type: string
+      target_event_id:
+        type: string
+      target_timestamp:
+        oneOf:
+          - type: string
+          - type: number
+    required:
+      - action
+      - file_path
+      - target_content
+    additionalProperties: true
+  P1FileRevertOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: revert
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

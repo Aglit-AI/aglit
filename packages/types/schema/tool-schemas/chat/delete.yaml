@@ -1,0 +1,37 @@
+$defs:
+  P1ChatDeleteInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+      - agentId
+    properties:
+      action:
+        type: string
+        const: delete
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session ID.
+      agentId:
+        type: string
+        description: Agent ID.
+  P1ChatDeleteOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - deleted
+    properties:
+      action:
+        type: string
+        const: delete
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      deleted:
+        type: boolean
+        description: Deleted.

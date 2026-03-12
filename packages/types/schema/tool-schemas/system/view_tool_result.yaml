@@ -1,0 +1,74 @@
+$defs:
+  P1SystemViewToolResultInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - toolExecutionId
+    properties:
+      action:
+        type: string
+        const: view_tool_result
+        description: Action to perform.
+      toolExecutionId:
+        type: string
+        description: Tool execution ID to inspect.
+      sessionId:
+        type: string
+        description: Optional session ID (defaults to current session).
+      agentId:
+        type: string
+        description: Optional agent ID (defaults to current agent).
+  P1SystemViewToolResultOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_tool_result
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      sessionId:
+        type: string
+        description: Session ID.
+      toolExecutionId:
+        type: string
+        description: Tool execution ID.
+      toolName:
+        type: string
+        description: Tool name.
+      isExecuting:
+        type: boolean
+        description: Whether the tool is still executing.
+      isError:
+        type: boolean
+        description: Whether the tool execution failed.
+      toolUseFilePath:
+        type: string
+        description: Resolved tool-use file path.
+      responsePreview:
+        type: string
+        description: Human-readable response preview.
+      assistantMessage:
+        type: string
+        description: Extracted assistant answer when available.
+      responsePayload:
+        type: object
+        additionalProperties: true
+        description: Parsed payload from tool text response (when JSON).
+    required:
+      - action
+      - success
+      - agentId
+      - sessionId
+      - toolExecutionId
+      - toolName
+      - isExecuting
+      - isError
+      - toolUseFilePath
+      - responsePreview
+    additionalProperties: false

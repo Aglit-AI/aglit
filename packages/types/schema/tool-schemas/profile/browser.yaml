@@ -1,0 +1,16 @@
+$defs:
+  P1ProfileBrowserInput:
+    type: object
+    properties:
+      profile:
+        type: string
+        const: browser
+      action:
+        type: string
+      args:
+        type: object
+        additionalProperties: true
+    required:
+      - profile
+      - action
+    additionalProperties: true

@@ -1,0 +1,43 @@
+$defs:
+  P1ApprovalsApproveInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: approve
+        description: Action to perform.
+      toolExecutionId:
+        type: string
+        description: The ID of the pending tool.
+      reason:
+        type: string
+        description: Optional reason extracted from user's voice.
+      sessionId:
+        type: string
+        description: Session ID where the tool is.
+  P1ApprovalsApproveOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: approve
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      toolExecutionId:
+        type: string
+        description: Tool execution ID.
+      toolName:
+        type: string
+        description: Tool name.
+      message:
+        type: string
+        description: Message.
+    required:
+      - action
+      - success
+    additionalProperties: false

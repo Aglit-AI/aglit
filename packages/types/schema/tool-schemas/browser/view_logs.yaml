@@ -1,0 +1,22 @@
+$defs:
+  P1BrowserViewLogsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_logs
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserViewLogsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_logs
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,19 @@
+$defs:
+  P1ImageUnloadInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: unload
+      exit:
+        type: boolean
+        description: When true (default), terminates the mflux worker process after unloading.
+      port:
+        type: integer
+        description: ComfyUI only. Port to stop (default 8188).
+      pid:
+        type: integer
+        description: ComfyUI only. PID to stop.

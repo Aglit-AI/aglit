@@ -1,0 +1,62 @@
+$defs:
+  P1SystemStartAudioRecordingInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: start_audio_recording
+        description: Action to perform.
+      filename:
+        type: string
+        description: Optional filename (without extension).
+      captureMicrophoneAudio:
+        type: boolean
+        default: true
+        description: "Record microphone input (default: true)."
+      captureSpeakerAudio:
+        type: boolean
+        default: false
+        description: "Record system/speaker audio (default: false)."
+      sessionId:
+        type: string
+        description: Optional session ID to associate with recording.
+  P1SystemStartAudioRecordingOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: start_audio_recording
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      recordingId:
+        type: string
+        description: Recording identifier.
+      sessionId:
+        type: string
+        description: Session ID for the recording.
+      outputPath:
+        type: string
+        description: Path where the audio is being saved.
+      sessionAssetUri:
+        type: string
+        description: Session asset URI if available.
+      startTime:
+        type: string
+        description: ISO timestamp when recording started.
+      captureMicrophoneAudio:
+        type: boolean
+        description: Whether microphone audio is captured.
+      captureSpeakerAudio:
+        type: boolean
+        description: Whether speaker audio is captured.
+    required:
+      - action
+      - success
+      - sessionId
+      - outputPath
+    additionalProperties: false

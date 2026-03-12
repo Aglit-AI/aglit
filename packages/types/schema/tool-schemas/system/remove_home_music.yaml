@@ -1,0 +1,51 @@
+$defs:
+  P1SystemRemoveHomeMusicInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: remove_home_music
+        description: Remove a saved home-page music item for an agent.
+      agentId:
+        type: string
+        description: Target agent ID (defaults to current context).
+      filePath:
+        type: string
+        description: Absolute persisted file path to remove.
+      assetUrl:
+        type: string
+        description: Persisted session asset URL to remove.
+    anyOf:
+      - required:
+          - filePath
+      - required:
+          - assetUrl
+  P1SystemRemoveHomeMusicOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: remove_home_music
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      music:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      personalization:
+        type: object
+        additionalProperties: true
+    required:
+      - action
+      - success
+      - agentId
+    additionalProperties: false

@@ -1,0 +1,64 @@
+$defs:
+  P1OfficeInput4Input:
+    type: object
+    additionalProperties: false
+    required:
+      - tool
+      - action
+      - audio_path
+    properties:
+      tool:
+        type: string
+        const: transcribe
+        description: Transcribe audio to text with multi-speaker diarization and optional word-boundary timestamps.
+      action:
+        type: string
+        enum:
+          - file
+        description: Transcription mode/action.
+      audio_path:
+        type: string
+        description: Path to the audio file to transcribe.
+      model:
+        type: string
+        enum:
+          - tiny
+          - base
+          - small
+          - medium
+          - large-v2
+          - large-v3
+          - turbo
+        default: base
+        description: Whisper model to use.
+      language:
+        type: string
+        description: Language code.
+      diarize:
+        type: boolean
+        default: true
+        description: "Enable multi-speaker diarization (default: true). Set false for faster single-speaker transcription."
+      word_timestamps:
+        type: boolean
+        default: true
+        description: When diarize=true, include word boundaries in segments[].words[] with start/end timestamps (useful for lyric editing).
+      num_speakers:
+        type: integer
+        minimum: 1
+        maximum: 20
+        description: Hint for the expected number of speakers.
+      live_stream:
+        type: boolean
+        default: true
+        description: Enable live streaming of transcription results.
+      write_to_file:
+        type: boolean
+        default: true
+        description: Write the formatted transcript to a text file.
+      transcript_path:
+        type: string
+        description: Optional output path for the transcript text file.
+      open_file:
+        type: boolean
+        default: false
+        description: Open the transcript file after transcription completes.

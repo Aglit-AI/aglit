@@ -1,0 +1,79 @@
+p1_music:
+  displayName: Music
+  description: Manage local music models, then create or edit tracks with prompt + lyric control. Create/edit will auto-install model assets in the background when missing.
+  inputSchema:
+    oneOf:
+      - $ref: ./list_models.yaml#/$defs/P1MusicListModelsInput
+      - $ref: ./uninstall_model.yaml#/$defs/P1MusicUninstallModelInput
+      - $ref: ./check_status.yaml#/$defs/P1MusicCheckStatusInput
+      - $ref: ./mlx_benchmark.yaml#/$defs/P1MusicMlxBenchmarkInput
+      - $ref: ./benchmark_backends.yaml#/$defs/P1MusicBenchmarkBackendsInput
+      - $ref: ./create.yaml#/$defs/P1MusicCreateInput
+      - $ref: ./edit.yaml#/$defs/P1MusicEditInput
+      - $ref: ./transcribe.yaml#/$defs/P1MusicTranscribeInput
+      - $ref: ./publish_preview.yaml#/$defs/P1MusicPublishPreviewInput
+  outputSchema:
+    type: object
+    additionalProperties: false
+    required:
+      - success
+      - action
+    properties:
+      success:
+        type: boolean
+        description: Whether the action succeeded.
+      action:
+        type: string
+        description: Executed action.
+      model:
+        type: string
+        description: Model identifier.
+      installed:
+        type: boolean
+        description: Whether model/runtime is installed.
+      install_path:
+        type: string
+        description: Resolved install path for the model runtime.
+      job_id:
+        type: string
+        description: Job id for create/edit actions.
+      status:
+        type: string
+        enum:
+          - queued
+          - running
+          - completed
+          - failed
+          - not_found
+        description: Job status.
+      models:
+        type: array
+        description: List of music models from list_models action.
+        items:
+          type: object
+          additionalProperties: true
+      output_path:
+        type: string
+        description: Generated/edited output file path (audio for create/edit, MIDI for transcribe).
+      stream_id:
+        type: string
+        description: Published live stream id (for publish_preview).
+      pdf_asset_uri:
+        type: string
+        description: Resolved session asset URI for the PDF (for publish_preview).
+      audio_asset_uri:
+        type: string
+        description: Resolved session asset URI for the audio file (for publish_preview).
+      midi_asset_uri:
+        type: string
+        description: Resolved session asset URI for the MIDI file (for publish_preview).
+      musicxml_asset_uri:
+        type: string
+        description: Resolved session asset URI for the MusicXML file (for publish_preview).
+      error:
+        type: string
+        description: Error text when success=false.
+      details:
+        type: object
+        additionalProperties: true
+        description: Additional status/config details.

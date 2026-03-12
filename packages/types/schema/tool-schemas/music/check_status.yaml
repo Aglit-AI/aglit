@@ -1,0 +1,25 @@
+$defs:
+  P1MusicCheckStatusInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: check_status
+        description: Check install and job status.
+      model:
+        type: string
+        description: Optional model filter.
+      job_id:
+        type: string
+        description: Optional job id to inspect a single job.
+      include_jobs:
+        type: boolean
+        default: true
+        description: Include queued/running/completed job summaries.
+      include_logs:
+        type: boolean
+        default: false
+        description: Include stderr/stdout excerpts for job diagnostics.

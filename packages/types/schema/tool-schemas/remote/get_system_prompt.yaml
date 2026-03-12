@@ -1,0 +1,29 @@
+$defs:
+  P1RemoteGetSystemPromptInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_system_prompt
+        description: Action to perform.
+  P1RemoteGetSystemPromptOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_system_prompt
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      prompt:
+        type: string
+        description: Prompt.
+    required:
+      - action
+      - success
+      - prompt
+    additionalProperties: false

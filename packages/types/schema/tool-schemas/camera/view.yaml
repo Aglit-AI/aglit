@@ -1,0 +1,22 @@
+$defs:
+  P1CameraViewInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+    required:
+      - action
+    additionalProperties: true
+  P1CameraViewOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,44 @@
+$defs:
+  P1AgentUpdateScenarioInput:
+    type: object
+    required:
+      - action
+      - agentId
+      - scenario
+    properties:
+      action:
+        type: string
+        const: update_scenario
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID to update.
+      scenario:
+        $ref: "#/$defs/AgentScenario"
+        description: Scenario.
+    additionalProperties: false
+  P1AgentUpdateScenarioOutput:
+    type: object
+    required:
+      - success
+      - agentId
+      - action
+    properties:
+      action:
+        type: string
+        const: update_scenario
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      agent:
+        $ref: "#/$defs/AgentConfigDef"
+        description: Agent.
+      config:
+        $ref: "#/$defs/AgentConfigDef"
+        description: Config.
+    additionalProperties: false

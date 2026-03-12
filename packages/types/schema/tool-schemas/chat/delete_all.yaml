@@ -1,0 +1,33 @@
+$defs:
+  P1ChatDeleteAllInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: delete_all
+        description: Action to perform.
+  P1ChatDeleteAllOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - deletedCount
+      - message
+    properties:
+      action:
+        type: string
+        const: delete_all
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      deletedCount:
+        type: number
+        description: Deleted count.
+      message:
+        type: string
+        description: Message.

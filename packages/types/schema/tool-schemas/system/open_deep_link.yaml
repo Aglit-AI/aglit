@@ -1,0 +1,114 @@
+$defs:
+  P1SystemOpenDeepLinkInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - patternId
+    properties:
+      action:
+        type: string
+        const: open_deep_link
+        description: Open an allowlisted aglit-ai:// deep-link pattern. Use this only when the user needs help finding where a feature is located or managed. This only supports open/navigation links and cannot create new chats.
+      patternId:
+        type: string
+        enum:
+          - open_home_page
+          - open_agents_page
+          - open_tasks_page
+          - open_task
+          - open_chat_page
+          - search_conversations
+          - open_chat_session
+          - open_container_profile
+          - open_browser_profile
+        description: Allowlisted deep-link pattern ID.
+      params:
+        type: object
+        description: Pattern-specific parameters.
+        additionalProperties: true
+      query:
+        type: string
+        description: Convenience alias for params.query on search_conversations.
+      q:
+        type: string
+        description: Short alias for query.
+      sessionId:
+        type: string
+        description: Convenience alias for params.sessionId on open_chat_session.
+      taskId:
+        type: string
+        description: Convenience alias for params.taskId on open_task.
+      containerId:
+        type: string
+        description: Convenience alias for params.containerId on open_container_profile.
+      browserId:
+        type: string
+        description: Convenience alias for params.browserId on open_browser_profile.
+      containerProfileId:
+        type: string
+        description: Convenience alias for params.containerProfileId on open_container_profile.
+      browserProfileId:
+        type: string
+        description: Convenience alias for params.browserProfileId on open_browser_profile.
+      agentId:
+        type: string
+        description: Optional agent filter or chat agent ID.
+      mode:
+        type: string
+        enum:
+          - text
+          - voice
+        description: Optional chat mode for open_chat_session.
+      skipIntroPhrase:
+        type: boolean
+        description: Optional flag for open_chat_session.
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 100
+        description: Optional search result limit for search_conversations.
+  P1SystemOpenDeepLinkOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: open_deep_link
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      patternId:
+        type: string
+        description: Opened deep-link pattern ID.
+      url:
+        type: string
+        description: Opened aglit-ai:// URL.
+      opened:
+        type: boolean
+        description: Whether the deep link open call succeeded.
+      scheme:
+        type: string
+        enum:
+          - aglit-ai
+        description: Deep-link scheme used for the open call.
+      normalizedParams:
+        type: object
+        additionalProperties: true
+        description: Normalized parameters applied to the pattern.
+      disallowsCreatingNewChat:
+        type: boolean
+        description: Always true. Action cannot launch new chats.
+      error:
+        type: string
+        description: Error message when open fails.
+    required:
+      - action
+      - success
+      - patternId
+      - url
+      - opened
+      - scheme
+      - normalizedParams
+      - disallowsCreatingNewChat
+    additionalProperties: false

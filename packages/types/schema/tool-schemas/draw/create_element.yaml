@@ -1,0 +1,22 @@
+$defs:
+  P1DrawCreateElementInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: create_element
+    required:
+      - action
+    additionalProperties: true
+  P1DrawCreateElementOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: create_element
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

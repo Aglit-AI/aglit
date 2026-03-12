@@ -1,0 +1,73 @@
+p1_video:
+  displayName: Video
+  description: Manage local ComfyUI runtime, then generate short videos with Wan 2.2. Supports text-to-video and optional start-image image-to-video.
+  inputSchema:
+    oneOf:
+      - $ref: ./install.yaml#/$defs/P1VideoInstallInput
+      - $ref: ./status.yaml#/$defs/P1VideoStatusInput
+      - $ref: ./start.yaml#/$defs/P1VideoStartInput
+      - $ref: ./open_ui.yaml#/$defs/P1VideoOpenUiInput
+      - $ref: ./stop.yaml#/$defs/P1VideoStopInput
+      - $ref: ./generate.yaml#/$defs/P1VideoGenerateInput
+  outputSchema:
+    type: object
+    additionalProperties: false
+    required:
+      - success
+      - action
+    properties:
+      success:
+        type: boolean
+        description: Whether the action succeeded.
+      action:
+        type: string
+        description: Executed action.
+      model:
+        type: string
+        description: Model identifier.
+      installed:
+        type: boolean
+        description: Whether ComfyUI is installed.
+      running:
+        type: boolean
+        description: Whether ComfyUI process is running.
+      healthy:
+        type: boolean
+        description: Whether ComfyUI health endpoint is reachable.
+      comfy_root:
+        type: string
+        description: Resolved ComfyUI root.
+      python_path:
+        type: string
+        description: Resolved Python path.
+      port:
+        type: integer
+        description: ComfyUI port.
+      prompt_id:
+        type: string
+        description: Comfy prompt id.
+      output_path:
+        type: string
+        description: Generated video file path.
+      elapsed_sec:
+        type: number
+        description: Generation elapsed time in seconds.
+      missing_models:
+        type: array
+        description: Missing required model files for video workflow.
+        items:
+          type: string
+      model_status:
+        type: object
+        additionalProperties: true
+        description: Per-model availability details.
+      error:
+        type: string
+        description: Error message when success=false.
+      message:
+        type: string
+        description: Human-readable status message.
+      details:
+        type: object
+        additionalProperties: true
+        description: Additional metadata for action-specific responses.

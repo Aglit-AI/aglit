@@ -1,0 +1,27 @@
+$defs:
+  P1FileUpdateInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update
+      file_path:
+        type: string
+      content:
+        type: string
+    required:
+      - action
+      - file_path
+    additionalProperties: true
+  P1FileUpdateOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

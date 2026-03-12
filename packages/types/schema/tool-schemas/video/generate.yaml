@@ -1,0 +1,114 @@
+$defs:
+  P1VideoGenerateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - prompt
+    properties:
+      action:
+        type: string
+        const: generate
+        description: Generate a short video with Wan 2.2 5B. Optional start_image_path enables image-to-video.
+      model:
+        type: string
+        default: wan22_5b
+        description: Video model identifier.
+      prompt:
+        type: string
+        description: Positive prompt.
+      negative_prompt:
+        type: string
+        description: Negative prompt.
+      start_image_path:
+        type: string
+        description: Optional source image path for image-to-video.
+      width:
+        type: integer
+        minimum: 256
+        maximum: 2048
+        default: 960
+        description: Output width (rounded to multiple of 16).
+      height:
+        type: integer
+        minimum: 256
+        maximum: 2048
+        default: 544
+        description: Output height (rounded to multiple of 16).
+      frames:
+        type: integer
+        minimum: 9
+        maximum: 241
+        default: 17
+        description: Number of frames to generate.
+      fps:
+        type: number
+        minimum: 1
+        maximum: 60
+        default: 12
+        description: Target FPS for output file.
+      steps:
+        type: integer
+        minimum: 1
+        maximum: 80
+        default: 20
+        description: Sampling steps.
+      guidance:
+        type: number
+        minimum: 1
+        maximum: 20
+        default: 5
+        description: CFG guidance value.
+      seed:
+        type: integer
+        description: Optional random seed.
+      sampler_name:
+        type: string
+        default: uni_pc
+        description: Comfy sampler name.
+      scheduler:
+        type: string
+        default: simple
+        description: Comfy scheduler name.
+      shift:
+        type: number
+        default: 8
+        description: ModelSamplingSD3 shift.
+      codec:
+        type: string
+        default: vp9
+        description: SaveWEBM codec.
+      crf:
+        type: number
+        minimum: 0
+        maximum: 63
+        default: 20
+        description: Output compression quality (lower is higher quality).
+      filename_prefix:
+        type: string
+        description: Comfy output filename prefix.
+      output_path:
+        type: string
+        description: Optional final output path.
+      timeout_ms:
+        type: integer
+        default: 600000
+        description: Prompt timeout.
+      comfy_root:
+        type: string
+        description: Optional ComfyUI root override.
+      python_path:
+        type: string
+        description: Optional Python executable path.
+      port:
+        type: integer
+        default: 8188
+        description: ComfyUI HTTP port.
+      startup_timeout_ms:
+        type: integer
+        default: 120000
+        description: How long to wait for ComfyUI health.
+      force_install_requirements:
+        type: boolean
+        default: false
+        description: Force reinstall Python requirements.

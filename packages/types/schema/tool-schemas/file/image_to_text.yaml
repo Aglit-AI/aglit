@@ -1,0 +1,25 @@
+$defs:
+  P1FileImageToTextInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: image_to_text
+      file_path:
+        type: string
+    required:
+      - action
+      - file_path
+    additionalProperties: true
+  P1FileImageToTextOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: image_to_text
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

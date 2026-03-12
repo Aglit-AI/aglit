@@ -1,0 +1,13 @@
+$defs:
+  P1DeviceSmartHomeInput:
+    type: object
+    properties:
+      device:
+        type: string
+        const: smart_home
+      action:
+        type: string
+    required:
+      - device
+      - action
+    additionalProperties: true

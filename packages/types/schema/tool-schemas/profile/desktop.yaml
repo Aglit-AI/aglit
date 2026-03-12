@@ -1,0 +1,16 @@
+$defs:
+  P1ProfileDesktopInput:
+    type: object
+    properties:
+      profile:
+        type: string
+        const: desktop
+      action:
+        type: string
+      args:
+        type: object
+        additionalProperties: true
+    required:
+      - profile
+      - action
+    additionalProperties: true

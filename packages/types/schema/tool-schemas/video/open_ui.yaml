@@ -1,0 +1,29 @@
+$defs:
+  P1VideoOpenUiInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: open_ui
+        description: Start ComfyUI and open its web UI.
+      comfy_root:
+        type: string
+        description: Optional ComfyUI root override.
+      python_path:
+        type: string
+        description: Optional Python executable path.
+      port:
+        type: integer
+        default: 8188
+        description: ComfyUI HTTP port.
+      startup_timeout_ms:
+        type: integer
+        default: 120000
+        description: How long to wait for ComfyUI health.
+      force_install_requirements:
+        type: boolean
+        default: false
+        description: Force reinstall Python requirements.

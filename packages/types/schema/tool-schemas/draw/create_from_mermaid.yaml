@@ -1,0 +1,22 @@
+$defs:
+  P1DrawCreateFromMermaidInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: create_from_mermaid
+    required:
+      - action
+    additionalProperties: true
+  P1DrawCreateFromMermaidOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: create_from_mermaid
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

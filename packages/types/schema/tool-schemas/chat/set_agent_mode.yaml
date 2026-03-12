@@ -1,0 +1,41 @@
+$defs:
+  P1ChatSetAgentModeInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+      - agentId
+      - autoApproveTools
+    properties:
+      action:
+        type: string
+        const: set_agent_mode
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session id.
+      agentId:
+        type: string
+        description: Agent id.
+      autoApproveTools:
+        type: boolean
+        description: Auto-approve tools.
+  P1ChatSetAgentModeOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - autoApproveTools
+    properties:
+      action:
+        type: string
+        const: set_agent_mode
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      autoApproveTools:
+        type: boolean
+        description: Auto approve tools.

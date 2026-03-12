@@ -1,0 +1,40 @@
+$defs:
+  P1AgentGetVersionInput:
+    type: object
+    required:
+      - action
+      - agentId
+      - versionId
+    properties:
+      action:
+        type: string
+        const: get_version
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+      versionId:
+        type: number
+        description: Version number.
+    additionalProperties: false
+  P1AgentGetVersionOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: get_version
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      version:
+        type: number
+        description: Version.
+      agent:
+        $ref: "#/$defs/AgentConfigDef"
+        description: Agent.
+    additionalProperties: false

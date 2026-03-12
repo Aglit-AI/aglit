@@ -1,0 +1,42 @@
+$defs:
+  P1AgentConfigureClaudeInput:
+    type: object
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: configure_claude
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+      autoRestart:
+        type: boolean
+        description: Restart Claude Desktop automatically.
+      version:
+        type: string
+        description: Optional agent version label.
+    additionalProperties: false
+  P1AgentConfigureClaudeOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: configure_claude
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      configuration:
+        type: object
+        description: Configuration.
+      instructions:
+        type: string
+        description: Instructions.
+    additionalProperties: false

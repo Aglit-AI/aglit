@@ -1,0 +1,100 @@
+$defs:
+  P1SystemComputerMetricsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: computer_metrics
+        description: Collect host computer usage and Aglit process usage metrics.
+  P1SystemComputerMetricsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: computer_metrics
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      capturedAt:
+        type: string
+        format: date-time
+        description: ISO timestamp when metrics were captured.
+      system:
+        type: object
+        additionalProperties: false
+        properties:
+          cpuPercent:
+            type: number
+            nullable: true
+          memoryUsedBytes:
+            type: number
+            nullable: true
+          memoryTotalBytes:
+            type: number
+            nullable: true
+          memoryPercent:
+            type: number
+            nullable: true
+          diskUsedBytes:
+            type: number
+            nullable: true
+          diskTotalBytes:
+            type: number
+            nullable: true
+          diskPercent:
+            type: number
+            nullable: true
+        required:
+          - cpuPercent
+          - memoryUsedBytes
+          - memoryTotalBytes
+          - memoryPercent
+          - diskUsedBytes
+          - diskTotalBytes
+          - diskPercent
+      aglit:
+        type: object
+        additionalProperties: false
+        properties:
+          cpuPercent:
+            type: number
+            nullable: true
+          memoryUsedBytes:
+            type: number
+            nullable: true
+          memoryHeapUsedBytes:
+            type: number
+            nullable: true
+          memoryHeapTotalBytes:
+            type: number
+            nullable: true
+          diskUsedBytes:
+            type: number
+            nullable: true
+          processCount:
+            type: number
+            nullable: true
+          source:
+            type: string
+            enum:
+              - electron-app
+              - node-process
+        required:
+          - cpuPercent
+          - memoryUsedBytes
+          - memoryHeapUsedBytes
+          - memoryHeapTotalBytes
+          - diskUsedBytes
+          - processCount
+          - source
+    required:
+      - action
+      - success
+      - capturedAt
+      - system
+      - aglit
+    additionalProperties: false

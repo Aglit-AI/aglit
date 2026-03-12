@@ -2237,7 +2237,7 @@ async function readWidgetDataDocument(
         ...(sessionId ? { sessionId } : {}),
         updatedAt,
         status,
-        payload: parsed.payload,
+        payload: toRecord(parsed.payload) ?? undefined,
         error:
           typeof parsed.error === 'string' && parsed.error.trim().length > 0
             ? parsed.error.trim()

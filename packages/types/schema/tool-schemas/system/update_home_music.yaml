@@ -1,0 +1,83 @@
+$defs:
+  P1SystemUpdateHomeMusicInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - items
+    properties:
+      action:
+        type: string
+        const: update_home_music
+        description: Save home-page playlist assets (local files and/or Spotify entries).
+      agentId:
+        type: string
+        description: Target agent ID (defaults to current context).
+      items:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: false
+          properties:
+            filePath:
+              type: string
+              description: Absolute downloaded audio file path.
+            prompt:
+              type: string
+            provider:
+              type: string
+            title:
+              type: string
+            artist:
+              type: string
+            source:
+              type: string
+              enum:
+                - generated
+                - spotify
+                - mixed
+                - local
+            spotifyTrackUrl:
+              type: string
+            spotifyEmbedUrl:
+              type: string
+            albumArtFilePath:
+              type: string
+            thumbnailFilePath:
+              type: string
+            albumArtUrl:
+              type: string
+            thumbnailUrl:
+              type: string
+          anyOf:
+            - required:
+                - filePath
+            - required:
+                - spotifyTrackUrl
+  P1SystemUpdateHomeMusicOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_home_music
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      music:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      personalization:
+        type: object
+        additionalProperties: true
+    required:
+      - action
+      - success
+      - agentId
+    additionalProperties: false

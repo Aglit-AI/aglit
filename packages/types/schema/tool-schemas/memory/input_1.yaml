@@ -1,0 +1,42 @@
+$defs:
+  P1MemoryInput1Input:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - type
+      - agentId
+    properties:
+      action:
+        type: string
+        enum:
+          - list
+          - get
+          - create
+          - update
+          - delete
+        description: The operation to perform.
+      type:
+        type: string
+        enum:
+          - app
+          - website
+        description: Memory type - app (bundle ID).
+      agentId:
+        type: string
+        description: ID of the agent.
+      entityId:
+        type: string
+        description: Bundle ID for app memories, domain.
+      appId:
+        type: string
+        description: Alias for entityId when type=app.
+      domain:
+        type: string
+        description: Alias for entityId when type=website.
+      memoryId:
+        type: string
+        description: ID of the memory.
+      content:
+        type: string
+        description: Memory content text.

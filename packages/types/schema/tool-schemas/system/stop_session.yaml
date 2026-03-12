@@ -1,0 +1,35 @@
+$defs:
+  P1SystemStopSessionInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+    properties:
+      action:
+        type: string
+        const: stop_session
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session ID to stop.
+  P1SystemStopSessionOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stop_session
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      sessionId:
+        type: string
+        description: Session ID.
+      message:
+        type: string
+        description: Message.
+    required:
+      - action
+      - success
+    additionalProperties: false

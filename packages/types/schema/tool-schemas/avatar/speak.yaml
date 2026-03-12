@@ -1,0 +1,29 @@
+$defs:
+  P1AvatarSpeakInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: speak
+      text:
+        type: string
+      output_path:
+        type: string
+      force_file:
+        type: boolean
+    required:
+      - action
+      - text
+    additionalProperties: true
+  P1AvatarSpeakOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: speak
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

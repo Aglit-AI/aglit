@@ -1,0 +1,51 @@
+$defs:
+  P1SystemEndAudioRecordingInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: end_audio_recording
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Optional session ID to stop recording for.
+  P1SystemEndAudioRecordingOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: end_audio_recording
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      recordingId:
+        type: string
+        description: Recording identifier.
+      sessionId:
+        type: string
+        description: Session ID for the recording.
+      outputPath:
+        type: string
+        description: Path where the audio was saved.
+      sessionAssetUri:
+        type: string
+        description: Session asset URI if available.
+      startTime:
+        type: string
+        description: ISO timestamp when recording started.
+      endTime:
+        type: string
+        description: ISO timestamp when recording ended.
+      durationSeconds:
+        type: number
+        description: Recording duration in seconds.
+    required:
+      - action
+      - success
+      - sessionId
+      - outputPath
+    additionalProperties: false

@@ -1,0 +1,26 @@
+$defs:
+  P1FileSearchInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: search
+      pattern:
+        type: string
+      file_pattern:
+        type: string
+    required:
+      - action
+    additionalProperties: true
+  P1FileSearchOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: search
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

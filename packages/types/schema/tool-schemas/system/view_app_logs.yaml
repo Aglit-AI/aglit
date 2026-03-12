@@ -1,0 +1,71 @@
+$defs:
+  P1SystemViewAppLogsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: view_app_logs
+        description: Action to perform.
+      source:
+        type: string
+        enum:
+          - main
+          - desktop
+          - public-api
+          - web
+          - mobile
+          - voice
+          - mcp-stdio
+          - all
+        description: Log source.
+      lines:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        description: Lines to read.
+      level:
+        type: string
+        enum:
+          - all
+          - error
+          - warn
+          - info
+          - debug
+        description: Minimum log level.
+      search:
+        type: string
+        description: Filter string.
+      since:
+        type: string
+        description: Start time filter.
+      until:
+        type: string
+        description: End time filter.
+      errorsOnly:
+        type: boolean
+        description: Only error logs.
+  P1SystemViewAppLogsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_app_logs
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      logs:
+        type: array
+        items:
+          type: object
+        description: Log entries.
+      error:
+        type: string
+        description: Error message.
+    required:
+      - action
+      - success
+    additionalProperties: false

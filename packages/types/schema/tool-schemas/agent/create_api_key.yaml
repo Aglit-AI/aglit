@@ -1,0 +1,52 @@
+$defs:
+  P1AgentCreateApiKeyInput:
+    type: object
+    required:
+      - action
+      - agentId
+      - apiKeyName
+    properties:
+      action:
+        type: string
+        const: create_api_key
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+      apiKeyName:
+        type: string
+        description: Name for the API key.
+    additionalProperties: false
+  P1AgentCreateApiKeyOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: create_api_key
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      apiKey:
+        type: string
+        description: API key.
+      apiKeyId:
+        type: string
+        description: API key ID.
+      keyId:
+        type: string
+        description: Key ID.
+      key:
+        type: string
+        description: Key.
+      name:
+        type: string
+        description: Name.
+      createdAt:
+        type: string
+        description: Created at.
+    additionalProperties: false

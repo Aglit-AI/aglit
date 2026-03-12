@@ -1,0 +1,41 @@
+$defs:
+  P1ChatRenameInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - sessionId
+      - agentId
+      - title
+    properties:
+      action:
+        type: string
+        const: rename
+        description: Action to perform.
+      sessionId:
+        type: string
+        description: Session ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      title:
+        type: string
+        description: Title.
+  P1ChatRenameOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - title
+    properties:
+      action:
+        type: string
+        const: rename
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      title:
+        type: string
+        description: Title.

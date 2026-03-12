@@ -1,0 +1,25 @@
+$defs:
+  P1BrowserQueryDomInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: query_dom
+      selector:
+        type: string
+    required:
+      - action
+      - selector
+    additionalProperties: true
+  P1BrowserQueryDomOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: query_dom
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

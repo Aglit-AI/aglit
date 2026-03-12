@@ -1,0 +1,28 @@
+$defs:
+  P1BrowserClickInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: click
+      selector:
+        type: string
+      x:
+        type: number
+      y:
+        type: number
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserClickOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: click
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

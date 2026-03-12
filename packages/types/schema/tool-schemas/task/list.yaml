@@ -1,0 +1,37 @@
+$defs:
+  P1TaskListInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      search:
+        type: string
+        description: Search filter for list action.
+  P1TaskListOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      tasks:
+        type: array
+        items:
+          $ref: "#/$defs/TaskDef"
+        description: Tasks.
+      total:
+        type: number
+        description: Total.
+    additionalProperties: false

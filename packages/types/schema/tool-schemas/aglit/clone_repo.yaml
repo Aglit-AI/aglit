@@ -1,0 +1,25 @@
+$defs:
+  P1AglitCloneRepoInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: clone_repo
+      referenceId:
+        type: string
+    required:
+      - action
+      - referenceId
+    additionalProperties: true
+  P1AglitCloneRepoOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: clone_repo
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

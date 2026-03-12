@@ -1,0 +1,33 @@
+$defs:
+  P1SystemDesktopSessionInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - desktop_action
+    properties:
+      action:
+        type: string
+        const: desktop_session
+        description: Manage desktop sessions and window captures for the UI.
+      desktop_action:
+        type: string
+        enum:
+          - list
+          - get
+          - running_applications
+          - windows
+          - capture_window
+        description: Desktop session action to perform.
+      agentId:
+        type: string
+        description: Agent ID for list/get actions.
+      sessionId:
+        type: string
+        description: Session ID for get action.
+      appId:
+        type: string
+        description: Optional app ID filter for window listing or capture.
+      windowId:
+        type: string
+        description: Window ID for capture_window action.

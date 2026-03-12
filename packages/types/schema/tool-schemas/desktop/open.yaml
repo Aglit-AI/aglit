@@ -1,0 +1,26 @@
+$defs:
+  P1DesktopOpenInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: open
+      appId:
+        type: string
+      appName:
+        type: string
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopOpenOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: open
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

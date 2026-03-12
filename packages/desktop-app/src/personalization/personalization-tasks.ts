@@ -312,7 +312,7 @@ const resolveDailyTaskTrigger = (
 
 async function upsertTask(
   existingTask: TaskRecord | null,
-  payload: Record<string, unknown>,
+  payload: Record<string, unknown> & { name: string },
   options: {
     createReason: string;
     createError: string;

@@ -1,0 +1,51 @@
+$defs:
+  P1ChatPublishInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: publish
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent id.
+  P1ChatPublishOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - agentId
+    properties:
+      action:
+        type: string
+        const: publish
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      agentId:
+        type: string
+        description: Agent ID.
+      tunnelUrl:
+        type: string
+        description: Tunnel URL.
+      subdomain:
+        type: string
+        description: Subdomain.
+      domain:
+        type: string
+        description: Domain.
+      publicKey:
+        type: string
+        description: Public key.
+      publicChatUrl:
+        type: string
+        description: Public chat URL.
+      message:
+        type: string
+        description: Message.

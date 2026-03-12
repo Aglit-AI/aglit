@@ -1,0 +1,28 @@
+$defs:
+  P1AglitDeleteApiKeyInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: delete_api_key
+      referenceId:
+        type: string
+      keyId:
+        type: string
+    required:
+      - action
+      - referenceId
+      - keyId
+    additionalProperties: true
+  P1AglitDeleteApiKeyOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: delete_api_key
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

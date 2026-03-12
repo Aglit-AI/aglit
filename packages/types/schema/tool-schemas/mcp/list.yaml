@@ -1,0 +1,34 @@
+$defs:
+  P1McpListInput:
+    type: object
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+    additionalProperties: false
+  P1McpListOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      providers:
+        type: array
+        items:
+          $ref: "#/$defs/McpProviderDef"
+        description: List of MCP providers.
+      total:
+        type: number
+        description: Total count.
+    additionalProperties: false

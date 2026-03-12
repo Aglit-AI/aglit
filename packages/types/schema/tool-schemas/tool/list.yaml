@@ -1,0 +1,41 @@
+$defs:
+  P1ToolListInput:
+    type: object
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+    additionalProperties: false
+  P1ToolListOutput:
+    type: object
+    required:
+      - action
+      - success
+    properties:
+      action:
+        type: string
+        const: list
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      tools:
+        type: array
+        description: Available tools.
+        items:
+          $ref: "#/$defs/ToolSummaryDef"
+      unavailableTools:
+        type: array
+        description: Unavailable tools.
+        items:
+          $ref: "#/$defs/UnavailableToolDef"
+      customTools:
+        type: array
+        description: Custom tools.
+        items:
+          $ref: "#/$defs/CustomToolRecordDef"
+    additionalProperties: false

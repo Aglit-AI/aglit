@@ -1,0 +1,14 @@
+$defs:
+  P1AvatarErrorOutput:
+    type: object
+    required:
+      - success
+    properties:
+      success:
+        type: boolean
+        const: false
+      action:
+        type: string
+      error:
+        type: string
+    additionalProperties: true

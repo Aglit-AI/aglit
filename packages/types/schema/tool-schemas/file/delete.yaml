@@ -1,0 +1,25 @@
+$defs:
+  P1FileDeleteInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: delete
+      file_path:
+        type: string
+    required:
+      - action
+      - file_path
+    additionalProperties: true
+  P1FileDeleteOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: delete
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

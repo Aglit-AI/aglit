@@ -1,0 +1,58 @@
+$defs:
+  P1MusicTranscribeInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - audio_path
+    properties:
+      action:
+        type: string
+        const: transcribe
+        description: Transcribe an audio file into a MIDI file (Basic Pitch).
+      audio_path:
+        type: string
+        description: Input audio file path (mp3/wav/etc).
+      output_path:
+        type: string
+        description: Output MIDI path (.mid). Defaults under user data audio-outputs/basic-pitch.
+      force:
+        type: boolean
+        default: false
+        description: Overwrite output_path if it exists.
+      tempo_bpm:
+        type: number
+        minimum: 30
+        maximum: 300
+        default: 120
+        description: MIDI tempo hint (BPM). Basic Pitch produces absolute times; this sets the MIDI tempo map.
+      minimum_note_length_ms:
+        type: number
+        minimum: 10
+        maximum: 2000
+        default: 50
+        description: Filter out notes shorter than this duration.
+      onset_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.5
+        description: Onset threshold (0-1).
+      frame_threshold:
+        type: number
+        minimum: 0
+        maximum: 1
+        default: 0.3
+        description: Frame threshold (0-1).
+      max_notes:
+        type: integer
+        minimum: 0
+        maximum: 200000
+        default: 12000
+        description: Soft cap on MIDI note count. 0 disables. Used to avoid generating extremely dense MIDI that can OOM downstream score renderers.
+      max_passes:
+        type: integer
+        minimum: 0
+        maximum: 12
+        default: 6
+        description: When max_notes is set, increase minimum_note_length_ms in multiple passes (cheap) before pruning notes.

@@ -1,0 +1,135 @@
+$defs:
+  P1SystemRespondToUserInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - finalMessage
+      - followUpSuggestions
+    properties:
+      action:
+        type: string
+        const: respond_to_user
+        description: Respond to the user and keep the session open for follow-ups.
+      finalMessage:
+        type: string
+        description: Final message that is displayed to the user. Make sure the users request is fully addressed here and include all details the user requested.
+      toolExecutionId:
+        type: string
+        description: Optional proof execution ID to attach a deterministic completion frame to notifications. Should reference a completed tool execution (typically the final verification step).
+      tool_execution_id:
+        type: string
+        description: Snake_case alias for toolExecutionId.
+      summary:
+        type: string
+        description: Brief summary.
+      feedback:
+        type: string
+        description: Detailed notes about what worked.
+      overallScore:
+        type: number
+        description: Score between 0-100.
+      followUpSuggestions:
+        type: array
+        minItems: 1
+        maxItems: 6
+        items:
+          type: string
+          minLength: 1
+        description: Required follow-up phrases to display after respond_to_user.
+      bugs:
+        type: array
+        description: Bug reports array.
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+              description: Name.
+            description:
+              type: string
+              description: Description.
+            date:
+              type: string
+              description: Date.
+            stacktrace:
+              type: string
+              description: Stacktrace.
+          required:
+            - name
+            - description
+            - date
+            - stacktrace
+          additionalProperties: false
+      memories:
+        type: string
+        description: Legacy full global-memory rewrite (optional). Prefer globalMemoryUpdates for patch-style updates.
+      globalMemoryUpdates:
+        type: array
+        description: Patch-style global memory operations (create/update/delete by id). Preferred over memories full rewrite.
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: Memory ID. Include to update/delete an existing memory.
+            content:
+              type: string
+              description: Memory content. Required for create/update; ignored for delete.
+            delete:
+              type: boolean
+              description: Set true with id to delete that memory.
+          required:
+            - content
+          additionalProperties: false
+      appSpecificMemories:
+        type: array
+        items:
+          type: object
+        description: App-specific memories keyed by bundle ID.
+      websiteSpecificMemories:
+        type: array
+        items:
+          type: object
+        description: Website-specific memories keyed by domain.
+      subscores:
+        type: object
+        description: Subscores.
+      suggestedExamplePhrases:
+        type: array
+        items:
+          type: object
+          properties:
+            phrase:
+              type: string
+              description: The example phrase text.
+            tags:
+              type: array
+              items:
+                type: string
+              description: Optional tags for categorization (e.g., ["suggested"]).
+          required:
+            - phrase
+          additionalProperties: false
+        description: 3 suggested example phrases for the.
+        maxItems: 3
+      suggestedIntroductionPhrase:
+        type: string
+        description: A personalized introduction phrase for the.
+  P1SystemRespondToUserOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: respond_to_user
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      sessionId:
+        type: string
+        description: Session ID.
+    required:
+      - action
+      - success
+    additionalProperties: false

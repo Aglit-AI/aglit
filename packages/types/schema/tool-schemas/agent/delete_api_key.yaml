@@ -1,0 +1,34 @@
+$defs:
+  P1AgentDeleteApiKeyInput:
+    type: object
+    required:
+      - action
+      - agentId
+      - apiKeyId
+    properties:
+      action:
+        type: string
+        const: delete_api_key
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID.
+      apiKeyId:
+        type: string
+        description: API key ID to delete.
+    additionalProperties: false
+  P1AgentDeleteApiKeyOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: delete_api_key
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+    additionalProperties: false

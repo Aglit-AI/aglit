@@ -1,0 +1,36 @@
+$defs:
+  P1DesktopViewInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      appId:
+        type: string
+      fast:
+        type: boolean
+      display:
+        oneOf:
+          - type: number
+          - type: string
+      visionMode:
+        type: string
+        enum:
+          - sync
+          - defer
+          - skip
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopViewOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

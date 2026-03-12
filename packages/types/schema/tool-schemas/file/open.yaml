@@ -1,0 +1,25 @@
+$defs:
+  P1FileOpenInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: open
+      file_path:
+        type: string
+    required:
+      - action
+      - file_path
+    additionalProperties: true
+  P1FileOpenOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: open
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

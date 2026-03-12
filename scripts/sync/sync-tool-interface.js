@@ -18,6 +18,12 @@ const optional = (property, schema) => !((schema.required || []).includes(proper
 
 const buildType = (schema, schemas) => {
   if (!schema) return 'unknown';
+  if (Array.isArray(schema.type) && schema.type.length > 0) {
+    const variants = Array.from(
+      new Set(schema.type.map(type => buildType({ ...schema, type }, schemas)))
+    );
+    return variants.join(' | ');
+  }
   if (schema.$ref) {
     const name = schema.$ref.split('/').pop();
     if (schemas[name]) {
@@ -64,6 +70,9 @@ const buildType = (schema, schemas) => {
   }
   if (schema.type === 'boolean') {
     return 'boolean';
+  }
+  if (schema.type === 'null') {
+    return 'null';
   }
   return 'string';
 };
@@ -325,14 +334,56 @@ const isLocalDefName = (name) => {
   return /^(List|Get|Create|Update|Delete|Clone|Status|Launch|Close|Cancel|Search|Integrate|Add|Mark|View|Running|Windows|Capture|Record|Rollback|Test|Metrics|OAuth|Reconnect|Enable|Disable|Import|Export|Activate|Deactivate|Start|Stop|Error).*?(Input|Output)$/.test(name);
 };
 
+const isRequiredOnlyObjectConstraint = (schema) => {
+  if (!schema || typeof schema !== 'object') return false;
+  if (!Array.isArray(schema.required) || schema.required.length === 0) return false;
+  return (
+    schema.type === undefined &&
+    schema.properties === undefined &&
+    schema.$ref === undefined &&
+    schema.oneOf === undefined &&
+    schema.anyOf === undefined &&
+    schema.allOf === undefined
+  );
+};
+
+const resolveObjectConstraintUnions = (schema, unionKey) => {
+  const variants = schema?.[unionKey];
+  if (!Array.isArray(variants) || variants.length === 0) return null;
+  if (schema.type !== 'object' || !schema.properties) return null;
+  if (!variants.every(isRequiredOnlyObjectConstraint)) return null;
+
+  const baseRequired = Array.isArray(schema.required) ? schema.required : [];
+  return variants.map(variant => {
+    const mergedRequired = Array.from(new Set([...baseRequired, ...variant.required]));
+    const normalized = { ...schema, [unionKey]: undefined, required: mergedRequired };
+    return normalized;
+  });
+};
+
 const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
   if (!schema) return 'unknown';
 
+  if (Array.isArray(schema.type) && schema.type.length > 0) {
+    const variants = Array.from(
+      new Set(schema.type.map(type => jsonSchemaToTs({ ...schema, type }, defs, indent, toolId)))
+    );
+    return variants.join(' | ');
+  }
+
   if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    const normalized = resolveObjectConstraintUnions(schema, 'oneOf');
+    if (normalized) {
+      return normalized.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' | ');
+    }
     return schema.oneOf.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' | ');
   }
 
   if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    const normalized = resolveObjectConstraintUnions(schema, 'anyOf');
+    if (normalized) {
+      return normalized.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' | ');
+    }
     return schema.anyOf.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' | ');
   }
 
@@ -384,7 +435,16 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
         const desc = propSchema.description ? `/** ${propSchema.description.split('\n')[0]} */\n${spaces}` : '';
         return `${desc}${key}${isOptional ? '?' : ''}: ${propType};`;
       });
-      return `{\n${spaces}${props.join(`\n${spaces}`)}\n${closingSpaces}}`;
+      const objectType = `{\n${spaces}${props.join(`\n${spaces}`)}\n${closingSpaces}}`;
+
+      if (schema.additionalProperties) {
+        const recordType = schema.additionalProperties === true
+          ? 'Record<string, unknown>'
+          : `Record<string, ${jsonSchemaToTs(schema.additionalProperties, defs, indent, toolId)}>`;
+        return `${recordType} & ${objectType}`;
+      }
+
+      return objectType;
     }
     if (schema.additionalProperties) {
       const valueType = jsonSchemaToTs(schema.additionalProperties, defs, indent, toolId);
@@ -397,7 +457,7 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
   if (schema.type === 'string') return 'string';
   if (schema.type === 'number' || schema.type === 'integer') return 'number';
   if (schema.type === 'boolean') return 'boolean';
-  if (schema.type === 'null') return 'never';
+  if (schema.type === 'null') return 'null';
 
   // Ignore nullable in tool schemas (prefer undefined via optional properties)
   if (schema.nullable) {
@@ -461,6 +521,12 @@ const generateToolSchemas = () => {
       if (entry.isDirectory()) {
         files.push(...collectSchemaFiles(fullPath));
       } else if (entry.isFile() && entry.name.endsWith('.yaml')) {
+        const relative = path.relative(toolSchemasDir, fullPath).replace(/\\/g, '/');
+        // system/agent.yaml is a reference schema used for agent docs generation.
+        // The runnable p1_agent tool schema lives at agent/p1_agent.yaml.
+        if (relative === 'system/agent.yaml') {
+          continue;
+        }
         files.push(fullPath);
       }
     }
@@ -779,11 +845,13 @@ const generateToolSchemas = () => {
 
     const relativePath = path.relative(toolSchemasDir, filePath);
     const pathParts = relativePath.split(path.sep);
-    const providerName =
-      pathParts.length > 1 ? pathParts[0] : path.basename(relativePath, '.yaml');
-    providerSchemas[providerName] = {};
-    providerRuntimeSchemas[providerName] = {};
+    const fileBaseName = path.basename(relativePath, '.yaml');
+    const providerName = pathParts.length > 1
+      ? (fileBaseName.startsWith('p1_') ? fileBaseName : pathParts[0])
+      : fileBaseName;
 
+    // Do not reset provider groups when a provider has multiple schema files
+    // (e.g. modular per-action defs in nested folders).
     for (const [toolId, toolDef] of Object.entries(parsed)) {
       if (!toolDef || typeof toolDef !== 'object') continue;
       if (toolId === '$defs') continue; // Skip definitions
@@ -817,6 +885,12 @@ const generateToolSchemas = () => {
         isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
       };
 
+      if (!providerSchemas[providerName]) {
+        providerSchemas[providerName] = {};
+      }
+      if (!providerRuntimeSchemas[providerName]) {
+        providerRuntimeSchemas[providerName] = {};
+      }
       providerSchemas[providerName][toolId] = allTools[toolId];
       providerRuntimeSchemas[providerName][toolId] = runtimeTools[toolId];
     }
@@ -826,6 +900,25 @@ const generateToolSchemas = () => {
   const defInterfaces = [];
   for (const [defName, defSchema] of Object.entries(allDefs)) {
     defInterfaces.push(generateInterface(defName, defSchema, allDefs));
+  }
+
+  // Back-compat aliases for historical variant names like P1Agent_ListInput.
+  // New modular schemas may define variant names without the underscore
+  // separator (e.g. P1AgentListInput); keep both names exported.
+  const defAliasTypes = [];
+  const allDefNames = new Set(Object.keys(allDefs));
+  for (const toolId of Object.keys(allTools)) {
+    const base = toolIdToTypeName(toolId);
+    for (const defName of allDefNames) {
+      if (!defName.startsWith(base)) continue;
+      if (!/(Input|Output)$/.test(defName)) continue;
+      if (defName.startsWith(`${base}_`)) continue;
+      const suffix = defName.slice(base.length);
+      if (!suffix) continue;
+      const alias = `${base}_${suffix}`;
+      if (allDefNames.has(alias)) continue;
+      defAliasTypes.push(`export type ${alias} = ${defName};`);
+    }
   }
 
   // Generate TypeScript interfaces for each tool's input/output
@@ -865,6 +958,7 @@ const generateToolSchemas = () => {
     '// =============================================================================',
     '',
     ...defInterfaces,
+    ...(defAliasTypes.length > 0 ? ['', ...defAliasTypes] : []),
     '',
     '// =============================================================================',
     '// Tool Input/Output Types',
@@ -1093,6 +1187,7 @@ const generateToolClient = (allTools) => {
 
   // Generate provider-specific exports with friendly method names
   const providerExports = [];
+  const generatedProviderExportNames = new Set();
   for (const [provider, tools] of Object.entries(toolsByProvider)) {
     const providerVarName = provider.replace(/-/g, '');
     const entries = tools.map(({ id, def }) => {
@@ -1107,6 +1202,17 @@ const generateToolClient = (allTools) => {
 export const ${providerVarName}Tools = {
 ${entries.join('\n')}
 };`);
+    generatedProviderExportNames.add(`${providerVarName}Tools`);
+
+    // Back-compat alias: p1_systemTools -> systemTools, p1_chatTools -> chatTools, etc.
+    if (providerVarName.startsWith('p1_')) {
+      const aliasBase = providerVarName.slice(3);
+      const aliasName = `${aliasBase}Tools`;
+      if (aliasBase && !generatedProviderExportNames.has(aliasName)) {
+        providerExports.push(`export const ${aliasName} = ${providerVarName}Tools;`);
+        generatedProviderExportNames.add(aliasName);
+      }
+    }
   }
 
   const lines = [

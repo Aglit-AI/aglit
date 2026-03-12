@@ -1,0 +1,25 @@
+$defs:
+  P1AglitListApiKeysInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_api_keys
+      referenceId:
+        type: string
+    required:
+      - action
+      - referenceId
+    additionalProperties: true
+  P1AglitListApiKeysOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_api_keys
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

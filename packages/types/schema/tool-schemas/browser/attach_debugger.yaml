@@ -1,0 +1,26 @@
+$defs:
+  P1BrowserAttachDebuggerInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: attach_debugger
+      windowId:
+        type: string
+      electronAutomationAppId:
+        type: string
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserAttachDebuggerOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: attach_debugger
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,22 @@
+$defs:
+  P1AglitListReferencesInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_references
+    required:
+      - action
+    additionalProperties: true
+  P1AglitListReferencesOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_references
+      success:
+        type: boolean
+    required:
+      - action
+      - success
+    additionalProperties: true

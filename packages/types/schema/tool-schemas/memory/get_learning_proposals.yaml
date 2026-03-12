@@ -1,0 +1,11 @@
+$defs:
+  P1MemoryGetLearningProposalsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_learning_proposals
+        description: Fetch pending learning proposals.

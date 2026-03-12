@@ -1,0 +1,25 @@
+$defs:
+  P1BrowserCheckDownloadProgressInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: check_download_progress
+      streamId:
+        type: string
+    required:
+      - action
+      - streamId
+    additionalProperties: true
+  P1BrowserCheckDownloadProgressOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: check_download_progress
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

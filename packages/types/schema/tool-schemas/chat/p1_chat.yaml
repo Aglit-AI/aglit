@@ -1,0 +1,527 @@
+$defs:
+  ProviderSettings:
+    type: object
+    additionalProperties: true
+    properties:
+      chatProvider:
+        type:
+          - string
+          - "null"
+        description: Chat provider.
+      chatModel:
+        type:
+          - string
+          - "null"
+        description: Chat model.
+      visionProvider:
+        type:
+          - string
+          - "null"
+        description: Vision provider.
+      visionModel:
+        type:
+          - string
+          - "null"
+        description: Vision model.
+  P1ChatSessionContext:
+    type: object
+    additionalProperties: true
+    properties:
+      providerSettings:
+        $ref: "#/$defs/ProviderSettings"
+        description: Provider settings.
+      channel:
+        type: string
+        enum:
+          - local
+          - public-chat
+          - user-chat
+          - remote-mcp
+          - task
+        description: Channel.
+      autoApproveTools:
+        type: boolean
+        description: Auto-approve tools.
+      hiddenUntilUserMessage:
+        type: boolean
+        description: Hide session until a user message is logged.
+      awaitingUserMessage:
+        type: boolean
+        description: Session is waiting for its first user message.
+      prewarmGreeting:
+        type:
+          - string
+          - "null"
+        description: Optional greeting to show while awaiting first user message.
+      prewarmExamplePhrases:
+        type: array
+        description: Suggested example phrases while awaiting first user message.
+        items:
+          type: string
+  ToolInfo:
+    type: object
+    additionalProperties: false
+    required:
+      - name
+      - arguments
+    properties:
+      name:
+        type: string
+        description: Name.
+      resolvedId:
+        type: string
+        description: Resolved ID.
+      arguments:
+        type: object
+        additionalProperties: true
+        description: Arguments.
+  PausedAction:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - type
+      - status
+      - createdAt
+      - agentId
+    properties:
+      id:
+        type: string
+        description: ID.
+      type:
+        type: string
+        description: Type.
+      status:
+        type: string
+        enum:
+          - pending
+          - approved
+          - rejected
+        description: Status.
+      createdAt:
+        type: string
+        description: Created at.
+      updatedAt:
+        type: string
+        description: Updated at.
+      agentId:
+        type: string
+        description: Agent ID.
+      sessionId:
+        type: string
+        description: Session ID.
+      tool:
+        $ref: "#/$defs/ToolInfo"
+        description: Tool.
+      message:
+        type: string
+        description: Message.
+  P1ChatConversationSummary:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - agentId
+      - agentName
+      - title
+      - lastActivity
+      - messageCount
+      - toolExecutionCount
+      - hasErrors
+      - status
+    properties:
+      id:
+        type: string
+        description: ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      agentName:
+        type: string
+        description: Agent name.
+      title:
+        type: string
+        description: Title.
+      lastActivity:
+        type: string
+        description: Last activity.
+      messageCount:
+        type: number
+        description: Message count.
+      toolExecutionCount:
+        type: number
+        description: Tool execution count.
+      hasErrors:
+        type: boolean
+        description: Has errors.
+      hasPendingApproval:
+        type: boolean
+        description: Has pending approval.
+      pausedAction:
+        $ref: "#/$defs/PausedAction"
+        description: Paused action.
+      preview:
+        type: string
+        description: Preview.
+      status:
+        type: string
+        enum:
+          - active
+          - paused
+          - completed
+        description: Status.
+      sessionContext:
+        $ref: "#/$defs/P1ChatSessionContext"
+        description: Session context.
+  P1ChatMessageAttachment:
+    type: object
+    additionalProperties: false
+    required:
+      - name
+    properties:
+      name:
+        type: string
+        description: Name.
+      mimeType:
+        type: string
+        description: Mime type.
+      size:
+        type: number
+        description: Size.
+      sessionAssetUri:
+        type: string
+        description: Session asset uri.
+      relativePath:
+        type: string
+        description: Relative path.
+      localUri:
+        type: string
+        description: Local uri.
+  P1ChatMessage:
+    type: object
+    additionalProperties: false
+    required:
+      - role
+      - content
+      - timestamp
+    properties:
+      role:
+        type: string
+        enum:
+          - user
+          - assistant
+          - system
+        description: Role.
+      content:
+        type: string
+        description: Content.
+      timestamp:
+        type: string
+        description: Timestamp.
+      toolUseId:
+        type: string
+        description: Tool use ID.
+      hidden:
+        type: boolean
+        description: Hidden.
+      attachments:
+        type: array
+        items:
+          $ref: "#/$defs/P1ChatMessageAttachment"
+        description: Attachments.
+      metadata:
+        type: object
+        additionalProperties: true
+        description: Metadata.
+      messageType:
+        type: string
+        enum:
+          - thought
+          - message
+        description: Message type.
+      finalized:
+        type: boolean
+        description: Finalized.
+      id:
+        type: string
+        description: ID.
+  P1ChatToolExecution:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - toolName
+      - arguments
+      - result
+      - isError
+      - timestamp
+      - filePath
+    properties:
+      id:
+        type: string
+        description: ID.
+      toolName:
+        type: string
+        description: Tool name.
+      arguments:
+        type: object
+        additionalProperties: true
+        description: Arguments.
+      result:
+        type: object
+        additionalProperties: true
+        description: Result.
+      isError:
+        type: boolean
+        description: Is error.
+      timestamp:
+        type: string
+        description: Timestamp.
+      filePath:
+        type: string
+        description: File path.
+      duration:
+        type: number
+        description: Duration.
+      displayName:
+        type: string
+        description: Display name.
+      metadata:
+        type: object
+        additionalProperties: true
+        description: Metadata.
+      fullToolData:
+        type: object
+        additionalProperties: true
+        description: Full tool data.
+      requiresApproval:
+        type: boolean
+        description: Requires approval.
+      approvalStatus:
+        type: string
+        enum:
+          - pending
+          - approved
+          - rejected
+        description: Approval status.
+      provider:
+        type: string
+        description: Provider.
+      hiddenFromConversation:
+        type: boolean
+        description: Hidden from conversation.
+      source:
+        type: string
+        enum:
+          - user
+          - automation
+        description: Source.
+  P1ChatConversation:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - agentId
+      - agentName
+      - sessionPath
+      - startTime
+      - lastActivity
+      - title
+      - messages
+      - toolExecutions
+      - sessionContext
+    properties:
+      id:
+        type: string
+        description: ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      agentName:
+        type: string
+        description: Agent name.
+      sessionPath:
+        type: string
+        description: Session path.
+      startTime:
+        type: string
+        description: Start time.
+      lastActivity:
+        type: string
+        description: Last activity.
+      title:
+        type: string
+        description: Title.
+      messages:
+        type: array
+        items:
+          $ref: "#/$defs/P1ChatMessage"
+        description: Messages.
+      toolExecutions:
+        type: array
+        items:
+          $ref: "#/$defs/P1ChatToolExecution"
+        description: Tool executions.
+      pausedAction:
+        $ref: "#/$defs/PausedAction"
+        description: Paused action.
+      recordings:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+        description: Recordings.
+      sessionContext:
+        $ref: "#/$defs/P1ChatSessionContext"
+        description: Session context.
+      metadata:
+        $ref: "#/$defs/P1ChatSessionContext"
+        description: Metadata.
+      liveStreamSnapshots:
+        type: object
+        additionalProperties: true
+        description: Live stream snapshots.
+      followUpSuggestions:
+        type: array
+        items:
+          type: string
+        description: Follow up suggestions.
+      bugs:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+        description: Bugs.
+  SearchResult:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - agentId
+      - title
+      - snippet
+      - lastActivity
+      - score
+    properties:
+      id:
+        type: string
+        description: ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      title:
+        type: string
+        description: Title.
+      snippet:
+        type: string
+        description: Snippet.
+      lastActivity:
+        type: string
+        description: Last activity.
+      score:
+        type: number
+        description: Score.
+  ToolExecutionError:
+    type: object
+    additionalProperties: false
+    required:
+      - toolName
+      - timestamp
+      - arguments
+      - result
+    properties:
+      toolName:
+        type: string
+        description: Tool name.
+      timestamp:
+        type: string
+        description: Timestamp.
+      arguments:
+        type: object
+        additionalProperties: true
+        description: Arguments.
+      result:
+        type: object
+        additionalProperties: true
+        description: Result.
+      metadata:
+        type: object
+        additionalProperties: true
+        description: Metadata.
+p1_chat:
+  displayName: Chat
+  description: Chat + history actions:...
+  x_aglit_ai_autoexecute:
+    - view
+    - list
+    - get
+    - search
+    - errors
+    - refresh
+    - get_config
+    - set_agent_mode
+  inputSchema:
+    oneOf:
+      - $ref: ./send_message.yaml#/$defs/P1ChatSendMessageInput
+      - $ref: ./send_message_2.yaml#/$defs/P1ChatSendMessage2Input
+      - $ref: ./queue_message.yaml#/$defs/P1ChatQueueMessageInput
+      - $ref: ./view.yaml#/$defs/P1ChatViewInput
+      - $ref: ./list.yaml#/$defs/P1ChatListInput
+      - $ref: ./get.yaml#/$defs/P1ChatGetInput
+      - $ref: ./search.yaml#/$defs/P1ChatSearchInput
+      - $ref: ./rename.yaml#/$defs/P1ChatRenameInput
+      - $ref: ./delete.yaml#/$defs/P1ChatDeleteInput
+      - $ref: ./delete_all.yaml#/$defs/P1ChatDeleteAllInput
+      - $ref: ./refresh.yaml#/$defs/P1ChatRefreshInput
+      - $ref: ./errors.yaml#/$defs/P1ChatErrorsInput
+      - $ref: ./set_agent_mode.yaml#/$defs/P1ChatSetAgentModeInput
+      - $ref: ./set_voice_mode.yaml#/$defs/P1ChatSetVoiceModeInput
+      - $ref: ./set_provider_settings.yaml#/$defs/P1ChatSetProviderSettingsInput
+      - $ref: ./get_config.yaml#/$defs/P1ChatGetConfigInput
+      - $ref: ./update_config.yaml#/$defs/P1ChatUpdateConfigInput
+      - $ref: ./publish.yaml#/$defs/P1ChatPublishInput
+      - $ref: ./unpublish.yaml#/$defs/P1ChatUnpublishInput
+    discriminator:
+      propertyName: action
+      mapping:
+        send_message: ./send_message.yaml#/$defs/P1ChatSendMessageInput
+        send_message_2: ./send_message_2.yaml#/$defs/P1ChatSendMessage2Input
+        queue_message: ./queue_message.yaml#/$defs/P1ChatQueueMessageInput
+        view: ./view.yaml#/$defs/P1ChatViewInput
+        list: ./list.yaml#/$defs/P1ChatListInput
+        get: ./get.yaml#/$defs/P1ChatGetInput
+        search: ./search.yaml#/$defs/P1ChatSearchInput
+        rename: ./rename.yaml#/$defs/P1ChatRenameInput
+        delete: ./delete.yaml#/$defs/P1ChatDeleteInput
+        delete_all: ./delete_all.yaml#/$defs/P1ChatDeleteAllInput
+        refresh: ./refresh.yaml#/$defs/P1ChatRefreshInput
+        errors: ./errors.yaml#/$defs/P1ChatErrorsInput
+        set_agent_mode: ./set_agent_mode.yaml#/$defs/P1ChatSetAgentModeInput
+        set_voice_mode: ./set_voice_mode.yaml#/$defs/P1ChatSetVoiceModeInput
+        set_provider_settings: ./set_provider_settings.yaml#/$defs/P1ChatSetProviderSettingsInput
+        get_config: ./get_config.yaml#/$defs/P1ChatGetConfigInput
+        update_config: ./update_config.yaml#/$defs/P1ChatUpdateConfigInput
+        publish: ./publish.yaml#/$defs/P1ChatPublishInput
+        unpublish: ./unpublish.yaml#/$defs/P1ChatUnpublishInput
+  outputSchema:
+    oneOf:
+      - $ref: ./send_message.yaml#/$defs/P1ChatSendMessageOutput
+      - $ref: ./view.yaml#/$defs/P1ChatViewOutput
+      - $ref: ./queue_message.yaml#/$defs/P1ChatQueueMessageOutput
+      - $ref: ./list.yaml#/$defs/P1ChatListOutput
+      - $ref: ./get.yaml#/$defs/P1ChatGetOutput
+      - $ref: ./search.yaml#/$defs/P1ChatSearchOutput
+      - $ref: ./rename.yaml#/$defs/P1ChatRenameOutput
+      - $ref: ./delete.yaml#/$defs/P1ChatDeleteOutput
+      - $ref: ./delete_all.yaml#/$defs/P1ChatDeleteAllOutput
+      - $ref: ./refresh.yaml#/$defs/P1ChatRefreshOutput
+      - $ref: ./errors.yaml#/$defs/P1ChatErrorsOutput
+      - $ref: ./set_agent_mode.yaml#/$defs/P1ChatSetAgentModeOutput
+      - $ref: ./set_voice_mode.yaml#/$defs/P1ChatSetVoiceModeOutput
+      - $ref: ./set_provider_settings.yaml#/$defs/P1ChatSetProviderSettingsOutput
+      - $ref: ./get_config.yaml#/$defs/P1ChatGetConfigOutput
+      - $ref: ./update_config.yaml#/$defs/P1ChatUpdateConfigOutput
+      - $ref: ./publish.yaml#/$defs/P1ChatPublishOutput
+      - $ref: ./unpublish.yaml#/$defs/P1ChatUnpublishOutput
+    discriminator:
+      propertyName: action

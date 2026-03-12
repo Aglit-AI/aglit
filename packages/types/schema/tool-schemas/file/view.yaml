@@ -1,0 +1,27 @@
+$defs:
+  P1FileViewInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      file_path:
+        type: string
+    required:
+      - action
+      - file_path
+    additionalProperties: true
+  P1FileViewOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      success:
+        type: boolean
+      content:
+        type: string
+    required:
+      - success
+      - action
+    additionalProperties: true

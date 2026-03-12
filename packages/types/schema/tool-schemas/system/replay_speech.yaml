@@ -1,0 +1,47 @@
+$defs:
+  P1SystemReplaySpeechInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: replay_speech
+        description: Action to perform.
+      windowSeconds:
+        type: number
+        minimum: 5
+        maximum: 600
+        default: 60
+        description: Look back this many seconds for.
+      copy_to_session:
+        type: boolean
+        default: true
+        description: If true, copy the audio to.
+  P1SystemReplaySpeechOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: replay_speech
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      path:
+        type: string
+        description: Path to the replayed audio file.
+      sessionAssetUri:
+        type: string
+        description: Session asset URI if file was.
+      windowSeconds:
+        type: number
+        description: Lookback window used to find the.
+      message:
+        type: string
+        description: Status message.
+    required:
+      - action
+      - success
+    additionalProperties: false

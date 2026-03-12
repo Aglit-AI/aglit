@@ -1,0 +1,27 @@
+$defs:
+  P1MusicBenchmarkBackendsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: benchmark_backends
+        description: Benchmark Torch CPU vs Torch MPS (if available) vs MLX (if available), and report backend availability. Does not run full music generation.
+      model:
+        type: string
+        default: ace_step_legacy_edit
+        description: Installed model to use for Torch benchmark environment.
+      size:
+        type: integer
+        minimum: 256
+        maximum: 8192
+        default: 1024
+        description: Square matrix dimension for the matmul benchmark.
+      iterations:
+        type: integer
+        minimum: 3
+        maximum: 200
+        default: 20
+        description: Number of timed iterations.

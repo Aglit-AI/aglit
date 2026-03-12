@@ -1,0 +1,22 @@
+$defs:
+  P1CameraListInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list
+    required:
+      - action
+    additionalProperties: true
+  P1CameraListOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

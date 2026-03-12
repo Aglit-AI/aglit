@@ -1,0 +1,21 @@
+$defs:
+  P1VideoStatusInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: status
+        description: Get ComfyUI/video runtime status.
+      comfy_root:
+        type: string
+        description: Optional ComfyUI root override.
+      python_path:
+        type: string
+        description: Optional Python executable path.
+      port:
+        type: integer
+        default: 8188
+        description: ComfyUI HTTP port.

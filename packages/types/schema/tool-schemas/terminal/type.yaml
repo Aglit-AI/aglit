@@ -1,0 +1,39 @@
+$defs:
+  P1TerminalTypeInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type
+      text:
+        type: string
+      submit_command:
+        type: boolean
+      windowId:
+        type: string
+    required:
+      - action
+      - text
+    additionalProperties: true
+  P1TerminalTypeOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type
+      success:
+        type: boolean
+      output:
+        type: string
+      exitCode:
+        type: integer
+      windowId:
+        type: string
+      workingDirectory:
+        type: string
+      shell:
+        type: string
+    required:
+      - success
+      - action
+    additionalProperties: true

@@ -1,0 +1,34 @@
+$defs:
+  P1TaskDeleteInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - taskId
+    properties:
+      action:
+        type: string
+        const: delete
+        description: Action to perform.
+      taskId:
+        type: string
+        description: Task ID to delete.
+  P1TaskDeleteOutput:
+    type: object
+    required:
+      - success
+      - taskId
+      - action
+    properties:
+      action:
+        type: string
+        const: delete
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      taskId:
+        type: string
+        description: Task ID.
+    additionalProperties: false

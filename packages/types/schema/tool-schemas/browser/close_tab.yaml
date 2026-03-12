@@ -1,0 +1,28 @@
+$defs:
+  P1BrowserCloseTabInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: close_tab
+      tabIndex:
+        type: integer
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserCloseTabOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: close_tab
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

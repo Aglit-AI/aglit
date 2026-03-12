@@ -1,0 +1,39 @@
+p1_office:
+  displayName: Office
+  description: Create office content, run macOS app actions, and transcribe audio.
+  inputSchema:
+    oneOf:
+      - $ref: ./input_1.yaml#/$defs/P1OfficeInput1Input
+      - $ref: ./input_2.yaml#/$defs/P1OfficeInput2Input
+      - $ref: ./input_3.yaml#/$defs/P1OfficeInput3Input
+      - $ref: ./input_4.yaml#/$defs/P1OfficeInput4Input
+  outputSchema:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+        description: Whether it succeeded.
+      result:
+        oneOf:
+          - type: string
+          - type: number
+          - type: boolean
+          - type: object
+            additionalProperties: true
+          - type: array
+            items:
+              oneOf:
+                - type: string
+                - type: number
+                - type: boolean
+                - type: object
+                  additionalProperties: true
+                - type: "null"
+          - type: "null"
+        description: Tool response.
+      error:
+        type: string
+        description: Error message.
+    required:
+      - success
