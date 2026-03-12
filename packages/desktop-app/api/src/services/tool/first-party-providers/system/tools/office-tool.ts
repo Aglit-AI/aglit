@@ -358,14 +358,10 @@ export class OfficeTool extends BaseTool {
         return limit ? `Get recent photos (last ${limit})` : 'Get recent photos';
       }
       case 'get_random_photos': {
-        const limit = this.parsePositiveInteger(executionArgs?.limit);
-        return limit ? `Get random photos (count ${limit})` : 'Get random photos';
+        return 'Get photos';
       }
       case 'get_random_photos_thumbnails': {
-        const limit = this.parsePositiveInteger(executionArgs?.limit);
-        return limit
-          ? `Get random photo thumbnails (count ${limit})`
-          : 'Get random photo thumbnails';
+        return 'Get photos';
       }
       case 'search':
       case 'search_photos': {

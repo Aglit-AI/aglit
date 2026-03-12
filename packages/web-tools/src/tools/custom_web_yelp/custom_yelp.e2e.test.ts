@@ -171,19 +171,7 @@ async function main() {
 
   const results: { name: string; passed: boolean }[] = [];
 
-  // Test: open
-  try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
-    const ok =
-      typeof result?.url === 'string' &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
-    if (!ok) console.log('❌ open result:', result);
-  } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
-  }
+  let firstRestaurantUrl: string | undefined;
 
   // Test: find_food
   try {
@@ -194,8 +182,14 @@ async function main() {
       waitMs: 0,
     });
     const restaurants = result?.data?.restaurants;
+    firstRestaurantUrl =
+      Array.isArray(restaurants) && typeof restaurants[0]?.url === 'string'
+        ? restaurants[0].url
+        : undefined;
     const ok =
       typeof result?.url === 'string' &&
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
       (result?.success === undefined || result?.success === true) &&
       Array.isArray(restaurants);
     results.push({ name: 'find_food', passed: ok });
@@ -204,6 +198,36 @@ async function main() {
   } catch (error) {
     console.error('❌ find_food threw:', error);
     results.push({ name: 'find_food', passed: false });
+  }
+
+  // Test: get_restaurant_details with pagination
+  try {
+    const result = await invokeTool({
+      action: 'get_restaurant_details',
+      ...(firstRestaurantUrl ? { restaurantUrl: firstRestaurantUrl } : {}),
+      page: 2,
+      waitMs: 0,
+    });
+    const reviews = result?.data?.reviews;
+    const restaurant = result?.data?.restaurant;
+    const ok =
+      typeof result?.url === 'string' &&
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
+      (result?.success === undefined || result?.success === true) &&
+      result?.data?.page === 2 &&
+      typeof restaurant?.url === 'string' &&
+      Array.isArray(reviews);
+    results.push({ name: 'get_restaurant_details', passed: ok });
+    console.log(
+      ok
+        ? `✅ get_restaurant_details (page=${result?.data?.page}, reviews=${reviews?.length ?? 0})`
+        : '❌ get_restaurant_details'
+    );
+    if (!ok) console.log('❌ get_restaurant_details result:', result);
+  } catch (error) {
+    console.error('❌ get_restaurant_details threw:', error);
+    results.push({ name: 'get_restaurant_details', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

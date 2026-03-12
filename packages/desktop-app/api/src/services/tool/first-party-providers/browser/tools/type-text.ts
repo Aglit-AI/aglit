@@ -24,12 +24,6 @@ type SelectorFocusResolution = {
   className?: string;
 };
 
-type EditableRevealAttempt = {
-  triggered: boolean;
-  method: 'ui-trigger-click' | 'shortcut' | 'none';
-  details?: string;
-};
-
 const parseBooleanFlag = (value: unknown): boolean => {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string') {
@@ -312,121 +306,6 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     );
   }
 
-  private buildRevealEditableScript(): string {
-    return `(() => {
-      const isVisible = (el) => {
-        try {
-          if (!(el instanceof HTMLElement)) return false;
-          const style = window.getComputedStyle(el);
-          if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
-            return false;
-          }
-          const rect = el.getBoundingClientRect();
-          return Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0;
-        } catch {
-          return false;
-        }
-      };
-      const triggerKeywords = ['search', 'find', 'compose', 'message', 'chat', 'ask', 'prompt', 'new'];
-      const scoreTrigger = (el) => {
-        try {
-          const text = [
-            el.getAttribute('aria-label') || '',
-            el.getAttribute('title') || '',
-            el.getAttribute('placeholder') || '',
-            el.textContent || '',
-          ]
-            .join(' ')
-            .toLowerCase();
-          if (!text) return 0;
-          let score = 0;
-          for (const keyword of triggerKeywords) {
-            if (text.includes(keyword)) score += 1;
-          }
-          return score;
-        } catch {
-          return 0;
-        }
-      };
-      const candidates = Array.from(
-        document.querySelectorAll('button, [role="button"], a, [aria-controls], [data-testid]')
-      )
-        .filter(isVisible)
-        .map(el => ({ el, score: scoreTrigger(el) }))
-        .filter(entry => entry.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 3);
-
-      for (const candidate of candidates) {
-        try {
-          candidate.el.scrollIntoView({ block: 'center', inline: 'center' });
-          candidate.el.click();
-        } catch {
-          // best effort
-        }
-      }
-
-      if (candidates.length > 0) {
-        return { ok: true, triggered: true, clicked: candidates.length };
-      }
-      return { ok: true, triggered: false, clicked: 0 };
-    })()`;
-  }
-
-  private async attemptRevealEditableSurface(options: {
-    sessionId: string;
-    windowId: string;
-    tabId?: number;
-    abortSignal?: AbortSignal;
-  }): Promise<EditableRevealAttempt> {
-    const revealResult = await this.browserService.executeJavaScript(
-      options.windowId,
-      this.buildRevealEditableScript(),
-      { tabId: options.tabId }
-    );
-    if (revealResult.success) {
-      const payload = (revealResult.returnValue || {}) as Record<string, unknown>;
-      if (payload.ok === true && payload.triggered === true) {
-        return {
-          triggered: true,
-          method: 'ui-trigger-click',
-          details:
-            typeof payload.clicked === 'number'
-              ? `clicked ${payload.clicked} candidate trigger(s)`
-              : 'clicked candidate trigger',
-        };
-      }
-    }
-
-    const shortcutCandidates =
-      process.platform === 'darwin' ? ['Meta+K', 'Control+K', '/'] : ['Control+K', 'Meta+K', '/'];
-
-    for (const shortcut of shortcutCandidates) {
-      try {
-        const shortcutResult = await this.browserService.typeWithSpecialKeys(
-          options.sessionId,
-          '',
-          {
-            specialKeys: [shortcut],
-            tabId: options.tabId,
-            abortSignal: options.abortSignal,
-          }
-        );
-        if (shortcutResult?.success !== false) {
-          return {
-            triggered: true,
-            method: 'shortcut',
-            details: `sent shortcut ${shortcut}`,
-          };
-        }
-      } catch {
-        // Continue trying additional shortcuts.
-      }
-    }
-
-    return { triggered: false, method: 'none' };
-  }
-
   validateArgs(args: any): void {
     if (typeof args?.text !== 'string') {
       throw new Error('text is required and must be a string');
@@ -535,61 +414,72 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       let recoveredByAutoFocus = false;
-      let revealAttempt: EditableRevealAttempt | undefined;
+      let recoveredBySelectorRefocus = false;
 
-      if (!selector && this.isMissingActiveEditableError(message)) {
-        const autoFocusSelector = INPUT_ELEMENT_SELECTORS.join(', ');
-        const focusResult = await this.focusAutoEditableTarget({
-          windowId: resolvedWindowId,
-          tabId: resolvedTabId,
-          selector: autoFocusSelector,
-          visibleOnly: true,
-        });
-
-        let finalFocusResult = focusResult;
-        if (!finalFocusResult.ok) {
-          revealAttempt = await this.attemptRevealEditableSurface({
-            sessionId,
+      if (this.isMissingActiveEditableError(message)) {
+        if (selector) {
+          const selectorRefocus = await this.focusEditableFromSelector({
             windowId: resolvedWindowId,
             tabId: resolvedTabId,
-            abortSignal: context?.abortSignal,
+            selector,
+            matchIndex,
+            visibleOnly,
           });
-          if (revealAttempt.triggered) {
-            finalFocusResult = await this.focusAutoEditableTarget({
-              windowId: resolvedWindowId,
-              tabId: resolvedTabId,
-              selector: autoFocusSelector,
-              visibleOnly: true,
-            });
+          if (selectorRefocus.ok) {
+            focusedBySelector = selectorRefocus.resolution;
+            try {
+              typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
+                pressEnter,
+                clearBehavior,
+                tabId: resolvedTabId,
+                abortSignal: context?.abortSignal,
+              });
+              recoveredBySelectorRefocus = typeResult?.success !== false;
+            } catch {
+              recoveredBySelectorRefocus = false;
+            }
           }
         }
 
-        if (finalFocusResult.ok) {
-          focusedBySelector = finalFocusResult.resolution;
-          try {
-            typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
-              pressEnter,
-              clearBehavior,
-              tabId: resolvedTabId,
-              abortSignal: context?.abortSignal,
-            });
-            recoveredByAutoFocus = typeResult?.success !== false;
-          } catch {
-            recoveredByAutoFocus = false;
+        if (!recoveredBySelectorRefocus) {
+          const autoFocusSelector = INPUT_ELEMENT_SELECTORS.join(', ');
+          const finalFocusResult = await this.focusAutoEditableTarget({
+            windowId: resolvedWindowId,
+            tabId: resolvedTabId,
+            selector: autoFocusSelector,
+            visibleOnly: true,
+          });
+
+          if (finalFocusResult.ok) {
+            focusedBySelector = finalFocusResult.resolution;
+            try {
+              typeResult = await this.browserService.typeWithSpecialKeys(sessionId, text, {
+                pressEnter,
+                clearBehavior,
+                tabId: resolvedTabId,
+                abortSignal: context?.abortSignal,
+              });
+              recoveredByAutoFocus = typeResult?.success !== false;
+            } catch {
+              recoveredByAutoFocus = false;
+            }
           }
         }
       }
 
-      if (recoveredByAutoFocus) {
+      if (recoveredBySelectorRefocus || recoveredByAutoFocus) {
         const typingMethod =
           typeof typeResult?.typingMethod === 'string' && typeResult.typingMethod.trim().length > 0
             ? typeResult.typingMethod.trim()
             : 'unknown';
+        const recoveryLabel = recoveredBySelectorRefocus
+          ? 'selector refocus retry'
+          : 'auto-focused target';
         const result: CallToolResult = {
           content: [
             {
               type: 'text',
-              text: `⌨️ Typed ${text.length} character${text.length === 1 ? '' : 's'} (${typingMethod}, auto-focused target)`,
+              text: `⌨️ Typed ${text.length} character${text.length === 1 ? '' : 's'} (${typingMethod}, ${recoveryLabel})`,
             },
           ],
           isError: false,
@@ -600,15 +490,10 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             tabId: resolveResultTabId(typeResult),
             text,
             typingMethod,
-            recoveredByAutoFocus: true,
+            ...(recoveredByAutoFocus ? { recoveredByAutoFocus: true } : {}),
+            ...(recoveredBySelectorRefocus ? { recoveredBySelectorRefocus: true } : {}),
             ...(focusedBySelector
               ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
-              : {}),
-            ...(revealAttempt?.triggered
-              ? {
-                  revealMethod: revealAttempt.method,
-                  revealDetails: revealAttempt.details || '',
-                }
               : {}),
           },
         };
@@ -636,12 +521,6 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           text,
           ...(focusedBySelector
             ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
-            : {}),
-          ...(revealAttempt?.triggered
-            ? {
-                revealMethod: revealAttempt.method,
-                revealDetails: revealAttempt.details || '',
-              }
             : {}),
         },
       };

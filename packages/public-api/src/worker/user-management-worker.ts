@@ -3038,6 +3038,7 @@ app.post('/create-with-oauth', async c => {
     let accessToken: string | undefined;
     let refreshToken: string | undefined;
     let expiresIn: number | undefined;
+    let scopes: string[] | undefined;
     let provider: 'google' | 'apple';
     let appleSignInClientId: string | undefined;
 
@@ -3219,6 +3220,7 @@ app.post('/create-with-oauth', async c => {
       accessToken = tokenResult.accessToken;
       refreshToken = tokenResult.refreshToken;
       expiresIn = tokenResult.expiresIn;
+      scopes = tokenResult.scopes;
 
       infoLog('✅ [Hono] Using secure OAuth flow with authorization code', {
         hasAccessToken: !!tokenResult.accessToken,
@@ -3596,6 +3598,7 @@ app.post('/create-with-oauth', async c => {
       refreshToken: effectiveRefreshToken, // Include refresh token for automatic refresh
       expiresIn: effectiveExpiresInSeconds, // Include token expiry for accurate session management
       accessTokenExpiresAt: effectiveAccessTokenExpiresAt,
+      scopes,
       csrfToken: session.csrfToken,
       seatWarning: enterpriseSeatWarning,
     };
@@ -3639,7 +3642,9 @@ app.post('/refresh-token', async c => {
     const authService = c.get('authService');
     const userService = c.get('userService');
 
-    let result: { accessToken: string; refreshToken?: string; expiresIn?: number } | null = null;
+    let result:
+      | { accessToken: string; refreshToken?: string; expiresIn?: number; scopes?: string[] }
+      | null = null;
 
     if (authProvider === 'apple') {
       // Apple token refresh requires client secret JWT
@@ -3811,6 +3816,7 @@ app.post('/refresh-token', async c => {
       accessToken: result.accessToken,
       refreshToken: result.refreshToken, // Return new refresh token if provided
       expiresIn: result.expiresIn,
+      scopes: result.scopes,
       success: true,
       user, // Include user info to enable userId migration in existing sessions
     });

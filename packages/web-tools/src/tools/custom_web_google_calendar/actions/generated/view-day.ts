@@ -1,13 +1,8 @@
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
+import { runToolAction } from './impl';
 
 export const runViewDayAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  void context;
-  return {
-    success: false,
-    needsUserAction: true,
-    reason: 'not_implemented',
-    error: 'custom_web_google_calendar:view_day is not implemented yet.',
-  };
+  return await runToolAction(context);
 };

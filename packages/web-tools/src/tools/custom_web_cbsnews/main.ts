@@ -1,7 +1,6 @@
 #!/usr/bin/env -S npx ts-node
 import type { CnnToolOutput } from './shared/action-tool-types';
-import { resolveToolInput } from './shared/args';
-import { finalizeWebToolOutput, resetWebToolRuntimeState } from './shared/runtime';
+import { resolveToolInput, finalizeWebToolOutput, resetWebToolRuntimeState } from '../../shared-runtime/web-sdk';
 import { GENERATED_ACTION_HANDLERS } from './actions/generated';
 
 const TOOL_ID = 'custom_web_cbsnews';

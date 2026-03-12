@@ -5,7 +5,6 @@ import { runSendMessageAction } from './send-message';
 import { runImagineAction } from './imagine';
 
 export const GENERATED_ACTION_IDS = [
-  'open',
   'login_with_google',
   'send_message',
   'imagine',

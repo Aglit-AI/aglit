@@ -1,5 +1,4 @@
 import type { GeneratedActionHandler } from './types';
-import { runOpenAction } from './open';
 import { runOpenInboxAction } from './open-inbox';
 import { runOpenSentAction } from './open-sent';
 import { runOpenDraftsAction } from './open-drafts';
@@ -17,11 +16,10 @@ import { runSwitchAccountAction } from './switch-account';
 import { runGoogleLoginAssistAction } from './google-login-assist';
 
 export const GENERATED_ACTION_IDS = [
-  'open',
-  'open_inbox',
-  'open_sent',
-  'open_drafts',
-  'open_starred',
+  'view_inbox',
+  'view_sent',
+  'view_drafts',
+  'view_starred',
   'compose',
   'compose_email',
   'send_email',
@@ -36,11 +34,10 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  open: runOpenAction,
-  open_inbox: runOpenInboxAction,
-  open_sent: runOpenSentAction,
-  open_drafts: runOpenDraftsAction,
-  open_starred: runOpenStarredAction,
+  view_inbox: runOpenInboxAction,
+  view_sent: runOpenSentAction,
+  view_drafts: runOpenDraftsAction,
+  view_starred: runOpenStarredAction,
   compose: runComposeAction,
   compose_email: runComposeEmailAction,
   send_email: runSendEmailAction,

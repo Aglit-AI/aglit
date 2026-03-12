@@ -2,13 +2,13 @@
  * E2E tests for custom_web_notion (via p1_custom).
  *
  * Run with:
- *   npx tsx packages/web-tools/src/tools/custom_web_notion/custom_web_notion.e2e.test.ts
+ *   npx tsx packages/web-tools/src/tools/custom_web_notion/custom_notion.e2e.test.ts
  */
 
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 45000;
+const TOOL_TIMEOUT_MS = 45_000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -98,18 +98,39 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'search', query: 'engineering roadmap', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
+      (result?.success === undefined || result?.success === true) &&
+      (result?.data === undefined || Array.isArray(result?.data?.results));
+    results.push({ name: 'search', passed: ok });
+    console.log(ok ? `✅ search (${result?.data?.results?.length ?? 0} results)` : '❌ search');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ search result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ search threw:', error);
+    results.push({ name: 'search', passed: false });
+  }
+
+  try {
+    const result = await invokeTool({ action: 'new_page', waitMs: 0 });
+    const ok =
+      typeof result?.url === 'string' &&
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
+      result?.needsUserAction === true &&
+      (result?.success === undefined || result?.success === true);
+    results.push({ name: 'new_page', passed: ok });
+    console.log(ok ? '✅ new_page' : '❌ new_page');
+    if (!ok) {
+      console.log('❌ new_page result:', result);
+    }
+  } catch (error) {
+    console.error('❌ new_page threw:', error);
+    results.push({ name: 'new_page', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

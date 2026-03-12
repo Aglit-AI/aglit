@@ -374,11 +374,11 @@ const isRenderablePreviewFramePath = (value?: string | null): boolean => {
   if (!normalized) {
     return false;
   }
-  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
-    return false;
-  }
   if (PREVIEW_IMAGE_EXTENSION_REGEX.test(normalized)) {
     return true;
+  }
+  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
+    return false;
   }
   return (
     normalized.includes('/live-stream/') &&
@@ -1043,6 +1043,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     visibleStreamingSessionEntries,
     summaries,
   ]);
+  const [failedPreviewFrameSrcBySessionId, setFailedPreviewFrameSrcBySessionId] = React.useState<
+    Record<string, string>
+  >({});
 
   const previewFrameSrcBySessionId = React.useMemo(() => {
     const result = new Map<string, string>();
@@ -1060,7 +1063,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const activePreviewFramePath = resolvePreviewFramePathFromToolExecutions(
         activeConversation?.toolExecutions
       );
-      const previewFramePath = summaryPreviewFramePath ?? activePreviewFramePath;
+      const previewFramePath = activePreviewFramePath ?? summaryPreviewFramePath;
       if (!previewFramePath) {
         continue;
       }
@@ -1071,6 +1074,53 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     return result;
   }, [conversations, displaySummaries]);
+  const markPreviewFrameAsFailed = React.useCallback((sessionId: string, src: string) => {
+    setFailedPreviewFrameSrcBySessionId(previous => {
+      if (previous[sessionId] === src) {
+        return previous;
+      }
+      return {
+        ...previous,
+        [sessionId]: src,
+      };
+    });
+  }, []);
+
+  React.useEffect(() => {
+    setFailedPreviewFrameSrcBySessionId(previous => {
+      const entries = Object.entries(previous);
+      if (entries.length === 0) {
+        return previous;
+      }
+
+      let changed = false;
+      const next: Record<string, string> = {};
+      for (const [sessionId, failedSrc] of entries) {
+        const currentSrc = previewFrameSrcBySessionId.get(sessionId);
+        if (currentSrc && currentSrc === failedSrc) {
+          next[sessionId] = failedSrc;
+          continue;
+        }
+        changed = true;
+      }
+
+      if (!changed && Object.keys(next).length === entries.length) {
+        return previous;
+      }
+      return next;
+    });
+  }, [previewFrameSrcBySessionId]);
+
+  const resolveRenderablePreviewFrameSrc = React.useCallback(
+    (sessionId: string): string | undefined => {
+      const src = previewFrameSrcBySessionId.get(sessionId);
+      if (!src) {
+        return undefined;
+      }
+      return failedPreviewFrameSrcBySessionId[sessionId] === src ? undefined : src;
+    },
+    [failedPreviewFrameSrcBySessionId, previewFrameSrcBySessionId]
+  );
 
   const handleLoadMoreHistory = React.useCallback(async () => {
     if (!includeRecentHistory) {
@@ -1423,7 +1473,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     ? t('common.sessionHistory.activeSession')
                     : t('common.sessionHistory.session')
                 );
-                const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
+                const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
                 const sessionConversation = conversations[summary.id];
                 const previewParts = resolveRecentConversationPreviewParts(
                   summary,
@@ -1456,6 +1506,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           className="h-full w-full object-cover object-center"
                           loading="lazy"
                           decoding="async"
+                          onError={() => {
+                            if (previewFrameSrc) {
+                              markPreviewFrameAsFailed(summary.id, previewFrameSrc);
+                            }
+                          }}
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,rgba(51,65,85,0.8),rgba(15,23,42,0.98))]">
@@ -1688,7 +1743,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     ? t('common.sessionHistory.activeSession')
                     : t('common.sessionHistory.session')
                 );
-                const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
+                const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
                 const sessionConversation = conversations[summary.id];
                 const previewParts = resolveRecentConversationPreviewParts(
                   summary,
@@ -1796,6 +1851,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               className="h-full w-full object-cover object-center"
                               loading="lazy"
                               decoding="async"
+                              onError={() => {
+                                if (previewFrameSrc) {
+                                  markPreviewFrameAsFailed(summary.id, previewFrameSrc);
+                                }
+                              }}
                             />
                           </div>
                         </div>

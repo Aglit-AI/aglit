@@ -304,6 +304,7 @@ export class CdpBrowserAutomationService {
   static async runCdpTypingSequence(options: {
     text: string;
     dispatchKeyEvent: (params: CdpDispatchKeyEventParams) => Promise<void>;
+    dispatchText?: (textChunk: string) => Promise<void>;
     clearBeforeType?: boolean;
     pressEnter?: boolean;
     specialKeys?: string[];
@@ -317,6 +318,7 @@ export class CdpBrowserAutomationService {
     const {
       text,
       dispatchKeyEvent,
+      dispatchText,
       clearBeforeType = false,
       pressEnter = false,
       specialKeys = [],
@@ -346,8 +348,22 @@ export class CdpBrowserAutomationService {
       pressEnter,
       specialKeys,
       throwIfCancelled,
-      maxTextChunkLength: 1,
+      maxTextChunkLength: dispatchText ? Number.POSITIVE_INFINITY : 1,
       onTypeTextChunk: async textChunk => {
+        if (dispatchText) {
+          throwIfCancelled?.();
+          await dispatchText(textChunk);
+          const interChunkDelayMs = this.resolveInterKeyDelayMs({
+            keyDelayMs,
+            keyDelayJitterMs,
+            random,
+          });
+          if (interChunkDelayMs > 0) {
+            throwIfCancelled?.();
+            await sleep(interChunkDelayMs);
+          }
+          return;
+        }
         await this.typeTextChunkViaCdp(textChunk, dispatchKeyEvent, {
           keyDelayMs,
           keyDelayJitterMs,

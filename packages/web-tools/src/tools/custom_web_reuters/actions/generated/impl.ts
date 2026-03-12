@@ -1,5 +1,5 @@
 import { runMinimalNewsWebAction } from '../../../shared/minimal-news-web';
-import { runTool, sleep, unwrapToolResult } from '../../shared/runtime';
+import { runTool, sleep, unwrapToolResult } from '../../../../shared-runtime/web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 export const runToolAction = async (

@@ -84,10 +84,10 @@ async function invokeTool(payload: Record<string, unknown>) {
   return parsedResult;
 }
 
-async function runBrowserScript(windowId: string, code: string) {
+async function runBrowserScript(tabId: string, code: string) {
   const result = await harness.executeCustomTool(
     'p1_browser',
-    { action: 'execute_javascript', windowId, code },
+    { action: 'execute_javascript', tabId, code },
     'root-agent',
     { timeout: TOOL_TIMEOUT_MS }
   );
@@ -120,11 +120,11 @@ async function navigateBrowser(url: string) {
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
   const parsedResult = unwrapNestedResult(parsed);
-  const windowId = String(parsedResult?.windowId || parsedResult?.tabId || '');
-  if (!windowId) {
-    throw new Error('p1_browser navigate did not return windowId');
+  const tabId = String(parsedResult?.tabId || '');
+  if (!tabId) {
+    throw new Error('p1_browser navigate did not return tabId');
   }
-  return { windowId, parsedResult };
+  return { tabId, parsedResult };
 }
 
 async function main() {
@@ -141,21 +141,21 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'view_home', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
       (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+    results.push({ name: 'view_home', passed: ok });
+    console.log(ok ? '✅ view_home' : '❌ view_home');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ view_home result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ view_home threw:', error);
+    results.push({ name: 'view_home', passed: false });
   }
 
-  let oauthWindowId = '';
+  let oauthTabId = '';
   try {
     const fixtureHtml = `
       <!doctype html>
@@ -173,15 +173,15 @@ async function main() {
     `;
     const fixtureUrl = `data:text/html;charset=utf-8,${encodeURIComponent(fixtureHtml)}`;
     const nav = await navigateBrowser(fixtureUrl);
-    oauthWindowId = nav.windowId;
+    oauthTabId = nav.tabId;
 
     const clickResult = await invokeTool({
       action: 'click_continue_with_google',
-      windowId: oauthWindowId,
+      tabId: oauthTabId,
       waitMs: 0,
     });
     const clickCount = await runBrowserScript(
-      oauthWindowId,
+      oauthTabId,
       `(() => Number(window.__aglitGoogleOauthClicks || 0))();`
     );
 
@@ -199,7 +199,7 @@ async function main() {
     console.error('❌ click_continue_with_google threw:', error);
     results.push({ name: 'click_continue_with_google', passed: false });
   } finally {
-    if (oauthWindowId) {
+    if (oauthTabId) {
       try {
         await navigateBrowser('about:blank');
       } catch {

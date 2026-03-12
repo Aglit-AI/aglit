@@ -572,6 +572,91 @@ describe('BrowserProvider untargeted navigate session handling', () => {
 
     resolveSpy.mockRestore();
   });
+
+  it('preserves windowId for select_file when tabId is provided', async () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn((_agentId, _requestedSessionId, windowId) =>
+        windowId === '644937837' ? 'browser-session-chatgpt' : undefined
+      ),
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        sessionId: 'browser-session-chatgpt',
+        windowId: '644937837',
+        tabId: 644937837,
+      }),
+      getSession: jest.fn(() => undefined),
+      triggerBackgroundCapture: jest.fn(),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    const context: ToolExecutionContext = {
+      agentId: 'myra-personalization',
+      sessionId: 'chat-session-123',
+    };
+
+    await provider.callTool(
+      'p1_browser',
+      {
+        action: 'select_file',
+        filePath: '/tmp/example.png',
+        windowId: '644937837',
+        tabId: 644937837,
+      },
+      context
+    );
+
+    const executedCalls =
+      browserActionTool.execute.mock.calls.length > 0
+        ? browserActionTool.execute.mock.calls
+        : browserSessionTool.execute.mock.calls;
+    const [toolArgs, executionContext] = executedCalls[0];
+    expect(toolArgs.sessionId).toBe('browser-session-chatgpt');
+    expect(toolArgs.tabId).toBe(644937837);
+    expect(toolArgs.windowId).toBe('644937837');
+    expect(executionContext.sessionId).toBe('browser-session-chatgpt');
+    expect(executionContext.tabId).toBe(644937837);
+    expect(executionContext.windowId).toBe('644937837');
+    expect(context.sessionId).toBe('browser-session-chatgpt');
+    expect(context.tabId).toBe(644937837);
+    expect(context.windowId).toBe('644937837');
+
+    resolveSpy.mockRestore();
+  });
 });
 
 describe('BrowserProvider getToolPreview', () => {

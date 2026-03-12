@@ -36,6 +36,7 @@ interface GoogleOAuthTokenResponse {
   refresh_token?: string;
   expires_in?: number;
   id_token?: string;
+  scope?: string;
 }
 
 // Apple Sign In types
@@ -93,6 +94,7 @@ export class AuthorizationService {
     refreshToken?: string;
     userInfo: GoogleUserInfo;
     expiresIn?: number;
+    scopes?: string[];
   } | null> {
     try {
       console.log('🔍 [AuthService] Token exchange parameters:', {
@@ -133,6 +135,10 @@ export class AuthorizationService {
       const refreshToken = tokenData.refresh_token as string | undefined; // Capture refresh token
       const expiresIn = tokenData.expires_in as number; // Capture token expiry (usually 3600 seconds)
       const idToken = tokenData.id_token as string | undefined;
+      const scopes = String(tokenData.scope || '')
+        .split(/\s+/)
+        .map(scope => scope.trim())
+        .filter(Boolean);
 
       if (!accessToken) {
         console.error('No access token received from Google');
@@ -159,7 +165,7 @@ export class AuthorizationService {
         expiresIn,
       });
 
-      return { accessToken, refreshToken, expiresIn, userInfo };
+      return { accessToken, refreshToken, expiresIn, userInfo, scopes };
     } catch (error) {
       console.error('Error exchanging authorization code:', error);
       return null;
@@ -173,7 +179,7 @@ export class AuthorizationService {
     refreshToken: string,
     clientId: string,
     clientSecret: string
-  ): Promise<{ accessToken: string; refreshToken?: string; expiresIn?: number } | null> {
+  ): Promise<{ accessToken: string; refreshToken?: string; expiresIn?: number; scopes?: string[] } | null> {
     try {
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
@@ -198,6 +204,10 @@ export class AuthorizationService {
       const accessToken = tokenData.access_token as string;
       const newRefreshToken = tokenData.refresh_token as string | undefined; // Google may return new refresh token
       const expiresIn = tokenData.expires_in as number;
+      const scopes = String(tokenData.scope || '')
+        .split(/\s+/)
+        .map(scope => scope.trim())
+        .filter(Boolean);
 
       if (!accessToken) {
         console.error('No access token received from Google refresh');
@@ -214,6 +224,7 @@ export class AuthorizationService {
         accessToken,
         refreshToken: newRefreshToken, // Use new refresh token if provided
         expiresIn,
+        scopes,
       };
     } catch (error) {
       console.error('Error refreshing access token:', error);

@@ -98,18 +98,18 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'view_inbox', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
       (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+    results.push({ name: 'view_inbox', passed: ok });
+    console.log(ok ? '✅ view_inbox' : '❌ view_inbox');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ view_inbox result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ view_inbox threw:', error);
+    results.push({ name: 'view_inbox', passed: false });
   }
 
   try {
@@ -119,8 +119,8 @@ async function main() {
       'root-agent',
       { timeout: 60000, reason: 'E2E: open local login fixture' }
     );
-    const windowId = harness.extractWindowId(nav);
-    if (!windowId) {
+    const tabId = String((nav as any)?.rawResult?._meta?.tabId || '');
+    if (!tabId) {
       throw new Error(`Failed to open browser fixture tab: ${nav.error || nav.response}`);
     }
 
@@ -165,7 +165,7 @@ async function main() {
       'p1_browser',
       {
         action: 'execute_javascript',
-        windowId,
+        tabId,
         timeout: 8000,
         code: `(() => { document.open(); document.write(${JSON.stringify(fixtureHtml)}); document.close(); return { ok: true }; })()`,
       },
@@ -177,7 +177,7 @@ async function main() {
     const loginResult = await invokeTool({
       action: 'login_with_email',
       emailAddress: loginEmail,
-      windowId,
+      tabId,
       waitMs: 400,
     });
     const stage = loginResult?.data?.loginAssist?.stage || loginResult?.data?.loginProgress?.stage;
@@ -187,7 +187,7 @@ async function main() {
       'p1_browser',
       {
         action: 'execute_javascript',
-        windowId,
+        tabId,
         timeout: 6000,
         code: `(() => ({
           submitted: document.body.getAttribute('data-submitted') === '1',

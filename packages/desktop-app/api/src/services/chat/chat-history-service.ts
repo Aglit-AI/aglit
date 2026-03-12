@@ -24,6 +24,7 @@ import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
@@ -48,6 +49,18 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => {};
 const MAX_FINALIZE_FOLLOW_UPS = 6;
 const RECENT_PREVIEW_TEXT_LIMIT = 200;
+const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
+const PREVIEW_NON_IMAGE_HINTS = [
+  '/terminal-assets/',
+  '/terminals/',
+  '.ansi',
+  '.txt',
+  '.log',
+  '.json',
+  '.md',
+  '.html',
+  '.pdf',
+];
 const RECOVERY_SCAFFOLD_MARKERS = [
   '[Session Recovery - Previous Conversation Context]',
   '[Current Task]',
@@ -67,6 +80,119 @@ const getLatestVisualFramePathFromLiveStream = (
     }
   }
   return null;
+};
+
+const isRenderablePreviewFramePath = (value?: string | null): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/^data:image\//i.test(trimmed)) {
+    return true;
+  }
+  const normalized = trimmed.split('#')[0]?.split('?')[0]?.toLowerCase() ?? trimmed.toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (PREVIEW_IMAGE_EXTENSION_REGEX.test(normalized)) {
+    return true;
+  }
+  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
+    return false;
+  }
+  return (
+    normalized.includes('/live-stream/') &&
+    (normalized.includes('/frame') || normalized.includes('/frames/'))
+  );
+};
+
+const decodeUriComponentSafe = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const resolveSessionPathBaseRoot = (sessionPath: string): string | undefined => {
+  const normalized = path.resolve(sessionPath).replace(/\\/g, '/');
+  const match = normalized.match(/^(.*)\/agents\/[^/]+\/sessions\/[^/]+$/);
+  return match?.[1];
+};
+
+const resolvePreviewCandidateToLocalPath = (
+  rawPath: string,
+  sessionPath: string
+): string | undefined => {
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (trimmed.startsWith('/session-assets/')) {
+    const sessionAssetsMatch = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (!sessionAssetsMatch) {
+      return undefined;
+    }
+    const [, encodedAgentId, encodedSessionId, encodedRest] = sessionAssetsMatch;
+    const baseRoot = resolveSessionPathBaseRoot(sessionPath);
+    if (!baseRoot) {
+      return undefined;
+    }
+    const restSegments = encodedRest
+      .split('/')
+      .filter(Boolean)
+      .map(segment => decodeUriComponentSafe(segment));
+    return path.join(
+      baseRoot,
+      'agents',
+      decodeUriComponentSafe(encodedAgentId),
+      'sessions',
+      decodeUriComponentSafe(encodedSessionId),
+      ...restSegments
+    );
+  }
+
+  if (isAnySessionAssetUri(trimmed)) {
+    const stripped = stripAnySessionAssetScheme(trimmed);
+    if (!stripped) {
+      return undefined;
+    }
+    const uriMatch = stripped.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+    if (!uriMatch) {
+      return undefined;
+    }
+    const [, encodedAgentId, encodedSessionId, encodedRest] = uriMatch;
+    const baseRoot = resolveSessionPathBaseRoot(sessionPath);
+    if (!baseRoot) {
+      return undefined;
+    }
+    const restSegments = encodedRest
+      .split('/')
+      .filter(Boolean)
+      .map(segment => decodeUriComponentSafe(segment));
+    return path.join(
+      baseRoot,
+      'agents',
+      decodeUriComponentSafe(encodedAgentId),
+      'sessions',
+      decodeUriComponentSafe(encodedSessionId),
+      ...restSegments
+    );
+  }
+
+  if (path.isAbsolute(trimmed)) {
+    return trimmed;
+  }
+
+  if (!trimmed.startsWith('/')) {
+    return path.join(sessionPath, trimmed.replace(/^\.?\/*/, ''));
+  }
+
+  return undefined;
 };
 
 const sanitizeRecoveryScaffoldContent = (value: string): string => {
@@ -823,7 +949,10 @@ export class ChatHistoryService {
       const hiddenUntilUserMessage =
         extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage;
       const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
-      const recentPreviewFramePath = this.resolveRecentPreviewFramePath(liveStreamSnapshots);
+      const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
+        liveStreamSnapshots,
+        sessionPath
+      );
       const sessionContext = {
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
@@ -1619,14 +1748,49 @@ ${toolsList}
     }
   }
 
-  private resolveRecentPreviewFramePath(
-    liveStreamSnapshots: Record<string, LiveStream>
-  ): string | undefined {
+  private async resolveValidatedRecentPreviewFramePath(
+    rawPath: string | undefined,
+    sessionPath: string
+  ): Promise<string | undefined> {
+    if (!isRenderablePreviewFramePath(rawPath)) {
+      return undefined;
+    }
+    const trimmed = rawPath?.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    if (/^data:image\//i.test(trimmed) || /^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+
+    const localPath = resolvePreviewCandidateToLocalPath(trimmed, sessionPath);
+    if (!localPath) {
+      return undefined;
+    }
+    try {
+      const stats = await fsPromises.stat(localPath);
+      if (!stats.isFile()) {
+        return undefined;
+      }
+      return trimmed;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async resolveRecentPreviewFramePath(
+    liveStreamSnapshots: Record<string, LiveStream>,
+    sessionPath: string
+  ): Promise<string | undefined> {
     const streams = Object.values(liveStreamSnapshots);
     for (let index = streams.length - 1; index >= 0; index -= 1) {
-      const framePath = getLatestVisualFramePathFromLiveStream(streams[index]);
-      if (framePath) {
-        return framePath;
+      const rawFramePath = getLatestVisualFramePathFromLiveStream(streams[index]) ?? undefined;
+      const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
+        rawFramePath,
+        sessionPath
+      );
+      if (validatedFramePath) {
+        return validatedFramePath;
       }
     }
     return undefined;

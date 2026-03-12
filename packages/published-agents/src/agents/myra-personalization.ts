@@ -51,7 +51,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 16,
+  version: 17,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -114,7 +114,7 @@ Rules:
   3) Create exactly 5 proactive finish-or-resume tasks that are most likely to be clicked.
 - Work one slice at a time in this order: backgrounds, then music, then proactive tasks. Do not juggle multiple slices in parallel.
 - Latency rule: keep slices sequential, but run independent calls within a slice in parallel via \`p1_system_execute_tools\` when possible (especially provider login preflight checks and parallel generation/edit jobs).
-- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel \`check_login\` preflight via \`p1_system_execute_tools\` with \`waitForResults: true\`. For providers that report signed out, run parallel login actions, then re-check login once before main generation.
+- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system_execute_tools\` with \`waitForResults: true\` using each tool's currently supported lightweight action (\`open\` where available, otherwise \`send_message\`). For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
 - Tool-result inspection rule: when \`p1_system_execute_tools\` already returned concrete child results, consume those results directly. Do not add \`wait\` + \`view_tool_result\` hops for completed child executions.
 - Built-in viewer grounding rule: if you inspected a file or image using internal built-in view_file/view_image rendering, immediately call \`p1_file\` with \`action="view"\` on the same source file path before using that content as evidence for planning, recommendations, memory updates, or final output decisions.
 - If the user or calling message explicitly asks for only one slice (background-only, music-only, or tasks-only), do only that slice and do not modify the others.
@@ -320,13 +320,13 @@ When using the custom tools:
   - type=content requires pattern
 - For fallback personal photo discovery, prefer file_pattern *.{jpg,jpeg,png,webp,heic} with explicit path values in the preferred photo directories before giving up.
 - After personal photo discovery succeeds (Photos app route or fallback search), inspect at least 3 specific files with p1_file view and use those exact files as photo references for ChatGPT/Grok or as direct background assets.
-- For ChatGPT or Gemini, use generate_image and end with a downloaded local file path. When user photos exist, include the supported local image path field for that tool so the generator uses the photo-based flow automatically, apply a clear intentional effect/remix, and choose the highest-quality render available.
+- For ChatGPT or Gemini, use \`send_message\` and end with a downloaded local file path. When user photos exist, include the supported local image path field for that tool so the generator uses the photo-based flow automatically, apply a clear intentional effect/remix, and choose the highest-quality render available.
 - For Grok, use it to create playful alternate visual takes and photo animations when available, especially when a photo feels better as motion than as a static remix, and end with downloaded local file paths. If a source still image exists, ALWAYS pass startImageFilePath. Never pass imageFilePath to Grok.
 - If ChatGPT fails on a good source photo, retry that same source photo with Grok instead of abandoning the remix.
 - For Grok video generation, prefer a longer wait budget. When you request imagineType="video", pass generationTimeoutMs=300000 and downloadResultTimeoutMs=300000 unless there is a clear reason to use a shorter budget.
 - For every saved background item, include provider when known. For ChatGPT/Grok edits, also set source to generated or photo_edit correctly. Saved prompt text should describe the final visual, not UI labels or tool chatter.
-- For Suno, generate more candidates than needed, audition with play_song, keep only strong tracks, then call download_audio and use downloadedFilePath.
-- For Suno, search existing songs first (search_songs) and download strong matches when relevant; generate new songs only when search quality is weak or coverage is missing.
+- For Suno, use \`send_message\` to generate more candidates than needed, audition/select the strongest outputs in-thread, and persist only finalized downloadable tracks with local file paths from tool output.
+- For Suno, use \`send_message\` for both retrieval and generation workflows; reuse strong existing songs when relevant, and generate new songs only when coverage is missing.
 - If Suno is signed out, out of credits, blocked, or still produces fewer than 3 strong downloadable tracks after one grounded retry, continue the remaining slots with Udio and then Tad AI instead of ending the music slice early.
 - For Suno quality, if tracks are generic, regenerate with tighter prompts grounded in specific user interests from available context.
 - For Suno saves, include the actual Suno title in the title field and attach album art when the tool output provides it.
@@ -471,80 +471,12 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     custom_web_chatgpt: {
       customDescription:
         'Primary image generator for Daily Glint backgrounds. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior when the direct tool path needs help.',
-      allowedActions: [
-        'open',
-        'check_login',
-        'ask',
-        'send',
-        'type_message',
-        'attach_file',
-        'search_conversations',
-        'generate_image',
-        'edit_image',
-        'check_result',
-        'new_chat',
-        'open_settings',
-        'google_login_assist',
-        'list_google_accounts',
-      ],
-      isReadOnly: [
-        'open',
-        'check_login',
-        'ask',
-        'send',
-        'type_message',
-        'attach_file',
-        'search_conversations',
-        'generate_image',
-        'edit_image',
-        'check_result',
-        'new_chat',
-        'open_settings',
-        'google_login_assist',
-        'list_google_accounts',
-      ],
+      allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_gemini: {
       customDescription:
         'Fallback image generator when ChatGPT is unavailable or weak. Use linked Gemini skill for exact login, upload, recovery, and download behavior.',
-      allowedActions: [
-        'open',
-        'check_login',
-        'ask',
-        'send_chat',
-        'generate_image',
-        'generate_video',
-        'generate_audio',
-        'attach_image',
-        'check_result',
-        'upload_image',
-        'submit_prompt',
-        'cdp_click_demo',
-        'check_status',
-        'search_conversations',
-        'new_chat',
-        'open_settings',
-        'google_login_assist',
-      ],
-      isReadOnly: [
-        'open',
-        'check_login',
-        'ask',
-        'send_chat',
-        'generate_image',
-        'generate_video',
-        'generate_audio',
-        'attach_image',
-        'check_result',
-        'upload_image',
-        'submit_prompt',
-        'cdp_click_demo',
-        'check_status',
-        'search_conversations',
-        'new_chat',
-        'open_settings',
-        'google_login_assist',
-      ],
+      allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_doordash: {
       customDescription:
@@ -555,74 +487,12 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     custom_web_grok: {
       customDescription:
         'Create alternate visual remixes and short animated variants from user photos when possible, then download local files. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
-      allowedActions: [
-        'open',
-        'check_login',
-        'ask',
-        'send_message',
-        'imagine',
-        'generate_image',
-        'generate_video',
-        'check_result',
-        'upload_image',
-        'submit_prompt',
-        'search_conversations',
-        'new_chat',
-        'open_settings',
-        'google_login_assist',
-        'list_google_accounts',
-        'sign_in_assist',
-      ],
-      isReadOnly: [
-        'open',
-        'check_login',
-        'ask',
-        'send_message',
-        'imagine',
-        'generate_image',
-        'generate_video',
-        'check_result',
-        'upload_image',
-        'submit_prompt',
-        'search_conversations',
-        'new_chat',
-        'open_settings',
-        'google_login_assist',
-        'list_google_accounts',
-        'sign_in_assist',
-      ],
+      allowedActions: ['open', 'login_with_google', 'send_message', 'imagine'],
     },
     custom_web_suno: {
       customDescription:
         'Primary music generator for Daily Glint songs. Use the linked Suno skill for exact login, creation, audition, and download behavior. If Suno is blocked, fall back to linked Udio or Tad AI skills with browser tools when possible.',
-      allowedActions: [
-        'open',
-        'search_songs',
-        'generate_song',
-        'generate_from_audio',
-        'extend_song',
-        'remix_song',
-        'edit_song',
-        'list_songs',
-        'play_song',
-        'download_audio',
-        'google_login_assist',
-        'list_google_accounts',
-      ],
-      isReadOnly: [
-        'open',
-        'search_songs',
-        'generate_song',
-        'generate_from_audio',
-        'extend_song',
-        'remix_song',
-        'edit_song',
-        'list_songs',
-        'play_song',
-        'download_audio',
-        'google_login_assist',
-        'list_google_accounts',
-      ],
+      allowedActions: ['open', 'login_with_google', 'send_message'],
     },
     custom_web_weather: {
       customDescription:

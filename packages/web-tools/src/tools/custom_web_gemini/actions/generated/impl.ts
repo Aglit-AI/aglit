@@ -1,15 +1,15 @@
 import {
-  runMinimalWebAction,
+  runWebSdkAction,
   runTool,
   sleep,
   unwrapToolResult,
-} from '../../../../shared-runtime/web-sdk';
+} from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 export const runToolAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  return await runMinimalWebAction(
+  return await runWebSdkAction(
     context,
     { runTool, sleep, unwrapToolResult },
     {

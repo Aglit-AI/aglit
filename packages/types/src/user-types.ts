@@ -156,6 +156,7 @@ export type CreateUserWithOAuthResponse = {
   refreshToken?: string;
   expiresIn?: number;
   accessTokenExpiresAt?: string;
+  scopes?: string[];
   csrfToken?: string;
   seatWarning?: string;
 };

@@ -29,6 +29,13 @@ const createService = (): PrivateBrowserAutomationService => {
   service.extensionSessionsByTabId = new Map();
   service.desktopSessions = new Map();
   service.desktopSessionsByWindowId = new Map();
+  service.extensionAgentNameCache = new Map();
+  service.extensionAgentNameLookupInFlight = new Map();
+  service.extensionCaptureInFlight = new Map();
+  service.extensionLastCaptureAt = new Map();
+  service.playwrightCaptureInFlight = new Map();
+  service.playwrightLastCaptureAt = new Map();
+  service.extensionTabTypingSequenceLocks = new Map();
   service.getSessionByWindowIdentifier = jest.fn().mockReturnValue(null);
   service.storageManagerRef = {
     get: jest.fn().mockResolvedValue({}),
@@ -145,6 +152,44 @@ describe('BrowserAutomationService browser profile session modes', () => {
     const tracked = service.extensionSessions.get('session-1');
     expect(tracked?.windowId).toBe('8');
     expect(tracked?.tabId).toBe(202);
+  });
+
+  it('preserves explicit requested tabId when mismatch recovery cannot resolve that tab', async () => {
+    const service = createService();
+    service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
+    service.trackExtensionSession('session-1', 'agent-1', '101', 'chrome', undefined, 101, 7);
+    service.hasSession = jest.fn(() => true);
+    service.getSessionInfo = jest.fn(() => ({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      windowId: '101',
+    }));
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 101,
+          index: 0,
+          url: 'https://example.com/one',
+          title: 'One',
+          active: true,
+          windowId: 7,
+        },
+      ]),
+    };
+
+    const ensured = await service.ensureSessionForAgent({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      tabId: 202,
+      browserType: 'chrome',
+    });
+
+    expect(ensured.runtime).toBe('extension');
+    expect(ensured.tabId).toBe(202);
+    expect(ensured.windowId).toBe('202');
+    const tracked = service.extensionSessions.get('session-1');
+    expect(tracked?.tabId).toBe(202);
+    expect(tracked?.windowId).toBe('202');
   });
 
   it('does not rebind to an unrelated active tab when ensureSessionForAgent is given a missing tab id', async () => {
@@ -307,24 +352,36 @@ describe('BrowserAutomationService browser profile session modes', () => {
   it('opens a dedicated Chrome window for synthetic web-tool extension sessions', async () => {
     const service = createService();
     const openTab = jest.fn().mockResolvedValue({ success: true, tabId: 2001 });
-    const listTabs = jest.fn().mockResolvedValue([
-      {
-        id: 2001,
-        index: 0,
-        url: 'https://suno.com/home',
-        title: 'Suno | AI Music Generator',
-        active: false,
-        windowId: 91,
-      },
-      {
-        id: 1555,
-        index: 1,
-        url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
-        title: 'most populate browsers ranked - Google Search',
-        active: true,
-        windowId: 17,
-      },
-    ]);
+    const listTabs = jest
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: 1555,
+          index: 0,
+          url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
+          title: 'most populate browsers ranked - Google Search',
+          active: true,
+          windowId: 17,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: 2001,
+          index: 0,
+          url: 'https://suno.com/home',
+          title: 'Suno | AI Music Generator',
+          active: false,
+          windowId: 91,
+        },
+        {
+          id: 1555,
+          index: 1,
+          url: 'https://www.google.com/search?q=most+populate+browsers+ranked',
+          title: 'most populate browsers ranked - Google Search',
+          active: true,
+          windowId: 17,
+        },
+      ]);
     service.chromeExtensionService = {
       openTab,
       listTabs,
@@ -1177,6 +1234,10 @@ describe('BrowserAutomationService browser profile session modes', () => {
         success: true,
         tabId: 42,
       }),
+      insertText: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
     };
     service.extensionSessions.set('session-1', {
       agentId: 'root-agent',
@@ -1226,7 +1287,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
   });
 
-  it('uses per-key dispatch events instead of insertText debugger commands', async () => {
+  it('uses insertText for plain text chunks and avoids per-character key dispatch', async () => {
     const service = createService();
     service.chromeExtensionService = {
       executeJavaScript: jest.fn().mockResolvedValue({
@@ -1241,6 +1302,10 @@ describe('BrowserAutomationService browser profile session modes', () => {
         },
       }),
       dispatchKeyEvent: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
+      insertText: jest.fn().mockResolvedValue({
         success: true,
         tabId: 42,
       }),
@@ -1262,7 +1327,14 @@ describe('BrowserAutomationService browser profile session modes', () => {
     const result = await service.typeWithSpecialKeys('session-1', 'ab', { tabId: 42 });
 
     expect(result.success).toBe(true);
-    expect(service.chromeExtensionService.dispatchKeyEvent).toHaveBeenCalledTimes(6);
+    expect(service.chromeExtensionService.insertText).toHaveBeenCalledTimes(1);
+    expect(service.chromeExtensionService.insertText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tabId: 42,
+        text: 'ab',
+      })
+    );
+    expect(service.chromeExtensionService.dispatchKeyEvent).not.toHaveBeenCalled();
     expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
   });
 
@@ -1281,6 +1353,10 @@ describe('BrowserAutomationService browser profile session modes', () => {
         },
       })),
       dispatchKeyEvent: jest.fn().mockImplementation(async (options: any) => ({
+        success: true,
+        tabId: options.tabId,
+      })),
+      insertText: jest.fn().mockImplementation(async (options: any) => ({
         success: true,
         tabId: options.tabId,
       })),

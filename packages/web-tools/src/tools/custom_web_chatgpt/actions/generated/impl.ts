@@ -1,15 +1,15 @@
 import {
-  runMinimalWebAction,
+  runWebSdkAction,
   runTool,
   sleep,
   unwrapToolResult,
-} from '../../../../shared-runtime/web-sdk';
+} from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 export const runToolAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  return await runMinimalWebAction(
+  return await runWebSdkAction(
     context,
     { runTool, sleep, unwrapToolResult },
     {
@@ -18,9 +18,13 @@ export const runToolAction = async (
       googleAccountChooserUrl:
         'https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fchatgpt.com%2F',
       composerSelectors: [
-        'textarea#prompt-textarea',
-        'textarea[placeholder*="Message"]',
+        '#prompt-textarea',
+        'div#prompt-textarea[contenteditable="true"]',
         'div[contenteditable="true"]',
+        'textarea#prompt-textarea',
+        'form textarea',
+        'form div[contenteditable="true"][role="textbox"]',
+        'main form [contenteditable="true"][role="textbox"]',
       ],
       responseSelectors: ['[data-message-author-role="assistant"]', 'article', 'main'],
       uploadSelector: 'input[type="file"]',

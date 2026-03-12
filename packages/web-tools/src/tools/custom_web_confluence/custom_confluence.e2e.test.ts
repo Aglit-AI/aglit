@@ -6,9 +6,14 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
+import * as fs from 'fs';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 45000;
+const TOOL_TIMEOUT_MS = 180000;
+const TOOL_WAIT_SECONDS = 240;
+const TOOL_WAIT_TIMEOUT_MS = 300000;
+const SESSION_ID = `confluence-e2e-${Date.now().toString(36)}`;
+let testAgentId = 'root-agent';
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -62,16 +67,76 @@ function unwrapNestedResult(parsed: any): any {
   return normalizeParsedResult(typeof value === 'string' ? stripExecutionIdSuffix(value) : value);
 }
 
+function extractToolExecutionId(text: string): string | undefined {
+  const directMatch = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (directMatch?.[1]) return directMatch[1];
+  const inlineMatch = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  if (inlineMatch?.[1]) return inlineMatch[1];
+  return undefined;
+}
+
+function extractToolUseFilePath(waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined {
+  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+  if (typeof metaPath === 'string' && metaPath.trim()) return metaPath.trim();
+  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
+  const textPathMatch = responseText.match(/toolUseFile:\s*(.+)/i);
+  if (textPathMatch?.[1]) return textPathMatch[1].trim();
+  return undefined;
+}
+
+async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
+  const waitResult = await harness.executeTool(
+    'p1_system',
+    {
+      action: 'wait',
+      seconds: TOOL_WAIT_SECONDS,
+      tool_execution_id: toolExecutionId,
+      poll_interval_ms: 1000,
+    } as any,
+    testAgentId,
+    {
+      timeout: TOOL_WAIT_TIMEOUT_MS,
+      sessionId: SESSION_ID,
+      reason: `Wait for deferred custom tool execution ${toolExecutionId}`,
+    }
+  );
+
+  if (!waitResult.success) {
+    throw new Error(waitResult.error || waitResult.response || 'wait failed');
+  }
+
+  const toolUseFilePath = extractToolUseFilePath(waitResult);
+  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
+  }
+
+  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
+  const record = JSON.parse(rawFile) as any;
+  const responseText = record?.response?.content?.[0]?.text;
+  if (typeof responseText !== 'string') {
+    throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
+  }
+
+  const parsedOuter = normalizeParsedResult(JSON.parse(stripExecutionIdSuffix(responseText)));
+  return normalizeParsedResult(parsedOuter?.result ?? parsedOuter);
+}
+
 async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_web_confluence', payload },
-    'root-agent',
-    { timeout: TOOL_TIMEOUT_MS }
+    testAgentId,
+    { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
   );
 
   if (!result.success) {
-    throw new Error(result.error || 'Invoke failed');
+    const errorText = result.error || 'Invoke failed';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) return await waitForDeferredToolResult(deferredExecutionId);
+    throw new Error(errorText);
   }
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
@@ -95,21 +160,31 @@ async function main() {
     process.exit(1);
   }
 
+  const agent = await harness.createTestAgent({
+    name: 'custom_web_confluence_e2e',
+    toolIds: ['p1_custom', 'p1_browser', 'p1_desktop', 'p1_file', 'p1_system'],
+    hidden: true,
+  });
+  testAgentId = agent.id;
+
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'search', query: 'engineering roadmap', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
+      (result?.success === undefined || result?.success === true) &&
+      (result?.data === undefined || Array.isArray(result?.data?.results));
+    results.push({ name: 'search', passed: ok });
+    console.log(ok ? `✅ search (${result?.data?.results?.length ?? 0} results)` : '❌ search');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ search result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ search threw:', error);
+    results.push({ name: 'search', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

@@ -134,6 +134,13 @@ interface ExtensionAvailabilityOptions {
   skipAvailabilityCheck?: boolean;
 }
 
+interface ExtensionControllerMetadataOptions {
+  agentId?: string;
+  agentName?: string;
+  agentDisplayName?: string;
+  controllerName?: string;
+}
+
 @singleton()
 export class ChromeExtensionService {
   private storageManager: FileStorageManager;
@@ -226,6 +233,8 @@ export class ChromeExtensionService {
 
   private isSafeNativeMessageRetry(message: any): boolean {
     const type = typeof message?.type === 'string' ? message.type : '';
+    // Native-extension messages carry a stable clientRequestId. The extension side deduplicates
+    // by clientRequestId+type, so one retry is safe even for CDP-driven click/type commands.
     return (
       type === 'ping' ||
       type === 'status' ||
@@ -234,8 +243,20 @@ export class ChromeExtensionService {
       type === 'getNetworkLogs' ||
       type === 'getDownloadProgress' ||
       type === 'setNetworkPolicy' ||
+      type === 'executeScript' ||
+      type === 'evalRuntime' ||
+      type === 'captureScreenshot' ||
+      type === 'setFileInputFiles' ||
+      type === 'dispatchMouseClick' ||
+      type === 'dispatchMouseWheel' ||
+      type === 'insertText' ||
+      type === 'dispatchKeyEvent' ||
+      type === 'sendDebuggerCommand' ||
       type === 'navigateTab' ||
-      type === 'openTab'
+      type === 'openTab' ||
+      type === 'closeTab' ||
+      type === 'switchTab' ||
+      type === 'download'
     );
   }
 
@@ -688,12 +709,41 @@ export class ChromeExtensionService {
     return await this.isExtensionAvailable();
   }
 
+  private normalizeControllerMetadataValue(
+    value: unknown,
+    maxLength: number = 128
+  ): string | undefined {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    return trimmed.slice(0, maxLength);
+  }
+
+  private buildControllerMetadata(
+    options?: ExtensionControllerMetadataOptions
+  ): ExtensionControllerMetadataOptions {
+    const agentId = this.normalizeControllerMetadataValue(options?.agentId, 128);
+    const agentName = this.normalizeControllerMetadataValue(options?.agentName, 80);
+    const agentDisplayName = this.normalizeControllerMetadataValue(options?.agentDisplayName, 80);
+    const controllerName = this.normalizeControllerMetadataValue(options?.controllerName, 80);
+    return {
+      ...(agentId ? { agentId } : {}),
+      ...(agentName ? { agentName } : {}),
+      ...(agentDisplayName ? { agentDisplayName } : {}),
+      ...(controllerName ? { controllerName } : {}),
+    };
+  }
+
   /**
    * Execute JavaScript in the active Chrome tab via the extension
    */
   async executeJavaScript(
     code: string,
-    options?: { tabId?: number } & ExtensionAvailabilityOptions
+    options?: { tabId?: number } & ExtensionAvailabilityOptions & ExtensionControllerMetadataOptions
   ): Promise<ExtensionExecuteResult> {
     try {
       // Check if extension is available first
@@ -706,9 +756,11 @@ export class ChromeExtensionService {
       }
 
       // Send execution request via native messaging
+      const controllerMetadata = this.buildControllerMetadata(options);
       const executeMessage = {
         type: 'executeScript',
         code,
+        ...controllerMetadata,
         ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
         timeoutMs: 10000,
       };
@@ -729,6 +781,7 @@ export class ChromeExtensionService {
             const runtimeMessage = {
               type: 'evalRuntime',
               expression: code,
+              ...controllerMetadata,
               ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
               timeoutMs: 10000,
             };
@@ -2298,7 +2351,8 @@ export class ChromeExtensionService {
           newWindow?: boolean;
           waitForLoad?: boolean;
           allowWindowBootstrap?: boolean;
-        } & ExtensionAvailabilityOptions)
+        } & ExtensionAvailabilityOptions &
+          ExtensionControllerMetadataOptions)
       | undefined
   ): Promise<{ success: boolean; tabId?: number; error?: string }> {
     let available = await this.ensureAvailable(options);
@@ -2322,10 +2376,12 @@ export class ChromeExtensionService {
     // Give the outer native-host roundtrip a small buffer beyond the extension's
     // internal tab-load timeout to avoid edge timeouts on successful but late replies.
     const roundtripTimeoutMs = Math.max(timeoutMs + 2500, 1500);
+    const controllerMetadata = this.buildControllerMetadata(options);
     const response = await this.sendNativeMessage(
       {
         type: 'openTab',
         url,
+        ...controllerMetadata,
         active: options?.active,
         windowId: options?.windowId,
         newWindow: options?.newWindow,
@@ -2342,7 +2398,7 @@ export class ChromeExtensionService {
 
   async navigateTab(
     url: string,
-    options?: { tabId?: number; timeoutMs?: number } & ExtensionAvailabilityOptions
+    options?: { tabId?: number; timeoutMs?: number } & ExtensionAvailabilityOptions & ExtensionControllerMetadataOptions
   ): Promise<ExtensionNavigateResult> {
     const available = await this.ensureAvailable(options);
     if (!available) {
@@ -2353,9 +2409,11 @@ export class ChromeExtensionService {
         ? Math.max(options.timeoutMs, 0)
         : 12000;
     const roundtripTimeoutMs = Math.max(timeoutMs + 2500, 1500);
+    const controllerMetadata = this.buildControllerMetadata(options);
     const navigateMessage = {
       type: 'navigateTab',
       url,
+      ...controllerMetadata,
       ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
       timeoutMs,
     };
@@ -2388,13 +2446,20 @@ export class ChromeExtensionService {
 
   async activateTab(
     tabId: number,
-    options?: ExtensionAvailabilityOptions
+    options?: ExtensionAvailabilityOptions & ExtensionControllerMetadataOptions
   ): Promise<{ success: boolean; error?: string }> {
     const available = await this.ensureAvailable(options);
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
-    const response = await this.sendNativeMessage({ type: 'switchTab', tabId }, 5000);
+    const response = await this.sendNativeMessage(
+      {
+        type: 'switchTab',
+        tabId,
+        ...this.buildControllerMetadata(options),
+      },
+      5000
+    );
     if (response.ok) {
       return { success: true };
     }
@@ -2537,6 +2602,10 @@ export class ChromeExtensionService {
     selector?: string;
     filePaths: string[];
     skipAvailabilityCheck?: boolean;
+    agentId?: string;
+    agentName?: string;
+    agentDisplayName?: string;
+    controllerName?: string;
   }): Promise<ExtensionSetFileInputFilesResult> {
     try {
       const available = await this.ensureAvailable(options);
@@ -2554,10 +2623,12 @@ export class ChromeExtensionService {
       }
 
       const extensionTimeoutMs = 20_000;
+      const controllerMetadata = this.buildControllerMetadata(options);
       const setFilesMessage = {
         type: 'setFileInputFiles',
         selector,
         filePaths,
+        ...controllerMetadata,
         ...(typeof options.tabId === 'number' ? { tabId: options.tabId } : {}),
         timeoutMs: extensionTimeoutMs,
       };
@@ -2584,6 +2655,10 @@ export class ChromeExtensionService {
     tabId?: number;
     skipAvailabilityCheck?: boolean;
     allowFocus?: boolean;
+    agentId?: string;
+    agentName?: string;
+    agentDisplayName?: string;
+    controllerName?: string;
   }): Promise<{ success: boolean; dataUrl?: string; error?: string }> {
     try {
       const available = await this.ensureAvailable(options);
@@ -2594,9 +2669,11 @@ export class ChromeExtensionService {
         };
       }
 
+      const controllerMetadata = this.buildControllerMetadata(options);
       const response = await this.sendNativeMessage(
         {
           type: 'captureScreenshot',
+          ...controllerMetadata,
           tabId: options?.tabId,
           allowFocus: options?.allowFocus === true,
         },
@@ -2630,6 +2707,10 @@ export class ChromeExtensionService {
     button?: 'left' | 'middle' | 'right';
     clickCount?: number;
     skipAvailabilityCheck?: boolean;
+    agentId?: string;
+    agentName?: string;
+    agentDisplayName?: string;
+    controllerName?: string;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
       if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
@@ -2640,9 +2721,11 @@ export class ChromeExtensionService {
         return { success: false, error: 'Chrome extension not available' };
       }
 
+      const controllerMetadata = this.buildControllerMetadata(options);
       const response = await this.sendNativeMessage(
         {
           type: 'dispatchMouseClick',
+          ...controllerMetadata,
           tabId: options.tabId,
           x: options.x,
           y: options.y,
@@ -2677,6 +2760,10 @@ export class ChromeExtensionService {
     deltaX?: number;
     deltaY?: number;
     skipAvailabilityCheck?: boolean;
+    agentId?: string;
+    agentName?: string;
+    agentDisplayName?: string;
+    controllerName?: string;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
       if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
@@ -2687,9 +2774,11 @@ export class ChromeExtensionService {
         return { success: false, error: 'Chrome extension not available' };
       }
 
+      const controllerMetadata = this.buildControllerMetadata(options);
       const response = await this.sendNativeMessage(
         {
           type: 'dispatchMouseWheel',
+          ...controllerMetadata,
           tabId: options.tabId,
           x: options.x,
           y: options.y,
@@ -2715,6 +2804,72 @@ export class ChromeExtensionService {
   }
 
   /**
+   * Insert plain text via Chrome Debugger (CDP Input.insertText).
+   * This is a single ordered text insertion and is much faster/more reliable than per-character events.
+   */
+  async insertText(options: {
+    tabId?: number;
+    text: string;
+    skipAvailabilityCheck?: boolean;
+    agentId?: string;
+    agentName?: string;
+    agentDisplayName?: string;
+    controllerName?: string;
+  }): Promise<{ success: boolean; error?: string; tabId?: number }> {
+    try {
+      if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
+        return { success: false, error: 'insertText requires tabId' };
+      }
+      const available = await this.ensureAvailable(options);
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const controllerMetadata = this.buildControllerMetadata(options);
+      const response = await this.sendNativeMessage(
+        {
+          type: 'insertText',
+          ...controllerMetadata,
+          tabId: options.tabId,
+          text: options.text,
+        },
+        10000
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+        };
+      }
+      const responseError = typeof response.error === 'string' ? response.error : '';
+      if (/unknown message type:\s*inserttext/i.test(responseError)) {
+        // Backward compatibility: older extension builds may not support insertText yet.
+        const fallback = await this.sendDebuggerCommand({
+          ...controllerMetadata,
+          tabId: options.tabId,
+          method: 'Input.insertText',
+          params: { text: options.text },
+          skipAvailabilityCheck: true,
+        });
+        if (fallback.success) {
+          return {
+            success: true,
+            tabId: typeof fallback.tabId === 'number' ? fallback.tabId : options.tabId,
+          };
+        }
+        return { success: false, error: fallback.error || 'Text insertion fallback failed' };
+      }
+      return { success: false, error: response.error || 'Text insertion failed' };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
    * Dispatch a keyboard event via Chrome Debugger (CDP Input.dispatchKeyEvent).
    * This sends real keyboard events that Angular Material and other frameworks respond to.
    */
@@ -2728,6 +2883,10 @@ export class ChromeExtensionService {
     nativeVirtualKeyCode?: number;
     modifiers?: number;
     skipAvailabilityCheck?: boolean;
+    agentId?: string;
+    agentName?: string;
+    agentDisplayName?: string;
+    controllerName?: string;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
       if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
@@ -2739,9 +2898,11 @@ export class ChromeExtensionService {
       }
 
       const keyEventType = options.type || 'keyDown';
+      const controllerMetadata = this.buildControllerMetadata(options);
       const response = await this.sendNativeMessage(
         {
           type: 'dispatchKeyEvent',
+          ...controllerMetadata,
           tabId: options.tabId,
           keyEventType,
           key: options.key,
@@ -2778,6 +2939,10 @@ export class ChromeExtensionService {
     method: string;
     params?: Record<string, unknown>;
     skipAvailabilityCheck?: boolean;
+    agentId?: string;
+    agentName?: string;
+    agentDisplayName?: string;
+    controllerName?: string;
   }): Promise<{ success: boolean; result?: unknown; error?: string; tabId?: number }> {
     try {
       if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
@@ -2788,9 +2953,11 @@ export class ChromeExtensionService {
         return { success: false, error: 'Chrome extension not available' };
       }
 
+      const controllerMetadata = this.buildControllerMetadata(options);
       const response = await this.sendNativeMessage(
         {
           type: 'sendDebuggerCommand',
+          ...controllerMetadata,
           tabId: options.tabId,
           method: options.method,
           params: options.params || {},

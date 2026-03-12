@@ -97,21 +97,6 @@ async function main() {
 
   const results: { name: string; passed: boolean }[] = [];
 
-  try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
-    const ok =
-      typeof result?.url === 'string' &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
-    if (!ok) {
-      console.log('❌ open result:', result);
-    }
-  } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
-  }
-
   let firstHeadlineUrl: string | undefined;
   try {
     const result = await invokeTool({ action: 'get_news_stores', waitMs: 1500, limit: 5 });

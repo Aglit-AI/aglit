@@ -8,7 +8,7 @@ import { runCreateEventAction } from './create-event';
 import { runSwitchAccountAction } from './switch-account';
 
 export const GENERATED_ACTION_IDS = [
-  'open',
+  'view_calendar',
   'view_day',
   'view_week',
   'view_month',
@@ -18,7 +18,7 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  open: runOpenAction,
+  view_calendar: runOpenAction,
   view_day: runViewDayAction,
   view_week: runViewWeekAction,
   view_month: runViewMonthAction,

@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 
 import { TestHarness } from '@aglit-ai/testing';
 
@@ -8,6 +9,8 @@ const TOOL_ID = 'custom_web_chatgpt';
 const SESSION_ID = `chatgpt-simple-e2e-${Date.now().toString(36)}`;
 const TOOL_WAIT_SECONDS = 300;
 const TOOL_WAIT_TIMEOUT_MS = 360_000;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const stripExecutionIdSuffix = (text: string): string =>
   text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -150,6 +153,33 @@ async function invoke(agentId: string, payload: Record<string, unknown>): Promis
   return parsed;
 }
 
+const trackTab = (tabIds: Set<string>, value: any): void => {
+  if (value && typeof value.tabId === 'string' && value.tabId.trim()) {
+    tabIds.add(value.tabId.trim());
+  }
+};
+
+async function closeTrackedTabs(agentId: string, tabIds: Set<string>): Promise<void> {
+  for (const tabId of tabIds) {
+    try {
+      await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'close_tab',
+          tabId,
+        } as any,
+        agentId,
+        {
+          timeout: 20_000,
+          sessionId: SESSION_ID,
+        }
+      );
+    } catch {
+      // best-effort cleanup
+    }
+  }
+}
+
 function assertIds(value: any, label: string): void {
   if (!value || typeof value !== 'object') {
     throw new Error(`${label} missing output object`);
@@ -176,11 +206,13 @@ async function main(): Promise<void> {
     name: 'ChatGPT Simplified E2E',
     toolIds: ['p1_custom', 'p1_browser', 'p1_system', TOOL_ID],
   });
+  const tabIds = new Set<string>();
 
   try {
     const login = await invoke(agent.id, {
       action: 'login_with_google',
     });
+    trackTab(tabIds, login);
     assertIds(login, 'login_with_google');
     if (typeof login.response !== 'string') {
       throw new Error(`login_with_google missing response: ${JSON.stringify(login)}`);
@@ -191,6 +223,7 @@ async function main(): Promise<void> {
       prompt: 'Reply with: hello from custom_web_chatgpt',
       ...(login.tabId ? { tabId: login.tabId } : {}),
     });
+    trackTab(tabIds, send);
 
     if (send.error) {
       throw new Error(`send_message returned error: ${JSON.stringify(send)}`);
@@ -203,10 +236,7 @@ async function main(): Promise<void> {
     }
     assertIds(send, 'send_message');
 
-    const imagePath = path.resolve(
-      process.cwd(),
-      'packages/web-tools/src/tools/custom_web_gemini/test_blue_square.png'
-    );
+    const imagePath = path.resolve(__dirname, '../custom_web_gemini/test_blue_square.png');
     if (!fs.existsSync(imagePath)) {
       throw new Error(`Missing image fixture for edit test: ${imagePath}`);
     }
@@ -218,6 +248,7 @@ async function main(): Promise<void> {
       fileAssetPaths: [imagePath],
       ...(send.tabId || login.tabId ? { tabId: send.tabId || login.tabId } : {}),
     });
+    trackTab(tabIds, edit);
 
     if (edit.error) {
       throw new Error(`image edit returned error: ${JSON.stringify(edit)}`);
@@ -228,6 +259,9 @@ async function main(): Promise<void> {
     if (!Array.isArray(edit.attachments) || edit.attachments.length === 0) {
       throw new Error(`image edit missing downloaded attachments: ${JSON.stringify(edit)}`);
     }
+    const expectedSessionFragment = path.normalize(
+      path.join('agents', agent.id, 'sessions', SESSION_ID)
+    );
     for (const attachmentPath of edit.attachments) {
       if (typeof attachmentPath !== 'string' || !attachmentPath.trim()) {
         throw new Error(`image edit attachment path invalid: ${JSON.stringify(edit.attachments)}`);
@@ -235,11 +269,18 @@ async function main(): Promise<void> {
       if (!fs.existsSync(attachmentPath)) {
         throw new Error(`downloaded attachment does not exist: ${attachmentPath}`);
       }
+      const normalizedAttachmentPath = path.normalize(attachmentPath);
+      if (!normalizedAttachmentPath.includes(expectedSessionFragment)) {
+        throw new Error(
+          `downloaded attachment is outside session folder: ${attachmentPath} (expected segment: ${expectedSessionFragment})`
+        );
+      }
     }
     assertIds(edit, 'send_message(image_edit)');
 
     console.log('✅ login_with_google/send_message contract works with edited image download');
   } finally {
+    await closeTrackedTabs(agent.id, tabIds);
     await harness.cleanup();
   }
 }

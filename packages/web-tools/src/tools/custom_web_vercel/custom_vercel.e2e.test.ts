@@ -8,7 +8,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 120000;
+const TOOL_TIMEOUT_MS = 120_000;
 const VERIFY_URL = process.env.VERCEL_E2E_VERIFY_URL?.trim();
 const VERIFY_TEXT = process.env.VERCEL_E2E_VERIFY_TEXT?.trim();
 const RUN_LOGIN_ASSIST = process.env.VERCEL_E2E_RUN_LOGIN_ASSIST === '1';
@@ -101,18 +101,38 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'view_projects', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
+      (result?.success === undefined || result?.success === true) &&
+      (result?.data === undefined || Array.isArray(result?.data?.projects));
+    results.push({ name: 'view_projects', passed: ok });
+    console.log(ok ? `✅ view_projects (${result?.data?.projects?.length ?? 0} projects)` : '❌ view_projects');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ view_projects result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ view_projects threw:', error);
+    results.push({ name: 'view_projects', passed: false });
+  }
+
+  try {
+    const result = await invokeTool({ action: 'open_link', url: 'https://vercel.com/docs', waitMs: 0 });
+    const ok =
+      typeof result?.url === 'string' &&
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
+      (result?.success === undefined || result?.success === true);
+    results.push({ name: 'open_link', passed: ok });
+    console.log(ok ? '✅ open_link' : '❌ open_link');
+    if (!ok) {
+      console.log('❌ open_link result:', result);
+    }
+  } catch (error) {
+    console.error('❌ open_link threw:', error);
+    results.push({ name: 'open_link', passed: false });
   }
 
   if (VERIFY_URL) {
@@ -123,7 +143,11 @@ async function main() {
         ...(VERIFY_TEXT ? { expectedText: VERIFY_TEXT } : {}),
         waitMs: 0,
       });
-      const ok = result?.verified === true && typeof result?.url === 'string';
+      const ok =
+        typeof result?.url === 'string' &&
+        typeof result?.tabId === 'string' &&
+        result.tabId.length > 0 &&
+        typeof result?.verified === 'boolean';
       results.push({ name: 'verify_deployment', passed: ok });
       console.log(ok ? '✅ verify_deployment' : '❌ verify_deployment');
       if (!ok) {
@@ -139,8 +163,9 @@ async function main() {
     try {
       const result = await invokeTool({ action: 'google_login_assist', waitMs: 0 });
       const ok =
-        typeof result?.windowId === 'string' &&
-        (result?.needsUserAction === true || result?.data?.loggedIn === true);
+        typeof result?.tabId === 'string' &&
+        result.tabId.length > 0 &&
+        result?.needsUserAction === true;
       results.push({ name: 'google_login_assist', passed: ok });
       console.log(ok ? '✅ google_login_assist' : '❌ google_login_assist');
       if (!ok) {

@@ -158,41 +158,70 @@ describe('BrowserTypeTextTool', () => {
     );
   });
 
-  it('tries reveal heuristics when no editable is initially focusable, then retries typing', async () => {
+  it('re-focuses selector target and retries when selector typing loses active editable focus', async () => {
     const { tool, browserService } = buildTool();
     browserService.typeWithSpecialKeys
-      .mockRejectedValueOnce(new Error('No active element'))
+      .mockRejectedValueOnce(new Error('No active element is editable (active=button)'))
       .mockResolvedValueOnce({ success: true, typingMethod: 'cdp-dispatch' });
     browserService.executeJavaScript
       .mockResolvedValueOnce({
         success: true,
         returnValue: {
-          ok: false,
-          error: 'No editable element found for selector',
-          totalMatched: 0,
-          candidateCount: 0,
-        },
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        returnValue: {
           ok: true,
-          triggered: true,
-          clicked: 1,
-        },
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        returnValue: {
-          ok: true,
-          selector: 'input[type="text"], textarea',
+          selector: '#prompt-textarea',
           matchIndex: 0,
           visibleOnly: true,
           totalMatched: 1,
           candidateCount: 1,
-          tagName: 'input',
+          tagName: 'div',
+          inputType: '',
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          ok: true,
+          selector: '#prompt-textarea',
+          matchIndex: 0,
+          visibleOnly: true,
+          totalMatched: 1,
+          candidateCount: 1,
+          tagName: 'div',
+          inputType: '',
         },
       });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        text: 'retry selector',
+        selector: '#prompt-textarea',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(2);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(2);
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'selector refocus retry'
+    );
+  });
+
+  it('fails fast when no editable is focusable during auto-focus recovery', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.typeWithSpecialKeys.mockRejectedValueOnce(new Error('No active element'));
+    browserService.executeJavaScript.mockResolvedValueOnce({
+      success: true,
+      returnValue: {
+        ok: false,
+        error: 'No editable element found for selector',
+        totalMatched: 0,
+        candidateCount: 0,
+      },
+    });
 
     const runResult = await (tool as any).executeWithBrowser(
       {
@@ -204,11 +233,11 @@ describe('BrowserTypeTextTool', () => {
       { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
     );
 
-    expect(runResult.result.isError).toBe(false);
-    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(3);
-    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(2);
+    expect(runResult.result.isError).toBe(true);
+    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(1);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(1);
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
-      'auto-focused target'
+      'No active element'
     );
   });
 

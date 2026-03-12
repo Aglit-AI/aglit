@@ -95,8 +95,8 @@ const PHOTO_STREAM_ICON_FALLBACK = (() => {
 
 const PHOTO_ACTION_REASON_MAP: Record<string, string> = {
   get_recent_photos: 'Get recent photos',
-  get_random_photos: 'Get random photos',
-  get_random_photos_thumbnails: 'Get random photo thumbnails',
+  get_random_photos: 'Get photos',
+  get_random_photos_thumbnails: 'Get photos',
   search: 'Search photos',
   search_photos: 'Search photos',
   list: 'List photos',

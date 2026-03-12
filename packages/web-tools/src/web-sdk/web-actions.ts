@@ -1,0 +1,3376 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { resolveChatgptDownloadCandidates } from '../tools/custom_web_chatgpt/download-url';
+import {
+  assistantTextLooksInProgress,
+  shouldAbortForInProgressState,
+} from '../tools/custom_web_chatgpt/status-heuristics';
+
+export type WebSdkActionContext = {
+  toolId: string;
+  action: string;
+  input: Record<string, unknown>;
+};
+
+export type WebSdkActionResult = {
+  response: string;
+  attachments: string[];
+  error?: string;
+  windowId?: string;
+  tabId?: string;
+  appId?: string;
+};
+
+type RuntimeFns = {
+  runTool: (request: {
+    toolName: string;
+    args: Record<string, unknown>;
+    reason: string;
+    timeoutMs?: number;
+    hiddenFromConversation?: boolean;
+  }) => Promise<unknown>;
+  unwrapToolResult: (response: unknown) => any;
+  sleep: (ms: number) => Promise<void>;
+};
+
+type Target = {
+  tabId?: string | number;
+  windowId?: string;
+  appId?: string;
+};
+
+export type WebSdkToolConfig = {
+  appId: string;
+  baseUrl: string;
+  newChatUrl?: string;
+  settingsUrl?: string;
+  signInUrl?: string;
+  googleAccountChooserUrl?: string;
+  composerSelectors: string[];
+  responseSelectors: string[];
+  uploadSelector?: string;
+  sendActions: string[];
+  uploadOnlyActions: string[];
+  mediaActions: string[];
+};
+
+const toNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const stripToolExecutionIdMarkers = (value: string): string =>
+  value
+    .replace(/\s*\[Tool Execution ID:\s*[0-9a-f-]{36}\]\s*/gi, ' ')
+    .replace(/\bTool execution ID:\s*[0-9a-f-]{36}\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+const isExecuteJavascriptNotAllowedError = (message: string): boolean =>
+  /action\s+"?execute_javascript"?\s+is not allowed/i.test(message);
+
+const isMissingTabError = (message: string): boolean =>
+  /no tab with id|tab not found|invalid tab|debugger is not attached to the tab/i.test(message);
+const isTransientBrowserTransportError = (message: string): boolean =>
+  /native messaging timeout|local sdk ipc timeout|timed out|connection closed|browser closed/i.test(
+    message
+  );
+const isTabBusyBrowserError = (message: string): boolean =>
+  /target tab is busy|busy with another debugger operation|another debugger operation|debugger operation in progress/i.test(
+    message
+  );
+
+const DEFAULT_TYPE_TIMEOUT_MS = 40_000;
+const MAX_TYPE_CHUNK_CHARS = 320;
+const MAX_PROMPT_SUBMIT_MS = 75_000;
+
+const toTabId = (value: unknown): string | number | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
+  const text = toNonEmptyString(value);
+  if (!text) return undefined;
+  return /^\d+$/.test(text) ? Number(text) : text;
+};
+
+const toWindowId = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(Math.trunc(value));
+  }
+  return toNonEmptyString(value);
+};
+
+const parseFileAssetPaths = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return value
+      .map(entry => toNonEmptyString(entry))
+      .filter((entry): entry is string => Boolean(entry));
+  }
+  const single = toNonEmptyString(value);
+  return single ? [single] : [];
+};
+
+const parsePromptFromInput = (input: Record<string, unknown>): string =>
+  toNonEmptyString(input.prompt) ||
+  toNonEmptyString(input.message) ||
+  toNonEmptyString(input.query) ||
+  '';
+
+const parseFileAssetPathsFromInput = (input: Record<string, unknown>): string[] => {
+  const aliases = [
+    'fileAssetPaths',
+    'fileAssetPath',
+    'filePath',
+    'imagePath',
+    'imageFilePath',
+    'mediaPath',
+    'startImageFilePath',
+  ] as const;
+  const deduped = new Set<string>();
+  for (const key of aliases) {
+    for (const entry of parseFileAssetPaths(input[key])) {
+      deduped.add(entry);
+    }
+  }
+  return [...deduped];
+};
+
+const toTargetArgs = (target: Target): Record<string, unknown> => {
+  if (target.tabId !== undefined) {
+    return { tabId: target.tabId };
+  }
+  if (target.windowId) {
+    return { windowId: target.windowId };
+  }
+  return {};
+};
+
+const extractUrlFromPayload = (payload: unknown): string | undefined => {
+  if (!payload || typeof payload !== 'object') return undefined;
+
+  const queue: unknown[] = [payload];
+  const visited = new Set<unknown>();
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== 'object') continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    if (Array.isArray(current)) {
+      for (const item of current) queue.push(item);
+      continue;
+    }
+    const record = current as Record<string, unknown>;
+    for (const key of ['url', 'currentUrl', 'pageUrl', 'href']) {
+      const found = toNonEmptyString(record[key]);
+      if (found) return found;
+    }
+    for (const value of Object.values(record)) {
+      if (value && typeof value === 'object') queue.push(value);
+    }
+  }
+  return undefined;
+};
+
+const isRestrictedBrowserUrl = (url?: string): boolean => {
+  const normalized = toNonEmptyString(url)?.toLowerCase() || '';
+  if (!normalized) return true;
+  return /^(chrome|chrome-extension|chrome-search|edge|about|devtools|file):/.test(normalized);
+};
+
+const waitForNavigatedHttpUrl = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string,
+  timeoutMs = 10_000
+): Promise<string | undefined> => {
+  const readUrlScript = `(() => ({ url: String(location.href || '') }))()`;
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  let attempts = 0;
+  while (Date.now() < deadline) {
+    attempts += 1;
+    const jsResult = await browserCall(
+      runtime,
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: readUrlScript,
+        timeout: 1400,
+      },
+      `${reasonPrefix}: inspect current url`,
+      8_000
+    ).catch(() => ({}));
+    const jsPayload = jsResult?.returnValue ?? jsResult?.result ?? jsResult;
+    let currentUrl = extractUrlFromPayload(jsPayload);
+    if (!currentUrl && attempts % 4 === 0) {
+      const viewed = await browserCall(
+        runtime,
+        'view',
+        { ...toTargetArgs(target) },
+        `${reasonPrefix}: inspect current url fallback`,
+        12_000
+      ).catch(() => ({}));
+      currentUrl = extractUrlFromPayload(viewed);
+    }
+    if (currentUrl && /^https?:\/\//i.test(currentUrl)) {
+      return currentUrl;
+    }
+    await runtime.sleep(350);
+  }
+  return undefined;
+};
+
+const browserCall = async (
+  runtime: RuntimeFns,
+  action: string,
+  args: Record<string, unknown>,
+  reason: string,
+  timeoutMs = 30000
+): Promise<any> => {
+  const response = await runtime.runTool({
+    toolName: 'p1_browser',
+    args: {
+      action,
+      ...args,
+    },
+    reason,
+    timeoutMs,
+    hiddenFromConversation: true,
+  });
+  return runtime.unwrapToolResult(response) || {};
+};
+
+const extractTargetFromPayload = (payload: unknown): Partial<Target> => {
+  if (!payload || typeof payload !== 'object') return {};
+
+  const queue: unknown[] = [payload];
+  const visited = new Set<unknown>();
+  let scanned = 0;
+  const maxScanned = 96;
+
+  while (queue.length > 0 && scanned < maxScanned) {
+    const current = queue.shift();
+    if (!current || typeof current !== 'object') continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    scanned += 1;
+
+    if (Array.isArray(current)) {
+      for (const entry of current) queue.push(entry);
+      continue;
+    }
+
+    const record = current as Record<string, unknown>;
+    const tabId =
+      toTabId(record.targetTabId) ??
+      toTabId(record.tabId) ??
+      toTabId(record.tab);
+    const windowId =
+      toWindowId(record.targetWindowId) ?? toWindowId(record.windowId) ?? toWindowId(record.window);
+    const appId =
+      toNonEmptyString(record.appId) ??
+      toNonEmptyString(record.browserType) ??
+      toNonEmptyString(record.applicationId);
+
+    if (tabId !== undefined || windowId !== undefined || appId !== undefined) {
+      return {
+        ...(tabId !== undefined ? { tabId } : {}),
+        ...(windowId !== undefined ? { windowId } : {}),
+        ...(appId ? { appId } : {}),
+      };
+    }
+
+    for (const key of [
+      'targetWindowId',
+      'targetTabId',
+      'windowId',
+      'tabId',
+      'window',
+      'windows',
+      'result',
+      '_meta',
+      'data',
+      'response',
+    ]) {
+      if (record[key] !== undefined) queue.push(record[key]);
+    }
+
+    for (const value of Object.values(record)) {
+      if (value && typeof value === 'object') queue.push(value);
+    }
+  }
+
+  return {};
+};
+
+const extractTarget = (value: any, fallback?: Target): Target => {
+  const extracted = extractTargetFromPayload(value);
+  return {
+    tabId: extracted.tabId ?? fallback?.tabId,
+    windowId: extracted.windowId ?? fallback?.windowId,
+    appId: extracted.appId ?? fallback?.appId,
+  };
+};
+
+const targetToOutput = (
+  target: Target,
+  appId: string
+): Pick<WebSdkActionResult, 'windowId' | 'tabId' | 'appId'> => ({
+  windowId: target.windowId || '',
+  tabId: target.tabId !== undefined ? String(target.tabId) : '',
+  appId: target.appId || appId,
+});
+
+const ensureTab = async (
+  runtime: RuntimeFns,
+  target: Target,
+  url: string,
+  reasonPrefix: string
+): Promise<Target> => {
+  if (target.tabId !== undefined) {
+    try {
+      const nav = await browserCall(
+        runtime,
+        'navigate',
+        {
+          ...toTargetArgs(target),
+          url,
+          openInBackground: true,
+          background: true,
+          active: false,
+        },
+        `${reasonPrefix}: navigate existing tab`
+      );
+      return extractTarget(nav, target);
+    } catch {
+      // fall through to open_tab recovery
+    }
+  }
+
+  const opened = await browserCall(
+    runtime,
+    'navigate',
+    {
+      url,
+      openInBackground: true,
+      background: true,
+      active: false,
+    },
+    `${reasonPrefix}: open new browser tab`
+  );
+  const resolved = extractTarget(opened, target);
+  if (resolved.tabId === undefined) {
+    throw new Error(`Failed to resolve tabId for ${url}`);
+  }
+  return resolved;
+};
+
+const ensureTargetTabAvailable = async (
+  runtime: RuntimeFns,
+  target: Target,
+  url: string,
+  reasonPrefix: string
+): Promise<Target> => {
+  if (target.tabId === undefined) {
+    return ensureTab(runtime, target, url, reasonPrefix);
+  }
+
+  try {
+    await browserCall(
+      runtime,
+      'view',
+      { ...toTargetArgs(target) },
+      `${reasonPrefix}: validate tab`,
+      15_000
+    );
+    return target;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || '');
+    if (!isMissingTabError(message)) {
+      return target;
+    }
+    return ensureTab(runtime, { ...target, tabId: undefined, windowId: undefined }, url, reasonPrefix);
+  }
+};
+
+const focusComposer = async (
+  runtime: RuntimeFns,
+  target: Target,
+  selectors: string[],
+  reasonPrefix: string
+): Promise<{ focused: boolean; selector?: string; matchIndex?: number }> => {
+  const script = `(() => {
+    const selectors = ${JSON.stringify(selectors)};
+    const visible = (el) => {
+      try {
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      } catch {
+        return true;
+      }
+    };
+    const editable = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLInputElement) {
+          const type = String(el.type || 'text').toLowerCase();
+          return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden'].includes(type);
+        }
+        if (el.isContentEditable) return true;
+        const role = String(el.getAttribute('role') || '').toLowerCase();
+        return role === 'textbox';
+      } catch {
+        return false;
+      }
+    };
+    const findNearSendControl = () => {
+      const sendSelectors = [
+        'button[data-testid="send-button"]',
+        'button[aria-label*="Send" i]',
+        'button[aria-label*="Generate" i]',
+        'button[aria-label*="Create" i]',
+        'button[type="submit"]'
+      ];
+      for (const selector of sendSelectors) {
+        const button = document.querySelector(selector);
+        if (!(button instanceof HTMLElement) || !visible(button)) continue;
+        const container =
+          button.closest('form') ||
+          button.closest('[role="form"]') ||
+          button.closest('main') ||
+          button.parentElement ||
+          document.body;
+        if (!(container instanceof Element)) continue;
+        const candidates = Array.from(
+          container.querySelectorAll(
+            '#prompt-textarea, textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]'
+          )
+        ).filter(el => editable(el) && visible(el));
+        if (candidates.length > 0) {
+          const inForm = candidates.find(el => el.closest('form'));
+          return (inForm || candidates[0]) || null;
+        }
+      }
+      return null;
+    };
+    for (const selector of selectors) {
+      const matches = Array.from(document.querySelectorAll(selector)).filter(
+        el => editable(el) && visible(el)
+      );
+      if (matches.length === 0) continue;
+      const inForm = matches.find(el => el.closest('form'));
+      const el = inForm || matches[0];
+      const matchIndex = Math.max(0, matches.indexOf(el));
+      try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+      try { if (typeof el.focus === 'function') el.focus(); } catch {}
+      const rect = el.getBoundingClientRect();
+      return {
+        found: true,
+        selector,
+        matchIndex,
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.round(rect.top + Math.min(Math.max(rect.height / 2, 6), 22)),
+        w: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+        h: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0)
+      };
+    }
+    const fallback = findNearSendControl();
+    if (fallback) {
+      try { fallback.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+      try { if (typeof fallback.focus === 'function') fallback.focus(); } catch {}
+      const rect = fallback.getBoundingClientRect();
+      return {
+        found: true,
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.round(rect.top + Math.min(Math.max(rect.height / 2, 6), 22)),
+        w: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+        h: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0)
+      };
+    }
+    return { found: false };
+  })()`;
+  const located = await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: script,
+      timeout: 6000,
+    },
+    `${reasonPrefix}: locate composer`
+  );
+  const result =
+    located?.returnValue ?? located?.result ?? located?.structuredResponse?.result ?? located;
+  if (!result || result.found !== true) {
+    return { focused: false };
+  }
+
+  await browserCall(
+    runtime,
+    'click',
+    {
+      ...toTargetArgs(target),
+      x: result.x,
+      y: result.y,
+      screenshotWidth: result.w,
+      screenshotHeight: result.h,
+      clickType: 'left',
+    },
+    `${reasonPrefix}: focus composer`
+  ).catch(() => null);
+  return {
+    focused: true,
+    selector: toNonEmptyString(result.selector),
+    matchIndex:
+      typeof result.matchIndex === 'number' && Number.isInteger(result.matchIndex)
+        ? Math.max(0, result.matchIndex)
+        : undefined,
+  };
+};
+
+const sendPrompt = async (
+  runtime: RuntimeFns,
+  target: Target,
+  prompt: string,
+  selectors: string[],
+  reasonPrefix: string
+): Promise<void> => {
+  const splitPromptForTyping = (value: string): string[] => {
+    if (value.length <= MAX_TYPE_CHUNK_CHARS) return [value];
+    const chunks: string[] = [];
+    let offset = 0;
+    while (offset < value.length) {
+      const remaining = value.length - offset;
+      const limit = Math.min(MAX_TYPE_CHUNK_CHARS, remaining);
+      let take = limit;
+      if (remaining > MAX_TYPE_CHUNK_CHARS) {
+        const window = value.slice(offset, offset + limit);
+        const breakAt = Math.max(window.lastIndexOf('\n'), window.lastIndexOf(' '));
+        if (breakAt >= Math.floor(MAX_TYPE_CHUNK_CHARS * 0.6)) {
+          take = breakAt + 1;
+        }
+      }
+      const next = value.slice(offset, offset + Math.max(1, take));
+      chunks.push(next);
+      offset += next.length;
+    }
+    return chunks;
+  };
+
+  const typePromptChunks = async (options: {
+    label: string;
+    selector?: string;
+    matchIndex?: number;
+  }): Promise<void> => {
+    const deadline = Date.now() + MAX_PROMPT_SUBMIT_MS;
+    const chunks = splitPromptForTyping(prompt);
+    for (let index = 0; index < chunks.length; index += 1) {
+      if (Date.now() > deadline) {
+        throw new Error('Prompt submission timed out before typing completed');
+      }
+      await browserCall(
+        runtime,
+        'type_text',
+        {
+          ...toTargetArgs(target),
+          text: chunks[index],
+          clear_before_type: false,
+          submit_command: index === chunks.length - 1,
+        },
+        `${options.label} [${index + 1}/${chunks.length}]`,
+        DEFAULT_TYPE_TIMEOUT_MS
+      );
+    }
+  };
+
+  const normalizeForMatch = (value: string): string =>
+    String(value || '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, '')
+      .trim();
+
+  const getUserTurnSummary = async (): Promise<{ count: number; lastText: string }> => {
+    const script = `(() => {
+      const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+      const explicitUserTurns = Array.from(
+        document.querySelectorAll(
+          '[data-message-author-role="user"], [data-testid*="user-message" i], [data-testid*="user_turn" i]'
+        )
+      );
+      if (explicitUserTurns.length > 0) {
+        const last = explicitUserTurns[explicitUserTurns.length - 1];
+        return {
+          count: explicitUserTurns.length,
+          lastText: normalize(last?.textContent || ''),
+        };
+      }
+      const articles = Array.from(document.querySelectorAll('article, [role="article"]'))
+        .map(node => normalize(node.textContent || ''))
+        .filter(Boolean);
+      return {
+        count: articles.length,
+        lastText: articles.length > 0 ? articles[articles.length - 1] : '',
+      };
+    })()`;
+    const summary = await browserCall(
+      runtime,
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: script,
+        timeout: 3500,
+      },
+      `${reasonPrefix}: read user-turn summary`,
+      10000
+    ).catch(() => ({}));
+    const payload = summary?.returnValue ?? summary?.result ?? summary;
+    const count =
+      typeof payload?.count === 'number' && Number.isFinite(payload.count)
+        ? Math.max(0, Math.trunc(payload.count))
+        : 0;
+    const lastText = toNonEmptyString(payload?.lastText) || '';
+    return { count, lastText };
+  };
+
+  const baselineUserTurn = await getUserTurnSummary();
+  const promptNeedle = normalizeForMatch(prompt).slice(0, 96);
+  const wasPromptAlreadySubmitted = async (): Promise<boolean> => {
+    if (!promptNeedle) return false;
+    const next = await getUserTurnSummary();
+    if (next.count <= baselineUserTurn.count) return false;
+    const normalizedLast = normalizeForMatch(next.lastText);
+    return normalizedLast.includes(promptNeedle);
+  };
+
+  const normalizedSelectors = Array.from(
+    new Set(
+      selectors
+        .map(selector => toNonEmptyString(selector))
+        .filter((selector): selector is string => Boolean(selector))
+    )
+  );
+
+  const typeOnce = async (label: string, selector?: string, matchIndex = 0): Promise<void> => {
+    if (selector) {
+      await browserCall(
+        runtime,
+        'click',
+        {
+          ...toTargetArgs(target),
+          selector,
+          matchIndex,
+          visibleOnly: true,
+        },
+        `${label}: focus selector`,
+        15_000
+      ).catch(() => null);
+    }
+    await typePromptChunks({ label, selector, matchIndex });
+  };
+  const typeWithActiveElement = async (label: string): Promise<void> => {
+    await typePromptChunks({ label });
+  };
+  const typeWithKnownSelectors = async (label: string): Promise<boolean> => {
+    for (const selector of normalizedSelectors) {
+      try {
+        await typeOnce(`${label} (selector ${selector})`, selector, 0);
+        return true;
+      } catch (error) {
+        if (await wasPromptAlreadySubmitted()) {
+          return true;
+        }
+        const message = error instanceof Error ? error.message : String(error || '');
+        if (
+          !/No active element is editable|Failed to focus editable element for selector|No editable element found|No matching element found/i.test(
+            message
+          )
+        ) {
+          throw error;
+        }
+      }
+    }
+    return false;
+  };
+
+  const initialFocus: Awaited<ReturnType<typeof focusComposer>> = await focusComposer(
+    runtime,
+    target,
+    normalizedSelectors,
+    `${reasonPrefix}: focus before typing`
+  ).catch(() => ({ focused: false }));
+  const preferredSelector = initialFocus.selector;
+  const preferredMatchIndex = initialFocus.matchIndex ?? 0;
+
+  const isSafeRetryError = (message: string): boolean =>
+    /No active element is editable|Failed to focus editable element for selector/i.test(message) ||
+    isTransientBrowserTransportError(message);
+
+  try {
+    if (preferredSelector) {
+      await typeOnce(
+        `${reasonPrefix}: type+submit (selector ${preferredSelector})`,
+        preferredSelector,
+        preferredMatchIndex
+      );
+      return;
+    }
+    if (await typeWithKnownSelectors(`${reasonPrefix}: type+submit`)) {
+      return;
+    }
+    await typeWithActiveElement(`${reasonPrefix}: type+submit`);
+    return;
+  } catch (error) {
+    if (await wasPromptAlreadySubmitted()) {
+      return;
+    }
+    const message = error instanceof Error ? error.message : String(error || '');
+    if (!isSafeRetryError(message)) {
+      throw error;
+    }
+  }
+
+  if (await wasPromptAlreadySubmitted()) {
+    return;
+  }
+
+  const retryFocus: Awaited<ReturnType<typeof focusComposer>> = await focusComposer(
+    runtime,
+    target,
+    normalizedSelectors,
+    `${reasonPrefix}: refocus after type failure`
+  ).catch(() => ({ focused: false }));
+
+  try {
+    if (retryFocus.selector) {
+      await typeOnce(
+        `${reasonPrefix}: type+submit retry (selector ${retryFocus.selector})`,
+        retryFocus.selector,
+        retryFocus.matchIndex ?? 0
+      );
+      return;
+    }
+    if (await typeWithKnownSelectors(`${reasonPrefix}: type+submit retry`)) {
+      return;
+    }
+    await typeWithActiveElement(`${reasonPrefix}: type+submit retry`);
+  } catch (retryError) {
+    if (await wasPromptAlreadySubmitted()) {
+      return;
+    }
+    throw retryError;
+  }
+};
+
+const sendPromptWithoutBrowserJs = async (
+  runtime: RuntimeFns,
+  target: Target,
+  prompt: string,
+  selectors: string[],
+  reasonPrefix: string
+): Promise<void> => {
+  const splitPromptForTyping = (value: string): string[] => {
+    if (value.length <= MAX_TYPE_CHUNK_CHARS) return [value];
+    const chunks: string[] = [];
+    let offset = 0;
+    while (offset < value.length) {
+      const remaining = value.length - offset;
+      const limit = Math.min(MAX_TYPE_CHUNK_CHARS, remaining);
+      let take = limit;
+      if (remaining > MAX_TYPE_CHUNK_CHARS) {
+        const window = value.slice(offset, offset + limit);
+        const breakAt = Math.max(window.lastIndexOf('\n'), window.lastIndexOf(' '));
+        if (breakAt >= Math.floor(MAX_TYPE_CHUNK_CHARS * 0.6)) {
+          take = breakAt + 1;
+        }
+      }
+      const next = value.slice(offset, offset + Math.max(1, take));
+      chunks.push(next);
+      offset += next.length;
+    }
+    return chunks;
+  };
+
+  const typePromptChunks = async (options: { label: string; selector?: string }): Promise<void> => {
+    const deadline = Date.now() + MAX_PROMPT_SUBMIT_MS;
+    const chunks = splitPromptForTyping(prompt);
+    for (let index = 0; index < chunks.length; index += 1) {
+      if (Date.now() > deadline) {
+        throw new Error('Prompt submission timed out before typing completed');
+      }
+      await browserCall(
+        runtime,
+        'type_text',
+        {
+          ...toTargetArgs(target),
+          text: chunks[index],
+          clear_before_type: false,
+          submit_command: index === chunks.length - 1,
+        },
+        `${options.label} [${index + 1}/${chunks.length}]`,
+        DEFAULT_TYPE_TIMEOUT_MS
+      );
+    }
+  };
+
+  const normalizedSelectors = Array.from(
+    new Set(
+      selectors
+        .map(selector => toNonEmptyString(selector))
+        .filter((selector): selector is string => Boolean(selector))
+    )
+  );
+
+  const typeOnce = async (label: string, selector?: string): Promise<void> => {
+    await typePromptChunks({ label, selector });
+  };
+
+  const safeSelectorFailure = (message: string): boolean =>
+    /No active element is editable|Failed to focus editable element for selector|No editable element found|No matching element found/i.test(
+      message
+    ) || isTransientBrowserTransportError(message);
+
+  for (const selector of normalizedSelectors) {
+    try {
+      await browserCall(
+        runtime,
+        'click',
+        {
+          ...toTargetArgs(target),
+          selector,
+          matchIndex: 0,
+          visibleOnly: true,
+        },
+        `${reasonPrefix}: focus composer (selector ${selector})`,
+        20_000
+      ).catch(() => null);
+      await typeOnce(`${reasonPrefix}: type+submit (selector ${selector})`, selector);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error || '');
+      if (!safeSelectorFailure(message)) {
+        throw error;
+      }
+    }
+  }
+
+  await typeOnce(`${reasonPrefix}: type+submit`);
+};
+
+const toUploadVerifyResult = (value: any): { fileCount: number; hasExpectedName: boolean } => {
+  const fileCount =
+    typeof value?.fileCount === 'number'
+      ? Math.max(0, Math.trunc(value.fileCount))
+      : typeof value?.verify?.fileCount === 'number'
+        ? Math.max(0, Math.trunc(value.verify.fileCount))
+        : 0;
+  const hasExpectedName =
+    value?.matchesExpected === true ||
+    value?.verify?.matchesExpected === true ||
+    value?.hasExpectedName === true;
+  return { fileCount, hasExpectedName };
+};
+
+const selectFileResultLooksSuccessful = (
+  value: any,
+  expectedFileName?: string,
+  requestedFilePath?: string
+): boolean => {
+  if (!value || typeof value !== 'object') return false;
+  if (value.isError === true) return false;
+  if (toNonEmptyString(value.error)) return false;
+
+  const verify = toUploadVerifyResult(value);
+  if (verify.hasExpectedName || verify.fileCount > 0) return true;
+
+  const expectedName =
+    toNonEmptyString(expectedFileName) ||
+    toNonEmptyString(requestedFilePath && path.basename(requestedFilePath)) ||
+    '';
+  const resultFileName = toNonEmptyString(value.fileName) || '';
+  if (expectedName && resultFileName && resultFileName === expectedName) return true;
+
+  const resultFilePath = toNonEmptyString(value.filePath);
+  if (expectedName && resultFilePath && path.basename(resultFilePath) === expectedName) return true;
+
+  const action = toNonEmptyString(value.action);
+  if (action === 'set_file') return true;
+
+  const textContent = Array.isArray(value.content)
+    ? value.content
+        .map((entry: any) => toNonEmptyString(entry?.text) || '')
+        .join(' ')
+        .trim()
+    : toNonEmptyString(value.text || value.response || '');
+  if (textContent && /file set successfully|uploaded file|file uploaded/i.test(textContent)) {
+    return true;
+  }
+
+  return false;
+};
+
+const isRecoverableUploadError = (message: string): boolean =>
+  /timeout|timed out|no matching element|no file input|not found|detached|connection closed|busy with another debugger operation|another debugger operation/i.test(
+    message
+  );
+
+const uploadFiles = async (
+  runtime: RuntimeFns,
+  target: Target,
+  files: string[],
+  selector: string,
+  reasonPrefix: string
+): Promise<string[]> => {
+  const attached: string[] = [];
+  for (const filePath of files) {
+    const expectedFileName = path.basename(filePath);
+    const candidateSelectors = Array.from(new Set([selector, 'input[type="file"]']));
+    let uploaded = false;
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const attemptSelector = candidateSelectors[Math.min(attempt, candidateSelectors.length - 1)];
+        try {
+          const selectResult = await browserCall(
+            runtime,
+            'select_file',
+            {
+              ...toTargetArgs(target),
+              ...(target.windowId ? { windowId: target.windowId } : {}),
+              ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
+              filePath,
+              selector: attemptSelector,
+            },
+            `${reasonPrefix}: upload file (attempt ${attempt + 1})`,
+            60_000
+          );
+          const payload = selectResult?.returnValue ?? selectResult?.result ?? selectResult;
+          if (selectFileResultLooksSuccessful(payload, expectedFileName, filePath)) {
+            uploaded = true;
+            break;
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error || '');
+          if (!isRecoverableUploadError(message)) {
+            break;
+          }
+          await runtime.sleep(450);
+        }
+      }
+      if (uploaded) {
+        attached.push(filePath);
+      }
+      await runtime.sleep(300);
+    } catch {
+      // continue best-effort
+    }
+  }
+  return attached;
+};
+
+const waitForComposerReadyAfterUpload = async (
+  runtime: RuntimeFns,
+  target: Target,
+  composerSelectors: string[],
+  reasonPrefix: string,
+  timeoutMs = 25_000
+): Promise<boolean> => {
+  const script = `(() => {
+    const selectors = ${JSON.stringify(composerSelectors)};
+    const isVisible = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility !== 'hidden' &&
+          style.display !== 'none'
+        );
+      } catch {
+        return false;
+      }
+    };
+    const isEditable = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLInputElement) {
+          const type = String(el.type || 'text').toLowerCase();
+          return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden'].includes(type);
+        }
+        if (el.isContentEditable) return true;
+        const role = String(el.getAttribute('role') || '').toLowerCase();
+        return role === 'textbox';
+      } catch {
+        return false;
+      }
+    };
+
+    const hasComposer = selectors.some(selector =>
+      Array.from(document.querySelectorAll(selector)).some(el => isVisible(el) && isEditable(el))
+    );
+
+    const hasPendingUpload = Boolean(
+      document.querySelector(
+        '[aria-busy="true"], [role="progressbar"], [data-testid*="upload" i], [data-testid*="uploading" i], [aria-label*="uploading" i], [aria-label*="preparing" i]'
+      )
+    );
+
+    return { hasComposer, hasPendingUpload };
+  })()`;
+
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  while (Date.now() < deadline) {
+    const checked = await browserCall(
+      runtime,
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: script,
+        timeout: 5000,
+      },
+      `${reasonPrefix}: wait for composer after upload`,
+      15_000
+    ).catch(() => ({}));
+    const payload = checked?.returnValue ?? checked?.result ?? checked;
+    if (payload?.hasComposer === true && payload?.hasPendingUpload !== true) {
+      return true;
+    }
+    await runtime.sleep(450);
+  }
+  return false;
+};
+
+const ensureComposerFocused = async (
+  runtime: RuntimeFns,
+  target: Target,
+  composerSelectors: string[],
+  reasonPrefix: string,
+  timeoutMs = 12_000
+): Promise<boolean> => {
+  const script = `(() => {
+    const selectors = ${JSON.stringify(composerSelectors)};
+    const isVisible = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility !== 'hidden' &&
+          style.display !== 'none'
+        );
+      } catch {
+        return false;
+      }
+    };
+    const isEditable = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLInputElement) {
+          const type = String(el.type || 'text').toLowerCase();
+          return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden'].includes(type);
+        }
+        if (el.isContentEditable) return true;
+        const role = String(el.getAttribute('role') || '').toLowerCase();
+        return role === 'textbox';
+      } catch {
+        return false;
+      }
+    };
+
+    const active = document.activeElement;
+    if (active && isEditable(active)) {
+      return { focused: true };
+    }
+
+    for (const selector of selectors) {
+      const matches = Array.from(document.querySelectorAll(selector)).filter(
+        el => isVisible(el) && isEditable(el)
+      );
+      if (matches.length === 0) continue;
+      const target = (matches.find(el => el.closest('form')) || matches[0]);
+      try { target.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+      try { if (typeof target.focus === 'function') target.focus(); } catch {}
+      try { if (target instanceof HTMLElement) target.click(); } catch {}
+      const nextActive = document.activeElement;
+      if (
+        nextActive &&
+        (nextActive === target || (target instanceof HTMLElement && target.contains(nextActive))) &&
+        isEditable(nextActive)
+      ) {
+        return { focused: true };
+      }
+    }
+
+    return { focused: false };
+  })()`;
+
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  while (Date.now() < deadline) {
+    const focused = await browserCall(
+      runtime,
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: script,
+        timeout: 5_000,
+      },
+      `${reasonPrefix}: ensure composer focused`,
+      15_000
+    ).catch(error => {
+      const message = error instanceof Error ? error.message : String(error || '');
+      if (isExecuteJavascriptNotAllowedError(message)) {
+        return { __jsNotAllowed: true };
+      }
+      return {};
+    });
+    const payload = focused?.returnValue ?? focused?.result ?? focused;
+    if (payload?.__jsNotAllowed === true) {
+      return false;
+    }
+    if (payload?.focused === true) {
+      return true;
+    }
+    await runtime.sleep(350);
+  }
+  return false;
+};
+
+const dismissTransientOverlays = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<void> => {
+  const script = `(() => {
+    const dispatchEscape = () => {
+      try {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+        document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true }));
+      } catch {}
+    };
+    const isVisible = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility !== 'hidden' &&
+          style.display !== 'none'
+        );
+      } catch {
+        return false;
+      }
+    };
+    const active = document.activeElement;
+    const activeId = active && typeof active === 'object' && active.id ? String(active.id || '') : '';
+    const looksLikeRadix = /^radix-/i.test(activeId);
+    if (looksLikeRadix && active instanceof HTMLElement) {
+      try { active.blur(); } catch {}
+      dispatchEscape();
+    }
+    const closeControls = Array.from(
+      document.querySelectorAll('[id^="radix-"] button, [id^="radix-"] [role="button"], [role="dialog"] button, [role="menu"] button')
+    ).filter(isVisible);
+    const close = closeControls.find(el => {
+      const text = String(el.textContent || '').toLowerCase();
+      const aria = String(el.getAttribute?.('aria-label') || '').toLowerCase();
+      return /\\b(close|cancel|done|dismiss)\\b/.test(text) || /\\b(close|cancel|done|dismiss)\\b/.test(aria);
+    });
+    if (close instanceof HTMLElement) {
+      try { close.click(); } catch {}
+    }
+    dispatchEscape();
+    return { dismissed: true };
+  })()`;
+
+  await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: script,
+      timeout: 5000,
+    },
+    `${reasonPrefix}: dismiss transient overlays`,
+    15_000
+  ).catch(() => null);
+};
+
+const extractResponseAndUrls = async (
+  runtime: RuntimeFns,
+  target: Target,
+  responseSelectors: string[],
+  reasonPrefix: string
+): Promise<{ response: string; urls: string[] }> => {
+  const script = `(() => {
+    const responseSelectors = ${JSON.stringify(responseSelectors)};
+    const clean = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+    let response = '';
+    for (const selector of responseSelectors) {
+      const nodes = Array.from(document.querySelectorAll(selector));
+      const last = nodes[nodes.length - 1];
+      if (!last) continue;
+      const text = clean(last.textContent || '');
+      if (text) {
+        response = text;
+        break;
+      }
+    }
+    if (!response) {
+      response = clean(document.body?.innerText || '').slice(0, 2000);
+    }
+
+    const urls = new Set();
+    const hasMediaPathHint = (value) =>
+      /\\.(png|jpe?g|webp|gif|bmp|svg|mp4|mov|webm|m4v|m4a|mp3|wav|ogg)(\\?|#|$)/i.test(value) ||
+      /[?&](format|mime|content[-_]?type)=/i.test(value);
+    const hasTrustedMediaHostHint = (value) =>
+      /(googleusercontent|openai|oaidalleapiprodscus\\.blob\\.core\\.windows\\.net|suno\\.ai|x\\.com|twimg\\.com)/i.test(value);
+    const isLikelyMediaUrl = (value) => hasMediaPathHint(value) || hasTrustedMediaHostHint(value);
+    const addUrl = (raw, opts = {}) => {
+      const value = String(raw || '').trim();
+      if (!value) return;
+      if (/^data:/i.test(value)) return;
+      if (/^blob:/i.test(value)) return;
+      if (!/^https?:/i.test(value)) return;
+      if (!opts.force && !isLikelyMediaUrl(value)) return;
+      urls.add(value);
+    };
+
+    for (const el of Array.from(document.querySelectorAll('img,video,audio,source,picture source'))) {
+      const tag = String(el.tagName || '').toLowerCase();
+      if (tag === 'img') {
+        const width = Number((el.naturalWidth || el.width || 0));
+        const height = Number((el.naturalHeight || el.height || 0));
+        if (width > 0 && height > 0 && width < 96 && height < 96) {
+          continue;
+        }
+      }
+      addUrl(el.getAttribute?.('src'), { force: true });
+      addUrl(el.getAttribute?.('data-src'), { force: true });
+      addUrl(el.getAttribute?.('href'), { force: true });
+    }
+
+    for (const anchor of Array.from(document.querySelectorAll('a[href]'))) {
+      const href = String(anchor.getAttribute('href') || '').trim();
+      if (!href || !/^https?:/i.test(href)) continue;
+      const text = clean(anchor.textContent || '').toLowerCase();
+      const aria = clean(anchor.getAttribute('aria-label') || '').toLowerCase();
+      const title = clean(anchor.getAttribute('title') || '').toLowerCase();
+      const hasDownloadIntent =
+        anchor.hasAttribute('download') ||
+        /\\b(download|save|export|open image|open video|view image|view video)\\b/.test(
+          text + ' ' + aria + ' ' + title
+        );
+      const wrapsMedia = Boolean(anchor.querySelector('img,video,audio,picture,source'));
+      if (hasDownloadIntent || wrapsMedia || isLikelyMediaUrl(href)) {
+        addUrl(href, { force: true });
+      }
+    }
+
+    return { response, urls: Array.from(urls) };
+  })()`;
+  const extracted = await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: script,
+      timeout: 6000,
+    },
+    `${reasonPrefix}: extract response`
+  ).catch(() => ({}));
+  const payload =
+    extracted?.returnValue ??
+    extracted?.result ??
+    extracted?.structuredResponse?.result ??
+    extracted;
+  const response = toNonEmptyString(payload?.response) || '';
+  const urls = Array.isArray(payload?.urls)
+    ? payload.urls
+        .map((entry: unknown) => toNonEmptyString(entry))
+        .filter((entry: string | undefined): entry is string => Boolean(entry))
+    : [];
+  return { response, urls };
+};
+
+const inferExtensionFromUrl = (url: string): string => {
+  try {
+    const pathname = new URL(url).pathname;
+    const candidate = pathname.split('.').pop()?.toLowerCase();
+    if (!candidate || candidate.length > 6) return 'bin';
+    return candidate.replace(/[^a-z0-9]/g, '') || 'bin';
+  } catch {
+    return 'bin';
+  }
+};
+
+const looksLikeHtmlDownload = (filePath: string): boolean => {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return false;
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size <= 0) return false;
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const size = Math.min(512, Math.max(1, stat.size));
+      const buf = Buffer.alloc(size);
+      fs.readSync(fd, buf, 0, size, 0);
+      const prefix = buf.toString('utf8').toLowerCase();
+      return (
+        prefix.includes('<!doctype html') ||
+        prefix.includes('<html') ||
+        prefix.includes('<head') ||
+        prefix.includes('<body')
+      );
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+};
+
+const resolveStreamId = (value: any): string | undefined =>
+  toNonEmptyString(value?.downloadStreamId) ||
+  toNonEmptyString(value?.streamId) ||
+  toNonEmptyString(value?._meta?.downloadStreamId) ||
+  toNonEmptyString(value?._meta?.streamId);
+
+const resolveFilePath = (value: any): string | undefined =>
+  toNonEmptyString(value?.filePath) || toNonEmptyString(value?._meta?.filePath);
+
+const downloadUrls = async (
+  runtime: RuntimeFns,
+  target: Target,
+  urls: string[],
+  reasonPrefix: string,
+  maxDownloads = 3
+): Promise<string[]> => {
+  const downloadStartTimeoutMs = 60_000;
+  const downloadProgressTimeoutMs = 45_000;
+  const attachments: string[] = [];
+  const unique = Array.from(new Set(urls)).slice(0, maxDownloads);
+  for (let index = 0; index < unique.length; index += 1) {
+    const url = unique[index];
+    try {
+      const ext = inferExtensionFromUrl(url);
+      const started = await browserCall(
+        runtime,
+        'download_file',
+        {
+          ...toTargetArgs(target),
+          url,
+          file_name: `asset-${Date.now()}-${index + 1}.${ext}`,
+        },
+        `${reasonPrefix}: download media`,
+        downloadStartTimeoutMs
+      );
+      const directPath = resolveFilePath(started);
+      if (directPath) {
+        if (!looksLikeHtmlDownload(directPath)) {
+          attachments.push(directPath);
+        }
+        continue;
+      }
+      const streamId = resolveStreamId(started);
+      if (!streamId) continue;
+
+      const deadline = Date.now() + downloadProgressTimeoutMs;
+      while (Date.now() < deadline) {
+        await runtime.sleep(1200);
+        const progress = await browserCall(
+          runtime,
+          'check_download_progress',
+          { streamId },
+          `${reasonPrefix}: check download progress`,
+          20_000
+        );
+        const status =
+          toNonEmptyString(progress?.status) || toNonEmptyString(progress?._meta?.status);
+        const filePath = resolveFilePath(progress);
+        if (status === 'completed' && filePath) {
+          if (!looksLikeHtmlDownload(filePath)) {
+            attachments.push(filePath);
+          }
+          break;
+        }
+        if (status === 'failed' || status === 'cancelled') {
+          break;
+        }
+      }
+    } catch {
+      // continue best-effort
+    }
+  }
+  return attachments;
+};
+
+const MEDIA_PROMPT_PATTERN =
+  /\b(image|photo|picture|edit|render|generate|illustration|transparent|video|clip|animate|animation|audio|music|song|voice|soundtrack)\b/i;
+
+const looksLikeMediaPrompt = (prompt: string): boolean => MEDIA_PROMPT_PATTERN.test(prompt);
+
+const extractReadyMedia = async (
+  runtime: RuntimeFns,
+  target: Target,
+  responseSelectors: string[],
+  reasonPrefix: string,
+  timeoutMs = 120_000
+): Promise<{ response: string; urls: string[] }> => {
+  const pendingPattern =
+    /\b(generating|creating|rendering|processing|preparing|working|loading|starting|thinking)\b/i;
+  let last: { response: string; urls: string[] } = { response: '', urls: [] };
+  let previousSignature = '';
+  let stableMatches = 0;
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+
+  while (Date.now() < deadline) {
+    const extracted = await extractResponseAndUrls(
+      runtime,
+      target,
+      responseSelectors,
+      reasonPrefix
+    );
+    last = extracted;
+    const normalizedUrls = Array.from(new Set(extracted.urls));
+    const signature = normalizedUrls.slice().sort().join('|');
+    const hasUrls = normalizedUrls.length > 0;
+    const hasPendingText = pendingPattern.test(extracted.response);
+
+    if (hasUrls && !hasPendingText) {
+      if (signature === previousSignature) {
+        stableMatches += 1;
+      } else {
+        stableMatches = 0;
+        previousSignature = signature;
+      }
+      if (stableMatches >= 1) {
+        return {
+          response: extracted.response,
+          urls: normalizedUrls,
+        };
+      }
+    } else {
+      stableMatches = 0;
+      previousSignature = signature;
+    }
+
+    await runtime.sleep(1_500);
+  }
+
+  return {
+    response: last.response,
+    urls: Array.from(new Set(last.urls)),
+  };
+};
+
+type ChatgptImageCandidate = {
+  src?: string;
+  href?: string;
+  width?: number;
+  height?: number;
+};
+
+type ChatgptMediaState = {
+  response: string;
+  urls: string[];
+  candidate?: ChatgptImageCandidate;
+  generationActive: boolean;
+  assistantPending: boolean;
+};
+
+const extractChatgptMediaState = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<ChatgptMediaState> => {
+  const script = `(() => {
+    const main = document.querySelector('main') || document.body;
+    const assistantTurns = Array.from(
+      main.querySelectorAll('[data-message-author-role="assistant"], [data-testid*="assistant" i], [data-author-role="assistant"]')
+    );
+    const activeTurn = assistantTurns.length ? assistantTurns[assistantTurns.length - 1] : main;
+
+    const pickBestSrc = (img) => {
+      const candidates = [];
+      const srcset = String(img.getAttribute('srcset') || img.srcset || '').trim();
+      if (srcset) {
+        const entries = srcset
+          .split(',')
+          .map(part => part.trim())
+          .filter(Boolean)
+          .map(part => {
+            const pieces = part.split(/\\s+/).filter(Boolean);
+            const url = pieces[0] || '';
+            const descriptor = pieces[1] || '';
+            let score = 0;
+            if (/^\\d+w$/i.test(descriptor)) score = Number(descriptor.replace(/w$/i, ''));
+            else if (/^\\d+(\\.\\d+)?x$/i.test(descriptor)) {
+              score = Math.round(Number(descriptor.replace(/x$/i, '')) * 1000);
+            }
+            return { url, score: Number.isFinite(score) ? score : 0 };
+          })
+          .filter(entry => !!entry.url);
+        candidates.push(...entries);
+      }
+      const current = img.currentSrc || img.src || '';
+      if (current) candidates.push({ url: current, score: 1 });
+      if (!candidates.length) return '';
+      candidates.sort((a, b) => b.score - a.score);
+      return candidates[0]?.url || '';
+    };
+
+    const extractImages = (scope) =>
+      Array.from(scope.querySelectorAll('img'))
+        .map((img, idx) => {
+          const src = pickBestSrc(img);
+          const w = img.naturalWidth || img.width || 0;
+          const h = img.naturalHeight || img.height || 0;
+          return {
+            src,
+            width: w,
+            height: h,
+            area: (w || 0) * (h || 0),
+            idx,
+            complete: !!img.complete,
+            naturalWidth: img.naturalWidth || 0,
+            naturalHeight: img.naturalHeight || 0,
+            href:
+              img.closest('a') instanceof HTMLAnchorElement
+                ? img.closest('a').href || ''
+                : '',
+          };
+        })
+        .filter(entry => {
+          if (!entry.src) return false;
+          if (!entry.complete || !entry.naturalWidth || !entry.naturalHeight) return false;
+          if (entry.src.startsWith('data:') || entry.src.startsWith('blob:')) return false;
+          if (entry.width && entry.height && entry.width < 96 && entry.height < 96) return false;
+          if (/favicon|logo|avatar|spinner|loading/i.test(entry.src)) return false;
+          return true;
+        });
+
+    const primaryImages = extractImages(activeTurn);
+    const allAssistantImages = assistantTurns.flatMap(turn => extractImages(turn));
+    const candidatePool = primaryImages.length ? primaryImages : allAssistantImages;
+    candidatePool.sort((a, b) => (b.idx - a.idx) || (b.area - a.area));
+    const best = candidatePool[0];
+
+    const dedupe = (values) => {
+      const seen = new Set();
+      const out = [];
+      for (const value of values) {
+        const text = String(value || '').trim();
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        out.push(text);
+      }
+      return out;
+    };
+
+    const urls = dedupe([
+      ...allAssistantImages.map(entry => entry.src),
+      ...allAssistantImages.map(entry => entry.href),
+    ]).filter(value => /^https?:/i.test(value));
+
+    const turnText = String(activeTurn?.textContent || '').replace(/\\s+/g, ' ').trim();
+    const lowerText = turnText.toLowerCase();
+    const hasPendingText =
+      /\\b(creating|analyzing|processing|rendering|generating|working)\\b/i.test(lowerText) &&
+      !/\\b(image\\s+(created|generated|ready)|done|complete)\\b/i.test(lowerText);
+    const stopGeneratingVisible = Array.from(
+      document.querySelectorAll('button, [role="button"]')
+    ).some(el => {
+      const text = String(
+        el.getAttribute?.('aria-label') || el.getAttribute?.('title') || el.textContent || ''
+      ).toLowerCase();
+      if (!/\\bstop(\\s+generating)?\\b/.test(text)) return false;
+      const disabled = String(el.getAttribute?.('aria-disabled') || '').toLowerCase() === 'true';
+      return !disabled;
+    });
+    const hasBusyNode = Boolean(
+      activeTurn?.querySelector('[aria-busy="true"], [role="progressbar"], [data-testid*="streaming" i], [data-testid*="typing" i]')
+    );
+
+    return {
+      response: turnText || String(document.body?.innerText || '').slice(0, 4000),
+      urls,
+      candidate: best
+        ? {
+            src: best.src || undefined,
+            href: best.href || undefined,
+            width: best.width || undefined,
+            height: best.height || undefined,
+          }
+        : undefined,
+      generationActive: stopGeneratingVisible || hasBusyNode,
+      assistantPending: hasPendingText || hasBusyNode,
+    };
+  })()`;
+
+  const extracted = await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: script,
+      timeout: 7000,
+    },
+    `${reasonPrefix}: extract chatgpt media`
+  ).catch(() => ({}));
+  const payload = extracted?.returnValue ?? extracted?.result ?? extracted;
+  const response = toNonEmptyString(payload?.response) || '';
+  const urls = Array.isArray(payload?.urls)
+    ? payload.urls
+        .map((entry: unknown) => toNonEmptyString(entry))
+        .filter((entry: string | undefined): entry is string => Boolean(entry))
+    : [];
+  const candidateRaw = payload?.candidate;
+  const candidate: ChatgptImageCandidate | undefined =
+    candidateRaw && typeof candidateRaw === 'object'
+      ? {
+          src: toNonEmptyString((candidateRaw as Record<string, unknown>).src),
+          href: toNonEmptyString((candidateRaw as Record<string, unknown>).href),
+          width:
+            typeof (candidateRaw as Record<string, unknown>).width === 'number'
+              ? ((candidateRaw as Record<string, unknown>).width as number)
+              : undefined,
+          height:
+            typeof (candidateRaw as Record<string, unknown>).height === 'number'
+              ? ((candidateRaw as Record<string, unknown>).height as number)
+              : undefined,
+        }
+      : undefined;
+  return {
+    response,
+    urls,
+    candidate,
+    generationActive: payload?.generationActive === true,
+    assistantPending: payload?.assistantPending === true,
+  };
+};
+
+const waitForChatgptReadyMedia = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string,
+  baselineUrls: Set<string>,
+  timeoutMs = 120_000
+): Promise<{ response: string; urls: string[] }> => {
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  let candidateSignature = '';
+  let candidateChangedAt = 0;
+  let urlsSignature = '';
+  let urlsChangedAt = 0;
+  let lastResponse = '';
+  let lastUrls: string[] = [];
+
+  while (Date.now() < deadline) {
+    const state = await extractChatgptMediaState(runtime, target, reasonPrefix);
+    const freshUrls = state.urls.filter(url => !baselineUrls.has(url));
+    const filteredCandidate =
+      state.candidate?.src && !baselineUrls.has(state.candidate.src) ? state.candidate : undefined;
+    const resolved = resolveChatgptDownloadCandidates({
+      candidate: filteredCandidate,
+      imageUrls: freshUrls,
+    });
+
+    const inferredPending =
+      shouldAbortForInProgressState({
+        assistantText: state.response,
+        assistantPending: state.assistantPending,
+        generationActive: state.generationActive,
+      }) || assistantTextLooksInProgress(state.response);
+    const ready = !state.generationActive && !inferredPending;
+    const now = Date.now();
+
+    const nextCandidateSignature = filteredCandidate?.src
+      ? `${filteredCandidate.src}|${filteredCandidate.href || ''}|${String(filteredCandidate.width || '')}|${String(filteredCandidate.height || '')}`
+      : '';
+    if (nextCandidateSignature !== candidateSignature) {
+      candidateSignature = nextCandidateSignature;
+      candidateChangedAt = now;
+    }
+
+    const nextUrlsSignature = resolved.length ? [...resolved].sort().join('|') : '';
+    if (nextUrlsSignature !== urlsSignature) {
+      urlsSignature = nextUrlsSignature;
+      urlsChangedAt = now;
+    }
+
+    lastResponse = state.response || lastResponse;
+    lastUrls = resolved.length ? resolved : lastUrls;
+
+    const candidateStable =
+      Boolean(candidateSignature) && candidateChangedAt > 0 && now - candidateChangedAt >= 5_000;
+    const urlsStable = Boolean(urlsSignature) && urlsChangedAt > 0 && now - urlsChangedAt >= 5_000;
+    if (ready && (candidateStable || urlsStable) && resolved.length > 0) {
+      return {
+        response: state.response,
+        urls: resolved,
+      };
+    }
+
+    await runtime.sleep(1_700);
+  }
+
+  return {
+    response: lastResponse,
+    urls: lastUrls,
+  };
+};
+
+const ensureChatgptImagesMode = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<void> => {
+  const script = `(() => {
+    try {
+      if (location.pathname.includes('/images')) return { already: true, clicked: false };
+    } catch {}
+    const scope =
+      document.querySelector('nav') ||
+      document.querySelector('aside') ||
+      document.querySelector('[data-testid*="sidebar" i]') ||
+      document.body;
+    const candidates = Array.from(scope.querySelectorAll('a, button, [role="button"], [role="link"]'));
+    const pick = candidates.find(el => {
+      const text = String(el.textContent || '').toLowerCase();
+      const label = String(el.getAttribute?.('aria-label') || '').toLowerCase();
+      return /\\bimages\\b/.test(text) || /\\bimages\\b/.test(label);
+    });
+    if (!pick) return { already: false, clicked: false, reason: 'not_found' };
+    try { pick.click(); } catch {}
+    return { already: false, clicked: true };
+  })()`;
+  await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: script,
+      timeout: 6000,
+    },
+    `${reasonPrefix}: ensure chatgpt images mode`,
+    20_000
+  ).catch(() => null);
+  await runtime.sleep(600);
+};
+
+type GrokImagineType = 'image' | 'video';
+
+const inferGrokImagineType = (prompt: string): GrokImagineType =>
+  /\b(video|animate|animation|clip|cinematic|motion)\b/i.test(prompt) ? 'video' : 'image';
+
+const normalizeGrokImaginePrompt = (prompt: string): string => {
+  const trimmed = String(prompt || '').trim();
+  if (!trimmed) return '';
+  if (/^\/imagine\b/i.test(trimmed)) return trimmed;
+  return `/imagine ${trimmed}`;
+};
+
+const pickBestGrokMediaUrls = (urls: string[], imagineType: GrokImagineType): string[] => {
+  const unique = Array.from(
+    new Set(urls.map(entry => toNonEmptyString(entry)).filter((entry): entry is string => Boolean(entry)))
+  );
+  const videoUrls = unique.filter(
+    url =>
+      /\/share-videos\//i.test(url) ||
+      /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(url) ||
+      /\/generated\/.+\/video(\?|#|$|\/)/i.test(url)
+  );
+  const imageUrls = unique.filter(
+    url =>
+      /\.(png|jpe?g|webp|gif|bmp|svg)(\?|#|$)/i.test(url) ||
+      /\/generated\/.+\/image(\?|#|$|\/)/i.test(url) ||
+      /\/preview-image(\?|#|$|\/)/i.test(url)
+  );
+
+  if (imagineType === 'video') {
+    if (videoUrls.length > 0) return [videoUrls[0]];
+    if (imageUrls.length > 0) return [imageUrls[0]];
+    return [];
+  }
+  if (imageUrls.length > 0) return [imageUrls[0]];
+  if (videoUrls.length > 0) return [videoUrls[0]];
+  return [];
+};
+
+const ensureGrokImagineTypeSelected = async (
+  runtime: RuntimeFns,
+  target: Target,
+  imagineType: GrokImagineType,
+  reasonPrefix: string
+): Promise<void> => {
+  const script = `(() => {
+    const targetLabel = ${JSON.stringify(imagineType)};
+    const isVisible = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility !== 'hidden' &&
+          style.display !== 'none'
+        );
+      } catch {
+        return false;
+      }
+    };
+    const controls = Array.from(
+      document.querySelectorAll('button,[role="button"],label,[aria-label],[data-testid]')
+    )
+      .filter(isVisible)
+      .map(el => {
+        const text = String(el.textContent || '').toLowerCase();
+        const aria = String(el.getAttribute?.('aria-label') || '').toLowerCase();
+        const title = String(el.getAttribute?.('title') || '').toLowerCase();
+        const testid = String(el.getAttribute?.('data-testid') || '').toLowerCase();
+        const combined = [text, aria, title, testid].join(' ').replace(/\\s+/g, ' ').trim();
+        const active =
+          String(el.getAttribute?.('aria-pressed') || '').toLowerCase() === 'true' ||
+          String(el.getAttribute?.('data-state') || '').toLowerCase() === 'active' ||
+          /\\b(active|selected|current)\\b/.test(String(el.className || '').toLowerCase());
+        return { el, combined, active };
+      })
+      .filter(entry => {
+        if (!entry.combined.includes(targetLabel)) return false;
+        if (/\\b(share|download|copy|voice|history|settings|help)\\b/.test(entry.combined)) {
+          return false;
+        }
+        return true;
+      });
+
+    if (controls.length === 0) {
+      return { found: false };
+    }
+    const alreadyActive = controls.find(entry => entry.active);
+    if (alreadyActive) {
+      return { found: true, active: true, label: alreadyActive.combined };
+    }
+    const candidate = controls[0];
+    const rect = candidate.el.getBoundingClientRect();
+    return {
+      found: true,
+      active: false,
+      label: candidate.combined,
+      x: Math.round(rect.left + rect.width / 2),
+      y: Math.round(rect.top + rect.height / 2),
+      w: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+      h: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0)
+    };
+  })()`;
+
+  const located = await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: script,
+      timeout: 5000,
+    },
+    `${reasonPrefix}: locate grok ${imagineType} mode`,
+    18_000
+  ).catch(() => ({}));
+  const payload = located?.returnValue ?? located?.result ?? located;
+  if (!payload?.found || payload?.active === true) return;
+  if (typeof payload?.x !== 'number' || typeof payload?.y !== 'number') return;
+
+  await browserCall(
+    runtime,
+    'click',
+    {
+      ...toTargetArgs(target),
+      x: payload.x,
+      y: payload.y,
+      ...(typeof payload?.w === 'number' ? { screenshotWidth: payload.w } : {}),
+      ...(typeof payload?.h === 'number' ? { screenshotHeight: payload.h } : {}),
+      clickType: 'left',
+    },
+    `${reasonPrefix}: select grok ${imagineType} mode`,
+    20_000
+  ).catch(() => null);
+  await runtime.sleep(400);
+};
+
+const extractGrokMediaUrls = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<string[]> => {
+  const result = await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: `(() => {
+        const urls = [
+          ...Array.from(document.querySelectorAll('img')).map(el => el.currentSrc || el.src || ''),
+          ...Array.from(document.querySelectorAll('video')).map(el => el.currentSrc || el.src || ''),
+          ...Array.from(document.querySelectorAll('a[href]')).map(el => el.href || '')
+        ].filter(Boolean);
+        return { urls: Array.from(new Set(urls)) };
+      })()`,
+      timeout: 7000,
+    },
+    `${reasonPrefix}: extract grok media urls`,
+    20_000
+  ).catch(() => ({}));
+  const payload = result?.returnValue ?? result?.result ?? result;
+  return Array.isArray(payload?.urls)
+    ? payload.urls
+        .map((entry: unknown) => toNonEmptyString(entry))
+        .filter((entry: string | undefined): entry is string => Boolean(entry))
+    : [];
+};
+
+const waitForGrokImagineResult = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string,
+  imagineType: GrokImagineType,
+  baselineUrls: Set<string>,
+  timeoutMs = 120_000
+): Promise<{ response: string; urls: string[] }> => {
+  const isLikelyImageUrl = (rawUrl: string): boolean =>
+    /\.(png|jpe?g|webp|gif|bmp|svg)(\?|#|$)/i.test(rawUrl) ||
+    /\/generated\/.+\/image(\?|#|$|\/)/i.test(rawUrl);
+  const isDesiredUrlForImagine = (
+    rawUrl: string,
+    tag: string | undefined,
+    type: GrokImagineType
+  ): boolean => {
+    const lowerUrl = rawUrl.toLowerCase();
+    if (!rawUrl || lowerUrl.includes('_thumbnail')) return false;
+    if (type === 'video') {
+      if (lowerUrl.includes('/share-videos/')) return true;
+      if (tag === 'video') return true;
+      return (
+        lowerUrl.includes('.mp4') || lowerUrl.includes('.mov') || lowerUrl.includes('.webm')
+      );
+    }
+    if (lowerUrl.includes('/share-videos/')) return false;
+    if (tag === 'img') return true;
+    return (
+      lowerUrl.includes('.png') ||
+      lowerUrl.includes('.jpg') ||
+      lowerUrl.includes('.jpeg') ||
+      lowerUrl.includes('.webp')
+    );
+  };
+
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  const inProgressWindowDeadline = Date.now() + 30_000;
+  const videoPreferenceDeadline = Date.now() + 45_000;
+  let generationSeenInProgress = false;
+  let lastDesiredUrl = '';
+  let lastImageFallbackUrl = '';
+  let lastStatusText = '';
+
+  const script = `(() => {
+    const preferVideo = ${imagineType === 'video' ? 'true' : 'false'};
+    const scoreEl = (el) => {
+      try {
+        const r = el.getBoundingClientRect();
+        return Math.max(0, r.width) * Math.max(0, r.height);
+      } catch {
+        return 0;
+      }
+    };
+    const videos = Array.from(document.querySelectorAll('video'))
+      .map(v => ({ url: v.currentSrc || v.src || '', score: scoreEl(v), tag: 'video' }))
+      .filter(x => x.url && !x.url.startsWith('blob:') && !x.url.startsWith('data:'));
+    const images = Array.from(document.querySelectorAll('img'))
+      .map(img => ({ url: img.currentSrc || img.src || '', score: scoreEl(img), tag: 'img' }))
+      .filter(x => x.url && !x.url.startsWith('data:'))
+      .filter(x => x.score >= 100 * 100);
+    const links = Array.from(document.querySelectorAll('a[href]'))
+      .map(a => ({ url: a.href || '', text: (a.textContent || '').trim().toLowerCase(), score: scoreEl(a), tag: 'a' }))
+      .filter(x => x.url && (
+        x.url.includes('.mp4') ||
+        x.url.includes('.mov') ||
+        x.url.includes('.webm') ||
+        x.url.includes('/share-videos/') ||
+        x.url.includes('/share-images/') ||
+        x.text.includes('download')
+      ));
+    const candidates = [];
+    if (preferVideo) candidates.push(...videos, ...links, ...images);
+    else candidates.push(...images, ...videos, ...links);
+    const unique = [];
+    const seen = new Set();
+    for (const candidate of candidates) {
+      const normalized = String(candidate.url || '').trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      unique.push({ url: normalized, tag: candidate.tag || '' });
+      if (unique.length >= 8) break;
+    }
+    const best = unique[0] || null;
+
+    const isVisible = (el) => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.hidden) return false;
+      const style = window.getComputedStyle(el);
+      if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
+      return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+    };
+    const loadingNodes = Array.from(
+      document.querySelectorAll('[aria-busy="true"], [role="progressbar"], [data-testid*="loading" i], [class*="loading" i], [class*="spinner" i]')
+    ).filter(isVisible);
+    const stopButtons = Array.from(document.querySelectorAll('button, [role="button"]')).filter(el => {
+      if (!(el instanceof HTMLElement) || !isVisible(el)) return false;
+      const label = (
+        el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        el.textContent ||
+        ''
+      ).trim();
+      if (!label) return false;
+      if (!/\\bstop(\\s+generating)?\\b/i.test(label)) return false;
+      return el.getAttribute('aria-disabled') !== 'true';
+    });
+    const statusRoot = document.querySelector('main') || document.querySelector('[aria-live]') || document.body;
+    const statusText = ((statusRoot?.textContent || '').trim() || '').slice(0, 2000);
+    const lower = statusText.toLowerCase();
+    const generationActiveText =
+      /\\b(generating|rendering|creating|processing|working|preparing)\\b/i.test(lower) &&
+      !/\\b(ready|completed|finished|done)\\b/i.test(lower);
+
+    return {
+      found: Boolean(best && best.url),
+      url: best?.url || '',
+      tag: best?.tag || '',
+      statusText,
+      inProgress: loadingNodes.length > 0 || stopButtons.length > 0 || generationActiveText,
+      candidates: unique,
+    };
+  })()`;
+
+  await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: `(() => {
+        if (window.__aglitWebSdkImagineObs) return { injected: true };
+        const seen = new Set();
+        const add = (raw) => {
+          const value = String(raw || '').trim();
+          if (!value) return;
+          if (value.startsWith('data:') || value.startsWith('blob:')) return;
+          if (!/^https?:/i.test(value)) return;
+          seen.add(value);
+        };
+        const scanNode = (node) => {
+          if (!(node instanceof Element)) return;
+          if (node instanceof HTMLImageElement) add(node.currentSrc || node.src || '');
+          if (node instanceof HTMLVideoElement) add(node.currentSrc || node.src || '');
+          for (const img of Array.from(node.querySelectorAll('img'))) {
+            add(img.currentSrc || img.src || '');
+          }
+          for (const video of Array.from(node.querySelectorAll('video'))) {
+            add(video.currentSrc || video.src || '');
+          }
+        };
+        window.__aglitWebSdkImagineUrls = seen;
+        window.__aglitWebSdkImagineObs = new MutationObserver(mutations => {
+          for (const mutation of mutations) {
+            for (const node of Array.from(mutation.addedNodes || [])) {
+              scanNode(node);
+            }
+            if (mutation.type === 'attributes' && mutation.target instanceof HTMLImageElement) {
+              add(mutation.target.currentSrc || mutation.target.src || '');
+            }
+            if (mutation.type === 'attributes' && mutation.target instanceof HTMLVideoElement) {
+              add(mutation.target.currentSrc || mutation.target.src || '');
+            }
+          }
+        });
+        window.__aglitWebSdkImagineObs.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['src'],
+        });
+        scanNode(document.body);
+        return { injected: true };
+      })()`,
+      timeout: 8000,
+    },
+    `${reasonPrefix}: inject grok media observer`,
+    20_000
+  ).catch(() => null);
+
+  try {
+    let iteration = 0;
+    const readObserverUrls = async (): Promise<string[]> => {
+      const observerState = await browserCall(
+        runtime,
+        'execute_javascript',
+        {
+          ...toTargetArgs(target),
+          code: `(() => ({ urls: Array.from(window.__aglitWebSdkImagineUrls || []) }))()`,
+          timeout: 4000,
+        },
+        `${reasonPrefix}: read grok media observer`,
+        12_000
+      ).catch(error => {
+        const message = error instanceof Error ? error.message : String(error || '');
+        if (isTabBusyBrowserError(message) || isTransientBrowserTransportError(message)) {
+          return {};
+        }
+        return {};
+      });
+      const observerPayload =
+        observerState?.returnValue ?? observerState?.result ?? observerState;
+      return Array.isArray(observerPayload?.urls)
+        ? observerPayload.urls
+            .map((entry: unknown) => toNonEmptyString(entry))
+            .filter((entry: string | undefined): entry is string => Boolean(entry))
+        : [];
+    };
+
+    while (Date.now() < deadline) {
+      iteration += 1;
+      const statusResult = await browserCall(
+        runtime,
+        'execute_javascript',
+        {
+          ...toTargetArgs(target),
+          code: script,
+          timeout: 8_000,
+        },
+        `${reasonPrefix}: check grok imagine status`,
+        20_000
+      ).catch(error => {
+        const message = error instanceof Error ? error.message : String(error || '');
+        if (isTabBusyBrowserError(message) || isTransientBrowserTransportError(message)) {
+          return {};
+        }
+        return {};
+      });
+      const payload = statusResult?.returnValue ?? statusResult?.result ?? statusResult;
+      const candidates = Array.isArray(payload?.candidates)
+        ? payload.candidates
+            .map((entry: unknown) => {
+              if (!entry || typeof entry !== 'object') return null;
+              const record = entry as Record<string, unknown>;
+              const url = toNonEmptyString(record.url);
+              const tag = toNonEmptyString(record.tag);
+              return url ? { url, tag } : null;
+            })
+            .filter(
+              (entry: { url: string; tag?: string } | null): entry is { url: string; tag?: string } =>
+                entry !== null
+            )
+        : [];
+      const inProgress = payload?.inProgress === true;
+      const statusText = toNonEmptyString(payload?.statusText) || '';
+      if (statusText) lastStatusText = statusText;
+      if (inProgress) {
+        generationSeenInProgress = true;
+      }
+
+      const canAccept = generationSeenInProgress || Date.now() > inProgressWindowDeadline;
+
+      if (canAccept && !inProgress) {
+        const observerUrls = await readObserverUrls();
+        for (const freshUrl of observerUrls) {
+          if (baselineUrls.has(freshUrl)) continue;
+          if (!isDesiredUrlForImagine(freshUrl, undefined, imagineType)) continue;
+          lastDesiredUrl = freshUrl;
+          return { response: lastStatusText, urls: [freshUrl] };
+        }
+
+        for (const candidate of candidates) {
+          if (baselineUrls.has(candidate.url)) continue;
+          if (!isDesiredUrlForImagine(candidate.url, candidate.tag, imagineType)) continue;
+          lastDesiredUrl = candidate.url;
+          return { response: lastStatusText, urls: [candidate.url] };
+        }
+
+        if (imagineType === 'video' && Date.now() >= videoPreferenceDeadline) {
+          for (const freshUrl of observerUrls) {
+            if (baselineUrls.has(freshUrl)) continue;
+            if (!isLikelyImageUrl(freshUrl)) continue;
+            lastImageFallbackUrl = freshUrl;
+            break;
+          }
+          if (!lastImageFallbackUrl) {
+            for (const candidate of candidates) {
+              if (baselineUrls.has(candidate.url)) continue;
+              if (!isLikelyImageUrl(candidate.url)) continue;
+              lastImageFallbackUrl = candidate.url;
+              break;
+            }
+          }
+          if (lastImageFallbackUrl) {
+            return { response: lastStatusText, urls: [lastImageFallbackUrl] };
+          }
+        }
+      }
+
+      if (iteration % 4 === 0) {
+        const observerUrls = await readObserverUrls();
+        for (const freshUrl of observerUrls) {
+          if (baselineUrls.has(freshUrl)) continue;
+          if (!isDesiredUrlForImagine(freshUrl, undefined, imagineType)) continue;
+          lastDesiredUrl = freshUrl;
+          break;
+        }
+        if (imagineType === 'video' && Date.now() >= videoPreferenceDeadline) {
+          for (const freshUrl of observerUrls) {
+            if (baselineUrls.has(freshUrl)) continue;
+            if (!isLikelyImageUrl(freshUrl)) continue;
+            lastImageFallbackUrl = freshUrl;
+            break;
+          }
+        }
+      }
+
+      await runtime.sleep(1_200);
+    }
+  } finally {
+    await browserCall(
+      runtime,
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: `(() => {
+          try {
+            if (window.__aglitWebSdkImagineObs) {
+              window.__aglitWebSdkImagineObs.disconnect();
+            }
+          } catch {}
+          try { delete window.__aglitWebSdkImagineObs; } catch {}
+          try { delete window.__aglitWebSdkImagineUrls; } catch {}
+          return { cleaned: true };
+        })()`,
+        timeout: 4000,
+      },
+      `${reasonPrefix}: cleanup grok media observer`,
+      12_000
+    ).catch(() => null);
+  }
+
+  return {
+    response: lastStatusText,
+    urls: lastDesiredUrl ? [lastDesiredUrl] : lastImageFallbackUrl ? [lastImageFallbackUrl] : [],
+  };
+};
+
+const runCheckLogin = async (
+  runtime: RuntimeFns,
+  target: Target,
+  composerSelectors: string[],
+  reasonPrefix: string,
+  recoverUrl?: string
+): Promise<{ response: string; loggedIn: boolean }> => {
+  const script = `(() => {
+    const composerSelectors = ${JSON.stringify(composerSelectors)};
+    const hasVisibleComposer = composerSelectors.some((selector) => {
+      const el = document.querySelector(selector);
+      if (!el) return false;
+      try {
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      } catch {
+        return true;
+      }
+    });
+    const text = String(document.body?.innerText || '').toLowerCase();
+    const hasLoginCue = /log in|login|sign in|continue with google/.test(text);
+    const loginByUrl = /(signin|login|auth|accounts\\.google\\.com)/i.test(location.href);
+    const loggedIn = hasVisibleComposer || (!loginByUrl && !hasLoginCue);
+    return { loggedIn, hasVisibleComposer, hasLoginCue, loginByUrl, url: location.href, title: document.title };
+  })()`;
+  const isRetryableBrowserError = (message: string): boolean =>
+    /native extension connection closed|native messaging timeout|executeScript.*timed out|restricted url|cannot execute script on a restricted url|local sdk ipc timeout|local sdk ipc connection closed|action\s+"?execute_javascript"?\s+is not allowed/i.test(
+      message
+    );
+
+  const attemptProbe = async (): Promise<any> =>
+    await browserCall(
+      runtime,
+      'execute_javascript',
+      { ...toTargetArgs(target), code: script, timeout: 1200 },
+      `${reasonPrefix}: check login`
+    );
+
+  let result: any = {};
+  try {
+    result = await attemptProbe();
+  } catch (error) {
+    const rawMessage = error instanceof Error ? error.message : String(error || '');
+    const message = stripToolExecutionIdMarkers(rawMessage);
+    const restrictedUrlError = /restricted url|cannot execute script on a restricted url/i.test(
+      rawMessage
+    );
+    const executeJsNotAllowed = isExecuteJavascriptNotAllowedError(rawMessage);
+
+    if (restrictedUrlError && recoverUrl) {
+      await browserCall(
+        runtime,
+        'navigate',
+        {
+          ...toTargetArgs(target),
+          url: recoverUrl,
+          openInBackground: true,
+          background: true,
+          active: false,
+        },
+        `${reasonPrefix}: recover from restricted url`,
+        30_000
+      ).catch(() => null);
+      await waitForNavigatedHttpUrl(runtime, target, reasonPrefix, 10_000).catch(() => undefined);
+      await runtime.sleep(500);
+      try {
+        result = await attemptProbe();
+      } catch (retryError) {
+        const retryRaw =
+          retryError instanceof Error ? retryError.message : String(retryError || '');
+        const retryMessage = stripToolExecutionIdMarkers(retryRaw);
+        if (isRetryableBrowserError(retryRaw)) {
+          return {
+            response: `Login state unavailable (${retryMessage || 'transient browser error'}).`,
+            loggedIn: false,
+          };
+        }
+        return {
+          response: `Login required (${retryMessage || 'unknown error'})`,
+          loggedIn: false,
+        };
+      }
+    } else if (executeJsNotAllowed || isRetryableBrowserError(rawMessage)) {
+      return {
+        response: `Login state unavailable (${message || 'transient browser error'}).`,
+        loggedIn: false,
+      };
+    } else {
+      return {
+        response: `Login required (${message || 'unknown error'})`,
+        loggedIn: false,
+      };
+    }
+  }
+  const payload = result?.returnValue ?? result?.result ?? result;
+  const loggedIn = payload?.loggedIn === true;
+  const url = toNonEmptyString(payload?.url) || '';
+  return {
+    response: loggedIn ? `Looks logged in (${url})` : `Login required (${url})`,
+    loggedIn,
+  };
+};
+
+const waitForCondition = async <T>(
+  runtime: RuntimeFns,
+  timeoutMs: number,
+  intervalMs: number,
+  check: () => Promise<T | null | undefined>
+): Promise<T | null> => {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) {
+      return value;
+    }
+    await runtime.sleep(intervalMs);
+  }
+  return null;
+};
+
+const runListGoogleAccounts = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<string> => {
+  const script = `(() => {
+    const emails = new Set();
+    const candidates = Array.from(document.querySelectorAll('[data-identifier], [data-email], [aria-label], div, span'));
+    for (const el of candidates) {
+      const text = String(el.getAttribute?.('data-identifier') || el.getAttribute?.('data-email') || el.getAttribute?.('aria-label') || el.textContent || '');
+      const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/ig);
+      if (match) {
+        for (const email of match) emails.add(email);
+      }
+    }
+    return { emails: Array.from(emails) };
+  })()`;
+  const result = await browserCall(
+    runtime,
+    'execute_javascript',
+    { ...toTargetArgs(target), code: script, timeout: 5000 },
+    `${reasonPrefix}: list Google accounts`
+  ).catch(() => ({}));
+  const payload = result?.returnValue ?? result?.result ?? result;
+  const emails = Array.isArray(payload?.emails)
+    ? payload.emails
+        .map((entry: unknown) => toNonEmptyString(entry))
+        .filter((entry: string | undefined): entry is string => Boolean(entry))
+    : [];
+  if (emails.length === 0) return 'No Google accounts detected on page.';
+  return `Google accounts: ${emails.join(', ')}`;
+};
+
+type LocatedControl = {
+  found: boolean;
+  x?: number;
+  y?: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
+  label?: string | null;
+  email?: string | null;
+};
+
+const locateLoginControl = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<LocatedControl> => {
+  const script = `(() => {
+    const lower = (s) => String(s || '').toLowerCase();
+    const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const isVisible = (el) => {
+      try {
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      } catch {
+        return true;
+      }
+    };
+    const isLikelyClickable = (el) => {
+      const role = lower(el.getAttribute?.('role') || '');
+      const tag = lower(el.tagName || '');
+      const cursor = lower(window.getComputedStyle(el).cursor || '');
+      return (
+        tag === 'a' ||
+        tag === 'button' ||
+        tag === 'input' ||
+        role === 'button' ||
+        role === 'link' ||
+        cursor === 'pointer' ||
+        typeof el.onclick === 'function' ||
+        Number(el.tabIndex) >= 0
+      );
+    };
+
+    const score = (combined, tag) => {
+      let value = 0;
+      if (combined === 'log in' || combined === 'login' || combined === 'sign in') value += 80;
+      if (combined.includes(' log in') || combined.includes(' login') || combined.includes(' sign in')) value += 24;
+      if (combined.includes('continue')) value += 10;
+      if (tag === 'button') value += 8;
+      return value;
+    };
+
+    const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+      .filter((el) => isVisible(el) && isLikelyClickable(el))
+      .map((el) => {
+        const text = normalize(el.textContent || '');
+        const aria = normalize(el.getAttribute?.('aria-label') || '');
+        const title = normalize(el.getAttribute?.('title') || '');
+        const valueText = normalize(el.getAttribute?.('value') || '');
+        const combined = lower([text, aria, title, valueText].join(' '));
+        const matches =
+          combined === 'log in' ||
+          combined === 'login' ||
+          combined === 'sign in' ||
+          combined.includes(' log in') ||
+          combined.includes(' login') ||
+          combined.includes(' sign in');
+        if (!matches) return null;
+        const rect = el.getBoundingClientRect();
+        return {
+          el,
+          label: text || aria || title || null,
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.round(rect.top + rect.height / 2),
+          viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+          viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+          score: score(combined, lower(el.tagName || '')),
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.score - a.score);
+
+    const pick = candidates[0];
+    if (!pick) return { found: false };
+    return {
+      found: true,
+      x: pick.x,
+      y: pick.y,
+      viewportWidth: pick.viewportWidth,
+      viewportHeight: pick.viewportHeight,
+      label: pick.label,
+    };
+  })()`;
+  const result = await browserCall(
+    runtime,
+    'execute_javascript',
+    { ...toTargetArgs(target), code: script, timeout: 2500 },
+    `${reasonPrefix}: locate login button`,
+    1800
+  ).catch(() => ({}));
+  const payload = result?.returnValue ?? result?.result ?? result;
+  return payload && typeof payload === 'object' ? (payload as LocatedControl) : { found: false };
+};
+
+const locateContinueWithGoogleControl = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<LocatedControl> => {
+  const script = `(() => {
+    const lower = (s) => String(s || '').toLowerCase();
+    const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const isVisible = (el) => {
+      try {
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      } catch {
+        return true;
+      }
+    };
+    const isLikelyClickable = (el) => {
+      const role = lower(el.getAttribute?.('role') || '');
+      const tag = lower(el.tagName || '');
+      const cursor = lower(window.getComputedStyle(el).cursor || '');
+      return (
+        tag === 'a' ||
+        tag === 'button' ||
+        tag === 'input' ||
+        role === 'button' ||
+        role === 'link' ||
+        cursor === 'pointer' ||
+        typeof el.onclick === 'function' ||
+        Number(el.tabIndex) >= 0
+      );
+    };
+    const score = (combined, tag) => {
+      let value = 0;
+      if (combined.includes('continue with google')) value += 90;
+      if (combined.includes('google')) value += 36;
+      if (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in')) value += 24;
+      if (tag === 'button') value += 8;
+      return value;
+    };
+
+    const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+      .filter((el) => isVisible(el) && isLikelyClickable(el))
+      .map((el) => {
+        const text = normalize(el.textContent || '');
+        const aria = normalize(el.getAttribute?.('aria-label') || '');
+        const title = normalize(el.getAttribute?.('title') || '');
+        const valueText = normalize(el.getAttribute?.('value') || '');
+        const combined = lower([text, aria, title, valueText].join(' '));
+        const matches =
+          combined.includes('google') &&
+          (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'));
+        if (!matches) return null;
+        const rect = el.getBoundingClientRect();
+        return {
+          label: text || aria || title || null,
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.round(rect.top + rect.height / 2),
+          viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+          viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+          score: score(combined, lower(el.tagName || '')),
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.score - a.score);
+
+    const pick = candidates[0];
+    if (!pick) return { found: false };
+    return {
+      found: true,
+      x: pick.x,
+      y: pick.y,
+      viewportWidth: pick.viewportWidth,
+      viewportHeight: pick.viewportHeight,
+      label: pick.label,
+    };
+  })()`;
+  const result = await browserCall(
+    runtime,
+    'execute_javascript',
+    { ...toTargetArgs(target), code: script, timeout: 2500 },
+    `${reasonPrefix}: locate continue with Google`,
+    1800
+  ).catch(() => ({}));
+  const payload = result?.returnValue ?? result?.result ?? result;
+  return payload && typeof payload === 'object' ? (payload as LocatedControl) : { found: false };
+};
+
+const locateFirstGoogleAccountControl = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<LocatedControl> => {
+  const script = `(() => {
+    const emailRegex = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i;
+    const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const isVisible = (el) => {
+      try {
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      } catch {
+        return true;
+      }
+    };
+    const candidates = Array.from(document.querySelectorAll('[data-identifier],[data-email],[aria-label],[role="link"],a,button,div,li,span'))
+      .filter(isVisible);
+    for (const el of candidates) {
+      const text = normalize(
+        el.getAttribute?.('data-identifier') ||
+          el.getAttribute?.('data-email') ||
+          el.getAttribute?.('aria-label') ||
+          el.textContent ||
+          ''
+      );
+      const match = text.match(emailRegex);
+      if (!match) continue;
+      const rect = el.getBoundingClientRect();
+      return {
+        found: true,
+        email: match[0],
+        label: text || match[0],
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.round(rect.top + rect.height / 2),
+        viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+        viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+      };
+    }
+    return { found: false };
+  })()`;
+  const result = await browserCall(
+    runtime,
+    'execute_javascript',
+    { ...toTargetArgs(target), code: script, timeout: 2500 },
+    `${reasonPrefix}: locate first Google account`,
+    1800
+  ).catch(() => ({}));
+  const payload = result?.returnValue ?? result?.result ?? result;
+  return payload && typeof payload === 'object' ? (payload as LocatedControl) : { found: false };
+};
+
+const clickLocatedControl = async (
+  runtime: RuntimeFns,
+  target: Target,
+  located: LocatedControl,
+  reasonPrefix: string
+): Promise<boolean> => {
+  if (!located.found || typeof located.x !== 'number' || typeof located.y !== 'number') {
+    return false;
+  }
+  await browserCall(
+    runtime,
+    'click',
+    {
+      ...toTargetArgs(target),
+      x: located.x,
+      y: located.y,
+      ...(typeof located.viewportWidth === 'number'
+        ? { screenshotWidth: located.viewportWidth }
+        : {}),
+      ...(typeof located.viewportHeight === 'number'
+        ? { screenshotHeight: located.viewportHeight }
+        : {}),
+      clickType: 'left',
+    },
+    reasonPrefix,
+    5000
+  ).catch(() => null);
+  return true;
+};
+
+const loginWithGoogleFirstEmail = async (
+  runtime: RuntimeFns,
+  target: Target,
+  config: WebSdkToolConfig,
+  reasonPrefix: string
+): Promise<{ response: string; error?: string }> => {
+  const opened = await ensureTab(runtime, target, config.baseUrl, reasonPrefix);
+  target.tabId = opened.tabId;
+  target.windowId = opened.windowId;
+  target.appId = opened.appId;
+  await waitForNavigatedHttpUrl(runtime, target, reasonPrefix, 10_000).catch(() => undefined);
+  const initialLogin = await runCheckLogin(
+    runtime,
+    target,
+    config.composerSelectors,
+    reasonPrefix,
+    config.baseUrl
+  );
+  if (initialLogin.loggedIn) {
+    return { response: initialLogin.response };
+  }
+
+  let chosenEmail = '';
+  const loginControl = await locateLoginControl(runtime, target, reasonPrefix);
+  if (loginControl.found) {
+    await clickLocatedControl(runtime, target, loginControl, `${reasonPrefix}: click login button`);
+  }
+  const firstStage = await waitForCondition(
+    runtime,
+    10000,
+    300,
+    async (): Promise<
+      | { kind: 'logged_in' }
+      | { kind: 'google_button'; control: LocatedControl }
+      | { kind: 'google_account'; control: LocatedControl }
+      | null
+    > => {
+      const login = await runCheckLogin(
+        runtime,
+        target,
+        config.composerSelectors,
+        reasonPrefix,
+        config.baseUrl
+      );
+      if (login.loggedIn) return { kind: 'logged_in' };
+
+      const account = await locateFirstGoogleAccountControl(runtime, target, reasonPrefix);
+      if (account.found) return { kind: 'google_account', control: account };
+
+      const google = await locateContinueWithGoogleControl(runtime, target, reasonPrefix);
+      if (google.found) return { kind: 'google_button', control: google };
+      return null;
+    }
+  );
+
+  if (firstStage?.kind === 'logged_in') {
+    return { response: 'Looks logged in.' };
+  }
+
+  if (firstStage?.kind === 'google_button') {
+    await clickLocatedControl(
+      runtime,
+      target,
+      firstStage.control,
+      `${reasonPrefix}: click continue with Google`
+    );
+  }
+
+  const accountStage =
+    firstStage?.kind === 'google_account'
+      ? firstStage
+      : await waitForCondition(
+          runtime,
+          10000,
+          300,
+          async (): Promise<
+            { kind: 'logged_in' } | { kind: 'google_account'; control: LocatedControl } | null
+          > => {
+            const login = await runCheckLogin(
+              runtime,
+              target,
+              config.composerSelectors,
+              reasonPrefix,
+              config.baseUrl
+            );
+            if (login.loggedIn) return { kind: 'logged_in' };
+            const account = await locateFirstGoogleAccountControl(runtime, target, reasonPrefix);
+            if (account.found) return { kind: 'google_account', control: account };
+            return null;
+          }
+        );
+
+  if (accountStage?.kind === 'logged_in') {
+    return { response: 'Looks logged in.' };
+  }
+
+  if (accountStage?.kind === 'google_account') {
+    chosenEmail = toNonEmptyString(accountStage.control.email) || '';
+    await clickLocatedControl(
+      runtime,
+      target,
+      accountStage.control,
+      `${reasonPrefix}: click first Google account`
+    );
+  }
+
+  const loginResult = await waitForCondition(runtime, 12000, 400, async () => {
+    const state = await runCheckLogin(
+      runtime,
+      target,
+      config.composerSelectors,
+      reasonPrefix,
+      config.baseUrl
+    );
+    return state.loggedIn ? state : null;
+  });
+  if (!loginResult) {
+    const latest = await runCheckLogin(
+      runtime,
+      target,
+      config.composerSelectors,
+      reasonPrefix,
+      config.baseUrl
+    );
+    return {
+      response:
+        latest.response ||
+        'Login required. Click the provider login button, then Continue with Google, then select the first account.',
+      error: 'not_logged_in',
+    };
+  }
+  return { response: `Logged in with Google account: ${chosenEmail || 'first account'}` };
+};
+
+export const runWebSdkAction = async (
+  context: WebSdkActionContext,
+  runtime: RuntimeFns,
+  config: WebSdkToolConfig
+): Promise<WebSdkActionResult> => {
+  const prompt = parsePromptFromInput(context.input);
+  const fileAssetPaths = parseFileAssetPathsFromInput(context.input);
+  let target: Target = {
+    tabId: toTabId(context.input.tabId),
+    windowId: toWindowId(context.input.windowId),
+  };
+  // Contract: tabId is the only reusable browser target.
+  // If tabId is omitted, always open a fresh tab and never reuse/inherit a window target.
+  if (target.tabId === undefined) {
+    target.windowId = undefined;
+  }
+  const action = context.action;
+  const reasonPrefix = `${context.toolId}:${action}`;
+
+  const openUrl = async (url: string): Promise<void> => {
+    target = await ensureTab(runtime, target, url, reasonPrefix);
+  };
+
+  if (action === 'open') {
+    await openUrl(config.baseUrl);
+    return {
+      response: `Opened ${config.baseUrl}`,
+      attachments: [],
+      ...targetToOutput(target, config.appId),
+    };
+  }
+  if (action === 'new_chat') {
+    await openUrl(config.newChatUrl || config.baseUrl);
+    return {
+      response: 'Opened new chat',
+      attachments: [],
+      ...targetToOutput(target, config.appId),
+    };
+  }
+  if (action === 'open_settings') {
+    await openUrl(config.settingsUrl || config.baseUrl);
+    return {
+      response: 'Opened settings',
+      attachments: [],
+      ...targetToOutput(target, config.appId),
+    };
+  }
+  if (action === 'login_with_google') {
+    const login = await loginWithGoogleFirstEmail(runtime, target, config, reasonPrefix);
+    return {
+      response: login.response,
+      attachments: [],
+      ...(login.error ? { error: login.error } : {}),
+      ...targetToOutput(target, config.appId),
+    };
+  }
+  if (action === 'google_login_assist') {
+    const login = await loginWithGoogleFirstEmail(runtime, target, config, reasonPrefix);
+    return {
+      response: login.response,
+      attachments: [],
+      ...(login.error ? { error: login.error } : {}),
+      ...targetToOutput(target, config.appId),
+    };
+  }
+  if (action === 'sign_in_assist') {
+    await openUrl(config.signInUrl || config.baseUrl);
+    return {
+      response: 'Opened sign-in page.',
+      attachments: [],
+      ...targetToOutput(target, config.appId),
+    };
+  }
+  if (action === 'list_google_accounts') {
+    await openUrl(config.googleAccountChooserUrl || config.baseUrl);
+    const response = await runListGoogleAccounts(runtime, target, reasonPrefix);
+    return { response, attachments: [], ...targetToOutput(target, config.appId) };
+  }
+
+  if (target.tabId === undefined) {
+    await openUrl(config.baseUrl);
+  } else {
+    target = await ensureTargetTabAvailable(runtime, target, config.baseUrl, reasonPrefix);
+  }
+
+  if (action === 'check_login') {
+    const login = await runCheckLogin(
+      runtime,
+      target,
+      config.composerSelectors,
+      reasonPrefix,
+      config.baseUrl
+    );
+    return {
+      response: login.response,
+      attachments: [],
+      ...(login.loggedIn ? {} : { error: 'not_logged_in' }),
+      ...targetToOutput(target, config.appId),
+    };
+  }
+
+  if (action === 'search_conversations' || action === 'search_songs' || action === 'list_songs') {
+    const searchText = prompt || '';
+    const script = `(() => {
+      const needle = ${JSON.stringify(searchText.toLowerCase())};
+      const links = Array.from(document.querySelectorAll('a[href], button, [role=\"button\"]'))
+        .map(el => ({
+          text: String(el.textContent || '').replace(/\\s+/g, ' ').trim(),
+          href: String(el.getAttribute?.('href') || ''),
+        }))
+        .filter(entry => entry.text.length > 0);
+      const matches = needle
+        ? links.filter(entry => entry.text.toLowerCase().includes(needle))
+        : links.slice(0, 10);
+      return { total: matches.length, preview: matches.slice(0, 10) };
+    })()`;
+    const found = await browserCall(
+      runtime,
+      'execute_javascript',
+      { ...toTargetArgs(target), code: script, timeout: 6000 },
+      `${reasonPrefix}: search`
+    ).catch(() => ({}));
+    const payload = found?.returnValue ?? found?.result ?? found;
+    const total = Number(payload?.total || 0);
+    return {
+      response: `Found ${Number.isFinite(total) ? total : 0} matches`,
+      attachments: [],
+      ...targetToOutput(target, config.appId),
+    };
+  }
+
+  if (config.uploadOnlyActions.includes(action)) {
+    const attached = await uploadFiles(
+      runtime,
+      target,
+      fileAssetPaths,
+      config.uploadSelector || 'input[type="file"]',
+      reasonPrefix
+    );
+    return {
+      response:
+        attached.length > 0
+          ? `Uploaded ${attached.length} file(s).`
+          : 'No file uploaded (missing fileAssetPaths or upload control unavailable).',
+      attachments: [],
+      ...targetToOutput(target, config.appId),
+    };
+  }
+
+  if (config.sendActions.includes(action) || action === 'send_message') {
+    if (config.appId === 'chatgpt' && action === 'send_message' && fileAssetPaths.length > 0) {
+      // ChatGPT image-edit flows are significantly more reliable when starting from a fresh
+      // composer surface in the same tab before upload + prompt submit.
+      await openUrl(config.baseUrl);
+      await runtime.sleep(600);
+    }
+
+    const login = await runCheckLogin(
+      runtime,
+      target,
+      config.composerSelectors,
+      reasonPrefix,
+      config.baseUrl
+    );
+    const browserJsAllowed = !isExecuteJavascriptNotAllowedError(login.response || '');
+    const likelyLoggedOut = !login.loggedIn && /login required/i.test(login.response);
+    if (likelyLoggedOut && !prompt && fileAssetPaths.length === 0) {
+      return {
+        response: login.response,
+        attachments: [],
+        error: 'not_logged_in',
+        ...targetToOutput(target, config.appId),
+      };
+    }
+
+    const shouldDownload =
+      config.mediaActions.includes(action) ||
+      (action === 'send_message' && (fileAssetPaths.length > 0 || looksLikeMediaPrompt(prompt)));
+    const chatgptDownloadMode = shouldDownload && config.appId === 'chatgpt';
+    const grokMediaIntent =
+      action === 'imagine' ||
+      fileAssetPaths.length > 0 ||
+      /\b(video|image|photo|picture|render|generate|animate|animation|clip)\b/i.test(prompt);
+    const grokDownloadMode = shouldDownload && config.appId === 'grok' && grokMediaIntent;
+    const chatgptBaselineUrls = new Set<string>();
+    const grokBaselineUrls = new Set<string>();
+    if (chatgptDownloadMode) {
+      await ensureChatgptImagesMode(runtime, target, reasonPrefix).catch(() => null);
+      const baselineState = await extractChatgptMediaState(runtime, target, reasonPrefix).catch(
+        () => ({
+          response: '',
+          urls: [],
+          candidate: undefined,
+          generationActive: false,
+          assistantPending: false,
+        })
+      );
+      for (const url of baselineState.urls) {
+        chatgptBaselineUrls.add(url);
+      }
+      if (baselineState.candidate?.src) {
+        chatgptBaselineUrls.add(baselineState.candidate.src);
+      }
+      if (baselineState.candidate?.href) {
+        chatgptBaselineUrls.add(baselineState.candidate.href);
+      }
+    }
+    if (grokDownloadMode) {
+      const baselineUrls = await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(
+        () => []
+      );
+      for (const url of baselineUrls) {
+        grokBaselineUrls.add(url);
+      }
+    }
+
+    let uploadedFiles: string[] = [];
+    if (fileAssetPaths.length > 0) {
+      uploadedFiles = await uploadFiles(
+        runtime,
+        target,
+        fileAssetPaths,
+        config.uploadSelector || 'input[type="file"]',
+        reasonPrefix
+      );
+      if (uploadedFiles.length === 0) {
+        return {
+          response: 'Attachment upload failed. The provider did not confirm any selected file.',
+          attachments: [],
+          error: 'attachment_upload_failed',
+          ...targetToOutput(target, config.appId),
+        };
+      }
+      if (browserJsAllowed) {
+        await waitForComposerReadyAfterUpload(
+          runtime,
+          target,
+          config.composerSelectors,
+          reasonPrefix
+        ).catch(() => false);
+      }
+    }
+    if (prompt) {
+      try {
+        if (browserJsAllowed) {
+          if (config.appId === 'chatgpt') {
+            await dismissTransientOverlays(runtime, target, reasonPrefix).catch(() => null);
+          }
+          await ensureComposerFocused(
+            runtime,
+            target,
+            config.composerSelectors,
+            reasonPrefix
+          ).catch(() => false);
+        }
+        if (browserJsAllowed) {
+          await sendPrompt(runtime, target, prompt, config.composerSelectors, reasonPrefix);
+        } else {
+          await sendPromptWithoutBrowserJs(
+            runtime,
+            target,
+            prompt,
+            config.composerSelectors,
+            reasonPrefix
+          );
+        }
+      } catch (error) {
+        if (likelyLoggedOut) {
+          return {
+            response: login.response,
+            attachments: [],
+            error: 'not_logged_in',
+            ...targetToOutput(target, config.appId),
+          };
+        }
+        throw error;
+      }
+    }
+
+    let extracted: { response: string; urls: string[] };
+    if (!browserJsAllowed) {
+      extracted = { response: '', urls: [] };
+    } else if (chatgptDownloadMode) {
+      extracted = await waitForChatgptReadyMedia(
+        runtime,
+        target,
+        reasonPrefix,
+        chatgptBaselineUrls,
+        120_000
+      );
+    } else if (grokDownloadMode) {
+      extracted = await waitForGrokImagineResult(
+        runtime,
+        target,
+        reasonPrefix,
+        inferGrokImagineType(prompt),
+        grokBaselineUrls,
+        fileAssetPaths.length > 0 ? 45_000 : 35_000
+      );
+    } else if (shouldDownload) {
+      extracted = await extractReadyMedia(
+        runtime,
+        target,
+        config.responseSelectors,
+        reasonPrefix,
+        120_000
+      );
+    } else {
+      await runtime.sleep(2_200);
+      extracted = await extractResponseAndUrls(
+        runtime,
+        target,
+        config.responseSelectors,
+        reasonPrefix
+      );
+    }
+    let attachments =
+      browserJsAllowed && shouldDownload
+        ? await downloadUrls(
+            runtime,
+            target,
+            extracted.urls,
+            reasonPrefix,
+            config.appId === 'chatgpt' ||
+              config.appId === 'gemini' ||
+              config.appId === 'grok' ||
+              config.appId === 'suno'
+              ? 1
+              : 3
+          )
+        : [];
+    if (browserJsAllowed && grokDownloadMode && attachments.length === 0) {
+      const fallbackUrls = pickBestGrokMediaUrls(
+        await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(() => []),
+        inferGrokImagineType(prompt)
+      );
+      if (fallbackUrls.length > 0) {
+        attachments = await downloadUrls(runtime, target, fallbackUrls, reasonPrefix, 1);
+      }
+    }
+    return {
+      response:
+        (uploadedFiles.length > 0 ? `Uploaded ${uploadedFiles.length} file(s). ` : '') +
+        (extracted.response || (prompt ? 'Prompt submitted.' : 'Submitted.')),
+      attachments,
+      ...targetToOutput(target, config.appId),
+    };
+  }
+
+  if (action === 'imagine') {
+    const imagineType = config.appId === 'grok' ? inferGrokImagineType(prompt) : 'image';
+    const login = await runCheckLogin(
+      runtime,
+      target,
+      config.composerSelectors,
+      reasonPrefix,
+      config.baseUrl
+    );
+    const browserJsAllowed = !isExecuteJavascriptNotAllowedError(login.response || '');
+    const likelyLoggedOut = !login.loggedIn && /login required/i.test(login.response);
+    if (likelyLoggedOut && !prompt) {
+      return {
+        response: login.response,
+        attachments: [],
+        error: 'not_logged_in',
+        ...targetToOutput(target, config.appId),
+      };
+    }
+    const grokBaselineUrls = new Set<string>();
+    if (config.appId === 'grok') {
+      const baselineUrls = await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(
+        () => []
+      );
+      for (const url of baselineUrls) {
+        grokBaselineUrls.add(url);
+      }
+    }
+    let uploadedFiles: string[] = [];
+    if (fileAssetPaths.length > 0) {
+      uploadedFiles = await uploadFiles(
+        runtime,
+        target,
+        fileAssetPaths,
+        config.uploadSelector || 'input[type="file"]',
+        reasonPrefix
+      );
+      if (uploadedFiles.length === 0) {
+        return {
+          response: 'Attachment upload failed. The provider did not confirm any selected file.',
+          attachments: [],
+          error: 'attachment_upload_failed',
+          ...targetToOutput(target, config.appId),
+        };
+      }
+      if (browserJsAllowed) {
+        await waitForComposerReadyAfterUpload(
+          runtime,
+          target,
+          config.composerSelectors,
+          reasonPrefix
+        ).catch(() => false);
+      }
+    }
+    const promptForImagine =
+      config.appId === 'grok' ? normalizeGrokImaginePrompt(prompt) : prompt;
+    if (promptForImagine) {
+      try {
+        if (browserJsAllowed) {
+          if (config.appId === 'chatgpt') {
+            await dismissTransientOverlays(runtime, target, reasonPrefix).catch(() => null);
+          } else if (config.appId === 'grok') {
+            await ensureGrokImagineTypeSelected(
+              runtime,
+              target,
+              imagineType,
+              reasonPrefix
+            ).catch(() => null);
+          }
+          await ensureComposerFocused(
+            runtime,
+            target,
+            config.composerSelectors,
+            reasonPrefix
+          ).catch(() => false);
+        }
+        if (browserJsAllowed) {
+          await sendPrompt(
+            runtime,
+            target,
+            promptForImagine,
+            config.composerSelectors,
+            reasonPrefix
+          );
+        } else {
+          await sendPromptWithoutBrowserJs(
+            runtime,
+            target,
+            promptForImagine,
+            config.composerSelectors,
+            reasonPrefix
+          );
+        }
+      } catch (error) {
+        if (likelyLoggedOut) {
+          return {
+            response: login.response,
+            attachments: [],
+            error: 'not_logged_in',
+            ...targetToOutput(target, config.appId),
+          };
+        }
+        throw error;
+      }
+    }
+    await runtime.sleep(1500);
+    const extracted = browserJsAllowed
+      ? config.appId === 'grok'
+        ? await waitForGrokImagineResult(
+            runtime,
+            target,
+            reasonPrefix,
+            imagineType,
+            grokBaselineUrls,
+            fileAssetPaths.length > 0 ? 45_000 : 35_000
+          )
+        : await extractReadyMedia(runtime, target, config.responseSelectors, reasonPrefix, 120_000)
+      : { response: '', urls: [] };
+    let attachments = browserJsAllowed
+      ? await downloadUrls(
+          runtime,
+          target,
+          extracted.urls,
+          reasonPrefix,
+          config.appId === 'grok' ? 1 : 3
+        )
+      : [];
+    if (browserJsAllowed && config.appId === 'grok' && attachments.length === 0) {
+      const fallbackUrls = pickBestGrokMediaUrls(
+        await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(() => []),
+        imagineType
+      );
+      if (fallbackUrls.length > 0) {
+        attachments = await downloadUrls(runtime, target, fallbackUrls, reasonPrefix, 1);
+      }
+    }
+    return {
+      response:
+        (uploadedFiles.length > 0 ? `Uploaded ${uploadedFiles.length} file(s). ` : '') +
+        (extracted.response || 'Imagine prompt submitted.'),
+      attachments,
+      ...targetToOutput(target, config.appId),
+    };
+  }
+
+  if (action === 'check_result' || action === 'check_status' || action === 'download_audio') {
+    const extracted = await extractResponseAndUrls(
+      runtime,
+      target,
+      config.responseSelectors,
+      reasonPrefix
+    );
+    const attachments = await downloadUrls(
+      runtime,
+      target,
+      extracted.urls,
+      reasonPrefix,
+      config.appId === 'chatgpt' ||
+        config.appId === 'gemini' ||
+        config.appId === 'grok' ||
+        config.appId === 'suno'
+        ? 1
+        : 3
+    );
+    return {
+      response: extracted.response || 'Checked current result.',
+      attachments,
+      ...targetToOutput(target, config.appId),
+    };
+  }
+
+  if (action === 'play_song') {
+    if (prompt) {
+      await browserCall(
+        runtime,
+        'navigate',
+        { ...toTargetArgs(target), url: prompt },
+        `${reasonPrefix}: open song URL`
+      ).catch(() => null);
+    }
+    return {
+      response: 'Opened song playback target.',
+      attachments: [],
+      ...targetToOutput(target, config.appId),
+    };
+  }
+
+  return {
+    response: `Action "${action}" completed with no-op handler.`,
+    attachments: [],
+    ...targetToOutput(target, config.appId),
+  };
+};

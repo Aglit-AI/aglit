@@ -98,8 +98,8 @@ Output contract (strict):
 - Generate exactly 3 new home music items and save them with p1_system action="update_home_music".
 
 Provider auth and parallelization contract (strict):
-- Before any generation/edit actions, run a single parallel login preflight with \`p1_system_execute_tools\` and \`waitForResults: true\` across the providers you will use in this run (at minimum: custom_web_chatgpt, custom_web_gemini, custom_web_grok, custom_web_suno) using each tool's \`check_login\` action when available.
-- Parse the login preflight results. For every provider that reports not logged in/signed out/needs auth, run a second \`p1_system_execute_tools\` call to perform provider login actions for all blocked providers in parallel (for example \`open\`, \`google_login_assist\`, \`sign_in_assist\` as supported by that tool), then re-run \`check_login\` once for those providers.
+- Before any generation/edit actions, run a single parallel provider preflight with \`p1_system_execute_tools\` and \`waitForResults: true\` across the providers you will use in this run (at minimum: custom_web_chatgpt, custom_web_gemini, custom_web_grok, custom_web_suno) using each tool's currently supported lightweight action (\`open\` where available, otherwise \`send_message\`).
+- Parse the preflight results. For every provider that reports not logged in/signed out/needs auth, run a second \`p1_system_execute_tools\` call to perform provider login actions for all blocked providers in parallel (use \`login_with_google\` where supported), then retry the first generation call once for those providers.
 - After providers are ready, run image/music/video generation/edit calls via \`p1_system_execute_tools\` in parallel whenever the calls are independent.
 - For fire-and-forget parallel calls, use returned \`toolExecutionId\` values and monitor completion with \`p1_system\` action="wait" (\`tool_execution_id\`) followed by \`p1_system\` action="view_tool_result" (\`toolExecutionId\`).
 

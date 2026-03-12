@@ -84,6 +84,30 @@ describe('web tool runtime wrapper', () => {
     expect(fs.existsSync((result as any).outputFile.absolutePath)).toBe(true);
   });
 
+  it('keeps compacted news payloads with article ids in compact mode', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'get_news_stores',
+      data: {
+        fetchedAt: '2026-03-12T00:00:00.000Z',
+        pageUrl: 'https://example.com',
+        headlineCount: 20,
+        headlines: Array.from({ length: 20 }, (_, index) => ({
+          articleId: `story-${index}`,
+          title: `Headline ${index} `.repeat(40),
+          url: `https://example.com/news/${index}`,
+        })),
+      },
+    });
+
+    const headlines = (result as any).data?.headlines;
+    expect(Array.isArray(headlines)).toBe(true);
+    expect(headlines.length).toBe(15);
+    expect(headlines[0]?.articleId).toBe('story-0');
+    expect(typeof headlines[0]?.title).toBe('string');
+    expect((headlines[0]?.title || '').length).toBeLessThanOrEqual(320);
+  });
+
   it('includes child-tool errors and continuation hint on failure', async () => {
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
       os.tmpdir(),

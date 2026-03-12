@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Aglit AI",
-  "version": "1.2.28",
+  "version": "1.2.30",
   "description": "Browser automation bridge and user scripts for Aglit AI",
   "icons": {
     "16": "icons/icon-16x16.png",
@@ -42,6 +42,17 @@
       "matches": ["<all_urls>"],
       "js": ["content-script.js"],
       "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/icon-16x16.png",
+        "icons/icon-32x32.png",
+        "icons/icon-48x48.png",
+        "icons/icon-128x128.png"
+      ],
+      "matches": ["<all_urls>"]
     }
   ],
   "author": "Aglit AI <allen@aglit.ai>",

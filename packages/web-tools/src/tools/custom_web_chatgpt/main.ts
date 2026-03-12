@@ -4,7 +4,7 @@ import {
   finalizeWebToolOutput,
   resetWebToolRuntimeState,
   resolveToolInput,
-} from '../../shared-runtime/web-sdk';
+} from '../../web-sdk';
 import { GENERATED_ACTION_HANDLERS } from './actions/generated';
 
 const TOOL_ID = 'custom_web_chatgpt';

@@ -65,4 +65,24 @@ describe('CdpBrowserAutomationService', () => {
 
     expect(events).toEqual(['rawKeyDown:a', 'char:a', 'keyUp:a']);
   });
+
+  it('uses dispatchText when provided to send ordered text chunks in one step', async () => {
+    const textChunks: string[] = [];
+    const keyEvents: string[] = [];
+
+    await CdpBrowserAutomationService.runCdpTypingSequence({
+      text: 'hello world',
+      dispatchText: async textChunk => {
+        textChunks.push(textChunk);
+      },
+      dispatchKeyEvent: async params => {
+        keyEvents.push(params.type);
+      },
+      keyDelayMs: 0,
+      keyDelayJitterMs: 0,
+    });
+
+    expect(textChunks).toEqual(['hello world']);
+    expect(keyEvents).toEqual([]);
+  });
 });

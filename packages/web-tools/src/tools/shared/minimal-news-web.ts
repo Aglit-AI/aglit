@@ -97,6 +97,45 @@ const toTabId = (value: unknown): string | number | undefined => {
   return /^\d+$/.test(text) ? Number(text) : text;
 };
 
+const simpleStableHash = (input: string): string => {
+  let hash = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = (hash * 31 + input.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash).toString(36);
+};
+
+const slugifyIdPart = (value: string): string => {
+  const normalized = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || 'article';
+};
+
+const deriveArticleIdFromUrl = (url: string | undefined, fallbackTitle?: string): string => {
+  const cleanFallback = toNonEmptyString(fallbackTitle);
+  if (!url) {
+    return slugifyIdPart(cleanFallback || 'article');
+  }
+  try {
+    const parsed = new URL(url);
+    const segments = parsed.pathname
+      .split('/')
+      .map(segment => segment.trim())
+      .filter(Boolean);
+    const leaf = segments[segments.length - 1] || cleanFallback || parsed.hostname;
+    const idBase = slugifyIdPart(leaf);
+    const hash = simpleStableHash(
+      `${parsed.hostname}${parsed.pathname}${parsed.search}${parsed.hash}`.toLowerCase()
+    );
+    return `${idBase}-${hash}`;
+  } catch {
+    const fallback = cleanFallback || url;
+    return `${slugifyIdPart(fallback)}-${simpleStableHash(String(url).toLowerCase())}`;
+  }
+};
+
 const toTargetArgs = (target: Target): Record<string, unknown> => ({
   ...(target.windowId ? { windowId: target.windowId } : {}),
   ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
@@ -114,14 +153,37 @@ const browserCall = async (
   reason: string,
   timeoutMs = 30_000
 ): Promise<any> => {
-  const response = await runtime.runTool({
-    toolName: 'p1_browser',
-    args: { action, ...args },
-    reason,
-    timeoutMs,
-    hiddenFromConversation: true,
-  });
-  return runtime.unwrapToolResult(response) || {};
+  const shouldRetryTransientBrowserError = (error: unknown): boolean => {
+    const message = error instanceof Error ? error.message : String(error || '');
+    const normalized = message.toLowerCase();
+    return (
+      normalized.includes('native extension connection closed') ||
+      normalized.includes('native messaging timeout') ||
+      normalized.includes('local sdk ipc timeout')
+    );
+  };
+
+  const maxAttempts = action === 'navigate' || action === 'execute_javascript' || action === 'query_dom' ? 2 : 1;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await runtime.runTool({
+        toolName: 'p1_browser',
+        args: { action, ...args },
+        reason,
+        timeoutMs,
+        hiddenFromConversation: true,
+      });
+      return runtime.unwrapToolResult(response) || {};
+    } catch (error) {
+      lastError = error;
+      if (attempt >= maxAttempts || !shouldRetryTransientBrowserError(error)) {
+        throw error;
+      }
+      await runtime.sleep(450);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Unknown browser call failure');
 };
 
 const parsePayload = (result: any): any =>
@@ -281,6 +343,33 @@ const extractHeadlines = async (
     const MAX = ${safeLimit};
     const selectors = ${JSON.stringify(selectors)};
     const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+    const simpleHash = value => {
+      let hash = 0;
+      for (let i = 0; i < value.length; i += 1) {
+        hash = (hash * 31 + value.charCodeAt(i)) | 0;
+      }
+      return Math.abs(hash).toString(36);
+    };
+    const slugify = value =>
+      normalize(value)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'article';
+    const articleIdFromHref = (href, fallbackTitle) => {
+      try {
+        const parsed = new URL(href);
+        const segments = parsed.pathname.split('/').map(part => part.trim()).filter(Boolean);
+        const leaf = segments[segments.length - 1] || fallbackTitle || parsed.hostname;
+        const idBase = slugify(leaf);
+        const hash = simpleHash(
+          String(parsed.hostname + parsed.pathname + parsed.search + parsed.hash).toLowerCase()
+        );
+        return idBase + '-' + hash;
+      } catch {
+        const fallback = fallbackTitle || href || 'article';
+        return slugify(fallback) + '-' + simpleHash(String(href || fallback).toLowerCase());
+      }
+    };
     const blacklist = /^(home|video|watch|live|latest|news|menu)$/i;
     const pathBlacklist = /(\\/audio\\/|\\/podcasts?\\/|\\/video\\/|\\/videos\\/|\\/interactive\\/|\\/cnn-underscored\\/)/i;
     const knownArticlePath = /(\\/news\\/(articles|stories)\\/|\\/article\\/|\\/world\\/[a-z0-9-]+-\\d{4}-\\d{2}-\\d{2}\\/)/i;
@@ -322,7 +411,11 @@ const extractHeadlines = async (
       const key = cleanTitle.toLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
-      headlines.push({ title: cleanTitle, url: cleanHref });
+      headlines.push({
+        articleId: articleIdFromHref(cleanHref, cleanTitle),
+        title: cleanTitle,
+        url: cleanHref
+      });
     };
 
     for (const selector of selectors) {
@@ -403,7 +496,7 @@ const extractHeadlines = async (
     const knownArticlePath =
       /(\/news\/(articles|stories)\/|\/article\/|\/world\/[a-z0-9-]+-\d{4}-\d{2}-\d{2}\/)/i;
     const seen = new Set<string>();
-    const headlines: Array<{ title: string; url: string }> = [];
+    const headlines: Array<{ articleId: string; title: string; url: string }> = [];
     for (const match of matches) {
       if (headlines.length >= safeLimit) break;
       const title = normalize(match?.text);
@@ -438,7 +531,7 @@ const extractHeadlines = async (
       const key = title.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      headlines.push({ title, url: href });
+      headlines.push({ articleId: deriveArticleIdFromUrl(href, title), title, url: href });
     }
     return {
       fetchedAt: new Date().toISOString(),
@@ -467,6 +560,33 @@ const extractArticleFromCurrentPage = async (
   const script = `(() => {
     const MAX_PARAGRAPHS = ${safeMaxParagraphs};
     const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+    const simpleHash = value => {
+      let hash = 0;
+      for (let i = 0; i < value.length; i += 1) {
+        hash = (hash * 31 + value.charCodeAt(i)) | 0;
+      }
+      return Math.abs(hash).toString(36);
+    };
+    const slugify = value =>
+      normalize(value)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'article';
+    const articleIdFromHref = (href, fallbackTitle) => {
+      try {
+        const parsed = new URL(href);
+        const segments = parsed.pathname.split('/').map(part => part.trim()).filter(Boolean);
+        const leaf = segments[segments.length - 1] || fallbackTitle || parsed.hostname;
+        const idBase = slugify(leaf);
+        const hash = simpleHash(
+          String(parsed.hostname + parsed.pathname + parsed.search + parsed.hash).toLowerCase()
+        );
+        return idBase + '-' + hash;
+      } catch {
+        const fallback = fallbackTitle || href || 'article';
+        return slugify(fallback) + '-' + simpleHash(String(href || fallback).toLowerCase());
+      }
+    };
     const getText = selectors => {
       for (const selector of selectors) {
         const el = document.querySelector(selector);
@@ -513,9 +633,11 @@ const extractArticleFromCurrentPage = async (
         ? byline
         : undefined;
 
+    const pageUrl = String(location.href || '');
     return {
+      articleId: articleIdFromHref(pageUrl, title),
       title,
-      url: String(location.href || ''),
+      url: pageUrl,
       byline: cleanByline,
       publishedAt,
       paragraphCount: paragraphs.length,
@@ -593,6 +715,10 @@ const extractArticleFromCurrentPage = async (
     return {
       title,
       url: toNonEmptyString(paragraphQuery?.url) || toNonEmptyString(titleQuery?.url) || undefined,
+      articleId: deriveArticleIdFromUrl(
+        toNonEmptyString(paragraphQuery?.url) || toNonEmptyString(titleQuery?.url) || undefined,
+        title
+      ),
       paragraphCount: paragraphs.length,
       summary: paragraphs[0] || '',
       content: paragraphs.join('\n\n'),

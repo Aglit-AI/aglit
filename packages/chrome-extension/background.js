@@ -109,6 +109,7 @@ function resolveNativeMessageTimeoutMs(message) {
       return 22000;
     case 'dispatchMouseClick':
     case 'dispatchMouseWheel':
+    case 'insertText':
     case 'dispatchKeyEvent':
     case 'sendDebuggerCommand':
       if (requestedTimeoutMs !== null) {
@@ -1272,6 +1273,147 @@ function sendTabMessage(tabId, message) {
   });
 }
 
+function shouldShowBrowserActionIndicator(messageType) {
+  if (typeof messageType !== 'string' || messageType.trim().length === 0) {
+    return false;
+  }
+  switch (messageType) {
+    case 'executeScript':
+    case 'setFileInputFiles':
+    case 'evalRuntime':
+    case 'navigateTab':
+    case 'switchTab':
+    case 'dispatchMouseClick':
+    case 'dispatchMouseWheel':
+    case 'insertText':
+    case 'dispatchKeyEvent':
+    case 'sendDebuggerCommand':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function normalizeTabId(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) {
+      return Math.trunc(parsed);
+    }
+  }
+  return null;
+}
+
+function toDisplayName(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const collapsed = trimmed.replace(/[_-]+/g, ' ');
+  const words = collapsed
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 6)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1));
+  const out = words.join(' ').trim();
+  return out ? out.slice(0, 64) : null;
+}
+
+function resolveIndicatorControllerName(message) {
+  const directCandidates = [
+    message?.controllerName,
+    message?.agentName,
+    message?.agentDisplayName,
+  ];
+  for (const candidate of directCandidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim().slice(0, 64);
+    }
+  }
+
+  const fromId = toDisplayName(message?.agentId);
+  if (fromId) {
+    return fromId;
+  }
+
+  return 'Aglit';
+}
+
+async function resolveIndicatorTabId(message) {
+  const explicitTabId = normalizeTabId(message?.tabId);
+  if (explicitTabId !== null) {
+    return explicitTabId;
+  }
+
+  const type = typeof message?.type === 'string' ? message.type : '';
+  switch (type) {
+    case 'executeScript':
+    case 'setFileInputFiles':
+    case 'evalRuntime':
+    case 'navigateTab': {
+      const activeTab = await getActiveTab().catch(() => null);
+      return normalizeTabId(activeTab?.id);
+    }
+    default:
+      return null;
+  }
+}
+
+async function sendBrowserActionIndicator(tabId, command, labelText) {
+  if (!Number.isInteger(tabId)) {
+    return;
+  }
+
+  const message = {
+    type: 'aglit:browserActionIndicator',
+    command,
+    ...(typeof labelText === 'string' && labelText.trim().length > 0
+      ? { labelText: labelText.trim().slice(0, 128) }
+      : {}),
+  };
+  const firstAttempt = await sendTabMessage(tabId, message);
+  if (firstAttempt?.ok) {
+    return;
+  }
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content-script.js'],
+    });
+  } catch {
+    return;
+  }
+
+  await sendTabMessage(tabId, message);
+}
+
+async function withBrowserActionIndicator(message, handler) {
+  const type = typeof message?.type === 'string' ? message.type : '';
+  if (!shouldShowBrowserActionIndicator(type)) {
+    return await handler();
+  }
+
+  const tabId = await resolveIndicatorTabId(message);
+  if (!Number.isInteger(tabId)) {
+    return await handler();
+  }
+
+  const labelText = `${resolveIndicatorControllerName(message)} is controlling this tab`;
+  await sendBrowserActionIndicator(tabId, 'start', labelText).catch(() => undefined);
+  try {
+    return await handler();
+  } finally {
+    await sendBrowserActionIndicator(tabId, 'stop').catch(() => undefined);
+  }
+}
+
 async function ensureRecorderScriptReady(tabId) {
   const pingResult = await sendTabMessage(tabId, { type: 'ping' });
   if (pingResult?.ok) {
@@ -2266,6 +2408,19 @@ async function dispatchKeyEvent(tabId, params) {
   });
 }
 
+/**
+ * Insert plain text through CDP Input.insertText.
+ * This provides an ordered, single-step text insertion to avoid per-character IPC contention.
+ */
+async function insertText(tabId, text) {
+  const payload = typeof text === 'string' ? text : String(text ?? '');
+  await withTabDebuggerActionLock(tabId, async () => {
+    await withDebugger(tabId, async () => {
+      await sendDebuggerCommand(tabId, 'Input.insertText', { text: payload });
+    });
+  });
+}
+
 function executeScriptInTab(tabId, code, options = {}) {
   const preferredWorld = options.world || 'MAIN';
   const allFrames = options.allFrames === true;
@@ -3232,7 +3387,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Ensure native host connection on any message (MV3 service workers get suspended)
   connectToNativeHost();
 
-  const handler = (async () => {
+  const handler = withBrowserActionIndicator(message, async () => {
     switch (message?.type) {
       case 'attach':
         return handleAttach(message);
@@ -3287,7 +3442,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       default:
         return { ok: false, error: 'Unknown message type.' };
     }
-  })();
+  });
 
   handler
     .then(response => sendResponse(response))
@@ -3806,160 +3961,178 @@ async function handleNativeMessage(message) {
 }
 
 async function handleNativeMessageCore(message) {
-  switch (message?.type) {
-    case 'ping':
-      return { ok: true, message: 'pong' };
+  return await withBrowserActionIndicator(message, async () => {
+    switch (message?.type) {
+      case 'ping':
+        return { ok: true, message: 'pong' };
 
-    case 'executeScript':
-      return handleExecuteScript(message);
+      case 'executeScript':
+        return handleExecuteScript(message);
 
-    case 'setFileInputFiles': {
-      const response = await handleSetFileInputFiles(message);
-      return response;
-    }
+      case 'setFileInputFiles': {
+        const response = await handleSetFileInputFiles(message);
+        return response;
+      }
 
-    case 'evalRuntime': {
-      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
-      if (!tab || !tab.id) {
-        return { ok: false, error: 'No active tab found.' };
-      }
-      const result = await withDebugger(tab.id, () =>
-        sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
-          expression: message.expression || '',
-          awaitPromise: true,
-          returnByValue: true,
-        })
-      );
-      return { ok: true, tabId: tab.id, result };
-    }
-
-    case 'getPageInfo': {
-      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
-      if (!tab) {
-        return { ok: false, error: 'No active tab found.' };
-      }
-      return { ok: true, title: tab.title, url: tab.url };
-    }
-
-    case 'status':
-      return handleStatus();
-
-    case 'download':
-      return handleDownload(message);
-
-    case 'getDownloadProgress':
-      return handleGetDownloadProgress(message);
-
-    case 'getNetworkLogs':
-      return handleGetNetworkLogs();
-
-    case 'captureScreenshot':
-      return handleCaptureScreenshot(message);
-
-    case 'addScript':
-      return addUserScript(message);
-    case 'updateScript':
-      return updateUserScript(message);
-
-    case 'dispatchMouseClick': {
-      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
-        return { ok: false, error: 'dispatchMouseClick requires tabId' };
-      }
-      const tab = await getTabById(message.tabId);
-      if (!tab || !tab.id) {
-        return { ok: false, error: 'Target tab not found.' };
-      }
-      try {
-        await dispatchMouseClick(tab.id, message);
-        return { ok: true, tabId: tab.id };
-      } catch (error) {
-        return { ok: false, error: error?.message || 'Failed to dispatch mouse click' };
-      }
-    }
-
-    case 'dispatchMouseWheel': {
-      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
-        return { ok: false, error: 'dispatchMouseWheel requires tabId' };
-      }
-      const tab = await getTabById(message.tabId);
-      if (!tab || !tab.id) {
-        return { ok: false, error: 'Target tab not found.' };
-      }
-      try {
-        await dispatchMouseWheel(tab.id, message);
-        return { ok: true, tabId: tab.id };
-      } catch (error) {
-        return { ok: false, error: error?.message || 'Failed to dispatch mouse wheel' };
-      }
-    }
-
-    case 'dispatchKeyEvent': {
-      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
-        return { ok: false, error: 'dispatchKeyEvent requires tabId' };
-      }
-      const tab = await getTabById(message.tabId);
-      if (!tab || !tab.id) {
-        return { ok: false, error: 'Target tab not found.' };
-      }
-      try {
-        await dispatchKeyEvent(tab.id, message);
-        return { ok: true, tabId: tab.id };
-      } catch (error) {
-        return { ok: false, error: error?.message || 'Failed to dispatch key event' };
-      }
-    }
-
-    case 'sendDebuggerCommand': {
-      const method = message?.method;
-      const params = message?.params || {};
-      if (!method || typeof method !== 'string') {
-        return { ok: false, error: 'method is required for sendDebuggerCommand' };
-      }
-      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
-        return { ok: false, error: 'sendDebuggerCommand requires tabId' };
-      }
-      const tab = await getTabById(message.tabId);
-      if (!tab || !tab.id) {
-        return { ok: false, error: 'Target tab not found.' };
-      }
-      try {
-        const result = await withTabDebuggerActionLock(tab.id, () =>
-          withDebugger(tab.id, async () => {
-            return await sendDebuggerCommand(tab.id, method, params);
+      case 'evalRuntime': {
+        const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+        if (!tab || !tab.id) {
+          return { ok: false, error: 'No active tab found.' };
+        }
+        const result = await withDebugger(tab.id, () =>
+          sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+            expression: message.expression || '',
+            awaitPromise: true,
+            returnByValue: true,
           })
         );
         return { ok: true, tabId: tab.id, result };
-      } catch (error) {
-        return { ok: false, error: error?.message || 'Failed to send debugger command' };
       }
+
+      case 'getPageInfo': {
+        const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+        if (!tab) {
+          return { ok: false, error: 'No active tab found.' };
+        }
+        return { ok: true, title: tab.title, url: tab.url };
+      }
+
+      case 'status':
+        return handleStatus();
+
+      case 'download':
+        return handleDownload(message);
+
+      case 'getDownloadProgress':
+        return handleGetDownloadProgress(message);
+
+      case 'getNetworkLogs':
+        return handleGetNetworkLogs();
+
+      case 'captureScreenshot':
+        return handleCaptureScreenshot(message);
+
+      case 'addScript':
+        return addUserScript(message);
+      case 'updateScript':
+        return updateUserScript(message);
+
+      case 'dispatchMouseClick': {
+        if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+          return { ok: false, error: 'dispatchMouseClick requires tabId' };
+        }
+        const tab = await getTabById(message.tabId);
+        if (!tab || !tab.id) {
+          return { ok: false, error: 'Target tab not found.' };
+        }
+        try {
+          await dispatchMouseClick(tab.id, message);
+          return { ok: true, tabId: tab.id };
+        } catch (error) {
+          return { ok: false, error: error?.message || 'Failed to dispatch mouse click' };
+        }
+      }
+
+      case 'dispatchMouseWheel': {
+        if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+          return { ok: false, error: 'dispatchMouseWheel requires tabId' };
+        }
+        const tab = await getTabById(message.tabId);
+        if (!tab || !tab.id) {
+          return { ok: false, error: 'Target tab not found.' };
+        }
+        try {
+          await dispatchMouseWheel(tab.id, message);
+          return { ok: true, tabId: tab.id };
+        } catch (error) {
+          return { ok: false, error: error?.message || 'Failed to dispatch mouse wheel' };
+        }
+      }
+
+      case 'dispatchKeyEvent': {
+        if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+          return { ok: false, error: 'dispatchKeyEvent requires tabId' };
+        }
+        const tab = await getTabById(message.tabId);
+        if (!tab || !tab.id) {
+          return { ok: false, error: 'Target tab not found.' };
+        }
+        try {
+          await dispatchKeyEvent(tab.id, message);
+          return { ok: true, tabId: tab.id };
+        } catch (error) {
+          return { ok: false, error: error?.message || 'Failed to dispatch key event' };
+        }
+      }
+
+      case 'insertText': {
+        if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+          return { ok: false, error: 'insertText requires tabId' };
+        }
+        const tab = await getTabById(message.tabId);
+        if (!tab || !tab.id) {
+          return { ok: false, error: 'Target tab not found.' };
+        }
+        try {
+          await insertText(tab.id, message.text);
+          return { ok: true, tabId: tab.id };
+        } catch (error) {
+          return { ok: false, error: error?.message || 'Failed to insert text' };
+        }
+      }
+
+      case 'sendDebuggerCommand': {
+        const method = message?.method;
+        const params = message?.params || {};
+        if (!method || typeof method !== 'string') {
+          return { ok: false, error: 'method is required for sendDebuggerCommand' };
+        }
+        if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+          return { ok: false, error: 'sendDebuggerCommand requires tabId' };
+        }
+        const tab = await getTabById(message.tabId);
+        if (!tab || !tab.id) {
+          return { ok: false, error: 'Target tab not found.' };
+        }
+        try {
+          const result = await withTabDebuggerActionLock(tab.id, () =>
+            withDebugger(tab.id, async () => {
+              return await sendDebuggerCommand(tab.id, method, params);
+            })
+          );
+          return { ok: true, tabId: tab.id, result };
+        } catch (error) {
+          return { ok: false, error: error?.message || 'Failed to send debugger command' };
+        }
+      }
+
+      case 'listTabs':
+        return handleListTabs();
+
+      case 'openTab':
+        return handleOpenTab(message);
+      case 'setNetworkPolicy':
+        return handleSetNetworkPolicy(message);
+
+      case 'navigateTab':
+        return handleNavigateTab(message);
+
+      case 'closeTab':
+        return handleCloseTab(message);
+
+      case 'switchTab':
+        return handleSwitchTab(message);
+
+      case 'startActionRecording':
+        return handleStartActionRecording(message);
+
+      case 'stopActionRecording':
+        return handleStopActionRecording();
+
+      default:
+        return { ok: false, error: 'Unknown native message type.' };
     }
-
-    case 'listTabs':
-      return handleListTabs();
-
-    case 'openTab':
-      return handleOpenTab(message);
-    case 'setNetworkPolicy':
-      return handleSetNetworkPolicy(message);
-
-    case 'navigateTab':
-      return handleNavigateTab(message);
-
-    case 'closeTab':
-      return handleCloseTab(message);
-
-    case 'switchTab':
-      return handleSwitchTab(message);
-
-    case 'startActionRecording':
-      return handleStartActionRecording(message);
-
-    case 'stopActionRecording':
-      return handleStopActionRecording();
-
-    default:
-      return { ok: false, error: 'Unknown native message type.' };
-  }
+  });
 }
 
 // Auto-connect on startup

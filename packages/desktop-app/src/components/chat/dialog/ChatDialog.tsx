@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ReactDOM from 'react-dom';
 
 import type {
   AgentSecurityConfig,
@@ -24,6 +25,7 @@ import { Brain, Settings, X } from 'lucide-react';
 import analyticsService from '../../../analytics';
 import { chatAPI } from '../../../api/chat-api';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
+import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
@@ -77,6 +79,7 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
+import { AnchoredDialog } from '../../AnchoredDialog';
 import { Dialog } from '../../Dialog';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
@@ -4433,6 +4436,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [trackChatInteraction]
   );
+  useEscapeToClose(
+    autopilotConfirmOpen,
+    () => handleAutopilotConfirmClose(false),
+    100016
+  );
 
   const handleTtsVolumeChange = useCallback(
     (value: number) => {
@@ -6791,42 +6799,50 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }}
     />
   ) : null;
-  const autopilotConfirmDialog = (
-    <Dialog
-      isOpen={autopilotConfirmOpen}
-      onClose={() => handleAutopilotConfirmClose(false)}
-      title={t('chat.autopilotDialog.title')}
-      maxWidth="sm"
-    >
-      <div className="space-y-4 text-sm text-slate-200">
-        <p>{t('chat.autopilotDialog.description')}</p>
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-          {t('chat.autopilotDialog.warning')}
-        </div>
-        <ul className="space-y-1 text-xs text-slate-300">
-          <li>{t('chat.autopilotDialog.bullet1')}</li>
-          <li>{t('chat.autopilotDialog.bullet2')}</li>
-          <li>{t('chat.autopilotDialog.bullet3')}</li>
-        </ul>
-        <div className="flex justify-end gap-2">
+  const autopilotConfirmDialog = autopilotConfirmOpen
+    ? ReactDOM.createPortal(
+        <div className="fixed inset-0 z-[100016]">
           <button
             type="button"
+            className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
+            aria-label={t('dialogs.closeDialog')}
             onClick={() => handleAutopilotConfirmClose(false)}
-            className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80"
-          >
-            {t('common.action.cancel')}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleAutopilotConfirmClose(true)}
-            className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400"
-          >
-            {t('chat.autopilotDialog.confirmEnable')}
-          </button>
-        </div>
-      </div>
-    </Dialog>
-  );
+          />
+          <div className="relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8 pointer-events-none">
+            <div className="pointer-events-auto">
+              <AnchoredDialog
+                isOpen={true}
+                onClose={() => handleAutopilotConfirmClose(false)}
+                title={t('chat.autopilotDialog.title')}
+                description={t('chat.autopilotDialog.description')}
+                widthClassName="w-[min(92vw,20rem)]"
+                compact={true}
+                primaryAction={{
+                  label: t('chat.autopilotDialog.confirmEnable'),
+                  onClick: () => handleAutopilotConfirmClose(true),
+                }}
+                secondaryAction={{
+                  label: t('common.action.cancel'),
+                  onClick: () => handleAutopilotConfirmClose(false),
+                }}
+              >
+                <div className="space-y-3 text-[11px] text-slate-200">
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                    {t('chat.autopilotDialog.warning')}
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4 text-[11px] text-slate-300">
+                    <li>{t('chat.autopilotDialog.bullet1')}</li>
+                    <li>{t('chat.autopilotDialog.bullet2')}</li>
+                    <li>{t('chat.autopilotDialog.bullet3')}</li>
+                  </ul>
+                </div>
+              </AnchoredDialog>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )
+    : null;
 
   // Expanded stream dialog - shows when a collapsed preview is clicked
   const activeStream = useMemo(() => {

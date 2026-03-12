@@ -1,6 +1,5 @@
 import type { GeneratedActionHandler } from './types';
 import { runGoogleLoginAssistAction } from './google-login-assist';
-import { runOpenAction } from './open';
 import { runNewProjectAction } from './new-project';
 import { runViewProjectsAction } from './view-projects';
 import { runViewProjectAction } from './view-project';
@@ -12,7 +11,6 @@ import { runVerifyDeploymentAction } from './verify-deployment';
 
 export const GENERATED_ACTION_IDS = [
   'google_login_assist',
-  'open',
   'new_project',
   'view_projects',
   'view_project',
@@ -25,7 +23,6 @@ export const GENERATED_ACTION_IDS = [
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
   google_login_assist: runGoogleLoginAssistAction,
-  open: runOpenAction,
   new_project: runNewProjectAction,
   view_projects: runViewProjectsAction,
   view_project: runViewProjectAction,

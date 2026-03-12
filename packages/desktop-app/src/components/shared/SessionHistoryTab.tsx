@@ -106,6 +106,8 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
     thumbnail?: string | null;
   } | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
+  const [loadedThumbnailKeys, setLoadedThumbnailKeys] = useState<Set<string>>(new Set());
+  const [failedThumbnailKeys, setFailedThumbnailKeys] = useState<Set<string>>(new Set());
   const totalSessionsCount = usageStats?.totalSessions ?? sessions.length;
 
   const SessionIcon = getSessionIcon(sessionType);
@@ -132,6 +134,55 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
   const completedSessionsCount =
     usageStats?.completedSessions ?? Math.max(totalSessionsCount - activeSessionCount, 0);
   const activeThumbnailVersion = useMemo(() => Date.now(), [sessions]);
+
+  const resolveSessionThumbnail = useCallback(
+    (session: SessionHistoryEntry): string | null => {
+      const resolvedThumbnailBase = session.thumbnailPath
+        ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
+        : null;
+      return appendThumbnailVersion(
+        resolvedThumbnailBase,
+        session.status === 'active' ? activeThumbnailVersion : (session.endTime ?? null)
+      );
+    },
+    [activeThumbnailVersion]
+  );
+
+  useEffect(() => {
+    if (sessions.length === 0) {
+      setLoadedThumbnailKeys(new Set());
+      setFailedThumbnailKeys(new Set());
+      return;
+    }
+
+    const validKeys = new Set<string>();
+    sessions.forEach(session => {
+      const thumbnail = resolveSessionThumbnail(session);
+      if (thumbnail) {
+        validKeys.add(`${session.id}:${thumbnail}`);
+      }
+    });
+
+    setLoadedThumbnailKeys(prev => {
+      const next = new Set<string>();
+      prev.forEach(key => {
+        if (validKeys.has(key)) {
+          next.add(key);
+        }
+      });
+      return next;
+    });
+
+    setFailedThumbnailKeys(prev => {
+      const next = new Set<string>();
+      prev.forEach(key => {
+        if (validKeys.has(key)) {
+          next.add(key);
+        }
+      });
+      return next;
+    });
+  }, [sessions, resolveSessionThumbnail]);
 
   const loadSessionHistory = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -385,9 +436,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
 
   const handleViewRecording = useCallback(
     (session: SessionHistoryEntry) => {
-      const resolvedThumbnail = session.thumbnailPath
-        ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
-        : null;
+      const resolvedThumbnail = resolveSessionThumbnail(session);
 
       if (!session.recordingPath) {
         setRecordingDialog({
@@ -418,7 +467,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
         thumbnail: resolvedThumbnail,
       });
     },
-    [t]
+    [resolveSessionThumbnail, t]
   );
 
   const indexOfLastSession = currentPage * sessionsPerPage;
@@ -505,15 +554,17 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                   <div className="space-y-3">
                     {folderSessions.map(session => {
                       const hasRecording = Boolean(session.recordingPath);
-                      const resolvedThumbnailBase = session.thumbnailPath
-                        ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
+                      const resolvedThumbnail = resolveSessionThumbnail(session);
+                      const thumbnailKey = resolvedThumbnail
+                        ? `${session.id}:${resolvedThumbnail}`
                         : null;
-                      const resolvedThumbnail = appendThumbnailVersion(
-                        resolvedThumbnailBase,
-                        session.status === 'active'
-                          ? activeThumbnailVersion
-                          : (session.endTime ?? null)
-                      );
+                      const thumbnailFailed = thumbnailKey
+                        ? failedThumbnailKeys.has(thumbnailKey)
+                        : false;
+                      const thumbnailLoaded = thumbnailKey
+                        ? loadedThumbnailKeys.has(thumbnailKey)
+                        : false;
+                      const showThumbnail = Boolean(resolvedThumbnail) && !thumbnailFailed;
 
                       return (
                         <article
@@ -535,13 +586,60 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                           className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-slate-700/70 dark:bg-slate-900/70 sm:flex-row sm:items-center sm:justify-between ${hasRecording ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
                         >
                           <div className="flex flex-1 items-start gap-3">
-                            {resolvedThumbnail ? (
+                            {showThumbnail ? (
                               <div className="relative h-16 w-24 flex-shrink-0 overflow-hidden rounded-lg border border-neutral-200/60 bg-neutral-100 dark:border-slate-700/60 dark:bg-slate-800">
+                                {!thumbnailLoaded ? (
+                                  <div className="absolute inset-0 animate-pulse bg-neutral-200/60 dark:bg-slate-700/60" />
+                                ) : null}
                                 <SecureImage
-                                  src={resolvedThumbnail}
+                                  src={resolvedThumbnail ?? undefined}
                                   assetId={resolvedThumbnail ?? undefined}
                                   alt={t('common.sessionHistory.previewImageAlt')}
-                                  className="h-full w-full object-cover"
+                                  className={`h-full w-full object-cover transition-opacity duration-150 ${
+                                    thumbnailLoaded ? 'opacity-100' : 'opacity-0'
+                                  }`}
+                                  onLoad={() => {
+                                    if (!thumbnailKey) {
+                                      return;
+                                    }
+                                    setLoadedThumbnailKeys(prev => {
+                                      if (prev.has(thumbnailKey)) {
+                                        return prev;
+                                      }
+                                      const next = new Set(prev);
+                                      next.add(thumbnailKey);
+                                      return next;
+                                    });
+                                    setFailedThumbnailKeys(prev => {
+                                      if (!prev.has(thumbnailKey)) {
+                                        return prev;
+                                      }
+                                      const next = new Set(prev);
+                                      next.delete(thumbnailKey);
+                                      return next;
+                                    });
+                                  }}
+                                  onError={() => {
+                                    if (!thumbnailKey) {
+                                      return;
+                                    }
+                                    setFailedThumbnailKeys(prev => {
+                                      if (prev.has(thumbnailKey)) {
+                                        return prev;
+                                      }
+                                      const next = new Set(prev);
+                                      next.add(thumbnailKey);
+                                      return next;
+                                    });
+                                    setLoadedThumbnailKeys(prev => {
+                                      if (!prev.has(thumbnailKey)) {
+                                        return prev;
+                                      }
+                                      const next = new Set(prev);
+                                      next.delete(thumbnailKey);
+                                      return next;
+                                    });
+                                  }}
                                 />
                                 {session.status === 'active' && (
                                   <div className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-medium text-white">

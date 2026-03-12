@@ -624,9 +624,15 @@ export class BrowserProvider {
         suppliedTabId && suppliedTabTarget && !Number.isNaN(Number(suppliedTabTarget))
           ? Number(suppliedTabTarget)
           : undefined;
+      const windowRequiredTabScopedActions = new Set(['select_file']);
+      const mustPreserveWindowIdWithTab =
+        typeof sessionOperation === 'string' &&
+        windowRequiredTabScopedActions.has(sessionOperation) &&
+        Boolean(suppliedBrowserId);
       if (suppliedTabId) {
-        // Browser automation is tab-scoped. Ignore browser windowId when a tabId is available.
-        resolvedBrowserId = undefined;
+        // Browser automation is tab-scoped. Ignore browser windowId when a tabId is available,
+        // except for actions that still require windowId at validation time (for example select_file).
+        resolvedBrowserId = mustPreserveWindowIdWithTab ? suppliedBrowserId : undefined;
       } else if (suppliedBrowserId) {
         const canonicalId = suppliedBrowserId;
         resolvedBrowserId = canonicalId;
@@ -745,7 +751,10 @@ export class BrowserProvider {
       }
 
       const shouldKeepBrowserWindowId =
-        resolvedBrowserId && this.isElectronAutomationWindowId(resolvedBrowserId);
+        Boolean(
+          resolvedBrowserId &&
+            (this.isElectronAutomationWindowId(resolvedBrowserId) || mustPreserveWindowIdWithTab)
+        );
       if (shouldKeepBrowserWindowId) {
         toolArgs.windowId = resolvedBrowserId;
       } else {

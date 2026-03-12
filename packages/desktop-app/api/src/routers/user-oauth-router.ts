@@ -25,6 +25,28 @@ let cachedAccessToken: { token: string; validatedAt: number } | null = null;
 // Apple OAuth configuration
 const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
 const APPLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/auth/apple/callback';
+const GOOGLE_WORKSPACE_SCOPES = [
+  'openid',
+  'https://www.googleapis.com/auth/userinfo.profile',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/documents',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/presentations',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.send',
+];
+
+const normalizeScopeList = (value: unknown, fallback: string[] = []): string[] => {
+  const parsed = Array.isArray(value)
+    ? value
+        .filter(scope => typeof scope === 'string')
+        .map(scope => scope.trim())
+        .filter(Boolean)
+    : [];
+  const merged = parsed.length > 0 ? parsed : fallback;
+  return Array.from(new Set(merged));
+};
 
 interface OAuthRequestSession {
   state: string;
@@ -107,12 +129,7 @@ export class UserOAuthRouter {
    */
   private buildGoogleOAuthUrl(state: string): string {
     const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
-
-    const scopes = [
-      'https://www.googleapis.com/auth/userinfo.profile',
-      'https://www.googleapis.com/auth/userinfo.email',
-      'openid',
-    ].join(' ');
+    const scopes = GOOGLE_WORKSPACE_SCOPES.join(' ');
 
     const params = new URLSearchParams({
       client_id: UserOAuthRouter.GOOGLE_CLIENT_ID,
@@ -465,6 +482,7 @@ export class UserOAuthRouter {
               accessToken: tokenData.accessToken,
               refreshToken: tokenData.refreshToken || session.tokens.refreshToken,
               expiresAt: new Date(Date.now() + (tokenData.expiresIn || 3600) * 1000).toISOString(),
+              scopes: normalizeScopeList(tokenData.scopes, session.tokens.scopes),
             },
             session: {
               ...session.session,
@@ -647,7 +665,7 @@ export class UserOAuthRouter {
             refreshToken: workerData.refreshToken,
             tokenType: 'Bearer',
             expiresAt: tokenExpiry.toISOString(),
-            scopes: ['email', 'profile', 'openid'],
+            scopes: normalizeScopeList(workerData.scopes, GOOGLE_WORKSPACE_SCOPES),
           },
           session: {
             createdAt: now.toISOString(),
@@ -1762,6 +1780,7 @@ export class UserOAuthRouter {
             expiresAt: new Date(
               Date.now() + (tokenData.expires_in || tokenData.expiresIn || 3600) * 1000
             ).toISOString(),
+            scopes: normalizeScopeList(tokenData.scopes, sessionToRefresh.tokens.scopes),
           },
           session: {
             ...sessionToRefresh.session,

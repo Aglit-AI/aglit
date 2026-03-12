@@ -304,6 +304,17 @@ const resetConnection = (configPath: string): void => {
   }
 };
 
+const closeAllConnections = (): void => {
+  for (const [configPath, connection] of connectionPool.entries()) {
+    try {
+      connection.close();
+    } catch {
+      // Best-effort cleanup only.
+    }
+    connectionPool.delete(configPath);
+  }
+};
+
 const SOCKET_RETRYABLE_PATTERNS = [
   /Local SDK IPC connection closed/i,
   /Local SDK IPC handshake/i,
@@ -951,6 +962,73 @@ const looksVerbosePayload = (value: unknown): boolean => {
   return false;
 };
 
+const truncateString = (value: unknown, maxLength: number): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, maxLength - 1)}…`;
+};
+
+const compactNewsData = (dataRecord: Record<string, unknown>): Record<string, unknown> | undefined => {
+  const rawHeadlines = Array.isArray(dataRecord.headlines) ? dataRecord.headlines : undefined;
+  const rawArticles = Array.isArray(dataRecord.articles) ? dataRecord.articles : undefined;
+  if (!rawHeadlines && !rawArticles) return undefined;
+
+  const compact: Record<string, unknown> = {};
+  const scalarKeys = [
+    'fetchedAt',
+    'pageUrl',
+    'pageTitle',
+    'headlineCount',
+    'articleCount',
+    'extractionMethod',
+    'error',
+  ] as const;
+  for (const key of scalarKeys) {
+    if (dataRecord[key] !== undefined) {
+      compact[key] = dataRecord[key];
+    }
+  }
+
+  if (rawHeadlines) {
+    const headlines = rawHeadlines
+      .slice(0, 15)
+      .map((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const record = entry as Record<string, unknown>;
+        return {
+          ...(typeof record.articleId === 'string' ? { articleId: record.articleId } : {}),
+          ...(truncateString(record.title, 320) ? { title: truncateString(record.title, 320) } : {}),
+          ...(typeof record.url === 'string' ? { url: record.url } : {}),
+        };
+      })
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry));
+    compact.headlines = headlines;
+  }
+
+  if (rawArticles) {
+    const articles = rawArticles
+      .slice(0, 5)
+      .map((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const record = entry as Record<string, unknown>;
+        return {
+          ...(typeof record.articleId === 'string' ? { articleId: record.articleId } : {}),
+          ...(truncateString(record.title, 320) ? { title: truncateString(record.title, 320) } : {}),
+          ...(typeof record.url === 'string' ? { url: record.url } : {}),
+          ...(truncateString(record.byline, 220) ? { byline: truncateString(record.byline, 220) } : {}),
+          ...(typeof record.publishedAt === 'string' ? { publishedAt: record.publishedAt } : {}),
+          ...(typeof record.paragraphCount === 'number' ? { paragraphCount: record.paragraphCount } : {}),
+          ...(truncateString(record.summary, 800) ? { summary: truncateString(record.summary, 800) } : {}),
+          ...(truncateString(record.content, 3000) ? { content: truncateString(record.content, 3000) } : {}),
+        };
+      })
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry));
+    compact.articles = articles;
+  }
+
+  return compact;
+};
+
 const toCompactToolOutput = (
   normalized: Record<string, unknown>,
   outputFile?: WebToolOutputFileRef
@@ -969,6 +1047,11 @@ const toCompactToolOutput = (
     'windowId',
     'tabId',
     'appId',
+    'view',
+    'debugHint',
+    'needsUserAction',
+    'reason',
+    'ready',
     'capturePath',
     'screenshotPath',
     'downloadedImagePath',
@@ -1009,6 +1092,11 @@ const toCompactToolOutput = (
 
     if (!looksVerbosePayload(dataRecord)) {
       compact.data = dataRecord;
+    } else {
+      const compactedNewsData = compactNewsData(dataRecord);
+      if (compactedNewsData) {
+        compact.data = compactedNewsData;
+      }
     }
   }
 
@@ -1099,6 +1187,8 @@ export const finalizeWebToolOutput = <T extends object>(
   if (!compactByDefault && outputFile) {
     finalOutput.outputFile = outputFile;
   }
+
+  closeAllConnections();
 
   return finalOutput as T & {
     tabId?: string;
@@ -1359,7 +1449,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.AGLIT_TOOL_ID);
-  const agentId = request.agentId || (internalCustomToolId ? 'root-agent' : resolveAgentId());
+  const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
   // Child calls from custom tools should stay internal by default so approval/chat UX
@@ -1393,6 +1483,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     }
 
     const explicitTabId = toNonEmptyIdentifier(requestArgs.tabId);
+    const explicitWindowId = toNonEmptyIdentifier(requestArgs.windowId);
     const includeAllWindows = requestArgs.includeAllWindows === true;
 
     if (Object.prototype.hasOwnProperty.call(requestArgs, 'reuseWindowId')) {
@@ -1412,6 +1503,12 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       }
     }
 
+    // Keep custom web-tool callers tab-centric: for select_file, synthesize windowId from tabId
+    // when missing so callers only need to provide tabId.
+    if (action === 'select_file' && explicitTabId && !explicitWindowId) {
+      requestArgs.windowId = explicitTabId;
+    }
+
     // Browser actions are tab-scoped: callers must pass tabId explicitly.
     if (action && action !== 'navigate') {
       if (!includeAllWindows && browserActionRequiresTabId(action) && !explicitTabId) {
@@ -1421,8 +1518,12 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       }
     }
 
-    // Keep browser targeting tab-centric for web tools.
-    if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
+    // Keep browser targeting tab-centric for web tools, except actions that still require windowId.
+    const preserveWindowIdActions = new Set<string>(['select_file']);
+    if (
+      Object.prototype.hasOwnProperty.call(requestArgs, 'tabId') &&
+      !preserveWindowIdActions.has(action || '')
+    ) {
       delete requestArgs.windowId;
     }
   }

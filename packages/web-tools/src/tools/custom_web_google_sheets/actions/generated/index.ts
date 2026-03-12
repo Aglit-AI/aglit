@@ -15,15 +15,15 @@ import { runAnalyzeSheetAction } from './analyze-sheet';
 import { runModifySheetAction } from './modify-sheet';
 
 export const GENERATED_ACTION_IDS = [
-  'open',
-  'open_sheet',
+  'view_sheets_home',
+  'view_sheet',
   'enable_gemini',
   'update_sheet',
   'append_rows',
   'insert_rows',
   'delete_rows',
   'create_chart',
-  'open_gemini',
+  'view_gemini',
   'switch_account',
   'ask_gemini',
   'format_sheet',
@@ -32,15 +32,15 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  open: runOpenAction,
-  open_sheet: runOpenSheetAction,
+  view_sheets_home: runOpenAction,
+  view_sheet: runOpenSheetAction,
   enable_gemini: runEnableGeminiAction,
   update_sheet: runUpdateSheetAction,
   append_rows: runAppendRowsAction,
   insert_rows: runInsertRowsAction,
   delete_rows: runDeleteRowsAction,
   create_chart: runCreateChartAction,
-  open_gemini: runOpenGeminiAction,
+  view_gemini: runOpenGeminiAction,
   switch_account: runSwitchAccountAction,
   ask_gemini: runAskGeminiAction,
   format_sheet: runFormatSheetAction,

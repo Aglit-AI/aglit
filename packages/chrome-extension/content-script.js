@@ -1,3 +1,12 @@
+(() => {
+  if (globalThis.__aglitContentScriptRuntime?.dispose) {
+    try {
+      globalThis.__aglitContentScriptRuntime.dispose();
+    } catch {
+      // Best effort cleanup of older injected runtime.
+    }
+  }
+
 const ACTION_RECORDER = {
   active: false,
   recordingId: null,
@@ -10,6 +19,293 @@ const ACTION_RECORDER = {
 
 const INPUT_EVENT_THROTTLE_MS = 300;
 const SCROLL_EVENT_THROTTLE_MS = 400;
+const ACTION_INDICATOR = {
+  activeCount: 0,
+  root: null,
+  shownAtMs: 0,
+  hideTimer: null,
+};
+const ACTION_INDICATOR_ROOT_ID = '__aglit_action_indicator_root__';
+const ACTION_INDICATOR_STYLE_ID = '__aglit_action_indicator_style__';
+const ACTION_INDICATOR_VISIBLE_CLASS = 'aglit-action-indicator-visible';
+const ACTION_INDICATOR_FRAME_CLASS = 'aglit-action-indicator-frame';
+const ACTION_INDICATOR_BADGE_CLASS = 'aglit-action-indicator-badge';
+const ACTION_INDICATOR_BADGE_ICON_CLASS = 'aglit-action-indicator-badge-icon';
+const ACTION_INDICATOR_BADGE_LABEL_CLASS = 'aglit-action-indicator-badge-label';
+const ACTION_INDICATOR_BRAND_ICON_PATH = 'icons/icon-32x32.png';
+const ACTION_INDICATOR_MIN_VISIBLE_MS = 6000;
+
+const ACTION_INDICATOR_STYLE_TEXT = `
+@property --aglit-ring-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+#${ACTION_INDICATOR_ROOT_ID} {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483647;
+  visibility: visible;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+#${ACTION_INDICATOR_ROOT_ID}.${ACTION_INDICATOR_VISIBLE_CLASS} {
+  opacity: 1;
+}
+
+#${ACTION_INDICATOR_ROOT_ID} .${ACTION_INDICATOR_BADGE_CLASS} {
+  position: absolute;
+  top: 18px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(56vw, 420px);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(7, 13, 28, 0.64);
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  color: rgba(255, 255, 255, 0.98);
+  font-family:
+    "Sora",
+    "Manrope",
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Display",
+    "Segoe UI",
+    "Roboto",
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.004em;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.52),
+    0 0 7px rgba(0, 0, 0, 0.38);
+  white-space: nowrap;
+  user-select: none;
+  opacity: 0.9;
+}
+
+#${ACTION_INDICATOR_ROOT_ID} .${ACTION_INDICATOR_BADGE_ICON_CLASS} {
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  object-fit: contain;
+  display: inline-block;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+#${ACTION_INDICATOR_ROOT_ID} .${ACTION_INDICATOR_BADGE_LABEL_CLASS} {
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#${ACTION_INDICATOR_ROOT_ID} .${ACTION_INDICATOR_FRAME_CLASS} {
+  position: absolute;
+  inset: 4px;
+  border-radius: 18px;
+  padding: 6px;
+  box-sizing: border-box;
+  background: conic-gradient(
+    from var(--aglit-ring-angle, 0deg),
+    rgba(103, 232, 249, 0.05) 0deg,
+    rgba(103, 232, 249, 0.1) 40deg,
+    rgba(125, 211, 252, 0.95) 60deg,
+    rgba(59, 130, 246, 0.98) 100deg,
+    rgba(14, 165, 233, 0.62) 128deg,
+    rgba(8, 47, 73, 0.16) 155deg,
+    rgba(103, 232, 249, 0.05) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  transform-origin: 50% 50%;
+}
+
+#${ACTION_INDICATOR_ROOT_ID}.${ACTION_INDICATOR_VISIBLE_CLASS} .${ACTION_INDICATOR_FRAME_CLASS} {
+  box-shadow:
+    0 0 0 1px rgba(2, 6, 23, 0.4),
+    0 0 0 2px rgba(103, 232, 249, 0.72),
+    0 0 14px rgba(56, 189, 248, 0.62),
+    0 0 30px rgba(37, 99, 235, 0.38);
+  animation:
+    aglit-action-indicator-sweep 1.9s linear infinite,
+    aglit-action-indicator-breathe 2.2s ease-in-out infinite;
+}
+
+@keyframes aglit-action-indicator-sweep {
+  0% {
+    --aglit-ring-angle: 0deg;
+  }
+  100% {
+    --aglit-ring-angle: 360deg;
+  }
+}
+
+@keyframes aglit-action-indicator-breathe {
+  0% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.78;
+  }
+}
+`;
+
+function ensureActionIndicator() {
+  if (!document || !document.documentElement) {
+    return null;
+  }
+
+  if (!document.getElementById(ACTION_INDICATOR_STYLE_ID)) {
+    const style = document.createElement('style');
+    style.id = ACTION_INDICATOR_STYLE_ID;
+    style.textContent = ACTION_INDICATOR_STYLE_TEXT;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  if (ACTION_INDICATOR.root && document.contains(ACTION_INDICATOR.root)) {
+    ensureActionIndicatorBadgeStructure(ACTION_INDICATOR.root);
+    return ACTION_INDICATOR.root;
+  }
+
+  let root = document.getElementById(ACTION_INDICATOR_ROOT_ID);
+  if (!root) {
+    root = document.createElement('div');
+    root.id = ACTION_INDICATOR_ROOT_ID;
+    root.setAttribute('aria-hidden', 'true');
+    const frame = document.createElement('div');
+    frame.className = ACTION_INDICATOR_FRAME_CLASS;
+    root.appendChild(frame);
+    (document.body || document.documentElement).appendChild(root);
+  }
+
+  ensureActionIndicatorBadgeStructure(root);
+  ACTION_INDICATOR.root = root;
+  return root;
+}
+
+function ensureActionIndicatorBadgeStructure(root) {
+  if (!root) {
+    return;
+  }
+
+  let badge = root.querySelector(`.${ACTION_INDICATOR_BADGE_CLASS}`);
+  if (!badge) {
+    badge = document.createElement('div');
+    badge.className = ACTION_INDICATOR_BADGE_CLASS;
+    root.insertBefore(badge, root.firstChild);
+  }
+
+  let icon = badge.querySelector(`.${ACTION_INDICATOR_BADGE_ICON_CLASS}`);
+  if (!(icon instanceof HTMLImageElement)) {
+    if (icon) {
+      icon.remove();
+    }
+    icon = document.createElement('img');
+    icon.className = ACTION_INDICATOR_BADGE_ICON_CLASS;
+    icon.alt = 'Aglit';
+    badge.appendChild(icon);
+  }
+  try {
+    icon.src = chrome.runtime.getURL(ACTION_INDICATOR_BRAND_ICON_PATH);
+  } catch {
+    // Keep badge functional if runtime URL resolution fails.
+  }
+
+  let label = badge.querySelector(`.${ACTION_INDICATOR_BADGE_LABEL_CLASS}`);
+  if (!label) {
+    const existingText = (badge.textContent || '').trim();
+    label = document.createElement('span');
+    label.className = ACTION_INDICATOR_BADGE_LABEL_CLASS;
+    label.textContent = existingText || 'Aglit is controlling this tab';
+    badge.textContent = '';
+    badge.appendChild(icon);
+    badge.appendChild(label);
+  }
+}
+
+function syncActionIndicatorVisibility() {
+  const root = ensureActionIndicator();
+  if (!root) {
+    return;
+  }
+  if (ACTION_INDICATOR.hideTimer) {
+    clearTimeout(ACTION_INDICATOR.hideTimer);
+    ACTION_INDICATOR.hideTimer = null;
+  }
+  if (ACTION_INDICATOR.activeCount > 0) {
+    ACTION_INDICATOR.shownAtMs = Date.now();
+    root.classList.add(ACTION_INDICATOR_VISIBLE_CLASS);
+  } else {
+    const elapsed = Date.now() - ACTION_INDICATOR.shownAtMs;
+    const delay = Math.max(0, ACTION_INDICATOR_MIN_VISIBLE_MS - elapsed);
+    ACTION_INDICATOR.hideTimer = setTimeout(() => {
+      ACTION_INDICATOR.hideTimer = null;
+      if (ACTION_INDICATOR.activeCount <= 0) {
+        root.classList.remove(ACTION_INDICATOR_VISIBLE_CLASS);
+      }
+    }, delay);
+  }
+}
+
+function normalizeControllerName(value) {
+  if (typeof value !== 'string') {
+    return 'Aglit';
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return 'Aglit';
+  }
+  return trimmed.slice(0, 64);
+}
+
+function updateActionIndicator(command, labelText) {
+  const normalized =
+    typeof command === 'string' && command.trim().length > 0
+      ? command.trim().toLowerCase()
+      : 'pulse';
+  if (typeof labelText === 'string' && labelText.trim().length > 0) {
+    const root = ensureActionIndicator();
+    if (root) {
+      const label = root.querySelector(`.${ACTION_INDICATOR_BADGE_LABEL_CLASS}`);
+      if (label) {
+        label.textContent = labelText.trim();
+      }
+    }
+  }
+  if (normalized === 'start') {
+    ACTION_INDICATOR.activeCount += 1;
+  } else if (normalized === 'stop') {
+    ACTION_INDICATOR.activeCount = Math.max(0, ACTION_INDICATOR.activeCount - 1);
+  } else if (normalized === 'reset') {
+    ACTION_INDICATOR.activeCount = 0;
+  } else {
+    ACTION_INDICATOR.activeCount = Math.max(1, ACTION_INDICATOR.activeCount);
+  }
+  syncActionIndicatorVisibility();
+  return {
+    ok: true,
+    active: ACTION_INDICATOR.activeCount > 0,
+    activeCount: ACTION_INDICATOR.activeCount,
+  };
+}
 
 function cssEscape(value) {
   if (typeof value !== 'string') {
@@ -313,7 +609,7 @@ function stopActionRecorder() {
   };
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+const onRuntimeMessage = (message, _sender, sendResponse) => {
   if (message?.type === 'pageInfo') {
     sendResponse({
       ok: true,
@@ -338,8 +634,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === 'aglit:browserActionIndicator') {
+    sendResponse(updateActionIndicator(message?.command, message?.labelText));
+    return true;
+  }
+
   return false;
-});
+};
+
+chrome.runtime.onMessage.addListener(onRuntimeMessage);
 
 try {
   chrome.runtime.sendMessage({
@@ -350,3 +653,41 @@ try {
 } catch {
   // Ignore startup messaging errors.
 }
+
+globalThis.__aglitContentScriptRuntime = {
+  dispose: () => {
+    try {
+      chrome.runtime.onMessage.removeListener(onRuntimeMessage);
+    } catch {
+      // Best effort cleanup.
+    }
+    try {
+      detachRecorderListeners();
+    } catch {
+      // Best effort cleanup.
+    }
+    try {
+      if (ACTION_INDICATOR.hideTimer) {
+        clearTimeout(ACTION_INDICATOR.hideTimer);
+        ACTION_INDICATOR.hideTimer = null;
+      }
+      if (ACTION_INDICATOR.root && ACTION_INDICATOR.root.parentElement) {
+        ACTION_INDICATOR.root.parentElement.removeChild(ACTION_INDICATOR.root);
+      }
+      ACTION_INDICATOR.root = null;
+      ACTION_INDICATOR.activeCount = 0;
+    } catch {
+      // Best effort cleanup.
+    }
+    try {
+      const style = document.getElementById(ACTION_INDICATOR_STYLE_ID);
+      if (style && style.parentElement) {
+        style.parentElement.removeChild(style);
+      }
+    } catch {
+      // Best effort cleanup.
+    }
+  },
+};
+
+})();

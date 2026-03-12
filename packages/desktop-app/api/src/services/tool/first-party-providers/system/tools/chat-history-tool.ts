@@ -399,11 +399,11 @@ const isRenderablePreviewFramePath = (value?: string | null): boolean => {
   if (!normalized) {
     return false;
   }
-  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
-    return false;
-  }
   if (PREVIEW_IMAGE_EXTENSION_REGEX.test(normalized)) {
     return true;
+  }
+  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
+    return false;
   }
   return (
     normalized.includes('/live-stream/') &&

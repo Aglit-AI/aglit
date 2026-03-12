@@ -1,15 +1,15 @@
 import {
-  runMinimalWebAction,
+  runWebSdkAction,
   runTool,
   sleep,
   unwrapToolResult,
-} from '../../../../shared-runtime/web-sdk';
+} from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 export const runToolAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  return await runMinimalWebAction(
+  return await runWebSdkAction(
     context,
     { runTool, sleep, unwrapToolResult },
     {
@@ -18,12 +18,18 @@ export const runToolAction = async (
       signInUrl: 'https://grok.com/',
       googleAccountChooserUrl:
         'https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fgrok.com%2F',
-      composerSelectors: ['textarea', 'div[contenteditable="true"]'],
+      composerSelectors: [
+        'textarea',
+        'form textarea',
+        'div[contenteditable="true"]',
+        'div[contenteditable="true"][role="textbox"]',
+        'form div[contenteditable="true"][role="textbox"]',
+      ],
       responseSelectors: ['article', '[data-testid="message"]', 'main'],
       uploadSelector: 'input[type="file"]',
       sendActions: ['send_message'],
       uploadOnlyActions: [],
-      mediaActions: ['send_message', 'imagine'],
+      mediaActions: ['imagine'],
     }
   );
 };

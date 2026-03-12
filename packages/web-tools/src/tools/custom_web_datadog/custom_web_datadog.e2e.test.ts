@@ -271,11 +271,16 @@ async function closeToolTabs(rawWindowId: unknown, rawTabId: unknown) {
   if (!windowId || tabId === undefined) return;
 
   try {
-    await harness.executeTool('p1_browser', { action: 'close_tab', windowId, tabId }, testAgentId, {
-      timeout: 8_000,
-      sessionId: SESSION_ID,
-      reason: `Close datadog tab ${tabId}`,
-    });
+    await harness.executeTool(
+      'p1_browser',
+      { action: 'close_tab', windowId, tabId } as any,
+      testAgentId,
+      {
+        timeout: 8_000,
+        sessionId: SESSION_ID,
+        reason: `Close datadog tab ${tabId}`,
+      }
+    );
   } catch {
     // best-effort cleanup
   }
@@ -346,6 +351,14 @@ function expectResultShape(name: string, result: DatadogResult, action: string) 
   }
   if (typeof result.url !== 'string' || !result.url.startsWith('http')) {
     throw new Error(`${name}: missing URL`);
+  }
+  const tabId =
+    (typeof (result as Record<string, unknown>).tabId === 'string'
+      ? ((result as Record<string, unknown>).tabId as string)
+      : undefined) ??
+    (typeof result.data?.tabId === 'string' ? result.data.tabId : undefined);
+  if (!tabId || tabId.trim().length === 0) {
+    throw new Error(`${name}: missing tabId`);
   }
 }
 

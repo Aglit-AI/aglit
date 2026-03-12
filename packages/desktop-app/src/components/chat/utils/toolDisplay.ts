@@ -30,6 +30,17 @@ export const isTaskToolName = (toolName?: string | null): boolean => {
  * e.g., "execute_command" -> "Execute Command", "image_analyze" -> "Image Analyze"
  */
 const formatOperationLabel = (operation: string): string => {
+  const normalizedOperation = operation.trim().toLowerCase();
+  if (
+    normalizedOperation === 'get_random_photos_thumbnails' ||
+    normalizedOperation === 'get_random_photos'
+  ) {
+    return 'Get Photos';
+  }
+  if (normalizedOperation === 'get_home_background_history') {
+    return 'Get Home Backgrounds';
+  }
+
   return operation
     .replace(/_/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
