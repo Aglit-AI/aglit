@@ -8,6 +8,8 @@ Company package for Aglit's own agents, tasks, profiles, and tool references.
   - Designer task
   - Desktop app release task
   - Marketing video task
+- Internal branding rollout can run through Lucas for repo + external surface coordination.
+  - Branding assets rollout task
 - High-risk prompt-injection surfaces are isolated into dedicated agents.
   - Cloudflare security agent (`Ethan`)
   - Reddit moderation agent (`Maya`)
@@ -20,7 +22,7 @@ Company package for Aglit's own agents, tasks, profiles, and tool references.
 
 ## Included resources
 
-- 7 on-demand managed tasks (root-agent + Lucas engineering workflows)
+- 9 on-demand managed tasks (root-agent + Lucas engineering workflows)
 - 3 managed agents (Cloudflare, Reddit, and Lucas engineering)
 - Browser/container/desktop profiles for high-risk agents
 - Custom tool allowlist for high-risk flows

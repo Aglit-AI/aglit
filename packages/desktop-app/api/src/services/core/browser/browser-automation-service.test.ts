@@ -13,6 +13,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
   MessageChannel;
 
 import { BrowserAutomationService } from './browser-automation-service';
+import { CdpBrowserAutomationService } from './cdp-browser-automation-service';
 import { PlaywrightBrowserProvider } from './playwright-browser-provider';
 
 type PrivateBrowserAutomationService = any;
@@ -25,7 +26,7 @@ const createService = (): PrivateBrowserAutomationService => {
     getProfile: jest.fn(),
   };
   service.extensionSessions = new Map();
-  service.extensionSessionsByWindowId = new Map();
+  service.extensionSessionsByTabId = new Map();
   service.desktopSessions = new Map();
   service.desktopSessionsByWindowId = new Map();
   service.getSessionByWindowIdentifier = jest.fn().mockReturnValue(null);
@@ -66,6 +67,18 @@ describe('BrowserAutomationService browser profile session modes', () => {
   it('keeps tracked extension tab when ensureSessionForAgent receives a mismatched windowId', async () => {
     const service = createService();
     service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 101,
+          index: 0,
+          url: 'https://example.com',
+          title: 'Example',
+          active: true,
+          windowId: 7,
+        },
+      ]),
+    };
     service.trackExtensionSession('session-1', 'agent-1', '101', 'chrome', undefined, 101, 7);
     service.hasSession = jest.fn(() => true);
     service.getSessionInfo = jest.fn(() => ({
@@ -88,6 +101,82 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(tracked?.tabId).toBe(101);
   });
 
+  it('rebinds to an explicitly requested tabId when the tracked extension tab differs', async () => {
+    const service = createService();
+    service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
+    service.trackExtensionSession('session-1', 'agent-1', '101', 'chrome', undefined, 101, 7);
+    service.hasSession = jest.fn(() => true);
+    service.getSessionInfo = jest.fn(() => ({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      windowId: '101',
+    }));
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 101,
+          index: 0,
+          url: 'https://example.com/one',
+          title: 'One',
+          active: false,
+          windowId: 7,
+        },
+        {
+          id: 202,
+          index: 1,
+          url: 'https://example.com/two',
+          title: 'Two',
+          active: true,
+          windowId: 8,
+        },
+      ]),
+    };
+
+    const ensured = await service.ensureSessionForAgent({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      tabId: 202,
+      browserType: 'chrome',
+    });
+
+    expect(ensured.runtime).toBe('extension');
+    expect(ensured.windowId).toBe('8');
+    expect(ensured.tabId).toBe(202);
+    const tracked = service.extensionSessions.get('session-1');
+    expect(tracked?.windowId).toBe('8');
+    expect(tracked?.tabId).toBe(202);
+  });
+
+  it('does not rebind to an unrelated active tab when ensureSessionForAgent is given a missing tab id', async () => {
+    const service = createService();
+    service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
+    service.hasSession = jest.fn(() => false);
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 1555,
+          index: 0,
+          url: 'https://example.com',
+          title: 'Example',
+          active: true,
+          windowId: 17,
+        },
+      ]),
+    };
+
+    const ensured = await service.ensureSessionForAgent({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      windowId: '99999',
+      browserType: 'chrome',
+    });
+
+    expect(ensured.sessionId).toBe('session-1');
+    expect(ensured.windowId).toBe('99999');
+    expect(ensured.runtime).toBeUndefined();
+    expect(service.extensionSessions.get('session-1')).toBeUndefined();
+  });
+
   it('does not register legacy extension window aliases when tracking tab sessions', () => {
     const service = createService();
     service.trackExtensionSession(
@@ -99,8 +188,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
       101
     );
 
-    expect(service.extensionSessionsByWindowId.get('101')).toBe('session-1');
-    expect(Array.from(service.extensionSessionsByWindowId.keys())).toEqual(['101']);
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-1');
+    expect(Array.from(service.extensionSessionsByTabId.keys())).toEqual(['101']);
   });
 
   it('fails fast for real-browser profiles when extension automation is unavailable', async () => {
@@ -268,7 +357,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
       })
     );
     expect(result.success).toBe(true);
-    expect(result.windowId).toBe('2001');
+    expect(result.windowId).toBe('web-auto-custom-web-suno-myra-session-1');
     expect(service.extensionSessions.get('session-1')).toEqual(
       expect.objectContaining({
         tabId: 2001,
@@ -482,8 +571,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
       tabId: 1555,
       browserWindowId: 17,
     });
-    service.extensionSessionsByWindowId.set('1555', 'session-1');
-    service.extensionSessionsByWindowId.set('1555', 'session-1');
+    service.extensionSessionsByTabId.set('1555', 'session-1');
+    service.extensionSessionsByTabId.set('1555', 'session-1');
 
     const result = await service.createNewPage('session-1', 'https://chatgpt.com/images', {
       active: false,
@@ -556,8 +645,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
       tabId: 2001,
       browserWindowId: 91,
     });
-    service.extensionSessionsByWindowId.set('2001', 'session-1');
-    service.extensionSessionsByWindowId.set('2001', 'session-1');
+    service.extensionSessionsByTabId.set('2001', 'session-1');
+    service.extensionSessionsByTabId.set('2001', 'session-1');
 
     jest.spyOn(service as any, 'resolveRuntime').mockReturnValue('extension');
 
@@ -757,13 +846,13 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
   });
 
-  it('does not activate Chrome when retrying background extension file uploads', async () => {
+  it('does not retry background extension file uploads on extension-side rejection', async () => {
     const service = createService();
     const activateTab = jest.fn().mockResolvedValue({ success: true });
-    const setFileInputFiles = jest
-      .fn()
-      .mockResolvedValueOnce({ success: false, error: 'Not allowed' })
-      .mockResolvedValueOnce({ success: true, tabId: 2001 });
+    const setFileInputFiles = jest.fn().mockResolvedValueOnce({
+      success: false,
+      error: 'Not allowed',
+    });
     const refreshAvailability = jest.fn();
     const listTabs = jest.fn().mockResolvedValue([
       {
@@ -788,8 +877,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
       tabId: 2001,
       browserWindowId: 17,
     });
-    service.extensionSessionsByWindowId.set('2001', 'session-1');
-    service.extensionSessionsByWindowId.set('2001', 'session-1');
+    service.extensionSessionsByTabId.set('2001', 'session-1');
+    service.extensionSessionsByTabId.set('2001', 'session-1');
     jest.spyOn(service as any, 'shouldUseChromeExtension').mockResolvedValue(true);
     jest
       .spyOn(service as any, 'withExtensionAvailability')
@@ -799,10 +888,36 @@ describe('BrowserAutomationService browser profile session modes', () => {
       '/tmp/image.png',
     ]);
 
-    expect(result.success).toBe(true);
-    expect(setFileInputFiles).toHaveBeenCalledTimes(2);
-    expect(refreshAvailability).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Not allowed');
+    expect(setFileInputFiles).toHaveBeenCalledTimes(1);
+    expect(refreshAvailability).not.toHaveBeenCalled();
     expect(activateTab).not.toHaveBeenCalled();
+  });
+
+  it('fails cleanly when no scriptable tab is available for upload', async () => {
+    const service = createService();
+    const openTab = jest.fn();
+    const setFileInputFiles = jest.fn();
+    const listTabs = jest.fn().mockResolvedValue([]);
+    service.chromeExtensionService = {
+      openTab,
+      setFileInputFiles,
+      listTabs,
+      refreshAvailability: jest.fn(),
+    };
+    jest.spyOn(service as any, 'shouldUseChromeExtension').mockResolvedValue(true);
+    jest
+      .spyOn(service as any, 'withExtensionAvailability')
+      .mockImplementation((value: any) => value);
+
+    const result = await service.setFileInputFiles('', 'input[type="file"]', ['/tmp/upload.txt']);
+
+    expect(result.success).toBe(false);
+    expect(result.backend).toBe('extension');
+    expect(result.error).toContain('No scriptable browser tab is available for file upload');
+    expect(openTab).not.toHaveBeenCalled();
+    expect(setFileInputFiles).not.toHaveBeenCalled();
   });
 
   it('routes Safari navigation through the Safari extension backend', async () => {
@@ -863,8 +978,8 @@ describe('BrowserAutomationService browser profile session modes', () => {
       tabId: 42,
       browserWindowId: 7,
     });
-    service.extensionSessionsByWindowId.set('42', 'session-1');
-    service.extensionSessionsByWindowId.set('42', 'session-1');
+    service.extensionSessionsByTabId.set('42', 'session-1');
+    service.extensionSessionsByTabId.set('42', 'session-1');
 
     const result = await service.executeJavaScript('42', 'return 1 + 1');
 
@@ -932,26 +1047,13 @@ describe('BrowserAutomationService browser profile session modes', () => {
     );
   });
 
-  it('uses Safari JS fallback for coordinate clicks instead of Chrome CDP', async () => {
+  it('fails Safari coordinate clicks without JS injection fallback', async () => {
     const service = createService();
     service.chromeExtensionService = {
       dispatchMouseClick: jest.fn(),
     };
     service.safariExtensionBridgeService = {
-      enqueueCommand: jest.fn().mockResolvedValue({
-        ok: true,
-        result: {
-          ok: true,
-          tab: {
-            id: 42,
-            windowId: 7,
-          },
-          execution: {
-            ok: true,
-            value: { ok: true },
-          },
-        },
-      }),
+      enqueueCommand: jest.fn(),
     };
     service.extensionSessions.set('session-1', {
       agentId: 'root-agent',
@@ -961,20 +1063,15 @@ describe('BrowserAutomationService browser profile session modes', () => {
       tabId: 42,
       browserWindowId: 7,
     });
-    service.extensionSessionsByWindowId.set('42', 'session-1');
-    service.extensionSessionsByWindowId.set('42', 'session-1');
+    service.extensionSessionsByTabId.set('42', 'session-1');
+    service.extensionSessionsByTabId.set('42', 'session-1');
 
     const result = await service.clickAtCoordinates('session-1', 12, 18);
 
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('unsupported');
     expect(service.chromeExtensionService.dispatchMouseClick).not.toHaveBeenCalled();
-    expect(service.safariExtensionBridgeService.enqueueCommand).toHaveBeenCalledWith(
-      'executeScript',
-      expect.objectContaining({
-        tabId: 42,
-      }),
-      15000
-    );
+    expect(service.safariExtensionBridgeService.enqueueCommand).not.toHaveBeenCalled();
   });
 
   it('captures screenshots via the Safari extension bridge', async () => {
@@ -1015,5 +1112,183 @@ describe('BrowserAutomationService browser profile session modes', () => {
     } finally {
       fs.rmSync(screenshotPath, { force: true });
     }
+  });
+
+  it('serializes extension typing sequences on the same tab to preserve text order', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+        result: {
+          hasActive: true,
+          isEditable: true,
+          tagName: 'textarea',
+          id: '',
+          role: '',
+        },
+      }),
+      dispatchKeyEvent: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
+    });
+    service.extensionSessionsByTabId.set('42', 'session-1');
+
+    const order: string[] = [];
+    let releaseFirst: (() => void) | null = null;
+    const firstSequenceGate = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+
+    const typingSpy = jest.spyOn(CdpBrowserAutomationService, 'runCdpTypingSequence');
+    typingSpy
+      .mockImplementationOnce(async () => {
+        order.push('first:start');
+        await firstSequenceGate;
+        order.push('first:end');
+      })
+      .mockImplementationOnce(async () => {
+        order.push('second:start');
+        order.push('second:end');
+      });
+
+    const first = service.typeWithSpecialKeys('session-1', 'first prompt', {
+      tabId: 42,
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const second = service.typeWithSpecialKeys('session-1', 'second prompt', {
+      tabId: 42,
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(order).toEqual(['first:start']);
+    expect(service.chromeExtensionService.executeJavaScript).toHaveBeenCalledTimes(1);
+
+    releaseFirst?.();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    expect(firstResult.success).toBe(true);
+    expect(secondResult.success).toBe(true);
+    expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
+  });
+
+  it('uses per-key dispatch events instead of insertText debugger commands', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+        result: {
+          hasActive: true,
+          isEditable: true,
+          tagName: 'textarea',
+          id: '',
+          role: '',
+        },
+      }),
+      dispatchKeyEvent: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
+      sendDebuggerCommand: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
+    });
+    service.extensionSessionsByTabId.set('42', 'session-1');
+
+    const result = await service.typeWithSpecialKeys('session-1', 'ab', { tabId: 42 });
+
+    expect(result.success).toBe(true);
+    expect(service.chromeExtensionService.dispatchKeyEvent).toHaveBeenCalledTimes(6);
+    expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
+  });
+
+  it('keeps typing parallel across different extension tabs', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      executeJavaScript: jest.fn().mockImplementation(async (_code: string, options: any) => ({
+        success: true,
+        tabId: options.tabId,
+        result: {
+          hasActive: true,
+          isEditable: true,
+          tagName: 'textarea',
+          id: '',
+          role: '',
+        },
+      })),
+      dispatchKeyEvent: jest.fn().mockImplementation(async (options: any) => ({
+        success: true,
+        tabId: options.tabId,
+      })),
+    };
+    service.extensionSessions.set('session-a', {
+      agentId: 'root-agent',
+      sessionId: 'session-a',
+      windowId: '42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
+    });
+    service.extensionSessionsByTabId.set('42', 'session-a');
+    service.extensionSessions.set('session-b', {
+      agentId: 'root-agent',
+      sessionId: 'session-b',
+      windowId: '43',
+      browserType: 'chrome',
+      tabId: 43,
+      browserWindowId: 7,
+    });
+    service.extensionSessionsByTabId.set('43', 'session-b');
+
+    const order: string[] = [];
+    let releaseFirst: (() => void) | null = null;
+    const firstSequenceGate = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+
+    const typingSpy = jest.spyOn(CdpBrowserAutomationService, 'runCdpTypingSequence');
+    typingSpy.mockImplementation(async options => {
+      if (options.text === 'tab-42') {
+        order.push('tab42:start');
+        await firstSequenceGate;
+        order.push('tab42:end');
+        return;
+      }
+      order.push('tab43:start');
+      order.push('tab43:end');
+    });
+
+    const tab42 = service.typeWithSpecialKeys('session-a', 'tab-42', { tabId: 42 });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const tab43 = service.typeWithSpecialKeys('session-b', 'tab-43', { tabId: 43 });
+
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(order).toContain('tab43:start');
+    expect(order).toContain('tab43:end');
+    expect(order).not.toContain('tab42:end');
+
+    releaseFirst?.();
+    const [tab42Result, tab43Result] = await Promise.all([tab42, tab43]);
+    expect(tab42Result.success).toBe(true);
+    expect(tab43Result.success).toBe(true);
   });
 });

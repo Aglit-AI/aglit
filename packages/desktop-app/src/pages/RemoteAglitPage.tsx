@@ -7,6 +7,7 @@ import { Loader2 } from 'lucide-react';
 
 import App from '../App';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
+import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import { getRemoteUserAuthHeaders, setDesktopDirectUrl } from '../config/api';
 import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import type { View } from '../stores/pageStore';
@@ -23,6 +24,7 @@ interface AglitAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
 }
@@ -111,6 +113,7 @@ export function RemoteAglitPage() {
         organizationName: payload.organizationName,
         teamName: payload.teamName,
         companyLogoUrl: payload.companyLogoUrl,
+        websiteBranding: payload.websiteBranding,
         apiKeyId: payload.apiKeyId,
         apiKeyName: payload.apiKeyName,
       });

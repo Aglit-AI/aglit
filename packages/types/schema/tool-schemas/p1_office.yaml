@@ -140,6 +140,140 @@ p1_office:
               view: [darwin]
               end: [darwin]
               find_my_friend: [darwin]
+            x_aglit_ai_action_presentation:
+              photos:
+                list:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Browse
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Browse
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                list_albums:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Browse Albums
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Browse Albums
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                create_album:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Create Album
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Create Album
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                add_to_album:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Add To Album
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Add To Album
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                get_recent_photos:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Recent Photos
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Recent Photos
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                get_random_photos:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Random Photos
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Random Photos
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                get_random_photos_thumbnails:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Random Photo Thumbnails
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Random Photo Thumbnails
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                search:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Search Photos
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Search Photos
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                search_photos:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Search Photos
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Search Photos
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                get_photo_info:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Photo Details
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Photo Details
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
+                export_photo:
+                  darwin:
+                    displayName: Photos
+                    actionLabel: Export Photo
+                    resolvedToolId: office_app_photos
+                    appId: com.apple.Photos
+                    desktopAppleBundleId: com.apple.Photos
+                  win32:
+                    displayName: Photos
+                    actionLabel: Export Photo
+                    resolvedToolId: office_app_photos
+                    appId: Microsoft.Windows.Photos
             description: "App action."
           args:
             type: object

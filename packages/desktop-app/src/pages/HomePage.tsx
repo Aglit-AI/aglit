@@ -20,6 +20,7 @@ import {
 } from '@/hooks/useTasks';
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
+import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
@@ -326,7 +327,7 @@ function HomeTaskCard({
             {taskName}
           </span>
           {taskSubtitle ? (
-            <span className="truncate text-[11px] text-slate-400" title={taskSubtitle}>
+            <span className="line-clamp-1 text-[11px] text-slate-400" title={taskSubtitle}>
               {taskSubtitle}
             </span>
           ) : null}
@@ -547,26 +548,38 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(personalizationReferenceId);
   const theme = homePersonalization?.theme;
+  const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
-    if (!theme) {
+    const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
+    const baseBackgroundLayer = workspaceBranding.backgroundLayer;
+    if (!theme && !baseFontFamily && !baseBackgroundLayer) {
       return undefined;
     }
     const accentGradient =
-      Array.isArray(theme.accentGradient) && theme.accentGradient.length >= 2
+      Array.isArray(theme?.accentGradient) && theme.accentGradient.length >= 2
         ? `linear-gradient(140deg, ${theme.accentGradient.join(', ')})`
         : undefined;
     const themeLayers = [
-      accentGradient,
-      'radial-gradient(circle at top right, rgba(255,255,255,0.08), transparent 30%)',
-      'radial-gradient(circle at bottom left, rgba(15,23,42,0.16), transparent 36%)',
+      baseBackgroundLayer,
+      ...(theme
+        ? [
+            accentGradient,
+            'radial-gradient(circle at top right, rgba(255,255,255,0.08), transparent 30%)',
+            'radial-gradient(circle at bottom left, rgba(15,23,42,0.16), transparent 36%)',
+          ]
+        : []),
     ].filter(Boolean);
     return {
-      ...(theme.surfaceTint ? { backgroundColor: theme.surfaceTint } : {}),
+      ...(theme?.surfaceTint
+        ? { backgroundColor: theme.surfaceTint }
+        : baseBackgroundLayer
+          ? { backgroundColor: '#020617' }
+          : {}),
       ...(themeLayers.length > 0 ? { backgroundImage: themeLayers.join(', ') } : {}),
-      ...(theme.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
+      ...(baseFontFamily ? { fontFamily: baseFontFamily } : {}),
       backgroundAttachment: 'fixed',
     };
-  }, [theme]);
+  }, [theme, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
   const scopedAgents = useMemo(() => {
     const baseAgents = agents.filter(agent =>

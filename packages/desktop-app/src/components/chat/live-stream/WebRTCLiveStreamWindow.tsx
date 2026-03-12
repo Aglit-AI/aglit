@@ -509,6 +509,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       webRtcVideoRef={webRtcVideoRef}
       onLoadedMetadata={handleVideoLoadedMetadata}
       zoom={zoom}
+      lastVisibleFramePath={currentFrame?.path ?? null}
       latestAnnotationReason={latestAnnotation?.toolReason}
       showTimeline={showTimeline}
       visualFrames={visualFrames}

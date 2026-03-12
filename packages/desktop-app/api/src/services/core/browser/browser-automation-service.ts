@@ -74,7 +74,8 @@ interface BrowserAutomationHmrState {
   desktopSessions: Map<string, DesktopSessionRecord>;
   desktopSessionsByWindowId: Map<string, string>;
   extensionSessions: Map<string, ExtensionSessionRecord>;
-  extensionSessionsByWindowId: Map<string, string>;
+  extensionSessionsByTabId: Map<string, string>;
+  extensionSessionsByWindowId?: Map<string, string>;
 }
 
 const BROWSER_AUTOMATION_HMR_KEY = '__aglit_browser_automation_hmr_state__';
@@ -87,8 +88,16 @@ if (!browserAutomationGlobal[BROWSER_AUTOMATION_HMR_KEY]) {
     desktopSessions: new Map<string, DesktopSessionRecord>(),
     desktopSessionsByWindowId: new Map<string, string>(),
     extensionSessions: new Map<string, ExtensionSessionRecord>(),
-    extensionSessionsByWindowId: new Map<string, string>(),
+    extensionSessionsByTabId: new Map<string, string>(),
   };
+} else {
+  const state = browserAutomationGlobal[BROWSER_AUTOMATION_HMR_KEY];
+  if (state && !(state.extensionSessionsByTabId instanceof Map)) {
+    state.extensionSessionsByTabId =
+      state.extensionSessionsByWindowId instanceof Map
+        ? state.extensionSessionsByWindowId
+        : new Map<string, string>();
+  }
 }
 
 const browserAutomationHmrState = browserAutomationGlobal[BROWSER_AUTOMATION_HMR_KEY];
@@ -105,7 +114,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private readonly desktopSessions: Map<string, DesktopSessionRecord>;
   private readonly desktopSessionsByWindowId: Map<string, string>;
   private readonly extensionSessions: Map<string, ExtensionSessionRecord>;
-  private readonly extensionSessionsByWindowId: Map<string, string>;
+  private readonly extensionSessionsByTabId: Map<string, string>;
   private readonly chromeExtensionService: ChromeExtensionService;
   private readonly safariExtensionBridgeService: SafariExtensionBridgeService;
   private extensionAppIconCache?: string | null;
@@ -113,6 +122,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private readonly extensionLastCaptureAt = new Map<string, number>();
   private readonly playwrightCaptureInFlight = new Map<string, Promise<void>>();
   private readonly playwrightLastCaptureAt = new Map<string, number>();
+  private extensionTabTypingSequenceLocks?: Map<number, Promise<void>>;
   private static readonly EXTENSION_CAPTURE_COOLDOWN_MS = 1200;
 
   constructor(
@@ -142,7 +152,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.desktopSessions = browserAutomationHmrState.desktopSessions;
     this.desktopSessionsByWindowId = browserAutomationHmrState.desktopSessionsByWindowId;
     this.extensionSessions = browserAutomationHmrState.extensionSessions;
-    this.extensionSessionsByWindowId = browserAutomationHmrState.extensionSessionsByWindowId;
+    this.extensionSessionsByTabId = browserAutomationHmrState.extensionSessionsByTabId;
   }
 
   private sanitizeWindowIdForPath(windowId: string): string {
@@ -158,14 +168,42 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.extensionSessions.get(sessionId) ?? null;
   }
 
-  private getExtensionSessionByWindowId(windowId: string): ExtensionSessionRecord | null {
-    const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
-    if (!trimmedWindowId) {
+  private parseExtensionTargetTabId(value: string | number | undefined): number | undefined {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.trunc(value);
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (/^\d+$/.test(trimmed)) {
+        const parsed = Number(trimmed);
+        if (Number.isFinite(parsed)) {
+          return Math.trunc(parsed);
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private getExtensionSessionByTargetId(
+    targetId: string | number | undefined
+  ): ExtensionSessionRecord | null {
+    const parsedTabId = this.parseExtensionTargetTabId(targetId);
+    if (typeof parsedTabId === 'number') {
+      const sessionId = this.extensionSessionsByTabId.get(String(parsedTabId));
+      if (sessionId) {
+        return this.getExtensionSession(sessionId);
+      }
+    }
+
+    const trimmedTargetId = typeof targetId === 'string' ? targetId.trim() : '';
+    if (!trimmedTargetId) {
       return null;
     }
-    const sessionId = this.extensionSessionsByWindowId.get(trimmedWindowId);
-    if (sessionId) {
-      return this.getExtensionSession(sessionId);
+
+    for (const record of this.extensionSessions.values()) {
+      if (record.windowId === trimmedTargetId) {
+        return record;
+      }
     }
     return null;
   }
@@ -180,8 +218,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.getExtensionSession(sessionId)?.browserType ?? 'chrome';
   }
 
-  private getExtensionBrowserTypeForWindow(windowId: string): ExtensionBrowserType | null {
-    const record = this.getExtensionSessionByWindowId(windowId);
+  private getExtensionBrowserTypeForTarget(targetId: string): ExtensionBrowserType | null {
+    const record = this.getExtensionSessionByTargetId(targetId);
     return record?.browserType ?? null;
   }
 
@@ -202,39 +240,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       normalized.startsWith('chrome-extension://') ||
       isWebStoreUrl ||
       normalized === 'about:blank'
-    );
-  }
-
-  private isExtensionUploadNotAllowedError(error: string | undefined): boolean {
-    if (!error || typeof error !== 'string') {
-      return false;
-    }
-    const normalized = error.toLowerCase();
-    return normalized.includes('not allowed') || normalized.includes('cdp_set_file_input_failed');
-  }
-
-  private isExtensionMissingTabError(error: string | undefined): boolean {
-    if (!error || typeof error !== 'string') {
-      return false;
-    }
-    const normalized = error.toLowerCase();
-    return (
-      normalized.includes('no tab with id') ||
-      normalized.includes('tab not found') ||
-      normalized.includes('invalid tab id')
-    );
-  }
-
-  private isExtensionUnscriptableExecutionError(error: string | undefined): boolean {
-    if (!error || typeof error !== 'string') {
-      return false;
-    }
-    const normalized = error.toLowerCase();
-    return (
-      normalized.includes('cannot access contents of the page') ||
-      normalized.includes('extension manifest must request permission') ||
-      normalized.includes('frame with id 0 is showing error page') ||
-      normalized.includes('extensions gallery cannot be scripted')
     );
   }
 
@@ -274,7 +279,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     const byWindow =
       typeof windowId === 'string' && windowId.trim().length > 0
-        ? this.getExtensionSessionByWindowId(windowId)
+        ? this.getExtensionSessionByTargetId(windowId)
         : null;
     if (typeof byWindow?.tabId === 'number') {
       return String(byWindow.tabId);
@@ -306,11 +311,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return /^\d+$/.test(value);
   }
 
-  private normalizeExtensionWindowId(windowId: string | undefined): string | undefined {
-    if (!windowId || typeof windowId !== 'string') {
+  private normalizeExtensionTargetId(targetId: string | undefined): string | undefined {
+    if (!targetId || typeof targetId !== 'string') {
       return undefined;
     }
-    const trimmed = windowId.trim();
+    const trimmed = targetId.trim();
     return trimmed.length > 0 ? trimmed : undefined;
   }
 
@@ -337,16 +342,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return;
     }
 
-    const newWindowId = String(nextTabId);
-
-    if (record.windowId && record.windowId !== newWindowId) {
-      this.extensionSessionsByWindowId.delete(record.windowId);
+    if (typeof record.tabId === 'number' && record.tabId !== nextTabId) {
+      this.extensionSessionsByTabId.delete(String(record.tabId));
     }
 
     record.tabId = nextTabId;
     record.browserWindowId = nextBrowserWindowId;
-    record.windowId = newWindowId;
-    this.extensionSessionsByWindowId.set(newWindowId, sessionId);
+    if (typeof nextBrowserWindowId === 'number' && Number.isFinite(nextBrowserWindowId)) {
+      record.windowId = String(Math.trunc(nextBrowserWindowId));
+    }
+    this.extensionSessionsByTabId.set(String(nextTabId), sessionId);
   }
 
   private async executeSafariBridgeCommand(
@@ -497,7 +502,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     code: string,
     tabId?: number
   ): Promise<BrowserProviderJavaScriptResult | null> {
-    const extensionSession = this.getExtensionSessionByWindowId(windowId);
+    const extensionSession = this.getExtensionSessionByTargetId(windowId);
     if (extensionSession?.browserType !== 'safari') {
       return null;
     }
@@ -603,6 +608,33 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     } as T & { skipAvailabilityCheck: true };
   }
 
+  private getExtensionTypingLockMap(): Map<number, Promise<void>> {
+    if (this.extensionTabTypingSequenceLocks instanceof Map) {
+      return this.extensionTabTypingSequenceLocks;
+    }
+    this.extensionTabTypingSequenceLocks = new Map<number, Promise<void>>();
+    return this.extensionTabTypingSequenceLocks;
+  }
+
+  private async withExtensionTabTypingLock<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
+    const lockMap = this.getExtensionTypingLockMap();
+    const previous = lockMap.get(tabId) ?? Promise.resolve();
+    let releaseCurrent!: () => void;
+    const current = new Promise<void>(resolve => {
+      releaseCurrent = resolve;
+    });
+    lockMap.set(tabId, current);
+    await previous.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      releaseCurrent();
+      if (lockMap.get(tabId) === current) {
+        lockMap.delete(tabId);
+      }
+    }
+  }
+
   private findDesktopSession(
     sessionId: string,
     agentId?: string,
@@ -671,10 +703,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
     if (windowId && record.windowId !== windowId) {
-      const mappedSessionId = this.extensionSessionsByWindowId.get(windowId.trim());
-      if (!mappedSessionId || mappedSessionId !== sessionId) {
-        return false;
-      }
+      return false;
     }
     return true;
   }
@@ -688,7 +717,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
 
-    const extensionSession = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
+    const extensionSession = windowId ? this.getExtensionSessionByTargetId(windowId) : null;
     if (extensionSession) {
       return extensionSession.browserType === 'chrome';
     }
@@ -740,7 +769,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       );
     }
 
-    const extensionSession = this.getExtensionSessionByWindowId(windowId);
+    const extensionSession = this.getExtensionSessionByTargetId(windowId);
     const hasPinnedExtensionTarget =
       typeof tabId === 'number' || typeof extensionSession?.tabId === 'number' || Boolean(windowId);
     const targetTabId =
@@ -785,89 +814,34 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             'Target browser tab could not be resolved for the requested window. Refusing to fall back to the active tab.',
         };
       }
-      let activeTabId: number | undefined;
       try {
         const tabs = await getTabs();
-        activeTabId = tabs.find(tab => tab.active && typeof tab.id === 'number')?.id;
         const activeScriptableTab = tabs.find(
           tab =>
             tab.active === true &&
             typeof tab.id === 'number' &&
             !this.isExtensionRestrictedUrl(tab.url)
         );
-        const firstScriptableTab = tabs.find(
-          tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
-        );
-        resolvedTabId = activeScriptableTab?.id ?? firstScriptableTab?.id;
-        if (typeof resolvedTabId !== 'number') {
-          // No scriptable tab exists; create a blank scriptable tab without relying on extension fallback.
-          const opened = await this.chromeExtensionService.openTab(
-            'data:text/html;charset=utf-8,<title>Aglit Blank Tab</title>',
-            this.withExtensionAvailability({ active: false })
-          );
-          if (opened.success && typeof opened.tabId === 'number') {
-            resolvedTabId = opened.tabId;
-            if (typeof activeTabId === 'number' && activeTabId !== opened.tabId) {
-              let activeAfterOpenTabId: number | undefined;
-              try {
-                cachedTabs = null;
-                const afterTabs = await getTabs();
-                activeAfterOpenTabId = afterTabs.find(
-                  tab => tab.active && typeof tab.id === 'number'
-                )?.id;
-              } catch {
-                // Best-effort only.
-              }
-              if (activeAfterOpenTabId === opened.tabId) {
-                await this.chromeExtensionService.activateTab(
-                  activeTabId,
-                  this.withExtensionAvailability()
-                );
-              }
-            }
-          }
-        }
+        resolvedTabId = activeScriptableTab?.id;
       } catch {
-        // Best-effort fallback only.
+        // Best-effort active-tab lookup only.
       }
     }
 
-    let extensionResult = await this.chromeExtensionService.executeJavaScript(
+    if (typeof resolvedTabId !== 'number') {
+      return {
+        success: false,
+        error:
+          'No scriptable browser tab is available for JavaScript execution. Navigate to a regular web page first.',
+      };
+    }
+
+    const extensionResult = await this.chromeExtensionService.executeJavaScript(
       executableCode,
       this.withExtensionAvailability({
         tabId: resolvedTabId,
       })
     );
-    if (
-      !extensionResult.success &&
-      !explicitTabRequested &&
-      !hasPinnedExtensionTarget &&
-      this.isExtensionUnscriptableExecutionError(extensionResult.error)
-    ) {
-      try {
-        cachedTabs = null;
-        const tabs = await getTabs();
-        const fallbackTab = tabs.find(
-          tab =>
-            typeof tab.id === 'number' &&
-            tab.id !== resolvedTabId &&
-            !this.isExtensionRestrictedUrl(tab.url)
-        );
-        if (fallbackTab?.id !== undefined) {
-          const retryResult = await this.chromeExtensionService.executeJavaScript(
-            executableCode,
-            this.withExtensionAvailability({ tabId: fallbackTab.id })
-          );
-          if (retryResult.success) {
-            extensionResult = retryResult;
-            resolvedTabId = fallbackTab.id;
-          }
-        }
-      } catch {
-        // Best-effort only; keep original extensionResult.
-      }
-    }
-
     if (extensionResult.success) {
       if (extensionSession) {
         const updatedTabId =
@@ -903,7 +877,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     code: string,
     tabId?: number
   ): Promise<BrowserProviderJavaScriptResult | null> {
-    const extensionBrowserType = this.getExtensionBrowserTypeForWindow(windowId);
+    const extensionBrowserType = this.getExtensionBrowserTypeForTarget(windowId);
     if (extensionBrowserType === 'safari') {
       return this.executeJavaScriptViaSafariExtension(windowId, code, tabId);
     }
@@ -953,12 +927,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       typeof browserWindowId === 'number' ? browserWindowId : existing?.browserWindowId;
     const fallbackWindowId = windowId.trim();
     const canonicalWindowId =
-      typeof resolvedTabId === 'number' ? String(resolvedTabId) : fallbackWindowId;
+      fallbackWindowId ||
+      (typeof resolvedBrowserWindowId === 'number'
+        ? String(Math.trunc(resolvedBrowserWindowId))
+        : '') ||
+      existing?.windowId ||
+      `ext-${sessionId}`;
     if (!canonicalWindowId) {
       return;
     }
-    if (existing) {
-      this.extensionSessionsByWindowId.delete(existing.windowId);
+    if (existing && typeof existing.tabId === 'number') {
+      this.extensionSessionsByTabId.delete(String(existing.tabId));
     }
     this.extensionSessions.set(sessionId, {
       agentId,
@@ -969,7 +948,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       tabId: resolvedTabId,
       browserWindowId: resolvedBrowserWindowId,
     });
-    this.extensionSessionsByWindowId.set(canonicalWindowId, sessionId);
+    if (typeof resolvedTabId === 'number') {
+      this.extensionSessionsByTabId.set(String(resolvedTabId), sessionId);
+    }
   }
 
   private untrackDesktopSession(sessionId: string): void {
@@ -982,8 +963,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   private untrackExtensionSession(sessionId: string): void {
     const record = this.extensionSessions.get(sessionId);
-    if (record) {
-      this.extensionSessionsByWindowId.delete(record.windowId);
+    if (record && typeof record.tabId === 'number') {
+      this.extensionSessionsByTabId.delete(String(record.tabId));
     }
     this.extensionSessions.delete(sessionId);
   }
@@ -1467,7 +1448,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         browserProfileId,
         agentId,
         rawWindowId,
-        result.url
+        result.url,
+        result.title
       );
     }
 
@@ -1489,7 +1471,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     browserProfileId: string,
     agentId: string,
     windowId: string,
-    currentUrl?: string
+    currentUrl?: string,
+    currentTitle?: string
   ): Promise<void> {
     try {
       const history = this.getProfileHistoryMap(browserProfileId);
@@ -1504,6 +1487,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           runtime: 'chrome' as const,
           startTime: now.toISOString(),
           lastUrl: currentUrl,
+          lastTitle: currentTitle,
           status: 'active' as const,
           windowId,
           streamId: windowId,
@@ -1516,6 +1500,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         const record = history.get(sessionId)!;
         record.status = 'active';
         record.lastUrl = currentUrl;
+        record.lastTitle = currentTitle;
         record.windowId = windowId;
       }
 
@@ -1692,7 +1677,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     let payload: { url?: string; title?: string } = {};
     let tabId: number | undefined;
     const openInBackground = options.openInBackground === true;
-    const windowScopedSession = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
+    const windowScopedSession = windowId ? this.getExtensionSessionByTargetId(windowId) : null;
     const normalizedWindowId = typeof windowId === 'string' ? windowId.trim() : undefined;
     const syntheticWebToolWindowId =
       typeof normalizedWindowId === 'string' && normalizedWindowId.startsWith('web-auto-');
@@ -1922,7 +1907,20 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         title: '',
       };
     }
-    const windowKey = String(tabId);
+    const windowKey =
+      (!syntheticWebToolWindowId &&
+      typeof normalizedWindowId === 'string' &&
+      normalizedWindowId.length > 0
+        ? normalizedWindowId
+        : undefined) ||
+      (typeof browserWindowId === 'number' && Number.isFinite(browserWindowId)
+        ? String(Math.trunc(browserWindowId))
+        : undefined) ||
+      trackedExtensionSession?.windowId ||
+      (typeof normalizedWindowId === 'string' && normalizedWindowId.length > 0
+        ? normalizedWindowId
+        : undefined) ||
+      `ext-${sessionId}`;
     try {
       const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
       browserWindowId = tabs.find(tab => tab.id === tabId)?.windowId ?? browserWindowId;
@@ -1946,7 +1944,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         options.browserProfileId,
         agentId,
         resolvedWindowId,
-        typeof payload.url === 'string' ? payload.url : url
+        typeof payload.url === 'string' ? payload.url : url,
+        typeof payload.title === 'string' ? payload.title : undefined
       );
     }
 
@@ -1958,6 +1957,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       url: typeof payload.url === 'string' ? payload.url : url,
       title: typeof payload.title === 'string' ? payload.title : '',
       windowId: resolvedWindowId,
+      tabId,
     };
   }
 
@@ -1973,7 +1973,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     let tabId: number | undefined;
     let browserWindowId: number | undefined;
     const openInBackground = options.openInBackground === true;
-    const windowScopedSession = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
+    const windowScopedSession = windowId ? this.getExtensionSessionByTargetId(windowId) : null;
     const normalizedWindowId = typeof windowId === 'string' ? windowId.trim() : undefined;
     const syntheticWebToolWindowId =
       typeof normalizedWindowId === 'string' && normalizedWindowId.startsWith('web-auto-');
@@ -2059,7 +2059,20 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         title: '',
       };
     }
-    const windowKey = String(tabId);
+    const windowKey =
+      (!syntheticWebToolWindowId &&
+      typeof normalizedWindowId === 'string' &&
+      normalizedWindowId.length > 0
+        ? normalizedWindowId
+        : undefined) ||
+      (typeof browserWindowId === 'number' && Number.isFinite(browserWindowId)
+        ? String(Math.trunc(browserWindowId))
+        : undefined) ||
+      trackedExtensionSession?.windowId ||
+      (typeof normalizedWindowId === 'string' && normalizedWindowId.length > 0
+        ? normalizedWindowId
+        : undefined) ||
+      `ext-${sessionId}`;
     if (typeof browserWindowId !== 'number') {
       try {
         const tabs = await this.listSafariTabs();
@@ -2086,7 +2099,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         options.browserProfileId,
         agentId,
         resolvedWindowId,
-        typeof payload.url === 'string' ? payload.url : url
+        typeof payload.url === 'string' ? payload.url : url,
+        typeof payload.title === 'string' ? payload.title : undefined
       );
     }
 
@@ -2098,6 +2112,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       url: typeof payload.url === 'string' ? payload.url : url,
       title: typeof payload.title === 'string' ? payload.title : '',
       windowId: resolvedWindowId,
+      tabId,
     };
   }
 
@@ -2435,7 +2450,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.desktopSessions.clear();
     this.desktopSessionsByWindowId.clear();
     this.extensionSessions.clear();
-    this.extensionSessionsByWindowId.clear();
+    this.extensionSessionsByTabId.clear();
   }
 
   /**
@@ -2461,7 +2476,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return true;
     }
 
-    const extensionSessionId = this.extensionSessionsByWindowId.get(windowId.trim());
+    const extensionSessionId = Array.from(this.extensionSessions.values()).find(
+      record => record.windowId === windowId.trim()
+    )?.sessionId;
     if (extensionSessionId) {
       const extensionSession = this.getExtensionSession(extensionSessionId);
       await this.clearExtensionSessionState(extensionSession);
@@ -2580,14 +2597,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId?: string;
     agentId: string;
     windowId?: string;
+    tabId?: number;
     browserProfileId?: string;
     browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
-  }): Promise<{ sessionId?: string; windowId?: string; runtime?: BrowserRuntimeVariant }> {
+  }): Promise<{
+    sessionId?: string;
+    windowId?: string;
+    tabId?: number;
+    runtime?: BrowserRuntimeVariant;
+  }> {
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId.trim() : '';
     if (!sessionId) {
-      return { sessionId: options.sessionId, windowId: options.windowId };
+      return { sessionId: options.sessionId, windowId: options.windowId, tabId: options.tabId };
     }
     const requestedWindowId = typeof options.windowId === 'string' ? options.windowId.trim() : '';
+    const explicitRequestedTabId =
+      typeof options.tabId === 'number' && Number.isFinite(options.tabId)
+        ? options.tabId
+        : undefined;
     const requestedExtensionBrowserType = this.getRequestedExtensionBrowserType(options);
     const extensionAllowed = await this.shouldUseExtensionAutomation({
       browserProfileId: options.browserProfileId,
@@ -2602,29 +2629,74 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         typeof trackedSessionInfo?.windowId === 'string'
           ? trackedSessionInfo.windowId.trim()
           : undefined;
+      const extensionRecord = this.getExtensionSession(sessionId);
+      const trackedTabId = extensionRecord?.tabId;
       const normalizedRequestedWindowId = requestedWindowId || undefined;
+      const requestedTabId = explicitRequestedTabId;
+      const hasRequestedTargetMismatch =
+        (trackedWindowId &&
+          normalizedRequestedWindowId &&
+          trackedWindowId !== normalizedRequestedWindowId &&
+          normalizedRequestedWindowId.length > 0) ||
+        (typeof trackedTabId === 'number' &&
+          typeof requestedTabId === 'number' &&
+          trackedTabId !== requestedTabId);
 
-      if (
-        trackedWindowId &&
-        normalizedRequestedWindowId &&
-        trackedWindowId !== normalizedRequestedWindowId &&
-        normalizedRequestedWindowId.length > 0
-      ) {
-        // Keep the tracked target stable. Rebinding to caller-provided windowId here can latch
-        // onto stale/closed tabs and cause cross-tab drift.
+      if (hasRequestedTargetMismatch) {
+        if (extensionRecord && typeof requestedTabId === 'number') {
+          const tabs =
+            requestedExtensionBrowserType === 'safari'
+              ? await this.listSafariTabs()
+              : await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+          const requestedTab = tabs.find(
+            tab => typeof tab.id === 'number' && tab.id === requestedTabId
+          );
+          if (requestedTab && typeof requestedTab.id === 'number') {
+            const requestedWindowKey =
+              (typeof requestedTab.windowId === 'number' && Number.isFinite(requestedTab.windowId)
+                ? String(Math.trunc(requestedTab.windowId))
+                : undefined) ||
+              normalizedRequestedWindowId ||
+              trackedWindowId ||
+              `ext-${sessionId}`;
+            this.trackExtensionSession(
+              sessionId,
+              options.agentId,
+              requestedWindowKey,
+              requestedExtensionBrowserType,
+              options.browserProfileId,
+              requestedTab.id,
+              requestedTab.windowId
+            );
+            const refreshed = this.getExtensionSession(sessionId);
+            return {
+              sessionId,
+              windowId: refreshed?.windowId ?? requestedWindowKey,
+              tabId: requestedTab.id,
+              runtime: 'extension',
+            };
+          }
+        }
+
         console.warn(
-          `⚠️ [BrowserAutomationService] ensureSessionForAgent windowId mismatch for session ${sessionId}; keeping tracked windowId ${trackedWindowId} and ignoring requested ${normalizedRequestedWindowId}`
+          `⚠️ [BrowserAutomationService] ensureSessionForAgent target mismatch for session ${sessionId}; keeping tracked windowId ${trackedWindowId} because requested target ${normalizedRequestedWindowId || requestedTabId || 'unknown'} could not be resolved`
         );
         return {
           sessionId,
           windowId: trackedWindowId,
-          ...(this.getExtensionSession(sessionId) ? { runtime: 'extension' } : {}),
+          ...(typeof trackedTabId === 'number' ? { tabId: trackedTabId } : {}),
+          ...(extensionRecord ? { runtime: 'extension' } : {}),
         };
       }
 
       return {
         sessionId,
         windowId: trackedWindowId || normalizedRequestedWindowId || options.windowId,
+        ...(typeof trackedTabId === 'number'
+          ? { tabId: trackedTabId }
+          : typeof requestedTabId === 'number'
+            ? { tabId: requestedTabId }
+            : {}),
       };
     }
 
@@ -2641,6 +2713,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return {
         sessionId,
         windowId: playwrightSession.windowId,
+        ...(typeof explicitRequestedTabId === 'number' ? { tabId: explicitRequestedTabId } : {}),
         runtime: 'playwright',
       };
     }
@@ -2648,7 +2721,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const windowId = requestedWindowId;
     if (this.isElectronAutomationWindowTarget(windowId)) {
       this.untrackExtensionSession(sessionId);
-      return { sessionId, windowId, runtime: 'playwright' };
+      return {
+        sessionId,
+        windowId,
+        ...(typeof explicitRequestedTabId === 'number' ? { tabId: explicitRequestedTabId } : {}),
+        runtime: 'playwright',
+      };
     }
 
     const syntheticWebToolWindowId = windowId.startsWith('web-auto-');
@@ -2665,24 +2743,52 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return {
         sessionId,
         windowId,
+        ...(typeof explicitRequestedTabId === 'number' ? { tabId: explicitRequestedTabId } : {}),
         runtime: 'extension',
       };
     }
 
-    const normalizedWindowId = this.normalizeExtensionWindowId(windowId);
+    const normalizedWindowId = this.normalizeExtensionTargetId(windowId);
+    const requestedTabId = explicitRequestedTabId;
+    if (normalizedWindowId && typeof requestedTabId !== 'number') {
+      return { sessionId, windowId };
+    }
     try {
       const tabs =
         requestedExtensionBrowserType === 'safari'
           ? await this.listSafariTabs()
           : await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
       if (!tabs || tabs.length === 0) {
-        return { sessionId, windowId };
+        return {
+          sessionId,
+          windowId,
+          ...(typeof requestedTabId === 'number' ? { tabId: requestedTabId } : {}),
+        };
       }
-      const activeTab = tabs.find(tab => tab.active) ?? tabs[0];
+      const activeTab =
+        (typeof requestedTabId === 'number'
+          ? tabs.find(tab => typeof tab.id === 'number' && tab.id === requestedTabId)
+          : undefined) ??
+        tabs.find(tab => tab.active) ??
+        tabs[0];
+      if (typeof requestedTabId === 'number' && (!activeTab || activeTab.id !== requestedTabId)) {
+        console.warn(
+          `⚠️ [BrowserAutomationService] ensureSessionForAgent requested tab ${requestedTabId} was not found; refusing fallback to another tab.`
+        );
+        return {
+          sessionId,
+          windowId,
+          ...(typeof requestedTabId === 'number' ? { tabId: requestedTabId } : {}),
+        };
+      }
       const resolvedTabId = typeof activeTab?.id === 'number' ? activeTab.id : undefined;
       const fallbackWindowId = normalizedWindowId || windowId;
       const windowKey =
-        typeof resolvedTabId === 'number' ? String(resolvedTabId) : fallbackWindowId;
+        fallbackWindowId ||
+        (typeof activeTab?.windowId === 'number' && Number.isFinite(activeTab.windowId)
+          ? String(Math.trunc(activeTab.windowId))
+          : undefined) ||
+        `ext-${sessionId}`;
       this.trackExtensionSession(
         sessionId,
         options.agentId,
@@ -2696,11 +2802,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return {
         sessionId,
         windowId: extensionRecord?.windowId ?? windowKey,
+        ...(typeof resolvedTabId === 'number' ? { tabId: resolvedTabId } : {}),
         runtime: 'extension',
       };
     } catch (error) {
       console.warn('⚠️ [BrowserAutomationService] Failed to ensure extension session:', error);
-      return { sessionId, windowId };
+      return {
+        sessionId,
+        windowId,
+        ...(typeof requestedTabId === 'number' ? { tabId: requestedTabId } : {}),
+      };
     }
   }
 
@@ -2719,10 +2830,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const trimmedBrowserId = windowId.trim();
-    return (
-      this.desktopSessionsByWindowId.get(trimmedBrowserId) ??
-      this.extensionSessionsByWindowId.get(trimmedBrowserId)
-    );
+    const extensionWindowSessionId = Array.from(this.extensionSessions.values()).find(
+      record => record.windowId === trimmedBrowserId
+    )?.sessionId;
+    return this.desktopSessionsByWindowId.get(trimmedBrowserId) ?? extensionWindowSessionId;
   }
 
   async getConsoleLogSnapshot(
@@ -3201,7 +3312,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     try {
       if (await this.shouldUseChromeExtension(trimmedWindowId)) {
         extensionAttempted = true;
-        const extensionSession = this.getExtensionSessionByWindowId(trimmedWindowId);
+        const extensionSession = this.getExtensionSessionByTargetId(trimmedWindowId);
         const explicitTabId = typeof options?.tabId === 'number' ? options.tabId : undefined;
         const sessionTabId =
           typeof extensionSession?.tabId === 'number' ? extensionSession.tabId : undefined;
@@ -3223,21 +3334,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           if (cachedTabs) return cachedTabs;
           cachedTabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
           return cachedTabs;
-        };
-        const openBackgroundScriptableTab = async (): Promise<number | undefined> => {
-          try {
-            const opened = await this.chromeExtensionService.openTab(
-              'data:text/html;charset=utf-8,<title>Aglit Upload Bootstrap</title>',
-              this.withExtensionAvailability({ active: false })
-            );
-            if (opened.success && typeof opened.tabId === 'number') {
-              cachedTabs = null;
-              return opened.tabId;
-            }
-          } catch {
-            // Best-effort only.
-          }
-          return undefined;
         };
         const pickScriptableTab = (
           tabs: Awaited<ReturnType<typeof this.chromeExtensionService.listTabs>>,
@@ -3269,14 +3365,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             );
             if (!matchingTab) {
               resolvedTabId = undefined;
-              if (hasPinnedExtensionTarget) {
-                const recoveredTab = pickScriptableTab(tabs, extensionSession?.browserWindowId);
-                if (typeof recoveredTab?.id === 'number') {
-                  resolvedTabId = recoveredTab.id;
-                } else if (!pickScriptableTab(tabs)) {
-                  resolvedTabId = await openBackgroundScriptableTab();
-                }
-              }
             }
           } catch {
             // If tab listing fails, keep the existing candidate and let setFileInputFiles return a concrete error.
@@ -3286,23 +3374,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         if (typeof resolvedTabId !== 'number') {
           try {
             const tabs = await getTabs();
-            if (hasPinnedExtensionTarget) {
-              const recoveredTab = pickScriptableTab(tabs, extensionSession?.browserWindowId);
-              resolvedTabId = typeof recoveredTab?.id === 'number' ? recoveredTab.id : undefined;
-              if (typeof resolvedTabId !== 'number' && !pickScriptableTab(tabs)) {
-                resolvedTabId = await openBackgroundScriptableTab();
-              }
-            } else {
+            if (!hasPinnedExtensionTarget) {
               const fallbackTab = pickScriptableTab(tabs);
               resolvedTabId = typeof fallbackTab?.id === 'number' ? fallbackTab.id : undefined;
-              if (typeof resolvedTabId !== 'number') {
-                resolvedTabId = await openBackgroundScriptableTab();
-              }
             }
           } catch {
-            resolvedTabId = !hasPinnedExtensionTarget
-              ? await openBackgroundScriptableTab()
-              : undefined;
+            resolvedTabId = undefined;
           }
         }
 
@@ -3315,6 +3392,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             extensionAttempted: true,
           };
         }
+        if (typeof resolvedTabId !== 'number') {
+          return {
+            success: false,
+            backend: 'extension',
+            error:
+              'No scriptable browser tab is available for file upload. Navigate to a regular web page first.',
+            extensionAttempted: true,
+          };
+        }
 
         const attemptSetOnTab = async (tabId: number | undefined) =>
           this.chromeExtensionService.setFileInputFiles({
@@ -3324,68 +3410,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             skipAvailabilityCheck: true,
           });
 
-        let result = await attemptSetOnTab(resolvedTabId);
-        if (
-          !result.success &&
-          hasPinnedExtensionTarget &&
-          this.isExtensionMissingTabError(result.error)
-        ) {
-          try {
-            cachedTabs = null;
-            const tabs = await getTabs();
-            const recoveredTab = pickScriptableTab(tabs, extensionSession?.browserWindowId);
-            if (typeof recoveredTab?.id === 'number' && recoveredTab.id !== resolvedTabId) {
-              resolvedTabId = recoveredTab.id;
-              result = await attemptSetOnTab(resolvedTabId);
-            }
-          } catch {
-            // Best-effort stale-tab recovery only.
-          }
-        }
-
-        if (!result.success && this.isExtensionUploadNotAllowedError(result.error)) {
-          console.warn(
-            '⚠️ [BrowserAutomationService] setFileInputFiles returned "Not allowed"; refreshing extension state and retrying once.',
-            {
-              tabId: resolvedTabId,
-              selector: normalizedSelector,
-            }
-          );
-          this.chromeExtensionService.refreshAvailability();
-          cachedTabs = null;
-          if (typeof resolvedTabId !== 'number' && !hasPinnedExtensionTarget) {
-            try {
-              const tabs = await getTabs();
-              const fallbackTab = pickScriptableTab(tabs);
-              resolvedTabId = typeof fallbackTab?.id === 'number' ? fallbackTab.id : undefined;
-            } catch {
-              // Ignore tab refresh errors; retry below will return concrete error.
-            }
-          }
-          result = await attemptSetOnTab(resolvedTabId);
-        }
-
-        // Retry once on another scriptable tab only for untargeted calls.
-        if (!result.success && !hasPinnedExtensionTarget) {
-          try {
-            const tabs = await getTabs();
-            const fallbackTab = tabs.find(
-              tab =>
-                typeof tab.id === 'number' &&
-                tab.id !== resolvedTabId &&
-                !this.isExtensionRestrictedUrl(tab.url)
-            );
-            if (fallbackTab?.id !== undefined) {
-              const retry = await attemptSetOnTab(fallbackTab.id);
-              if (retry.success) {
-                result = retry;
-                resolvedTabId = fallbackTab.id;
-              }
-            }
-          } catch {
-            // Ignore retry errors; extensionError below captures final failure.
-          }
-        }
+        const result = await attemptSetOnTab(resolvedTabId);
 
         if (result.success) {
           if (extensionSession) {
@@ -3479,33 +3504,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           tabId: undefined,
         };
       }
-      const extensionWindowId = extensionSession?.windowId ?? String(tabId);
-      const jsClickCode = `(() => {
-        const x = ${Math.round(x)};
-        const y = ${Math.round(y)};
-        const clickType = ${JSON.stringify(clickType)};
-        const el = document.elementFromPoint(x, y);
-        if (!el) return { ok: false, error: 'No element at coordinates' };
-        const button = clickType === 'right' ? 2 : 0;
-        const evtInit = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button };
-        el.dispatchEvent(new MouseEvent('mousemove', evtInit));
-        el.dispatchEvent(new MouseEvent('mousedown', evtInit));
-        el.dispatchEvent(new MouseEvent('mouseup', evtInit));
-        const clickEvent = clickType === 'right' ? 'contextmenu' : 'click';
-        el.dispatchEvent(new MouseEvent(clickEvent, evtInit));
-        if (clickType === 'double') {
-          el.dispatchEvent(new MouseEvent('dblclick', evtInit));
-        }
-        if (typeof el.click === 'function' && clickType !== 'right') {
-          el.click();
-        }
-        return { ok: true };
-      })()`;
       if (extensionSession?.browserType === 'safari') {
-        const result = await this.executeJavaScript(extensionWindowId, jsClickCode, { tabId });
         return {
-          success: result.success && result.returnValue?.ok !== false,
-          error: result.success ? undefined : result.error,
+          success: false,
+          error: 'Safari extension click is unsupported without real native dispatch',
           clickedAt: { x, y },
           tabId,
         };
@@ -3531,19 +3533,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           tabId: resolvedTabId,
         };
       }
-      const result = await this.chromeExtensionService.executeJavaScript(
-        jsClickCode,
-        this.withExtensionAvailability({ tabId })
-      );
-      const resolvedTabId = tabId ?? result.tabId;
-      if (extensionSession && typeof resolvedTabId === 'number') {
-        this.updateExtensionSessionTab(sessionId, resolvedTabId);
-      }
       return {
-        success: result.success && result.result?.ok !== false,
-        error: result.success ? undefined : cdpResult.error || result.error,
+        success: false,
+        error: cdpResult.error || 'CDP mouse click failed',
         clickedAt: { x, y },
-        tabId: resolvedTabId,
+        tabId,
       };
     }
     if (this.isDesktopAutomationSession(sessionId)) {
@@ -3560,8 +3554,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       specialKeys?: string[];
       clearBehavior?: 'none' | 'selectAllDelete';
       tabId?: number;
+      abortSignal?: AbortSignal;
     } = {}
   ): Promise<any> {
+    const throwIfAbortRequested = () => {
+      const abortSignal = options.abortSignal;
+      if (!abortSignal?.aborted) {
+        return;
+      }
+      throw abortSignal.reason instanceof Error
+        ? abortSignal.reason
+        : new Error('Browser typing cancelled');
+    };
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
       const tabId = typeof options.tabId === 'number' ? options.tabId : extensionSession?.tabId;
@@ -3578,166 +3582,126 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           tabId: undefined,
         };
       }
-      const extensionWindowId = extensionSession?.windowId ?? String(tabId);
-      let resolvedTabId = typeof tabId === 'number' ? tabId : undefined;
+      return await this.withExtensionTabTypingLock(tabId, async () => {
+        throwIfAbortRequested();
+        let resolvedTabId = tabId;
 
-      const updateResolvedTabId = (candidate?: number): void => {
-        if (typeof candidate !== 'number') {
-          return;
-        }
-        resolvedTabId = candidate;
-        if (extensionSession) {
-          this.updateExtensionSessionTab(sessionId, candidate);
-        }
-      };
-
-      const runJsTypingFallback = async (cdpError?: string) => {
-        const escapedText = JSON.stringify(text);
-        const code = `(() => {
-  const target =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : document.querySelector('textarea, input, [contenteditable="true"], [role="textbox"]');
-  if (!(target instanceof HTMLElement)) {
-    return { ok: false, error: 'No editable target found' };
-  }
-  target.focus();
-  const clearBeforeType = ${shouldClear ? 'true' : 'false'};
-  const pressEnter = ${pressEnter ? 'true' : 'false'};
-  const nextValue = ${escapedText};
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-    if (clearBeforeType) {
-      target.value = '';
-    }
-    target.value = nextValue;
-    target.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: clearBeforeType ? 'insertReplacementText' : 'insertText' }));
-    target.dispatchEvent(new Event('change', { bubbles: true }));
-  } else {
-    if (clearBeforeType) {
-      target.textContent = '';
-    }
-    target.textContent = nextValue;
-    target.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: clearBeforeType ? 'insertReplacementText' : 'insertText' }));
-    target.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-  if (pressEnter) {
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-    target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-      const form = target.form;
-      if (form) {
-        form.requestSubmit?.();
-      }
-    }
-  }
-  return { ok: true };
-})();`;
-        let jsResultPayload: Record<string, unknown> | undefined;
-        let jsError: string | undefined;
-        let jsSuccess = false;
+        const updateResolvedTabId = (candidate?: number): void => {
+          if (typeof candidate !== 'number') {
+            return;
+          }
+          resolvedTabId = candidate;
+          if (extensionSession) {
+            this.updateExtensionSessionTab(sessionId, candidate);
+          }
+        };
 
         if (extensionSession?.browserType === 'safari') {
-          const safariResult = await this.executeJavaScript(extensionWindowId, code, {
-            tabId: resolvedTabId,
-          });
-          jsSuccess = safariResult.success;
-          jsError = safariResult.error;
-          if (safariResult.returnValue && typeof safariResult.returnValue === 'object') {
-            jsResultPayload = safariResult.returnValue as Record<string, unknown>;
-          }
-        } else {
-          const chromeResult = await this.chromeExtensionService.executeJavaScript(code, {
-            tabId: resolvedTabId,
-            skipAvailabilityCheck: true,
-          });
-          updateResolvedTabId(chromeResult.tabId);
-          jsSuccess = chromeResult.success;
-          jsError = chromeResult.error;
-          if (chromeResult.result && typeof chromeResult.result === 'object') {
-            jsResultPayload = chromeResult.result as Record<string, unknown>;
-          }
-        }
-
-        if (jsSuccess && jsResultPayload?.ok !== false) {
-          return {
-            success: true,
-            typedText: text,
-            typingMethod: 'extension-js-fallback',
-            tabId: resolvedTabId,
-          };
-        }
-
-        const normalizedJsError =
-          jsError ||
-          (jsResultPayload && typeof jsResultPayload.error === 'string'
-            ? jsResultPayload.error
-            : 'Extension JS fallback failed');
-        return {
-          success: false,
-          error: `${cdpError || 'CDP typing failed'}; JS fallback failed: ${normalizedJsError}`,
-          typedText: text,
-          typingMethod: 'cdp-failed',
-          tabId: resolvedTabId,
-        };
-      };
-
-      if (extensionSession?.browserType === 'safari') {
-        if (specialKeys.length > 0) {
           return {
             success: false,
-            error: 'Safari extension typing does not support specialKeys via the current backend',
+            error: 'Safari extension typing is unsupported without real native dispatch',
             typedText: text,
             typingMethod: 'unsupported',
             tabId: resolvedTabId,
           };
         }
-        return runJsTypingFallback();
-      }
 
-      const dispatchKeyEvent = async (params: CdpDispatchKeyEventParams): Promise<void> => {
-        const result = await this.chromeExtensionService.dispatchKeyEvent({
-          tabId: resolvedTabId,
-          skipAvailabilityCheck: true,
-          ...params,
-        });
-        updateResolvedTabId(result.tabId);
-        if (!result.success) {
-          throw new Error(result.error || `Failed to dispatch CDP key event (${params.type})`);
+        const activeEditableCheck = await this.chromeExtensionService.executeJavaScript(
+          `(() => {
+          const active = document.activeElement;
+          const isEditable = (el) => {
+            if (!(el instanceof HTMLElement)) return false;
+            if (el instanceof HTMLTextAreaElement) return true;
+            if (el instanceof HTMLInputElement) {
+              const type = (el.type || 'text').toLowerCase();
+              return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'hidden'].includes(type);
+            }
+            if (el.isContentEditable) return true;
+            const role = (el.getAttribute('role') || '').toLowerCase();
+            return role === 'textbox';
+          };
+          return {
+            hasActive: Boolean(active),
+            isEditable: isEditable(active),
+            tagName: active instanceof HTMLElement ? active.tagName.toLowerCase() : '',
+            id: active instanceof HTMLElement ? active.id || '' : '',
+            role: active instanceof HTMLElement ? active.getAttribute('role') || '' : '',
+          };
+        })()`,
+          {
+            tabId: resolvedTabId,
+            skipAvailabilityCheck: true,
+          }
+        );
+        updateResolvedTabId(activeEditableCheck.tabId);
+        const activeEditablePayload =
+          activeEditableCheck.success &&
+          activeEditableCheck.result &&
+          typeof activeEditableCheck.result === 'object'
+            ? (activeEditableCheck.result as Record<string, unknown>)
+            : null;
+        if (!activeEditablePayload || activeEditablePayload.isEditable !== true) {
+          const activeDescriptor = activeEditablePayload
+            ? `${String(activeEditablePayload.tagName || 'unknown')}${String(activeEditablePayload.id || '') ? `#${String(activeEditablePayload.id)}` : ''}`
+            : 'unknown';
+          throw new Error(`No active element is editable (active=${activeDescriptor})`);
         }
-      };
 
-      try {
-        await CdpBrowserAutomationService.runCdpTypingSequence({
-          text,
-          clearBeforeType: shouldClear,
-          pressEnter,
-          specialKeys,
-          dispatchKeyEvent,
-        });
-
-        return {
-          success: true,
-          typedText: text,
-          typingMethod: 'cdp-dispatch',
-          tabId: resolvedTabId,
+        const dispatchKeyEvent = async (params: CdpDispatchKeyEventParams): Promise<void> => {
+          throwIfAbortRequested();
+          const result = await this.chromeExtensionService.dispatchKeyEvent({
+            tabId: resolvedTabId,
+            skipAvailabilityCheck: true,
+            ...params,
+          });
+          updateResolvedTabId(result.tabId);
+          if (!result.success) {
+            throw new Error(result.error || `Failed to dispatch CDP key event (${params.type})`);
+          }
         };
-      } catch (error) {
-        const cdpError = error instanceof Error ? error.message : String(error);
-        const canUseJsFallback = specialKeys.length === 0;
-        if (canUseJsFallback) {
-          this.chromeExtensionService.refreshAvailability();
-          return runJsTypingFallback(cdpError);
+        const resolvedTypingDelayMs = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
+        const keyDelayMs =
+          Number.isFinite(resolvedTypingDelayMs) && resolvedTypingDelayMs >= 0
+            ? resolvedTypingDelayMs
+            : 18;
+        const resolvedTypingJitterMs = Number(process.env.AGLIT_BROWSER_TYPING_JITTER_MS);
+        const keyDelayJitterMs =
+          Number.isFinite(resolvedTypingJitterMs) && resolvedTypingJitterMs >= 0
+            ? resolvedTypingJitterMs
+            : 16;
+
+        try {
+          await CdpBrowserAutomationService.runCdpTypingSequence({
+            text,
+            clearBeforeType: shouldClear,
+            pressEnter,
+            specialKeys,
+            throwIfCancelled: throwIfAbortRequested,
+            dispatchKeyEvent,
+            keyDelayMs,
+            keyDelayJitterMs,
+          });
+
+          return {
+            success: true,
+            typedText: text,
+            typingMethod: 'cdp-dispatch',
+            tabId: resolvedTabId,
+          };
+        } catch (error) {
+          const cdpError = error instanceof Error ? error.message : String(error);
+          return {
+            success: false,
+            error: cdpError || 'CDP typing failed',
+            typedText: text,
+            typingMethod: 'cdp-failed',
+            tabId: resolvedTabId,
+          };
         }
-        return {
-          success: false,
-          error: cdpError || 'CDP typing failed',
-          typedText: text,
-          typingMethod: 'cdp-failed',
-          tabId: resolvedTabId,
-        };
-      }
+      });
     }
     if (this.isDesktopAutomationSession(sessionId)) {
+      throwIfAbortRequested();
       return this.desktopProvider.type(sessionId, text, {
         pressEnter: options.pressEnter,
         clearBeforeType: options.clearBehavior === 'selectAllDelete',
@@ -3762,7 +3726,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const deltaX = Number(deltas.deltaX ?? 0);
       const deltaY = Number(deltas.deltaY ?? 0);
       if (extensionSession?.browserType === 'safari') {
-        const extensionWindowId = extensionSession.windowId ?? String(tabId);
+        const extensionWindowId = extensionSession.windowId ?? `ext-${sessionId}`;
         await this.executeJavaScript(extensionWindowId, `window.scrollBy(${deltaX}, ${deltaY});`, {
           tabId,
         });
@@ -3861,7 +3825,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     const extensionSession = this.getExtensionSession(sessionId);
     const rawWindowId = (windowId ?? extensionSession?.windowId ?? '').trim();
-    const normalizedWindowId = this.normalizeExtensionWindowId(rawWindowId);
+    const normalizedWindowId = this.normalizeExtensionTargetId(rawWindowId);
     const streamWindowId =
       (this.isNumericWindowId(normalizedWindowId) ? normalizedWindowId : undefined) ??
       (this.isNumericWindowId(extensionSession?.windowId) ? extensionSession?.windowId : undefined);
@@ -3892,6 +3856,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               skipAvailabilityCheck: true,
             });
       if (!screenshot.success || !screenshot.dataUrl) {
+        const normalizedError =
+          typeof screenshot.error === 'string' ? screenshot.error.toLowerCase() : '';
+        if (normalizedError.includes('screenshot skipped because the target tab is busy')) {
+          return;
+        }
         console.warn(
           `⚠️ [BrowserAutomationService] Extension live frame capture failed: ${
             screenshot.error || 'unknown error'
@@ -4327,6 +4296,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         if (sessionInfo?.url) {
           historyRecord.lastUrl = sessionInfo.url;
         }
+        if (sessionInfo?.title) {
+          historyRecord.lastTitle = sessionInfo.title;
+        }
       }
     }
 
@@ -4354,6 +4326,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           isActive,
           status: isActive ? 'active' : result.status,
           currentUrl: sessionInfo?.url || result.currentUrl,
+          currentTitle: sessionInfo?.title || result.currentTitle,
           runtime: 'chrome', // OSA uses native Chrome
         };
       }

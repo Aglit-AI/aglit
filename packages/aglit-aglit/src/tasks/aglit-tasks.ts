@@ -362,6 +362,52 @@ Data rules:
 3. Return the final deliverable package: concept, script, prompt, and publish checklist.`,
   }),
   createOnDemandCreateChatTask({
+    id: 'aglit-branding-assets-rollout-on-demand',
+    name: 'Aglit Branding Assets Rollout Task',
+    description:
+      'Regenerate Aglit branding assets from the repo scripts, verify icon propagation, and update external social/payment platform icons.',
+    agentId: 'aglit-lucas-agent',
+    categories: ['aglit', 'branding', 'assets', 'icons', 'on-demand'],
+    chatArguments: {
+      enable_autopilot: true,
+      await_final_message: true,
+      focus: true,
+    },
+    autoApproveTools: true,
+    message: `Run this Aglit branding rollout task end-to-end.
+
+Codebase location:
+- ~/Projects/aglit-ai
+
+Execution checklist:
+1. Regenerate all branding assets using the canonical script:
+   - node packages/types/scripts/generate-branding-assets.js
+2. If a new app icon or transparent icon source is provided, copy them into:
+   - packages/types/assets/branding/icon-source.png
+   - packages/types/assets/branding/icon-transparent.png
+   Then rerun:
+   - node packages/types/scripts/generate-branding-assets.js
+3. Verify the generated assets are propagated to desktop app, mobile app (iOS + Android assets), web app, favicon outputs, and browser extension icon folders.
+4. Return a concise summary of changed files and what was regenerated.
+5. Then update external brand icons (or attempt and report status) for:
+   - Stripe
+   - Instagram
+   - LinkedIn
+   - Facebook
+   - Reddit
+   - Discord
+   - TikTok
+6. External-account guardrail: for every platform, use the company account only (never personal accounts).
+7. Before changing any icon, explicitly verify the active page/profile is the Aglit company page/account (handle/name should match "aglit-ai" or "Aglit AI"). If it does not match, stop that platform update and report blocked-account-mismatch.
+8. For each external platform, report one status: updated, blocked-login, blocked-permission, blocked-account-mismatch, or skipped, with one-line next action when blocked.
+
+Return:
+1. Commands run.
+2. Local asset propagation verification summary.
+3. External platform status table for Stripe, Instagram, LinkedIn, Facebook, Reddit, Discord, and TikTok.
+4. Any follow-up manual steps still required.`,
+  }),
+  createOnDemandCreateChatTask({
     id: 'aglit-session-workflow-mining-on-demand',
     name: 'Aglit Session Workflow Mining Task',
     description:

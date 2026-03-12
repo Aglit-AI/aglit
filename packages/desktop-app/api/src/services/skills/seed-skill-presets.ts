@@ -458,19 +458,27 @@ Search query templates:
   }
 
   if (action === 'submit_prompt') {
-    return 'Submit the prompt only in the current composer and stop before waiting for full result rendering.';
+    return 'Stay on the current provider tab. Focus the composer by clicking the first matching editable target: `rich-textarea textarea`, `textarea`, `div[contenteditable="true"][aria-label*="prompt" i]`, `div[contenteditable="true"].ql-editor`, or `[contenteditable="true"][role="textbox"]`. Type once and verify the text stuck before submitting. Submit only with a real enabled control whose text or `aria-label` contains `send`, `run`, `submit`, or `create` and does not contain `stop`, `generating`, or `loading`. If the page is already generating, do not click the blue square / stop control; switch to `check_result`.';
   }
 
   if (action === 'check_result') {
-    return 'Inspect only the latest generation/response state and return ready vs inProgress plus best available result metadata.';
+    return 'Inspect only the latest generation/response state in the same tab. Return `ready=true` only when a final artifact is actually ready: a stable image/video/audio URL, a finished result card, or a visible download/export control. If a visible enabled control says `stop`, `stop generating`, or the page still says `generating`/`loading`, return `inProgress=true` and do not resubmit. Never click stop while checking status.';
   }
 
   if (action === 'download' || action === 'download_audio') {
-    return `Use the download flow: open the target result, trigger Download/Export from page controls, then call p1_browser action="download_file" when a direct URL is known and poll p1_browser action="check_download_progress" until completed.`;
+    return 'Use the download flow in the same finished result tab. Trigger a visible `Download`, `Export`, `Save`, or overflow-menu download control first. If a direct media URL is available, call p1_browser action="download_file" and poll p1_browser action="check_download_progress" until completed. For audio pages, if no direct URL is visible yet, click play once and poll `audio.currentSrc`, `audio.src`, or `audio source.src` before downloading.';
   }
 
   if (action === 'generate_image' || action === 'imagine') {
-    return `Submit one generation prompt in the active tab, wait for render completion, then collect result metadata and downloaded file path when the user asked for file output. For debuggable recovery, prefer granular steps when available: check_login -> upload_image -> submit_prompt -> check_result (poll check_result until ready).`;
+    return `Stay in one provider tab, submit one generation prompt, and keep checking that same tab until the final image is ready. Prefer the granular recovery path when available: check_login -> upload_image -> submit_prompt -> check_result (repeat check_result until ready). Do not click stop/generating controls during recovery. Only treat the run as complete when a real image artifact or download control is present, then download it if requested.`;
+  }
+
+  if (action === 'generate_video') {
+    return `Stay in one provider tab, submit one video-generation prompt, and keep checking that same tab until the final video is ready. Prefer the granular recovery path when available: check_login -> upload_image (when needed) -> submit_prompt -> check_result (repeat check_result until ready). Do not click stop/generating controls during recovery. Only treat the run as complete when a real video artifact or download control is present, then download it if requested.`;
+  }
+
+  if (action === 'generate_audio') {
+    return `Stay in one provider tab, submit one audio-generation prompt, and keep checking that same tab until the final audio is ready. Prefer the granular recovery path when available: check_login -> upload_image/upload_audio when needed -> submit_prompt -> check_result (repeat check_result until ready). Do not click stop/generating controls during recovery. Only treat the run as complete when a real audio artifact or download/export control is present, then download it if requested.`;
   }
 
   if (action === 'attach_image') {
@@ -604,7 +612,7 @@ Search text templates:
   }
 
   if (action === 'generate_song' || action === 'generate_from_audio' || action === 'extend_song') {
-    return 'Submit the generation job once, wait for completion indicators, and return the generated track metadata.';
+    return 'Submit the generation job once in the current tab, then stay on that same tab and watch for a genuinely new result card or song page. Capture the pre-submit song IDs first when possible so you can distinguish the new result from older library items. If generation is still running, use status checks instead of resubmitting. Return generated track metadata only after the new song is clearly finished and ready for playback/download.';
   }
 
   if (action === 'remix_song' || action === 'edit_song') {

@@ -8,9 +8,12 @@
  */
 
 import { CallToolResult } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as path from 'path';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { LocalToolsProviderService, CustomToolApiModel } from '../../local-tools-provider-service';
 import { ToolMetricsService, ToolMetricsSummary } from '../../tool-metrics-service';
+import { PathManager } from '../../../../utils/path-manager';
 
 export const CUSTOM_TOOL_ID = 'p1_custom';
 
@@ -18,6 +21,7 @@ type Action = 'describe' | 'invoke' | 'get_schema';
 const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
 const IMAGE_TO_3D_CHATGPT_BOOST = 1000;
 const IMAGE_TO_3D_MESHY_BOOST = 900;
+const DEFAULT_INVOKE_INLINE_LIMIT_BYTES = 12 * 1024;
 
 const stripToolExecutionIdSuffix = (value: string): string =>
   value.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
@@ -56,6 +60,110 @@ const buildCustomWebBrowserFallbackHint = (params: {
     return `${params.continuationHint} Then use p1_browser to finish from the current page rather than restarting.`;
   }
   return 'Fallback: use p1_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of immediately retrying the same custom tool call.';
+};
+
+const getInvokeInlineLimitBytes = (): number => {
+  const raw = Number(process.env.AGLIT_CUSTOM_TOOL_INVOKE_INLINE_LIMIT_BYTES);
+  if (!Number.isFinite(raw) || raw < 1024) {
+    return DEFAULT_INVOKE_INLINE_LIMIT_BYTES;
+  }
+  return Math.trunc(raw);
+};
+
+const estimateJsonBytes = (value: unknown): number => {
+  try {
+    return Buffer.byteLength(JSON.stringify(value), 'utf8');
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+};
+
+const sanitizeToken = (value: string): string => value.replace(/[^a-z0-9_.-]/gi, '_');
+
+const resolveSessionFullResponseDir = (context?: ToolExecutionContext): string | null => {
+  const agentId = context?.agentId?.trim();
+  const sessionId = context?.sessionId?.trim();
+  if (!agentId || !sessionId) {
+    return null;
+  }
+  return path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'tool-use',
+    'full-response'
+  );
+};
+
+const persistInvokePayload = async (
+  invokeOutput: Record<string, unknown>,
+  rawToolResult: CallToolResult,
+  context?: ToolExecutionContext
+): Promise<string | null> => {
+  const targetDir = resolveSessionFullResponseDir(context);
+  if (!targetDir) {
+    return null;
+  }
+
+  try {
+    await fs.promises.mkdir(targetDir, { recursive: true });
+    const executionToken = sanitizeToken(context?.id || `${Date.now()}`);
+    const filePath = path.join(targetDir, `${executionToken}.custom-invoke-output.json`);
+    await fs.promises.writeFile(
+      filePath,
+      JSON.stringify(
+        {
+          storedAt: new Date().toISOString(),
+          executionId: context?.id,
+          sessionId: context?.sessionId,
+          agentId: context?.agentId,
+          invokeOutput,
+          rawToolResult,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    return filePath;
+  } catch (error) {
+    console.warn('[CustomTool] Failed to persist invoke payload:', error);
+    return null;
+  }
+};
+
+const pickCompactResultFields = (result: unknown): Record<string, unknown> | null => {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return null;
+  }
+  const record = result as Record<string, unknown>;
+  const picked: Record<string, unknown> = {};
+  const keysToKeep = [
+    'success',
+    'ready',
+    'needsUserAction',
+    'reason',
+    'message',
+    'error',
+    'tabId',
+    'windowId',
+    'downloadedFilePath',
+    'downloadedImagePath',
+    'downloadedVideoPath',
+    'downloadedAudioPath',
+    'downloadedSongPath',
+    'downloadPath',
+    'filePath',
+    'outputFile',
+  ];
+  for (const key of keysToKeep) {
+    if (Object.prototype.hasOwnProperty.call(record, key)) {
+      picked[key] = record[key];
+    }
+  }
+  return Object.keys(picked).length > 0 ? picked : null;
 };
 
 interface ParameterInfo {
@@ -437,7 +545,32 @@ export class CustomTool {
       try {
         parsedResult = JSON.parse(resultText);
       } catch {
-        parsedResult = resultText;
+        // If the text was truncated by the output size limiter, attempt to recover
+        // the full result from the stored file referenced in the truncation notice.
+        const fullOutputMatch = resultText.match(/📁 Full output: (.+?)(?:\n|$)/);
+        const fullOutputPath = fullOutputMatch?.[1]?.trim();
+        let recovered = false;
+        if (fullOutputPath) {
+          try {
+            const fullRaw = await fs.promises.readFile(fullOutputPath, 'utf-8');
+            const fullRecord = JSON.parse(fullRaw);
+            // The stored file is a CallToolResult; extract the text content.
+            const fullContent = fullRecord?.content;
+            const fullText =
+              Array.isArray(fullContent) && fullContent[0]?.type === 'text'
+                ? fullContent[0].text
+                : undefined;
+            if (typeof fullText === 'string') {
+              parsedResult = JSON.parse(fullText);
+              recovered = true;
+            }
+          } catch {
+            // Fall through to raw string fallback
+          }
+        }
+        if (!recovered) {
+          parsedResult = resultText;
+        }
       }
 
       const metaRecord =
@@ -498,11 +631,39 @@ export class CustomTool {
         invokeOutput.nextStepHint = recoveryHint;
       }
 
+      const inlineLimitBytes = getInvokeInlineLimitBytes();
+      const outputFile = await persistInvokePayload(invokeOutput, result, context);
+      const invokeOutputBytes = estimateJsonBytes(invokeOutput);
+      let finalInvokeOutput: Record<string, unknown> = invokeOutput;
+      if (invokeOutputBytes > inlineLimitBytes) {
+        finalInvokeOutput = {
+          action: 'invoke',
+          success: !invokeFailed,
+          toolId: toolName,
+          ...(outputFile ? { outputFile } : {}),
+          ...(recoveryHint ? { nextStepHint: recoveryHint } : {}),
+          result: pickCompactResultFields(parsedResult) ?? {
+            message: 'Result omitted from inline tool output due to size. Use outputFile.',
+          },
+          ...(invokeFailed
+            ? { error: typeof resultText === 'string' ? resultText.slice(0, 400) : 'invoke failed' }
+            : {}),
+          resultTruncated: true,
+          inlineLimitBytes,
+          resultBytes: invokeOutputBytes,
+        };
+      } else if (outputFile) {
+        finalInvokeOutput = {
+          ...invokeOutput,
+          outputFile,
+        };
+      }
+
       return {
         content: [
           {
             type: 'text',
-            text: JSON.stringify(invokeOutput, null, 2),
+            text: JSON.stringify(finalInvokeOutput, null, 2),
           },
         ],
         isError: invokeFailed,

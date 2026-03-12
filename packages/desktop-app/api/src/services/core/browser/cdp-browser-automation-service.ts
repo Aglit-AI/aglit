@@ -177,6 +177,8 @@ export class CdpBrowserAutomationService {
     processEscapeSequences?: (value: string) => string;
     pressEnter?: boolean;
     specialKeys?: string[];
+    maxTextChunkLength?: number;
+    throwIfCancelled?: () => void;
   }): Promise<void> {
     const {
       segments,
@@ -185,45 +187,58 @@ export class CdpBrowserAutomationService {
       processEscapeSequences,
       pressEnter = false,
       specialKeys = [],
+      maxTextChunkLength = Number.POSITIVE_INFINITY,
+      throwIfCancelled,
     } = options;
 
     let pendingTextBuffer = '';
     const flushPendingText = async (): Promise<void> => {
       if (!pendingTextBuffer) return;
+      throwIfCancelled?.();
       await onTypeTextChunk(pendingTextBuffer);
       pendingTextBuffer = '';
     };
 
     for (const segment of segments) {
+      throwIfCancelled?.();
       if (segment.type === 'text') {
         const processedText = processEscapeSequences
           ? processEscapeSequences(segment.value)
           : segment.value;
 
         for (const char of processedText) {
+          throwIfCancelled?.();
           if (char === '\n' || char === '\r') {
             await flushPendingText();
+            throwIfCancelled?.();
             await onPressKey('Enter');
           } else if (char === '\t') {
             await flushPendingText();
+            throwIfCancelled?.();
             await onPressKey('Tab');
           } else {
             pendingTextBuffer += char;
+            if (pendingTextBuffer.length >= maxTextChunkLength) {
+              await flushPendingText();
+            }
           }
         }
         continue;
       }
 
       await flushPendingText();
+      throwIfCancelled?.();
       await onPressKey(segment.chord);
     }
 
     await flushPendingText();
 
     if (pressEnter) {
+      throwIfCancelled?.();
       await onPressKey('Enter');
     }
     for (const key of specialKeys) {
+      throwIfCancelled?.();
       await onPressKey(key);
     }
   }
@@ -235,6 +250,7 @@ export class CdpBrowserAutomationService {
     onAfterInputChar?: (char: string) => Promise<void>;
     pressEnter?: boolean;
     specialKeys?: string[];
+    throwIfCancelled?: () => void;
   }): Promise<void> {
     const {
       text,
@@ -243,16 +259,19 @@ export class CdpBrowserAutomationService {
       onAfterInputChar,
       pressEnter = false,
       specialKeys = [],
+      throwIfCancelled,
     } = options;
 
     let previousWasCarriageReturn = false;
     for (const char of Array.from(text)) {
+      throwIfCancelled?.();
       if (char === '\n' && previousWasCarriageReturn) {
         previousWasCarriageReturn = false;
         continue;
       }
 
       if (char === '\r' || char === '\n') {
+        throwIfCancelled?.();
         await onPressKey('Enter');
         previousWasCarriageReturn = char === '\r';
         if (onAfterInputChar) await onAfterInputChar(char);
@@ -261,19 +280,23 @@ export class CdpBrowserAutomationService {
 
       previousWasCarriageReturn = false;
       if (char === '\t') {
+        throwIfCancelled?.();
         await onPressKey('Tab');
         if (onAfterInputChar) await onAfterInputChar(char);
         continue;
       }
 
+      throwIfCancelled?.();
       await onTypeCharacter(char);
       if (onAfterInputChar) await onAfterInputChar(char);
     }
 
     if (pressEnter) {
+      throwIfCancelled?.();
       await onPressKey('Enter');
     }
     for (const key of specialKeys) {
+      throwIfCancelled?.();
       await onPressKey(key);
     }
   }
@@ -285,6 +308,11 @@ export class CdpBrowserAutomationService {
     pressEnter?: boolean;
     specialKeys?: string[];
     processEscapeSequences?: (value: string) => string;
+    keyDelayMs?: number;
+    keyDelayJitterMs?: number;
+    random?: () => number;
+    sleep?: (delayMs: number) => Promise<void>;
+    throwIfCancelled?: () => void;
   }): Promise<void> {
     const {
       text,
@@ -293,11 +321,18 @@ export class CdpBrowserAutomationService {
       pressEnter = false,
       specialKeys = [],
       processEscapeSequences,
+      keyDelayMs = 0,
+      keyDelayJitterMs = 0,
+      random = Math.random,
+      sleep = this.defaultSleep,
+      throwIfCancelled,
     } = options;
 
     if (clearBeforeType) {
+      throwIfCancelled?.();
       const selectAllChord = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
       await this.pressKeyViaCdp(selectAllChord, dispatchKeyEvent);
+      throwIfCancelled?.();
       await this.pressKeyViaCdp('Backspace', dispatchKeyEvent);
     }
 
@@ -310,10 +345,19 @@ export class CdpBrowserAutomationService {
       processEscapeSequences,
       pressEnter,
       specialKeys,
+      throwIfCancelled,
+      maxTextChunkLength: 1,
       onTypeTextChunk: async textChunk => {
-        await this.typeTextChunkViaCdp(textChunk, dispatchKeyEvent);
+        await this.typeTextChunkViaCdp(textChunk, dispatchKeyEvent, {
+          keyDelayMs,
+          keyDelayJitterMs,
+          random,
+          sleep,
+          throwIfCancelled,
+        });
       },
       onPressKey: async key => {
+        throwIfCancelled?.();
         await this.pressKeyViaCdp(key, dispatchKeyEvent);
       },
     });
@@ -446,9 +490,31 @@ export class CdpBrowserAutomationService {
 
   private static async typeTextChunkViaCdp(
     textChunk: string,
-    dispatchKeyEvent: (params: CdpDispatchKeyEventParams) => Promise<void>
+    dispatchKeyEvent: (params: CdpDispatchKeyEventParams) => Promise<void>,
+    options?: {
+      keyDelayMs?: number;
+      keyDelayJitterMs?: number;
+      random?: () => number;
+      sleep?: (delayMs: number) => Promise<void>;
+      throwIfCancelled?: () => void;
+    }
   ): Promise<void> {
+    const keyDelayMsValue = options?.keyDelayMs;
+    const keyDelayMs =
+      typeof keyDelayMsValue === 'number' && Number.isFinite(keyDelayMsValue)
+        ? Math.max(0, keyDelayMsValue)
+        : 0;
+    const keyDelayJitterMsValue = options?.keyDelayJitterMs;
+    const keyDelayJitterMs =
+      typeof keyDelayJitterMsValue === 'number' && Number.isFinite(keyDelayJitterMsValue)
+        ? Math.max(0, keyDelayJitterMsValue)
+        : 0;
+    const random = typeof options?.random === 'function' ? options.random : Math.random;
+    const sleep = typeof options?.sleep === 'function' ? options.sleep : this.defaultSleep;
+    const throwIfCancelled = options?.throwIfCancelled;
+
     for (const char of Array.from(textChunk)) {
+      throwIfCancelled?.();
       const codePoint = char.codePointAt(0);
       const keyCode = typeof codePoint === 'number' && codePoint <= 65535 ? codePoint : 0;
       // Send full key lifecycle so spreadsheet/grid apps receive keydown/keyup, not just text insertion.
@@ -474,6 +540,42 @@ export class CdpBrowserAutomationService {
         windowsVirtualKeyCode: keyCode,
         nativeVirtualKeyCode: keyCode,
       });
+
+      const interKeyDelayMs = this.resolveInterKeyDelayMs({
+        keyDelayMs,
+        keyDelayJitterMs,
+        random,
+      });
+      if (interKeyDelayMs > 0) {
+        throwIfCancelled?.();
+        await sleep(interKeyDelayMs);
+      }
     }
+  }
+
+  private static resolveInterKeyDelayMs(options: {
+    keyDelayMs: number;
+    keyDelayJitterMs: number;
+    random: () => number;
+  }): number {
+    const { keyDelayMs, keyDelayJitterMs, random } = options;
+    if (keyDelayMs <= 0 && keyDelayJitterMs <= 0) {
+      return 0;
+    }
+    if (keyDelayJitterMs <= 0) {
+      return keyDelayMs;
+    }
+    const entropy = random();
+    const normalizedEntropy = Number.isFinite(entropy)
+      ? Math.max(0, Math.min(0.999999, entropy))
+      : 0;
+    return keyDelayMs + Math.floor(normalizedEntropy * (keyDelayJitterMs + 1));
+  }
+
+  private static async defaultSleep(delayMs: number): Promise<void> {
+    if (!(delayMs > 0)) {
+      return;
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, delayMs));
   }
 }

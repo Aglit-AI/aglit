@@ -13,7 +13,11 @@ import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
-import { resolveToolDisplayName, resolveToolOperationLabel } from './utils/toolDisplay';
+import {
+  doesExecutionMatchPendingApproval,
+  resolveToolDisplayName,
+  resolveToolOperationLabel,
+} from './utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 import { resolveToolReason } from './utils/toolReason';
 
@@ -369,8 +373,27 @@ export const AssistantReasoningTimeline = memo(
               ? computeClickOverlay(args, preview.frame)
               : null;
           const toolReason = resolveToolReason(tool);
+          const isPendingApprovalMatch = doesExecutionMatchPendingApproval(
+            tool,
+            pendingToolApproval
+          );
+          const normalizedExecutionToolId = normalizeToolIdentifier(tool.toolName ?? '');
+          const normalizedPendingToolId = normalizeToolIdentifier(
+            pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
+          );
+          const usePendingBrowserContext =
+            normalizedExecutionToolId === 'p1_browser' &&
+            normalizedPendingToolId === 'p1_browser' &&
+            pendingToolApproval?.status === 'pending';
+          const pendingContextForDisplay =
+            isPendingApprovalMatch || usePendingBrowserContext
+              ? (pendingToolApproval ?? null)
+              : null;
           const baseToolDisplayName =
-            resolveToolDisplayName(tool) || tool.displayName || tool.toolName || 'Tool';
+            resolveToolDisplayName(tool, pendingContextForDisplay) ||
+            tool.displayName ||
+            tool.toolName ||
+            'Tool';
           const operationLabel = resolveToolOperationLabel(tool);
           const toolDisplayName = operationLabel
             ? `${baseToolDisplayName}: ${operationLabel}`
@@ -454,7 +477,13 @@ export const AssistantReasoningTimeline = memo(
         }
         return a.key.localeCompare(b.key);
       });
-    }, [messagesSignature, liveStreamsSignature, resolveStreamCandidate, findStreamByExecutionId]);
+    }, [
+      messagesSignature,
+      liveStreamsSignature,
+      pendingToolApproval,
+      resolveStreamCandidate,
+      findStreamByExecutionId,
+    ]);
 
     const containerClassName = className
       ? `max-h-[70vh] overflow-y-auto pr-1 ${className}`

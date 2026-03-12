@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceModel';
 
 const STORAGE_KEY = 'aglit-active-access';
 
@@ -13,6 +14,7 @@ export interface ActiveAglitAccess {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
   activatedAt: number;

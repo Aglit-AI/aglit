@@ -107,6 +107,11 @@ Defaults to requiring approval when omitted.
 values (e.g., darwin, win32, linux). Actions not matching the current OS are
 omitted from schemas returned by list-tools.
 
+`x_aglit_ai_action_presentation` provides per-app, per-action UI presentation overrides
+with optional OS splits. Use this to set action-specific display names, action labels,
+resolved tool IDs, app IDs, and app icon hints that downstream clients can render in
+tool pills and timelines.
+
 ## Generated Files
 
 These source files are used to generate:

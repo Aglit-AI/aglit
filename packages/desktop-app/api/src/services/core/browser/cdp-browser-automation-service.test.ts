@@ -1,0 +1,68 @@
+/// <reference types="jest" />
+
+import { CdpBrowserAutomationService } from './cdp-browser-automation-service';
+
+describe('CdpBrowserAutomationService', () => {
+  it('dispatches full per-character key lifecycle in order', async () => {
+    const events: string[] = [];
+
+    await CdpBrowserAutomationService.runCdpTypingSequence({
+      text: 'ab',
+      dispatchKeyEvent: async params => {
+        events.push(`${params.type}:${params.key}:${params.text ?? ''}`);
+      },
+      keyDelayMs: 0,
+      keyDelayJitterMs: 0,
+    });
+
+    expect(events).toEqual([
+      'rawKeyDown:a:',
+      'char:a:a',
+      'keyUp:a:',
+      'rawKeyDown:b:',
+      'char:b:b',
+      'keyUp:b:',
+    ]);
+  });
+
+  it('applies inter-key delays with jitter during per-character typing', async () => {
+    const delays: number[] = [];
+
+    await CdpBrowserAutomationService.runCdpTypingSequence({
+      text: 'abc',
+      dispatchKeyEvent: async () => undefined,
+      keyDelayMs: 7,
+      keyDelayJitterMs: 3,
+      random: () => 0.5,
+      sleep: async delayMs => {
+        delays.push(delayMs);
+      },
+    });
+
+    expect(delays).toEqual([9, 9, 9]);
+  });
+
+  it('stops typing when cancellation is requested mid-sequence', async () => {
+    const events: string[] = [];
+    let cancelled = false;
+
+    await expect(
+      CdpBrowserAutomationService.runCdpTypingSequence({
+        text: 'ab',
+        dispatchKeyEvent: async params => {
+          events.push(`${params.type}:${params.key}`);
+          if (events.length >= 3) {
+            cancelled = true;
+          }
+        },
+        throwIfCancelled: () => {
+          if (cancelled) {
+            throw new Error('cancelled');
+          }
+        },
+      })
+    ).rejects.toThrow('cancelled');
+
+    expect(events).toEqual(['rawKeyDown:a', 'char:a', 'keyUp:a']);
+  });
+});

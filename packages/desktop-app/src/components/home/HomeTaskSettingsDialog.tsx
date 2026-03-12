@@ -390,7 +390,7 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
       />
       <SectionCard
         title="Scheduled"
-        description="Set a time-based schedule and whether missed runs should execute when the laptop is available."
+        description="Set a time-based schedule. Optionally catch up missed runs when this laptop is available again."
       >
         <div className="space-y-3">
           <label className="flex items-center gap-2 text-[13px] text-slate-200">
@@ -403,64 +403,66 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
             Enable scheduled runs
           </label>
           {timeTriggerEnabled ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <select
-                value={timeFrequency}
-                onChange={event => setTimeFrequency(event.target.value as TimeBasedTaskFrequency)}
-                className={inputClassName}
-              >
-                <option value="once">Once</option>
-                <option value="hourly">Hourly</option>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="monthly">Monthly</option>
-                <option value="custom">Custom cron</option>
-              </select>
-              <input
-                type="date"
-                value={startDate}
-                onChange={event => setStartDate(event.target.value)}
-                className={inputClassName}
-              />
-              <input
-                type="time"
-                value={timeOfDay}
-                onChange={event => setTimeOfDay(event.target.value)}
-                className={inputClassName}
-              />
-              <input
-                value={timezone}
-                onChange={event => setTimezone(event.target.value)}
-                className={inputClassName}
-                placeholder="America/Los_Angeles"
-              />
-              {timeFrequency === 'weekly' ? (
-                <input
-                  value={daysOfWeek}
-                  onChange={event => setDaysOfWeek(event.target.value)}
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <select
+                  value={timeFrequency}
+                  onChange={event => setTimeFrequency(event.target.value as TimeBasedTaskFrequency)}
                   className={inputClassName}
-                  placeholder="0,1,2"
-                />
-              ) : null}
-              {timeFrequency === 'custom' ? (
+                >
+                  <option value="once">Once</option>
+                  <option value="hourly">Hourly</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="custom">Custom cron</option>
+                </select>
                 <input
-                  value={cronExpression}
-                  onChange={event => setCronExpression(event.target.value)}
+                  type="date"
+                  value={startDate}
+                  onChange={event => setStartDate(event.target.value)}
                   className={inputClassName}
-                  placeholder="0 6 * * *"
                 />
-              ) : null}
-            </div>
+                <input
+                  type="time"
+                  value={timeOfDay}
+                  onChange={event => setTimeOfDay(event.target.value)}
+                  className={inputClassName}
+                />
+                <input
+                  value={timezone}
+                  onChange={event => setTimezone(event.target.value)}
+                  className={inputClassName}
+                  placeholder="America/Los_Angeles"
+                />
+                {timeFrequency === 'weekly' ? (
+                  <input
+                    value={daysOfWeek}
+                    onChange={event => setDaysOfWeek(event.target.value)}
+                    className={inputClassName}
+                    placeholder="0,1,2"
+                  />
+                ) : null}
+                {timeFrequency === 'custom' ? (
+                  <input
+                    value={cronExpression}
+                    onChange={event => setCronExpression(event.target.value)}
+                    className={inputClassName}
+                    placeholder="0 6 * * *"
+                  />
+                ) : null}
+              </div>
+              <label className="flex items-center gap-2 text-[13px] text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={runOnNextAvailability}
+                  onChange={event => setRunOnNextAvailability(event.target.checked)}
+                  className="h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400"
+                />
+                Run missed schedules next time this laptop is available
+              </label>
+            </>
           ) : null}
-          <label className="flex items-center gap-2 text-[13px] text-slate-200">
-            <input
-              type="checkbox"
-              checked={runOnNextAvailability}
-              onChange={event => setRunOnNextAvailability(event.target.checked)}
-              className="h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400"
-            />
-            Run next time this laptop is available
-          </label>
         </div>
       </SectionCard>
       <SectionCard title="Webhook" description="Enter one webhook event type per line.">

@@ -91,6 +91,8 @@ import {
   normalizeAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../../utils/tool-action-allowlist';
+import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
+import { getAppIconBase64 } from '../core/window/window-management-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -130,7 +132,7 @@ const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
   gemini: 'Gemini CLI',
 };
 const LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS = [
-  'Use {provider} (not another provider) to create a website about potatoes in a fresh local project folder, build a polished homepage with a hero section and potato fact cards, then launch the local dev server, open localhost in a browser, and keep it running so I can preview it.',
+  'Use {provider} to create a website about potatoes in a fresh local project folder, build a polished homepage with a hero section and potato fact cards, then launch the local dev server, open localhost in a browser, and keep it running so I can preview it.',
   'Use {provider} to scaffold and implement a potato-themed website with a modern layout, at least three interactive sections, and clean styling, then run it locally, open the localhost URL in the browser for me, and leave the dev server active.',
 ] as const;
 const ROOT_AGENT_DYNAMIC_LOCAL_DEV_PROMPT_TAGS = ['hero', 'local_dev', 'provider_cli_suggestion'];
@@ -185,6 +187,140 @@ const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | 
   } catch {
     return null;
   }
+};
+
+type ToolActionPresentationOverride = {
+  displayName?: string;
+  actionLabel?: string;
+  appIcon?: string;
+  appId?: string;
+  resolvedToolId?: string;
+  desktopAppleBundleId?: string;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const getCaseInsensitiveRecordValue = (
+  record: Record<string, unknown>,
+  key: string
+): unknown | null => {
+  const normalizedKey = key.trim().toLowerCase();
+  if (!normalizedKey) {
+    return null;
+  }
+  for (const [entryKey, entryValue] of Object.entries(record)) {
+    if (entryKey.trim().toLowerCase() === normalizedKey) {
+      return entryValue;
+    }
+  }
+  return null;
+};
+
+const coerceActionPresentationOverride = (
+  value: unknown
+): ToolActionPresentationOverride | null => {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const displayName = normalizeOptionalString(value.displayName);
+  const actionLabel = normalizeOptionalString(value.actionLabel);
+  const appIcon = normalizeOptionalString(value.appIcon);
+  const appId = normalizeOptionalString(value.appId);
+  const resolvedToolId = normalizeOptionalString(value.resolvedToolId);
+  const desktopAppleBundleId = normalizeOptionalString(value.desktopAppleBundleId);
+  if (
+    !displayName &&
+    !actionLabel &&
+    !appIcon &&
+    !appId &&
+    !resolvedToolId &&
+    !desktopAppleBundleId
+  ) {
+    return null;
+  }
+  return {
+    ...(displayName ? { displayName } : {}),
+    ...(actionLabel ? { actionLabel } : {}),
+    ...(appIcon ? { appIcon } : {}),
+    ...(appId ? { appId } : {}),
+    ...(resolvedToolId ? { resolvedToolId } : {}),
+    ...(desktopAppleBundleId ? { desktopAppleBundleId } : {}),
+  };
+};
+
+const getOfficeAppActionPresentation = (
+  args: Record<string, any>,
+  platform: NodeJS.Platform
+): ToolActionPresentationOverride | null => {
+  if (!isRecord(args) || args.tool !== 'app') {
+    return null;
+  }
+
+  const nestedArgs = isRecord(args.args) ? (args.args as Record<string, unknown>) : null;
+  const app = normalizeOptionalString(args.app) ?? normalizeOptionalString(nestedArgs?.app);
+  const action = normalizeOptionalString(args.action);
+  if (!app || !action) {
+    return null;
+  }
+
+  const inputSchema = getToolSchema('p1_office')?.inputSchema as
+    | Record<string, unknown>
+    | undefined;
+  if (!isRecord(inputSchema) || !Array.isArray(inputSchema.oneOf)) {
+    return null;
+  }
+
+  let actionSchema: Record<string, unknown> | null = null;
+  for (const variant of inputSchema.oneOf) {
+    if (!isRecord(variant)) {
+      continue;
+    }
+    const properties = isRecord(variant.properties) ? variant.properties : null;
+    const toolSchema = properties && isRecord(properties.tool) ? properties.tool : null;
+    if (toolSchema?.const === 'app') {
+      actionSchema =
+        properties && isRecord(properties.action)
+          ? (properties.action as Record<string, unknown>)
+          : null;
+      break;
+    }
+  }
+  if (!actionSchema) {
+    return null;
+  }
+
+  const presentationMapRaw = actionSchema[ACTION_PRESENTATION_EXTENSION];
+  if (!isRecord(presentationMapRaw)) {
+    return null;
+  }
+
+  const appEntry = getCaseInsensitiveRecordValue(presentationMapRaw, app);
+  if (!isRecord(appEntry)) {
+    return null;
+  }
+
+  const actionEntry = getCaseInsensitiveRecordValue(appEntry, action);
+  if (!actionEntry) {
+    return null;
+  }
+
+  const platformKey = platform.toLowerCase();
+  if (isRecord(actionEntry)) {
+    const platformEntry =
+      getCaseInsensitiveRecordValue(actionEntry, platformKey) ??
+      getCaseInsensitiveRecordValue(actionEntry, 'default') ??
+      getCaseInsensitiveRecordValue(actionEntry, 'all');
+    if (platformEntry) {
+      const scoped = coerceActionPresentationOverride(platformEntry);
+      if (scoped) {
+        return scoped;
+      }
+    }
+    return coerceActionPresentationOverride(actionEntry);
+  }
+
+  return null;
 };
 
 const toolListIncludesIdentifier = (
@@ -648,7 +784,7 @@ const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
   parsedDeferredRecoveryTimeout ?? DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS;
 const GEMINI_MIN_TOOL_DURATION_MS = 2_000;
 const GEMINI_PRO_STATUS_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
-const DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS = 15_000;
+const DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS = 8_000;
 const DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 120_000;
 const MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 180_000;
 
@@ -770,6 +906,66 @@ export class AgentManagementService {
 
   public setAgentLearningService(service: AgentLearningService): void {
     this.agentLearningService = service;
+  }
+
+  private async applySchemaActionPresentation(params: {
+    toolName: string;
+    args: Record<string, any>;
+    displayName: string;
+    resolvedToolId: string;
+    appIcon: string | null;
+  }): Promise<{
+    displayName: string;
+    resolvedToolId: string;
+    appIcon: string | null;
+    actionLabel: string | null;
+    appId: string | null;
+    desktopAppleBundleId: string | null;
+  }> {
+    const normalizedToolName = normalizeToolIdentifier(params.toolName);
+    if (normalizedToolName !== 'p1_office') {
+      return {
+        displayName: params.displayName,
+        resolvedToolId: params.resolvedToolId,
+        appIcon: params.appIcon,
+        actionLabel: null,
+        appId: null,
+        desktopAppleBundleId: null,
+      };
+    }
+
+    const actionPresentation = getOfficeAppActionPresentation(params.args, process.platform);
+    if (!actionPresentation) {
+      return {
+        displayName: params.displayName,
+        resolvedToolId: params.resolvedToolId,
+        appIcon: params.appIcon,
+        actionLabel: null,
+        appId: null,
+        desktopAppleBundleId: null,
+      };
+    }
+
+    let appIcon = params.appIcon;
+    if (!appIcon && actionPresentation.appIcon) {
+      appIcon = actionPresentation.appIcon;
+    }
+    if (!appIcon && actionPresentation.appId) {
+      try {
+        appIcon = normalizeOptionalString(await getAppIconBase64(actionPresentation.appId));
+      } catch {
+        // Best-effort icon lookup; retain null if unavailable.
+      }
+    }
+
+    return {
+      displayName: actionPresentation.displayName ?? params.displayName,
+      resolvedToolId: actionPresentation.resolvedToolId ?? params.resolvedToolId,
+      appIcon,
+      actionLabel: actionPresentation.actionLabel ?? null,
+      appId: actionPresentation.appId ?? null,
+      desktopAppleBundleId: actionPresentation.desktopAppleBundleId ?? null,
+    };
   }
 
   private async applySystemModel(agent: AgentConfig): Promise<AgentConfig> {
@@ -2560,9 +2756,6 @@ try {
     const defaultPhrases = Array.isArray(defaultAgent?.examplePhrases)
       ? (defaultAgent?.examplePhrases as Array<string | AgentExamplePhrase | null | undefined>)
       : [];
-    if (defaultPhrases.length === 0) {
-      return agent;
-    }
 
     const normalizePhrase = (value: unknown): string => {
       if (typeof value !== 'string') {
@@ -2607,10 +2800,6 @@ try {
       }
       fallbackTags.set(key, tags);
     });
-
-    if (fallbackTags.size === 0) {
-      return agent;
-    }
 
     const patchedPhrases: AgentExamplePhrase[] = [];
 
@@ -2707,20 +2896,52 @@ try {
 
   private detectInstalledLocalCodingProviders(): LocalCodingProvider[] {
     const providers: LocalCodingProvider[] = [];
-    const pushIfInstalled = (provider: LocalCodingProvider, resolver: () => string) => {
+    const hasCommandOnPath = (command: string): boolean => {
+      const normalized = command.trim();
+      if (!normalized) {
+        return false;
+      }
+      const locator = process.platform === 'win32' ? 'where' : 'which';
+      try {
+        const probe = spawnSync(locator, [normalized], {
+          encoding: 'utf8',
+          timeout: 3_000,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        return probe.status === 0;
+      } catch {
+        return false;
+      }
+    };
+
+    const pushIfInstalled = (
+      provider: LocalCodingProvider,
+      resolver: () => string,
+      fallbackCommands: string[]
+    ) => {
+      let installed = false;
       try {
         const resolved = resolver();
         if (typeof resolved === 'string' && resolved.trim().length > 0) {
-          providers.push(provider);
+          installed = true;
         }
       } catch {
         // Provider CLI path unresolved; treat as not installed.
       }
+
+      if (!installed) {
+        installed = fallbackCommands.some(command => hasCommandOnPath(command));
+      }
+
+      if (installed && !providers.includes(provider)) {
+        providers.push(provider);
+      }
     };
 
-    pushIfInstalled('codex', () => PathManager.getCodexCliPath());
-    pushIfInstalled('claude', () => PathManager.getClaudeCliPath());
-    pushIfInstalled('gemini', () => PathManager.getGeminiCliPath());
+    pushIfInstalled('codex', () => PathManager.getCodexCliPath(), ['codex']);
+    pushIfInstalled('claude', () => PathManager.getClaudeCliPath(), ['claude']);
+    pushIfInstalled('gemini', () => PathManager.getGeminiCliPath(), ['gemini']);
 
     return providers;
   }
@@ -4080,7 +4301,7 @@ try {
             toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
               ? args.x_aglit_tool_name.trim()
               : '';
-          const resolvedToolId =
+          let resolvedToolId =
             customToolId || (typeof tool.name === 'string' && tool.name ? tool.name : toolName);
           let toolDisplayName = tool.displayName || toolName;
           let pendingToolAppIcon =
@@ -4101,6 +4322,18 @@ try {
               // Fall back to the gateway display name if resolution fails.
             }
           }
+          const toolPresentation = await this.applySchemaActionPresentation({
+            toolName,
+            args,
+            displayName: toolDisplayName,
+            resolvedToolId,
+            appIcon: pendingToolAppIcon,
+          });
+          toolDisplayName = toolPresentation.displayName;
+          resolvedToolId = toolPresentation.resolvedToolId;
+          pendingToolAppIcon = toolPresentation.appIcon;
+          const pendingToolAppId =
+            toolPresentation.appId ?? toolPresentation.desktopAppleBundleId ?? null;
 
           const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
             agentId,
@@ -4139,6 +4372,7 @@ try {
             message: 'Session paused by user',
             approvalRequest: 'Session paused by user. Resume to continue.',
             ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
+            ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             pausedType: 'manual',
             manualActions: [
               { id: 'resume', label: 'Resume' },
@@ -4233,7 +4467,7 @@ try {
           toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
             ? args.x_aglit_tool_name.trim()
             : '';
-        const resolvedToolId =
+        let resolvedToolId =
           customToolId || (typeof tool.name === 'string' && tool.name ? tool.name : toolName);
         let toolDisplayName = tool.displayName || toolName;
         let pendingToolAppIcon =
@@ -4257,6 +4491,19 @@ try {
             // Fall back to the gateway display name if resolution fails.
           }
         }
+        const toolPresentation = await this.applySchemaActionPresentation({
+          toolName,
+          args,
+          displayName: toolDisplayName,
+          resolvedToolId,
+          appIcon: pendingToolAppIcon,
+        });
+        toolDisplayName = toolPresentation.displayName;
+        resolvedToolId = toolPresentation.resolvedToolId;
+        pendingToolAppIcon = toolPresentation.appIcon;
+        const pendingToolActionLabel = toolPresentation.actionLabel;
+        const pendingToolAppId =
+          toolPresentation.appId ?? toolPresentation.desktopAppleBundleId ?? null;
         const providedApprovalRequest =
           (typeof args.x_aglit_ai_approval_request === 'string'
             ? args.x_aglit_ai_approval_request.trim() || null
@@ -4324,6 +4571,7 @@ try {
           message: normalizedToolReason ?? undefined,
           approvalRequest,
           ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
+          ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
           ...streamIdentityHints,
         };
 
@@ -4343,6 +4591,8 @@ try {
             displayName: toolDisplayName,
             resolvedToolId,
             ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
+            ...(pendingToolActionLabel ? { actionLabel: pendingToolActionLabel } : {}),
+            ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
             hiddenFromConversation: false,
             isExecuting: false,
@@ -4534,6 +4784,9 @@ try {
       let toolWebsite = normalizeOptionalString(tool.website);
       let toolAppIcon =
         normalizeOptionalString(tool.appIcon) ?? resolveWebsiteFaviconUrl(toolWebsite);
+      let toolActionLabel: string | null = null;
+      let toolAppId: string | null = null;
+      let toolDesktopAppleBundleId: string | null = null;
       const customToolIdForMetadata =
         toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
           ? args.x_aglit_tool_name.trim()
@@ -4557,6 +4810,19 @@ try {
           // Fall back to gateway metadata if custom tool lookup fails.
         }
       }
+      const toolPresentation = await this.applySchemaActionPresentation({
+        toolName,
+        args,
+        displayName: toolDisplayName,
+        resolvedToolId: resolvedToolIdForMetadata,
+        appIcon: toolAppIcon,
+      });
+      toolDisplayName = toolPresentation.displayName;
+      resolvedToolIdForMetadata = toolPresentation.resolvedToolId;
+      toolAppIcon = toolPresentation.appIcon;
+      toolActionLabel = toolPresentation.actionLabel;
+      toolAppId = toolPresentation.appId;
+      toolDesktopAppleBundleId = toolPresentation.desktopAppleBundleId;
       const baseMetadata: Record<string, unknown> = {
         provider: 'mcp',
         agentId,
@@ -4566,12 +4832,23 @@ try {
         source: toolSource,
         displayName: toolDisplayName,
         resolvedToolId: resolvedToolIdForMetadata,
+        ...(toolActionLabel ? { actionLabel: toolActionLabel } : {}),
+        ...(toolAppId ? { appId: toolAppId } : {}),
+        ...(toolDesktopAppleBundleId ? { desktopAppleBundleId: toolDesktopAppleBundleId } : {}),
         ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
         ...(toolWebsite ? { website: toolWebsite } : {}),
         requiresApprovalConfigured: requiresApproval,
         requiresApproval: requiresRuntimeApproval,
         approvalStatus: approvalStatusForMetadata,
         ...(approvalBypassReason ? { approvalBypassReason } : {}),
+      };
+      const toolMetadataForLogs: Record<string, unknown> = {
+        resolvedToolId: resolvedToolIdForMetadata,
+        ...(toolActionLabel ? { actionLabel: toolActionLabel } : {}),
+        ...(toolAppId ? { appId: toolAppId } : {}),
+        ...(toolDesktopAppleBundleId ? { desktopAppleBundleId: toolDesktopAppleBundleId } : {}),
+        ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
+        ...(toolWebsite ? { website: toolWebsite } : {}),
       };
       baseMetadataForNonStreaming = baseMetadata;
 
@@ -4638,6 +4915,7 @@ try {
           timestamp: toolStartIso,
           hiddenFromConversation: hideToolExecutionFromConversation,
           displayName: toolDisplayName,
+          metadata: toolMetadataForLogs,
         });
       }
 
@@ -4736,7 +5014,7 @@ try {
             sessionId: requestSessionId,
             toolId: tool?.id || toolName,
             toolName,
-            toolDisplayName: tool?.displayName,
+            toolDisplayName: toolDisplayName,
             toolDescription: tool?.description,
             toolArgs: args,
             errorMessage: deferredErrorMessage,
@@ -4749,7 +5027,8 @@ try {
           void this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
             toolExecutionId,
             hiddenFromConversation: hideToolExecutionFromConversation,
-            displayName: tool?.displayName,
+            displayName: toolDisplayName,
+            metadata: toolMetadataForLogs,
           })
             .then(() => {
               const logMs = Date.now() - logStart;
@@ -4794,7 +5073,7 @@ try {
             sessionId: requestSessionId,
             toolId: tool.id || toolName,
             toolName,
-            toolDisplayName: tool.displayName,
+            toolDisplayName: toolDisplayName,
             toolDescription: tool.description,
             toolArgs: args,
             errorMessage: deferredErrorMessage,
@@ -4814,7 +5093,7 @@ try {
           const errorPayload = {
             id: toolExecutionId,
             toolName,
-            displayName: tool?.displayName ?? toolName,
+            displayName: toolDisplayName,
             arguments: args,
             result: null,
             isError: true,
@@ -4848,7 +5127,8 @@ try {
             toolExecutionId,
             message: deferredErrorMessage,
             hiddenFromConversation: hideToolExecutionFromConversation,
-            displayName: tool?.displayName,
+            displayName: toolDisplayName,
+            metadata: toolMetadataForLogs,
           }).catch(logError => {
             console.warn(
               '⚠️ [AgentManagementService] Failed to log errored tool execution:',
@@ -4895,6 +5175,8 @@ try {
         });
       }
 
+      this.throwIfSessionStopped(requestSessionId, 'Tool execution cancelled due to session stop');
+
       const cancellationController = this.registerActiveToolExecution(
         requestSessionId,
         toolExecutionId
@@ -4917,6 +5199,11 @@ try {
           : null;
 
       const executeToolPromise = (async (): Promise<CallToolResult> => {
+        this.throwIfSessionStopped(
+          requestSessionId,
+          'Tool execution cancelled due to session stop'
+        );
+
         // Use cached session config (already read at start of this request)
         const sessionConfig = cachedSessionConfig;
         let systemVisionProvider: string | undefined;
@@ -4969,8 +5256,8 @@ try {
               : systemVisionModel,
           timeoutMs: toolTimeoutMs ?? undefined,
           abortSignal,
-          displayName: tool.displayName,
-          toolId: tool.id,
+          displayName: toolDisplayName,
+          toolId: resolvedToolIdForMetadata,
         };
         // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
         //   toolName,
@@ -5248,7 +5535,7 @@ try {
           sessionId: requestSessionId,
           toolId: tool?.id || toolName,
           toolName,
-          toolDisplayName: tool?.displayName,
+          toolDisplayName: toolDisplayName,
           toolDescription: tool?.description,
           toolArgs: args,
           errorMessage,
@@ -5268,7 +5555,8 @@ try {
         void this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
           toolExecutionId,
           hiddenFromConversation: hideToolExecutionFromConversation,
-          displayName: tool.displayName,
+          displayName: toolDisplayName,
+          metadata: toolMetadataForLogs,
         })
           .then(() => {
             const logMs = Date.now() - logStart;
@@ -5298,7 +5586,7 @@ try {
       const resultWithExecutionId = this.addToolExecutionIdToResult(
         sanitizedResult,
         toolExecutionId,
-        tool.displayName
+        toolDisplayName
       );
       const resultWithReason = this.ensureToolReasonInResult(
         resultWithExecutionId,
@@ -5340,6 +5628,18 @@ try {
       }
 
       const errorMessage = error instanceof Error ? error.message : 'Failed to execute tool';
+      const toolDisplayNameForError =
+        normalizeOptionalString(
+          baseMetadataForNonStreaming
+            ? (baseMetadataForNonStreaming.displayName as string | null | undefined)
+            : null
+        ) ??
+        normalizeOptionalString(tool?.displayName) ??
+        toolName;
+      const toolMetadataForErrorLog =
+        baseMetadataForNonStreaming && typeof baseMetadataForNonStreaming === 'object'
+          ? ({ ...baseMetadataForNonStreaming } as Record<string, unknown>)
+          : undefined;
 
       await this.waitForMinimumToolDuration(toolStartTimeMs, geminiMinimumToolDurationMs);
 
@@ -5349,7 +5649,7 @@ try {
           sessionId: requestSessionId,
           toolId: tool.id || toolName,
           toolName,
-          toolDisplayName: tool.displayName,
+          toolDisplayName: toolDisplayNameForError,
           toolDescription: tool.description,
           toolArgs: args,
           errorMessage,
@@ -5366,11 +5666,19 @@ try {
           toolExecutionId,
           isExecuting: false,
         };
+        const resolvedErrorDisplayName =
+          normalizeOptionalString(
+            baseMetadataForNonStreaming
+              ? (baseMetadataForNonStreaming.displayName as string | null | undefined)
+              : null
+          ) ??
+          tool?.displayName ??
+          toolName;
 
         const errorPayload = {
           id: toolExecutionId,
           toolName,
-          displayName: tool?.displayName ?? toolName,
+          displayName: resolvedErrorDisplayName,
           arguments: args,
           result: null,
           isError: true,
@@ -5409,7 +5717,13 @@ try {
             args,
             sessionPath
           ),
-          displayName: tool?.displayName,
+          displayName:
+            normalizeOptionalString(
+              baseMetadataForNonStreaming
+                ? (baseMetadataForNonStreaming.displayName as string | null | undefined)
+                : null
+            ) ?? toolDisplayNameForError,
+          ...(toolMetadataForErrorLog ? { metadata: toolMetadataForErrorLog } : {}),
         }).catch(logError => {
           console.warn(
             '⚠️ [AgentManagementService] Failed to log errored tool execution:',
@@ -5459,10 +5773,35 @@ try {
       // Look up tool for display name
       const toolsProviderService = this.requireToolsProviderService();
       const tool = await toolsProviderService.findTool(toolName);
+      let toolDisplayName = normalizeOptionalString(tool?.displayName) ?? toolName;
+      let resolvedToolId = normalizeOptionalString(tool?.id) ?? toolName;
+      let toolAppIcon =
+        normalizeOptionalString(tool?.appIcon) ??
+        resolveWebsiteFaviconUrl(normalizeOptionalString(tool?.website));
+
+      const toolPresentation = await this.applySchemaActionPresentation({
+        toolName,
+        args,
+        displayName: toolDisplayName,
+        resolvedToolId,
+        appIcon: toolAppIcon,
+      });
+      toolDisplayName = toolPresentation.displayName;
+      resolvedToolId = toolPresentation.resolvedToolId;
+      toolAppIcon = toolPresentation.appIcon;
 
       await this.logToolExecution(agentId, toolName, args, result, sessionPath, {
         toolExecutionId: `remote-mcp-${crypto.randomUUID()}`,
-        displayName: tool?.displayName,
+        displayName: toolDisplayName,
+        metadata: {
+          resolvedToolId,
+          ...(toolPresentation.actionLabel ? { actionLabel: toolPresentation.actionLabel } : {}),
+          ...(toolPresentation.appId ? { appId: toolPresentation.appId } : {}),
+          ...(toolPresentation.desktopAppleBundleId
+            ? { desktopAppleBundleId: toolPresentation.desktopAppleBundleId }
+            : {}),
+          ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
+        },
       });
     } catch (error) {
       console.warn(
@@ -5823,6 +6162,19 @@ try {
       this.activeToolExecutions.delete(sessionId);
     }
     return cancelled;
+  }
+
+  private throwIfSessionStopped(
+    sessionId: string | undefined,
+    reason = 'Tool execution cancelled due to session stop'
+  ): void {
+    if (!sessionId) {
+      return;
+    }
+    if (!wasSessionUserCancelled(sessionId)) {
+      return;
+    }
+    throw new ToolExecutionCancelledError(reason);
   }
 
   private sanitizeToolResultForAgent(result: CallToolResult | null | undefined): CallToolResult {
@@ -6524,6 +6876,7 @@ try {
       timestamp: string;
       hiddenFromConversation?: boolean;
       displayName?: string;
+      metadata?: Record<string, unknown>;
     }
   ): Promise<void> {
     try {
@@ -6549,6 +6902,7 @@ try {
         agentId: agentId,
         mode: 'one-shot',
         isExecuting: true,
+        ...(options.metadata ?? {}),
         ...(options.displayName
           ? {
               displayName: options.displayName,
@@ -6608,6 +6962,7 @@ try {
       message?: string;
       hiddenFromConversation?: boolean;
       displayName?: string;
+      metadata?: Record<string, unknown>;
     }
   ): Promise<void> {
     try {
@@ -6699,6 +7054,7 @@ try {
         agentId: agentId,
         mode: 'one-shot',
         isExecuting: false,
+        ...(options?.metadata ?? {}),
         ...(resultAudioPath ? { audioPath: resultAudioPath } : {}),
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
@@ -7158,6 +7514,8 @@ try {
         });
       }
 
+      this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
+
       const cancellationController = this.registerActiveToolExecution(sessionId, toolExecutionId);
       const abortSignal = cancellationController?.signal;
       let abortListener: (() => void) | null = null;
@@ -7177,9 +7535,31 @@ try {
           : null;
 
       let tool: ProviderTool | null | undefined;
+      let approvedToolDisplayName = normalizeOptionalString(entry.displayName) ?? resolvedToolId;
+      let approvedToolAppIcon = normalizeOptionalString(entry.appIcon);
+      let approvedToolAppId = normalizeOptionalString(entry.appId);
+      let approvedToolMetadata: Record<string, unknown> = {
+        resolvedToolId,
+        ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
+        ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+      };
       try {
+        this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
+
         // Fetch tool metadata for display name
         tool = await toolsProviderService.findTool(resolvedToolId);
+        approvedToolDisplayName =
+          normalizeOptionalString(entry.displayName) ??
+          normalizeOptionalString(tool?.displayName) ??
+          resolvedToolId;
+        approvedToolAppIcon =
+          normalizeOptionalString(entry.appIcon) ?? normalizeOptionalString(tool?.appIcon);
+        approvedToolAppId = normalizeOptionalString(entry.appId);
+        approvedToolMetadata = {
+          resolvedToolId,
+          ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
+          ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+        };
         // Strip internal flags from args before passing to the tool
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
@@ -7191,8 +7571,8 @@ try {
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: { isReadOnly: true },
           abortSignal,
-          displayName: tool?.displayName,
-          toolId: tool?.id,
+          displayName: approvedToolDisplayName,
+          toolId: resolvedToolId,
         });
         const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
         if (timeoutPromise) {
@@ -7212,7 +7592,8 @@ try {
             toolExecutionId,
             approvalStatus: 'approved',
             message: entry.message,
-            displayName: tool?.displayName,
+            displayName: approvedToolDisplayName,
+            metadata: approvedToolMetadata,
           });
         }
 
@@ -7228,7 +7609,7 @@ try {
           data: {
             id: toolExecutionId,
             toolName: resolvedToolId,
-            displayName: tool?.displayName || resolvedToolId,
+            displayName: approvedToolDisplayName,
             arguments: toolArgs,
             result,
             isError: false,
@@ -7240,6 +7621,8 @@ try {
               source: 'automation',
               isExecuting: false,
               resolvedToolId,
+              ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
+              ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
               requiresApprovalConfigured: true,
               requiresApproval: true,
               approvalStatus: 'approved',
@@ -7323,7 +7706,8 @@ try {
               toolExecutionId,
               approvalStatus: 'approved',
               message: entry.message ?? `Error: ${errorMessage}`,
-              displayName: tool?.displayName,
+              displayName: approvedToolDisplayName,
+              metadata: approvedToolMetadata,
             }
           );
         }
@@ -7337,7 +7721,7 @@ try {
           data: {
             id: toolExecutionId,
             toolName: resolvedToolId,
-            displayName: tool?.displayName || resolvedToolId,
+            displayName: approvedToolDisplayName,
             arguments: toolArgs,
             result: errorResult,
             isError: true,
@@ -7350,6 +7734,8 @@ try {
               source: 'automation',
               isExecuting: false,
               resolvedToolId,
+              ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
+              ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
               requiresApprovalConfigured: true,
               requiresApproval: true,
               approvalStatus: 'rejected',
@@ -7460,12 +7846,48 @@ try {
         });
       }
 
+      this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
+
       const cancellationController = this.registerActiveToolExecution(sessionId, toolExecutionId);
       const abortSignal = cancellationController?.signal;
 
       let tool: ProviderTool | null | undefined;
+      let fallbackToolDisplayName = toolName;
+      let fallbackResolvedToolId = toolName;
+      let fallbackToolAppIcon: string | null = null;
+      let fallbackToolMetadata: Record<string, unknown> = {
+        resolvedToolId: fallbackResolvedToolId,
+      };
       try {
+        this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
+
         tool = await toolsProviderService.findTool(toolName);
+        fallbackToolDisplayName = normalizeOptionalString(tool?.displayName) ?? toolName;
+        fallbackResolvedToolId = normalizeOptionalString(tool?.id) ?? toolName;
+        fallbackToolAppIcon =
+          normalizeOptionalString(tool?.appIcon) ??
+          resolveWebsiteFaviconUrl(normalizeOptionalString(tool?.website));
+        const fallbackToolPresentation = await this.applySchemaActionPresentation({
+          toolName,
+          args: toolArgs,
+          displayName: fallbackToolDisplayName,
+          resolvedToolId: fallbackResolvedToolId,
+          appIcon: fallbackToolAppIcon,
+        });
+        fallbackToolDisplayName = fallbackToolPresentation.displayName;
+        fallbackResolvedToolId = fallbackToolPresentation.resolvedToolId;
+        fallbackToolAppIcon = fallbackToolPresentation.appIcon;
+        fallbackToolMetadata = {
+          resolvedToolId: fallbackResolvedToolId,
+          ...(fallbackToolPresentation.actionLabel
+            ? { actionLabel: fallbackToolPresentation.actionLabel }
+            : {}),
+          ...(fallbackToolPresentation.appId ? { appId: fallbackToolPresentation.appId } : {}),
+          ...(fallbackToolPresentation.desktopAppleBundleId
+            ? { desktopAppleBundleId: fallbackToolPresentation.desktopAppleBundleId }
+            : {}),
+          ...(fallbackToolAppIcon ? { appIcon: fallbackToolAppIcon } : {}),
+        };
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         delete cleanedToolArgs.__customToolInvokeReadOnly;
@@ -7477,8 +7899,8 @@ try {
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: { isReadOnly: true },
           abortSignal,
-          displayName: tool?.displayName,
-          toolId: tool?.id,
+          displayName: fallbackToolDisplayName,
+          toolId: fallbackResolvedToolId,
         });
 
         const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
@@ -7496,7 +7918,8 @@ try {
             toolExecutionId,
             approvalStatus: 'approved',
             message: 'Executed via fallback after approval entry not found',
-            displayName: tool?.displayName,
+            displayName: fallbackToolDisplayName,
+            metadata: fallbackToolMetadata,
           });
         }
 
@@ -7530,7 +7953,8 @@ try {
             toolExecutionId,
             approvalStatus: 'approved',
             message: `Error (fallback): ${errorMessage}`,
-            displayName: tool?.displayName,
+            displayName: fallbackToolDisplayName,
+            metadata: fallbackToolMetadata,
           });
 
           void this.triggerSessionResume({

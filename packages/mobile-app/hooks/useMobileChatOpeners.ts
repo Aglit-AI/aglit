@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
 
+type ChatProviderOverride = 'codex' | 'claude' | 'gemini';
+
 export function useMobileChatOpeners(props: any) {
   const {
     remoteSessionByDeviceRef,
@@ -179,11 +181,17 @@ export function useMobileChatOpeners(props: any) {
   );
 
   const handleSubmitChatLanding = useCallback(
-    async (messageOverride?: string) => {
+    async (
+      messageOverride?: string,
+      options?: {
+        provider?: ChatProviderOverride;
+      }
+    ) => {
       if (chatLandingSubmitting) {
         return;
       }
 
+      const providerOverride = options?.provider;
       const trimmedMessage =
         typeof messageOverride === 'string' ? messageOverride.trim() : chatLandingDraft.trim();
       if (!trimmedMessage) {
@@ -223,6 +231,7 @@ export function useMobileChatOpeners(props: any) {
             agent_id: selectedChatLandingAgentId,
             message: trimmedMessage,
             await_response: false,
+            ...(providerOverride ? { provider: providerOverride } : {}),
           },
           'UI: Start chat from mobile chat home'
         );

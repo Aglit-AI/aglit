@@ -2103,9 +2103,21 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       >
         {/* Subtle ambient background - blends with sidebar */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-500/5 blur-[125px]"></div>
-          <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-500/5 blur-[160px]"></div>
-          <div className="absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.02)_1px,transparent_1px)] bg-[size:100px_100px] opacity-30 [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]"></div>
+          <div
+            className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full blur-[125px]"
+            style={{ background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.1)' }}
+          ></div>
+          <div
+            className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full blur-[160px]"
+            style={{ background: 'rgb(var(--aglit-theme-secondary-rgb, 37 99 235) / 0.1)' }}
+          ></div>
+          <div
+            className="absolute inset-0 bg-[size:100px_100px] opacity-30 [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]"
+            style={{
+              backgroundImage:
+                'linear-gradient(rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.08) 1px, transparent 1px)',
+            }}
+          ></div>
         </div>
 
         <div
@@ -2123,15 +2135,39 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
             <div className="relative flex h-full w-full">
               {/* Outer glow */}
               <div className="pointer-events-none absolute -inset-8">
-                <div className="absolute inset-0 rounded-[48px] bg-[radial-gradient(circle_at_18%_18%,rgba(59,130,246,0.35),transparent_60%)] opacity-70 blur-[110px] dark:bg-[radial-gradient(circle_at_18%_18%,rgba(37,99,235,0.3),transparent_60%)]" />
-                <div className="absolute inset-0 rounded-[52px] bg-[radial-gradient(circle_at_80%_25%,rgba(192,132,252,0.28),transparent_62%)] opacity-70 blur-[120px] dark:bg-[radial-gradient(circle_at_82%_28%,rgba(147,51,234,0.28),transparent_62%)]" />
+                <div
+                  className="absolute inset-0 rounded-[48px] opacity-70 blur-[110px]"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 18% 18%, rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.34), transparent 60%)',
+                  }}
+                />
+                <div
+                  className="absolute inset-0 rounded-[52px] opacity-70 blur-[120px]"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 80% 25%, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28), transparent 62%)',
+                  }}
+                />
               </div>
 
               {/* Glass shell */}
               <div className="relative h-full w-full">
-                <div className="absolute inset-0 rounded-[32px] bg-gradient-to-br from-sky-400/35 via-blue-200/25 to-indigo-200/30 opacity-95 blur-xl dark:from-slate-950/82 dark:via-blue-900/60 dark:to-slate-950/78"></div>
+                <div
+                  className="absolute inset-0 rounded-[32px] opacity-95 blur-xl"
+                  style={{
+                    background:
+                      'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.22), rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28))',
+                  }}
+                ></div>
                 <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] text-slate-900 shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80 dark:text-slate-100">
-                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(147,197,253,0.24),transparent_65%)] opacity-75 dark:bg-[radial-gradient(circle_at_top_left,rgba(37,99,235,0.18),transparent_65%)]"></div>
+                  <div
+                    className="pointer-events-none absolute inset-0 opacity-75"
+                    style={{
+                      background:
+                        'radial-gradient(circle at top left, rgb(var(--aglit-theme-primary-rgb, 147 197 253) / 0.22), transparent 65%)',
+                    }}
+                  ></div>
 
                   {/* macOS traffic light safe area with hover zone */}
                   {!remoteScoped ? (
@@ -2157,13 +2193,24 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
                     {activeAglitAccess && activeAglitBannerText ? (
-                      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b border-cyan-500/30 bg-cyan-500/10 px-5 py-2">
+                      <div
+                        className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b px-5 py-2"
+                        style={{
+                          borderBottomColor:
+                            'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35)',
+                          background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)',
+                        }}
+                      >
                         <div className="flex min-w-0 items-center gap-2">
                           {activeAglitLogoSrc ? (
                             <img
                               src={activeAglitLogoSrc}
                               alt={activeAglitBannerText}
-                              className="h-6 w-6 rounded border border-cyan-400/40 bg-slate-950 object-cover"
+                              className="h-6 w-6 rounded border bg-slate-950 object-cover"
+                              style={{
+                                borderColor:
+                                  'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.42)',
+                              }}
                             />
                           ) : null}
                           <div className="truncate text-xs font-semibold uppercase tracking-wide text-cyan-100">

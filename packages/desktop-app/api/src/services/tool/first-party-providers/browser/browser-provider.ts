@@ -516,16 +516,19 @@ export class BrowserProvider {
       const conversationKey = this.getConversationKey(context);
 
       let resolvedBrowserId: string | undefined;
-      if (suppliedBrowserId) {
+      let resolvedTabId: number | undefined =
+        suppliedTabId && suppliedTabTarget && !Number.isNaN(Number(suppliedTabTarget))
+          ? Number(suppliedTabTarget)
+          : undefined;
+      if (suppliedTabId) {
+        // Browser automation is tab-scoped. Ignore browser windowId when a tabId is available.
+        resolvedBrowserId = undefined;
+      } else if (suppliedBrowserId) {
         const canonicalId = suppliedBrowserId;
         resolvedBrowserId = canonicalId;
         if (conversationKey) {
           this.defaultBrowserIds.set(conversationKey, canonicalId);
         }
-      } else if (suppliedTabId) {
-        // Keep windowId and tabId separate: if caller provides tabId only, do not fabricate
-        // or inherit a windowId here.
-        resolvedBrowserId = undefined;
       } else if (shouldStartFreshNavigationContext) {
         // Untargeted navigate should create a fresh browser target rather than inheriting the
         // conversation's currently active browser/window.
@@ -599,6 +602,7 @@ export class BrowserProvider {
           sessionId: resolvedSessionId,
           agentId: context.agentId,
           windowId: resolvedBrowserId,
+          tabId: resolvedTabId,
           browserProfileId,
           browserType:
             typeof toolArgs.browserType === 'string'
@@ -614,11 +618,25 @@ export class BrowserProvider {
           !shouldKeepPinnedElectronWindow
         ) {
           resolvedBrowserId = ensured.windowId;
-          toolArgs.windowId = resolvedBrowserId;
           if (conversationKey) {
             this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
           }
         }
+        if (typeof ensured.tabId === 'number' && Number.isFinite(ensured.tabId)) {
+          resolvedTabId = ensured.tabId;
+        }
+      }
+
+      if (resolvedTabId !== undefined) {
+        toolArgs.tabId = resolvedTabId;
+      }
+
+      const shouldKeepBrowserWindowId =
+        resolvedBrowserId && this.isElectronAutomationWindowId(resolvedBrowserId);
+      if (shouldKeepBrowserWindowId) {
+        toolArgs.windowId = resolvedBrowserId;
+      } else {
+        delete toolArgs.windowId;
       }
 
       const toolArgsWithContext = {
@@ -626,18 +644,25 @@ export class BrowserProvider {
         agentId: context.agentId,
         sessionId: resolvedSessionId,
         browserProfileId,
-        windowId: resolvedBrowserId,
+        ...(shouldKeepBrowserWindowId ? { windowId: resolvedBrowserId } : {}),
+        ...(resolvedTabId !== undefined ? { tabId: resolvedTabId } : {}),
       };
 
       const executionContext: ToolExecutionContext = {
         ...context,
         sessionId: resolvedSessionId,
-        windowId: resolvedBrowserId,
+        ...(shouldKeepBrowserWindowId ? { windowId: resolvedBrowserId } : {}),
+        ...(resolvedTabId !== undefined ? { tabId: resolvedTabId } : {}),
       };
 
       if (context) {
-        if (resolvedBrowserId) {
+        if (shouldKeepBrowserWindowId && resolvedBrowserId) {
           (context as ToolExecutionContext).windowId = resolvedBrowserId;
+        } else {
+          delete (context as ToolExecutionContext).windowId;
+        }
+        if (resolvedTabId !== undefined) {
+          (context as ToolExecutionContext).tabId = resolvedTabId;
         }
         if (resolvedSessionId) {
           (context as ToolExecutionContext).sessionId = resolvedSessionId;
@@ -646,8 +671,8 @@ export class BrowserProvider {
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
-        if (!resolvedBrowserId) {
-          throw new Error('Browser tools running in background require a windowId');
+        if (!resolvedBrowserId && resolvedTabId === undefined) {
+          throw new Error('Browser tools running in background require a tabId or windowId');
         }
 
         const executeFunction = () => (tool as any).execute(toolArgsWithContext, executionContext);
@@ -673,7 +698,10 @@ export class BrowserProvider {
           ],
           isError: false,
           _meta: {
-            windowId: resolvedBrowserId,
+            ...(shouldKeepBrowserWindowId && resolvedBrowserId
+              ? { windowId: resolvedBrowserId }
+              : {}),
+            ...(resolvedTabId !== undefined ? { tabId: resolvedTabId } : {}),
             backgroundExecution: execution,
             executionId: execution.id,
           },
@@ -693,11 +721,22 @@ export class BrowserProvider {
             currentUrl,
             toolName,
             context.agentId,
-            resolvedBrowserId
+            resolvedBrowserId ?? (resolvedTabId !== undefined ? String(resolvedTabId) : undefined)
           );
         }
 
         if (conversationKey) {
+          const metaTabId = (result._meta as any)?.tabId;
+          const contextTabId = executionContext.tabId;
+          const argsTabId = toolArgsWithContext.tabId;
+          const resolvedResultTabId =
+            (typeof metaTabId === 'number'
+              ? metaTabId
+              : typeof metaTabId === 'string' && metaTabId.trim().length > 0
+                ? Number(metaTabId)
+                : undefined) ??
+            (typeof contextTabId === 'number' ? contextTabId : undefined) ??
+            (typeof argsTabId === 'number' ? argsTabId : undefined);
           const metaWindowId = (result._meta as any)?.windowId;
           const contextWindowId = executionContext.windowId;
           const argsWindowId = toolArgsWithContext.windowId;
@@ -721,7 +760,9 @@ export class BrowserProvider {
             this.isElectronAutomationWindowId(resolvedBrowserId) &&
             trimmedResolvedResultBrowserId &&
             !this.isElectronAutomationWindowId(trimmedResolvedResultBrowserId);
-          if (trimmedResolvedResultBrowserId && !shouldPreservePinnedElectronWindow) {
+          if (resolvedResultTabId !== undefined) {
+            this.defaultBrowserIds.set(conversationKey, String(resolvedResultTabId));
+          } else if (trimmedResolvedResultBrowserId && !shouldPreservePinnedElectronWindow) {
             this.defaultBrowserIds.set(conversationKey, trimmedResolvedResultBrowserId);
           }
         }
@@ -730,7 +771,14 @@ export class BrowserProvider {
         const isNavigationTool = isBrowserSessionTool && isSessionNavigationOperation;
         if (isNavigationTool && browserProfileId && resolvedSessionId) {
           const finalBrowserId =
-            (result._meta as any)?.windowId ?? executionContext.windowId ?? resolvedBrowserId;
+            (result._meta as any)?.windowId ??
+            ((result._meta as any)?.tabId !== undefined
+              ? String((result._meta as any)?.tabId)
+              : undefined) ??
+            executionContext.windowId ??
+            (executionContext.tabId !== undefined ? String(executionContext.tabId) : undefined) ??
+            resolvedBrowserId ??
+            (resolvedTabId !== undefined ? String(resolvedTabId) : undefined);
           if (finalBrowserId) {
             this.browserProfileService.registerResource(browserProfileId, {
               resourceId: finalBrowserId,

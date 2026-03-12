@@ -389,7 +389,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(browserService.ensureSessionForAgent).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: 'browser-session-chatgpt',
-        windowId: '644937837',
+        tabId: 644937837,
       })
     );
 
@@ -400,8 +400,13 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     const [toolArgs, executionContext] = executedCalls[0];
     expect(toolArgs.sessionId).toBe('browser-session-chatgpt');
     expect(toolArgs.tabId).toBe(644937837);
+    expect(toolArgs.windowId).toBeUndefined();
     expect(executionContext.sessionId).toBe('browser-session-chatgpt');
+    expect(executionContext.tabId).toBe(644937837);
+    expect(executionContext.windowId).toBeUndefined();
     expect(context.sessionId).toBe('browser-session-chatgpt');
+    expect(context.tabId).toBe(644937837);
+    expect(context.windowId).toBeUndefined();
 
     resolveSpy.mockRestore();
   });

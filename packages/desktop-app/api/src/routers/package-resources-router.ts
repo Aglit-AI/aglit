@@ -31,6 +31,7 @@ const AUTO_REFRESH_MIN_INTERVAL_MS = 60 * 60 * 1000;
 const AUTO_REFRESH_TIMER_INTERVAL_MS = 60 * 60 * 1000;
 const AUTO_REFRESH_STATE_KEY = '__auto_refresh_state__';
 const MAX_REFERENCE_ICON_BYTES = 5 * 1024 * 1024;
+const MAX_REFERENCE_BRANDING_ASSET_BYTES = 25 * 1024 * 1024;
 const MAX_WIDGET_DATA_BYTES = 2 * 1024 * 1024;
 const MAX_WIDGET_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_REFERENCE_DIFF_BYTES = 512 * 1024;
@@ -51,6 +52,26 @@ type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
 type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
 
+interface WebsiteBrandingBackground {
+  path: string;
+  sourceUrl?: string;
+}
+
+interface WebsiteBrandingFont {
+  family: string;
+  weight?: string;
+  style?: string;
+  path: string;
+  sourceUrl?: string;
+}
+
+interface WebsiteBrandingConfig {
+  capturedAt?: string;
+  sourcePageUrl?: string;
+  background?: WebsiteBrandingBackground;
+  fonts?: WebsiteBrandingFont[];
+}
+
 interface PackageResourceManifest {
   slug: string;
   version?: string;
@@ -66,6 +87,7 @@ interface PackageResourceManifest {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
+  websiteBranding?: WebsiteBrandingConfig;
   resources: {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -167,6 +189,7 @@ interface PackageReferenceRecord {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
+  websiteBranding?: WebsiteBrandingConfig;
   resourceSelection?: ReferenceResourceSelection;
   lastPublishedAt?: string;
   lastPublishedContentHash?: string;
@@ -203,6 +226,67 @@ const normalizePrimaryAssistantExamplePhrases = (value: unknown): string[] => {
       return '';
     })
     .filter(Boolean);
+};
+
+const normalizeWebsiteBranding = (value: unknown): WebsiteBrandingConfig | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+
+  const record = toRecord(value);
+  if (!record) {
+    return undefined;
+  }
+
+  const capturedAt = toOptionalTrimmedString(record.capturedAt);
+  const sourcePageUrl = toOptionalTrimmedString(record.sourcePageUrl);
+  const backgroundRecord = toRecord(record.background);
+  const backgroundPath = toOptionalTrimmedString(backgroundRecord?.path);
+  const backgroundSourceUrl = toOptionalTrimmedString(backgroundRecord?.sourceUrl);
+  const background =
+    backgroundPath && !UNSAFE_URL_SCHEME_PATTERN.test(backgroundPath)
+      ? {
+          path: backgroundPath,
+          ...(backgroundSourceUrl ? { sourceUrl: backgroundSourceUrl } : {}),
+        }
+      : undefined;
+
+  const fonts = Array.isArray(record.fonts)
+    ? record.fonts
+        .map(entry => {
+          const fontRecord = toRecord(entry);
+          if (!fontRecord) {
+            return null;
+          }
+          const family = toOptionalTrimmedString(fontRecord.family);
+          const pathValue = toOptionalTrimmedString(fontRecord.path);
+          if (!family || !pathValue || UNSAFE_URL_SCHEME_PATTERN.test(pathValue)) {
+            return null;
+          }
+          const weight = toOptionalTrimmedString(fontRecord.weight);
+          const style = toOptionalTrimmedString(fontRecord.style);
+          const sourceUrl = toOptionalTrimmedString(fontRecord.sourceUrl);
+          return {
+            family,
+            path: pathValue,
+            ...(weight ? { weight } : {}),
+            ...(style ? { style } : {}),
+            ...(sourceUrl ? { sourceUrl } : {}),
+          } satisfies WebsiteBrandingFont;
+        })
+        .filter((entry): entry is WebsiteBrandingFont => Boolean(entry))
+    : [];
+
+  if (!capturedAt && !sourcePageUrl && !background && fonts.length === 0) {
+    return undefined;
+  }
+
+  return {
+    ...(capturedAt ? { capturedAt } : {}),
+    ...(sourcePageUrl ? { sourcePageUrl } : {}),
+    ...(background ? { background } : {}),
+    ...(fonts.length > 0 ? { fonts } : {}),
+  };
 };
 
 const resolveManifestPrimaryAssistantExamplePhrases = (
@@ -1357,6 +1441,7 @@ async function loadManifestFromDefaults(
   const primaryAssistantExamplePhrases = normalizePrimaryAssistantExamplePhrases(
     metadata.primaryAssistantExamplePhrases
   );
+  const websiteBranding = normalizeWebsiteBranding(metadata.websiteBranding);
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -1397,6 +1482,7 @@ async function loadManifestFromDefaults(
     ...(primaryAssistantName ? { primaryAssistantName } : {}),
     ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
     ...(primaryAssistantExamplePhrases.length > 0 ? { primaryAssistantExamplePhrases } : {}),
+    ...(websiteBranding ? { websiteBranding } : {}),
     resources: {
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -1437,6 +1523,7 @@ async function loadPackageManifest(
       const defaultsManifest = await loadManifestFromDefaults(defaultsRoot, {
         requireCompany: false,
       });
+      const normalizedRawWebsiteBranding = normalizeWebsiteBranding(rawManifest?.websiteBranding);
       const fallbackSkills = defaultsManifest.resources.skills;
       const fallbackWidgets = defaultsManifest.resources.widgets;
 
@@ -1520,6 +1607,11 @@ async function loadPackageManifest(
             ? {
                 primaryAssistantExamplePhrases: defaultsManifest.primaryAssistantExamplePhrases,
               }
+            : {}),
+        ...(normalizedRawWebsiteBranding
+          ? { websiteBranding: normalizedRawWebsiteBranding }
+          : defaultsManifest.websiteBranding
+            ? { websiteBranding: defaultsManifest.websiteBranding }
             : {}),
         resources: {
           agents: Array.isArray(resources.agents)
@@ -1689,6 +1781,7 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   hash.update(context.manifest.primaryAssistantAgentId || '');
   hash.update(context.manifest.primaryAssistantName || '');
   hash.update(context.manifest.primaryAssistantShortDescription || '');
+  hash.update(JSON.stringify(context.manifest.websiteBranding || null));
   hash.update(String(context.manifest.resources.agents.length));
   hash.update(String(context.manifest.resources.tasks.length));
   hash.update(String(context.manifest.resources.customTools.length));
@@ -1914,6 +2007,24 @@ function resolveReferenceIconPath(
   return null;
 }
 
+function resolveReferenceAssetPath(
+  reference: PackageReferenceRecord,
+  context: LoadedPackageContext | null,
+  relativeAssetPath: string
+): string | null {
+  const trimmedPath = relativeAssetPath.trim();
+  if (
+    !trimmedPath ||
+    trimmedPath.includes('\0') ||
+    UNSAFE_URL_SCHEME_PATTERN.test(trimmedPath) ||
+    isHttpUrl(trimmedPath)
+  ) {
+    return null;
+  }
+
+  return resolveReferenceIconPath(reference, context, trimmedPath);
+}
+
 function resolveRuntimeWidgetJsonPath(
   storageManager: FileStorageManager,
   dataFilePath: string
@@ -1979,6 +2090,10 @@ function inferMediaMimeType(filePath: string): string | null {
   if (ext === '.bmp') return 'image/bmp';
   if (ext === '.ico') return 'image/x-icon';
   if (ext === '.svg') return 'image/svg+xml';
+  if (ext === '.woff') return 'font/woff';
+  if (ext === '.woff2') return 'font/woff2';
+  if (ext === '.ttf') return 'font/ttf';
+  if (ext === '.otf') return 'font/otf';
   if (ext === '.mp4') return 'video/mp4';
   if (ext === '.webm') return 'video/webm';
   if (ext === '.mov') return 'video/quicktime';
@@ -3004,6 +3119,7 @@ function extractChangedFields(
     'primaryAssistantAgentId',
     'primaryAssistantName',
     'primaryAssistantShortDescription',
+    'websiteBranding',
   ];
   const changed: string[] = [];
   for (const field of trackedFields) {
@@ -3593,6 +3709,9 @@ async function listReferences(
           resolveManifestPrimaryAssistantExamplePhrases(context.manifest).length > 0
             ? resolveManifestPrimaryAssistantExamplePhrases(context.manifest)
             : record.primaryAssistantExamplePhrases,
+        websiteBranding:
+          normalizeWebsiteBranding(context.manifest.websiteBranding) ||
+          normalizeWebsiteBranding(record.websiteBranding),
       };
     })
   );
@@ -3638,6 +3757,7 @@ async function listReferences(
       primaryAssistantExamplePhrases: normalizePrimaryAssistantExamplePhrases(
         record.primaryAssistantExamplePhrases
       ),
+      websiteBranding: normalizeWebsiteBranding(record.websiteBranding),
     };
   });
 
@@ -3957,6 +4077,9 @@ async function buildReferenceRecordFromContext(
       resolveManifestPrimaryAssistantExamplePhrases(context.manifest).length > 0
         ? resolveManifestPrimaryAssistantExamplePhrases(context.manifest)
         : existing?.primaryAssistantExamplePhrases,
+    websiteBranding:
+      normalizeWebsiteBranding(context.manifest.websiteBranding) ||
+      normalizeWebsiteBranding(existing?.websiteBranding),
     resourceSelection: normalizeReferenceResourceSelection(existing?.resourceSelection),
     lastPublishedAt: existing?.lastPublishedAt,
     lastPublishedContentHash: existing?.lastPublishedContentHash,
@@ -4318,6 +4441,10 @@ async function buildServerReferenceRecord(
     primaryAssistantExamplePhrases: resolvedContext?.manifest
       ? resolveManifestPrimaryAssistantExamplePhrases(resolvedContext.manifest)
       : existing?.primaryAssistantExamplePhrases,
+    websiteBranding:
+      normalizeWebsiteBranding(resolvedContext?.manifest.websiteBranding) ||
+      normalizeWebsiteBranding((toRecord(payload.metadata) || {}).websiteBranding) ||
+      normalizeWebsiteBranding(existing?.websiteBranding),
     packageName: firstNonEmptyString(
       resolvedContext
         ? await readPackageNameFromPackageJson(resolvedContext.packageRoot)
@@ -5701,6 +5828,10 @@ export function createPackageResourcesRouter(
             existing?.companyLogoUrl,
             record.companyLogoUrl
           ),
+          websiteBranding:
+            normalizeWebsiteBranding(context.manifest.websiteBranding) ||
+            normalizeWebsiteBranding(existing?.websiteBranding) ||
+            normalizeWebsiteBranding(record.websiteBranding),
         };
         scopedRecord = appendReferenceHistory(
           scopedRecord,
@@ -6855,6 +6986,99 @@ export function createPackageResourcesRouter(
         const buffer = await fs.readFile(resolvedMediaPath);
 
         res.setHeader('Cache-Control', 'private, max-age=60');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.type(mimeType).send(buffer);
+      },
+    },
+    {
+      path: '/references/:referenceId/assets/*assetPath',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        const rawAssetPath = Array.isArray(req.params?.assetPath)
+          ? req.params.assetPath
+              .map(segment => String(segment))
+              .join('/')
+              .trim()
+          : typeof req.params?.assetPath === 'string'
+            ? req.params.assetPath.trim()
+            : typeof req.params?.['0'] === 'string'
+              ? req.params['0'].trim()
+              : '';
+        const assetPath = (() => {
+          if (!rawAssetPath) {
+            return '';
+          }
+          try {
+            return decodeURIComponent(rawAssetPath);
+          } catch {
+            return rawAssetPath;
+          }
+        })();
+
+        if (!referenceId || !assetPath) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId and asset path are required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const context = await loadPackageContextFromReference(storageManager, existing);
+        if (!context) {
+          res.status(404).json({
+            success: false,
+            error: 'Package source for this reference is not available locally.',
+          });
+          return;
+        }
+
+        const resolvedAssetPath = resolveReferenceAssetPath(existing, context, assetPath);
+        if (!resolvedAssetPath) {
+          res.status(404).json({
+            success: false,
+            error: 'Could not resolve asset path inside the package roots.',
+          });
+          return;
+        }
+
+        let stat;
+        try {
+          stat = await fs.stat(resolvedAssetPath);
+        } catch {
+          stat = null;
+        }
+        if (!stat || !stat.isFile()) {
+          res.status(404).json({
+            success: false,
+            error: 'Asset file was not found.',
+          });
+          return;
+        }
+        if (stat.size <= 0 || stat.size > MAX_REFERENCE_BRANDING_ASSET_BYTES) {
+          res.status(413).json({
+            success: false,
+            error: 'Asset file size is invalid.',
+          });
+          return;
+        }
+
+        const mimeType = inferMediaMimeType(resolvedAssetPath) || 'application/octet-stream';
+        const buffer = await fs.readFile(resolvedAssetPath);
+        res.setHeader('Cache-Control', 'private, max-age=300');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.type(mimeType).send(buffer);
       },

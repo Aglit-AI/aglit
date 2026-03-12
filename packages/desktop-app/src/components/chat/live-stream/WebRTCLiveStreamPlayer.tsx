@@ -58,6 +58,7 @@ type WebRTCLiveStreamPlayerProps = {
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata: () => void;
   zoom: number;
+  lastVisibleFramePath?: string | null;
   latestAnnotationReason?: string | null;
   showTimeline: boolean;
   visualFrames: VisualFrame[];
@@ -105,6 +106,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   webRtcVideoRef,
   onLoadedMetadata,
   zoom,
+  lastVisibleFramePath,
   latestAnnotationReason,
   showTimeline,
   visualFrames,
@@ -114,6 +116,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   footerText,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
+  const lastVisibleFrameSrc = lastVisibleFramePath
+    ? resolveSessionAssetSrc([lastVisibleFramePath])
+    : null;
 
   return (
     <div
@@ -192,8 +197,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </div>
           </div>
         ) : (
-          <div className="flex h-full w-full items-center justify-center">
-            <div className="flex items-center gap-2 text-slate-400">
+          <div className="relative flex h-full w-full items-center justify-center">
+            {lastVisibleFrameSrc ? (
+              <>
+                <SecureImage
+                  src={lastVisibleFrameSrc}
+                  assetId={lastVisibleFramePath ?? undefined}
+                  alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
+                  className="absolute inset-0 h-full w-full object-contain opacity-70"
+                  draggable={false}
+                />
+                <div className="absolute inset-0 bg-black/45" />
+              </>
+            ) : null}
+            <div className="relative z-10 flex items-center gap-2 text-slate-300">
               {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
               <span className="text-xs">
                 {webRtcBootstrapping

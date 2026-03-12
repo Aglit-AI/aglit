@@ -35,7 +35,9 @@ describe('BrowserTypeTextTool', () => {
     const browserService = {
       ensureSessionForAgent: jest.fn().mockResolvedValue({ windowId: '644920543' }),
       executeJavaScript: jest.fn(),
-      typeWithSpecialKeys: jest.fn().mockResolvedValue({ success: true, typingMethod: 'cdp-dispatch' }),
+      typeWithSpecialKeys: jest
+        .fn()
+        .mockResolvedValue({ success: true, typingMethod: 'cdp-dispatch' }),
       getSession: jest.fn(),
     };
 
@@ -81,6 +83,42 @@ describe('BrowserTypeTextTool', () => {
     expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith('session-1', 'hello world', {
       clearBehavior: 'none',
       pressEnter: false,
+      tabId: 644920543,
+    });
+  });
+
+  it('accepts submit/clear aliases used by browser callers', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        selector: '#composer',
+        matchIndex: 0,
+        visibleOnly: true,
+        totalMatched: 1,
+        candidateCount: 1,
+        tagName: 'textarea',
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        text: 'hello world',
+        selector: '#composer',
+        submit: true,
+        clear: true,
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith('session-1', 'hello world', {
+      clearBehavior: 'selectAllDelete',
+      pressEnter: true,
       tabId: 644920543,
     });
   });

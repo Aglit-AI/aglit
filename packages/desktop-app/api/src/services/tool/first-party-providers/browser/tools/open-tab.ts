@@ -97,10 +97,15 @@ ${activationNote} Use other browser tools to interact with the page.`,
         _meta: {
           sessionId,
           windowId,
+          streamWindowId: windowId,
           action: 'new',
           active: !openInBackground,
           background: openInBackground,
           tabId: result.tabId,
+          targetTabId:
+            typeof result.tabId === 'number' && Number.isFinite(result.tabId)
+              ? String(Math.trunc(result.tabId))
+              : undefined,
           result,
           tabs,
         },

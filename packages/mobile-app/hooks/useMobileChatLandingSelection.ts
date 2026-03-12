@@ -47,7 +47,9 @@ const collectExamplePhraseStrings = (
 
   const normalized = normalizeExamplePhraseList(phraseEntries);
   const filtered =
-    options?.tagFilter != null ? filterExamplePhrasesByTags(normalized, options.tagFilter) : normalized;
+    options?.tagFilter != null
+      ? filterExamplePhrasesByTags(normalized, options.tagFilter)
+      : normalized;
   return examplePhrasesToStrings(filtered);
 };
 
@@ -219,12 +221,21 @@ export function useMobileChatLandingSelection(props: any) {
   );
   const selectedChatLandingAgentExamplePhrases = useMemo(
     () =>
-      collectExamplePhraseStrings(
-        undefined,
-        selectedChatLandingAglit.primaryAssistantExamplePhrases,
-        selectedChatLandingAgentSummary?.examplePhrases
-      ),
+      matchesAgentId(selectedChatLandingAgentId, rootAgentId)
+        ? collectExamplePhraseStrings(
+            undefined,
+            selectedChatLandingAgentSummary?.examplePhrases,
+            selectedChatLandingAglit.primaryAssistantExamplePhrases
+          )
+        : collectExamplePhraseStrings(
+            undefined,
+            selectedChatLandingAglit.primaryAssistantExamplePhrases,
+            selectedChatLandingAgentSummary?.examplePhrases
+          ),
     [
+      matchesAgentId,
+      rootAgentId,
+      selectedChatLandingAgentId,
       selectedChatLandingAgentSummary?.examplePhrases,
       selectedChatLandingAglit.primaryAssistantExamplePhrases,
     ]

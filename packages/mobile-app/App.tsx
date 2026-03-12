@@ -93,6 +93,7 @@ import {
   Server,
   Settings,
   Sparkles as SparklesIcon,
+  Terminal,
   User,
   UserCircle2,
   WifiOff,
@@ -1471,6 +1472,25 @@ const buildTryPhraseLabel = (
   phrase: string,
   maxPhraseChars: number
 ): string => `${prefix} "${truncatePhrase(phrase, maxPhraseChars).replace(/"/g, "'")}"`;
+
+const resolveProviderOverrideFromPhrase = (
+  phrase: string
+): 'codex' | 'claude' | 'gemini' | null => {
+  const normalized = phrase.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized.includes('use codex')) {
+    return 'codex';
+  }
+  if (normalized.includes('use claude')) {
+    return 'claude';
+  }
+  if (normalized.includes('use gemini')) {
+    return 'gemini';
+  }
+  return null;
+};
 
 const shuffleItems = <T,>(items: readonly T[]): T[] => {
   const next = [...items];
@@ -6866,30 +6886,52 @@ true;
   });
   const handleSelectChatLandingSuggestionMessage = useCallback(
     (message: string) => {
-      void handleSubmitChatLanding(message);
+      const providerOverride = resolveProviderOverrideFromPhrase(message);
+      void handleSubmitChatLanding(
+        message,
+        providerOverride ? { provider: providerOverride } : undefined
+      );
     },
     [handleSubmitChatLanding]
   );
-  const chatLandingExamplePhraseSuggestionItems = useMemo<MobileChatLandingSuggestionItem[]>(
-    () =>
-      selectedChatLandingAgentExamplePhrases
-        .slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS)
-        .map((phrase, index) => ({
-          id: `chat-landing-example-phrase-${selectedChatLandingAgentId}-${index}`,
-          title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
-          icon: MessageSquare as LucideIcon,
-          compact: true,
-          variant: 'compact' as const,
-          onPress: () => {
-            handleSelectChatLandingSuggestionMessage(phrase);
-          },
-        })),
-    [
-      handleSelectChatLandingSuggestionMessage,
-      selectedChatLandingAgentExamplePhrases,
-      selectedChatLandingAgentId,
-    ]
-  );
+  const chatLandingExamplePhraseSuggestionItems = useMemo<MobileChatLandingSuggestionItem[]>(() => {
+    const basePhrases = selectedChatLandingAgentExamplePhrases.slice(
+      0,
+      MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS
+    );
+    const seen = new Set(basePhrases.map(phrase => phrase.trim().toLowerCase()));
+    const extraProviderPhrases = selectedChatLandingAgentExamplePhrases
+      .slice(MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS)
+      .filter(phrase => {
+        const normalized = phrase.trim().toLowerCase();
+        if (!normalized || seen.has(normalized)) {
+          return false;
+        }
+        if (!resolveProviderOverrideFromPhrase(phrase)) {
+          return false;
+        }
+        seen.add(normalized);
+        return true;
+      });
+    const phrases = [...basePhrases, ...extraProviderPhrases];
+    return phrases.map((phrase, index) => {
+      const providerOverride = resolveProviderOverrideFromPhrase(phrase);
+      return {
+        id: `chat-landing-example-phrase-${selectedChatLandingAgentId}-${index}`,
+        title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
+        icon: (providerOverride ? Terminal : MessageSquare) as LucideIcon,
+        compact: true,
+        variant: 'compact' as const,
+        onPress: () => {
+          handleSelectChatLandingSuggestionMessage(phrase);
+        },
+      };
+    });
+  }, [
+    handleSelectChatLandingSuggestionMessage,
+    selectedChatLandingAgentExamplePhrases,
+    selectedChatLandingAgentId,
+  ]);
   const {
     suggestionItems: chatLandingSuggestionItems,
     appendSuggestionBatch: appendChatLandingSuggestionBatch,

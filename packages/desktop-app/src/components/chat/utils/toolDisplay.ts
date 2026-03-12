@@ -107,6 +107,35 @@ const resolveCustomToolDisplayName = (
  * - When action is "invoke", look at payload.action for the actual custom tool action
  */
 export const resolveToolOperationLabel = (execution: ToolExecutionRecord): string | null => {
+  const metadata = execution.metadata as Record<string, unknown> | undefined;
+  const metadataActionLabel =
+    typeof metadata?.actionLabel === 'string' ? metadata.actionLabel.trim() : '';
+  if (metadataActionLabel.length > 0) {
+    return metadataActionLabel;
+  }
+
+  const executionMeta = (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })
+    ._meta;
+  const executionMetaActionLabel =
+    executionMeta && typeof executionMeta.actionLabel === 'string'
+      ? executionMeta.actionLabel.trim()
+      : '';
+  if (executionMetaActionLabel.length > 0) {
+    return executionMetaActionLabel;
+  }
+
+  const resultMeta =
+    execution.result &&
+    typeof execution.result === 'object' &&
+    (execution.result as Record<string, unknown>)?._meta;
+  const resultMetaActionLabel =
+    resultMeta && typeof (resultMeta as Record<string, unknown>).actionLabel === 'string'
+      ? String((resultMeta as Record<string, unknown>).actionLabel).trim()
+      : '';
+  if (resultMetaActionLabel.length > 0) {
+    return resultMetaActionLabel;
+  }
+
   const args = execution.arguments as Record<string, unknown> | undefined;
   if (!args || typeof args !== 'object') {
     return null;

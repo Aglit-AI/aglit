@@ -1,7 +1,15 @@
-import { CallToolResult, getToolSchema } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  type LiveStream,
+  type VisualFrame,
+  WELL_KNOWN_APP_IDS,
+  getToolSchema,
+} from '@aglit-ai/types';
+import path from 'path';
 import { container } from 'tsyringe';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { PlotTool } from './plot-tool';
 import { SlidesTool } from './slides-tool';
 import { SpreadsheetsTool } from './spreadsheets-tool';
@@ -18,6 +26,22 @@ type AppTarget =
   | 'photos'
   | 'call'
   | 'find_my_friends';
+
+type PhotoCandidate = {
+  filePath: string;
+  framePath: string;
+  name: string;
+};
+
+const PHOTO_ACTIONS_WITH_FILE_RESULTS = new Set<string>([
+  'get_recent_photos',
+  'get_random_photos',
+  'get_random_photos_thumbnails',
+  'search',
+  'search_photos',
+  'list',
+]);
+const MAX_PHOTO_STREAMS_PER_CALL = 6;
 
 const normalizeOs = (value: string): string => value.toLowerCase();
 const normalizeAction = (value: string): string => value.trim();
@@ -149,7 +173,15 @@ export class OfficeTool extends BaseTool {
       const { AppleProvider } = await import('../../app/apple/apple-provider');
       const provider = container.resolve(AppleProvider);
       const forwardedArgs = { action, ...nestedArgs, ...rest };
-      return provider.callTool(toolId, forwardedArgs, context);
+      const result = await provider.callTool(toolId, forwardedArgs, context);
+      if (appTarget === 'photos') {
+        return this.maybePublishPhotoFileStreams({
+          action: normalizedAction,
+          result,
+          context,
+        });
+      }
+      return result;
     }
 
     if (process.platform === 'win32') {
@@ -159,9 +191,184 @@ export class OfficeTool extends BaseTool {
         return this.createErrorResult(`App tools (${app}) are not available on Windows.`);
       }
       const forwardedArgs = { action, ...nestedArgs, ...rest };
-      return provider.callTool(toolId, forwardedArgs, context);
+      const result = await provider.callTool(toolId, forwardedArgs, context);
+      if (appTarget === 'photos') {
+        return this.maybePublishPhotoFileStreams({
+          action: normalizedAction,
+          result,
+          context,
+        });
+      }
+      return result;
     }
 
     return this.createErrorResult(`App tools (${app}) are only available on macOS or Windows.`);
+  }
+
+  private async maybePublishPhotoFileStreams(params: {
+    action: string;
+    result: CallToolResult;
+    context?: ToolExecutionContext;
+  }): Promise<CallToolResult> {
+    const { action, result, context } = params;
+    if (result.isError) {
+      return result;
+    }
+    if (!PHOTO_ACTIONS_WITH_FILE_RESULTS.has(action)) {
+      return result;
+    }
+    if (!context?.agentId || !context.sessionId) {
+      return result;
+    }
+
+    const candidates = this.extractPhotoCandidates(result).slice(0, MAX_PHOTO_STREAMS_PER_CALL);
+    if (candidates.length === 0) {
+      return result;
+    }
+
+    let controller: LiveStreamControllerService;
+    try {
+      controller = container.resolve(LiveStreamControllerService);
+    } catch {
+      return result;
+    }
+
+    const publishedStreamIds: string[] = [];
+
+    for (const candidate of candidates) {
+      const streamId = this.buildPhotoStreamId(candidate.filePath);
+      const now = Date.now();
+      const frame: VisualFrame = {
+        type: 'visual',
+        path: candidate.framePath,
+        timestamp: now,
+      };
+      const snapshot: LiveStream = {
+        streamId,
+        sessionId: context.sessionId,
+        agentId: context.agentId,
+        appId: WELL_KNOWN_APP_IDS.FILE,
+        appName: 'Photo',
+        windowId: candidate.filePath,
+        windowName: candidate.name,
+        timestamp: now,
+        updatedAt: now,
+        status: 'ended',
+        frames: [frame],
+        annotations: [
+          {
+            timestamp: now,
+            toolReason: 'View photo',
+            action,
+            toolId: this.id,
+            ...(context.id ? { executionId: context.id } : {}),
+          },
+        ],
+      };
+
+      try {
+        await controller.publishEvent(context.agentId, context.sessionId, snapshot);
+        await controller.persistStreamSnapshot({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          streamId,
+          streamType: 'file',
+          snapshot,
+        });
+        publishedStreamIds.push(streamId);
+      } catch (error) {
+        console.warn('[OfficeTool] Failed to publish photo file stream:', {
+          filePath: candidate.filePath,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    if (publishedStreamIds.length === 0) {
+      return result;
+    }
+
+    const existingMeta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : {};
+
+    return {
+      ...result,
+      _meta: {
+        ...existingMeta,
+        streamId: publishedStreamIds[0],
+        photoStreamIds: publishedStreamIds,
+      },
+    };
+  }
+
+  private extractPhotoCandidates(result: CallToolResult): PhotoCandidate[] {
+    const meta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : undefined;
+    const payloads = [meta?.result, meta?.data];
+    const seen = new Set<string>();
+    const candidates: PhotoCandidate[] = [];
+
+    for (const payload of payloads) {
+      if (!payload || typeof payload !== 'object') {
+        continue;
+      }
+      const photos = (payload as { photos?: unknown }).photos;
+      if (!Array.isArray(photos)) {
+        continue;
+      }
+
+      for (const photo of photos) {
+        if (!photo || typeof photo !== 'object') {
+          continue;
+        }
+        const record = photo as Record<string, unknown>;
+        const filePath =
+          this.pickNonEmptyString(record.filePath) ??
+          this.pickNonEmptyString(record.path) ??
+          this.pickNonEmptyString(record.photoPath);
+        if (!filePath || seen.has(filePath)) {
+          continue;
+        }
+
+        const assetUrl = this.pickNonEmptyString(record.assetUrl);
+        const framePath = assetUrl && !assetUrl.startsWith('data:') ? assetUrl : filePath;
+        const name =
+          this.pickNonEmptyString(record.name) ??
+          this.pickNonEmptyString(record.title) ??
+          path.basename(filePath);
+
+        seen.add(filePath);
+        candidates.push({ filePath, framePath, name });
+      }
+    }
+
+    return candidates;
+  }
+
+  private pickNonEmptyString(value: unknown): string | undefined {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  private buildPhotoStreamId(filePath: string): string {
+    const normalizedPath = filePath.replace(/\\/g, '/');
+    const baseName = path.basename(normalizedPath).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'photo';
+    return `photo-${baseName}-${this.simpleHash(normalizedPath)}`;
+  }
+
+  private simpleHash(value: string): string {
+    let hash = 0;
+    for (let i = 0; i < value.length; i += 1) {
+      hash = (hash << 5) - hash + value.charCodeAt(i);
+      hash |= 0;
+    }
+    return Math.abs(hash).toString(36);
   }
 }

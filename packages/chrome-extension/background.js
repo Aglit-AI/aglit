@@ -26,9 +26,9 @@ const SCRIPT_BADGE_COLOR = '#2563EB';
 const DEBUGGER_IDLE_MS = 15000;
 const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
 const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 120000;
-const SAFE_SCRIPT_FALLBACK_URL = 'https://example.com/';
 const debuggerDetachTimers = new Map(); // Map<tabId, timer> for per-tab idle detach
 const debuggerOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger action serialization
+const debuggerActionLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger command sequencing
 const debuggerActiveOperationCounts = new Map(); // Map<tabId, number> active debugger operations
 const fileInputOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab file input sequencing
 const NATIVE_SERIAL_QUEUE_MAX_DEPTH = 64;
@@ -2109,6 +2109,10 @@ async function withTabOperationLock(tabId, fn) {
   return withKeyedLock(debuggerOperationLocks, tabId, fn);
 }
 
+async function withTabDebuggerActionLock(tabId, fn) {
+  return withKeyedLock(debuggerActionLocks, tabId, fn);
+}
+
 async function withFileInputOperationLock(tabId, fn) {
   return withKeyedLock(fileInputOperationLocks, tabId, fn);
 }
@@ -2182,26 +2186,28 @@ async function dispatchMouseClick(tabId, params) {
   const button = params?.button || 'left';
   const clickCount = Number.isFinite(params?.clickCount) ? params.clickCount : 1;
 
-  await withDebugger(tabId, async () => {
-    const coords =
-      x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
-    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-      type: 'mouseMoved',
-      button,
-      clickCount,
-      ...coords,
-    });
-    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      button,
-      clickCount,
-      ...coords,
-    });
-    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-      type: 'mouseReleased',
-      button,
-      clickCount,
-      ...coords,
+  await withTabDebuggerActionLock(tabId, async () => {
+    await withDebugger(tabId, async () => {
+      const coords =
+        x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        button,
+        clickCount,
+        ...coords,
+      });
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        button,
+        clickCount,
+        ...coords,
+      });
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        button,
+        clickCount,
+        ...coords,
+      });
     });
   });
 }
@@ -2212,17 +2218,19 @@ async function dispatchMouseWheel(tabId, params) {
   const deltaX = Number.isFinite(params?.deltaX) ? params.deltaX : 0;
   const deltaY = Number.isFinite(params?.deltaY) ? params.deltaY : 0;
 
-  await withDebugger(tabId, async () => {
-    const coords =
-      x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
-    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-      type: 'mouseMoved',
-      ...coords,
-    });
-    await sendDebuggerCommand(tabId, 'Input.dispatchMouseWheel', {
-      deltaX,
-      deltaY,
-      ...coords,
+  await withTabDebuggerActionLock(tabId, async () => {
+    await withDebugger(tabId, async () => {
+      const coords =
+        x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        ...coords,
+      });
+      await sendDebuggerCommand(tabId, 'Input.dispatchMouseWheel', {
+        deltaX,
+        deltaY,
+        ...coords,
+      });
     });
   });
 }
@@ -2244,15 +2252,17 @@ async function dispatchKeyEvent(tabId, params) {
     : 0;
   const modifiers = Number.isFinite(params?.modifiers) ? params.modifiers : 0;
 
-  await withDebugger(tabId, async () => {
-    const eventParams = { type: keyEventType, modifiers };
-    if (key) eventParams.key = key;
-    if (code) eventParams.code = code;
-    if (text) eventParams.text = text;
-    if (windowsVirtualKeyCode) eventParams.windowsVirtualKeyCode = windowsVirtualKeyCode;
-    if (nativeVirtualKeyCode) eventParams.nativeVirtualKeyCode = nativeVirtualKeyCode;
+  await withTabDebuggerActionLock(tabId, async () => {
+    await withDebugger(tabId, async () => {
+      const eventParams = { type: keyEventType, modifiers };
+      if (key) eventParams.key = key;
+      if (code) eventParams.code = code;
+      if (text) eventParams.text = text;
+      if (windowsVirtualKeyCode) eventParams.windowsVirtualKeyCode = windowsVirtualKeyCode;
+      if (nativeVirtualKeyCode) eventParams.nativeVirtualKeyCode = nativeVirtualKeyCode;
 
-    await sendDebuggerCommand(tabId, 'Input.dispatchKeyEvent', eventParams);
+      await sendDebuggerCommand(tabId, 'Input.dispatchKeyEvent', eventParams);
+    });
   });
 }
 
@@ -2343,19 +2353,6 @@ async function ensureDebugger(tabId) {
   });
 }
 
-async function openScriptFallbackTab() {
-  const created = await chrome.tabs.create({ url: SAFE_SCRIPT_FALLBACK_URL, active: false });
-  if (!created?.id) {
-    return null;
-  }
-  try {
-    await waitForTabLoad(created.id, 8000);
-  } catch {
-    // Best effort: executeScriptWithFallback will still return a concrete error if not ready.
-  }
-  return created;
-}
-
 async function handleAttach(message) {
   const tab = message.tabId ? { id: message.tabId } : await getActiveTab();
   if (!tab || !tab.id) {
@@ -2380,7 +2377,7 @@ async function handleDetach(message) {
 }
 
 async function handleExecuteScript(message) {
-  let tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+  const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
   if (!tab || !tab.id) {
     return { ok: false, error: 'No active tab found.' };
   }
@@ -2388,18 +2385,15 @@ async function handleExecuteScript(message) {
   const url = tab.url || '';
   const isRestricted = isRestrictedUrl(url);
   if (isRestricted) {
-    const created = await openScriptFallbackTab();
-    if (created?.id) {
-      tab = created;
-    } else {
-      return {
-        ok: false,
-        error: 'Cannot access restricted URL and failed to create a script-capable tab.',
-      };
-    }
+    return {
+      ok: false,
+      error: 'Cannot execute script on a restricted URL. Navigate to a regular web page first.',
+    };
   }
 
-  const result = await executeScriptWithFallback(tab.id, message.code);
+  const result = await withTabDebuggerActionLock(tab.id, async () =>
+    executeScriptWithFallback(tab.id, message.code)
+  );
   if (result.ok) {
     return { ok: true, tabId: tab.id, result: result.result };
   }
@@ -2407,7 +2401,7 @@ async function handleExecuteScript(message) {
 }
 
 async function handleSetFileInputFiles(message) {
-  let tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+  const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
   if (!tab || !tab.id) {
     return { ok: false, error: 'No active tab found.' };
   }
@@ -2439,207 +2433,212 @@ async function handleSetFileInputFiles(message) {
 
   try {
     await withFileInputOperationLock(tab.id, async () => {
-      await withDebugger(tab.id, async () => {
-        await sendDebuggerCommand(tab.id, 'DOM.enable');
-        await sendDebuggerCommand(tab.id, 'Runtime.enable');
-        await sendDebuggerCommand(tab.id, 'Page.enable');
+      await withTabDebuggerActionLock(tab.id, async () => {
+        await withDebugger(tab.id, async () => {
+          await sendDebuggerCommand(tab.id, 'DOM.enable');
+          await sendDebuggerCommand(tab.id, 'Runtime.enable');
+          await sendDebuggerCommand(tab.id, 'Page.enable');
 
-      const doc = await sendDebuggerCommand(tab.id, 'DOM.getDocument', { depth: 1 });
-      const rootNodeId = doc?.root?.nodeId;
-      if (!rootNodeId) {
-        throw new Error('CDP DOM.getDocument did not return a root nodeId.');
-      }
+          const doc = await sendDebuggerCommand(tab.id, 'DOM.getDocument', { depth: 1 });
+          const rootNodeId = doc?.root?.nodeId;
+          if (!rootNodeId) {
+            throw new Error('CDP DOM.getDocument did not return a root nodeId.');
+          }
 
-      const query = await sendDebuggerCommand(tab.id, 'DOM.querySelector', {
-        nodeId: rootNodeId,
-        selector,
-      });
-      const nodeId = query?.nodeId;
-      if (!nodeId) {
-        throw new Error(`No element found for selector: ${selector}`);
-      }
-
-      const describe = await sendDebuggerCommand(tab.id, 'DOM.describeNode', { nodeId });
-      const describedNode = describe?.node || null;
-      const backendNodeId = describedNode?.backendNodeId;
-      const attributes = Array.isArray(describedNode?.attributes) ? describedNode.attributes : [];
-      const attrMap = {};
-      for (let i = 0; i < attributes.length; i += 2) {
-        const key = String(attributes[i] ?? '');
-        const value = String(attributes[i + 1] ?? '');
-        if (key) {
-          attrMap[key] = value;
-        }
-      }
-
-      const nodeName = String(describedNode?.nodeName || '').toLowerCase();
-      const typeAttr = String(attrMap.type || '').toLowerCase();
-      if (nodeName !== 'input' || typeAttr !== 'file') {
-        throw new Error(
-          `Resolved selector is not a file input (nodeName=${nodeName || 'unknown'}, type=${typeAttr || 'unknown'})`
-        );
-      }
-
-      const attempts = [];
-      const attemptSetFileInputFiles = async (mode, params) => {
-        try {
-          await sendDebuggerCommand(tab.id, 'DOM.setFileInputFiles', params);
-          attempts.push({ mode, ok: true });
-          return true;
-        } catch (error) {
-          attempts.push({
-            mode,
-            ok: false,
-            error: String(error?.message || error || 'unknown_error'),
+          const query = await sendDebuggerCommand(tab.id, 'DOM.querySelector', {
+            nodeId: rootNodeId,
+            selector,
           });
-          return false;
-        }
-      };
+          const nodeId = query?.nodeId;
+          if (!nodeId) {
+            throw new Error(`No element found for selector: ${selector}`);
+          }
 
-      const resolveNodeIdForTrustedClick = async () => {
-        if (typeof nodeId === 'number') {
-          return nodeId;
-        }
-        if (typeof backendNodeId === 'number') {
-          try {
-            const pushed = await sendDebuggerCommand(
-              tab.id,
-              'DOM.pushNodesByBackendIdsToFrontend',
-              {
-                backendNodeIds: [backendNodeId],
-              }
+          const describe = await sendDebuggerCommand(tab.id, 'DOM.describeNode', { nodeId });
+          const describedNode = describe?.node || null;
+          const backendNodeId = describedNode?.backendNodeId;
+          const attributes = Array.isArray(describedNode?.attributes)
+            ? describedNode.attributes
+            : [];
+          const attrMap = {};
+          for (let i = 0; i < attributes.length; i += 2) {
+            const key = String(attributes[i] ?? '');
+            const value = String(attributes[i + 1] ?? '');
+            if (key) {
+              attrMap[key] = value;
+            }
+          }
+
+          const nodeName = String(describedNode?.nodeName || '').toLowerCase();
+          const typeAttr = String(attrMap.type || '').toLowerCase();
+          if (nodeName !== 'input' || typeAttr !== 'file') {
+            throw new Error(
+              `Resolved selector is not a file input (nodeName=${nodeName || 'unknown'}, type=${typeAttr || 'unknown'})`
             );
-            const frontNodeId = Array.isArray(pushed?.nodeIds) ? pushed.nodeIds[0] : null;
-            if (typeof frontNodeId === 'number') {
-              return frontNodeId;
-            }
-          } catch {
-            // Fall through.
           }
-        }
-        if (objectId) {
-          try {
-            const requested = await sendDebuggerCommand(tab.id, 'DOM.requestNode', { objectId });
-            if (typeof requested?.nodeId === 'number') {
-              return requested.nodeId;
+
+          const attempts = [];
+          const attemptSetFileInputFiles = async (mode, params) => {
+            try {
+              await sendDebuggerCommand(tab.id, 'DOM.setFileInputFiles', params);
+              attempts.push({ mode, ok: true });
+              return true;
+            } catch (error) {
+              attempts.push({
+                mode,
+                ok: false,
+                error: String(error?.message || error || 'unknown_error'),
+              });
+              return false;
             }
-          } catch {
-            // Fall through.
-          }
-        }
-        return null;
-      };
+          };
 
-      const dispatchTrustedClick = async () => {
-        const clickableNodeId = await resolveNodeIdForTrustedClick();
-        if (typeof clickableNodeId !== 'number') {
-          return { ok: false, reason: 'node_resolution_failed' };
-        }
+          const resolveNodeIdForTrustedClick = async () => {
+            if (typeof nodeId === 'number') {
+              return nodeId;
+            }
+            if (typeof backendNodeId === 'number') {
+              try {
+                const pushed = await sendDebuggerCommand(
+                  tab.id,
+                  'DOM.pushNodesByBackendIdsToFrontend',
+                  {
+                    backendNodeIds: [backendNodeId],
+                  }
+                );
+                const frontNodeId = Array.isArray(pushed?.nodeIds) ? pushed.nodeIds[0] : null;
+                if (typeof frontNodeId === 'number') {
+                  return frontNodeId;
+                }
+              } catch {
+                // Fall through.
+              }
+            }
+            if (objectId) {
+              try {
+                const requested = await sendDebuggerCommand(tab.id, 'DOM.requestNode', {
+                  objectId,
+                });
+                if (typeof requested?.nodeId === 'number') {
+                  return requested.nodeId;
+                }
+              } catch {
+                // Fall through.
+              }
+            }
+            return null;
+          };
 
-        try {
-          await sendDebuggerCommand(tab.id, 'DOM.scrollIntoViewIfNeeded', {
-            nodeId: clickableNodeId,
-          });
-        } catch {}
-        try {
-          await sendDebuggerCommand(tab.id, 'DOM.focus', { nodeId: clickableNodeId });
-        } catch {}
+          const dispatchTrustedClick = async () => {
+            const clickableNodeId = await resolveNodeIdForTrustedClick();
+            if (typeof clickableNodeId !== 'number') {
+              return { ok: false, reason: 'node_resolution_failed' };
+            }
 
-        const model = await sendDebuggerCommand(tab.id, 'DOM.getBoxModel', {
-          nodeId: clickableNodeId,
-        });
-        const content = model?.model?.content;
-        if (!Array.isArray(content) || content.length < 8) {
-          return { ok: false, reason: 'missing_box_model', nodeId: clickableNodeId };
-        }
+            try {
+              await sendDebuggerCommand(tab.id, 'DOM.scrollIntoViewIfNeeded', {
+                nodeId: clickableNodeId,
+              });
+            } catch {}
+            try {
+              await sendDebuggerCommand(tab.id, 'DOM.focus', { nodeId: clickableNodeId });
+            } catch {}
 
-        const xs = [content[0], content[2], content[4], content[6]].filter(Number.isFinite);
-        const ys = [content[1], content[3], content[5], content[7]].filter(Number.isFinite);
-        if (xs.length === 0 || ys.length === 0) {
-          return { ok: false, reason: 'invalid_box_model', nodeId: clickableNodeId };
-        }
-        const minX = Math.min(...xs);
-        const maxX = Math.max(...xs);
-        const minY = Math.min(...ys);
-        const maxY = Math.max(...ys);
-        const x = Math.round((minX + maxX) / 2);
-        const y = Math.round((minY + maxY) / 2);
+            const model = await sendDebuggerCommand(tab.id, 'DOM.getBoxModel', {
+              nodeId: clickableNodeId,
+            });
+            const content = model?.model?.content;
+            if (!Array.isArray(content) || content.length < 8) {
+              return { ok: false, reason: 'missing_box_model', nodeId: clickableNodeId };
+            }
 
-        await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
-          type: 'mouseMoved',
-          x,
-          y,
-          button: 'left',
-          clickCount: 1,
-        });
-        await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
-          type: 'mousePressed',
-          x,
-          y,
-          button: 'left',
-          clickCount: 1,
-        });
-        await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
-          type: 'mouseReleased',
-          x,
-          y,
-          button: 'left',
-          clickCount: 1,
-        });
+            const xs = [content[0], content[2], content[4], content[6]].filter(Number.isFinite);
+            const ys = [content[1], content[3], content[5], content[7]].filter(Number.isFinite);
+            if (xs.length === 0 || ys.length === 0) {
+              return { ok: false, reason: 'invalid_box_model', nodeId: clickableNodeId };
+            }
+            const minX = Math.min(...xs);
+            const maxX = Math.max(...xs);
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+            const x = Math.round((minX + maxX) / 2);
+            const y = Math.round((minY + maxY) / 2);
 
-        return { ok: true, nodeId: clickableNodeId, x, y };
-      };
+            await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
+              type: 'mouseMoved',
+              x,
+              y,
+              button: 'left',
+              clickCount: 1,
+            });
+            await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
+              type: 'mousePressed',
+              x,
+              y,
+              button: 'left',
+              clickCount: 1,
+            });
+            await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
+              type: 'mouseReleased',
+              x,
+              y,
+              button: 'left',
+              clickCount: 1,
+            });
 
-      let setSucceeded = false;
-      setSucceeded =
-        (await attemptSetFileInputFiles('nodeId', { nodeId, files: normalizedPaths })) ||
-        setSucceeded;
+            return { ok: true, nodeId: clickableNodeId, x, y };
+          };
 
-      if (!setSucceeded && typeof backendNodeId === 'number') {
-        setSucceeded =
-          (await attemptSetFileInputFiles('backendNodeId', {
-            backendNodeId,
-            files: normalizedPaths,
-          })) || setSucceeded;
-      }
-
-      let objectId = null;
-      if (!setSucceeded) {
-        const evalResult = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
-          expression: `(() => document.querySelector(${JSON.stringify(selector)}))()`,
-          awaitPromise: true,
-          returnByValue: false,
-        });
-        objectId = evalResult?.result?.objectId || null;
-        if (objectId) {
+          let setSucceeded = false;
           setSucceeded =
-            (await attemptSetFileInputFiles('objectId', {
-              objectId,
-              files: normalizedPaths,
-            })) || setSucceeded;
-        }
-      }
+            (await attemptSetFileInputFiles('nodeId', { nodeId, files: normalizedPaths })) ||
+            setSucceeded;
 
-      // Some pages only permit this after a chooser-initiating click path.
-      let clickProbe = null;
-      if (!setSucceeded) {
-        let cdpClickProbe = null;
-        try {
-          await sendDebuggerCommand(tab.id, 'Page.setInterceptFileChooserDialog', {
-            enabled: true,
-          });
-        } catch {}
-        try {
-          try {
-            cdpClickProbe = await dispatchTrustedClick();
-          } catch (error) {
-            cdpClickProbe = {
-              ok: false,
-              reason: String(error?.message || error || 'cdp_click_failed'),
-            };
+          if (!setSucceeded && typeof backendNodeId === 'number') {
+            setSucceeded =
+              (await attemptSetFileInputFiles('backendNodeId', {
+                backendNodeId,
+                files: normalizedPaths,
+              })) || setSucceeded;
           }
-          const clickResult = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
-            expression: `(() => {
+
+          let objectId = null;
+          if (!setSucceeded) {
+            const evalResult = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+              expression: `(() => document.querySelector(${JSON.stringify(selector)}))()`,
+              awaitPromise: true,
+              returnByValue: false,
+            });
+            objectId = evalResult?.result?.objectId || null;
+            if (objectId) {
+              setSucceeded =
+                (await attemptSetFileInputFiles('objectId', {
+                  objectId,
+                  files: normalizedPaths,
+                })) || setSucceeded;
+            }
+          }
+
+          // Some pages only permit this after a chooser-initiating click path.
+          let clickProbe = null;
+          if (!setSucceeded) {
+            let cdpClickProbe = null;
+            try {
+              await sendDebuggerCommand(tab.id, 'Page.setInterceptFileChooserDialog', {
+                enabled: true,
+              });
+            } catch {}
+            try {
+              try {
+                cdpClickProbe = await dispatchTrustedClick();
+              } catch (error) {
+                cdpClickProbe = {
+                  ok: false,
+                  reason: String(error?.message || error || 'cdp_click_failed'),
+                };
+              }
+              const clickResult = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+                expression: `(() => {
               const el = document.querySelector(${JSON.stringify(selector)});
               if (!el) return { ok: false, reason: 'element_not_found' };
               try {
@@ -2649,120 +2648,121 @@ async function handleSetFileInputFiles(message) {
                 return { ok: false, reason: String(error?.message || error || 'click_failed') };
               }
             })()`,
-            awaitPromise: true,
+                awaitPromise: true,
+                returnByValue: true,
+              });
+              clickProbe = {
+                cdpClick: cdpClickProbe,
+                domClick: clickResult?.result?.value || null,
+              };
+            } catch (error) {
+              clickProbe = {
+                ok: false,
+                reason: String(error?.message || error || 'click_probe_failed'),
+              };
+            } finally {
+              try {
+                await sendDebuggerCommand(tab.id, 'Page.setInterceptFileChooserDialog', {
+                  enabled: false,
+                });
+              } catch {}
+            }
+
+            setSucceeded =
+              (await attemptSetFileInputFiles('nodeId_after_click', {
+                nodeId,
+                files: normalizedPaths,
+              })) || setSucceeded;
+
+            if (!setSucceeded && typeof backendNodeId === 'number') {
+              setSucceeded =
+                (await attemptSetFileInputFiles('backendNodeId_after_click', {
+                  backendNodeId,
+                  files: normalizedPaths,
+                })) || setSucceeded;
+            }
+
+            if (!setSucceeded && objectId) {
+              setSucceeded =
+                (await attemptSetFileInputFiles('objectId_after_click', {
+                  objectId,
+                  files: normalizedPaths,
+                })) || setSucceeded;
+            }
+          }
+
+          if (objectId) {
+            try {
+              await sendDebuggerCommand(tab.id, 'Runtime.releaseObject', { objectId });
+            } catch {}
+          }
+
+          if (!setSucceeded && shouldRetryFileUploadViaNativeFetch(attempts)) {
+            const preparedUpload = await sendSharedScriptRequest('uploadFiles:prepare', {
+              files: normalizedPaths,
+            });
+            if (preparedUpload?.ok === true && Array.isArray(preparedUpload.files)) {
+              const injectedUpload = await injectUploadFilesViaNativeFetch(
+                tab.id,
+                selector,
+                preparedUpload.files
+              );
+              if (injectedUpload?.ok === true) {
+                setSucceeded = true;
+                attempts.push({
+                  mode: 'nativeFetchInjection',
+                  ok: true,
+                });
+              } else {
+                attempts.push({
+                  mode: 'nativeFetchInjection',
+                  ok: false,
+                  error: String(injectedUpload?.error || 'native_fetch_injection_failed'),
+                });
+              }
+            } else {
+              attempts.push({
+                mode: 'nativeFetchPrepare',
+                ok: false,
+                error: String(preparedUpload?.error || 'native_upload_prepare_failed'),
+              });
+            }
+          }
+
+          if (!setSucceeded) {
+            throw new Error(
+              JSON.stringify({
+                code: 'cdp_set_file_input_failed',
+                selector,
+                tabId: tab.id,
+                url: String(tab.url || ''),
+                input: {
+                  nodeId,
+                  backendNodeId: typeof backendNodeId === 'number' ? backendNodeId : null,
+                  nodeName,
+                  type: typeAttr,
+                },
+                attempts,
+                clickProbe,
+              })
+            );
+          }
+
+          // Some apps rely on events in addition to the file list being set.
+          // This is small (no base64) and keeps behavior closer to a real picker.
+          await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+            expression: `(() => {
+                const el = document.querySelector(${JSON.stringify(selector)});
+                if (!el) return { ok: false, error: 'element-not-found' };
+                try {
+                  el.dispatchEvent(new Event('input', { bubbles: true }));
+                  el.dispatchEvent(new Event('change', { bubbles: true }));
+                } catch {}
+                return { ok: true };
+              })()`,
             returnByValue: true,
           });
-          clickProbe = {
-            cdpClick: cdpClickProbe,
-            domClick: clickResult?.result?.value || null,
-          };
-        } catch (error) {
-          clickProbe = {
-            ok: false,
-            reason: String(error?.message || error || 'click_probe_failed'),
-          };
-        } finally {
-          try {
-            await sendDebuggerCommand(tab.id, 'Page.setInterceptFileChooserDialog', {
-              enabled: false,
-            });
-          } catch {}
-        }
-
-        setSucceeded =
-          (await attemptSetFileInputFiles('nodeId_after_click', {
-            nodeId,
-            files: normalizedPaths,
-          })) || setSucceeded;
-
-        if (!setSucceeded && typeof backendNodeId === 'number') {
-          setSucceeded =
-            (await attemptSetFileInputFiles('backendNodeId_after_click', {
-              backendNodeId,
-              files: normalizedPaths,
-            })) || setSucceeded;
-        }
-
-        if (!setSucceeded && objectId) {
-          setSucceeded =
-            (await attemptSetFileInputFiles('objectId_after_click', {
-              objectId,
-              files: normalizedPaths,
-            })) || setSucceeded;
-        }
-      }
-
-      if (objectId) {
-        try {
-          await sendDebuggerCommand(tab.id, 'Runtime.releaseObject', { objectId });
-        } catch {}
-      }
-
-      if (!setSucceeded && shouldRetryFileUploadViaNativeFetch(attempts)) {
-        const preparedUpload = await sendSharedScriptRequest('uploadFiles:prepare', {
-          files: normalizedPaths,
         });
-        if (preparedUpload?.ok === true && Array.isArray(preparedUpload.files)) {
-          const injectedUpload = await injectUploadFilesViaNativeFetch(
-            tab.id,
-            selector,
-            preparedUpload.files
-          );
-          if (injectedUpload?.ok === true) {
-            setSucceeded = true;
-            attempts.push({
-              mode: 'nativeFetchInjection',
-              ok: true,
-            });
-          } else {
-            attempts.push({
-              mode: 'nativeFetchInjection',
-              ok: false,
-              error: String(injectedUpload?.error || 'native_fetch_injection_failed'),
-            });
-          }
-        } else {
-          attempts.push({
-            mode: 'nativeFetchPrepare',
-            ok: false,
-            error: String(preparedUpload?.error || 'native_upload_prepare_failed'),
-          });
-        }
-      }
-
-      if (!setSucceeded) {
-        throw new Error(
-          JSON.stringify({
-            code: 'cdp_set_file_input_failed',
-            selector,
-            tabId: tab.id,
-            url: String(tab.url || ''),
-            input: {
-              nodeId,
-              backendNodeId: typeof backendNodeId === 'number' ? backendNodeId : null,
-              nodeName,
-              type: typeAttr,
-            },
-            attempts,
-            clickProbe,
-          })
-        );
-      }
-
-      // Some apps rely on events in addition to the file list being set.
-      // This is small (no base64) and keeps behavior closer to a real picker.
-      await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
-        expression: `(() => {
-          const el = document.querySelector(${JSON.stringify(selector)});
-          if (!el) return { ok: false, error: 'element-not-found' };
-          try {
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-          } catch {}
-          return { ok: true };
-        })()`,
-        returnByValue: true,
-      });
       });
     });
 
@@ -2782,12 +2782,14 @@ async function handleEvaluateRuntime(message) {
   if (!tab || !tab.id) {
     return { ok: false, error: 'No active tab found.' };
   }
-  const result = await withDebugger(tab.id, () =>
-    sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
-      expression: message.expression || '',
-      awaitPromise: true,
-      returnByValue: true,
-    })
+  const result = await withTabDebuggerActionLock(tab.id, () =>
+    withDebugger(tab.id, () =>
+      sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+        expression: message.expression || '',
+        awaitPromise: true,
+        returnByValue: true,
+      })
+    )
   );
 
   return { ok: true, tabId: tab.id, result };
@@ -2803,13 +2805,25 @@ async function handleCaptureScreenshot(message) {
     return { ok: false, error: 'No active tab found.' };
   }
 
+  const activeOps = debuggerActiveOperationCounts.get(tab.id) || 0;
+  const tabBusy =
+    activeOps > 0 || debuggerActionLocks.has(tab.id) || fileInputOperationLocks.has(tab.id);
+  if (tabBusy) {
+    return {
+      ok: false,
+      error: 'Screenshot skipped because the target tab is busy with another debugger operation.',
+    };
+  }
+
   const allowFocus = message?.allowFocus === true;
 
   try {
-    const result = await withDebugger(tab.id, async () => {
-      await sendDebuggerCommand(tab.id, 'Page.enable');
-      return await sendDebuggerCommand(tab.id, 'Page.captureScreenshot', { format: 'png' });
-    });
+    const result = await withTabDebuggerActionLock(tab.id, () =>
+      withDebugger(tab.id, async () => {
+        await sendDebuggerCommand(tab.id, 'Page.enable');
+        return await sendDebuggerCommand(tab.id, 'Page.captureScreenshot', { format: 'png' });
+      })
+    );
     if (result && result.data) {
       return { ok: true, dataUrl: `data:image/png;base64,${result.data}` };
     }
@@ -3180,7 +3194,7 @@ async function handleCloseTab(message) {
   } catch (error) {
     const messageText = error?.message || String(error);
     if (messageText.toLowerCase().includes('no tab with id')) {
-      return { ok: false, error: `No tab with id: ${tabId}` };
+      return { ok: true, tabId, alreadyClosed: true };
     }
     return { ok: false, error: messageText || 'Failed to close tab.' };
   }
@@ -3318,6 +3332,7 @@ chrome.debugger.onDetach.addListener(source => {
   if (source?.tabId) {
     state.attachedTabIds.delete(source.tabId);
     clearDebuggerDetachTimer(source.tabId);
+    debuggerActionLocks.delete(source.tabId);
     debuggerActiveOperationCounts.delete(source.tabId);
     fileInputOperationLocks.delete(source.tabId);
   }
@@ -3407,6 +3422,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 chrome.tabs.onRemoved.addListener(tabId => {
   state.scriptRuns.delete(tabId);
   state.networkPolicies.delete(tabId);
+  debuggerActionLocks.delete(tabId);
   debuggerActiveOperationCounts.delete(tabId);
   fileInputOperationLocks.delete(tabId);
   void applyNetworkPolicyRulesForTab(tabId, []).catch(error => {
@@ -3794,30 +3810,8 @@ async function handleNativeMessageCore(message) {
     case 'ping':
       return { ok: true, message: 'pong' };
 
-    case 'executeScript': {
-      let tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
-      if (!tab || !tab.id) {
-        return { ok: false, error: 'No active tab found.' };
-      }
-      const url = tab.url || '';
-      const isRestricted = isRestrictedUrl(url);
-      if (isRestricted) {
-        const created = await openScriptFallbackTab();
-        if (created?.id) {
-          tab = created;
-        } else {
-          return {
-            ok: false,
-            error: 'Cannot access restricted URL and failed to create a script-capable tab.',
-          };
-        }
-      }
-      const result = await executeScriptWithFallback(tab.id, message.code);
-      if (result.ok) {
-        return { ok: true, tabId: tab.id, result: result.result };
-      }
-      return { ok: false, error: result.error || 'Script execution failed' };
-    }
+    case 'executeScript':
+      return handleExecuteScript(message);
 
     case 'setFileInputFiles': {
       const response = await handleSetFileInputFiles(message);
@@ -3868,9 +3862,12 @@ async function handleNativeMessageCore(message) {
       return updateUserScript(message);
 
     case 'dispatchMouseClick': {
-      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+        return { ok: false, error: 'dispatchMouseClick requires tabId' };
+      }
+      const tab = await getTabById(message.tabId);
       if (!tab || !tab.id) {
-        return { ok: false, error: 'No active tab found.' };
+        return { ok: false, error: 'Target tab not found.' };
       }
       try {
         await dispatchMouseClick(tab.id, message);
@@ -3881,9 +3878,12 @@ async function handleNativeMessageCore(message) {
     }
 
     case 'dispatchMouseWheel': {
-      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+        return { ok: false, error: 'dispatchMouseWheel requires tabId' };
+      }
+      const tab = await getTabById(message.tabId);
       if (!tab || !tab.id) {
-        return { ok: false, error: 'No active tab found.' };
+        return { ok: false, error: 'Target tab not found.' };
       }
       try {
         await dispatchMouseWheel(tab.id, message);
@@ -3894,9 +3894,12 @@ async function handleNativeMessageCore(message) {
     }
 
     case 'dispatchKeyEvent': {
-      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+        return { ok: false, error: 'dispatchKeyEvent requires tabId' };
+      }
+      const tab = await getTabById(message.tabId);
       if (!tab || !tab.id) {
-        return { ok: false, error: 'No active tab found.' };
+        return { ok: false, error: 'Target tab not found.' };
       }
       try {
         await dispatchKeyEvent(tab.id, message);
@@ -3912,14 +3915,19 @@ async function handleNativeMessageCore(message) {
       if (!method || typeof method !== 'string') {
         return { ok: false, error: 'method is required for sendDebuggerCommand' };
       }
-      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+      if (!(typeof message?.tabId === 'number' && Number.isFinite(message.tabId))) {
+        return { ok: false, error: 'sendDebuggerCommand requires tabId' };
+      }
+      const tab = await getTabById(message.tabId);
       if (!tab || !tab.id) {
-        return { ok: false, error: 'No active tab found.' };
+        return { ok: false, error: 'Target tab not found.' };
       }
       try {
-        const result = await withDebugger(tab.id, async () => {
-          return await sendDebuggerCommand(tab.id, method, params);
-        });
+        const result = await withTabDebuggerActionLock(tab.id, () =>
+          withDebugger(tab.id, async () => {
+            return await sendDebuggerCommand(tab.id, method, params);
+          })
+        );
         return { ok: true, tabId: tab.id, result };
       } catch (error) {
         return { ok: false, error: error?.message || 'Failed to send debugger command' };

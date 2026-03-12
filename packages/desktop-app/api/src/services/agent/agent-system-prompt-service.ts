@@ -743,6 +743,10 @@ export function buildSystemPromptWithAssets(
   }
 
   let basePrompt = agent.systemPrompt?.trim();
+  const recommendedSkillsContent =
+    formatRecommendedSkillsForSystemPrompt(recommendedSkills) || null;
+  const basePromptUsesRecommendedSkillsMacro =
+    typeof basePrompt === 'string' && basePrompt.includes('${knowledge:recommendedSkills}');
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
@@ -764,10 +768,11 @@ export function buildSystemPromptWithAssets(
   }
 
   // Substitute ${knowledge:recommendedSkills} macro in base prompt if present
-  if (basePrompt && basePrompt.includes('${knowledge:recommendedSkills}')) {
-    const recommendedSkillsContent =
-      formatRecommendedSkillsForSystemPrompt(recommendedSkills) || '';
-    basePrompt = basePrompt.replace(/\$\{knowledge:recommendedSkills\}/g, recommendedSkillsContent);
+  if (basePromptUsesRecommendedSkillsMacro && basePrompt) {
+    basePrompt = basePrompt.replace(
+      /\$\{knowledge:recommendedSkills\}/g,
+      recommendedSkillsContent ?? ''
+    );
   }
 
   // Substitute ${knowledge:aglitDevHint} macro - provides development context when aglit-ai is detected
@@ -931,6 +936,10 @@ export function buildSystemPromptWithAssets(
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
+  }
+
+  if (recommendedSkillsContent && !basePromptUsesRecommendedSkillsMacro) {
+    parts.push(recommendedSkillsContent);
   }
 
   // Add a late override block so these constraints win even if base prompts include stale guidance.

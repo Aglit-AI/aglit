@@ -1,6 +1,8 @@
 import { executeTool } from '../hooks/useToolsAPI';
 
 export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
+export const PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY = 'personalization-refresh';
+export const DAILY_GLINT_SYSTEM_TASK_KEY = 'personalization-daily-glint';
 
 type RunPersonalizationRefreshOptions = {
   agentId: string;
@@ -32,13 +34,19 @@ type TaskRecord = {
 };
 
 const PERSONALIZATION_REFRESH_CATEGORY = 'personalization-refresh';
-const PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY = 'personalization-refresh';
+const DAILY_GLINT_CATEGORY = 'personalization-daily-glint';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
-const REFRESH_TASK_NAME = 'Refresh personalization';
+const REFRESH_TASK_NAME = 'Refresh Glint';
 const REFRESH_TASK_DESCRIPTION =
   'Ask Myra to generate wow-worthy personalized art backgrounds and music in one pass.';
+const DAILY_GLINT_TASK_NAME = 'Daily Glint';
+const DAILY_GLINT_TASK_DESCRIPTION =
+  'Run Myra once a day in Autopilot mode to refresh personalized backgrounds and music.';
 const LEGACY_PERSONALIZATION_REFRESH_KINDS = ['background', 'music', 'tasks'] as const;
-let ensureRefreshTaskPromise: Promise<string> | null = null;
+let ensureGlintTasksPromise: Promise<{
+  refreshTaskId: string;
+  dailyTaskId: string;
+}> | null = null;
 
 export const getLocalIsoDate = (value = new Date()): string => {
   const year = value.getFullYear();
@@ -115,6 +123,8 @@ Quality bar:
 - Reject and retry weak, blurry, artifact-heavy, or incoherent outputs.
 - Finish only after 5 successful background saves and 3 successful music saves.`;
 
+const normalizeSystemTaskKey = (value: string | undefined): string =>
+  value?.trim().toLowerCase() ?? '';
 
 const hasCategory = (task: TaskRecord, category: string): boolean =>
   Array.isArray(task.categories) &&
@@ -122,24 +132,45 @@ const hasCategory = (task: TaskRecord, category: string): boolean =>
     value => typeof value === 'string' && value.trim().toLowerCase() === category.toLowerCase()
   );
 
+const isSystemTaskKeyMatch = (task: TaskRecord, key: string): boolean =>
+  task.isSystemTask === true && normalizeSystemTaskKey(task.systemTaskKey) === key.toLowerCase();
+
 const isLegacyRefreshTask = (task: TaskRecord): boolean =>
   hasCategory(task, PERSONALIZATION_REFRESH_CATEGORY) &&
   LEGACY_PERSONALIZATION_REFRESH_KINDS.some(kind => hasCategory(task, kind));
 
-const isConsolidatedRefreshTask = (task: TaskRecord): boolean =>
-  ((task.isSystemTask === true && task.systemTaskKey === PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY) ||
-    hasCategory(task, PERSONALIZATION_REFRESH_CATEGORY)) &&
-  !isLegacyRefreshTask(task);
+const isOnDemandRefreshTask = (task: TaskRecord): boolean => {
+  if (isLegacyRefreshTask(task)) {
+    return false;
+  }
+  if (isSystemTaskKeyMatch(task, PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY)) {
+    return true;
+  }
+  return (
+    normalizeSystemTaskKey(task.systemTaskKey) === '' &&
+    hasCategory(task, PERSONALIZATION_REFRESH_CATEGORY)
+  );
+};
 
-const findExistingRefreshTasks = (tasks: TaskRecord[]): TaskRecord[] =>
-  tasks.filter(task => isConsolidatedRefreshTask(task));
+const isDailyGlintTask = (task: TaskRecord): boolean =>
+  isSystemTaskKeyMatch(task, DAILY_GLINT_SYSTEM_TASK_KEY) ||
+  hasCategory(task, DAILY_GLINT_CATEGORY);
 
-const buildRefreshTaskSequence = (requestedAgentId: string) => ({
+const buildRefreshTaskSequence = (
+  requestedAgentId: string,
+  options: {
+    nodeId: string;
+    label: string;
+    description: string;
+    openWindowedChat: boolean;
+    autoApproveTools: boolean;
+  }
+) => ({
   tool: {
-    id: 'personalization-refresh',
+    id: options.nodeId,
     type: 'call-tool' as const,
-    label: REFRESH_TASK_NAME,
-    description: REFRESH_TASK_DESCRIPTION,
+    label: options.label,
+    description: options.description,
     config: {
       toolId: 'p1_chat',
       arguments: {
@@ -151,8 +182,8 @@ const buildRefreshTaskSequence = (requestedAgentId: string) => ({
       },
       metadata: {
         [TASK_EXECUTION_METADATA_KEY]: {
-          openWindowedChat: false,
-          autoApproveTools: true,
+          openWindowedChat: options.openWindowedChat,
+          autoApproveTools: options.autoApproveTools,
         },
         personalizationRefresh: {
           agentId: MYRA_PERSONALIZATION_AGENT_ID,
@@ -163,6 +194,17 @@ const buildRefreshTaskSequence = (requestedAgentId: string) => ({
     },
   },
 });
+
+const sortTasksByRecency = (left: TaskRecord, right: TaskRecord) => {
+  const leftUpdatedAt = Date.parse(left.updatedAt ?? '');
+  const rightUpdatedAt = Date.parse(right.updatedAt ?? '');
+  const leftTime = Number.isFinite(leftUpdatedAt) ? leftUpdatedAt : 0;
+  const rightTime = Number.isFinite(rightUpdatedAt) ? rightUpdatedAt : 0;
+  if (rightTime !== leftTime) {
+    return rightTime - leftTime;
+  }
+  return right.id.localeCompare(left.id);
+};
 
 async function deleteLegacyRefreshTasks(tasks: TaskRecord[]): Promise<void> {
   for (const task of tasks) {
@@ -187,22 +229,20 @@ async function deleteLegacyRefreshTasks(tasks: TaskRecord[]): Promise<void> {
   }
 }
 
-async function deleteDuplicateRefreshTasks(tasks: TaskRecord[]): Promise<TaskRecord | null> {
-  const refreshTasks = findExistingRefreshTasks(tasks);
-  if (refreshTasks.length === 0) {
+async function keepLatestTaskAndDeleteDuplicates(
+  tasks: TaskRecord[],
+  predicate: (task: TaskRecord) => boolean,
+  options: {
+    dedupeReason: string;
+    dedupeErrorPrefix: string;
+  }
+): Promise<TaskRecord | null> {
+  const matchingTasks = tasks.filter(predicate);
+  if (matchingTasks.length === 0) {
     return null;
   }
 
-  const sorted = [...refreshTasks].sort((left, right) => {
-    const leftUpdatedAt = Date.parse(left.updatedAt ?? '');
-    const rightUpdatedAt = Date.parse(right.updatedAt ?? '');
-    const leftTime = Number.isFinite(leftUpdatedAt) ? leftUpdatedAt : 0;
-    const rightTime = Number.isFinite(rightUpdatedAt) ? rightUpdatedAt : 0;
-    if (rightTime !== leftTime) {
-      return rightTime - leftTime;
-    }
-    return right.id.localeCompare(left.id);
-  });
+  const sorted = [...matchingTasks].sort(sortTasksByRecency);
   const keeper = sorted[0] ?? null;
   const duplicates = sorted.slice(1);
 
@@ -213,26 +253,119 @@ async function deleteDuplicateRefreshTasks(tasks: TaskRecord[]): Promise<TaskRec
         action: 'delete',
         taskId: task.id,
       },
-      x_aglit_ai_tool_reason: 'UI: Delete duplicate personalization refresh system task',
+      x_aglit_ai_tool_reason: options.dedupeReason,
     });
 
     if (!deleteResult.success) {
-      throw new Error(
-        deleteResult.error || `Failed to delete duplicate personalization refresh task ${task.id}.`
-      );
+      throw new Error(deleteResult.error || `${options.dedupeErrorPrefix} ${task.id}.`);
     }
   }
 
   return keeper;
 }
 
-async function ensureRefreshTask(agentId: string): Promise<string> {
+const buildDailySixAmTimeTrigger = (
+  task: Pick<TaskRecord, 'trigger'> | null | undefined,
+  options?: { runOnNextAvailability?: boolean }
+) => {
+  const existing = task ? getTimeTrigger(task) : null;
+  return {
+    type: 'time' as const,
+    frequency: 'daily' as const,
+    startDate: existing?.startDate || getLocalIsoDate(),
+    timeOfDay: '06:00',
+    timezone: existing?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    ...(options?.runOnNextAvailability !== undefined
+      ? { runOnNextAvailability: options.runOnNextAvailability }
+      : existing?.runOnNextAvailability !== undefined
+        ? { runOnNextAvailability: existing.runOnNextAvailability }
+        : {}),
+  };
+};
+
+const resolveDailyTaskStatus = (
+  existingDailyTask: TaskRecord | null,
+  migratedRefreshTask: TaskRecord | null
+): 'active' | 'paused' =>
+  existingDailyTask?.status === 'active' ||
+  (existingDailyTask == null &&
+    migratedRefreshTask?.status === 'active' &&
+    isDailySixAmTrigger(migratedRefreshTask))
+    ? 'active'
+    : 'paused';
+
+const resolveDailyTaskTrigger = (
+  existingDailyTask: TaskRecord | null,
+  migratedRefreshTask: TaskRecord | null
+) => {
+  if (existingDailyTask && isDailySixAmTrigger(existingDailyTask)) {
+    return [buildDailySixAmTimeTrigger(existingDailyTask)];
+  }
+  if (migratedRefreshTask && isDailySixAmTrigger(migratedRefreshTask)) {
+    return [buildDailySixAmTimeTrigger(migratedRefreshTask)];
+  }
+  if (existingDailyTask) {
+    return [buildDailySixAmTimeTrigger(existingDailyTask, { runOnNextAvailability: true })];
+  }
+  return [buildDailySixAmTimeTrigger(undefined, { runOnNextAvailability: true })];
+};
+
+async function upsertTask(
+  existingTask: TaskRecord | null,
+  payload: Record<string, unknown>,
+  options: {
+    createReason: string;
+    createError: string;
+    updateReason: string;
+    updateError: string;
+    missingIdError: string;
+  }
+): Promise<string> {
+  if (existingTask?.id) {
+    const updateResult = await executeTool({
+      toolName: 'p1_task',
+      args: {
+        action: 'update',
+        taskId: existingTask.id,
+        ...payload,
+      },
+      x_aglit_ai_tool_reason: options.updateReason,
+    });
+    if (!updateResult.success) {
+      throw new Error(updateResult.error || options.updateError);
+    }
+    return existingTask.id;
+  }
+
+  const createResult = await executeTool({
+    toolName: 'p1_task',
+    args: {
+      action: 'create',
+      ...payload,
+    },
+    x_aglit_ai_tool_reason: options.createReason,
+  });
+  if (!createResult.success) {
+    throw new Error(createResult.error || options.createError);
+  }
+  const createdTaskId = (
+    (createResult.data as { task?: { id?: string } } | undefined)?.task?.id ?? ''
+  ).trim();
+  if (!createdTaskId) {
+    throw new Error(options.missingIdError);
+  }
+  return createdTaskId;
+}
+
+async function ensureGlintTasks(
+  agentId: string
+): Promise<{ refreshTaskId: string; dailyTaskId: string }> {
   const listResult = await executeTool({
     toolName: 'p1_task',
     args: {
       action: 'list',
     },
-    x_aglit_ai_tool_reason: 'UI: Find existing personalization refresh task',
+    x_aglit_ai_tool_reason: 'UI: Find existing Glint tasks',
   });
 
   const existingTasks = Array.isArray((listResult.data as { tasks?: unknown[] } | undefined)?.tasks)
@@ -241,8 +374,24 @@ async function ensureRefreshTask(agentId: string): Promise<string> {
 
   await deleteLegacyRefreshTasks(existingTasks);
 
-  const existingTask = await deleteDuplicateRefreshTasks(existingTasks);
-  const payload = {
+  const existingRefreshTask = await keepLatestTaskAndDeleteDuplicates(
+    existingTasks,
+    isOnDemandRefreshTask,
+    {
+      dedupeReason: 'UI: Delete duplicate Refresh Glint system task',
+      dedupeErrorPrefix: 'Failed to delete duplicate Refresh Glint task',
+    }
+  );
+  const existingDailyTask = await keepLatestTaskAndDeleteDuplicates(
+    existingTasks,
+    isDailyGlintTask,
+    {
+      dedupeReason: 'UI: Delete duplicate Daily Glint system task',
+      dedupeErrorPrefix: 'Failed to delete duplicate Daily Glint task',
+    }
+  );
+
+  const refreshPayload = {
     name: REFRESH_TASK_NAME,
     description: REFRESH_TASK_DESCRIPTION,
     source: 'system',
@@ -256,54 +405,78 @@ async function ensureRefreshTask(agentId: string): Promise<string> {
         scenarioId: 'personalization-refresh',
       },
     ],
-    sequence: buildRefreshTaskSequence(agentId),
+    sequence: buildRefreshTaskSequence(agentId, {
+      nodeId: 'refresh-glint',
+      label: REFRESH_TASK_NAME,
+      description: REFRESH_TASK_DESCRIPTION,
+      openWindowedChat: true,
+      autoApproveTools: false,
+    }),
   };
 
-  if (existingTask?.id) {
-    const updateResult = await executeTool({
-      toolName: 'p1_task',
-      args: {
-        action: 'update',
-        taskId: existingTask.id,
-        ...payload,
-      },
-      x_aglit_ai_tool_reason: 'UI: Update personalization refresh task',
-    });
-    if (!updateResult.success) {
-      throw new Error(updateResult.error || 'Failed to update personalization refresh task.');
-    }
-    return existingTask.id;
-  }
-
-  const createResult = await executeTool({
-    toolName: 'p1_task',
-    args: {
-      action: 'create',
-      ...payload,
-    },
-    x_aglit_ai_tool_reason: 'UI: Create personalization refresh task',
+  const refreshTaskId = await upsertTask(existingRefreshTask, refreshPayload, {
+    createReason: 'UI: Create Refresh Glint task',
+    createError: 'Failed to create Refresh Glint task.',
+    updateReason: 'UI: Update Refresh Glint task',
+    updateError: 'Failed to update Refresh Glint task.',
+    missingIdError: 'Failed to resolve Refresh Glint task id.',
   });
-  if (!createResult.success) {
-    throw new Error(createResult.error || 'Failed to create personalization refresh task.');
+
+  const dailyPayload = {
+    name: DAILY_GLINT_TASK_NAME,
+    description: DAILY_GLINT_TASK_DESCRIPTION,
+    source: 'system',
+    categories: [DAILY_GLINT_CATEGORY],
+    isSystemTask: true,
+    systemTaskKey: DAILY_GLINT_SYSTEM_TASK_KEY,
+    status: resolveDailyTaskStatus(existingDailyTask, existingRefreshTask),
+    trigger: resolveDailyTaskTrigger(existingDailyTask, existingRefreshTask),
+    sequence: buildRefreshTaskSequence(agentId, {
+      nodeId: 'daily-glint',
+      label: DAILY_GLINT_TASK_NAME,
+      description: DAILY_GLINT_TASK_DESCRIPTION,
+      openWindowedChat: false,
+      autoApproveTools: true,
+    }),
+  };
+
+  const dailyTaskId = await upsertTask(existingDailyTask, dailyPayload, {
+    createReason: 'UI: Create Daily Glint task',
+    createError: 'Failed to create Daily Glint task.',
+    updateReason: 'UI: Update Daily Glint task',
+    updateError: 'Failed to update Daily Glint task.',
+    missingIdError: 'Failed to resolve Daily Glint task id.',
+  });
+
+  return {
+    refreshTaskId,
+    dailyTaskId,
+  };
+}
+
+export async function ensurePersonalizationGlintTasks({
+  agentId,
+}: RunPersonalizationRefreshOptions): Promise<{ refreshTaskId: string; dailyTaskId: string }> {
+  if (!ensureGlintTasksPromise) {
+    ensureGlintTasksPromise = ensureGlintTasks(agentId).finally(() => {
+      ensureGlintTasksPromise = null;
+    });
   }
-  const createdTaskId = (
-    (createResult.data as { task?: { id?: string } } | undefined)?.task?.id ?? ''
-  ).trim();
-  if (!createdTaskId) {
-    throw new Error('Failed to resolve personalization refresh task id.');
-  }
-  return createdTaskId;
+  return await ensureGlintTasksPromise;
 }
 
 export async function ensurePersonalizationRefreshTask({
   agentId,
 }: RunPersonalizationRefreshOptions): Promise<string> {
-  if (!ensureRefreshTaskPromise) {
-    ensureRefreshTaskPromise = ensureRefreshTask(agentId).finally(() => {
-      ensureRefreshTaskPromise = null;
-    });
-  }
-  return await ensureRefreshTaskPromise;
+  const { refreshTaskId } = await ensurePersonalizationGlintTasks({ agentId });
+  return refreshTaskId;
+}
+
+export async function ensureDailyPersonalizationTask({
+  agentId,
+}: RunPersonalizationRefreshOptions): Promise<string> {
+  const { dailyTaskId } = await ensurePersonalizationGlintTasks({ agentId });
+  return dailyTaskId;
 }
 
 const extractTaskChatSessionId = (runPayload: unknown): string | undefined => {
@@ -368,15 +541,15 @@ export async function runPersonalizationRefresh({
         focus: true,
       },
     },
-    x_aglit_ai_tool_reason: 'UI: Run personalization refresh task',
+    x_aglit_ai_tool_reason: 'UI: Run Refresh Glint task',
   });
   if (!runResult.success) {
-    throw new Error(runResult.error || 'Failed to run personalization refresh task.');
+    throw new Error(runResult.error || 'Failed to run Refresh Glint task.');
   }
 
   const runId = String((runResult.data as { runId?: string } | undefined)?.runId ?? '').trim();
   if (!runId) {
-    throw new Error('Failed to resolve personalization refresh run id.');
+    throw new Error('Failed to resolve Refresh Glint run id.');
   }
 
   const sessionId = extractTaskChatSessionId(runResult.data);

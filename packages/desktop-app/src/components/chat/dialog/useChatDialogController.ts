@@ -4360,7 +4360,7 @@ export function useChatDialogController({
         // Use chatAPI for context-aware routing (handles public chat without agentId)
         const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, targetAgentId, {
           tail: LIVE_STREAM_HYDRATION_TAIL,
-          includeSnapshots: false,
+          includeSnapshots: true,
         });
 
         const events: LiveStream[] = Array.isArray(response?.events)
@@ -6139,16 +6139,9 @@ export function useChatDialogController({
 
     streamHydrationOpenRef.current = true;
 
-    // Skip hydration if initialSession already has live stream snapshots
-    // Snapshots will be applied via applySnapshotsToLiveStreamStore in another useEffect
-    const hasInitialSnapshots =
-      initialSession?.liveStreamSnapshots &&
-      Object.keys(initialSession.liveStreamSnapshots).length > 0 &&
-      initialSession.id === targetSessionId;
-
-    if (!hasInitialSnapshots) {
-      void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
-    }
+    // Always force-refresh on open so we can reconcile streams persisted under
+    // other agents for the same sessionId (initial snapshots can be stale/partial).
+    void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
   }, [
     agentId,
     hydrateSessionLiveStreams,

@@ -8,7 +8,7 @@ import {
   StorageInterface,
   UpdateUserSettingsRequest,
 } from '@aglit-ai/types';
-import { execFileSync, execSync } from 'child_process';
+import { execFileSync, execSync, spawnSync } from 'child_process';
 import { BrowserWindow, shell } from 'electron';
 import { Request, Response, Router } from 'express';
 import * as crypto from 'crypto';
@@ -3574,6 +3574,40 @@ export function createSystemRouter(
   const installationInfoHandler = createTypedHandler<'/system/installation-info', 'get'>(
     async (_req, res) => {
       try {
+        const hasCommandOnPath = (command: string): boolean => {
+          const normalized = command.trim();
+          if (!normalized) {
+            return false;
+          }
+          const locator = process.platform === 'win32' ? 'where' : 'which';
+          try {
+            const probe = spawnSync(locator, [normalized], {
+              encoding: 'utf8',
+              timeout: 3_000,
+              stdio: 'ignore',
+              windowsHide: true,
+            });
+            return probe.status === 0;
+          } catch {
+            return false;
+          }
+        };
+
+        const resolveCliPathWithFallback = (
+          resolver: () => string,
+          fallbackCommand: string
+        ): string | null => {
+          try {
+            const resolved = resolver();
+            if (typeof resolved === 'string' && resolved.trim().length > 0) {
+              return resolved.trim();
+            }
+          } catch {
+            // Fall back to PATH probing below.
+          }
+          return hasCommandOnPath(fallbackCommand) ? fallbackCommand : null;
+        };
+
         const installationInfo: {
           appInstallationPath?: string | null;
           mcpStandalonePath?: string | null;
@@ -3605,23 +3639,20 @@ export function createSystemRouter(
           installationInfo.nodeExecutablePath = null;
         }
 
-        try {
-          installationInfo.claudeCliPath = PathManager.getClaudeCliPath();
-        } catch (claudeCliError) {
-          installationInfo.claudeCliPath = null;
-        }
+        installationInfo.claudeCliPath = resolveCliPathWithFallback(
+          () => PathManager.getClaudeCliPath(),
+          'claude'
+        );
 
-        try {
-          installationInfo.codexCliPath = PathManager.getCodexCliPath();
-        } catch (codexCliError) {
-          installationInfo.codexCliPath = null;
-        }
+        installationInfo.codexCliPath = resolveCliPathWithFallback(
+          () => PathManager.getCodexCliPath(),
+          'codex'
+        );
 
-        try {
-          installationInfo.geminiCliPath = PathManager.getGeminiCliPath();
-        } catch (geminiCliError) {
-          installationInfo.geminiCliPath = null;
-        }
+        installationInfo.geminiCliPath = resolveCliPathWithFallback(
+          () => PathManager.getGeminiCliPath(),
+          'gemini'
+        );
 
         try {
           installationInfo.qwenCliPath = PathManager.getQwenCliPath();

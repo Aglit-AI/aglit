@@ -19,7 +19,9 @@ import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
 import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
 import {
+  DAILY_GLINT_SYSTEM_TASK_KEY,
   MYRA_PERSONALIZATION_AGENT_ID,
+  ensureDailyPersonalizationTask,
   ensurePersonalizationRefreshTask,
   runPersonalizationRefresh,
 } from '@/personalization/personalization-tasks';
@@ -262,7 +264,7 @@ const removeTimeTriggers = (task: UITask) => getNonTimeTriggers(task);
 const isPersonalizationRefreshTask = (task: UITask): boolean =>
   task.isSystemTask === true &&
   typeof task.systemTaskKey === 'string' &&
-  task.systemTaskKey.trim().toLowerCase() === 'personalization-refresh';
+  task.systemTaskKey.trim().toLowerCase() === DAILY_GLINT_SYSTEM_TASK_KEY;
 
 const EXCLUDED_SUGGESTION_TASK_TITLES = new Set([
   'continue pending research',
@@ -441,6 +443,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const isSessionActive = useSessionStreamingStore(state => state.isActive);
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const forcedReferenceId = React.useMemo(() => {
     const activeReferenceId = activeAglitAccess?.referenceId?.trim();
@@ -681,11 +684,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return null;
     }
     return (
-      Object.entries(activeSessions).find(
-        ([, session]) => session.agentId === 'myra-personalization'
-      ) ?? null
+      Object.entries(activeSessions).find(([sessionId, session]) => {
+        if (session.agentId !== MYRA_PERSONALIZATION_AGENT_ID) {
+          return false;
+        }
+        return (
+          isSessionActive(sessionId) ||
+          session.status === 'active' ||
+          session.hasPendingApproval === true ||
+          session.isStreaming === true
+        );
+      }) ?? null
     );
-  }, [activeSessions, agentId]);
+  }, [activeSessions, agentId, isSessionActive]);
   const hasActiveDailyGlintRun = React.useMemo(() => {
     return activeDailyGlintSessionEntry !== null;
   }, [activeDailyGlintSessionEntry]);
@@ -900,12 +911,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return baseItems;
     }
     return [...baseItems, ...agentExamplePhraseRailItems];
-  }, [
-    agentExamplePhraseRailItems,
-    suggestionRailItems,
-    taskRailItems,
-    useWorkspaceTaskRailOnly,
-  ]);
+  }, [agentExamplePhraseRailItems, suggestionRailItems, taskRailItems, useWorkspaceTaskRailOnly]);
   const nextSuggestionBatchKey = React.useCallback(
     (prefix: string) =>
       `${prefix}-${Date.now().toString(36)}-${suggestionBatchCounterRef.current++}`,
@@ -1074,7 +1080,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const handlePersonalizeSuggestions = React.useCallback(async () => {
-    if (refreshingSuggestedTasks || hasActiveDailyGlintRun) {
+    if (refreshingSuggestedTasks) {
+      return;
+    }
+    if (hasActiveDailyGlintRun) {
+      setPersonalizeDialogOpen(false);
+      openChatViewForSession(activeDailyGlintSessionEntry?.[0]);
+      showSuccess('Personalization is already running. Opening chat.');
       return;
     }
     setPersonalizeDialogOpen(false);
@@ -1098,6 +1110,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setRefreshingSuggestedTasks(false);
     }
   }, [
+    activeDailyGlintSessionEntry,
     agentId,
     hasActiveDailyGlintRun,
     openChatViewForSession,
@@ -1112,7 +1125,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         let taskForUpdate = personalizationRefreshTask;
 
         if (!taskId) {
-          taskId = await ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID });
+          taskId = await ensureDailyPersonalizationTask({ agentId: ROOT_AGENT_ID });
           taskForUpdate = tasks.find(task => task.id === taskId) ?? null;
         }
 
@@ -2046,7 +2059,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                               className="mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 focus:ring-sky-500"
                             />
                             <span className="block text-[12px] font-medium text-slate-100">
-                              Run once a day
+                              Run once a day (Autopilot)
                             </span>
                           </label>
                         }
@@ -2059,13 +2072,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
                           onClick: () => setPersonalizeDialogOpen(false),
                         }}
                         primaryAction={{
-                          label: refreshingSuggestedTasks
-                            ? 'Starting...'
-                            : hasActiveDailyGlintRun
-                              ? 'Running...'
-                              : 'Personalize',
+                          label: refreshingSuggestedTasks ? 'Starting...' : 'Personalize',
                           onClick: () => void handlePersonalizeSuggestions(),
-                          disabled: refreshingSuggestedTasks || hasActiveDailyGlintRun,
                         }}
                       />
                     </div>
@@ -2075,7 +2083,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       onClick={() =>
                         void refreshRandomSuggestions({ prioritizeLibraryPhotos: true })
                       }
-                      disabled={refreshingSuggestedTasks}
                       title="Shuffle suggestions"
                       aria-label="Shuffle suggestions"
                     >
@@ -2089,7 +2096,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       type="button"
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => setPersonalizeDialogOpen(open => !open)}
-                      disabled={refreshingSuggestedTasks}
                       title="Personalized Glint"
                       aria-label="Personalized Glint"
                     >

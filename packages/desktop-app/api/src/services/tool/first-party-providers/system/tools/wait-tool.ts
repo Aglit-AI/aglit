@@ -15,6 +15,7 @@ const DEFAULT_POLL_INTERVAL_MS = 250;
 const MIN_POLL_INTERVAL_MS = 25;
 const MAX_POLL_INTERVAL_MS = 5000;
 const ORPHANED_EXECUTION_MIN_AGE_MS = 90_000;
+const DEFAULT_WAIT_TOOL_PREVIEW_CHARS = 600;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -53,6 +54,10 @@ function summarizeToolResponse(response: unknown, maxChars: number = 2000): stri
   } catch {
     return String(response).slice(0, maxChars);
   }
+}
+
+function shouldIncludeWaitToolPreview(): boolean {
+  return process.env.AGLIT_WAIT_TOOL_INCLUDE_RESPONSE_PREVIEW === '1';
 }
 
 const normalizeIdentifier = (value: unknown): string | null => {
@@ -330,15 +335,16 @@ export class WaitTool extends BaseTool {
               const actualWaitMs = Date.now() - startTime;
               const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
 
-              const responsePreview = summarizeToolResponse(parsed?.response, 2000);
+              const responsePreview = shouldIncludeWaitToolPreview()
+                ? summarizeToolResponse(parsed?.response, DEFAULT_WAIT_TOOL_PREVIEW_CHARS)
+                : '';
               const messageLines = [
                 `Tool execution finished after ${actualWaitSeconds}s.`,
                 `tool_execution_id: ${toolExecutionId}`,
                 resolvedToolName ? `tool: ${resolvedToolName}` : null,
                 `status: ${isError ? 'error' : 'completed'}`,
                 toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
-                responsePreview ? '' : null,
-                responsePreview ? '[TOOL RESULT PREVIEW]' : null,
+                responsePreview ? 'responsePreview: enabled' : null,
                 responsePreview ? responsePreview : null,
               ].filter(Boolean) as string[];
 

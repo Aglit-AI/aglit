@@ -133,6 +133,13 @@ describe('BrowserClickTool', () => {
   it('still supports direct coordinate clicks without selector lookup', async () => {
     const { tool, browserService } = buildTool();
 
+    expect(() =>
+      tool.validateArgs({
+        x: 44,
+        y: 55,
+      })
+    ).not.toThrow();
+
     const runResult = await (tool as any).executeWithBrowser(
       {
         x: 44,

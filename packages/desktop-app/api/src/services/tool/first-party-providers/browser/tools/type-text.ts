@@ -30,6 +30,15 @@ type EditableRevealAttempt = {
   details?: string;
 };
 
+const parseBooleanFlag = (value: unknown): boolean => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === 'true' || normalized === '1' || normalized === 'yes';
+  }
+  return false;
+};
+
 @singleton()
 export class BrowserTypeTextTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
@@ -368,6 +377,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     sessionId: string;
     windowId: string;
     tabId?: number;
+    abortSignal?: AbortSignal;
   }): Promise<EditableRevealAttempt> {
     const revealResult = await this.browserService.executeJavaScript(
       options.windowId,
@@ -399,6 +409,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           {
             specialKeys: [shortcut],
             tabId: options.tabId,
+            abortSignal: options.abortSignal,
           }
         );
         if (shortcutResult?.success !== false) {
@@ -466,16 +477,20 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       sessionId,
       agentId,
       windowId,
+      tabId: this.getTabId(args, context),
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
-    const resolvedTabId = this.getTabId(args);
+    const resolvedTabId = this.getTabId(args, context) ?? ensured.tabId;
     const selector = typeof args?.selector === 'string' ? args.selector.trim() : '';
     const matchIndex = this.getMatchIndex(args);
     const visibleOnly = args?.visibleOnly !== false;
 
-    const pressEnter = Boolean(args?.submit_command);
-    const clearBehavior = args?.clear_before_type ? 'selectAllDelete' : 'none';
+    const pressEnter = parseBooleanFlag(args?.submit_command) || parseBooleanFlag(args?.submit);
+    const clearBehavior =
+      parseBooleanFlag(args?.clear_before_type) || parseBooleanFlag(args?.clear)
+        ? 'selectAllDelete'
+        : 'none';
     let focusedBySelector: SelectorFocusResolution | undefined;
 
     if (selector) {
@@ -493,7 +508,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           _meta: {
             action: 'type_text',
             agentId,
-            windowId: resolvedWindowId,
+            ...(resolvedTabId === undefined ? { windowId: resolvedWindowId } : {}),
             tabId: resolvedTabId,
             selector,
             matchIndex,
@@ -515,6 +530,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         pressEnter,
         clearBehavior,
         tabId: resolvedTabId,
+        abortSignal: context?.abortSignal,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -536,6 +552,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             sessionId,
             windowId: resolvedWindowId,
             tabId: resolvedTabId,
+            abortSignal: context?.abortSignal,
           });
           if (revealAttempt.triggered) {
             finalFocusResult = await this.focusAutoEditableTarget({
@@ -554,6 +571,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
               pressEnter,
               clearBehavior,
               tabId: resolvedTabId,
+              abortSignal: context?.abortSignal,
             });
             recoveredByAutoFocus = typeResult?.success !== false;
           } catch {
@@ -578,7 +596,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           _meta: {
             action: 'type_text',
             agentId,
-            windowId: resolvedWindowId,
+            ...(resolveResultTabId(typeResult) === undefined ? { windowId: resolvedWindowId } : {}),
             tabId: resolveResultTabId(typeResult),
             text,
             typingMethod,
@@ -613,7 +631,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         _meta: {
           action: 'type_text',
           agentId,
-          windowId: resolvedWindowId,
+          ...(resolveResultTabId(typeResult) === undefined ? { windowId: resolvedWindowId } : {}),
           tabId: resolveResultTabId(typeResult),
           text,
           ...(focusedBySelector
@@ -645,7 +663,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         _meta: {
           action: 'type_text',
           agentId,
-          windowId: resolvedWindowId,
+          ...(actionTabId === undefined ? { windowId: resolvedWindowId } : {}),
           tabId: actionTabId,
           text,
           ...(focusedBySelector
@@ -672,7 +690,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       _meta: {
         action: 'type_text',
         agentId,
-        windowId: resolvedWindowId,
+        ...(actionTabId === undefined ? { windowId: resolvedWindowId } : {}),
         tabId: actionTabId,
         text,
         typingMethod,

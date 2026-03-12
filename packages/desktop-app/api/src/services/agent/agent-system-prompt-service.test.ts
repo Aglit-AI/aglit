@@ -140,4 +140,58 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('p1_system action="view_tool_result"');
     expect(prompt).toContain('Do NOT open session tool-use JSON files via p1_file action="view"');
   });
+
+  it('automatically appends recommended skills when the base prompt omits the macro', () => {
+    const prompt = buildSystemPromptWithAssets(
+      {
+        id: 'myra-personalization',
+        name: 'Myra',
+        systemPrompt: 'Read linked provider skills early before website-backed work.',
+        toolIds: [],
+      } as any,
+      {
+        recommendedSkills: [
+          {
+            title: 'Gemini',
+            description: 'Use Gemini for image, video, and audio generation when relevant.',
+          },
+          {
+            title: 'Suno',
+            description: 'Use Suno for music generation and download the final audio file.',
+          },
+        ],
+      }
+    );
+
+    expect(prompt).toContain('Read linked provider skills early before website-backed work.');
+    expect(prompt).toContain('Skills (follow these workflows when relevant):');
+    expect(prompt).toContain('- Gemini');
+    expect(prompt).toContain('Use Gemini for image, video, and audio generation when relevant.');
+    expect(prompt).toContain('- Suno');
+    expect(prompt).toContain('Use Suno for music generation and download the final audio file.');
+  });
+
+  it('does not duplicate recommended skills when the base prompt already uses the macro', () => {
+    const prompt = buildSystemPromptWithAssets(
+      {
+        id: 'macro-agent',
+        name: 'Macro Agent',
+        systemPrompt: 'Start here.\n${knowledge:recommendedSkills}',
+        toolIds: [],
+      } as any,
+      {
+        recommendedSkills: [
+          {
+            title: 'Grok',
+            description: 'Use Grok for image and video generation.',
+          },
+        ],
+      }
+    );
+
+    expect(prompt).toContain('Start here.');
+    expect(prompt).toContain('Skills (follow these workflows when relevant):');
+    expect(prompt).toContain('- Grok');
+    expect(prompt.match(/Skills \(follow these workflows when relevant\):/g)).toHaveLength(1);
+  });
 });

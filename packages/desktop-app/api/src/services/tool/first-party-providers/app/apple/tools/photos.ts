@@ -17,7 +17,7 @@ export class PhotosTool extends BaseAppleTool {
   }
 
   get displayName(): string {
-    return 'Manage Photos';
+    return 'Photos';
   }
 
   get description(): string {

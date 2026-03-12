@@ -19,7 +19,7 @@ import {
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
-import { resolveToolDisplayName } from './utils/toolDisplay';
+import { resolveToolAppIcon, resolveToolDisplayName } from './utils/toolDisplay';
 import {
   resolvePendingApprovalRequest,
   resolvePendingToolReason,
@@ -65,6 +65,36 @@ interface ToolDetailDialogProps {
 type TabType = 'request' | 'response';
 
 const EMPTY_STREAMS: LiveStream[] = [];
+const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+const sanitizeApprovalIconSrc = (src?: string | null): string | null => {
+  if (typeof src !== 'string') {
+    return null;
+  }
+  const trimmed = src.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (
+    /^data:image\/(png|jpe?g|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[a-z0-9+/=\s]+$/i.test(
+      trimmed
+    )
+  ) {
+    return trimmed;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol === 'https:') {
+      return trimmed;
+    }
+    if (url.protocol === 'http:' && LOCALHOST_HOSTNAMES.has(url.hostname.toLowerCase())) {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
 
 /**
  * Generate a help text that demonstrates how to invoke tools via IPC
@@ -171,6 +201,20 @@ function ToolDetailDialogComponent({
     return rawToolName;
   }, [execution, pendingApproval, rawToolName]);
   const isSystemTool = rawToolName.startsWith('p1_system_');
+  const toolIcon = useMemo(() => {
+    if (execution) {
+      return resolveToolAppIcon(execution, pendingApproval);
+    }
+    if (pendingApproval?.tool) {
+      const pendingExecution = {
+        toolName: pendingApproval.tool.name,
+        arguments: pendingApproval.tool.arguments,
+      } as ToolExecutionRecord;
+      return resolveToolAppIcon(pendingExecution, pendingApproval);
+    }
+    return null;
+  }, [execution, pendingApproval]);
+  const safeToolIcon = useMemo(() => sanitizeApprovalIconSrc(toolIcon), [toolIcon]);
   const explicitApprovalRequest =
     typeof approvalRequest === 'string' && approvalRequest.trim().length > 0
       ? approvalRequest.trim()
@@ -529,7 +573,18 @@ function ToolDetailDialogComponent({
                       <X className="h-4 w-4" />
                     </button>
                     <div className="dashboard-title text-sm font-semibold text-white">
-                      {headerText}
+                      <span className="inline-flex items-center gap-2">
+                        {safeToolIcon ? (
+                          <img
+                            src={safeToolIcon}
+                            alt=""
+                            className="h-3.5 w-3.5 shrink-0 rounded-sm object-contain"
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : null}
+                        <span>{headerText}</span>
+                      </span>
                     </div>
                   </div>
                   <div className="text-[11px] leading-4 text-slate-300">{summaryText}</div>

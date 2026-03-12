@@ -1,6 +1,7 @@
 import { ExtendedJSONSchema } from '@aglit-ai/types';
 
 const ACTION_OS_EXTENSION_KEY = 'x_aglit_ai_action_os';
+const ACTION_PRESENTATION_EXTENSION_KEY = 'x_aglit_ai_action_presentation';
 
 type OsActionMap = Record<string, string[]>;
 
@@ -85,3 +86,4 @@ export const filterSchemaActionsForOs = (
 };
 
 export const ACTION_OS_EXTENSION = ACTION_OS_EXTENSION_KEY;
+export const ACTION_PRESENTATION_EXTENSION = ACTION_PRESENTATION_EXTENSION_KEY;

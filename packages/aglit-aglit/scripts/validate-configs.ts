@@ -8,7 +8,7 @@ function run(): void {
   const { resources } = manifest;
 
   assert(resources.agents.length === 3, 'Expected exactly 3 managed agents.');
-  assert(resources.tasks.length === 7, 'Expected exactly 7 managed on-demand tasks.');
+  assert(resources.tasks.length === 9, 'Expected exactly 9 managed on-demand tasks.');
 
   const browserIds = new Set(resources.browserProfiles.map(profile => profile.id));
   const terminalIds = new Set(resources.containerProfiles.map(profile => profile.id));
@@ -109,6 +109,8 @@ function run(): void {
     'aglit-cloudflare-error-log-breakdown-on-demand',
     'aglit-key-metrics-24h-on-demand',
     'aglit-marketing-video-on-demand',
+    'aglit-branding-assets-rollout-on-demand',
+    'aglit-session-workflow-mining-on-demand',
   ]);
   const expectedTaskAgentById: Record<string, string> = {
     'aglit-designer-on-demand': 'root-agent',
@@ -118,6 +120,8 @@ function run(): void {
     'aglit-cloudflare-error-log-breakdown-on-demand': 'root-agent',
     'aglit-key-metrics-24h-on-demand': 'root-agent',
     'aglit-marketing-video-on-demand': 'root-agent',
+    'aglit-branding-assets-rollout-on-demand': 'aglit-lucas-agent',
+    'aglit-session-workflow-mining-on-demand': 'aglit-lucas-agent',
   };
 
   for (const taskTemplate of resources.tasks) {
@@ -188,6 +192,43 @@ function run(): void {
       assert(/marketing/i.test(message), 'Marketing video task should mention marketing.');
       assert(/video/i.test(message), 'Marketing video task should mention video output.');
     }
+    if (taskTemplate.id === 'aglit-branding-assets-rollout-on-demand') {
+      assert(/branding/i.test(message), 'Branding rollout task should mention branding.');
+      assert(
+        /generate-branding-assets\.js/i.test(message),
+        'Branding rollout task should mention the branding generation script.'
+      );
+      assert(
+        /icon-source\.png/i.test(message) && /icon-transparent\.png/i.test(message),
+        'Branding rollout task should mention both source icon files.'
+      );
+      assert(/desktop app/i.test(message), 'Branding rollout task should mention desktop app.');
+      assert(/mobile app/i.test(message), 'Branding rollout task should mention mobile app.');
+      assert(/web app/i.test(message), 'Branding rollout task should mention web app.');
+      assert(/favicon/i.test(message), 'Branding rollout task should mention favicon.');
+      assert(/extension/i.test(message), 'Branding rollout task should mention extensions.');
+      assert(/Stripe/i.test(message), 'Branding rollout task should mention Stripe.');
+      assert(/Instagram/i.test(message), 'Branding rollout task should mention Instagram.');
+      assert(/LinkedIn/i.test(message), 'Branding rollout task should mention LinkedIn.');
+      assert(/Facebook/i.test(message), 'Branding rollout task should mention Facebook.');
+      assert(/Reddit/i.test(message), 'Branding rollout task should mention Reddit.');
+      assert(/Discord/i.test(message), 'Branding rollout task should mention Discord.');
+      assert(/TikTok/i.test(message), 'Branding rollout task should mention TikTok.');
+      assert(
+        /company account/i.test(message),
+        'Branding rollout task should require company account usage.'
+      );
+      assert(
+        /aglit-ai|Aglit AI/i.test(message),
+        'Branding rollout task should require verifying the Aglit company page/account.'
+      );
+      assert(
+        /blocked-account-mismatch/i.test(message),
+        'Branding rollout task should define blocked-account-mismatch status.'
+      );
+      assert(enableAutopilot === true, 'Branding rollout task should enable autopilot.');
+      assert(awaitFinalMessage === true, 'Branding rollout task should await final message.');
+    }
     if (taskTemplate.id === 'aglit-cloudflare-error-log-breakdown-on-demand') {
       assert(/cloudflare/i.test(message), 'Cloudflare task should mention Cloudflare.');
       assert(/24 hours/i.test(message), 'Cloudflare task should mention 24-hour scope.');
@@ -204,6 +245,13 @@ function run(): void {
       assert(/agents launched/i.test(message), 'Metrics task should mention agents launched.');
       assert(/provider errors/i.test(message), 'Metrics task should mention provider errors.');
       assert(/breakdown/i.test(message), 'Metrics task should mention breakdown output.');
+    }
+    if (taskTemplate.id === 'aglit-session-workflow-mining-on-demand') {
+      assert(/session/i.test(message), 'Session workflow task should mention sessions.');
+      assert(/skills/i.test(message), 'Session workflow task should mention skills.');
+      assert(/agents\.md/i.test(message), 'Session workflow task should mention agents.md.');
+      assert(/CLAUDE\.md/i.test(message), 'Session workflow task should mention CLAUDE.md.');
+      assert(/GEMINI\.md/i.test(message), 'Session workflow task should mention GEMINI.md.');
     }
   }
 

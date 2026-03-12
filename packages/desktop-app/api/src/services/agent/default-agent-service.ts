@@ -1,7 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
 import { DefaultConfigurationService } from '../default-configuration-service';
-import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 
 const ROOT_AGENT_CACHE_BUST_INTERVAL_MS = 2000;
 let lastRootAgentCacheBustAt = 0;
@@ -31,27 +30,53 @@ function maybeBustRootAgentRequireCache(): void {
   }
 }
 
-function getRootAgent(): AgentConfig {
+function loadSystemAgentsModule(): typeof import('./system-agents') {
   maybeBustRootAgentRequireCache();
-  return ROOT_AGENT;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('./system-agents');
+}
+
+function loadRootAgentModule(): typeof import('./system/root-agent') {
+  maybeBustRootAgentRequireCache();
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('./system/root-agent');
+}
+
+function getSystemAgents(): AgentConfig[] {
+  return loadSystemAgentsModule().getSystemAgents();
+}
+
+function getRootAgent(): AgentConfig {
+  return loadRootAgentModule().ROOT_AGENT;
 }
 
 function getRootAgentId(): string {
-  maybeBustRootAgentRequireCache();
-  return ROOT_AGENT_ID;
+  return loadRootAgentModule().ROOT_AGENT_ID;
+}
+
+function getSystemAgentById(agentId: string): AgentConfig | null {
+  return getSystemAgents().find(agent => agent.id === agentId) ?? null;
 }
 
 export class DefaultAgentService {
   static getAllAgents(): AgentConfig[] {
     const defaults = DefaultConfigurationService.getDefaults('agents');
-    const rootAgentId = getRootAgentId();
-    const hasRoot = defaults.some(agent => agent.id === rootAgentId);
-    return hasRoot ? defaults : [getRootAgent(), ...defaults];
+    const merged = new Map<string, AgentConfig>();
+
+    for (const agent of getSystemAgents()) {
+      merged.set(agent.id, agent);
+    }
+    for (const agent of defaults) {
+      merged.set(agent.id, agent);
+    }
+
+    return Array.from(merged.values());
   }
 
   static getAgentById(agentId: string): AgentConfig | null {
-    if (agentId === getRootAgentId()) {
-      return getRootAgent();
+    const systemAgent = getSystemAgentById(agentId);
+    if (systemAgent) {
+      return systemAgent;
     }
     return DefaultConfigurationService.getDefaultById('agents', agentId);
   }

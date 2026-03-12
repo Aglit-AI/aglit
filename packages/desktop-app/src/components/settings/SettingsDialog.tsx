@@ -48,8 +48,9 @@ import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { type TaskTrigger, useTasks, useUpdateTask } from '../../hooks/useTasks';
 import { useUserContext } from '../../hooks/useUser';
 import {
+  DAILY_GLINT_SYSTEM_TASK_KEY,
   buildDailySixAmTrigger,
-  ensurePersonalizationRefreshTask,
+  ensureDailyPersonalizationTask,
   getLocalIsoDate,
   isDailySixAmTrigger,
   removeTimeTriggers,
@@ -1365,7 +1366,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         task =>
           task.isSystemTask === true &&
           typeof task.systemTaskKey === 'string' &&
-          task.systemTaskKey.trim().toLowerCase() === 'personalization-refresh'
+          task.systemTaskKey.trim().toLowerCase() === DAILY_GLINT_SYSTEM_TASK_KEY
       ) ?? null,
     [tasks]
   );
@@ -1812,7 +1813,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         let taskForUpdate = personalizationRefreshTask;
 
         if (!taskId) {
-          taskId = await ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID });
+          taskId = await ensureDailyPersonalizationTask({ agentId: ROOT_AGENT_ID });
           taskForUpdate = tasks.find(task => task.id === taskId) ?? null;
         }
 

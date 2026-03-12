@@ -379,4 +379,74 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(typeof withIdentity.clientRequestId).toBe('string');
     expect(withIdentity.clientRequestId.length).toBeGreaterThan(0);
   });
+
+  it('does not fall back to active tab when executeJavaScript receives a stale tabId', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockResolvedValue({ ok: false, error: 'No tab with id: 123' });
+
+    const result = await service.executeJavaScript('1 + 1', { tabId: 123 });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('No tab with id: 123');
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(1);
+    expect(sendNativeMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'executeScript',
+        tabId: 123,
+      }),
+      10000
+    );
+  });
+
+  it('does not fall back to active tab when navigateTab receives a stale tabId', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockResolvedValue({ ok: false, error: 'No tab with id: 321' });
+
+    const result = await service.navigateTab('https://example.com', { tabId: 321 });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('No tab with id: 321');
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(1);
+    expect(sendNativeMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'navigateTab',
+        tabId: 321,
+      }),
+      expect.any(Number)
+    );
+  });
+
+  it('does not fall back to active tab when setFileInputFiles receives a stale tabId', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockResolvedValue({ ok: false, error: 'No tab with id: 777' });
+
+    const result = await service.setFileInputFiles({
+      tabId: 777,
+      selector: 'input[type="file"]',
+      filePaths: ['/tmp/a.txt'],
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('No tab with id: 777');
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(1);
+    expect(sendNativeMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'setFileInputFiles',
+        tabId: 777,
+      }),
+      expect.any(Number)
+    );
+  });
 });

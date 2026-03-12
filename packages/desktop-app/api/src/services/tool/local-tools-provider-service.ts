@@ -197,26 +197,27 @@ export async function truncateToolOutput(
     response: result,
   };
 
-  // Store full request and response to disk using StorageManager
+  // Store full response to disk at a path that matches the truncation notice reference.
+  // We write directly (not via storageManager.put) so the file location is predictable and
+  // does not depend on the internal path-normalization logic of FileStorageManager.
   const storagePath = `agents/${agentId}/sessions/${sessionId}/tool-use/${executionId}`;
+  const fullPath = storageManager.getFullFilePath([storagePath], { ensureDirectory: false });
 
   try {
-    // Store request
-    await storageManager.put(storagePath, 'request', record.request);
-
-    // Store response
-    await storageManager.put(storagePath, 'response', record.response);
+    await fsPromises.mkdir(fullPath, { recursive: true });
+    await fsPromises.writeFile(
+      path.join(fullPath, 'response.json'),
+      JSON.stringify(record.response, null, 2),
+      'utf-8'
+    );
 
     console.log(
-      `📦 [ToolOutputTruncator] Stored full output (${characterCount} chars) at: ${storagePath}`
+      `📦 [ToolOutputTruncator] Stored full output (${characterCount} chars) at: ${fullPath}/response.json`
     );
   } catch (error) {
     console.error(`❌ [ToolOutputTruncator] Failed to store full output:`, error);
     // Continue with truncation even if storage fails
   }
-
-  // Get the full storage path for user hints
-  const fullPath = storageManager.getFullFilePath([storagePath], { ensureDirectory: false });
 
   // Extract text content and truncate at the end
   const contentArray = Array.isArray(result.content) ? result.content : [];

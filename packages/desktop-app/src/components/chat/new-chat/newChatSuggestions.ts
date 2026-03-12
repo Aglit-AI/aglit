@@ -12,6 +12,7 @@ import { executeTool } from '@/hooks/useToolsAPI';
 export type SampledLibraryPhoto = {
   filePath: string;
   assetUrl: string;
+  location?: string;
   locationLabel?: string;
   caption?: string;
 };
@@ -48,6 +49,14 @@ type ImageStyleDefinition = {
   id: string;
   label: string;
   prompt: string;
+};
+
+type VideoStyleDefinition = {
+  id: string;
+  label: string;
+  cardTitle: string;
+  imageStylePrompt: string;
+  videoMotionHint: string;
 };
 
 type MusicStyleDefinition = {
@@ -91,6 +100,63 @@ type EventSuggestionDefinition = {
 };
 
 const IMAGE_STYLES: readonly ImageStyleDefinition[] = SHARED_PERSONALIZATION_IMAGE_STYLES;
+
+const VIDEO_STYLES: readonly VideoStyleDefinition[] = [
+  {
+    id: 'ghibli-video',
+    label: 'Studio Ghibli',
+    cardTitle: 'Animate as a Studio Ghibli scene',
+    imageStylePrompt:
+      'Turn this photo into a soft, luminous Studio Ghibli-style illustration with warm golden lighting, hand-painted textures, and lush natural detail.',
+    videoMotionHint:
+      'gentle wind moving through grass and leaves, slow dreamy camera pan, clouds drifting across the sky',
+  },
+  {
+    id: 'watercolor-video',
+    label: 'Watercolor',
+    cardTitle: 'Animate as a watercolor painting',
+    imageStylePrompt:
+      'Transform this photo into a loose hand-painted watercolor illustration with expressive pigment blooms, soft edges, and a travel-journal feel.',
+    videoMotionHint:
+      'watercolor ink bleeding softly at the edges, gentle ripple across the surface, light breeze',
+  },
+  {
+    id: 'anime-video',
+    label: 'Anime',
+    cardTitle: 'Animate as a dramatic anime scene',
+    imageStylePrompt:
+      'Redraw this photo as a cinematic anime scene with vivid cel-shading, dramatic rim lighting, and a bold color palette.',
+    videoMotionHint:
+      'dynamic slow-motion camera pan, dramatic lighting shift, wind sweeping through hair and fabric',
+  },
+  {
+    id: 'cyberpunk-video',
+    label: 'Cyberpunk Neon',
+    cardTitle: 'Animate as a cyberpunk neon scene',
+    imageStylePrompt:
+      'Transform this photo into a glowing neon cyberpunk scene with rain-slicked streets, electric signage, and deep contrast between shadow and vivid light.',
+    videoMotionHint:
+      'neon lights flickering, rain falling in slow motion, fog drifting through the frame, slow zoom-in',
+  },
+  {
+    id: 'claymation-video',
+    label: 'Claymation',
+    cardTitle: 'Animate as a claymation clip',
+    imageStylePrompt:
+      'Rebuild this photo as a tactile stop-motion claymation scene with textured clay figures, handcrafted props, and a warm, playful aesthetic.',
+    videoMotionHint:
+      'stop-motion jitter, subtle squash-and-stretch movement on the main subject, clay texture shimmer',
+  },
+  {
+    id: 'oil-painting-video',
+    label: 'Oil Painting',
+    cardTitle: 'Animate as a living oil painting',
+    imageStylePrompt:
+      'Transform this photo into a richly textured oil painting with visible brushstrokes, deep saturated tones, and painterly depth of field.',
+    videoMotionHint:
+      'painterly ripple slowly spreading across the canvas, brushstrokes shifting at the edges, light changing subtly',
+  },
+];
 
 const MUSIC_STYLES: readonly MusicStyleDefinition[] = SHARED_PERSONALIZATION_MUSIC_STYLES;
 
@@ -646,8 +712,34 @@ const createImageRailItem = (
   eyebrow: style.label,
 });
 
+const createVideoRailItem = (
+  photo: SampledLibraryPhoto,
+  style: VideoStyleDefinition,
+  index: number,
+  batchKey: string,
+  simple = false
+): AglitCardRailItem => ({
+  id: appendBatchKey(`random-video-${style.id}-${simple ? 'simple' : 'full'}-${index}`, batchKey),
+  variant: 'image-pill',
+  title: simple ? `Animate this photo as a ${style.label} video` : style.cardTitle,
+  description: truncate(photo.caption || 'Random photo from your library'),
+  imageUrl: photo.assetUrl,
+  pillLocation: photo.locationLabel,
+  eyebrow: `Video · ${style.label}`,
+});
+
 const withBackgroundAppendInstruction = (prompt: string): string =>
   `${prompt.trim()}\n\nRead the linked provider skill first. Prefer ChatGPT for the image, then fall back to Gemini, then Grok if the earlier provider is signed out, blocked, weak, or unavailable. After the final image is generated, immediately add that finished result to my app backgrounds.`;
+
+const withVideoInstruction = (imageStylePrompt: string, videoMotionHint: string): string =>
+  `Read the linked provider skill first. Use ChatGPT to transform the attached photo: ${imageStylePrompt} Fall back to Gemini then Grok if ChatGPT is unavailable. Then use Grok imagine with imagineType="video" and the styled image as the start image to animate the scene — ${videoMotionHint}. Download the finished video and add it to my app backgrounds.`;
+
+const withSimpleVideoInstruction = (
+  label: string,
+  imageStylePrompt: string,
+  videoMotionHint: string
+): string =>
+  `Animate this photo as a ${label} video. Use ChatGPT to transform the attached image: ${imageStylePrompt} Then use Grok imagine with imagineType="video" and the styled image as the start to animate it — ${videoMotionHint}. Download the video and add it to my backgrounds.`;
 
 const buildPersonalizedBackgroundRemixPrompt = (
   background: NonNullable<HomePersonalization['backgrounds']>[number]
@@ -788,6 +880,9 @@ const withMessageHandlers = (
   }));
 
 export const DEFAULT_IMAGE_TASK_TEXT = IMAGE_STYLES.slice(0, 5).map(item => item.prompt);
+export const DEFAULT_VIDEO_TASK_TEXT = VIDEO_STYLES.slice(0, 4).map(item =>
+  withVideoInstruction(item.imageStylePrompt, item.videoMotionHint)
+);
 export const DEFAULT_MUSIC_TASK_TEXT = MUSIC_STYLES.slice(0, 3).flatMap(item =>
   item.variants.map(variant => resolveMusicVariant(variant, UTILITY_TASKS[0]).prompt)
 );
@@ -808,12 +903,14 @@ const toSampledLibraryPhoto = (value: unknown): SampledLibraryPhoto | null => {
   if (!filePath || !assetUrl) {
     return null;
   }
-  const locationLabel = asNonEmptyString(record.locationLabel);
+  const location = asNonEmptyString(record.location);
+  const locationLabel = asNonEmptyString(record.locationLabel) ?? location;
   const caption = asNonEmptyString(record.caption);
 
   return {
     filePath,
     assetUrl,
+    ...(location ? { location } : {}),
     ...(locationLabel ? { locationLabel } : {}),
     ...(caption ? { caption } : {}),
   };
@@ -921,8 +1018,14 @@ export function buildRandomSuggestionRailItems(
       return leftTitle.localeCompare(rightTitle);
     })
     .slice(0, 4);
-  const photos = uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl).slice(0, 5);
-  const imageStyles = shuffle(IMAGE_STYLES).slice(0, Math.min(4, photos.length));
+  const allPhotos = uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl).slice(0, 5);
+  // Partition photos: first half for image styling, second half for video — no overlap
+  const imagePhotoCount = Math.min(3, Math.ceil(allPhotos.length * 0.6));
+  const imagePhotos = allPhotos.slice(0, imagePhotoCount);
+  const videoPhotos = allPhotos.slice(imagePhotoCount, imagePhotoCount + 2);
+  const photos = imagePhotos; // kept for downstream references that expect `photos`
+  const imageStyles = shuffle(IMAGE_STYLES).slice(0, Math.min(4, imagePhotos.length));
+  const videoStyles = shuffle(VIDEO_STYLES).slice(0, Math.min(2, videoPhotos.length));
   const newsMusicVariants = uniqueBy(
     shuffle(
       MUSIC_STYLES.map(style => {
@@ -965,6 +1068,22 @@ export function buildRandomSuggestionRailItems(
       onClick: () =>
         onSelect({
           message: withBackgroundAppendInstruction(style.prompt),
+          photo,
+          targetAgentId: MYRA_AGENT_ID,
+        }),
+    };
+  });
+  const videoItems = videoPhotos.slice(0, videoStyles.length).map((photo, index) => {
+    const style = videoStyles[index] ?? VIDEO_STYLES[index % VIDEO_STYLES.length];
+    // Alternate: even index = simple "Animate as X" prompt, odd = fuller two-step description
+    const simple = index % 2 === 0;
+    return {
+      ...createVideoRailItem(photo, style, index, batchKey, simple),
+      onClick: () =>
+        onSelect({
+          message: simple
+            ? withSimpleVideoInstruction(style.label, style.imageStylePrompt, style.videoMotionHint)
+            : withVideoInstruction(style.imageStylePrompt, style.videoMotionHint),
           photo,
           targetAgentId: MYRA_AGENT_ID,
         }),
@@ -1044,6 +1163,7 @@ export function buildRandomSuggestionRailItems(
   return uniqueBy(
     interleaveSuggestionBuckets([
       primaryImageItems,
+      videoItems,
       primaryMusicItems,
       sourceSuggestionItems,
       utilitySuggestionItems,

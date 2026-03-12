@@ -143,6 +143,16 @@ tmux rename-window -t "$SESSION_NAME" "dev"
 
 # Enable mouse support for click-to-focus, scroll, and resize.
 tmux set -g mouse on
+# Ensure tmux copy-mode writes directly to the host clipboard.
+if command -v pbcopy >/dev/null 2>&1; then
+  tmux set-option -g copy-command "pbcopy"
+elif command -v clip.exe >/dev/null 2>&1; then
+  tmux set-option -g copy-command "clip.exe"
+elif command -v wl-copy >/dev/null 2>&1; then
+  tmux set-option -g copy-command "wl-copy"
+elif command -v xclip >/dev/null 2>&1; then
+  tmux set-option -g copy-command "xclip -selection clipboard -in"
+fi
 
 # Split into 4 panes (2x2 grid)
 tmux split-window -h -t "$SESSION_NAME"

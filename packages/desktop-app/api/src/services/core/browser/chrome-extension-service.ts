@@ -150,7 +150,8 @@ export class ChromeExtensionService {
   private readonly nativeMessageMaxAttempts = 2;
   private readonly nativeMessageRetryBaseBackoffMs = 250;
   private lastChromeWindowBootstrapAttemptMs = 0;
-  private readonly chromeWindowBootstrapCooldownMs = 5000;
+  private readonly chromeWindowBootstrapCooldownMs = 60000;
+  private static readonly BOOTSTRAP_WINDOW_URL = 'https://www.google.com/';
 
   constructor() {
     this.storageManager = new FileStorageManager();
@@ -224,13 +225,6 @@ export class ChromeExtensionService {
   }
 
   private isSafeNativeMessageRetry(message: any): boolean {
-    const clientRequestId =
-      typeof message?.clientRequestId === 'string' ? message.clientRequestId.trim() : '';
-    if (clientRequestId) {
-      // Messages carrying a stable clientRequestId can be retried safely because
-      // the extension de-duplicates repeated requests by that id.
-      return true;
-    }
     const type = typeof message?.type === 'string' ? message.type : '';
     return (
       type === 'ping' ||
@@ -240,14 +234,9 @@ export class ChromeExtensionService {
       type === 'getNetworkLogs' ||
       type === 'getDownloadProgress' ||
       type === 'setNetworkPolicy' ||
-      type === 'navigateTab'
+      type === 'navigateTab' ||
+      type === 'openTab'
     );
-  }
-
-  private isMissingTabError(value: unknown): boolean {
-    const text = typeof value === 'string' ? value : String(value ?? '');
-    const normalized = text.toLowerCase();
-    return normalized.includes('no tab with id') || normalized.includes('no tab found for tabid');
   }
 
   private isNativeConnectionClosedError(value: unknown): boolean {
@@ -287,7 +276,18 @@ export class ChromeExtensionService {
     return null;
   }
 
-  private async bootstrapChromeWindowForExtension(reason: string): Promise<boolean> {
+  private resolveBootstrapWindowUrl(preferredUrl?: string): string {
+    const candidate = typeof preferredUrl === 'string' ? preferredUrl.trim() : '';
+    if (candidate.length > 0 && !candidate.toLowerCase().startsWith('about:blank')) {
+      return candidate;
+    }
+    return ChromeExtensionService.BOOTSTRAP_WINDOW_URL;
+  }
+
+  private async bootstrapChromeWindowForExtension(
+    reason: string,
+    preferredUrl?: string
+  ): Promise<boolean> {
     const now = Date.now();
     if (now - this.lastChromeWindowBootstrapAttemptMs < this.chromeWindowBootstrapCooldownMs) {
       return false;
@@ -300,6 +300,7 @@ export class ChromeExtensionService {
 
     const preferredProfile = this.resolvePreferredProfileDirectoryForExtension();
     const profileArgs = preferredProfile ? [`--profile-directory=${preferredProfile}`] : [];
+    const bootstrapUrl = this.resolveBootstrapWindowUrl(preferredUrl);
 
     try {
       if (process.platform === 'darwin') {
@@ -310,7 +311,7 @@ export class ChromeExtensionService {
           '--args',
           ...profileArgs,
           '--new-window',
-          'about:blank',
+          bootstrapUrl,
         ];
         const proc = spawn('open', openArgs, { detached: true, stdio: 'ignore' });
         proc.unref();
@@ -339,7 +340,7 @@ export class ChromeExtensionService {
         if (!executable) {
           return false;
         }
-        const proc = spawn(executable, [...profileArgs, '--new-window', 'about:blank'], {
+        const proc = spawn(executable, [...profileArgs, '--new-window', bootstrapUrl], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
@@ -357,7 +358,7 @@ export class ChromeExtensionService {
       ];
       const executable =
         linuxCandidates.find(candidate => fs.existsSync(candidate)) || linuxCandidates[0];
-      const proc = spawn(executable, [...profileArgs, '--new-window', 'about:blank'], {
+      const proc = spawn(executable, [...profileArgs, '--new-window', bootstrapUrl], {
         detached: true,
         stdio: 'ignore',
       });
@@ -389,8 +390,14 @@ export class ChromeExtensionService {
     this.clearNativeHostPortFile();
     await this.ensureNativeHostInstalled('native-connection-closed');
     let connectedPort = await this.discoverConnectedNativeHostPort();
-    if (connectedPort === null) {
-      await this.bootstrapChromeWindowForExtension('native-connection-closed');
+    const outboundType =
+      outboundMessage && typeof outboundMessage.type === 'string' ? outboundMessage.type : '';
+    const shouldBootstrapWindow = outboundType === 'openTab';
+    if (connectedPort === null && shouldBootstrapWindow) {
+      await this.bootstrapChromeWindowForExtension(
+        'native-connection-closed',
+        typeof outboundMessage?.url === 'string' ? outboundMessage.url : undefined
+      );
       connectedPort = await this.discoverConnectedNativeHostPort();
     }
     if (connectedPort === null) {
@@ -678,15 +685,6 @@ export class ChromeExtensionService {
     if (options?.skipAvailabilityCheck) {
       return true;
     }
-    const available = await this.isExtensionAvailable();
-    if (available) {
-      return true;
-    }
-    const bootstrapped = await this.bootstrapChromeWindowForExtension('extension-unavailable');
-    if (!bootstrapped) {
-      return false;
-    }
-    this.refreshAvailability();
     return await this.isExtensionAvailable();
   }
 
@@ -714,21 +712,7 @@ export class ChromeExtensionService {
         ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
         timeoutMs: 10000,
       };
-      let response = await this.sendNativeMessage(executeMessage, 10000);
-      if (
-        !response?.ok &&
-        typeof options?.tabId === 'number' &&
-        this.isMissingTabError(response?.error)
-      ) {
-        response = await this.sendNativeMessage(
-          {
-            type: 'executeScript',
-            code,
-            timeoutMs: 10000,
-          },
-          10000
-        );
-      }
+      const response = await this.sendNativeMessage(executeMessage, 10000);
 
       if (response.ok) {
         const result = response.result;
@@ -748,21 +732,7 @@ export class ChromeExtensionService {
               ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
               timeoutMs: 10000,
             };
-            let runtimeResponse = await this.sendNativeMessage(runtimeMessage, 10000);
-            if (
-              !runtimeResponse?.ok &&
-              typeof options?.tabId === 'number' &&
-              this.isMissingTabError(runtimeResponse?.error)
-            ) {
-              runtimeResponse = await this.sendNativeMessage(
-                {
-                  type: 'evalRuntime',
-                  expression: code,
-                  timeoutMs: 10000,
-                },
-                10000
-              );
-            }
+            const runtimeResponse = await this.sendNativeMessage(runtimeMessage, 10000);
 
             if (runtimeResponse.ok) {
               const runtimeResult = runtimeResponse.result;
@@ -1111,16 +1081,19 @@ export class ChromeExtensionService {
       };
 
       const handleTimeout = async (reason: string) => {
-        console.warn(`[ChromeExtensionService] ${reason}`);
-        this.refreshAvailability();
-        const hostHealthy = await this.probeNativeHostPort(activePort);
+        const messageType =
+          typeof outboundMessage?.type === 'string' ? outboundMessage.type : 'unknown';
+        console.warn(`[ChromeExtensionService] ${reason} (${messageType})`);
         const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
         const retryAllowedByType = this.isSafeNativeMessageRetry(outboundMessage);
 
-        if (!canRetry) {
+        if (!canRetry || !retryAllowedByType) {
           reject(new Error(reason));
           return;
         }
+
+        this.refreshAvailability();
+        const hostHealthy = await this.probeNativeHostPort(activePort);
 
         // Avoid duplicate side effects on timeout unless host health indicates
         // the request likely never reached extension, or message type is idempotent.
@@ -1128,13 +1101,6 @@ export class ChromeExtensionService {
           this.clearNativeHostPortFile();
           await this.ensureNativeHostInstalled('native-host-timeout');
           await this.discoverNativeHostPort();
-        } else if (!retryAllowedByType) {
-          reject(
-            new Error(
-              `${reason} (not auto-retrying ${message?.type || 'unknown'} to avoid duplicate side effects)`
-            )
-          );
-          return;
         } else {
           const connectedPort = await this.discoverConnectedNativeHostPort();
           if (connectedPort !== null) {
@@ -2331,10 +2297,21 @@ export class ChromeExtensionService {
           timeoutMs?: number;
           newWindow?: boolean;
           waitForLoad?: boolean;
+          allowWindowBootstrap?: boolean;
         } & ExtensionAvailabilityOptions)
       | undefined
   ): Promise<{ success: boolean; tabId?: number; error?: string }> {
-    const available = await this.ensureAvailable(options);
+    let available = await this.ensureAvailable(options);
+    if (!available && options?.allowWindowBootstrap !== false) {
+      const bootstrapped = await this.bootstrapChromeWindowForExtension(
+        'open-tab-unavailable',
+        url
+      );
+      if (bootstrapped) {
+        this.refreshAvailability();
+        available = await this.isExtensionAvailable();
+      }
+    }
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
@@ -2382,21 +2359,7 @@ export class ChromeExtensionService {
       ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
       timeoutMs,
     };
-    let response = await this.sendNativeMessage(navigateMessage, roundtripTimeoutMs);
-    if (
-      !response?.ok &&
-      typeof options?.tabId === 'number' &&
-      this.isMissingTabError(response?.error)
-    ) {
-      response = await this.sendNativeMessage(
-        {
-          type: 'navigateTab',
-          url,
-          timeoutMs,
-        },
-        roundtripTimeoutMs
-      );
-    }
+    const response = await this.sendNativeMessage(navigateMessage, roundtripTimeoutMs);
     if (response.ok) {
       return {
         success: true,
@@ -2598,22 +2561,7 @@ export class ChromeExtensionService {
         ...(typeof options.tabId === 'number' ? { tabId: options.tabId } : {}),
         timeoutMs: extensionTimeoutMs,
       };
-      let response = await this.sendNativeMessage(setFilesMessage, extensionTimeoutMs + 3000);
-      if (
-        !response?.ok &&
-        typeof options.tabId === 'number' &&
-        this.isMissingTabError(response?.error)
-      ) {
-        response = await this.sendNativeMessage(
-          {
-            type: 'setFileInputFiles',
-            selector,
-            filePaths,
-            timeoutMs: extensionTimeoutMs,
-          },
-          extensionTimeoutMs + 3000
-        );
-      }
+      const response = await this.sendNativeMessage(setFilesMessage, extensionTimeoutMs + 3000);
 
       if (response.ok) {
         return {
@@ -2684,6 +2632,9 @@ export class ChromeExtensionService {
     skipAvailabilityCheck?: boolean;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
+      if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
+        return { success: false, error: 'dispatchMouseClick requires tabId' };
+      }
       const available = await this.ensureAvailable(options);
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
@@ -2728,6 +2679,9 @@ export class ChromeExtensionService {
     skipAvailabilityCheck?: boolean;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
+      if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
+        return { success: false, error: 'dispatchMouseWheel requires tabId' };
+      }
       const available = await this.ensureAvailable(options);
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
@@ -2776,6 +2730,9 @@ export class ChromeExtensionService {
     skipAvailabilityCheck?: boolean;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
+      if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
+        return { success: false, error: 'dispatchKeyEvent requires tabId' };
+      }
       const available = await this.ensureAvailable(options);
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
@@ -2823,6 +2780,9 @@ export class ChromeExtensionService {
     skipAvailabilityCheck?: boolean;
   }): Promise<{ success: boolean; result?: unknown; error?: string; tabId?: number }> {
     try {
+      if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
+        return { success: false, error: 'sendDebuggerCommand requires tabId' };
+      }
       const available = await this.ensureAvailable(options);
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };

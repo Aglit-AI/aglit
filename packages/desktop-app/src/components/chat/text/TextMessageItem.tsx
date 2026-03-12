@@ -826,7 +826,23 @@ export const MessageItem = memo(function MessageItem({
               >
                 {toolDisplayList.map((tool, toolIdx) => {
                   const normalizedToolId = String(tool.toolId || tool.toolName || 'unknown_tool');
-                  const displayName = String(resolveToolDisplayName(tool) || normalizedToolId);
+                  const normalizedExecutionToolId = normalizeToolIdentifier(normalizedToolId);
+                  const normalizedPendingToolId = normalizeToolIdentifier(
+                    pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
+                  );
+                  const isPendingApproval = doesExecutionMatchPendingApproval(
+                    tool,
+                    pendingToolApproval
+                  );
+                  const usePendingBrowserContext =
+                    normalizedExecutionToolId === 'p1_browser' &&
+                    normalizedPendingToolId === 'p1_browser' &&
+                    pendingToolApproval?.status === 'pending';
+                  const pendingContextForDisplay =
+                    isPendingApproval || usePendingBrowserContext ? pendingToolApproval : null;
+                  const displayName = String(
+                    resolveToolDisplayName(tool, pendingContextForDisplay) || normalizedToolId
+                  );
                   const operationLabel = resolveToolOperationLabel(tool);
                   const toolLabel = operationLabel
                     ? `${displayName}: ${operationLabel}`
@@ -835,11 +851,7 @@ export const MessageItem = memo(function MessageItem({
                     normalizedToolId,
                     'h-3.5 w-3.5 shrink-0 text-white'
                   );
-                  const toolIcon = resolveToolAppIcon(tool, pendingToolApproval);
-                  const isPendingApproval = doesExecutionMatchPendingApproval(
-                    tool,
-                    pendingToolApproval
-                  );
+                  const toolIcon = resolveToolAppIcon(tool, pendingContextForDisplay);
                   const isBeingApproved = Boolean(
                     approvingToolId &&
                     (tool.toolUseId === approvingToolId || tool.id === approvingToolId)

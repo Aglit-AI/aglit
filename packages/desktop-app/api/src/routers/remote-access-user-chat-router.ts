@@ -3722,6 +3722,28 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   };
 
   addScopedUserPackageAssetRoute(
+    '/system/package-resources/references/:referenceId/assets/*assetPath',
+    'GET /system/package-resources/references/:referenceId/assets/*assetPath',
+    req => {
+      const rawAssetPath = Array.isArray(req.params?.assetPath)
+        ? req.params.assetPath
+            .map(segment => String(segment))
+            .join('/')
+            .trim()
+        : typeof req.params?.assetPath === 'string'
+          ? req.params.assetPath.trim()
+          : typeof req.params?.['0'] === 'string'
+            ? req.params['0'].trim()
+            : '';
+      const encodedAssetPath = rawAssetPath
+        .split('/')
+        .map(segment => encodeURIComponent(segment))
+        .join('/');
+      return `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/assets/${encodedAssetPath}`;
+    }
+  );
+
+  addScopedUserPackageAssetRoute(
     '/system/package-resources/references/:referenceId/icon',
     'GET /system/package-resources/references/:referenceId/icon',
     req => `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/icon`

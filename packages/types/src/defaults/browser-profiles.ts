@@ -193,7 +193,7 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
     name: 'Myra Personalization Sites Only',
     description:
       'Restrict browser access for Myra personalization workflows to approved image, music, food, news, and required login domains.',
-    version: 4,
+    version: 5,
     settings: {
       securitySettings: {
         allowedOrigins: [
@@ -223,6 +223,13 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
           'https://doordash.com/*',
           'https://*.doordash.com/*',
           'https://*.cdn4dd.com/*',
+          'https://youtube.com/*',
+          'https://www.youtube.com/*',
+          'https://m.youtube.com/*',
+          'https://music.youtube.com/*',
+          'https://youtu.be/*',
+          'https://*.ytimg.com/*',
+          'https://*.googlevideo.com/*',
           ...MYRA_NEWS_ALLOWED_ORIGINS,
           'https://*.nyt.com/*',
           'https://*.wsj.net/*',

@@ -17,6 +17,27 @@ interface PackageReferenceRecord {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: unknown;
+}
+
+interface AglitWebsiteBrandingBackground {
+  path: string;
+  sourceUrl?: string;
+}
+
+interface AglitWebsiteBrandingFont {
+  family: string;
+  weight?: string;
+  style?: string;
+  path: string;
+  sourceUrl?: string;
+}
+
+interface AglitWebsiteBranding {
+  capturedAt?: string;
+  sourcePageUrl?: string;
+  background?: AglitWebsiteBrandingBackground;
+  fonts?: AglitWebsiteBrandingFont[];
 }
 
 export interface AglitReferenceAccess {
@@ -30,6 +51,7 @@ export interface AglitReferenceAccess {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
 }
@@ -60,6 +82,73 @@ const trimOptionalString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const capturedAt = trimOptionalString(record.capturedAt);
+  const sourcePageUrl = trimOptionalString(record.sourcePageUrl);
+  const backgroundRecord =
+    record.background && typeof record.background === 'object'
+      ? (record.background as Record<string, unknown>)
+      : null;
+  const backgroundPath = trimOptionalString(backgroundRecord?.path);
+  const backgroundSourceUrl = trimOptionalString(backgroundRecord?.sourceUrl);
+  const background = backgroundPath
+    ? {
+        path: backgroundPath,
+        ...(backgroundSourceUrl ? { sourceUrl: backgroundSourceUrl } : {}),
+      }
+    : undefined;
+  const fonts = Array.isArray(record.fonts)
+    ? record.fonts
+        .map(entry => {
+          if (!entry || typeof entry !== 'object') {
+            return null;
+          }
+          const fontRecord = entry as Record<string, unknown>;
+          const family = trimOptionalString(fontRecord.family);
+          const path = trimOptionalString(fontRecord.path);
+          if (!family || !path) {
+            return null;
+          }
+          const weight = trimOptionalString(fontRecord.weight);
+          const style = trimOptionalString(fontRecord.style);
+          const sourceUrl = trimOptionalString(fontRecord.sourceUrl);
+          return {
+            family,
+            path,
+            ...(weight ? { weight } : {}),
+            ...(style ? { style } : {}),
+            ...(sourceUrl ? { sourceUrl } : {}),
+          };
+        })
+        .filter(
+          (
+            entry
+          ): entry is {
+            family: string;
+            path: string;
+            weight?: string;
+            style?: string;
+            sourceUrl?: string;
+          } => Boolean(entry)
+        )
+    : [];
+
+  if (!capturedAt && !sourcePageUrl && !background && fonts.length === 0) {
+    return undefined;
+  }
+
+  return {
+    ...(capturedAt ? { capturedAt } : {}),
+    ...(sourcePageUrl ? { sourcePageUrl } : {}),
+    ...(background ? { background } : {}),
+    ...(fonts.length > 0 ? { fonts } : {}),
+  };
+};
+
 const buildReferenceApiKeyScopeId = (referenceId: string): string =>
   `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${referenceId}`;
 
@@ -78,6 +167,7 @@ const toAglitReferenceAccess = (
   organizationName: trimOptionalString(record.organizationName),
   teamName: trimOptionalString(record.teamName),
   companyLogoUrl: trimOptionalString(record.companyLogoUrl),
+  websiteBranding: normalizeWebsiteBranding(record.websiteBranding),
   apiKeyId: trimOptionalString(apiKeyId),
   apiKeyName: trimOptionalString(apiKeyName),
 });

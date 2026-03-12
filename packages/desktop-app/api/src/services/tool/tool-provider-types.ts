@@ -55,6 +55,8 @@ export type ToolExecutionContext = {
   sessionId?: string;
   /** Window ID for desktop/browser context */
   windowId?: string;
+  /** Browser tab ID for tab-scoped browser automation */
+  tabId?: number;
   /** Agent ID that initiated this execution */
   agentId?: string;
   /** Additional tool context from agent configuration */

@@ -5,6 +5,103 @@ import * as path from 'path';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
+const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
+const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
+
+let cachedNativeImage:
+  | {
+      createFromPath: (filePath: string) => {
+        isEmpty: () => boolean;
+        toJPEG: (quality: number) => Buffer;
+      };
+    }
+  | null
+  | undefined;
+
+const resolveNativeImage = (): typeof cachedNativeImage => {
+  if (cachedNativeImage !== undefined) {
+    return cachedNativeImage;
+  }
+  try {
+    const electronModule = require('electron') as {
+      nativeImage?: {
+        createFromPath: (filePath: string) => {
+          isEmpty: () => boolean;
+          toJPEG: (quality: number) => Buffer;
+        };
+      };
+    };
+    cachedNativeImage =
+      electronModule &&
+      typeof electronModule === 'object' &&
+      electronModule.nativeImage &&
+      typeof electronModule.nativeImage.createFromPath === 'function'
+        ? electronModule.nativeImage
+        : null;
+  } catch {
+    cachedNativeImage = null;
+  }
+  return cachedNativeImage;
+};
+
+const isHeicExtension = (ext: string): boolean => HEIC_EXTENSIONS.has(ext.toLowerCase());
+
+const isHeicMime = (mimeType: string | undefined): boolean => {
+  if (!mimeType) {
+    return false;
+  }
+  const normalized = mimeType.trim().toLowerCase();
+  return normalized === 'image/heic' || normalized === 'image/heif';
+};
+
+const shouldServeOriginalAsset = (req: Request): boolean => {
+  const rawQuery = req.query as Record<string, unknown>;
+  const formatValue = Array.isArray(rawQuery.format) ? rawQuery.format[0] : rawQuery.format;
+  const format =
+    typeof formatValue === 'string' && formatValue.trim().length > 0
+      ? formatValue.trim().toLowerCase()
+      : '';
+  if (format === 'original' || format === 'source' || format === 'raw') {
+    return true;
+  }
+  const rawFlag = Array.isArray(rawQuery.raw) ? rawQuery.raw[0] : rawQuery.raw;
+  return rawFlag === '1' || rawFlag === 'true';
+};
+
+const transcodeHeicToJpeg = async (assetPath: string): Promise<Buffer | null> => {
+  try {
+    const sharpModule = await import('sharp');
+    const sharp = sharpModule.default;
+    const jpegBuffer = await sharp(assetPath, { failOnError: false })
+      .rotate()
+      .jpeg({
+        quality: 90,
+        mozjpeg: true,
+      })
+      .toBuffer();
+    if (jpegBuffer && jpegBuffer.length > 0) {
+      return jpegBuffer;
+    }
+  } catch {
+    // Fall back to nativeImage decoding below.
+  }
+
+  const nativeImage = resolveNativeImage();
+  if (!nativeImage) {
+    return null;
+  }
+  try {
+    const image = nativeImage.createFromPath(assetPath);
+    if (!image || image.isEmpty()) {
+      return null;
+    }
+    const jpegBuffer = image.toJPEG(90);
+    return jpegBuffer && jpegBuffer.length > 0 ? jpegBuffer : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Detect MIME type from file magic bytes when extension is missing/unknown.
  * Returns undefined if type cannot be determined.
@@ -66,13 +163,16 @@ async function detectMimeTypeFromContent(filePath: string): Promise<string | und
         return 'image/bmp';
       }
 
+      // HEIC/HEIF: ISOBMFF ftyp box at bytes 4-7 with HEIF-compatible brand at bytes 8-11.
+      if (buffer[4] === 0x66 && buffer[5] === 0x74 && buffer[6] === 0x79 && buffer[7] === 0x70) {
+        const majorBrand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+        if (HEIC_FTYP_BRANDS.has(majorBrand)) {
+          return majorBrand.startsWith('he') ? 'image/heic' : 'image/heif';
+        }
+      }
+
       // PDF: %PDF
-      if (
-        buffer[0] === 0x25 &&
-        buffer[1] === 0x50 &&
-        buffer[2] === 0x44 &&
-        buffer[3] === 0x46
-      ) {
+      if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
         return 'application/pdf';
       }
 
@@ -93,6 +193,202 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
+
+type LiveStreamSnapshot = Record<string, unknown>;
+
+const LIVE_STREAM_STATE_SEGMENTS = ['live-streams', 'state.json'] as const;
+
+const isLiveStreamStateRequest = (segments: string[]): boolean =>
+  segments.length === LIVE_STREAM_STATE_SEGMENTS.length &&
+  segments[0] === LIVE_STREAM_STATE_SEGMENTS[0] &&
+  segments[1] === LIVE_STREAM_STATE_SEGMENTS[1];
+
+const readSnapshotTime = (entry: LiveStreamSnapshot): number => {
+  const updatedAt = entry.updatedAt;
+  const timestamp = entry.timestamp;
+  return Math.max(
+    typeof updatedAt === 'number' ? updatedAt : 0,
+    typeof timestamp === 'number' ? timestamp : 0
+  );
+};
+
+const preferRequiredString = (primary: unknown, fallback: unknown): string => {
+  if (typeof primary === 'string' && primary.trim().length > 0) {
+    return primary;
+  }
+  if (typeof fallback === 'string' && fallback.trim().length > 0) {
+    return fallback;
+  }
+  if (typeof primary === 'string') {
+    return primary;
+  }
+  if (typeof fallback === 'string') {
+    return fallback;
+  }
+  return '';
+};
+
+const preferOptionalString = (primary: unknown, fallback: unknown): string | undefined => {
+  if (typeof primary === 'string' && primary.trim().length > 0) {
+    return primary;
+  }
+  if (typeof fallback === 'string' && fallback.trim().length > 0) {
+    return fallback;
+  }
+  if (typeof primary === 'string') {
+    return primary;
+  }
+  if (typeof fallback === 'string') {
+    return fallback;
+  }
+  return undefined;
+};
+
+const mergeArrayUnique = (a: unknown, b: unknown): unknown[] => {
+  const left = Array.isArray(a) ? a : [];
+  const right = Array.isArray(b) ? b : [];
+  if (left.length === 0) {
+    return [...right];
+  }
+  if (right.length === 0) {
+    return [...left];
+  }
+
+  const merged = [...left];
+  const seen = new Set(left.map(item => JSON.stringify(item)));
+  for (const item of right) {
+    const key = JSON.stringify(item);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+};
+
+const mergeSnapshotEntries = (
+  existing: LiveStreamSnapshot,
+  incoming: LiveStreamSnapshot
+): LiveStreamSnapshot => {
+  const existingTime = readSnapshotTime(existing);
+  const incomingTime = readSnapshotTime(incoming);
+  const newest = incomingTime > existingTime ? incoming : existing;
+  const oldest = incomingTime > existingTime ? existing : incoming;
+
+  return {
+    ...oldest,
+    ...newest,
+    streamId: preferRequiredString(newest.streamId, oldest.streamId),
+    appId: preferRequiredString(newest.appId, oldest.appId),
+    appName: preferRequiredString(newest.appName, oldest.appName),
+    windowId: preferRequiredString(newest.windowId, oldest.windowId),
+    windowName: preferRequiredString(newest.windowName, oldest.windowName),
+    tabId: preferOptionalString(newest.tabId, oldest.tabId),
+    tabName: preferOptionalString(newest.tabName, oldest.tabName),
+    appIcon:
+      typeof newest.appIcon === 'string' || newest.appIcon === null
+        ? newest.appIcon
+        : oldest.appIcon,
+    updatedAt: Math.max(
+      typeof existing.updatedAt === 'number' ? existing.updatedAt : 0,
+      typeof incoming.updatedAt === 'number' ? incoming.updatedAt : 0
+    ),
+    timestamp: Math.max(
+      typeof existing.timestamp === 'number' ? existing.timestamp : 0,
+      typeof incoming.timestamp === 'number' ? incoming.timestamp : 0
+    ),
+    frames: mergeArrayUnique(existing.frames, incoming.frames),
+    annotations: mergeArrayUnique(existing.annotations, incoming.annotations),
+  };
+};
+
+const candidateAgentsForSession = (
+  requestedAgentId: string,
+  sessionId: string,
+  storageManager: FileStorageManager
+): string[] => {
+  const normalizedRequestedAgentId = requestedAgentId.trim();
+  const candidates: string[] = [normalizedRequestedAgentId];
+  try {
+    const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+    if (!fs.existsSync(agentsRoot)) {
+      return candidates;
+    }
+
+    const discovered = fs
+      .readdirSync(agentsRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
+      .map(entry => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+
+    for (const agentId of discovered) {
+      if (agentId === normalizedRequestedAgentId) {
+        continue;
+      }
+      const sessionPath = path.join(agentsRoot, agentId, 'sessions', sessionId);
+      if (fs.existsSync(sessionPath)) {
+        candidates.push(agentId);
+      }
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️ [SessionAssetsRouter] Failed to discover agent candidates for ${sessionId}:`,
+      error
+    );
+  }
+  return candidates;
+};
+
+const loadMergedLiveStreamState = (
+  requestedAgentId: string,
+  sessionId: string,
+  storageManager: FileStorageManager
+): Record<string, LiveStreamSnapshot> | null => {
+  const candidates = candidateAgentsForSession(requestedAgentId, sessionId, storageManager);
+  const merged = new Map<string, LiveStreamSnapshot>();
+  let foundAny = false;
+
+  for (const agentId of candidates) {
+    const statePath = storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'live-streams', 'state.json'],
+      { ensureDirectory: false }
+    );
+    if (!fs.existsSync(statePath)) {
+      continue;
+    }
+    try {
+      const raw = fs.readFileSync(statePath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, LiveStreamSnapshot>;
+      if (!parsed || typeof parsed !== 'object') {
+        continue;
+      }
+      foundAny = true;
+      for (const [streamId, snapshot] of Object.entries(parsed)) {
+        if (!snapshot || typeof snapshot !== 'object') {
+          continue;
+        }
+        const existing = merged.get(streamId);
+        if (!existing) {
+          merged.set(streamId, snapshot);
+          continue;
+        }
+        merged.set(streamId, mergeSnapshotEntries(existing, snapshot));
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${agentId}/${sessionId}:`,
+        error
+      );
+    }
+  }
+
+  if (!foundAny) {
+    return null;
+  }
+
+  return Object.fromEntries(merged.entries());
+};
 
 export function createSessionAssetsRouter(
   deps: SessionAssetsRouterDependencies,
@@ -133,11 +429,18 @@ export function createSessionAssetsRouter(
         return res.status(400).json({ error: 'Invalid session asset path' });
       }
 
+      if (isLiveStreamStateRequest(relativeSegments)) {
+        const mergedState = loadMergedLiveStreamState(agentId, sessionId, deps.storageManager);
+        if (mergedState) {
+          res.setHeader('Cache-Control', 'no-store');
+          return res.json(mergedState);
+        }
+      }
+
       const sessionRoot = deps.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId],
         { ensureDirectory: false }
       );
-
 
       const relativeAssetPath = path.join(...relativeSegments);
       const assetPath = path.resolve(sessionRoot, relativeAssetPath);
@@ -225,7 +528,18 @@ export function createSessionAssetsRouter(
       if (!stat || !stat.isFile()) {
         console.warn(
           '⚠️ [SessionAssetsRouter] Asset not found',
-          JSON.stringify({ agentId, sessionId, assetPath, sessionRoot, statExists: !!stat, retriedTimes: maxRetries }, null, 2)
+          JSON.stringify(
+            {
+              agentId,
+              sessionId,
+              assetPath,
+              sessionRoot,
+              statExists: !!stat,
+              retriedTimes: maxRetries,
+            },
+            null,
+            2
+          )
         );
         return res.status(404).json({ error: 'Asset not found' });
       }
@@ -239,6 +553,17 @@ export function createSessionAssetsRouter(
           `🔍 [SessionAssetsRouter] Detected MIME type from content:`,
           JSON.stringify({ assetPath, contentType }, null, 2)
         );
+      }
+
+      const shouldTranscodeHeic =
+        !shouldServeOriginalAsset(req) && (isHeicExtension(ext) || isHeicMime(contentType));
+      if (shouldTranscodeHeic) {
+        const transcoded = await transcodeHeicToJpeg(assetPath);
+        if (transcoded && transcoded.length > 0) {
+          res.setHeader('Cache-Control', 'private, max-age=60');
+          res.setHeader('Content-Type', 'image/jpeg');
+          return res.send(transcoded);
+        }
       }
 
       // Build headers with detected content type if available
@@ -258,7 +583,8 @@ export function createSessionAssetsRouter(
         error => {
           if (error) {
             // Request aborted errors are expected for live streams (browser cancels when new frame arrives)
-            const isAborted = error.message === 'Request aborted' || (error as any).code === 'ECONNABORTED';
+            const isAborted =
+              error.message === 'Request aborted' || (error as any).code === 'ECONNABORTED';
 
             if (isAborted) {
               // Only log aborted requests at verbose level since they're expected for live streams
@@ -276,7 +602,8 @@ export function createSessionAssetsRouter(
             }
 
             if (!res.headersSent) {
-              const status = typeof (error as any).status === 'number' ? (error as any).status : 500;
+              const status =
+                typeof (error as any).status === 'number' ? (error as any).status : 500;
               res.status(status).json({ error: error.message || 'Failed to load asset' });
             }
           }

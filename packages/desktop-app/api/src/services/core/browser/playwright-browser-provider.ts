@@ -265,6 +265,7 @@ interface BrowserProfileSessionRecord {
   startTime: string;
   endTime?: string;
   lastUrl?: string;
+  lastTitle?: string;
   status: 'active' | 'ended';
   recordingPath?: string;
   thumbnailPath?: string;
@@ -363,6 +364,7 @@ export interface BrowserNavigationResult {
   success: boolean;
   error?: string;
   windowId?: string;
+  tabId?: number;
   sessionPath?: string;
   netLogPath?: string; // Path to Chrome network log file (OSA browser with net-log only)
 }
@@ -1144,6 +1146,7 @@ export class PlaywrightBrowserProvider {
     } catch {
       currentUrl = undefined;
     }
+    const currentTitle = session.currentTitle?.trim() || undefined;
     const normalizedBrowserId = this.normalizeBrowserId(session.windowId);
     const streamId = deriveStreamIdFromWindow(
       session.sessionId,
@@ -1158,6 +1161,7 @@ export class PlaywrightBrowserProvider {
       runtime: session.runtime,
       startTime: session.createdAt.toISOString(),
       lastUrl: currentUrl,
+      lastTitle: currentTitle,
       status: 'active',
       windowId: normalizedBrowserId,
       streamId,
@@ -1187,6 +1191,12 @@ export class PlaywrightBrowserProvider {
         record.lastUrl = session.page.url();
       } catch {
         // ignore
+      }
+      try {
+        const rawTitle = await session.page.title();
+        record.lastTitle = typeof rawTitle === 'string' ? rawTitle.trim() || undefined : undefined;
+      } catch {
+        record.lastTitle = session.currentTitle?.trim() || record.lastTitle;
       }
     }
 
@@ -1237,6 +1247,12 @@ export class PlaywrightBrowserProvider {
       record.lastUrl = session.page.url();
     } catch {
       // ignore
+    }
+    try {
+      const rawTitle = await session.page.title();
+      record.lastTitle = typeof rawTitle === 'string' ? rawTitle.trim() || undefined : undefined;
+    } catch {
+      record.lastTitle = session.currentTitle?.trim() || record.lastTitle;
     }
 
     // Persist to disk
@@ -2122,6 +2138,7 @@ export class PlaywrightBrowserProvider {
     try {
       const requestUrl = new URL(url);
       const requestOrigin = `${requestUrl.protocol}//${requestUrl.hostname}${requestUrl.port ? ':' + requestUrl.port : ''}`;
+      const canonicalUrl = requestUrl.toString();
 
       for (const allowedPattern of allowedOrigins) {
         const normalizedPattern = allowedPattern.trim();
@@ -2140,10 +2157,14 @@ export class PlaywrightBrowserProvider {
             const regexPattern = pattern.replace(/\./g, '\\.').replace(/\*/g, '.*');
             const regex = new RegExp(`^${regexPattern}$`);
 
-            if (regex.test(requestOrigin) || regex.test(url)) {
+            if (regex.test(requestOrigin) || regex.test(url) || regex.test(canonicalUrl)) {
               return true;
             }
-          } else if (requestOrigin === pattern || url.startsWith(pattern)) {
+          } else if (
+            requestOrigin === pattern ||
+            url.startsWith(pattern) ||
+            canonicalUrl.startsWith(pattern)
+          ) {
             return true;
           }
         }
@@ -7386,10 +7407,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
     }
 
-    const results = Array.from(history.values()).map(record => {
+    const results: any[] = [];
+    for (const record of Array.from(history.values())) {
       const activeSession = this.findSession(record.sessionId, record.agentId);
       let isActive = false;
       let currentUrl = record.lastUrl || 'about:blank';
+      let currentTitle = record.lastTitle || '';
 
       if (activeSession) {
         // Check if the browser process is actually still running
@@ -7399,6 +7422,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
           try {
             currentUrl = activeSession.page.url();
             record.lastUrl = currentUrl;
+            currentTitle = (await activeSession.page.title())?.trim?.() || currentTitle;
+            record.lastTitle = currentTitle || undefined;
           } catch {
             // Page might be closed even if process is running
             isActive = false;
@@ -7443,13 +7468,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
         );
       }
 
-      return {
+      results.push({
         sessionId: record.sessionId,
         agentId: record.agentId,
         browserProfileId: record.profileId,
         createdAt: record.startTime,
         endedAt: record.endTime,
         currentUrl,
+        currentTitle: currentTitle || undefined,
         networkRequests: 'captured_via_tracing',
         consoleLogs: activeSession ? activeSession.consoleLogs.length : undefined,
         isActive,
@@ -7459,8 +7485,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
         recordingPath: record.recordingPath,
         thumbnailPath: record.thumbnailPath,
         streamId: record.streamId,
-      };
-    });
+      });
+    }
 
     // Sort newest first
     results.sort((a, b) => {
@@ -8095,14 +8121,26 @@ Remember: This data persists until the browser session is closed. Use it to unde
       pressEnter?: boolean;
       specialKeys?: string[];
       clearBehavior?: 'none' | 'selectAllDelete';
+      abortSignal?: AbortSignal;
     } = {}
   ): Promise<any> {
     const session = this.requireSession(sessionId);
+    const throwIfAbortRequested = () => {
+      const abortSignal = options.abortSignal;
+      if (!abortSignal?.aborted) {
+        return;
+      }
+      throw abortSignal.reason instanceof Error
+        ? abortSignal.reason
+        : new Error('Browser typing cancelled');
+    };
     const performTyping = async (activeSession: BrowserSession): Promise<any> => {
+      throwIfAbortRequested();
       activeSession.lastActivity = Date.now();
 
       // Sync to truly active page before typing
       await this.syncToTrulyActivePage(activeSession);
+      throwIfAbortRequested();
 
       const { pressEnter = false, specialKeys = [], clearBehavior = 'none' } = options;
       let typingMethod = 'playwright-keyboard-type';
@@ -8121,8 +8159,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
             clearBeforeType: clearBehavior === 'selectAllDelete',
             pressEnter,
             specialKeys,
+            throwIfCancelled: throwIfAbortRequested,
             processEscapeSequences: value => this.processEscapeSequences(value),
             dispatchKeyEvent: async params => {
+              throwIfAbortRequested();
               await cdpSession.send('Input.dispatchKeyEvent', params);
             },
           });
@@ -8146,22 +8186,28 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
         if (clearBehavior === 'selectAllDelete') {
           const selectAllChord = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+          throwIfAbortRequested();
           await activeSession.page.keyboard.press(selectAllChord, { delay: typingDelay });
           await activeSession.page.waitForTimeout(Math.max(typingDelay, 40));
+          throwIfAbortRequested();
           await activeSession.page.keyboard.press('Backspace', { delay: typingDelay });
           await activeSession.page.waitForTimeout(Math.max(typingDelay, 40));
         }
 
         await CdpBrowserAutomationService.runBufferedTypingSequence({
           segments,
+          maxTextChunkLength: 1,
+          throwIfCancelled: throwIfAbortRequested,
           processEscapeSequences: value => this.processEscapeSequences(value),
           pressEnter,
           specialKeys,
           onTypeTextChunk: async textChunk => {
             // Use real key events instead of insertText so spreadsheet/grid apps receive keydown/keyup.
+            throwIfAbortRequested();
             await activeSession.page.keyboard.type(textChunk, { delay: typingDelay });
           },
           onPressKey: async key => {
+            throwIfAbortRequested();
             await activeSession.page.keyboard.press(key, { delay: typingDelay });
           },
         });

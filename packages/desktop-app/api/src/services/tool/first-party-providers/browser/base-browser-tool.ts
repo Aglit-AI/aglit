@@ -95,6 +95,10 @@ export abstract class BaseBrowserTool extends BaseTool {
     args?: Record<string, any>,
     context?: ToolExecutionContext
   ): string {
+    const explicitTabId = this.getTabId(args, context, { includeWindowFallback: false });
+    if (explicitTabId !== undefined) {
+      return String(explicitTabId);
+    }
     if (args && typeof args.windowId === 'string' && args.windowId.trim().length > 0) {
       return args.windowId.trim();
     }
@@ -121,21 +125,41 @@ export abstract class BaseBrowserTool extends BaseTool {
     );
   }
 
-  protected getTabId(args?: Record<string, any>): number | undefined {
-    if (!args) {
+  protected getTabId(
+    args?: Record<string, any>,
+    context?: ToolExecutionContext,
+    options?: { includeWindowFallback?: boolean }
+  ): number | undefined {
+    const includeWindowFallback = options?.includeWindowFallback !== false;
+    const parse = (raw: unknown): number | undefined => {
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return raw;
+      }
+      if (typeof raw === 'string' && raw.trim().length > 0) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          return parsed;
+        }
+      }
+      return undefined;
+    };
+
+    const fromArgs = parse(args?.tabId);
+    if (fromArgs !== undefined) {
+      return fromArgs;
+    }
+    const fromContext = parse(context?.tabId);
+    if (fromContext !== undefined) {
+      return fromContext;
+    }
+    if (!includeWindowFallback) {
       return undefined;
     }
-    const raw = args.tabId;
-    if (typeof raw === 'number' && Number.isFinite(raw)) {
-      return raw;
+    const fromWindowId = parse(args?.windowId);
+    if (fromWindowId !== undefined) {
+      return fromWindowId;
     }
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed)) {
-        return parsed;
-      }
-    }
-    return undefined;
+    return parse(context?.windowId);
   }
 
   protected getSessionForAgent(
@@ -239,7 +263,8 @@ export abstract class BaseBrowserTool extends BaseTool {
       const hasExplicitSessionContext = Boolean(context?.sessionId);
       const hasExplicitWindowArg =
         typeof args?.windowId === 'string' || typeof args?.windowId === 'number';
-      const hasExplicitTabArg = this.getTabId(args) !== undefined;
+      const hasExplicitTabArg =
+        this.getTabId(args, undefined, { includeWindowFallback: false }) !== undefined;
       const allowUntargetedFallback =
         !hasExplicitSessionContext && !hasExplicitWindowArg && !hasExplicitTabArg;
       if (allowUntargetedFallback) {
@@ -931,8 +956,28 @@ export abstract class BaseBrowserTool extends BaseTool {
       // Get appId from result _meta only (not metadata), fall back to window manager lookup
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
       const isExtensionSession = this.browserService.isExtensionSession(sessionId, agentId);
-      const requestedTabId = this.getTabId(args);
+      const requestedTabId = this.getTabId(args, context, {
+        includeWindowFallback: false,
+      });
       const normalizedExtensionWindowId = isExtensionSession ? windowId.trim() : windowId;
+      const normalizeIdentifier = (value: unknown): string | undefined => {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          return String(Math.trunc(value));
+        }
+        if (typeof value === 'string') {
+          const trimmed = value.trim();
+          return trimmed.length > 0 ? trimmed : undefined;
+        }
+        return undefined;
+      };
+      const metaResult =
+        meta && typeof meta.result === 'object' && meta.result
+          ? (meta.result as Record<string, unknown>)
+          : undefined;
+      const responseTabId =
+        normalizeIdentifier(meta?.targetTabId) ??
+        normalizeIdentifier(meta?.tabId) ??
+        normalizeIdentifier(metaResult?.tabId);
       const extensionStreamWindowId = isExtensionSession
         ? this.browserService.resolveExtensionStreamWindowId(
             sessionId,
@@ -941,9 +986,13 @@ export abstract class BaseBrowserTool extends BaseTool {
           )
         : undefined;
       const metadataWindowId = extensionStreamWindowId ?? normalizedExtensionWindowId;
+      const requestedTabIdString =
+        requestedTabId !== undefined ? String(Math.trunc(requestedTabId)) : undefined;
       const metadataTabId =
+        responseTabId ??
+        requestedTabIdString ??
         extensionStreamWindowId ??
-        (requestedTabId !== undefined ? String(requestedTabId) : undefined);
+        (isExtensionSession ? normalizeIdentifier(normalizedExtensionWindowId) : undefined);
       const metadataTabName =
         (typeof meta?.tabName === 'string' && meta.tabName.trim().length > 0
           ? meta.tabName.trim()
@@ -1027,8 +1076,10 @@ export abstract class BaseBrowserTool extends BaseTool {
         (annotatedResult.metadata as Record<string, unknown>).appIcon = appIcon;
       }
       (annotatedResult.metadata as Record<string, unknown>).windowId = metadataWindowId;
+      (annotatedResult.metadata as Record<string, unknown>).streamWindowId = metadataWindowId;
       if (metadataTabId) {
         (annotatedResult.metadata as Record<string, unknown>).tabId = metadataTabId;
+        (annotatedResult.metadata as Record<string, unknown>).targetTabId = metadataTabId;
       }
       if (metadataTabName) {
         (annotatedResult.metadata as Record<string, unknown>).tabName = metadataTabName;
@@ -1044,8 +1095,10 @@ export abstract class BaseBrowserTool extends BaseTool {
         (annotatedResult._meta as Record<string, unknown>).appIcon = appIcon;
       }
       (annotatedResult._meta as Record<string, unknown>).windowId = metadataWindowId;
+      (annotatedResult._meta as Record<string, unknown>).streamWindowId = metadataWindowId;
       if (metadataTabId) {
         (annotatedResult._meta as Record<string, unknown>).tabId = metadataTabId;
+        (annotatedResult._meta as Record<string, unknown>).targetTabId = metadataTabId;
       }
       if (metadataTabName) {
         (annotatedResult._meta as Record<string, unknown>).tabName = metadataTabName;

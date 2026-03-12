@@ -51,6 +51,7 @@ const isUrlAllowedByProfile = (url: string, allowedOrigins: unknown): boolean =>
   try {
     const requestUrl = new URL(url);
     const requestOrigin = `${requestUrl.protocol}//${requestUrl.hostname}${requestUrl.port ? ':' + requestUrl.port : ''}`;
+    const canonicalUrl = requestUrl.toString();
 
     return allowedOrigins.some(originPattern => {
       if (typeof originPattern !== 'string') {
@@ -64,10 +65,14 @@ const isUrlAllowedByProfile = (url: string, allowedOrigins: unknown): boolean =>
       if (trimmedPattern.includes('*')) {
         const regexPattern = trimmedPattern.replace(/\./g, '\\.').replace(/\*/g, '.*');
         const regex = new RegExp(`^${regexPattern}$`);
-        return regex.test(requestOrigin) || regex.test(url);
+        return regex.test(requestOrigin) || regex.test(url) || regex.test(canonicalUrl);
       }
 
-      return requestOrigin === trimmedPattern || url.startsWith(trimmedPattern);
+      return (
+        requestOrigin === trimmedPattern ||
+        url.startsWith(trimmedPattern) ||
+        canonicalUrl.startsWith(trimmedPattern)
+      );
     });
   } catch {
     return false;
@@ -251,10 +256,11 @@ export class NavigateTool extends BaseBrowserTool {
       contextSessionIdRaw && contextSessionIdRaw !== 'hidden' ? contextSessionIdRaw : undefined;
     const isTaskSession =
       typeof contextSessionId === 'string' && contextSessionId.startsWith('task-');
+    const sessionLookupTarget = windowId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
       contextSessionId,
-      windowId
+      sessionLookupTarget
     );
     if (!sessionId && !explicitBrowserTargetProvided && contextSessionId) {
       sessionId = contextSessionId;
@@ -559,8 +565,10 @@ export class NavigateTool extends BaseBrowserTool {
       const structuredResponse = {
         success: navigationResult.success,
         sessionId: resolvedSessionId,
-        ...(displayWindowId ? { windowId: displayWindowId } : {}),
         ...(typeof resolvedTabId === 'number' ? { tabId: String(resolvedTabId) } : {}),
+        ...(typeof resolvedTabId !== 'number' && displayWindowId
+          ? { windowId: displayWindowId }
+          : {}),
         runtime,
         ...(runtime === 'electron-automation'
           ? { electronAutomationAppId: electronAutomationAppId ?? 'default' }
@@ -603,7 +611,7 @@ export class NavigateTool extends BaseBrowserTool {
         _meta: {
           action: 'navigate',
           appId,
-          windowId: resolvedBrowserId,
+          ...(typeof resolvedTabId !== 'number' ? { windowId: resolvedBrowserId } : {}),
           ...(typeof resolvedTabId === 'number' ? { tabId: resolvedTabId } : {}),
           ...(typeof navigationResult.title === 'string' && navigationResult.title.trim().length > 0
             ? { tabName: navigationResult.title.trim() }

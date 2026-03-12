@@ -18,6 +18,7 @@ import { ApiKeyGenerator } from '../pages/agent/components/shared/ApiKeyGenerato
 import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
+import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
@@ -35,6 +36,7 @@ interface AglitAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
 }
@@ -261,6 +263,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               organizationName: aglitAccess.organizationName,
               teamName: aglitAccess.teamName,
               companyLogoUrl: aglitAccess.companyLogoUrl,
+              websiteBranding: aglitAccess.websiteBranding,
               apiKeyId: aglitAccess.apiKeyId,
               apiKeyName: aglitAccess.apiKeyName,
             });

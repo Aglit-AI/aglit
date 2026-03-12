@@ -289,14 +289,8 @@ export class BrowserClickTool extends BaseBrowserTool {
     if (hasScreenshotW !== hasScreenshotH) {
       throw new Error('screenshotWidth and screenshotHeight must both be provided together');
     }
-    // When clicking by coordinates, require the screenshot dimensions so coordinates
-    // can be scaled from the model's view resolution to the actual viewport resolution.
-    if (hasX && hasY && !hasScreenshotW) {
-      throw new Error(
-        'screenshotWidth and screenshotHeight are required when using x/y coordinates. ' +
-          'Pass the pixel dimensions of the screenshot image the coordinates were read from.'
-      );
-    }
+    // Raw viewport coordinates are valid for internal/browser-derived clicks.
+    // When screenshot dimensions are provided we still use them to scale model-derived coords.
   }
 
   protected async executeWithBrowser(
@@ -337,10 +331,11 @@ export class BrowserClickTool extends BaseBrowserTool {
       sessionId,
       agentId,
       windowId,
+      tabId: this.getTabId(args, context),
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
-    const resolvedTabId = this.getTabId(args);
+    const resolvedTabId = this.getTabId(args, context) ?? ensured.tabId;
     let x = hasCoordinates ? Math.round(args.x) : 0;
     let y = hasCoordinates ? Math.round(args.y) : 0;
     const screenshotWidth = parseScreenshotDim(args?.screenshotWidth);
@@ -363,7 +358,7 @@ export class BrowserClickTool extends BaseBrowserTool {
           _meta: {
             action: 'click',
             agentId,
-            windowId: resolvedWindowId,
+            ...(resolvedTabId === undefined ? { windowId: resolvedWindowId } : {}),
             tabId: resolvedTabId,
             clickType,
             selector,
@@ -420,7 +415,7 @@ export class BrowserClickTool extends BaseBrowserTool {
         _meta: {
           action: 'click',
           agentId,
-          windowId: resolvedWindowId,
+          ...(resolvedTabId === undefined ? { windowId: resolvedWindowId } : {}),
           tabId: resolvedTabId,
           clickType,
           x,
@@ -452,7 +447,7 @@ export class BrowserClickTool extends BaseBrowserTool {
         _meta: {
           action: 'click',
           agentId,
-          windowId: resolvedWindowId,
+          ...(actionTabId === undefined ? { windowId: resolvedWindowId } : {}),
           tabId: actionTabId,
           clickType,
           x,
@@ -479,7 +474,7 @@ export class BrowserClickTool extends BaseBrowserTool {
       _meta: {
         action: 'click',
         agentId,
-        windowId: resolvedWindowId,
+        ...(actionTabId === undefined ? { windowId: resolvedWindowId } : {}),
         tabId: actionTabId,
         clickType,
         x,

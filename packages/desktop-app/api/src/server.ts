@@ -156,7 +156,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     createSessionAssetsRouter({ storageManager }, { prefix: 'session-assets' });
   const buildSessionLiveStreamRouter = () =>
     createSessionLiveStreamRouter(
-      { liveStreamEventStore, liveStreamStateService, terminalService },
+      { liveStreamEventStore, liveStreamStateService, terminalService, storageManager },
       { prefix: 'session-live-streams' }
     );
   const buildTerminalSessionsRouter = () => createTerminalSessionsRouter({ terminalService });
