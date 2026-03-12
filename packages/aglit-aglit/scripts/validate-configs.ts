@@ -7,7 +7,7 @@ function run(): void {
   const manifest = AGLIT_AGLIT_PACKAGE;
   const { resources } = manifest;
 
-  assert(resources.agents.length === 3, 'Expected exactly 3 managed agents.');
+  assert(resources.agents.length === 4, 'Expected exactly 4 managed agents.');
   assert(resources.tasks.length === 9, 'Expected exactly 9 managed on-demand tasks.');
 
   const browserIds = new Set(resources.browserProfiles.map(profile => profile.id));
@@ -19,10 +19,12 @@ function run(): void {
   );
   const redditAgent = resources.agents.find(agent => agent.id === 'aglit-reddit-moderation-agent');
   const lucasAgent = resources.agents.find(agent => agent.id === 'aglit-lucas-agent');
+  const agleAgent = resources.agents.find(agent => agent.id === 'aglit-agle-agent');
 
   assert(cloudflareAgent, 'Cloudflare security agent is required.');
   assert(redditAgent, 'Reddit moderation agent is required.');
   assert(lucasAgent, 'Lucas engineering agent is required.');
+  assert(agleAgent, 'Agle principal engineering agent is required.');
   assert(
     cloudflareAgent.name === 'Ethan',
     'Cloudflare security agent should use human name Ethan.'
@@ -32,21 +34,22 @@ function run(): void {
     lucasAgent.name === 'Lucas (Aglit)',
     'Lucas engineering agent should use branded name Lucas (Aglit).'
   );
+  assert(agleAgent.name === 'Agle', 'Agle principal engineering agent should use the name Agle.');
   assert(
-    manifest.primaryAssistantAgentId === 'aglit-lucas-agent',
-    'Manifest should define aglit-lucas-agent as the primary assistant.'
+    manifest.primaryAssistantAgentId === 'aglit-agle-agent',
+    'Manifest should define aglit-agle-agent as the primary assistant.'
   );
   assert(
-    manifest.primaryAssistantName === 'Lucas (Aglit)',
-    'Manifest should define Lucas (Aglit) as the primary assistant.'
+    manifest.primaryAssistantName === 'Agle',
+    'Manifest should define Agle as the primary assistant.'
   );
   assert(
-    /~\/Projects\/aglit-ai/.test(lucasAgent.description ?? ''),
-    'Lucas engineering agent should describe the aglit-ai codebase location.'
+    /~\/Projects\/aglit-ai/.test(agleAgent.description ?? ''),
+    'Agle principal engineering agent should describe the aglit-ai codebase location.'
   );
   assert(
-    /worktree/i.test(lucasAgent.systemPrompt ?? ''),
-    'Lucas engineering agent should require worktree usage for PR requests.'
+    /worktree/i.test(agleAgent.systemPrompt ?? ''),
+    'Agle principal engineering agent should require worktree usage for PR requests.'
   );
   assert(
     cloudflareAgent.providerSettings?.avatarModel === 'avatar-sample-c',
@@ -67,6 +70,14 @@ function run(): void {
   assert(
     !lucasAgent.securityConfig,
     'Lucas engineering agent should not enforce profile constraints.'
+  );
+  assert(
+    !agleAgent.securityConfig,
+    'Agle principal engineering agent should not enforce profile constraints.'
+  );
+  assert(
+    agleAgent.startDirectory === '~/Projects/aglit-ai',
+    'Agle principal engineering agent should start in ~/Projects/aglit-ai.'
   );
 
   for (const agent of resources.agents) {
@@ -115,13 +126,13 @@ function run(): void {
   const expectedTaskAgentById: Record<string, string> = {
     'aglit-designer-on-demand': 'root-agent',
     'aglit-desktop-app-release-on-demand': 'root-agent',
-    'aglit-implement-feature-x-on-demand': 'aglit-lucas-agent',
-    'aglit-cloudflare-past-hour-fix-pr-on-demand': 'aglit-lucas-agent',
+    'aglit-implement-feature-x-on-demand': 'aglit-agle-agent',
+    'aglit-cloudflare-past-hour-fix-pr-on-demand': 'aglit-agle-agent',
     'aglit-cloudflare-error-log-breakdown-on-demand': 'root-agent',
     'aglit-key-metrics-24h-on-demand': 'root-agent',
     'aglit-marketing-video-on-demand': 'root-agent',
-    'aglit-branding-assets-rollout-on-demand': 'aglit-lucas-agent',
-    'aglit-session-workflow-mining-on-demand': 'aglit-lucas-agent',
+    'aglit-branding-assets-rollout-on-demand': 'aglit-agle-agent',
+    'aglit-session-workflow-mining-on-demand': 'aglit-agle-agent',
   };
 
   for (const taskTemplate of resources.tasks) {

@@ -76,7 +76,7 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_autopilot: true,
+              enable_autopilot: false,
               await_final_message: true,
               focus: true,
               message: `Execute this desktop app release checklist end-to-end:
@@ -89,7 +89,7 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
             metadata: {
               taskExecution: {
                 openWindowedChat: true,
-                autoApproveTools: true,
+                autoApproveTools: false,
               },
             },
           },
@@ -112,13 +112,13 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
           id: 'task-node-aglit-implement-feature-x-on-demand',
           type: 'call-tool',
           label: 'Create chat',
-          description: 'Launch an on-demand implementation run with Lucas.',
+          description: 'Launch an on-demand implementation run with Agle.',
           config: {
             toolId: 'p1_chat',
             arguments: {
               action: 'send_message',
-              agent_id: 'aglit-lucas-agent',
-              enable_autopilot: true,
+              agent_id: 'aglit-agle-agent',
+              enable_autopilot: false,
               await_final_message: true,
               focus: true,
               message: `Implement feature x in Aglit AI.
@@ -140,7 +140,7 @@ Execution checklist:
             metadata: {
               taskExecution: {
                 openWindowedChat: true,
-                autoApproveTools: true,
+                autoApproveTools: false,
               },
             },
           },
@@ -163,13 +163,13 @@ Execution checklist:
           id: 'task-node-aglit-cloudflare-past-hour-fix-pr-on-demand',
           type: 'call-tool',
           label: 'Create chat',
-          description: 'Launch an on-demand Cloudflare triage + PR run with Lucas.',
+          description: 'Launch an on-demand Cloudflare triage + PR run with Agle.',
           config: {
             toolId: 'p1_chat',
             arguments: {
               action: 'send_message',
-              agent_id: 'aglit-lucas-agent',
-              enable_autopilot: true,
+              agent_id: 'aglit-agle-agent',
+              enable_autopilot: false,
               await_final_message: true,
               focus: true,
               message: `Look at Cloudflare logs from the past hour and cut a PR fixing the issue.
@@ -190,7 +190,7 @@ Execution requirements:
             metadata: {
               taskExecution: {
                 openWindowedChat: true,
-                autoApproveTools: true,
+                autoApproveTools: false,
               },
             },
           },
@@ -219,7 +219,7 @@ Execution requirements:
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_autopilot: true,
+              enable_autopilot: false,
               await_final_message: true,
               focus: true,
               message: `Open this Cloudflare Workers events page with browser tools in a dedicated tab/window for this task (do not reuse or navigate the user's active tab), then view the data:
@@ -256,7 +256,7 @@ If Cloudflare data is unavailable after retries, preserve existing non-empty pay
             metadata: {
               taskExecution: {
                 openWindowedChat: true,
-                autoApproveTools: true,
+                autoApproveTools: false,
               },
             },
           },
@@ -285,7 +285,7 @@ If Cloudflare data is unavailable after retries, preserve existing non-empty pay
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_autopilot: true,
+              enable_autopilot: false,
               await_final_message: true,
               focus: true,
               message: `Run this Google Analytics on-demand QA snapshot in background tabs only (do not navigate the user's active tab).
@@ -342,7 +342,7 @@ Data rules:
             metadata: {
               taskExecution: {
                 openWindowedChat: true,
-                autoApproveTools: true,
+                autoApproveTools: false,
               },
             },
           },
@@ -366,14 +366,14 @@ Data rules:
     name: 'Aglit Branding Assets Rollout Task',
     description:
       'Regenerate Aglit branding assets from the repo scripts, verify icon propagation, and update external social/payment platform icons.',
-    agentId: 'aglit-lucas-agent',
+    agentId: 'aglit-agle-agent',
     categories: ['aglit', 'branding', 'assets', 'icons', 'on-demand'],
     chatArguments: {
-      enable_autopilot: true,
+      enable_autopilot: false,
       await_final_message: true,
       focus: true,
     },
-    autoApproveTools: true,
+    autoApproveTools: false,
     message: `Run this Aglit branding rollout task end-to-end.
 
 Codebase location:
@@ -412,7 +412,7 @@ Return:
     name: 'Aglit Session Workflow Mining Task',
     description:
       'Mine Claude, Codex, and Gemini repo sessions into reusable skills and update repo-level agent instruction files.',
-    agentId: 'aglit-lucas-agent',
+    agentId: 'aglit-agle-agent',
     categories: ['aglit', 'developer-enablement', 'knowledge-capture', 'terminal', 'cli'],
     message: `Mine prior Claude, Codex, and Gemini sessions for this repository and convert the repeated patterns into durable project guidance.
 

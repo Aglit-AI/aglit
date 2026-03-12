@@ -1,5 +1,6 @@
 import type { AglitRepoPackageManifest } from '@aglit-ai/template-aglit';
 import {
+  AGLIT_AGLE_AGENT,
   AGLIT_CLOUDFLARE_SECURITY_AGENT,
   AGLIT_LUCAS_AGENT,
   AGLIT_REDDIT_MODERATION_AGENT,
@@ -21,15 +22,20 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
   companyLogoUrl: 'assets/company-logo.png',
-  primaryAssistantAgentId: 'aglit-lucas-agent',
-  primaryAssistantName: 'Lucas (Aglit)',
-  primaryAssistantShortDescription: AGLIT_LUCAS_AGENT.shortDescription,
-  primaryAssistantExamplePhrases: AGLIT_LUCAS_AGENT.examplePhrases
+  primaryAssistantAgentId: 'aglit-agle-agent',
+  primaryAssistantName: 'Agle',
+  primaryAssistantShortDescription: AGLIT_AGLE_AGENT.shortDescription,
+  primaryAssistantExamplePhrases: AGLIT_AGLE_AGENT.examplePhrases
     ?.map(example => example.phrase)
     .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   conventions: AGLIT_AGLIT_CONVENTIONS,
   resources: {
-    agents: [AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT, AGLIT_LUCAS_AGENT],
+    agents: [
+      AGLIT_CLOUDFLARE_SECURITY_AGENT,
+      AGLIT_REDDIT_MODERATION_AGENT,
+      AGLIT_LUCAS_AGENT,
+      AGLIT_AGLE_AGENT,
+    ],
     tasks: AGLIT_TASKS,
     customTools: AGLIT_CUSTOM_TOOLS,
     agentOverrides: AGLIT_AGENT_OVERRIDES,
