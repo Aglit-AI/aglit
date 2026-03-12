@@ -16,6 +16,11 @@ export type WebSdkActionResult = {
   response: string;
   attachments: string[];
   error?: string;
+  needsUserAction?: boolean;
+  reason?: string;
+  ready?: boolean;
+  browserFallbackHint?: string;
+  nextStepHint?: string;
   windowId?: string;
   tabId?: string;
   appId?: string;
@@ -41,6 +46,7 @@ type Target = {
 
 export type WebSdkToolConfig = {
   appId: string;
+  providerName?: string;
   baseUrl: string;
   newChatUrl?: string;
   settingsUrl?: string;
@@ -52,6 +58,147 @@ export type WebSdkToolConfig = {
   sendActions: string[];
   uploadOnlyActions: string[];
   mediaActions: string[];
+};
+
+type AuthCxProfile = {
+  label: string;
+  loginUrl?: string;
+  adminHint: string;
+};
+
+const DEFAULT_AUTH_ADMIN_HINT =
+  'Your workspace may require an admin to approve this OAuth app or requested scopes before automation can continue.';
+
+const AUTH_CX_PROFILES: Record<string, AuthCxProfile> = {
+  google: {
+    label: 'Google',
+    loginUrl: 'https://accounts.google.com/',
+    adminHint: DEFAULT_AUTH_ADMIN_HINT,
+  },
+  microsoft: {
+    label: 'Microsoft',
+    loginUrl: 'https://login.microsoftonline.com/',
+    adminHint:
+      'Your Microsoft Entra/365 admin may need to grant tenant consent for this app and scopes.',
+  },
+  slack: {
+    label: 'Slack',
+    loginUrl: 'https://slack.com/signin',
+    adminHint:
+      'A Slack workspace admin may need to approve the app installation or requested OAuth scopes.',
+  },
+  notion: {
+    label: 'Notion',
+    loginUrl: 'https://www.notion.so/login',
+    adminHint:
+      'A Notion workspace admin may need to approve the integration and requested permissions.',
+  },
+  jira: {
+    label: 'Jira',
+    loginUrl: 'https://id.atlassian.com/login',
+    adminHint:
+      'An Atlassian org/site admin may need to approve app access or OAuth scopes for Jira.',
+  },
+  confluence: {
+    label: 'Confluence',
+    loginUrl: 'https://id.atlassian.com/login',
+    adminHint:
+      'An Atlassian org/site admin may need to approve app access or OAuth scopes for Confluence.',
+  },
+  asana: {
+    label: 'Asana',
+    loginUrl: 'https://app.asana.com/-/login',
+    adminHint:
+      'An Asana workspace admin may need to allow this app and authorize requested scopes.',
+  },
+  hubspot: {
+    label: 'HubSpot',
+    loginUrl: 'https://app.hubspot.com/login',
+    adminHint:
+      'A HubSpot super admin may need to approve this app and grant the required account scopes.',
+  },
+  quickbooks: {
+    label: 'QuickBooks',
+    loginUrl: 'https://accounts.intuit.com/',
+    adminHint:
+      'An Intuit company admin may need to authorize this app and accounting scopes for the company.',
+  },
+  dropbox: {
+    label: 'Dropbox',
+    loginUrl: 'https://www.dropbox.com/login',
+    adminHint:
+      'A Dropbox team admin may need to approve this app and requested permissions.',
+  },
+  box: {
+    label: 'Box',
+    loginUrl: 'https://account.box.com/login',
+    adminHint:
+      'A Box enterprise admin may need to approve this app in the admin console.',
+  },
+  github: {
+    label: 'GitHub',
+    loginUrl: 'https://github.com/login',
+    adminHint:
+      'A GitHub org admin may need to approve OAuth app access for this organization.',
+  },
+};
+
+const normalizeProviderKey = (value: string | undefined): string =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+
+const resolveAuthCxProfile = (config: WebSdkToolConfig): AuthCxProfile => {
+  const candidates = [
+    normalizeProviderKey(config.providerName),
+    normalizeProviderKey(config.appId),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    for (const [key, profile] of Object.entries(AUTH_CX_PROFILES)) {
+      if (candidate === key || candidate.includes(key)) {
+        return profile;
+      }
+    }
+  }
+
+  return {
+    label: config.providerName || config.appId || 'provider',
+    loginUrl: config.signInUrl || config.baseUrl,
+    adminHint: DEFAULT_AUTH_ADMIN_HINT,
+  };
+};
+
+const buildBrowserFallbackHint = (target: Target): string => {
+  const tabHint =
+    target.tabId !== undefined ? `tabId="${String(target.tabId)}"` : 'the provider tab';
+  return `LLM fallback: use p1_browser on ${tabHint} to continue login/recovery in-place instead of restarting the tool flow.`;
+};
+
+const buildAuthRequiredResult = (
+  config: WebSdkToolConfig,
+  target: Target,
+  loginResponse: string,
+  adminBlocked: boolean
+): WebSdkActionResult => {
+  const profile = resolveAuthCxProfile(config);
+  const browserFallbackHint = buildBrowserFallbackHint(target);
+  const adminLine = adminBlocked
+    ? profile.adminHint
+    : `Sign in to ${profile.label} to continue.`;
+  const reason = adminBlocked ? 'admin_action_required' : 'oauth_required';
+  return {
+    response: `${loginResponse} ${adminLine}`,
+    attachments: [],
+    error: adminBlocked ? 'admin_approval_required' : 'not_logged_in',
+    needsUserAction: true,
+    reason,
+    ready: false,
+    browserFallbackHint,
+    nextStepHint: `${adminLine} ${browserFallbackHint}`,
+    ...targetToOutput(target, config.appId),
+  };
 };
 
 const toNonEmptyString = (value: unknown): string | undefined => {
@@ -2275,7 +2422,7 @@ const runCheckLogin = async (
   composerSelectors: string[],
   reasonPrefix: string,
   recoverUrl?: string
-): Promise<{ response: string; loggedIn: boolean }> => {
+): Promise<{ response: string; loggedIn: boolean; adminBlocked: boolean }> => {
   const script = `(() => {
     const composerSelectors = ${JSON.stringify(composerSelectors)};
     const hasVisibleComposer = composerSelectors.some((selector) => {
@@ -2291,9 +2438,10 @@ const runCheckLogin = async (
     });
     const text = String(document.body?.innerText || '').toLowerCase();
     const hasLoginCue = /log in|login|sign in|continue with google/.test(text);
+    const adminBlocked = /contact your admin|ask your admin|admin consent|administrator approval|app is blocked|not authorized by your organization|approval required by your organization|workspace admin/i.test(text);
     const loginByUrl = /(signin|login|auth|accounts\\.google\\.com)/i.test(location.href);
-    const loggedIn = hasVisibleComposer || (!loginByUrl && !hasLoginCue);
-    return { loggedIn, hasVisibleComposer, hasLoginCue, loginByUrl, url: location.href, title: document.title };
+    const loggedIn = !adminBlocked && (hasVisibleComposer || (!loginByUrl && !hasLoginCue));
+    return { loggedIn, hasVisibleComposer, hasLoginCue, loginByUrl, adminBlocked, url: location.href, title: document.title };
   })()`;
   const isRetryableBrowserError = (message: string): boolean =>
     /native extension connection closed|native messaging timeout|executeScript.*timed out|restricted url|cannot execute script on a restricted url|local sdk ipc timeout|local sdk ipc connection closed|action\s+"?execute_javascript"?\s+is not allowed/i.test(
@@ -2305,7 +2453,8 @@ const runCheckLogin = async (
       runtime,
       'execute_javascript',
       { ...toTargetArgs(target), code: script, timeout: 1200 },
-      `${reasonPrefix}: check login`
+      `${reasonPrefix}: check login`,
+      6_000
     );
 
   let result: any = {};
@@ -2345,31 +2494,41 @@ const runCheckLogin = async (
           return {
             response: `Login state unavailable (${retryMessage || 'transient browser error'}).`,
             loggedIn: false,
+            adminBlocked: false,
           };
         }
         return {
           response: `Login required (${retryMessage || 'unknown error'})`,
           loggedIn: false,
+          adminBlocked: false,
         };
       }
     } else if (executeJsNotAllowed || isRetryableBrowserError(rawMessage)) {
       return {
         response: `Login state unavailable (${message || 'transient browser error'}).`,
         loggedIn: false,
+        adminBlocked: false,
       };
     } else {
       return {
         response: `Login required (${message || 'unknown error'})`,
         loggedIn: false,
+        adminBlocked: false,
       };
     }
   }
   const payload = result?.returnValue ?? result?.result ?? result;
   const loggedIn = payload?.loggedIn === true;
+  const adminBlocked = payload?.adminBlocked === true;
   const url = toNonEmptyString(payload?.url) || '';
   return {
-    response: loggedIn ? `Looks logged in (${url})` : `Login required (${url})`,
+    response: loggedIn
+      ? `Looks logged in (${url})`
+      : adminBlocked
+        ? `Login blocked by admin policy (${url})`
+        : `Login required (${url})`,
     loggedIn,
+    adminBlocked,
   };
 };
 
@@ -2899,9 +3058,16 @@ export const runWebSdkAction = async (
   }
   if (action === 'sign_in_assist') {
     await openUrl(config.signInUrl || config.baseUrl);
+    const profile = resolveAuthCxProfile(config);
+    const browserFallbackHint = buildBrowserFallbackHint(target);
     return {
-      response: 'Opened sign-in page.',
+      response: `Opened ${profile.label} sign-in page.`,
       attachments: [],
+      needsUserAction: true,
+      reason: 'oauth_required',
+      ready: false,
+      browserFallbackHint,
+      nextStepHint: `Complete sign-in, then continue from the same tab. ${browserFallbackHint}`,
       ...targetToOutput(target, config.appId),
     };
   }
@@ -2925,10 +3091,22 @@ export const runWebSdkAction = async (
       reasonPrefix,
       config.baseUrl
     );
+    const browserFallbackHint = buildBrowserFallbackHint(target);
     return {
       response: login.response,
       attachments: [],
-      ...(login.loggedIn ? {} : { error: 'not_logged_in' }),
+      ...(login.loggedIn
+        ? {}
+        : {
+            error: login.adminBlocked ? 'admin_approval_required' : 'not_logged_in',
+            needsUserAction: true,
+            reason: login.adminBlocked ? 'admin_action_required' : 'oauth_required',
+            ready: false,
+            browserFallbackHint,
+            nextStepHint: login.adminBlocked
+              ? `${resolveAuthCxProfile(config).adminHint} ${browserFallbackHint}`
+              : `Complete sign-in in the same tab, then retry. ${browserFallbackHint}`,
+          }),
       ...targetToOutput(target, config.appId),
     };
   }
@@ -2997,14 +3175,10 @@ export const runWebSdkAction = async (
       config.baseUrl
     );
     const browserJsAllowed = !isExecuteJavascriptNotAllowedError(login.response || '');
-    const likelyLoggedOut = !login.loggedIn && /login required/i.test(login.response);
+    const likelyLoggedOut = !login.loggedIn && (login.adminBlocked || /login required/i.test(login.response));
     if (likelyLoggedOut && !prompt && fileAssetPaths.length === 0) {
-      return {
-        response: login.response,
-        attachments: [],
-        error: 'not_logged_in',
-        ...targetToOutput(target, config.appId),
-      };
+      await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
+      return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
     }
 
     const shouldDownload =
@@ -3100,12 +3274,8 @@ export const runWebSdkAction = async (
         }
       } catch (error) {
         if (likelyLoggedOut) {
-          return {
-            response: login.response,
-            attachments: [],
-            error: 'not_logged_in',
-            ...targetToOutput(target, config.appId),
-          };
+          await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
+          return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
         }
         throw error;
       }
@@ -3191,14 +3361,10 @@ export const runWebSdkAction = async (
       config.baseUrl
     );
     const browserJsAllowed = !isExecuteJavascriptNotAllowedError(login.response || '');
-    const likelyLoggedOut = !login.loggedIn && /login required/i.test(login.response);
+    const likelyLoggedOut = !login.loggedIn && (login.adminBlocked || /login required/i.test(login.response));
     if (likelyLoggedOut && !prompt) {
-      return {
-        response: login.response,
-        attachments: [],
-        error: 'not_logged_in',
-        ...targetToOutput(target, config.appId),
-      };
+      await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
+      return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
     }
     const grokBaselineUrls = new Set<string>();
     if (config.appId === 'grok') {
@@ -3276,12 +3442,8 @@ export const runWebSdkAction = async (
         }
       } catch (error) {
         if (likelyLoggedOut) {
-          return {
-            response: login.response,
-            attachments: [],
-            error: 'not_logged_in',
-            ...targetToOutput(target, config.appId),
-          };
+          await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
+          return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
         }
         throw error;
       }

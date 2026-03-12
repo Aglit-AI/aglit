@@ -14,6 +14,11 @@ const parseAction = (input: Record<string, unknown>): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
+const emitAndExit = (payload: unknown) => {
+  const serialized = JSON.stringify(finalizeWebToolOutput(payload));
+  process.stdout.write(`${serialized}\n`, () => process.exit(0));
+};
+
 const main = async () => {
   try {
     resetWebToolRuntimeState();
@@ -34,7 +39,7 @@ const main = async () => {
       ...(data as Partial<GrokToolOutput>),
       action,
     };
-    console.log(JSON.stringify(finalizeWebToolOutput(output)));
+    emitAndExit(output);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || 'unknown_error');
     const fallback = {
@@ -45,7 +50,7 @@ const main = async () => {
       tabId: '',
       appId: 'grok',
     } as unknown as GrokToolOutput;
-    console.log(JSON.stringify(finalizeWebToolOutput(fallback)));
+    emitAndExit(fallback);
   }
 };
 

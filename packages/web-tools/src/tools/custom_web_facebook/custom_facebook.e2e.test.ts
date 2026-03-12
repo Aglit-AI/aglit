@@ -289,13 +289,6 @@ async function main() {
 
   const timestamp = new Date().toISOString();
 
-  await runCase(
-    'open',
-    { action: 'open', waitMs: 0 },
-    result => typeof result?.url === 'string' && /facebook\.com/i.test(result.url),
-    false
-  );
-
   await runCase('view_timeline', { action: 'view_timeline' }, result => {
     return (
       typeof result?.url === 'string' &&

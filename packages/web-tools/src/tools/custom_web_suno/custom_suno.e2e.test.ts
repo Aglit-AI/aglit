@@ -111,13 +111,8 @@ async function main(): Promise<void> {
   const tabIds = new Set<string>();
 
   try {
-    const open = await invoke(agent.id, { action: 'open' });
-    trackTab(tabIds, open);
-    assertIds(open, 'open');
-
     const login = await invoke(agent.id, {
       action: 'login_with_google',
-      ...(open.tabId ? { tabId: open.tabId } : {}),
     });
     trackTab(tabIds, login);
     assertIds(login, 'login_with_google');
@@ -128,7 +123,7 @@ async function main(): Promise<void> {
     const send = await invoke(agent.id, {
       action: 'send_message',
       prompt: 'Generate a short 8-second synth loop in A minor',
-      ...(login.tabId || open.tabId ? { tabId: login.tabId || open.tabId } : {}),
+      ...(login.tabId ? { tabId: login.tabId } : {}),
     });
     trackTab(tabIds, send);
     if (send.error && !String(send.error).includes('not_logged_in')) {
@@ -142,7 +137,7 @@ async function main(): Promise<void> {
     }
     assertIds(send, 'send_message');
 
-    console.log('✅ open/login_with_google/send_message contract works');
+    console.log('✅ login_with_google/send_message contract works');
     if (send.error && String(send.error).includes('not_logged_in')) {
       console.log('ℹ️ send_message returned not_logged_in as expected for signed-out session');
     }

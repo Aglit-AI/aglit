@@ -14,6 +14,7 @@ import {
   executeScript,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
+import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'google_sheets';
@@ -124,13 +125,49 @@ export const runToolAction = async (
     target = step.target;
     return step.result;
   };
+  const maybeAuthIntervention = async (
+    opened: GeneratedActionResult,
+    continueUrl?: string
+  ): Promise<GeneratedActionResult | null> => {
+    const authUx = await maybeResolveGoogleAuthUx({
+      runtime,
+      target,
+      reasonPrefix,
+      appName: 'Google Sheets',
+      continueUrl,
+      openOauthWhenLoginRequired: true,
+    });
+    if (!authUx) return null;
+    return buildSuccessResult(context, APP_ID, target, {
+      ...opened,
+      needsUserAction: true,
+      reason: authUx.reason,
+      debugHint: authUx.debugHint,
+      data: {
+        ...(opened.data || {}),
+        ...(authUx.data || {}),
+      },
+    });
+  };
 
   if (context.action === 'view_sheets_home') {
-    return await navigate(defaultSheetUrl, { accountIndex });
+    const opened = await navigate(defaultSheetUrl, { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || defaultSheetUrl
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (context.action === 'view_sheet') {
-    return await navigate(sheetUrl, { sheetUrl });
+    const opened = await navigate(sheetUrl, { sheetUrl });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || sheetUrl
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (context.action === 'switch_account') {
@@ -138,10 +175,16 @@ export const runToolAction = async (
   }
 
   if (context.action === 'view_gemini' || context.action === 'enable_gemini') {
-    return await navigate(GEMINI_URL, {
+    const opened = await navigate(GEMINI_URL, {
       openedFor: context.action,
       sheetUrl,
     });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || GEMINI_URL
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (
@@ -164,6 +207,11 @@ export const runToolAction = async (
       sheetUrl,
       prompt,
     });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || GEMINI_URL
+    );
+    if (authIntervention) return authIntervention;
 
     const contextualPrompt = sheetUrl
       ? `${prompt}\n\nGoogle Sheet URL: ${sheetUrl}`
@@ -222,6 +270,11 @@ export const runToolAction = async (
   ) {
     if (context.action === 'delete_rows' || context.action === 'create_chart') {
       const opened = await navigate(sheetUrl, { sheetUrl });
+      const authIntervention = await maybeAuthIntervention(
+        opened,
+        toNonEmptyString(opened.url) || sheetUrl
+      );
+      if (authIntervention) return authIntervention;
       return buildSuccessResult(context, APP_ID, target, {
         ...opened,
         needsUserAction: true,
@@ -254,6 +307,11 @@ export const runToolAction = async (
       targetRange,
       mode: context.action,
     });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || sheetUrl
+    );
+    if (authIntervention) return authIntervention;
 
     if (context.action === 'insert_rows') {
       return buildSuccessResult(context, APP_ID, target, {

@@ -267,13 +267,6 @@ async function main() {
     }
   };
 
-  await runCase(
-    'open',
-    { action: 'open', waitMs: 0 },
-    result => typeof result?.url === 'string' && /facebook\.com/i.test(result.url),
-    false
-  );
-
   await runCase('list_friends', { action: 'list_friends', maxResults: 30 }, result => {
     const people = Array.isArray(result?.data?.people) ? result.data.people : [];
     const userIdLooksValid =

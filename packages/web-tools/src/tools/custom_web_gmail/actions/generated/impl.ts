@@ -13,9 +13,11 @@ import {
   resolveTargetFromInput,
   runSimpleNavigation,
   executeScript,
+  toNonEmptyString,
   typeIntoSelectors,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
+import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gmail';
@@ -406,6 +408,30 @@ export const runToolAction = async (
     target = step.target;
     return step.result;
   };
+  const maybeAuthIntervention = async (
+    opened: GeneratedActionResult,
+    continueUrl?: string
+  ): Promise<GeneratedActionResult | null> => {
+    const authUx = await maybeResolveGoogleAuthUx({
+      runtime,
+      target,
+      reasonPrefix,
+      appName: 'Gmail',
+      continueUrl,
+      openOauthWhenLoginRequired: true,
+    });
+    if (!authUx) return null;
+    return buildSuccessResult(context, APP_ID, target, {
+      ...opened,
+      needsUserAction: true,
+      reason: authUx.reason,
+      debugHint: authUx.debugHint,
+      data: {
+        ...(opened.data || {}),
+        ...(authUx.data || {}),
+      },
+    });
+  };
 
   const recipients = readStringArray(context.input, ['recipients'], ['to', 'recipient', 'email']);
   const to = recipients.length > 0 ? recipients.join(', ') : readString(context.input, ['to', 'recipient']);
@@ -418,19 +444,43 @@ export const runToolAction = async (
   );
 
   if (context.action === 'view_inbox') {
-    return await navigate(buildMailboxUrl(accountIndex, 'inbox'), { accountIndex });
+    const opened = await navigate(buildMailboxUrl(accountIndex, 'inbox'), { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      buildMailboxUrl(accountIndex, 'inbox')
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (context.action === 'view_sent') {
-    return await navigate(buildMailboxUrl(accountIndex, 'sent'), { accountIndex });
+    const opened = await navigate(buildMailboxUrl(accountIndex, 'sent'), { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      buildMailboxUrl(accountIndex, 'sent')
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (context.action === 'view_drafts') {
-    return await navigate(buildMailboxUrl(accountIndex, 'drafts'), { accountIndex });
+    const opened = await navigate(buildMailboxUrl(accountIndex, 'drafts'), { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      buildMailboxUrl(accountIndex, 'drafts')
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (context.action === 'view_starred') {
-    return await navigate(buildMailboxUrl(accountIndex, 'starred'), { accountIndex });
+    const opened = await navigate(buildMailboxUrl(accountIndex, 'starred'), { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      buildMailboxUrl(accountIndex, 'starred')
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (
@@ -448,6 +498,11 @@ export const runToolAction = async (
       bodyPresent: Boolean(body),
       attachmentCount: allFiles.length,
     });
+    const authIntervention = await maybeAuthIntervention(
+      result,
+      toNonEmptyString(result.url) || url
+    );
+    if (authIntervention) return authIntervention;
 
     let richBodyApplied = false;
     let bodySelector: string | undefined;
@@ -559,6 +614,11 @@ export const runToolAction = async (
       const opened = await navigate(buildComposeUrl(accountIndex, to, subject, body), {
         accountIndex,
       });
+      const authIntervention = await maybeAuthIntervention(
+        opened,
+        toNonEmptyString(opened.url) || buildComposeUrl(accountIndex, to, subject, body)
+      );
+      if (authIntervention) return authIntervention;
       target = {
         tabId: opened.tabId,
         appId: opened.appId,
@@ -600,6 +660,11 @@ export const runToolAction = async (
     }
 
     const result = await navigate(buildSearchUrl(accountIndex, query), { query, accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      result,
+      toNonEmptyString(result.url) || buildSearchUrl(accountIndex, query)
+    );
+    if (authIntervention) return authIntervention;
 
     if (context.action === 'draft_reply' && body) {
       const clicked = await typeIntoSelectors(
@@ -626,6 +691,11 @@ export const runToolAction = async (
 
   if (context.action === 'list_messages') {
     const opened = await navigate(buildMailboxUrl(accountIndex, 'inbox'), { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      buildMailboxUrl(accountIndex, 'inbox')
+    );
+    if (authIntervention) return authIntervention;
     const messages = await listMessagesFromDom(runtime, target, reasonPrefix);
     return buildSuccessResult(context, APP_ID, target, {
       ...opened,

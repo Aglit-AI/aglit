@@ -1,14 +1,7 @@
-/**
- * E2E tests for custom_web_yahoo (via p1_custom).
- *
- * Run with:
- *   npx tsx packages/web-tools/src/tools/custom_web_yahoo/custom_web_yahoo.e2e.test.ts
- */
-
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 45000;
+const TOOL_TIMEOUT_MS = 45_000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -16,50 +9,13 @@ function stripExecutionIdSuffix(text: string): string {
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
   const rawContent = result.rawResult?.content?.[0];
-  let textToParse = '';
-  if (rawContent?.type === 'text' && rawContent.text) {
-    textToParse = rawContent.text;
-  } else {
-    textToParse = result.response;
-  }
+  const textToParse = rawContent?.type === 'text' && rawContent.text ? rawContent.text : result.response;
   const parsed = JSON.parse(stripExecutionIdSuffix(textToParse));
-  if (typeof parsed === 'string') {
-    const trimmed = stripExecutionIdSuffix(parsed);
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return trimmed;
-    }
-  }
-  return parsed;
-}
-
-function normalizeParsedResult(parsed: any): any {
-  if (typeof parsed !== 'string') {
-    return parsed;
-  }
-  const direct = stripExecutionIdSuffix(parsed);
-  try {
-    return JSON.parse(direct);
-  } catch {
-    const withoutTruncationNotice = direct.replace(
-      /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
-      ''
-    );
-    if (withoutTruncationNotice !== direct) {
-      try {
-        return JSON.parse(withoutTruncationNotice);
-      } catch {
-        return withoutTruncationNotice;
-      }
-    }
-    return direct;
-  }
+  return typeof parsed === 'string' ? JSON.parse(stripExecutionIdSuffix(parsed)) : parsed;
 }
 
 function unwrapNestedResult(parsed: any): any {
-  const value = parsed && typeof parsed === 'object' ? ((parsed as any).result ?? parsed) : parsed;
-  return normalizeParsedResult(typeof value === 'string' ? stripExecutionIdSuffix(value) : value);
+  return parsed && typeof parsed === 'object' ? ((parsed as any).result ?? parsed) : parsed;
 }
 
 async function invokeTool(payload: Record<string, unknown>) {
@@ -70,63 +26,31 @@ async function invokeTool(payload: Record<string, unknown>) {
     { timeout: TOOL_TIMEOUT_MS }
   );
 
-  if (!result.success) {
-    throw new Error(result.error || 'Invoke failed');
-  }
-
-  const parsed = normalizeParsedResult(parseToolResultJson(result));
-  const parsedResult = unwrapNestedResult(parsed);
-  if (parsedResult?.success === false) {
-    const errorText =
-      typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
-    throw new Error(errorText);
-  }
-  return parsedResult;
+  if (!result.success) throw new Error(result.error || 'Invoke failed');
+  const parsed = unwrapNestedResult(parseToolResultJson(result));
+  if (parsed?.success === false) throw new Error(parsed?.error || 'Unknown error');
+  return parsed;
 }
 
 async function main() {
-  console.log('🧪 custom_web_yahoo E2E Tests');
-  console.log('='.repeat(40));
-
   const available = await harness.ensureServerAvailable();
   if (!available) {
-    console.error('❌ Server not available. Start with "pnpm run dev".');
     await harness.cleanup();
     process.exit(1);
   }
 
-  const results: { name: string; passed: boolean }[] = [];
-
-  try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
-    const ok =
-      typeof result?.url === 'string' &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
-    if (!ok) {
-      console.log('❌ open result:', result);
-    }
-  } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
-  }
-
-  const passed = results.filter(r => r.passed).length;
-  const total = results.length;
-
-  console.log('='.repeat(40));
-  for (const r of results) {
-    console.log('   ' + (r.passed ? '✅' : '❌') + ' ' + r.name);
-  }
-  console.log('\n   ' + passed + '/' + total + ' tests passed');
+  const result = await invokeTool({ action: 'search', query: 'weather', waitMs: 0 });
+  const ok =
+    typeof result?.url === 'string' &&
+    typeof result?.tabId === 'string' &&
+    result.tabId.length > 0 &&
+    (result?.success === undefined || result?.success === true);
 
   await harness.cleanup();
-  process.exit(passed === total ? 0 : 1);
+  process.exit(ok ? 0 : 1);
 }
 
-main().catch(async error => {
-  console.error('Fatal error:', error);
+main().catch(async () => {
   await harness.cleanup();
   process.exit(1);
 });

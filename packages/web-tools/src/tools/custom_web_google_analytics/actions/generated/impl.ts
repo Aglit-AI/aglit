@@ -11,6 +11,7 @@ import {
   toNonEmptyString,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
+import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'google_analytics';
@@ -96,6 +97,26 @@ export const runToolAction = async (
     }
   );
   target = open.target;
+  const authUx = await maybeResolveGoogleAuthUx({
+    runtime,
+    target,
+    reasonPrefix,
+    appName: 'Google Analytics',
+    continueUrl: toNonEmptyString(open.result?.url) || openUrl,
+    openOauthWhenLoginRequired: true,
+  });
+  if (authUx) {
+    return buildSuccessResult(context, APP_ID, target, {
+      ...open.result,
+      needsUserAction: true,
+      reason: authUx.reason,
+      debugHint: authUx.debugHint,
+      data: {
+        ...(open.result.data || {}),
+        ...(authUx.data || {}),
+      },
+    });
+  }
 
   const typed = await typeIntoSelectors(
     runtime,

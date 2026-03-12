@@ -1,13 +1,8 @@
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
+import { runToolAction } from './impl';
 
 export const runViewTimelineAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  void context;
-  return {
-    success: false,
-    needsUserAction: true,
-    reason: 'not_implemented',
-    error: 'custom_web_facebook:view_timeline is not implemented yet.',
-  };
+  return await runToolAction(context);
 };

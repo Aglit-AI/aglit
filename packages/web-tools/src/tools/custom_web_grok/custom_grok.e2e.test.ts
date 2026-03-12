@@ -7,6 +7,7 @@ const TOOL_ID = 'custom_web_grok';
 const SESSION_ID = `grok-simple-e2e-${Date.now().toString(36)}`;
 const TOOL_WAIT_SECONDS = 300;
 const TOOL_WAIT_TIMEOUT_MS = 360_000;
+const TOOL_INVOKE_TIMEOUT_MS = 240_000;
 
 const stripExecutionIdSuffix = (text: string): string =>
   text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -130,7 +131,7 @@ async function invoke(agentId: string, payload: Record<string, unknown>): Promis
     } as any,
     agentId,
     {
-      timeout: null,
+      timeout: TOOL_INVOKE_TIMEOUT_MS,
       sessionId: SESSION_ID,
     }
   );
@@ -156,24 +157,36 @@ const trackTab = (tabIds: Set<string>, value: any): void => {
 };
 
 async function closeTrackedTabs(agentId: string, tabIds: Set<string>): Promise<void> {
+  const closeTimeoutMs = 25_000;
   for (const tabId of tabIds) {
     try {
-      await harness.executeTool(
-        'p1_browser',
-        {
-          action: 'close_tab',
-          tabId,
-        } as any,
-        agentId,
-        {
-          timeout: 20_000,
-          sessionId: SESSION_ID,
-        }
-      );
+      await Promise.race([
+        harness.executeTool(
+          'p1_browser',
+          {
+            action: 'close_tab',
+            tabId,
+          } as any,
+          agentId,
+          {
+            timeout: 20_000,
+            sessionId: SESSION_ID,
+          }
+        ),
+        new Promise<void>(resolve => setTimeout(resolve, closeTimeoutMs)),
+      ]);
     } catch {
       // best-effort cleanup
     }
   }
+}
+
+async function cleanupHarnessWithTimeout(timeoutMs = 45_000): Promise<void> {
+  const bounded = Math.max(5_000, timeoutMs);
+  await Promise.race([
+    harness.cleanup(),
+    new Promise<void>(resolve => setTimeout(resolve, bounded)),
+  ]);
 }
 
 function assertStandardOutput(value: any, label: string): void {
@@ -258,12 +271,12 @@ async function main(): Promise<void> {
     }
   } finally {
     await closeTrackedTabs(agent.id, tabIds);
-    await harness.cleanup();
+    await cleanupHarnessWithTimeout();
   }
 }
 
 main().catch(async error => {
   console.error('❌ E2E failed:', error);
-  await harness.cleanup();
+  await cleanupHarnessWithTimeout();
   process.exit(1);
 });

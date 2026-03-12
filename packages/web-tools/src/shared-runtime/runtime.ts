@@ -808,6 +808,169 @@ const buildBrowserFallbackHint = (_windowId?: string, tabId?: string): string =>
   return `Fallback: first view the browser page for ${target}, then use this tool's check_status/check_result-style action if available before any browser click recovery. If browser recovery is still needed, do not click controls whose text or aria-label contains stop/generating/loading (including blue-square stop buttons). Only click a real enabled send/run/submit/create control after the page is idle, then wait for the final artifact URL or download control and download from that same tab instead of restarting the same custom tool call.`;
 };
 
+type WebToolAuthProfile = {
+  loginUrl?: string;
+  adminHint: string;
+};
+
+const DEFAULT_ADMIN_HINT =
+  'Your workspace may require an admin to approve this OAuth app/scopes before automation can continue.';
+
+const WEB_TOOL_AUTH_PROFILES: Array<{ key: string; profile: WebToolAuthProfile }> = [
+  { key: 'google', profile: { loginUrl: 'https://accounts.google.com/', adminHint: DEFAULT_ADMIN_HINT } },
+  {
+    key: 'microsoft',
+    profile: {
+      loginUrl: 'https://login.microsoftonline.com/',
+      adminHint: 'A Microsoft Entra/365 admin may need to grant tenant consent for this app.',
+    },
+  },
+  {
+    key: 'slack',
+    profile: {
+      loginUrl: 'https://slack.com/signin',
+      adminHint: 'A Slack workspace admin may need to approve app installation/scopes.',
+    },
+  },
+  {
+    key: 'notion',
+    profile: {
+      loginUrl: 'https://www.notion.so/login',
+      adminHint: 'A Notion workspace admin may need to approve the integration permissions.',
+    },
+  },
+  {
+    key: 'jira',
+    profile: {
+      loginUrl: 'https://id.atlassian.com/login',
+      adminHint: 'An Atlassian org/site admin may need to approve Jira app access/scopes.',
+    },
+  },
+  {
+    key: 'confluence',
+    profile: {
+      loginUrl: 'https://id.atlassian.com/login',
+      adminHint: 'An Atlassian org/site admin may need to approve Confluence app access/scopes.',
+    },
+  },
+  {
+    key: 'asana',
+    profile: {
+      loginUrl: 'https://app.asana.com/-/login',
+      adminHint: 'An Asana workspace admin may need to allow this app/scopes.',
+    },
+  },
+  {
+    key: 'hubspot',
+    profile: {
+      loginUrl: 'https://app.hubspot.com/login',
+      adminHint: 'A HubSpot super admin may need to approve this app and requested scopes.',
+    },
+  },
+  {
+    key: 'quickbooks',
+    profile: {
+      loginUrl: 'https://accounts.intuit.com/',
+      adminHint: 'An Intuit company admin may need to authorize this app for the company.',
+    },
+  },
+  {
+    key: 'dropbox',
+    profile: {
+      loginUrl: 'https://www.dropbox.com/login',
+      adminHint: 'A Dropbox team admin may need to approve this app/scopes.',
+    },
+  },
+  {
+    key: 'box',
+    profile: {
+      loginUrl: 'https://account.box.com/login',
+      adminHint: 'A Box enterprise admin may need to approve this app in Admin Console.',
+    },
+  },
+  {
+    key: 'github',
+    profile: {
+      loginUrl: 'https://github.com/login',
+      adminHint: 'A GitHub org admin may need to approve OAuth app access for this org.',
+    },
+  },
+];
+
+const AUTH_REQUIRED_PATTERN =
+  /\b(not[_\s-]?logged[_\s-]?in|login required|sign in|oauth|auth required|authentication required|missing oauth configuration|requires oauth|unauthorized|forbidden)\b/i;
+const ADMIN_REQUIRED_PATTERN =
+  /\b(contact your admin|ask your admin|admin consent|administrator approval|workspace admin|org admin|tenant consent|not authorized by your organization|app is blocked)\b/i;
+
+const looksLikeHttpUrl = (value: unknown): value is string =>
+  typeof value === 'string' && /^https?:\/\//i.test(value.trim());
+
+const resolveAuthProfileForTool = (toolId: string): WebToolAuthProfile => {
+  const lower = toolId.toLowerCase();
+  for (const entry of WEB_TOOL_AUTH_PROFILES) {
+    if (lower.includes(entry.key)) {
+      return entry.profile;
+    }
+  }
+  return {
+    adminHint: DEFAULT_ADMIN_HINT,
+  };
+};
+
+const buildAuthBrowserFallbackHint = (tabId?: string): string => {
+  const target = tabId ? `tabId="${tabId}"` : 'the current provider tab';
+  return `LLM fallback: use p1_browser on ${target} to continue login/recovery in-place instead of restarting the flow.`;
+};
+
+const applyAuthFailureHints = (
+  normalized: Record<string, unknown>,
+  toolId: string,
+  tabId?: string
+): void => {
+  const sourceText = [
+    toNonEmptyString(normalized.error),
+    toNonEmptyString(normalized.response),
+    toNonEmptyString(normalized.reason),
+    normalized.data && typeof normalized.data === 'object'
+      ? toNonEmptyString((normalized.data as Record<string, unknown>).error)
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (!AUTH_REQUIRED_PATTERN.test(sourceText)) {
+    return;
+  }
+
+  const adminRequired = ADMIN_REQUIRED_PATTERN.test(sourceText);
+  const profile = resolveAuthProfileForTool(toolId);
+  const browserFallbackHint = buildAuthBrowserFallbackHint(tabId);
+  const actionHint = adminRequired
+    ? profile.adminHint
+    : 'Sign in to the provider account in the opened login page and continue from the same tab.';
+
+  normalized.needsUserAction = true;
+  normalized.reason = adminRequired ? 'admin_action_required' : 'oauth_required';
+  normalized.ready = false;
+  if (!looksLikeHttpUrl(normalized.url) && profile.loginUrl) {
+    normalized.url = profile.loginUrl;
+  }
+  if (!toNonEmptyString(normalized.browserFallbackHint)) {
+    normalized.browserFallbackHint = browserFallbackHint;
+  }
+  if (!toNonEmptyString(normalized.nextStepHint)) {
+    normalized.nextStepHint = `${actionHint} ${browserFallbackHint}`;
+  }
+
+  const existingError = toNonEmptyString(normalized.error);
+  const authSummary = `${actionHint}\n${browserFallbackHint}`;
+  if (existingError && !existingError.includes(browserFallbackHint)) {
+    normalized.error = `${existingError}\n${authSummary}`;
+  } else if (!existingError && toNonEmptyString(sourceText)) {
+    normalized.error = `${toNonEmptyString(sourceText)}\n${authSummary}`;
+  }
+};
+
 export const getWebToolRuntimeState = (): {
   windowId?: string;
   tabId?: string;
@@ -1134,6 +1297,7 @@ export const finalizeWebToolOutput = <T extends object>(
     normalized.success === false ||
     Boolean(toNonEmptyString(normalized.error)) ||
     Boolean(embeddedDataError);
+  const customToolId = resolveCustomToolId();
 
   if (resolvedWindowId) {
     normalized.windowId = resolvedWindowId;
@@ -1162,7 +1326,9 @@ export const finalizeWebToolOutput = <T extends object>(
     } else if (!existingError && normalized.success === false) {
       normalized.error = `${childSummary}\n${buildContinuationHint(undefined, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
     }
+    applyAuthFailureHints(normalized, customToolId, latestTabId || resolvedTabId);
   } else if (hasFailureSignal) {
+    applyAuthFailureHints(normalized, customToolId, resolvedTabId);
     normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
     normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
     if (!toNonEmptyString(normalized.nextStepHint)) {

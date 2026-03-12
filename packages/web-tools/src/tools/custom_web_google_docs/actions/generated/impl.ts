@@ -17,6 +17,7 @@ import {
   executeScript,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
+import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'google_docs';
@@ -171,20 +172,55 @@ export const runToolAction = async (
     target = step.target;
     return step.result;
   };
+  const maybeAuthIntervention = async (
+    opened: GeneratedActionResult,
+    continueUrl?: string
+  ): Promise<GeneratedActionResult | null> => {
+    const authUx = await maybeResolveGoogleAuthUx({
+      runtime,
+      target,
+      reasonPrefix,
+      appName: 'Google Docs',
+      continueUrl,
+      openOauthWhenLoginRequired: true,
+    });
+    if (!authUx) return null;
+    return buildSuccessResult(context, APP_ID, target, {
+      ...opened,
+      needsUserAction: true,
+      reason: authUx.reason,
+      debugHint: authUx.debugHint,
+      data: {
+        ...(opened.data || {}),
+        ...(authUx.data || {}),
+      },
+    });
+  };
 
   const providedDocUrl = toAbsoluteUrl(
     readString(context.input, ['docUrl', 'documentUrl', 'url', 'targetUrl'])
   );
 
   if (context.action === 'view_doc') {
-    return await navigate(providedDocUrl || DOCS_HOME_URL(accountIndex), {
+    const opened = await navigate(providedDocUrl || DOCS_HOME_URL(accountIndex), {
       accountIndex,
       docUrl: providedDocUrl || '',
     });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || providedDocUrl || DOCS_HOME_URL(accountIndex)
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (context.action === 'create_doc') {
     const created = await navigate(DOC_CREATE_URL(accountIndex), { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      created,
+      toNonEmptyString(created.url) || DOC_CREATE_URL(accountIndex)
+    );
+    if (authIntervention) return authIntervention;
     const initialText = readString(context.input, ['text', 'body', 'content', 'prompt']);
     if (!initialText) return created;
 
@@ -246,6 +282,11 @@ export const runToolAction = async (
       accountIndex,
       docUrl: providedDocUrl || '',
     });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || providedDocUrl || DOC_CREATE_URL(accountIndex)
+    );
+    if (authIntervention) return authIntervention;
 
     const beforeTyping = await readDocTypingEvidence(runtime, target);
     const typed = await typeIntoSelectors(
@@ -312,7 +353,12 @@ export const runToolAction = async (
     }
 
     if (target.tabId === undefined) {
-      await navigate(DOCS_HOME_URL(accountIndex), { accountIndex });
+      const opened = await navigate(DOCS_HOME_URL(accountIndex), { accountIndex });
+      const authIntervention = await maybeAuthIntervention(
+        opened,
+        toNonEmptyString(opened.url) || DOCS_HOME_URL(accountIndex)
+      );
+      if (authIntervention) return authIntervention;
     }
 
     const uploaded = await attachFiles(runtime, target, files, 'input[type="file"]', reasonPrefix);

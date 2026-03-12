@@ -52,7 +52,7 @@ const browserCall = async (
   action: string,
   args: Record<string, unknown>,
   reason: string,
-  timeoutMs = 20_000
+  timeoutMs = 40_000
 ): Promise<any> => {
   const response = await runTool({
     toolName: 'p1_browser',
@@ -238,7 +238,7 @@ const navigateToTab = async (
       url,
     },
     `${context.toolId}:${context.action}:navigate`,
-    25_000
+    45_000
   );
 
   const resolvedTabId = toTabId(navResult?.tabId);

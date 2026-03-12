@@ -16,6 +16,7 @@ import {
   typeIntoSelectors,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
+import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'google_slides';
@@ -86,20 +87,55 @@ export const runToolAction = async (
     target = step.target;
     return step.result;
   };
+  const maybeAuthIntervention = async (
+    opened: GeneratedActionResult,
+    continueUrl?: string
+  ): Promise<GeneratedActionResult | null> => {
+    const authUx = await maybeResolveGoogleAuthUx({
+      runtime,
+      target,
+      reasonPrefix,
+      appName: 'Google Slides',
+      continueUrl,
+      openOauthWhenLoginRequired: true,
+    });
+    if (!authUx) return null;
+    return buildSuccessResult(context, APP_ID, target, {
+      ...opened,
+      needsUserAction: true,
+      reason: authUx.reason,
+      debugHint: authUx.debugHint,
+      data: {
+        ...(opened.data || {}),
+        ...(authUx.data || {}),
+      },
+    });
+  };
 
   const providedPresentationUrl = toAbsoluteUrl(
     readString(context.input, ['presentationUrl', 'slideUrl', 'url', 'targetUrl'])
   );
 
   if (context.action === 'view_presentation') {
-    return await navigate(providedPresentationUrl || SLIDES_HOME_URL(accountIndex), {
+    const opened = await navigate(providedPresentationUrl || SLIDES_HOME_URL(accountIndex), {
       accountIndex,
       presentationUrl: providedPresentationUrl || '',
     });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || providedPresentationUrl || SLIDES_HOME_URL(accountIndex)
+    );
+    if (authIntervention) return authIntervention;
+    return opened;
   }
 
   if (context.action === 'create_presentation') {
     const created = await navigate(SLIDES_CREATE_URL(accountIndex), { accountIndex });
+    const authIntervention = await maybeAuthIntervention(
+      created,
+      toNonEmptyString(created.url) || SLIDES_CREATE_URL(accountIndex)
+    );
+    if (authIntervention) return authIntervention;
     const initialText = readString(context.input, ['text', 'body', 'content', 'prompt']);
     if (!initialText) return created;
 
@@ -151,6 +187,11 @@ export const runToolAction = async (
       accountIndex,
       presentationUrl: providedPresentationUrl || '',
     });
+    const authIntervention = await maybeAuthIntervention(
+      opened,
+      toNonEmptyString(opened.url) || providedPresentationUrl || SLIDES_CREATE_URL(accountIndex)
+    );
+    if (authIntervention) return authIntervention;
 
     const typed = await typeIntoSelectors(
       runtime,
@@ -207,7 +248,12 @@ export const runToolAction = async (
     }
 
     if (target.tabId === undefined) {
-      await navigate(SLIDES_HOME_URL(accountIndex), { accountIndex });
+      const opened = await navigate(SLIDES_HOME_URL(accountIndex), { accountIndex });
+      const authIntervention = await maybeAuthIntervention(
+        opened,
+        toNonEmptyString(opened.url) || SLIDES_HOME_URL(accountIndex)
+      );
+      if (authIntervention) return authIntervention;
     }
 
     const uploaded = await attachFiles(runtime, target, files, 'input[type="file"]', reasonPrefix);
