@@ -21,6 +21,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { createRequire } from 'module';
 
 import type { ToolResultWithMeta } from '@aglit-ai/sdk';
 import type { TypedToolId, ToolInput } from '@aglit-ai/types';
@@ -50,15 +51,37 @@ function readBooleanEnv(name: string, defaultValue: boolean): boolean {
   return defaultValue;
 }
 
-// Use the module-scoped require so resolution happens relative to this package, not the caller's cwd.
-// Some runtimes inject a global `require` that resolves relative to the current working directory,
-// which breaks workspace package resolution in monorepos.
-const nodeRequire: NodeRequire = require;
+const testingPackageDir = (() => {
+  if (typeof __dirname === 'string' && fs.existsSync(path.join(__dirname, '..', 'package.json'))) {
+    return path.resolve(__dirname, '..');
+  }
+
+  const cwdCandidates = [
+    path.join(process.cwd(), 'packages', 'testing'),
+    path.join(process.cwd(), 'testing'),
+    path.resolve(process.cwd(), '..', 'testing'),
+  ];
+  for (const candidate of cwdCandidates) {
+    if (fs.existsSync(path.join(candidate, 'package.json'))) {
+      return candidate;
+    }
+  }
+
+  return process.cwd();
+})();
+
+// Always create a stable require function that works in both CJS and ESM test runtimes.
+const nodeRequire: NodeRequire = createRequire(path.join(testingPackageDir, 'src', 'tool-test-harness.ts'));
 const sdkModule = (() => {
   try {
     return nodeRequire('@aglit-ai/sdk');
-  } catch {
-    return nodeRequire(path.join(__dirname, '..', '..', 'sdk', 'dist', 'index.js'));
+  } catch (primaryError) {
+    try {
+      const sdkFallbackPath = path.resolve(testingPackageDir, '..', 'sdk', 'dist', 'index.js');
+      return nodeRequire(sdkFallbackPath);
+    } catch {
+      throw primaryError;
+    }
   }
 })() as {
   executeTool: typeof import('@aglit-ai/sdk').executeTool;
@@ -234,7 +257,11 @@ export interface ExecuteToolOptions {
    * Pass null to omit the session ID and let tools create a new session.
    */
   sessionId?: string | null;
-  timeout?: number;
+  /**
+   * Max execution timeout in milliseconds.
+   * Pass `null` for no client-side timeout (timeless).
+   */
+  timeout?: number | null;
   /**
    * Custom reason for the tool execution (for auditing/debugging).
    * Defaults to 'Test: ${toolName}'.
@@ -1134,11 +1161,14 @@ export class TestHarness {
           : 'hidden'
         : (sessionIdOption ?? undefined);
     const shouldIncludeSessionId = sessionIdOption !== null;
-    const timeout = options?.timeout ?? 60000;
+    const timeoutOption = options?.timeout;
+    const timeout = timeoutOption === undefined ? 60000 : timeoutOption;
     const bridgeTimeoutMs =
-      process.platform === 'win32' && readBooleanEnv('AGLIT_TEST_PREFER_ELECTRON_BRIDGE', true)
-        ? timeout + Math.min(10000, Math.max(2000, Math.floor(timeout * 0.25)))
-        : timeout;
+      timeout === null
+        ? null
+        : process.platform === 'win32' && readBooleanEnv('AGLIT_TEST_PREFER_ELECTRON_BRIDGE', true)
+          ? timeout + Math.min(10000, Math.max(2000, Math.floor(timeout * 0.25)))
+          : timeout;
     const shouldTrackSession = options?.trackSession !== false;
 
     if (shouldTrackSession && sessionId) {
@@ -1148,11 +1178,14 @@ export class TestHarness {
     let timeoutId: NodeJS.Timeout | undefined;
 
     try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => {
-          reject(new Error(`Tool execution timed out after ${bridgeTimeoutMs}ms`));
-        }, bridgeTimeoutMs);
-      });
+      const timeoutPromise =
+        bridgeTimeoutMs === null
+          ? null
+          : new Promise<never>((_, reject) => {
+              timeoutId = setTimeout(() => {
+                reject(new Error(`Tool execution timed out after ${bridgeTimeoutMs}ms`));
+              }, bridgeTimeoutMs);
+            });
 
       // Cast to Record to allow adding reason property (not in schema types)
       const argsWithReason: { x_aglit_ai_tool_reason: string } & Record<string, unknown> = {
@@ -1190,12 +1223,15 @@ export class TestHarness {
           },
           ...(shouldIncludeSessionId && sessionId ? { _meta: { sessionId } } : {}),
         },
-        timeoutMs: timeout,
+        ...(timeout === null ? {} : { timeoutMs: timeout }),
       });
 
       let sdkResult: any;
       try {
-        sdkResult = await Promise.race([sdkResultPromise, timeoutPromise]);
+        sdkResult =
+          timeoutPromise === null
+            ? await sdkResultPromise
+            : await Promise.race([sdkResultPromise, timeoutPromise]);
       } catch (sdkError: any) {
         // IMPORTANT:
         // In desktop dev, /agents/:agentId/tools/execute is IPC-only by design (REST is not mounted),
@@ -1300,10 +1336,11 @@ export class TestHarness {
     argsWithReason: Record<string, unknown>,
     agentId: string,
     sessionId: string | undefined,
-    timeoutMs: number
+    timeoutMs: number | null
   ): Promise<ToolExecutionResult | null> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
+    const timer =
+      timeoutMs === null ? null : setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
     try {
       const body: any = {
         jsonrpc: '2.0',
@@ -1317,7 +1354,7 @@ export class TestHarness {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: controller.signal,
+        ...(timeoutMs === null ? {} : { signal: controller.signal }),
       });
       const text = await response.text();
       if (!response.ok) {
@@ -1365,7 +1402,9 @@ export class TestHarness {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      if (timer) {
+        clearTimeout(timer);
+      }
     }
   }
 
@@ -1374,7 +1413,7 @@ export class TestHarness {
     argsWithReason: Record<string, unknown>,
     agentId: string,
     sessionId: string | undefined,
-    timeoutMs: number
+    timeoutMs: number | null
   ): Promise<ToolExecutionResult | null> {
     const bridgeBaseUrl = await resolveElectronBridgeBaseUrl();
     if (!bridgeBaseUrl) {
@@ -1398,17 +1437,19 @@ export class TestHarness {
     };
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
+    const timer =
+      timeoutMs === null ? null : setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
     try {
+      const executeTimeoutMs = timeoutMs === null ? 2147483647 : Math.max(1000, timeoutMs);
       const response = await fetch(`${bridgeBaseUrl}/bridge/execute-js`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           code: `return await window.electronAPI.invoke('api', ${JSON.stringify(ipcRequest)});`,
-          timeout: Math.max(1000, timeoutMs),
+          timeout: executeTimeoutMs,
           targetWindow: 'main',
         }),
-        signal: controller.signal,
+        ...(timeoutMs === null ? {} : { signal: controller.signal }),
       });
 
       const parsed = (await response.json().catch(() => null)) as {
@@ -1462,7 +1503,9 @@ export class TestHarness {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      if (timer) {
+        clearTimeout(timer);
+      }
     }
   }
 

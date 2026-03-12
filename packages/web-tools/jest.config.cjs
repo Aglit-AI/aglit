@@ -19,6 +19,8 @@ module.exports = {
     ],
   },
   moduleNameMapper: {
+    '^@aglit-ai/testing$': '<rootDir>/../testing/src/index.ts',
+    '^@aglit-ai/testing/(.*)$': '<rootDir>/../testing/src/$1',
     // Help TS ESM interop when compiled output or imports include explicit ".js" extensions.
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
