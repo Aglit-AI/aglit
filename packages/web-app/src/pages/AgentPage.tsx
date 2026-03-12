@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
-import { AgentPreviewTabs, PLATFORM_NAMES, sanitizeDisplayText } from '@aglit-ai/shared-ui';
+import {
+  AgentPreviewTabs,
+  PLATFORM_NAMES,
+  sanitizeDisplayText,
+  type DailyEvaluationAggregate,
+  type ScenarioManifest,
+} from '@aglit-ai/shared-ui';
 import type { PublishableAgentInfo } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
@@ -34,9 +40,11 @@ interface AgentPageState {
   loading: boolean;
   error: string | null;
   agent: PublishableAgentInfo | null;
-  evaluations: any[];
-  scenarios: any[];
+  evaluations: DailyEvaluationAggregate[];
+  scenarios: ScenarioManifest[];
 }
+
+const asArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
 /**
  * Public page for displaying published agent information.
@@ -106,14 +114,14 @@ export function AgentPage() {
           fetch(`${STORE_BASE_URL}/agents/${agentId}/evaluations/daily`),
         ]);
 
-        let scenarios: any[] = [];
+        let scenarios: ScenarioManifest[] = [];
         if (scenariosRes.status === 'fulfilled' && scenariosRes.value.ok) {
-          scenarios = await scenariosRes.value.json();
+          scenarios = asArray<ScenarioManifest>(await scenariosRes.value.json());
         }
 
-        let evaluations: any[] = [];
+        let evaluations: DailyEvaluationAggregate[] = [];
         if (evalsRes.status === 'fulfilled' && evalsRes.value.ok) {
-          evaluations = await evalsRes.value.json();
+          evaluations = asArray<DailyEvaluationAggregate>(await evalsRes.value.json());
         }
 
         setState({

@@ -1,6 +1,63 @@
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useCallback } from 'react';
 
-export function useMobileChatSearchNavigation(props: any) {
+import type { ConversationSearchResult } from '@aglit-ai/types';
+
+type AnalyticsValue = string | number | boolean | null | undefined;
+
+type FetchRetryOptions = {
+  onRetry?: (
+    attempt: number,
+    response?: Response | null | undefined,
+    error?: unknown
+  ) => Promise<void> | void;
+};
+
+type FetchInit = Parameters<typeof fetch>[1];
+type FetchInitFactory = (() => FetchInit) | FetchInit;
+type FetchWithRetry = (
+  input: Parameters<typeof fetch>[0],
+  init?: FetchInitFactory,
+  options?: FetchRetryOptions
+) => Promise<Response>;
+
+type MainSection = 'chat' | 'dashboard';
+
+type UseMobileChatSearchNavigationProps = {
+  hasSession: boolean;
+  appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
+  apiBaseUrl: string;
+  fetchWithRetry: FetchWithRetry;
+  buildAuthHeaders: () => Record<string, string>;
+  refreshAccessTokenSafely: () => Promise<void>;
+  decryptResponseData: (payload: unknown) => unknown;
+  logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
+  setSearchResults: Dispatch<SetStateAction<ConversationSearchResult[]>>;
+  setShowSearchResults: Dispatch<SetStateAction<boolean>>;
+  setIsSearching: Dispatch<SetStateAction<boolean>>;
+  searchDebounceRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
+  setSearchQuery: Dispatch<SetStateAction<string>>;
+  setChatPage: Dispatch<SetStateAction<number>>;
+  setShowNavDrawer: Dispatch<SetStateAction<boolean>>;
+  chats: readonly unknown[];
+  totalChatCount: number;
+  loadChats: (
+    limit?: number,
+    options?: {
+      incremental?: boolean;
+      reset?: boolean;
+    }
+  ) => Promise<void>;
+  chatFetchLimit: number;
+  setSelectedMainSection: Dispatch<SetStateAction<MainSection>>;
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigationProps) {
   const {
     hasSession,
     appendRemoteAccessDeviceId,
@@ -57,7 +114,7 @@ export function useMobileChatSearchNavigation(props: any) {
             credentials: 'include',
           }),
           {
-            onRetry: async (_: number, res: Response | undefined) => {
+            onRetry: async (_: number, res: Response | null | undefined) => {
               if (res?.status === 401) {
                 await refreshAccessTokenSafely();
               }
@@ -70,8 +127,10 @@ export function useMobileChatSearchNavigation(props: any) {
         }
 
         const rawData = await response.json();
-        const data = decryptResponseData(rawData);
-        const results = Array.isArray(data?.results) ? data.results : [];
+        const data = asRecord(decryptResponseData(rawData));
+        const results = Array.isArray(data?.results)
+          ? (data.results as ConversationSearchResult[])
+          : [];
         console.log('[searchChats] Query:', query);
         console.log('[searchChats] Results:', results.length, results[0]?.title ?? 'none');
         setSearchResults(results);

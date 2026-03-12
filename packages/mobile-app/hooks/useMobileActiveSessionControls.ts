@@ -1,7 +1,65 @@
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useCallback, useMemo } from 'react';
 import { Alert } from 'react-native';
 
-export function useMobileActiveSessionControls(props: any) {
+import type { ActiveSessionSnapshot } from '@aglit-ai/types';
+
+import type { TypedTFunction } from '../i18n';
+
+type AnalyticsValue = string | number | boolean | null | undefined;
+
+type FetchRetryOptions = {
+  onRetry?: (
+    attempt: number,
+    response?: Response | null | undefined,
+    error?: unknown
+  ) => Promise<void> | void;
+};
+
+type FetchInit = Parameters<typeof fetch>[1];
+type FetchInitFactory = (() => FetchInit) | FetchInit;
+type FetchWithRetry = (
+  input: Parameters<typeof fetch>[0],
+  init?: FetchInitFactory,
+  options?: FetchRetryOptions
+) => Promise<Response>;
+
+type BuildSignedRequest = (
+  method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+  body: unknown,
+  options?: { encrypt?: boolean }
+) => {
+  headers: Record<string, string>;
+  body: string;
+};
+
+type UseMobileActiveSessionControlsProps = {
+  activeSessions: Map<string, ActiveSessionSnapshot>;
+  setShowStopAllConfirm: Dispatch<SetStateAction<boolean>>;
+  logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
+  setIsStoppingAll: Dispatch<SetStateAction<boolean>>;
+  appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
+  remoteAccessApiUrl: string;
+  buildAuthHeaders: () => Record<string, string>;
+  loadChats: (
+    limit?: number,
+    options?: {
+      incremental?: boolean;
+      reset?: boolean;
+    }
+  ) => Promise<void>;
+  chatFetchLimit: number;
+  hasSession: boolean;
+  isEmergencyKillInFlight: boolean;
+  setIsEmergencyKillInFlight: Dispatch<SetStateAction<boolean>>;
+  accessTokenRef: MutableRefObject<string | null>;
+  refreshAccessTokenSafely: () => Promise<void>;
+  fetchWithRetry: FetchWithRetry;
+  buildSignedRequest: BuildSignedRequest;
+  t: TypedTFunction;
+};
+
+export function useMobileActiveSessionControls(props: UseMobileActiveSessionControlsProps) {
   const {
     activeSessions,
     setShowStopAllConfirm,
@@ -57,7 +115,7 @@ export function useMobileActiveSessionControls(props: any) {
     });
     setIsStoppingAll(true);
     try {
-      const sessionEntries = Array.from(activeSessions.entries()) as Array<[string, any]>;
+      const sessionEntries = Array.from(activeSessions.entries());
       const cancelPromises = sessionEntries.map(async ([sessionId]) => {
         const stopUrl = appendRemoteAccessDeviceId(
           `${remoteAccessApiUrl}/chats/${encodeURIComponent(sessionId)}/stop`
@@ -140,7 +198,7 @@ export function useMobileActiveSessionControls(props: any) {
           };
         },
         {
-          onRetry: async (_: number, res: Response | undefined) => {
+          onRetry: async (_: number, res: Response | null | undefined) => {
             if (res?.status === 401) {
               await refreshAccessTokenSafely();
             }

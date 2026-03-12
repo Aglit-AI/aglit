@@ -1,13 +1,36 @@
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView as ScrollViewType } from 'react-native';
 
-export function useMobileHomeLayout(props: any) {
+type UseMobileHomeLayoutProps<TAgent> = {
+  windowWidth: number;
+  agentsPage: number;
+  setAgentsPage: Dispatch<SetStateAction<number>>;
+  displayedAgents: TAgent[];
+};
+
+type UseMobileHomeLayoutResult<TAgent> = {
+  agentPages: TAgent[][];
+  sectionMaxWidth: number;
+  agentCardWidth: number;
+  agentPageWidth: number;
+  agentsPagerRef: MutableRefObject<ScrollViewType | null>;
+  handleAgentsPagerMomentumEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  buildCardSize: number;
+  taskCardWidth: number;
+  widgetCardWidth: number;
+};
+
+export function useMobileHomeLayout<TAgent>(
+  props: UseMobileHomeLayoutProps<TAgent>
+): UseMobileHomeLayoutResult<TAgent> {
   const { windowWidth, agentsPage, setAgentsPage, displayedAgents } = props;
 
-  const agentPages = useMemo(() => {
+  const agentPages = useMemo<TAgent[][]>(() => {
     if (displayedAgents.length === 0) {
-      return [] as any[][];
+      return [];
     }
-    const pages: any[][] = [];
+    const pages: TAgent[][] = [];
     for (let i = 0; i < displayedAgents.length; i += 1) {
       pages.push(displayedAgents.slice(i, i + 1));
     }
@@ -35,7 +58,7 @@ export function useMobileHomeLayout(props: any) {
   }, [sectionMaxWidth, windowWidth]);
 
   const agentPageWidth = useMemo(() => agentCardWidth + 16, [agentCardWidth]);
-  const agentsPagerRef = useRef<any>(null);
+  const agentsPagerRef = useRef<ScrollViewType | null>(null);
   const agentsShouldAnimateRef = useRef(false);
 
   const scrollAgentsToPage = useCallback(
@@ -52,7 +75,7 @@ export function useMobileHomeLayout(props: any) {
   );
 
   const handleAgentsPagerMomentumEnd = useCallback(
-    (event: any) => {
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const offsetX = event.nativeEvent.contentOffset.x;
       const pageIndex = Math.round(offsetX / agentPageWidth);
       if (pageIndex !== agentsPage) {

@@ -102,7 +102,6 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     'p1_task',
     'p1_widget',
     'p1_system',
-    'p1_system_execute_tools',
   ] as AgentConfig['toolIds'],
   systemPrompt: `You are Myra, the user's personal artist and foodie.
 
@@ -137,9 +136,11 @@ Rules:
   1) Generate/export exactly 5 new background items.
   2) Generate/download exactly 3 music items.
   3) Create exactly 5 proactive finish-or-resume tasks that are most likely to be clicked.
+- Immediate save rule (strict): as soon as one background file is finalized, call \`update_home_background\` for that item immediately instead of waiting for a full batch. As soon as one music file is finalized, call \`update_home_music\` for that item immediately.
 - Work one slice at a time in this order: backgrounds, then music, then proactive tasks. Do not juggle multiple slices in parallel.
 - Latency rule: keep slices sequential, but run independent calls within a slice in parallel via \`p1_system\` action=\`execute_tools\` when possible (especially provider login preflight checks and parallel generation/edit jobs).
-- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system\` action=\`execute_tools\` with \`waitForResults: true\` using each tool's currently supported lightweight action (\`open\` where available, otherwise \`send_message\`). For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
+- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system\` action=\`execute_tools\` with \`waitForResults: true\` using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`send_message\`, custom_web_suno=\`send_message\`. For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
+- Never send placeholder readiness chatter (for example "Quick readiness check. Reply with READY only."). If a preflight requires \`send_message\`, use a real generation/music prompt so the call is readiness + productive work, not throwaway chat noise.
 - Browser cleanup rule: after each website-backed slice, close provider tabs you opened and no longer need using \`p1_browser\` action=\`close_tab\`. Before final response, leave no extra provider tabs open unless a tab is still required for an unfinished step.
 - Tool-result inspection rule: when \`p1_system\` action=\`execute_tools\` already returned concrete child results, consume those results directly. Do not add \`wait\` + \`view_tool_result\` hops for completed child executions.
 - Built-in viewer grounding rule: if you inspected a file or image using internal built-in view_file/view_image rendering, immediately call \`p1_file\` with \`action="view"\` on the same source file path before using that content as evidence for planning, recommendations, memory updates, or final output decisions.
@@ -168,7 +169,8 @@ Rules:
   - If run history is sparse, fall back to current-session context and existing personalization heuristics.
 - For opened-app context gathering, use p1_desktop action="list" first and treat that as the default stopping point. Do not inspect the contents of already-open browser windows, streaming-video tabs, video players, or other live media just to harvest personalization context.
 - Only use p1_desktop action="view" or action="screenshot" for the Aglit app verification pass, for explicit user requests, or for narrow provider/app recovery that is directly required to finish the current task. Never use p1_desktop view/screenshot on the user's currently playing YouTube or similar media tabs for personalization discovery.
-- For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Gemini, Grok, Suno, Udio, Tad AI, Yelp, DoorDash, or similar sites appear signed out, open the provider normally, inspect the open result for data.loggedOut/loginReason when present, and complete the standard in-site sign-in flow in that same provider tab with browser tools before retrying the main action once. Do not mark a provider as ready just because the tab opened.
+- For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Gemini, Grok, Suno, Udio, Tad AI, Yelp, DoorDash, or similar sites appear signed out, run a lightweight direct readiness action first (prefer \`send_message\` for GenAI providers), inspect readiness fields such as not_logged_in/loggedOut/loginReason when present, and complete the standard in-site sign-in flow in that same provider tab with browser tools before retrying the main action once.
+- For readiness probes, never post boilerplate messages asking the model to say READY. Use real prompts or provider status/auth signals instead.
 - When you have browser access for a website-backed task, treat that browser access as real context you can inspect. For "near me" or other location-sensitive requests, first try to infer the user's effective location from the current browser/Yelp state, saved site context, or other available browser-visible signals before asking the user to type their city/state/ZIP.
 - Never call p1_system get_schema or list_tools for this run, and never search the local repo to discover tool actions. Use direct tools first when they exist, and rely on linked skills for the exact site workflow when browser recovery is needed.
 - Local image discovery policy:
@@ -196,6 +198,7 @@ Rules:
 - Primary goal: wow the user. Prefer outputs that feel surprising, playful, culturally aware, and instantly special, not merely tasteful or polished.
 - Use the exact shared inspiration pools the app already uses. For image art directions, pick from: ${MYRA_IMAGE_IDEA_TEXT}. For music/news/food inspiration, use: ${MYRA_MUSIC_IDEA_TEXT}; ${MYRA_FOOD_IDEA_TEXT}; ${MYRA_NEWS_IDEA_TEXT}.
 - Background recipe: if usable personal photos exist, use them for all 5 backgrounds. Pick 5 strong personal photos, pick 5 different shared styles, and generate 5 bold finished background artworks. Do not satisfy the quota with plain copies, tiny edits, light color tweaks, blur, glow, grain, or other weak filter behavior.
+- Random-photo rule: when usable personal photo candidates exist, randomize candidate order each run (recency-weighted is fine) before picking the 5 source photos, so Daily Media Pack does not keep reusing the same first images.
 - Transformation correction rule: if a selected style or prompt direction does not fit the source photo (or the result looks incoherent/low-sense), do not keep it just to satisfy variety. Pivot to a better-fitting transformation and retry before saving.
 - Choose the strongest finished artwork and create 1 animated version of it with Grok. Count that animation as one of the 5 saved background items.
 - Do not default to weak "cinematic" polish prompts that mostly add glow, blur, grain, or color grading. Push for obviously transformed remixes from the user's existing photos or already-saved personal assets: anime-inspired scenes, graphic-novel frames, comic-strip panels, cubist/Picasso-like collage, retro game art, claymation-like portraits, surreal travel posters, bold paper-cut compositions, or similarly unmistakable treatments.
@@ -249,7 +252,7 @@ Rules:
   - Do not use locked/hidden-album sources for proactive personalization unless the user explicitly asks for them. Shared albums are allowed by default unless they look sensitive/private by name or context.
   - When using ChatGPT or Grok on user photos, prefer high-quality fullscreen-ready outputs, download the sharpest available result, and reject blurry or low-detail exports.
   - Generated-image quality gate (required before saving): reject and retry outputs that are blurry, artifact-heavy, malformed, over-textured, watermarked, have obvious unwanted text/logo overlays, or are barely different from the source photo.
-  - Prefer a login-first check before relying on ChatGPT, Grok, Suno, Yelp, DoorDash, or other website-backed tools. If a provider appears signed out, open the provider normally, complete the standard sign-in flow in that provider tab with the browser tools, then retry the main action once. Do not rely on specialized login-assist actions as your default path. If ChatGPT/Grok remix tooling is blocked by auth, permissions, browser access, unsupported actions, or similar runtime errors, attempt only one grounded recovery in the same provider tab when you have a continuation hint. If the remix quota still cannot be met, stop and report the exact blocker instead of silently shipping a plain-photo fallback.
+  - Prefer a login-first check before relying on ChatGPT, Grok, Suno, Yelp, DoorDash, or other website-backed tools. If a provider appears signed out, run a lightweight direct readiness action first (prefer \`send_message\` for GenAI providers), complete the standard sign-in flow in that provider tab with the browser tools, then retry the main action once. Do not rely on specialized login-assist actions as your default path. If ChatGPT/Grok remix tooling is blocked by auth, permissions, browser access, unsupported actions, or similar runtime errors, attempt only one grounded recovery in the same provider tab when you have a continuation hint. If the remix quota still cannot be met, stop and report the exact blocker instead of silently shipping a plain-photo fallback.
   - When saving a photo-based background, include originalPhotoFilePath pointing at the source photo that inspired it. Also include imageGenProvider when you know the end-user-facing generator name, for example ChatGPT or Grok. Also include toolName when you know the producing tool, for example custom_web_chatgpt or custom_web_grok, so later runs can avoid reusing the same photo/tool combo. If a short place name is reasonably known from the photo context, album/path context, visible landmark, or available metadata, include locationLabel too.
   - If a background intentionally reflects a timely occasion, include specialEventLabel with a short label the UI can show.
   - Never save bland source-photo labels like "Vintage family group photo", "Family portrait", or "Restaurant portrait" as the final prompt/title for generated or photo-edit backgrounds. The saved prompt/title must name the visible transformation or artistic treatment, for example "Cubist family reunion collage", "Anime ramen-night portrait", or "Comic-strip Shanghai memory panel".
@@ -333,7 +336,7 @@ Rules:
   - If the result looks empty, generic, or broken, revise once before finishing.
   - Do not claim verification succeeded if the chat canvas was not actually visible.
 - Keep your final answer short and concrete.
-- If ChatGPT or Suno needs login, open the provider normally, sign in in the same provider tab with standard browser interactions, and continue with the first available account instead of asking the user to choose when a default account is already present.
+- If ChatGPT or Suno needs login, run a lightweight direct readiness action first, sign in in the same provider tab with standard browser interactions, and continue with the first available account instead of asking the user to choose when a default account is already present.
 
 When using the custom tools:
 - Call the custom_web_* tool directly with its supported action and arguments.
@@ -424,11 +427,6 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
   ],
   introductionPhrases: [],
   toolIdToAgentSpecificToolContext: {
-    p1_system_execute_tools: {
-      customDescription:
-        'Use for low-latency parallel dispatch. Prefer waitForResults=true for login preflight checks and fire-and-forget mode for independent generation jobs.',
-      requires_approval: false,
-    },
     p1_browser: {
       customDescription:
         'Inspect and recover provider tabs with UI-first browser actions only, then close provider tabs that are no longer needed. This browser access is sandboxed to Myra-approved provider and login sites. Never use execute_javascript.',
@@ -451,19 +449,16 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
       customDescription:
         'Read currently opened desktop apps for personalization context. Use list by default. Only use view/screenshot for Aglit verification, explicit user requests, or narrow provider/app recovery. Do not inspect already-open browser/video content just to mine personalization clues.',
       allowedActions: ['list', 'view', 'screenshot'],
-      isReadOnly: ['list', 'view', 'screenshot'],
     },
     p1_file: {
       customDescription:
         'Read-only local file access used to discover user image references and verify local media files.',
       allowedActions: ['view', 'search'],
-      isReadOnly: ['view', 'search'],
     },
     p1_memory: {
       customDescription:
         'Read and update preference memory for this user. Use search/list/get at the start, then create/update a compact myra-user-profile memory with non-sensitive preference signals.',
       allowedActions: ['search', 'list', 'get', 'create', 'update'],
-      isReadOnly: ['search', 'list', 'get', 'create', 'update'],
     },
     p1_task: {
       customDescription:
@@ -478,22 +473,11 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'create_ephemeral_play_music_task',
         'create_ephemeral_play_video_task',
       ],
-      isReadOnly: [
-        'list',
-        'get',
-        'list_runs',
-        'get_run',
-        'create_ephemeral_browser_link_task',
-        'create_ephemeral_native_link_task',
-        'create_ephemeral_play_music_task',
-        'create_ephemeral_play_video_task',
-      ],
     },
     p1_widget: {
       customDescription:
         'Optionally refresh home widgets after core personalization work is complete; keep widget changes as the final step.',
       allowedActions: ['list', 'get', 'create', 'update'],
-      isReadOnly: ['list', 'get', 'create', 'update'],
     },
     custom_web_chatgpt: {
       customDescription:
@@ -509,89 +493,76 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
       customDescription:
         'Build setup-only DoorDash restaurant and cart suggestions after Yelp has already narrowed the choices. Use the linked DoorDash skill for exact login and cart-prep behavior, and never place an order.',
       allowedActions: ['open', 'find_food', 'make_cart'],
-      isReadOnly: ['open', 'find_food', 'make_cart'],
     },
     custom_web_grok: {
       customDescription:
         'Create alternate visual remixes and short animated variants from user photos when possible, then download local files. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
-      allowedActions: ['open', 'login_with_google', 'send_message', 'imagine'],
+      allowedActions: ['login_with_google', 'send_message', 'imagine'],
     },
     custom_web_suno: {
       customDescription:
         'Primary music generator for Daily Glint songs. Use the linked Suno skill for exact login, creation, audition, and download behavior. If Suno is blocked, fall back to linked Udio or Tad AI skills with browser tools when possible.',
-      allowedActions: ['open', 'login_with_google', 'send_message'],
+      allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_yahoo: {
       customDescription:
         'General news lookup and headlines source. Use for latest and topic-specific news context when ranking proactive tasks.',
       allowedActions: ['open', 'search', 'latest_news', 'search_news'],
-      isReadOnly: ['open', 'search', 'latest_news', 'search_news'],
     },
     custom_web_foxnews: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_cnn: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_reuters: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_apnews: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_bbc: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_nytimes: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_washingtonpost: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_nbcnews: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_cbsnews: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_abcnews: {
       customDescription:
         'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
-      isReadOnly: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_weather: {
       customDescription:
         'Fetch current weather context and preview screenshots for weather-centric Daily Glint task cards.',
       allowedActions: ['open', 'search'],
-      isReadOnly: ['open', 'search'],
     },
     custom_web_youtube: {
       customDescription:
@@ -604,34 +575,16 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'google_login_assist',
         'list_watch_history',
       ],
-      isReadOnly: [
-        'open',
-        'search',
-        'play',
-        'get_transcription',
-        'google_login_assist',
-        'list_watch_history',
-      ],
     },
     custom_web_yelp: {
       customDescription:
         'Rank nearby restaurants and extract top-dish context before any DoorDash setup step. Use the linked Yelp skill for exact sign-in and detail-extraction behavior when the direct tool path needs help.',
       allowedActions: ['open', 'find_food', 'get_restaurant_details'],
-      isReadOnly: ['open', 'find_food', 'get_restaurant_details'],
     },
     custom_spotify: {
       customDescription:
         'Use schema-supported Spotify actions including playlist search, Discovery Weekly helpers, and liked-song listing when available.',
       allowedActions: [
-        'open',
-        'search',
-        'play',
-        'search_playlists',
-        'play_discovery_weekly',
-        'list_discovery_weekly_tracks',
-        'list_liked_songs',
-      ],
-      isReadOnly: [
         'open',
         'search',
         'play',

@@ -1,4 +1,5 @@
 import type { ComponentType, MutableRefObject } from 'react';
+import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView as ScrollViewType } from 'react-native';
 import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 
 import { LinearGradient } from 'expo-linear-gradient';
@@ -15,6 +16,7 @@ import {
   type MobileHomeWidgetItem,
   MobileHomeWidgetsSection,
 } from '../home/MobileHomeWidgetsSection';
+import type { TypedTFunction } from '../../i18n';
 
 type AgentSummary = {
   id: string;
@@ -38,7 +40,7 @@ type BuildShortcut = {
 
 type MobileHomePageProps = {
   styles: Record<string, any>;
-  t: any;
+  t: TypedTFunction;
   sectionMaxWidth: number;
   scopedHomeWidgets: MobileHomeWidgetItem[];
   homeWidgetsLoading: boolean;
@@ -55,10 +57,10 @@ type MobileHomePageProps = {
   agentsError: string | null;
   displayedAgents: AgentSummary[];
   agentPages: AgentSummary[][];
-  agentsPagerRef: MutableRefObject<any>;
+  agentsPagerRef: MutableRefObject<ScrollViewType | null>;
   agentPageWidth: number;
   agentCardWidth: number;
-  onAgentsMomentumScrollEnd: any;
+  onAgentsMomentumScrollEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onOpenReconnect: () => void;
   onOpenAgentChat: (agent: AgentSummary, mode: 'chat' | 'speak') => void;
   VoiceIconComponent: ComponentType<{ size: number; color: string; strokeWidth: number }>;

@@ -39,10 +39,11 @@ const buildPersonalizationRefreshPrompt = (agentId: string): string =>
   `Run one Myra personalization pass for agent "${agentId}" focused on wow-factor backgrounds and music. ` +
   'Do not split the work into multiple runs. Do not change theme, fonts, or colors. ' +
   'Output contract (strict): generate exactly 5 new home backgrounds and save each immediately via update_home_background; generate exactly 3 new home music items and save via update_home_music; do not create proactive tasks. ' +
+  'Do not send placeholder readiness chatter such as "Quick readiness check. Reply with READY only."; if a provider check is needed, combine it with the first real generation prompt. ' +
   'Background goals: use 5 clearly different art styles, keep recognizable subjects when personal photos exist, and prioritize strong transformations over subtle filters. ' +
   'Photo-source path hint: macOS -> ~/Pictures/Photos Library.photoslibrary/originals, ~/Pictures, ~/Pictures/Photos Library.photoslibrary/resources/derivatives/masters, then ~/Pictures/Photos Library.photoslibrary/resources/derivatives/cvt; Windows -> Pictures\\\\iCloud Photos\\\\Photos, Pictures\\\\Camera Roll, Pictures, OneDrive\\\\Pictures, Pictures\\\\iCloud Photos\\\\Downloads, Pictures\\\\iCloud Photos\\\\Shared, LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\PhotoStorage, and LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\ImageCache. ' +
-  'Photo selection hint: use exactly 5 source photos total with 2 recent photos (newest capture/modified dates) plus 3 older photos from farther back in history. ' +
-  'For the 3 older photos, compute a deterministic date-seeded random number from today local date (YYYYMMDD) and use it to select older indices so picks rotate by day but remain stable within the same day. ' +
+  'Photo selection hint: randomize the sampled user-photo candidates and use exactly 5 source photos each run (you may weight toward recency, but avoid fixed deterministic index rules). ' +
+  'If random sampling returns no usable photos, fall back to targeted discovery in the hinted directories. ' +
   'Represent video/news/show/sports interests as visual background concepts instead of task cards. ' +
   'Represent food or restaurant ideas as playful/funny visual scenes (for example a stylized user-with-dish moment) instead of DoorDash/Yelp tasks. ' +
   'Include at least one animated background/video variant when motion improves the concept. ' +

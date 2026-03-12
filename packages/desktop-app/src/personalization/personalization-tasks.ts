@@ -96,9 +96,12 @@ const buildPersonalizationRefreshPrompt = (): string =>
 Output contract (strict):
 - Generate exactly 5 new home background items and save each immediately with p1_system action="update_home_background".
 - Generate exactly 3 new home music items and save them with p1_system action="update_home_music".
+- Immediate save rule (strict): as soon as one background or music artifact is finalized, save that single item immediately (do not wait for full-batch completion before updating home media).
 
 Provider auth and parallelization contract (strict):
-- Before any generation/edit actions, run a single parallel provider preflight with \`p1_system\` action=\`execute_tools\` and \`waitForResults: true\` across the providers you will use in this run (at minimum: custom_web_chatgpt, custom_web_gemini, custom_web_grok, custom_web_suno) using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`open\`, custom_web_suno=\`open\`.
+- Before any generation/edit actions, run a single parallel provider preflight with \`p1_system\` action=\`execute_tools\` and \`waitForResults: true\` across the providers you will use in this run (at minimum: custom_web_chatgpt, custom_web_gemini, custom_web_grok, custom_web_suno) using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`send_message\`, custom_web_suno=\`send_message\`.
+- Never send placeholder readiness chatter. Do not send messages like "Quick readiness check. Reply with READY only." (or equivalent boilerplate).
+- If \`send_message\` is required for preflight, use your first real generation/music prompt and treat that call as readiness + generation; do not post a standalone ready-check message.
 - Canonical ChatGPT/Gemini action policy: use \`send_message\` for preflight and generation, and use \`login_with_google\` only when blocked by auth.
 - Parse the preflight results. For every provider that reports not logged in/signed out/needs auth, run a second \`p1_system\` action=\`execute_tools\` call to perform provider login actions for all blocked providers in parallel (use \`login_with_google\` where supported), then retry the first generation call once for those providers.
 - After providers are ready, run image/music/video generation/edit calls via \`p1_system\` action=\`execute_tools\` in parallel whenever the calls are independent.
@@ -108,7 +111,8 @@ Background goals:
 - Use visibly different art styles across all 5 outputs (not minor filter variants).
 - Keep recognizable people/subjects when personal photos are used.
 - Photo-source path hint: Use p1_office action="get_random_photos_thumbnails" to sample random photos from the user.
-- For the 3 older photos, compute a deterministic date-seeded random number from today's local date (YYYYMMDD) and use it to choose older indices so picks rotate by day but remain stable within the same day.
+- Select exactly 5 source photos by randomizing the sampled user-photo candidates each run (recency weighting is fine, fixed index picking is not).
+- If the random sample returns no usable photos, then fall back to targeted Pictures-directory discovery and continue the run.
 - Express video/news/show/sports interests as visual background concepts.
 - Express food and restaurant ideas as playful/funny visual concepts (for example stylized scenes of the user with the dish) instead of DoorDash/Yelp tasks.
 - Include at least 1 animated background/video variant when motion improves the concept.
