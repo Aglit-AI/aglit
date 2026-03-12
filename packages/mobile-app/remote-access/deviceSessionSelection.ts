@@ -1,0 +1,55 @@
+export type RemoteDesktopDevice = {
+  deviceId: string;
+  deviceName: string;
+  enabled?: boolean;
+  registeredAt?: string;
+  lastSeen?: string;
+  lastUpdated?: string;
+};
+
+export type RemoteSessionRecord = {
+  sessionId: string;
+  sessionToken: string;
+  serverPublicKey?: string;
+};
+
+export const hasStoredRemoteSessionForDevice = (
+  sessionMap: Record<string, RemoteSessionRecord>,
+  deviceId: string | null | undefined
+): boolean => {
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return false;
+  }
+  const record = sessionMap[normalizedDeviceId];
+  return Boolean(record?.sessionId && record?.sessionToken);
+};
+
+export const pickPreferredRemoteDesktopDeviceId = (
+  devices: RemoteDesktopDevice[],
+  sessionMap: Record<string, RemoteSessionRecord>,
+  excludeId?: string | null
+): string | null => {
+  const normalizedExcludeId = typeof excludeId === 'string' ? excludeId.trim() : '';
+  const candidates = devices
+    .filter(device => {
+      const deviceId = device.deviceId?.trim();
+      return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
+    })
+    .sort((left, right) => {
+      const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
+      const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
+      if (leftHasSession !== rightHasSession) {
+        return rightHasSession ? 1 : -1;
+      }
+      const leftTime = new Date(
+        left.lastSeen || left.lastUpdated || left.registeredAt || 0
+      ).getTime();
+      const rightTime = new Date(
+        right.lastSeen || right.lastUpdated || right.registeredAt || 0
+      ).getTime();
+      return rightTime - leftTime;
+    });
+
+  return candidates[0]?.deviceId ?? null;
+};

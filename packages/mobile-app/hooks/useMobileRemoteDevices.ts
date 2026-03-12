@@ -1,5 +1,11 @@
 import { useCallback, useState } from 'react';
 
+import {
+  hasStoredRemoteSessionForDevice,
+  pickPreferredRemoteDesktopDeviceId,
+  type RemoteDesktopDevice,
+} from '../remote-access/deviceSessionSelection';
+
 export function useMobileRemoteDevices(props: any) {
   const {
     hasSession,
@@ -13,11 +19,9 @@ export function useMobileRemoteDevices(props: any) {
     encryptionKeysRef,
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
-    hasStoredRemoteSessionForDevice,
-    pickPreferredRemoteDesktopDeviceId,
   } = props;
 
-  const [remoteDevices, setRemoteDevices] = useState<any[]>([]);
+  const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
 
@@ -52,16 +56,18 @@ export function useMobileRemoteDevices(props: any) {
       }
 
       const payload = await response.json().catch(() => null);
-      const devices = Array.isArray(payload?.devices) ? payload.devices : [];
+      const devices = Array.isArray(payload?.devices)
+        ? (payload.devices as RemoteDesktopDevice[])
+        : [];
       setRemoteDevices(devices);
 
       const existingActive = activeRemoteDeviceIdRef.current;
       const pinnedDeviceId = pinnedRemoteDeviceIdRef.current;
       const hasExistingActive = existingActive
-        ? devices.some((device: any) => device.deviceId === existingActive)
+        ? devices.some(device => device.deviceId === existingActive)
         : false;
       const hasPinnedDevice = pinnedDeviceId
-        ? devices.some((device: any) => device.deviceId === pinnedDeviceId)
+        ? devices.some(device => device.deviceId === pinnedDeviceId)
         : false;
       const existingActiveHasSession = hasStoredRemoteSessionForDevice(
         remoteSessionByDeviceRef.current,
@@ -136,9 +142,7 @@ export function useMobileRemoteDevices(props: any) {
     applyRemoteSessionForDevice,
     encryptionKeysRef,
     hasSession,
-    hasStoredRemoteSessionForDevice,
     persistRemoteSessionMap,
-    pickPreferredRemoteDesktopDeviceId,
     pinnedRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     remoteSessionIdRef,

@@ -13,7 +13,6 @@ import {
   InteractionManager,
   Modal,
   NativeModules,
-  PermissionsAndroid,
   PixelRatio,
   Platform,
   StatusBar as RNStatusBar,
@@ -62,7 +61,6 @@ import {
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';
-import * as Device from 'expo-device';
 import { useFonts } from 'expo-font';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
@@ -166,8 +164,21 @@ import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
 import { useMobileRemoteSessionDeviceActions } from './hooks/useMobileRemoteSessionDeviceActions';
 import { useMobileToolExecutors } from './hooks/useMobileToolExecutors';
 import { useTypedTranslation } from './i18n';
+import {
+  hasStoredRemoteSessionForDevice,
+  pickPreferredRemoteDesktopDeviceId,
+  type RemoteDesktopDevice,
+  type RemoteSessionRecord,
+} from './remote-access/deviceSessionSelection';
 import { useAnywhereAccessStore } from './stores/anywhere-access-store';
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
+import {
+  registerDeviceWithBackend as registerDeviceWithBackendWithContext,
+  registerForPushNotificationsAsync as registerForPushNotificationsAsyncWithContext,
+  requestCameraPermission,
+  requestMicrophonePermission,
+  type PushRegistration,
+} from './notifications/mobilePushRegistration';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -629,68 +640,6 @@ const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
   ollama: require('./assets/ollama.png'),
 };
 
-type PushRegistration = {
-  token: string;
-  platform: 'ios' | 'android';
-  service: 'apns' | 'fcm';
-};
-
-type RemoteDesktopDevice = {
-  deviceId: string;
-  deviceName: string;
-  enabled?: boolean;
-  registeredAt?: string;
-  lastSeen?: string;
-  lastUpdated?: string;
-};
-
-type RemoteSessionRecord = {
-  sessionId: string;
-  sessionToken: string;
-  serverPublicKey?: string;
-};
-
-const hasStoredRemoteSessionForDevice = (
-  sessionMap: Record<string, RemoteSessionRecord>,
-  deviceId: string | null | undefined
-): boolean => {
-  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
-  if (!normalizedDeviceId) {
-    return false;
-  }
-  const record = sessionMap[normalizedDeviceId];
-  return Boolean(record?.sessionId && record?.sessionToken);
-};
-
-const pickPreferredRemoteDesktopDeviceId = (
-  devices: RemoteDesktopDevice[],
-  sessionMap: Record<string, RemoteSessionRecord>,
-  excludeId?: string | null
-): string | null => {
-  const normalizedExcludeId = typeof excludeId === 'string' ? excludeId.trim() : '';
-  const candidates = devices
-    .filter(device => {
-      const deviceId = device.deviceId?.trim();
-      return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
-    })
-    .sort((left, right) => {
-      const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
-      const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
-      if (leftHasSession !== rightHasSession) {
-        return rightHasSession ? 1 : -1;
-      }
-      const leftTime = new Date(
-        left.lastSeen || left.lastUpdated || left.registeredAt || 0
-      ).getTime();
-      const rightTime = new Date(
-        right.lastSeen || right.lastUpdated || right.registeredAt || 0
-      ).getTime();
-      return rightTime - leftTime;
-    });
-
-  return candidates[0]?.deviceId ?? null;
-};
-
 type HomeScopeKind = 'all' | 'team' | 'organization' | 'company';
 
 type HomeScopeOption = {
@@ -1083,195 +1032,26 @@ const isTablet = () => {
   return screenDiagonalInches >= 7; // Consider devices with >= 7" diagonal as tablets
 };
 
-// Simple remote diagnostic logger for debugging push notifications in production
-async function logPushDiagnostic(stage: string, data?: Record<string, unknown>): Promise<void> {
-  try {
-    await fetch(`${API_BASE_URL}/users/me/push/diagnostic`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        stage,
-        ...data,
-        platform: Platform.OS,
-        osVersion: Platform.Version?.toString() ?? 'unknown',
-        appVersion: APP_VERSION,
-        timestamp: Date.now(),
-      }),
-    });
-  } catch {
-    // Silently fail
-  }
-}
+const registerForPushNotificationsAsync = (): Promise<PushRegistration | null> =>
+  registerForPushNotificationsAsyncWithContext({
+    apiBaseUrl: API_BASE_URL,
+    appVersion: APP_VERSION,
+  });
 
-// Push notification registration helpers (iOS + Android)
-async function registerForPushNotificationsAsync(): Promise<PushRegistration | null> {
-  await logPushDiagnostic('fn_start');
-
-  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
-    await logPushDiagnostic('platform_unsupported', { detectedPlatform: Platform.OS });
-    console.log(
-      `[PushNotifications] Platform ${Platform.OS} does not support native tokens in this build`
-    );
-    return null;
-  }
-
-  try {
-    await logPushDiagnostic('checking_permissions');
-    const { status: existingStatus, canAskAgain } = await Notifications.getPermissionsAsync();
-    await logPushDiagnostic('got_existing_status', { existingStatus, canAskAgain });
-    let finalStatus = existingStatus;
-
-    if (existingStatus !== 'granted') {
-      if (canAskAgain !== false) {
-        await logPushDiagnostic('requesting_permission');
-        const { status } = await Notifications.requestPermissionsAsync();
-        finalStatus = status;
-        await logPushDiagnostic('permission_result', { finalStatus });
-      } else {
-        await logPushDiagnostic('cannot_ask_again');
-      }
-    }
-
-    if (finalStatus !== 'granted') {
-      await logPushDiagnostic('permission_denied', { finalStatus });
-      console.log('[PushNotifications] Permission not granted');
-      return null;
-    }
-
-    await logPushDiagnostic('getting_device_token');
-    // Add timeout to prevent hanging on simulators
-    const tokenPromise = Notifications.getDevicePushTokenAsync();
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Token fetch timeout after 10s')), 10000)
-    );
-
-    let token: string | null = null;
-    try {
-      const tokenData = await Promise.race([tokenPromise, timeoutPromise]);
-      await logPushDiagnostic('got_token_data', {
-        hasData: !!tokenData?.data,
-        dataType: typeof tokenData?.data,
-      });
-      token = typeof tokenData?.data === 'string' ? tokenData.data : null;
-    } catch (tokenError) {
-      // On simulator, use a mock token for testing registration flow
-      // This allows us to verify the backend registration works
-      const isSimulator = !Device.isDevice;
-      if (isSimulator && __DEV__) {
-        await logPushDiagnostic('using_simulator_mock_token');
-        console.log('[PushNotifications] Using mock token for simulator testing');
-        // Use a consistent mock token that looks like a real APNs token (64 hex chars)
-        token = 'simulator_mock_' + '0'.repeat(50);
-      } else {
-        throw tokenError;
-      }
-    }
-
-    if (!token) {
-      await logPushDiagnostic('token_empty');
-      console.warn('[PushNotifications] Native push API returned an empty token');
-      return null;
-    }
-
-    const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-    const service: PushRegistration['service'] = platform === 'ios' ? 'apns' : 'fcm';
-
-    await logPushDiagnostic('token_success', { tokenLength: token.length, platform, service });
-    console.log('[PushNotifications] Got native push token:', token);
-    return { token, platform, service };
-  } catch (error) {
-    await logPushDiagnostic('exception', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    console.error('[PushNotifications] Failed to get push token:', error);
-    return null;
-  }
-}
-
-async function requestCameraPermission(): Promise<boolean> {
-  if (Platform.OS !== 'android') {
-    return true;
-  }
-
-  try {
-    const alreadyGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA);
-    if (alreadyGranted) {
-      return true;
-    }
-
-    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
-    return result === PermissionsAndroid.RESULTS.GRANTED;
-  } catch (error) {
-    console.warn('[permissions] Failed to request camera permission', error);
-    return false;
-  }
-}
-
-async function requestMicrophonePermission(): Promise<boolean> {
-  if (Platform.OS !== 'android') {
-    return true;
-  }
-
-  try {
-    const alreadyGranted = await PermissionsAndroid.check(
-      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO
-    );
-    if (alreadyGranted) {
-      return true;
-    }
-
-    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-    return result === PermissionsAndroid.RESULTS.GRANTED;
-  } catch (error) {
-    console.warn('[permissions] Failed to request microphone permission', error);
-    return false;
-  }
-}
-async function registerDeviceWithBackend(
+const registerDeviceWithBackend = (
   registration: PushRegistration,
   accessToken: string,
   userEmail: string,
   encryptionPublicKey?: string | null
-): Promise<boolean> {
-  try {
-    const deviceLabel =
-      registration.platform === 'android' ? 'Android - Aglit Mobile' : 'iPhone - Aglit Mobile';
-
-    console.log('[PushNotifications] Sending device registration request');
-    // Note: Do NOT use credentials: 'include' here - we use Bearer token auth,
-    // not session cookies, to avoid CSRF token requirements
-    const response = await fetch(`${API_BASE_URL}/users/me/push/devices`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-cloudflare-oauth-email': userEmail,
-        Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        pushToken: registration.token,
-        platform: registration.platform,
-        service: registration.service,
-        deviceLabel,
-        encryptionPublicKey: encryptionPublicKey ?? undefined,
-        appVersion: APP_VERSION,
-        osVersion: Platform.Version?.toString() ?? 'unknown',
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('[PushNotifications] Registration failed:', response.status, errorText);
-      return false;
-    }
-
-    const result = await response.json();
-    console.log('[PushNotifications] Device registered:', result.deviceId);
-    return true;
-  } catch (error) {
-    console.error('[PushNotifications] Failed to register device:', error);
-    return false;
-  }
-}
+): Promise<boolean> =>
+  registerDeviceWithBackendWithContext({
+    registration,
+    accessToken,
+    userEmail,
+    encryptionPublicKey,
+    apiBaseUrl: API_BASE_URL,
+    appVersion: APP_VERSION,
+  });
 
 // Parse deep link URL to extract navigation target
 // Formats:
@@ -3322,8 +3102,6 @@ function AppContent(): React.JSX.Element {
       encryptionKeysRef,
       persistRemoteSessionMap,
       applyRemoteSessionForDevice,
-      hasStoredRemoteSessionForDevice,
-      pickPreferredRemoteDesktopDeviceId,
     });
   useEffect(() => {
     remoteDevicesRef.current = remoteDevices;
