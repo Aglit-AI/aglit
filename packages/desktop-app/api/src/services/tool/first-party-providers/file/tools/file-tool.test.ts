@@ -14,7 +14,7 @@ if (!(global as any).MessageChannel) {
 const { FileTool } = require('./file-tool');
 
 describe('FileTool', () => {
-  it('allows mutating actions for codex sessions', async () => {
+  it('normalizes `path` to `file_path` for write actions', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
     const writeExecute = jest
@@ -28,6 +28,129 @@ describe('FileTool', () => {
     );
 
     expect(writeExecute).toHaveBeenCalledTimes(1);
+    const delegatedArgs = writeExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_path).toBe('README.md');
+    expect(delegatedArgs?.path).toBe('README.md');
     expect(result).toEqual(delegatedResult);
+  });
+
+  it('normalizes `path` and `terminalId` for view actions', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const viewExecute = jest
+      .spyOn((tool as any).viewTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      { action: 'view', path: 'docs/readme.md', terminalId: 'term-123' },
+      { provider: 'codex' } as any
+    );
+
+    expect(viewExecute).toHaveBeenCalledTimes(1);
+    const delegatedArgs = viewExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_path).toBe('docs/readme.md');
+    expect(delegatedArgs?.windowId).toBe('term-123');
+  });
+
+  it('maps `new_string` to `content` for update actions', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const updateExecute = jest
+      .spyOn((tool as any).updateTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      {
+        action: 'update',
+        path: 'src/file.ts',
+        old_string: 'old value',
+        new_string: 'new value',
+      },
+      { provider: 'codex' } as any
+    );
+
+    expect(updateExecute).toHaveBeenCalledTimes(1);
+    const delegatedArgs = updateExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_path).toBe('src/file.ts');
+    expect(delegatedArgs?.content).toBe('new value');
+    expect(delegatedArgs?.old_string).toBe('old value');
+  });
+
+  it('supports `read` as an alias for `view`', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const viewExecute = jest
+      .spyOn((tool as any).viewTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      { action: 'read', path: 'docs/readme.md', terminalId: 'term-123' },
+      { provider: 'codex' } as any
+    );
+
+    expect(viewExecute).toHaveBeenCalledTimes(1);
+    const delegatedArgs = viewExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_path).toBe('docs/readme.md');
+    expect(delegatedArgs?.windowId).toBe('term-123');
+  });
+
+  it('supports `edit` as an alias for `update` with camelCase payload fields', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const updateExecute = jest
+      .spyOn((tool as any).updateTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      {
+        action: 'edit',
+        path: 'src/file.ts',
+        oldString: 'old value',
+        newString: 'new value',
+        replaceAll: true,
+        expectedReplacements: 2,
+      },
+      { provider: 'codex' } as any
+    );
+
+    expect(updateExecute).toHaveBeenCalledTimes(1);
+    const delegatedArgs = updateExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_path).toBe('src/file.ts');
+    expect(delegatedArgs?.old_string).toBe('old value');
+    expect(delegatedArgs?.new_string).toBe('new value');
+    expect(delegatedArgs?.replace_all).toBe(true);
+    expect(delegatedArgs?.expected_replacements).toBe(2);
+    expect(delegatedArgs?.content).toBe('new value');
+  });
+
+  it('normalizes preview args for update actions', () => {
+    const tool = new FileTool();
+    const previewSpy = jest
+      .spyOn((tool as any).updateTool, 'getToolPreview')
+      .mockReturnValue({ previewDiff: 'diff' });
+
+    const preview = tool.getToolPreview(
+      {} as any,
+      {
+        action: 'edit',
+        path: 'src/file.ts',
+        oldString: 'old value',
+        newString: 'new value',
+        terminalId: 'term-123',
+      },
+      'session-1'
+    );
+
+    expect(preview).toEqual({ previewDiff: 'diff' });
+    expect(previewSpy).toHaveBeenCalledTimes(1);
+    const delegatedArgs = previewSpy.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_path).toBe('src/file.ts');
+    expect(delegatedArgs?.old_string).toBe('old value');
+    expect(delegatedArgs?.new_string).toBe('new value');
+    expect(delegatedArgs?.windowId).toBe('term-123');
   });
 });

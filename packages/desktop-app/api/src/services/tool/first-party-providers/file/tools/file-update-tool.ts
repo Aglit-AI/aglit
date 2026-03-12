@@ -19,8 +19,17 @@ import { FileEditorUIService } from '../file-editor-ui-service';
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
 
 interface FileUpdateArgs {
-  file_path: string;
+  file_path?: string;
+  path?: string;
   content?: string;
+  old_string?: string;
+  oldString?: string;
+  new_string?: string;
+  newString?: string;
+  replace_all?: boolean;
+  replaceAll?: boolean;
+  expected_replacements?: number;
+  expectedReplacements?: number;
   line_numbers?: number[];
   start_line?: number;
   end_line?: number;
@@ -42,8 +51,9 @@ export class FileUpdateTool {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
     }
-    if (typeof args.file_path !== 'string' || !args.file_path.trim()) {
-      throw new Error('file_path is required and must be a non-empty string.');
+    const filePath = typeof args.file_path === 'string' ? args.file_path : args.path;
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      throw new Error('file_path (or path) is required and must be a non-empty string.');
     }
 
     const mode: FileUpdateMode =
@@ -55,7 +65,52 @@ export class FileUpdateTool {
       throw new Error('mode must be one of "replace", "delete", or "insert_after" when provided.');
     }
 
-    if (mode !== 'delete' && typeof args.content !== 'string') {
+    const oldStringCandidate =
+      typeof args.old_string === 'string'
+        ? args.old_string
+        : typeof args.oldString === 'string'
+          ? args.oldString
+          : undefined;
+
+    const usesStringReplace = typeof oldStringCandidate === 'string';
+    if (usesStringReplace && mode !== 'replace') {
+      throw new Error('old_string/new_string replacement only supports mode="replace".');
+    }
+
+    if (usesStringReplace) {
+      if (args.new_string !== undefined && typeof args.new_string !== 'string') {
+        throw new Error('new_string must be a string when provided.');
+      }
+      if (args.newString !== undefined && typeof args.newString !== 'string') {
+        throw new Error('newString must be a string when provided.');
+      }
+      if (args.replace_all !== undefined && typeof args.replace_all !== 'boolean') {
+        throw new Error('replace_all must be a boolean when provided.');
+      }
+      if (args.replaceAll !== undefined && typeof args.replaceAll !== 'boolean') {
+        throw new Error('replaceAll must be a boolean when provided.');
+      }
+      if (args.expected_replacements !== undefined) {
+        if (
+          typeof args.expected_replacements !== 'number' ||
+          !Number.isFinite(args.expected_replacements) ||
+          args.expected_replacements < 1
+        ) {
+          throw new Error('expected_replacements must be a positive number when provided.');
+        }
+      }
+      if (args.expectedReplacements !== undefined) {
+        if (
+          typeof args.expectedReplacements !== 'number' ||
+          !Number.isFinite(args.expectedReplacements) ||
+          args.expectedReplacements < 1
+        ) {
+          throw new Error('expectedReplacements must be a positive number when provided.');
+        }
+      }
+    }
+
+    if (!usesStringReplace && mode !== 'delete' && typeof args.content !== 'string') {
       throw new Error('content is required and must be a string unless mode is "delete".');
     }
 
@@ -77,7 +132,9 @@ export class FileUpdateTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const executionId = `update-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    console.log(`📝 [FileUpdateTool:${executionId}] Starting update for ${args?.file_path}`);
+    console.log(
+      `📝 [FileUpdateTool:${executionId}] Starting update for ${args?.file_path ?? args?.path}`
+    );
 
     try {
       this.validateArgs(args);
@@ -93,9 +150,13 @@ export class FileUpdateTool {
         args.windowId
       );
 
-      const normalizedPath = normalizeInputPath(args.file_path);
+      const inputPath = typeof args.file_path === 'string' ? args.file_path : args.path;
+      if (typeof inputPath !== 'string') {
+        throw new Error('file_path (or path) is required and must be a non-empty string.');
+      }
+      const normalizedPath = normalizeInputPath(inputPath);
       if (!normalizedPath) {
-        throw new Error('file_path cannot be empty after normalization.');
+        throw new Error('file_path (or path) cannot be empty after normalization.');
       }
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
@@ -120,68 +181,137 @@ export class FileUpdateTool {
       const originalRaw = fs.readFileSync(absolutePath, 'utf8');
       const newlineKind = originalRaw.includes('\r\n') ? '\r\n' : '\n';
       const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
-      const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
-      const totalLines = originalLines.length || (normalizedOriginal.length === 0 ? 0 : 1);
+      let updatedNormalized = normalizedOriginal;
+      let startLine = 1;
+      let endLine = 1;
+      let removedForDiff: string[] = [];
+      let addedForDiff: string[] = [];
+      let summary: string;
+      let originalLineCountForMeta = 0;
+      let replacementLineCountForMeta = 0;
+      let replacementMode: 'line_range' | 'string_match' = 'line_range';
+      let replacementMatchCount: number | undefined;
 
-      const { startLine, endLine } = this.resolveLineRange(args, totalLines);
-      const startIndex = startLine - 1;
-      const endIndex = endLine - 1;
+      const stringReplace = this.resolveStringReplaceArgs(args);
+      if (stringReplace) {
+        replacementMode = 'string_match';
 
-      const workingLines = [...originalLines];
-      if (workingLines.length === 0 && normalizedOriginal.length === 0) {
-        // Allow updates on empty files by padding to requested range
-        workingLines.push('');
-      }
-      if (startLine - 1 > workingLines.length) {
-        const gap = startLine - 1 - workingLines.length;
-        if (gap > 0) {
-          workingLines.push(...new Array(gap).fill(''));
+        const matchCount = this.countOccurrences(normalizedOriginal, stringReplace.oldString);
+        replacementMatchCount = matchCount;
+        if (matchCount === 0) {
+          throw new Error(
+            'old_string was not found in the file. Use p1_file action="search" first to confirm the exact text.'
+          );
         }
-      }
-      if (endLine > workingLines.length) {
-        workingLines.push(...new Array(endLine - workingLines.length).fill(''));
-      }
 
-      const before = workingLines.slice(0, startIndex);
-      const replaced = workingLines.slice(startIndex, endIndex + 1);
-      const after = workingLines.slice(endIndex + 1);
+        if (
+          typeof stringReplace.expectedReplacements === 'number' &&
+          matchCount !== stringReplace.expectedReplacements
+        ) {
+          throw new Error(
+            `old_string matched ${matchCount} occurrence(s), expected ${stringReplace.expectedReplacements}.`
+          );
+        }
 
-      let replacementLines: string[] = [];
-      if (mode !== 'delete') {
-        const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
-        replacementLines =
-          replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
-      }
+        if (!stringReplace.replaceAll && matchCount !== 1) {
+          throw new Error(
+            `old_string matched ${matchCount} occurrence(s). Set replace_all=true or provide a more specific old_string.`
+          );
+        }
 
-      let updatedLines: string[];
-      let removedForDiff: string[];
-      let addedForDiff: string[];
+        const firstMatchIndex = normalizedOriginal.indexOf(stringReplace.oldString);
+        startLine = this.lineNumberForIndex(normalizedOriginal, firstMatchIndex);
+        endLine = startLine + this.splitLines(stringReplace.oldString).length - 1;
+        removedForDiff = this.splitLines(stringReplace.oldString);
+        addedForDiff = this.splitLines(stringReplace.newString);
+        originalLineCountForMeta = removedForDiff.length;
+        replacementLineCountForMeta = addedForDiff.length;
 
-      if (mode === 'delete') {
-        // Remove the selected range entirely
-        updatedLines = [...before, ...after];
-        removedForDiff = replaced;
-        addedForDiff = [];
-      } else if (mode === 'insert_after') {
-        // Keep the selected range and insert new content after it
-        updatedLines = [...before, ...replaced, ...replacementLines, ...after];
-        removedForDiff = [];
-        addedForDiff = replacementLines;
+        updatedNormalized = stringReplace.replaceAll
+          ? normalizedOriginal.split(stringReplace.oldString).join(stringReplace.newString)
+          : normalizedOriginal.replace(stringReplace.oldString, stringReplace.newString);
+
+        const baseSummaryPath = `\`${absolutePath}\``;
+        summary = stringReplace.replaceAll
+          ? `Replaced ${matchCount} occurrence(s) of old_string in ${baseSummaryPath}`
+          : `Replaced old_string in ${baseSummaryPath}`;
       } else {
-        // Default: replace the range with new content
-        updatedLines = [...before, ...replacementLines, ...after];
-        removedForDiff = replaced;
-        addedForDiff = replacementLines;
-      }
+        const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
+        const totalLines = originalLines.length || (normalizedOriginal.length === 0 ? 0 : 1);
 
-      let updatedNormalized = updatedLines.join('\n');
-      const originalEndedWithNewline = normalizedOriginal.endsWith('\n');
-      if (
-        originalEndedWithNewline &&
-        !updatedNormalized.endsWith('\n') &&
-        updatedNormalized.length > 0
-      ) {
-        updatedNormalized += '\n';
+        const resolvedRange = this.resolveLineRange(args, totalLines);
+        startLine = resolvedRange.startLine;
+        endLine = resolvedRange.endLine;
+
+        const startIndex = startLine - 1;
+        const endIndex = endLine - 1;
+
+        const workingLines = [...originalLines];
+        if (workingLines.length === 0 && normalizedOriginal.length === 0) {
+          // Allow updates on empty files by padding to requested range
+          workingLines.push('');
+        }
+        if (startLine - 1 > workingLines.length) {
+          const gap = startLine - 1 - workingLines.length;
+          if (gap > 0) {
+            workingLines.push(...new Array(gap).fill(''));
+          }
+        }
+        if (endLine > workingLines.length) {
+          workingLines.push(...new Array(endLine - workingLines.length).fill(''));
+        }
+
+        const before = workingLines.slice(0, startIndex);
+        const replaced = workingLines.slice(startIndex, endIndex + 1);
+        const after = workingLines.slice(endIndex + 1);
+
+        let replacementLines: string[] = [];
+        if (mode !== 'delete') {
+          const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
+          replacementLines =
+            replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
+        }
+
+        let updatedLines: string[];
+        if (mode === 'delete') {
+          // Remove the selected range entirely
+          updatedLines = [...before, ...after];
+          removedForDiff = replaced;
+          addedForDiff = [];
+        } else if (mode === 'insert_after') {
+          // Keep the selected range and insert new content after it
+          updatedLines = [...before, ...replaced, ...replacementLines, ...after];
+          removedForDiff = [];
+          addedForDiff = replacementLines;
+        } else {
+          // Default: replace the range with new content
+          updatedLines = [...before, ...replacementLines, ...after];
+          removedForDiff = replaced;
+          addedForDiff = replacementLines;
+        }
+
+        updatedNormalized = updatedLines.join('\n');
+        const originalEndedWithNewline = normalizedOriginal.endsWith('\n');
+        if (
+          originalEndedWithNewline &&
+          !updatedNormalized.endsWith('\n') &&
+          updatedNormalized.length > 0
+        ) {
+          updatedNormalized += '\n';
+        }
+
+        const baseSummaryPath = `\`${absolutePath}\``;
+        if (mode === 'delete') {
+          summary = `Deleted lines ${startLine}-${endLine} in ${baseSummaryPath}`;
+        } else if (mode === 'insert_after') {
+          const insertedCount = addedForDiff.length;
+          const linesLabel = insertedCount === 1 ? 'line' : 'lines';
+          summary = `Inserted ${insertedCount} ${linesLabel} after line ${endLine} in ${baseSummaryPath}`;
+        } else {
+          summary = `Updated lines ${startLine}-${endLine} in ${baseSummaryPath}`;
+        }
+        originalLineCountForMeta = replaced.length;
+        replacementLineCountForMeta = mode === 'delete' ? 0 : addedForDiff.length;
       }
 
       const finalOutput =
@@ -198,18 +328,6 @@ export class FileUpdateTool {
         addedForDiff
       );
       const fence = 'diff';
-
-      const baseSummaryPath = `\`${absolutePath}\``;
-      let summary: string;
-      if (mode === 'delete') {
-        summary = `Deleted lines ${startLine}-${endLine} in ${baseSummaryPath}`;
-      } else if (mode === 'insert_after') {
-        const insertedCount = addedForDiff.length;
-        const linesLabel = insertedCount === 1 ? 'line' : 'lines';
-        summary = `Inserted ${insertedCount} ${linesLabel} after line ${endLine} in ${baseSummaryPath}`;
-      } else {
-        summary = `Updated lines ${startLine}-${endLine} in ${baseSummaryPath}`;
-      }
 
       const formatHint = inferTextFormatFromPath(absolutePath);
       const changeId = `update-${Date.now()}`;
@@ -239,10 +357,12 @@ export class FileUpdateTool {
             metadata: {
               operation: 'file_update',
               mode,
+              replacementMode,
+              replacementMatchCount,
               lineStart: startLine,
               lineEnd: endLine,
-              originalLineCount: replaced.length,
-              replacementLineCount: replacementLines.length,
+              originalLineCount: originalLineCountForMeta,
+              replacementLineCount: replacementLineCountForMeta,
               bytesBefore,
               bytesAfter,
               backupPath: backupPath ?? undefined,
@@ -292,6 +412,105 @@ export class FileUpdateTool {
         },
       };
     }
+  }
+
+  private resolveStringReplaceArgs(args: FileUpdateArgs): {
+    oldString: string;
+    newString: string;
+    replaceAll: boolean;
+    expectedReplacements?: number;
+  } | null {
+    const oldString =
+      typeof args.old_string === 'string'
+        ? args.old_string
+        : typeof args.oldString === 'string'
+          ? args.oldString
+          : undefined;
+    if (typeof oldString !== 'string') {
+      return null;
+    }
+    if (oldString.length === 0) {
+      throw new Error('old_string must be non-empty when provided.');
+    }
+    if (
+      typeof args.old_string === 'string' &&
+      typeof args.oldString === 'string' &&
+      args.old_string !== args.oldString
+    ) {
+      throw new Error('old_string and oldString both provided with different values.');
+    }
+    if (
+      typeof args.new_string === 'string' &&
+      typeof args.newString === 'string' &&
+      args.new_string !== args.newString
+    ) {
+      throw new Error('new_string and newString both provided with different values.');
+    }
+    if (
+      typeof args.replace_all === 'boolean' &&
+      typeof args.replaceAll === 'boolean' &&
+      args.replace_all !== args.replaceAll
+    ) {
+      throw new Error('replace_all and replaceAll both provided with different values.');
+    }
+    if (
+      typeof args.expected_replacements === 'number' &&
+      typeof args.expectedReplacements === 'number' &&
+      Math.trunc(args.expected_replacements) !== Math.trunc(args.expectedReplacements)
+    ) {
+      throw new Error(
+        'expected_replacements and expectedReplacements both provided with different values.'
+      );
+    }
+    const newString =
+      typeof args.new_string === 'string'
+        ? args.new_string
+        : typeof args.newString === 'string'
+          ? args.newString
+          : typeof args.content === 'string'
+            ? args.content
+            : '';
+    const expectedReplacements =
+      typeof args.expected_replacements === 'number'
+        ? Math.trunc(args.expected_replacements)
+        : typeof args.expectedReplacements === 'number'
+          ? Math.trunc(args.expectedReplacements)
+          : undefined;
+    return {
+      oldString,
+      newString,
+      replaceAll: args.replace_all === true || args.replaceAll === true,
+      expectedReplacements,
+    };
+  }
+
+  private splitLines(text: string): string[] {
+    if (text.length === 0) return [];
+    return text.replace(/\r\n/g, '\n').split('\n');
+  }
+
+  private lineNumberForIndex(text: string, index: number): number {
+    if (index <= 0) return 1;
+    let line = 1;
+    for (let i = 0; i < index && i < text.length; i += 1) {
+      if (text[i] === '\n') {
+        line += 1;
+      }
+    }
+    return line;
+  }
+
+  private countOccurrences(source: string, needle: string): number {
+    if (needle.length === 0) return 0;
+    let count = 0;
+    let cursor = 0;
+    while (true) {
+      const idx = source.indexOf(needle, cursor);
+      if (idx === -1) break;
+      count += 1;
+      cursor = idx + needle.length;
+    }
+    return count;
   }
 
   private resolveLineRange(
@@ -362,17 +581,19 @@ export class FileUpdateTool {
     sessionId?: string
   ): { previewDiff: string } | null {
     try {
-      if (!args?.file_path) {
+      const inputPath = typeof args?.file_path === 'string' ? args.file_path : args?.path;
+      if (!inputPath) {
         return null;
       }
 
       const mode = args.mode === 'delete' || args.mode === 'insert_after' ? args.mode : 'replace';
-      // Content is required for replace and insert_after modes, but not for delete
-      if (mode !== 'delete' && !args?.content) {
+      const stringReplace = this.resolveStringReplaceArgs(args);
+      // Content is required for replace and insert_after modes, unless using old_string/new_string mode.
+      if (!stringReplace && mode !== 'delete' && !args?.content) {
         return null;
       }
 
-      const normalizedPath = normalizeInputPath(args.file_path);
+      const normalizedPath = normalizeInputPath(inputPath);
       if (!normalizedPath) return null;
 
       // Build session path as fallback for relative path resolution
@@ -390,45 +611,55 @@ export class FileUpdateTool {
 
       const originalRaw = fs.readFileSync(absolutePath, 'utf8');
       const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
-      const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
-      const totalLines = originalLines.length || 1;
-
-      const { startLine, endLine } = this.resolveLineRange(args, totalLines);
-      const startIndex = startLine - 1;
-      const endIndex = endLine - 1;
-
-      const workingLines = [...originalLines];
-      if (workingLines.length === 0) workingLines.push('');
-      if (endLine > workingLines.length) {
-        workingLines.push(...new Array(endLine - workingLines.length).fill(''));
-      }
-
-      const replaced = workingLines.slice(startIndex, endIndex + 1);
-
-      let removedForDiff: string[] = [];
-      let addedForDiff: string[] = [];
-
-      const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
-      const replacementLines =
-        replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
-
-      if (mode === 'delete') {
-        removedForDiff = replaced;
-        addedForDiff = [];
-      } else if (mode === 'insert_after') {
-        removedForDiff = [];
-        addedForDiff = replacementLines;
+      let previewDiff: string;
+      if (stringReplace) {
+        const matchIndex = normalizedOriginal.indexOf(stringReplace.oldString);
+        if (matchIndex === -1) return null;
+        const startLine = this.lineNumberForIndex(normalizedOriginal, matchIndex);
+        const removedForDiff = this.splitLines(stringReplace.oldString);
+        const addedForDiff = this.splitLines(stringReplace.newString);
+        previewDiff = this.buildUnifiedDiff(absolutePath, startLine, removedForDiff, addedForDiff);
       } else {
-        removedForDiff = replaced;
-        addedForDiff = replacementLines;
-      }
+        const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
+        const totalLines = originalLines.length || 1;
 
-      const previewDiff = this.buildUnifiedDiff(
-        absolutePath,
-        mode === 'insert_after' ? endLine + 1 : startLine,
-        removedForDiff,
-        addedForDiff
-      );
+        const { startLine, endLine } = this.resolveLineRange(args, totalLines);
+        const startIndex = startLine - 1;
+        const endIndex = endLine - 1;
+
+        const workingLines = [...originalLines];
+        if (workingLines.length === 0) workingLines.push('');
+        if (endLine > workingLines.length) {
+          workingLines.push(...new Array(endLine - workingLines.length).fill(''));
+        }
+
+        const replaced = workingLines.slice(startIndex, endIndex + 1);
+
+        let removedForDiff: string[] = [];
+        let addedForDiff: string[] = [];
+
+        const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
+        const replacementLines =
+          replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
+
+        if (mode === 'delete') {
+          removedForDiff = replaced;
+          addedForDiff = [];
+        } else if (mode === 'insert_after') {
+          removedForDiff = [];
+          addedForDiff = replacementLines;
+        } else {
+          removedForDiff = replaced;
+          addedForDiff = replacementLines;
+        }
+
+        previewDiff = this.buildUnifiedDiff(
+          absolutePath,
+          mode === 'insert_after' ? endLine + 1 : startLine,
+          removedForDiff,
+          addedForDiff
+        );
+      }
 
       return { previewDiff };
     } catch (error) {

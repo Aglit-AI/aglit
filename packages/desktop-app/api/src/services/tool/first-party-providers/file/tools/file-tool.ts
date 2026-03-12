@@ -17,7 +17,7 @@ import { FileWriteTool } from './file-write-tool';
 import { SessionWriteTool } from './session-write-tool';
 import { ViewFileTool } from './view-file';
 
-type FileAction =
+type CanonicalFileAction =
   | 'view'
   | 'write'
   | 'update'
@@ -30,6 +30,8 @@ type FileAction =
   | 'patch'
   | 'session_write'
   | 'revert';
+
+type FileAction = CanonicalFileAction | 'read' | 'edit';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected file action: ${x}`);
@@ -84,49 +86,54 @@ export class FileTool implements FileToolInterface {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const action = args.action as FileAction | undefined;
+    const action = this.resolveAction(args.action);
 
     if (!action) {
+      if (typeof args?.action === 'string' && args.action.trim()) {
+        return this.createErrorResult(`unsupported action: ${args.action}`);
+      }
       return this.createErrorResult('action is required');
     }
+
+    const normalizedArgs = this.normalizeArgsForAction(action, args);
 
     try {
       switch (action) {
         case 'view':
-          return await this.viewTool.execute(terminalService, args, context);
+          return await this.viewTool.execute(terminalService, normalizedArgs, context);
 
         case 'write':
-          return await this.writeTool.execute(terminalService, args, context);
+          return await this.writeTool.execute(terminalService, normalizedArgs, context);
 
         case 'update':
-          return await this.updateTool.execute(terminalService, args, context);
+          return await this.updateTool.execute(terminalService, normalizedArgs, context);
 
         case 'delete':
-          return await this.deleteTool.execute(terminalService, args, context);
+          return await this.deleteTool.execute(terminalService, normalizedArgs, context);
 
         case 'image_analyze':
-          return await this.imageAnalyzeTool.execute(terminalService, args, context);
+          return await this.imageAnalyzeTool.execute(terminalService, normalizedArgs, context);
 
         case 'image_to_text':
-          return await this.imageToTextTool.execute(terminalService, args, context);
+          return await this.imageToTextTool.execute(terminalService, normalizedArgs, context);
 
         case 'annotate':
-          return await this.annotateTool.execute(terminalService, args, context);
+          return await this.annotateTool.execute(terminalService, normalizedArgs, context);
 
         case 'search':
-          return await this.searchTool.execute(terminalService, args, context);
+          return await this.searchTool.execute(terminalService, normalizedArgs, context);
 
         case 'open':
-          return await this.openTool.execute(terminalService, args, context);
+          return await this.openTool.execute(terminalService, normalizedArgs, context);
 
         case 'patch':
-          return await this.patchTool.execute(terminalService, args, context);
+          return await this.patchTool.execute(terminalService, normalizedArgs, context);
 
         case 'session_write':
-          return await this.sessionWriteTool.execute(terminalService, args, context);
+          return await this.sessionWriteTool.execute(terminalService, normalizedArgs, context);
 
         case 'revert':
-          return await this.revertTool.execute(terminalService, args, context);
+          return await this.revertTool.execute(terminalService, normalizedArgs, context);
 
         default:
           return assertNever(action);
@@ -141,12 +148,13 @@ export class FileTool implements FileToolInterface {
     args: Record<string, any>,
     sessionId?: string
   ): Record<string, any> | null {
-    const action = args.action as FileAction | undefined;
+    const action = this.resolveAction(args.action);
+    const normalizedArgs = action ? this.normalizeArgsForAction(action, args) : args;
 
     // Helper to get preview from a tool that may or may not implement getToolPreview
     const getPreview = (tool: any) =>
       typeof tool.getToolPreview === 'function'
-        ? tool.getToolPreview(terminalService, args, sessionId)
+        ? tool.getToolPreview(terminalService, normalizedArgs, sessionId)
         : null;
 
     if (!action) {
@@ -189,5 +197,82 @@ export class FileTool implements FileToolInterface {
       content: [{ type: 'text', text: message }],
       isError: true,
     };
+  }
+
+  private resolveAction(action: unknown): CanonicalFileAction | undefined {
+    if (typeof action !== 'string') {
+      return undefined;
+    }
+    const normalized = action.trim().toLowerCase();
+    if (!normalized) {
+      return undefined;
+    }
+    if (normalized === 'read') {
+      return 'view';
+    }
+    if (normalized === 'edit') {
+      return 'update';
+    }
+    const allowed: CanonicalFileAction[] = [
+      'view',
+      'write',
+      'update',
+      'delete',
+      'image_analyze',
+      'image_to_text',
+      'annotate',
+      'search',
+      'open',
+      'patch',
+      'session_write',
+      'revert',
+    ];
+    return allowed.includes(normalized as CanonicalFileAction)
+      ? (normalized as CanonicalFileAction)
+      : undefined;
+  }
+
+  private normalizeArgsForAction(
+    action: CanonicalFileAction,
+    args: Record<string, any>
+  ): Record<string, any> {
+    const normalized = { ...args };
+
+    if (typeof normalized.path === 'string' && typeof normalized.file_path !== 'string') {
+      normalized.file_path = normalized.path;
+    }
+
+    if (typeof normalized.terminalId === 'string' && typeof normalized.windowId !== 'string') {
+      normalized.windowId = normalized.terminalId;
+    }
+
+    if (action === 'update') {
+      if (typeof normalized.oldString === 'string' && typeof normalized.old_string !== 'string') {
+        normalized.old_string = normalized.oldString;
+      }
+      if (typeof normalized.new_string === 'string' && typeof normalized.content !== 'string') {
+        normalized.content = normalized.new_string;
+      }
+      if (typeof normalized.newString === 'string' && typeof normalized.new_string !== 'string') {
+        normalized.new_string = normalized.newString;
+      }
+      if (typeof normalized.newString === 'string' && typeof normalized.content !== 'string') {
+        normalized.content = normalized.newString;
+      }
+      if (
+        typeof normalized.replaceAll === 'boolean' &&
+        typeof normalized.replace_all !== 'boolean'
+      ) {
+        normalized.replace_all = normalized.replaceAll;
+      }
+      if (
+        typeof normalized.expectedReplacements === 'number' &&
+        typeof normalized.expected_replacements !== 'number'
+      ) {
+        normalized.expected_replacements = normalized.expectedReplacements;
+      }
+    }
+
+    return normalized;
   }
 }
