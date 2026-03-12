@@ -103,6 +103,7 @@ const DEFAULT_WAIT_MS = 1500;
 const PAGE_WAIT_MS = 1400;
 const NAVIGATION_TIMEOUT_MS = 8000;
 const NAVIGATION_TOOL_TIMEOUT_MS = 15000;
+let activeDoordashTabId: number | undefined;
 
 type BrowserTabSummary = {
   url?: string;
@@ -157,8 +158,20 @@ const isTimeoutError = (error: unknown): boolean => {
 const buildBrowserTargetArgs = (
   windowId: string,
   tabId?: number
-): { windowId: string; tabId?: number } =>
-  typeof tabId === 'number' && Number.isFinite(tabId) ? { windowId, tabId } : { windowId };
+): { windowId: string; tabId: number } => {
+  const explicitTabId =
+    typeof tabId === 'number' && Number.isFinite(tabId) ? Math.trunc(tabId) : undefined;
+  const resolvedTabId =
+    typeof explicitTabId === 'number'
+      ? explicitTabId
+      : typeof activeDoordashTabId === 'number' && Number.isFinite(activeDoordashTabId)
+        ? activeDoordashTabId
+        : undefined;
+  if (typeof resolvedTabId !== 'number' || !Number.isFinite(resolvedTabId)) {
+    throw new Error('Missing tabId for browser target.');
+  }
+  return { windowId, tabId: resolvedTabId };
+};
 
 const normalizeUrlForTabMatch = (value?: string): string => {
   if (!value) return '';
@@ -261,30 +274,6 @@ const selectTrackedTab = (
   return tabs.find(tab => tab.active) || tabs[tabs.length - 1];
 };
 
-const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> => {
-  try {
-    const response = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'list_tabs', windowId },
-      reason: 'List browser tabs for DoorDash tab tracking',
-      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
-    });
-    const result = unwrapToolResult(response) || {};
-    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
-    return tabs
-      .filter((tab: any) => tab && typeof tab === 'object')
-      .map((tab: any) => ({
-        url: parseString(tab.url),
-        title: parseString(tab.title),
-        active: tab.active === true || tab.isActive === true,
-        tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
-        index: typeof tab.index === 'number' ? tab.index : undefined,
-      }));
-  } catch {
-    return [];
-  }
-};
-
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as DoordashAction;
   const allowed: DoordashAction[] = ['open', 'find_food', 'make_cart'];
@@ -316,7 +305,6 @@ const navigateTo = async (
   reason: string,
   allowTimeout: boolean = false
 ): Promise<NavigationResult> => {
-  const explicitBrowserTargetProvided = Boolean(input.windowId);
   const trackedTarget = input.windowId ? { windowId: input.windowId } : {};
   let navResponse: unknown;
   try {
@@ -352,16 +340,16 @@ const navigateTo = async (
     throw new Error('Browser windowId missing after navigation.');
   }
 
-  const tabs = await listBrowserTabs(windowId);
   const navTabId = parseTabId((navResult as any)?.tabId);
-  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
-    preferNewestMatch: !explicitBrowserTargetProvided,
-  });
-  const tabId = navTabId ?? trackedTab?.tabId;
+  const tabId = navTabId;
+  if (typeof tabId !== 'number') {
+    throw new Error('DoorDash navigation did not resolve a target tab.');
+  }
+  activeDoordashTabId = tabId;
 
   return {
     windowId,
-    ...(typeof tabId === 'number' ? { tabId } : {}),
+    tabId,
     appId: navResult.appId,
     url: navResult.url || url,
     title: navResult.title,
@@ -974,6 +962,7 @@ const buildChecklist = (
 };
 
 const run = async () => {
+  activeDoordashTabId = undefined;
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
   const targetUrl = resolveTargetUrl(input, BASE_URL, buildSearchUrl);

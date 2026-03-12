@@ -33,6 +33,36 @@ function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
+function parseJsonPayload(text: string): any {
+  const cleaned = stripExecutionIdSuffix(text).trim();
+  const tryParse = (candidate: string): any | undefined => {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct !== undefined) return direct;
+
+  const firstObj = cleaned.indexOf('{');
+  const lastObj = cleaned.lastIndexOf('}');
+  if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
+    const objectParsed = tryParse(cleaned.slice(firstObj, lastObj + 1));
+    if (objectParsed !== undefined) return objectParsed;
+  }
+
+  const firstArr = cleaned.indexOf('[');
+  const lastArr = cleaned.lastIndexOf(']');
+  if (firstArr !== -1 && lastArr !== -1 && lastArr > firstArr) {
+    const arrayParsed = tryParse(cleaned.slice(firstArr, lastArr + 1));
+    if (arrayParsed !== undefined) return arrayParsed;
+  }
+
+  throw new SyntaxError(`Unable to parse JSON payload: ${cleaned.slice(0, 160)}`);
+}
+
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
   const rawContent = result.rawResult?.content?.[0];
   let textToParse = '';
@@ -41,11 +71,11 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   } else {
     textToParse = result.response;
   }
-  const parsed = JSON.parse(stripExecutionIdSuffix(textToParse));
+  const parsed = parseJsonPayload(textToParse);
   if (typeof parsed === 'string') {
     const trimmed = stripExecutionIdSuffix(parsed);
     try {
-      return JSON.parse(trimmed);
+      return parseJsonPayload(trimmed);
     } catch {
       return trimmed;
     }
@@ -226,7 +256,14 @@ function extractExecutionIdFromToolUseFileName(fileName: string): string | undef
 }
 
 function findLatestPendingCustomExecutionId(): string | undefined {
-  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  const toolUseDir = path.join(
+    getUserDataPath(),
+    'agents',
+    testAgentId,
+    'sessions',
+    SESSION_ID,
+    'tool-use'
+  );
   if (!fs.existsSync(toolUseDir)) return undefined;
   const files = fs
     .readdirSync(toolUseDir)
@@ -249,7 +286,8 @@ function findLatestPendingCustomExecutionId(): string | undefined {
       const toolName = parsed?.request?.arguments?.x_aglit_tool_name;
       if (toolName !== 'custom_web_chatgpt') continue;
       const responseText = parsed?.response?.content?.[0]?.text;
-      const isPending = responseText === 'PENDING_EXECUTION' || parsed?.metadata?.isExecuting === true;
+      const isPending =
+        responseText === 'PENDING_EXECUTION' || parsed?.metadata?.isExecuting === true;
       if (!isPending) continue;
       const executionId =
         extractToolExecutionId(String(responseText || '')) ||
@@ -266,7 +304,14 @@ function findLatestPendingCustomExecutionId(): string | undefined {
 }
 
 async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
-  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  const toolUseDir = path.join(
+    getUserDataPath(),
+    'agents',
+    testAgentId,
+    'sessions',
+    SESSION_ID,
+    'tool-use'
+  );
   const startedAt = Date.now();
   const maxWaitMs = TOOL_WAIT_SECONDS * 1000;
 
@@ -292,7 +337,9 @@ async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> 
           }
 
           if (!isExecuting && responseText == null) {
-            throw new Error(`Deferred tool execution ${toolExecutionId} finished without response text.`);
+            throw new Error(
+              `Deferred tool execution ${toolExecutionId} finished without response text.`
+            );
           }
         } catch {
           // Ignore transient parse/read errors while files are being written.
@@ -303,7 +350,9 @@ async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> 
     await new Promise(resolve => setTimeout(resolve, DEFERRED_WAIT_RETRY_DELAY_MS));
   }
 
-  throw new Error(`Deferred tool execution ${toolExecutionId} timed out after ${TOOL_WAIT_SECONDS}s`);
+  throw new Error(
+    `Deferred tool execution ${toolExecutionId} timed out after ${TOOL_WAIT_SECONDS}s`
+  );
 }
 
 async function invokeTool(payload: Record<string, unknown>) {
@@ -338,13 +387,22 @@ async function invokeTool(payload: Record<string, unknown>) {
   if (!result?.success) {
     const errorText = result.error || 'Invoke failed';
     const deferredExecutionId = extractToolExecutionId(errorText);
-    const pendingExecutionId = deferredExecutionId || (isToolTimeoutText(errorText) ? findLatestPendingCustomExecutionId() : undefined);
+    const pendingExecutionId =
+      deferredExecutionId ||
+      (isToolTimeoutText(errorText) ? findLatestPendingCustomExecutionId() : undefined);
     if (pendingExecutionId) {
       const deferredResult = await waitForDeferredToolResult(pendingExecutionId);
       trackBrowserResult(tabCleanupTracker, deferredResult);
       return deferredResult;
     }
     throw new Error(errorText);
+  }
+
+  const deferredExecutionIdFromResponse = extractToolExecutionId(result.response || '');
+  if (deferredExecutionIdFromResponse) {
+    const deferredResult = await waitForDeferredToolResult(deferredExecutionIdFromResponse);
+    trackBrowserResult(tabCleanupTracker, deferredResult);
+    return deferredResult;
   }
 
   const parsed = unwrapNestedResult(parseToolResultJson(result));
@@ -423,6 +481,8 @@ async function main() {
   testAgentId = agent.id;
 
   const results: { name: string; passed: boolean }[] = [];
+  let openWindowId: string | undefined;
+  let openTabId: string | undefined;
 
   try {
     let result = await invokeTool({ action: 'open', waitMs: 0 });
@@ -441,6 +501,12 @@ async function main() {
     if (!ok) {
       console.log('❌ open result:', result);
     }
+    if (typeof result?.windowId === 'string' && result.windowId.trim().length > 0) {
+      openWindowId = result.windowId.trim();
+    }
+    if (typeof result?.tabId === 'string' && result.tabId.trim().length > 0) {
+      openTabId = result.tabId.trim();
+    }
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
@@ -449,12 +515,18 @@ async function main() {
   let generatedPath: string | undefined;
   try {
     const startedAt = Date.now();
-    const result = await invokeTool({
+    const payload: Record<string, unknown> = {
       action: 'generate_image',
       prompt: 'Create an image: a potato jumping on a rainbow',
       resultWaitMs: IMAGE_WAIT_MS,
       waitMs: 0,
-    });
+    };
+    if (openTabId) {
+      payload.tabId = openTabId;
+    } else if (openWindowId) {
+      payload.windowId = openWindowId;
+    }
+    const result = await invokeTool(payload);
     const filePath = extractDownloadedImagePath(result) || '';
     const exists = !!filePath && (await waitForFile(filePath, 60000));
     const fresh = exists ? isFileFresh(filePath, startedAt) : false;
@@ -487,14 +559,20 @@ async function main() {
     if (!generatedPath) {
       throw new Error('Missing generatedPath from generate_image.');
     }
-    const result = await invokeTool({
+    const payload: Record<string, unknown> = {
       action: 'edit_image',
       imageFilePath: generatedPath,
       prompt:
         'Edit this image: make the potato a sweet potato (keep the rainbow and the overall style)',
       resultWaitMs: IMAGE_WAIT_MS,
       waitMs: 0,
-    });
+    };
+    if (openTabId) {
+      payload.tabId = openTabId;
+    } else if (openWindowId) {
+      payload.windowId = openWindowId;
+    }
+    const result = await invokeTool(payload);
     const filePath = extractDownloadedImagePath(result) || '';
     // Image-edit downloads can be slower (larger artifacts + auth-bound fetches). Give it more time.
     const exists = !!filePath && (await waitForFile(filePath, 180000));

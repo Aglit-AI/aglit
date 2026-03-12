@@ -70,14 +70,6 @@ const GOOGLE_ACCOUNT_CHOOSER_URL = 'https://accounts.google.com/AccountChooser';
 const DEFAULT_WAIT_MS = 1200;
 const INTERNAL_TOOL_CALL_HIDDEN = true;
 
-type BrowserTabSummary = {
-  url?: string;
-  title?: string;
-  active?: boolean;
-  tabId?: number;
-  index?: number;
-};
-
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
@@ -113,77 +105,36 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
+const extractToolTextPayload = (value: unknown): string | undefined => {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const directError = parseString(record.error);
+  if (directError) {
+    return directError;
+  }
+  const content = record.content;
+  if (!Array.isArray(content)) {
+    return undefined;
+  }
+  for (const entry of content) {
+    if (!entry || typeof entry !== 'object') continue;
+    const text = parseString((entry as Record<string, unknown>).text);
+    if (text) {
+      return text;
+    }
+  }
+  return undefined;
+};
+
 const buildBrowserTargetArgs = (
   windowId: string,
   tabIdOverride?: number
 ): { windowId: string; tabId?: number } => {
   const tabId =
-    typeof tabIdOverride === 'number' && Number.isFinite(tabIdOverride) ? tabIdOverride : undefined;
+    typeof tabIdOverride === 'number' && Number.isFinite(tabIdOverride)
+      ? Math.trunc(tabIdOverride)
+      : undefined;
   return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
-};
-
-const normalizeUrlForTabMatch = (value?: string): string => {
-  if (!value) return '';
-  try {
-    const parsed = new URL(value);
-    parsed.hash = '';
-    return parsed.toString().replace(/\/+$/, '');
-  } catch {
-    return '';
-  }
-};
-
-const getUrlPathname = (value?: string): string => {
-  if (!value) return '';
-  try {
-    return new URL(value).pathname.toLowerCase().replace(/\/+$/, '');
-  } catch {
-    return '';
-  }
-};
-
-const selectTrackedTab = (
-  tabs: BrowserTabSummary[],
-  preferredUrl?: string,
-  options?: { preferNewestMatch?: boolean }
-): BrowserTabSummary | undefined => {
-  if (tabs.length === 0) {
-    return undefined;
-  }
-
-  const preferredHost = getUrlHost(preferredUrl);
-  const preferredNormalizedUrl = normalizeUrlForTabMatch(preferredUrl);
-  const preferredPathname = getUrlPathname(preferredUrl);
-  if (preferredHost) {
-    const sortNewestFirst = (items: BrowserTabSummary[]) =>
-      [...items].sort(
-        (a, b) => (b.index ?? -1) - (a.index ?? -1) || (b.tabId ?? -1) - (a.tabId ?? -1)
-      );
-    const exactMatches = tabs.filter(
-      tab => normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
-    );
-    const pathnameMatches = tabs.filter(
-      tab => !!preferredPathname && getUrlPathname(tab.url) === preferredPathname
-    );
-    const hostMatches = tabs.filter(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
-
-    // Always prefer the newest matching tab (highest index/tabId) to avoid grabbing
-    // the user's foreground tab during background automation.
-    const newestExact = sortNewestFirst(exactMatches)[0];
-    if (newestExact) {
-      return newestExact;
-    }
-    const newestPath = sortNewestFirst(pathnameMatches)[0];
-    if (newestPath) {
-      return newestPath;
-    }
-    const newestHost = sortNewestFirst(hostMatches)[0];
-    if (newestHost) {
-      return newestHost;
-    }
-  }
-
-  return tabs.find(tab => tab.active) || tabs[tabs.length - 1];
 };
 
 type NormalizedInput = Omit<GrokToolInput, 'action'> & {
@@ -322,47 +273,146 @@ const navigateTo = async (
           ...(typeof input.tabId === 'number' ? { tabId: input.tabId } : {}),
         }
       : {};
+  const hasPinnedTarget = Boolean(input.windowId || typeof input.tabId === 'number');
   const navResponse = await runTool({
     toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url,
-      openInBackground: true,
-      background: true,
-      active: false,
-      ...trackedTarget,
-      ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
-      ...(input.browserType ? { browserType: input.browserType } : {}),
-      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-    },
-    reason,
+    args: hasPinnedTarget
+      ? {
+          action: 'navigate',
+          url,
+          openInBackground: true,
+          background: true,
+          active: false,
+          ...trackedTarget,
+          ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
+          ...(input.browserType ? { browserType: input.browserType } : {}),
+          ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        }
+      : {
+          action: 'open_tab',
+          url,
+          openInBackground: true,
+          background: true,
+          active: false,
+          ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
+          ...(input.browserType ? { browserType: input.browserType } : {}),
+          ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+    reason: hasPinnedTarget ? reason : `${reason}: open dedicated Grok tab`,
   });
 
-  const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = navResult.windowId || input.windowId;
-  if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
-  }
-  const tabs = await listBrowserTabs(windowId);
+  let navResult = unwrapToolResult(navResponse) || {};
   const navResultTabId = parseTabId((navResult as any).tabId);
   const explicitTabId = parseTabId(input.tabId);
-  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
-    preferNewestMatch: !Object.keys(trackedTarget).length,
-  });
-  const resolvedTabId =
-    navResultTabId ??
-    explicitTabId ??
-    tabs.find(tab => tab.tabId === navResultTabId)?.tabId ??
-    tabs.find(tab => tab.tabId === explicitTabId)?.tabId ??
-    trackedTab?.tabId;
-  const tabId = resolvedTabId;
+  let windowId = navResult.windowId || input.windowId;
+  if (!windowId) {
+    throw new Error('Browser target missing after navigation (tabId/windowId unavailable).');
+  }
+  let tabId: number | undefined = navResultTabId ?? explicitTabId;
+  if (!hasPinnedTarget) {
+    if (typeof tabId !== 'number') {
+      const retryOpenResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'open_tab',
+          url,
+          openInBackground: true,
+          background: true,
+          active: false,
+          ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
+          ...(input.browserType ? { browserType: input.browserType } : {}),
+          ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason: `${reason}: recover missing tabId with open_tab`,
+      });
+      const retryOpenResult = unwrapToolResult(retryOpenResponse) || {};
+      if (retryOpenResult && typeof retryOpenResult === 'object') {
+        const retryRecord = retryOpenResult as Record<string, unknown>;
+        if (retryRecord.isError === true || retryRecord.success === false) {
+          throw new Error(extractToolTextPayload(retryRecord) || 'Grok open_tab recovery failed.');
+        }
+      }
+      navResult = retryOpenResult;
+      windowId = parseString((retryOpenResult as any).windowId) || windowId;
+      tabId = parseTabId((retryOpenResult as any).tabId);
+    }
+  }
+  if (typeof tabId !== 'number') {
+    throw new Error('Grok navigation did not resolve a target tab.');
+  }
+  let resolvedUrl = parseString((navResult as any).url) || url;
+  let resolvedTitle = parseString((navResult as any).title);
+  const pageInfo = await getPageInfo(windowId, 'Check Grok navigation target', tabId);
+  if (pageInfo.url) {
+    resolvedUrl = pageInfo.url;
+  }
+  if (pageInfo.title) {
+    resolvedTitle = pageInfo.title;
+  }
+
+  const expectsGrokHost = /grok\.com/i.test(url);
+  if (expectsGrokHost && !/grok\.com/i.test(resolvedUrl || '')) {
+    const retryResponse = await runTool({
+      toolName: 'p1_browser',
+      args: hasPinnedTarget
+        ? {
+            action: 'navigate',
+            url,
+            openInBackground: true,
+            background: true,
+            active: false,
+            ...buildBrowserTargetArgs(windowId, tabId),
+            ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          }
+        : {
+            action: 'open_tab',
+            url,
+            openInBackground: true,
+            background: true,
+            active: false,
+            ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          },
+      reason: hasPinnedTarget
+        ? `${reason}: recover non-Grok target`
+        : `${reason}: recover non-Grok target with fresh tab`,
+    });
+    const retryResult = unwrapToolResult(retryResponse) || {};
+    if (retryResult && typeof retryResult === 'object') {
+      const retryRecord = retryResult as Record<string, unknown>;
+      if (retryRecord.isError === true || retryRecord.success === false) {
+        throw new Error(extractToolTextPayload(retryRecord) || 'Grok navigation recovery failed.');
+      }
+    }
+    windowId = parseString((retryResult as any).windowId) || windowId;
+    tabId = parseTabId((retryResult as any).tabId) ?? tabId;
+    resolvedUrl = parseString((retryResult as any).url) || resolvedUrl;
+    resolvedTitle = parseString((retryResult as any).title) || resolvedTitle;
+
+    const retryInfo = await getPageInfo(windowId, 'Confirm Grok navigation target', tabId);
+    if (retryInfo.url) {
+      resolvedUrl = retryInfo.url;
+    }
+    if (retryInfo.title) {
+      resolvedTitle = retryInfo.title;
+    }
+
+    if (!/grok\.com/i.test(resolvedUrl || '')) {
+      throw new Error(
+        `Grok navigation did not land on grok.com (resolvedUrl=${resolvedUrl || 'unknown'}).`
+      );
+    }
+  }
 
   return {
     windowId,
     ...(typeof tabId === 'number' ? { tabId } : {}),
     appId: navResult.appId,
-    url: navResult.url || url,
-    title: navResult.title,
+    url: resolvedUrl || url,
+    title: resolvedTitle,
     capturePath: navResult.capturePath,
     screenshotPath: navResult.screenshotPath,
   };
@@ -396,10 +446,10 @@ const extractScriptResult = (result: unknown) => {
   return result;
 };
 
-const runBrowserScript = async (windowId: string, code: string, reason: string) => {
+const runBrowserScript = async (windowId: string, code: string, reason: string, tabId?: number) => {
   const response = await runTool({
     toolName: 'p1_browser',
-    args: { action: 'execute_javascript', ...buildBrowserTargetArgs(windowId), code },
+    args: { action: 'execute_javascript', ...buildBrowserTargetArgs(windowId, tabId), code },
     reason,
   });
   const result = unwrapToolResult(response);
@@ -408,13 +458,15 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
 
 const getPageInfo = async (
   windowId: string,
-  reason: string
+  reason: string,
+  tabId?: number
 ): Promise<{ url?: string; title?: string }> => {
   try {
     const result = await runBrowserScript(
       windowId,
       '({ url: location.href, title: document.title })',
-      reason
+      reason,
+      tabId
     );
     if (result && typeof result === 'object') {
       return {
@@ -426,30 +478,6 @@ const getPageInfo = async (
     // ignore
   }
   return {};
-};
-
-const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> => {
-  try {
-    const response = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'list_tabs', windowId },
-      reason: 'List browser tabs for Grok login assist',
-      timeoutMs: 60000,
-    });
-    const result = unwrapToolResult(response) || {};
-    const tabs = Array.isArray((result as any).tabs) ? (result as any).tabs : [];
-    return tabs
-      .filter((tab: any) => tab && typeof tab === 'object')
-      .map((tab: any) => ({
-        url: parseString(tab.url),
-        title: parseString(tab.title),
-        active: tab.active === true || tab.isActive === true,
-        tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
-        index: typeof tab.index === 'number' ? tab.index : undefined,
-      }));
-  } catch {
-    return [];
-  }
 };
 
 const getUrlHost = (value?: string): string => {
@@ -470,60 +498,6 @@ const matchesContinueUrlHost = (value: string | undefined, continueUrl: string):
     currentHost.endsWith(`.${targetHost}`) ||
     targetHost.endsWith(`.${currentHost}`)
   );
-};
-
-const switchBackToContinueTab = async (windowId: string, continueUrl: string): Promise<boolean> => {
-  const tabs = await listBrowserTabs(windowId);
-  const targetTab = tabs.find(tab => !tab.active && matchesContinueUrlHost(tab.url, continueUrl));
-  if (!targetTab) {
-    return false;
-  }
-
-  await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'switch_tab',
-      windowId,
-      ...(typeof targetTab.tabId === 'number'
-        ? { tabId: targetTab.tabId }
-        : { tabIndex: targetTab.index ?? 0 }),
-    },
-    reason: 'Grok login assist: switch back to provider tab',
-    timeoutMs: 60000,
-  }).catch(() => null);
-  await sleep(900);
-  return true;
-};
-
-const navigateBackToContinueUrl = async (
-  windowId: string,
-  continueUrl: string,
-  reason: string
-): Promise<boolean> => {
-  if (!continueUrl) {
-    return false;
-  }
-
-  try {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        ...buildBrowserTargetArgs(windowId),
-        url: continueUrl,
-        openInBackground: true,
-        background: true,
-        active: false,
-      },
-      reason,
-      timeoutMs: 60000,
-      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-    });
-    await sleep(1200);
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 const clickLoginButton = async (
@@ -976,7 +950,6 @@ const runGoogleLoginAssist = async (
   continueUrl: string,
   forceRelogin = false
 ): Promise<Record<string, string>> => {
-  const tabsBefore = await listBrowserTabs(windowId);
   const clickedLogin = await clickLoginButton(windowId);
   await sleep(700);
   let pageInfo = await getPageInfo(
@@ -1047,16 +1020,7 @@ const runGoogleLoginAssist = async (
     reason: undefined,
   }));
 
-  const tabsAfter = await listBrowserTabs(windowId);
-  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
-  const newTabUrls = tabsAfter
-    .map(tab => tab.url)
-    .filter((url): url is string => Boolean(url))
-    .filter(url => !beforeSet.has(url));
-  const oauthUrl =
-    newTabUrls.find(url =>
-      /accounts\.google\.com|appleid\.apple\.com|facebook\.com|oauth|auth/i.test(url)
-    ) || '';
+  const oauthUrl = '';
   const stuckOnProviderSignIn =
     loginState.loggedOut &&
     matchesContinueUrlHost(pageInfo.url, BASE_URL) &&
@@ -1076,24 +1040,6 @@ const runGoogleLoginAssist = async (
     selectedProvider = 'google';
     await sleep(900);
     pageInfo = await getPageInfo(windowId, 'Grok login assist page info after selection');
-    if (
-      /google\./i.test(pageInfo.url || '') &&
-      !matchesContinueUrlHost(pageInfo.url, continueUrl) &&
-      (await switchBackToContinueTab(windowId, continueUrl))
-    ) {
-      pageInfo = await getPageInfo(windowId, 'Grok login assist page info after tab return');
-    }
-    if (
-      /google\./i.test(pageInfo.url || '') &&
-      !matchesContinueUrlHost(pageInfo.url, continueUrl)
-    ) {
-      await navigateBackToContinueUrl(
-        windowId,
-        continueUrl,
-        'Grok login assist: return to provider after Google account selection'
-      );
-      pageInfo = await getPageInfo(windowId, 'Grok login assist page info after provider return');
-    }
   }
 
   loginState = await checkGrokLoginState(windowId).catch(() => ({
@@ -1158,10 +1104,6 @@ const waitForLoginAssistSettlement = async (
     }
 
     await sleep(900);
-
-    if (attempt === 0 && onGoogleIntermediary) {
-      await switchBackToContinueTab(windowId, continueUrl).catch(() => false);
-    }
 
     pageInfo = await getPageInfo(windowId, 'Grok login assist settle check');
     loginState = await checkGrokLoginState(windowId).catch(() => ({
@@ -1363,7 +1305,6 @@ const runSignInAssist = async (
   windowId: string,
   continueUrl: string
 ): Promise<Record<string, string>> => {
-  const tabsBefore = await listBrowserTabs(windowId);
   const clickedLogin = await clickLoginButton(windowId);
   await sleep(700);
 
@@ -1394,13 +1335,7 @@ const runSignInAssist = async (
     }));
   }
 
-  const tabsAfter = await listBrowserTabs(windowId);
-  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
-  const newTabUrls = tabsAfter
-    .map(tab => tab.url)
-    .filter((url): url is string => Boolean(url))
-    .filter(url => !beforeSet.has(url));
-  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+  const oauthUrl = '';
 
   const accountPick =
     input.signInMethod === 'google' || input.signInMethod === 'auto'

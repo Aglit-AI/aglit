@@ -1,4 +1,10 @@
-type YoutubeAction = 'open' | 'search' | 'play' | 'get_transcription' | 'google_login_assist';
+type YoutubeAction =
+  | 'open'
+  | 'search'
+  | 'play'
+  | 'get_transcription'
+  | 'google_login_assist'
+  | 'list_watch_history';
 
 type InputLike = {
   action: YoutubeAction;
@@ -25,6 +31,9 @@ export const resolveTargetUrl = (
   if (input.action === 'search' || input.action === 'play') {
     if (!input.query) throw new Error('query is required for search or play actions.');
     return buildSearchUrl(input.query);
+  }
+  if (input.action === 'list_watch_history') {
+    return `${baseUrl}/feed/history`;
   }
   return baseUrl;
 };

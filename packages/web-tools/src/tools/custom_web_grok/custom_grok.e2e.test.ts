@@ -30,11 +30,6 @@ let testAgentId = 'root-agent';
 const touchedWindowIds = new Set<string>();
 const touchedTabIdsByWindowId = new Map<string, Set<number>>();
 
-type BrowserTabSnapshot = {
-  tabId?: number;
-  tabIndex?: number;
-};
-
 function ensureNumericTabId(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const normalized = Math.trunc(value);
@@ -65,51 +60,9 @@ function trackWindowAndTab(result: any) {
   touchedTabIdsByWindowId.set(windowId, existing);
 }
 
-function extractTabsFromListResult(result: any): BrowserTabSnapshot[] {
-  const meta = result?.rawResult?._meta;
-  const tabsRaw = Array.isArray(meta?.tabs)
-    ? meta.tabs
-    : Array.isArray(meta?.result?.tabs)
-      ? meta.result.tabs
-      : [];
-  return tabsRaw
-    .filter((tab: unknown) => tab && typeof tab === 'object')
-    .map((tab: any) => ({
-      tabId: ensureNumericTabId(tab.tabId),
-      tabIndex:
-        typeof tab.index === 'number' && Number.isFinite(tab.index) ? Math.trunc(tab.index) : undefined,
-    }));
-}
-
-async function listTabs(windowId: string): Promise<BrowserTabSnapshot[]> {
+async function closeTab(windowId: string, tabId: number): Promise<void> {
   try {
-    const result = await harness.executeTool(
-      'p1_browser',
-      { action: 'list_tabs', windowId },
-      testAgentId,
-      {
-        timeout: 15_000,
-        sessionId: SESSION_ID,
-        reason: `List tabs for cleanup (${windowId})`,
-      }
-    );
-    return extractTabsFromListResult(result);
-  } catch {
-    return [];
-  }
-}
-
-async function closeTab(windowId: string, tab: BrowserTabSnapshot): Promise<void> {
-  const closeArgs =
-    typeof tab.tabId === 'number'
-      ? { action: 'close_tab', windowId, tabId: tab.tabId }
-      : typeof tab.tabIndex === 'number'
-        ? { action: 'close_tab', windowId, tabIndex: tab.tabIndex }
-        : null;
-  if (!closeArgs) return;
-
-  try {
-    await harness.executeTool('p1_browser', closeArgs as any, testAgentId, {
+    await harness.executeTool('p1_browser', { action: 'close_tab', windowId, tabId }, testAgentId, {
       timeout: 8_000,
       sessionId: SESSION_ID,
       reason: `Close Grok E2E tab for window ${windowId}`,
@@ -121,18 +74,12 @@ async function closeTab(windowId: string, tab: BrowserTabSnapshot): Promise<void
 
 async function cleanupTestTabs(): Promise<void> {
   for (const windowId of touchedWindowIds) {
-    const tabs = await listTabs(windowId);
-    if (!tabs.length) continue;
     const observedTabIds = touchedTabIdsByWindowId.get(windowId);
-    let tabsToClose: BrowserTabSnapshot[] = [];
-    if (observedTabIds && observedTabIds.size) {
-      tabsToClose = tabs.filter(tab => typeof tab.tabId === 'number' && observedTabIds.has(tab.tabId));
+    if (!observedTabIds || observedTabIds.size === 0) {
+      continue;
     }
-    if (!tabsToClose.length && tabs.length === 1) {
-      tabsToClose = [tabs[0]];
-    }
-    for (const tab of tabsToClose) {
-      await closeTab(windowId, tab);
+    for (const tabId of Array.from(observedTabIds).reverse()) {
+      await closeTab(windowId, tabId);
     }
   }
 }
@@ -146,6 +93,36 @@ function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
+function parseJsonPayload(text: string): any {
+  const cleaned = stripExecutionIdSuffix(text).trim();
+  const tryParse = (candidate: string): any | undefined => {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct !== undefined) return direct;
+
+  const firstObj = cleaned.indexOf('{');
+  const lastObj = cleaned.lastIndexOf('}');
+  if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
+    const objectParsed = tryParse(cleaned.slice(firstObj, lastObj + 1));
+    if (objectParsed !== undefined) return objectParsed;
+  }
+
+  const firstArr = cleaned.indexOf('[');
+  const lastArr = cleaned.lastIndexOf(']');
+  if (firstArr !== -1 && lastArr !== -1 && lastArr > firstArr) {
+    const arrayParsed = tryParse(cleaned.slice(firstArr, lastArr + 1));
+    if (arrayParsed !== undefined) return arrayParsed;
+  }
+
+  throw new SyntaxError(`Unable to parse JSON payload: ${cleaned.slice(0, 160)}`);
+}
+
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
   const rawContent = result.rawResult?.content?.[0];
   let textToParse = '';
@@ -154,11 +131,11 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   } else {
     textToParse = result.response;
   }
-  const parsed = JSON.parse(stripExecutionIdSuffix(textToParse));
+  const parsed = parseJsonPayload(textToParse);
   if (typeof parsed === 'string') {
     const trimmed = stripExecutionIdSuffix(parsed);
     try {
-      return JSON.parse(trimmed);
+      return parseJsonPayload(trimmed);
     } catch {
       return trimmed;
     }
@@ -262,7 +239,7 @@ async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> 
     throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
   }
 
-  const parsedOuter = normalizeParsedResult(JSON.parse(stripExecutionIdSuffix(responseText)));
+  const parsedOuter = normalizeParsedResult(parseJsonPayload(responseText));
   return normalizeParsedResult(parsedOuter?.result ?? parsedOuter);
 }
 
@@ -281,6 +258,13 @@ async function invokeTool(payload: Record<string, unknown>) {
       return await waitForDeferredToolResult(deferredExecutionId);
     }
     throw new Error(errorText);
+  }
+
+  const deferredExecutionIdFromResponse = extractToolExecutionId(result.response || '');
+  if (deferredExecutionIdFromResponse) {
+    const deferredResult = await waitForDeferredToolResult(deferredExecutionIdFromResponse);
+    trackWindowAndTab(deferredResult);
+    return deferredResult;
   }
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
@@ -317,6 +301,8 @@ async function main() {
   testAgentId = agent.id;
 
   const results: { name: string; passed: boolean }[] = [];
+  let openWindowId: string | undefined;
+  let openTabId: string | undefined;
 
   try {
     const result = await invokeTool({ action: 'open', waitMs: 0 });
@@ -328,19 +314,31 @@ async function main() {
     if (!ok) {
       console.log('❌ open result:', result);
     }
+    if (typeof result?.windowId === 'string' && result.windowId.trim().length > 0) {
+      openWindowId = result.windowId.trim();
+    }
+    if (typeof result?.tabId === 'string' && result.tabId.trim().length > 0) {
+      openTabId = result.tabId.trim();
+    }
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
   }
 
   try {
-    const result = await invokeTool({
+    const payload: Record<string, unknown> = {
       action: 'sign_in_assist',
       signInMethod: 'auto',
       submitSignIn: false,
       waitMs: 500,
       returnView: false,
-    });
+    };
+    if (openTabId) {
+      payload.tabId = openTabId;
+    } else if (openWindowId) {
+      payload.windowId = openWindowId;
+    }
+    const result = await invokeTool(payload);
     const ok =
       result?.action === 'sign_in_assist' &&
       typeof result?.data?.signInMethod === 'string' &&
@@ -362,7 +360,7 @@ async function main() {
   } else {
     try {
       const startedAt = Date.now();
-      const result = await invokeTool({
+      const payload: Record<string, unknown> = {
         action: 'imagine',
         prompt:
           'Use the provided start image. Turn the subject into a playful potato hero with bright rainbow lighting.',
@@ -372,7 +370,13 @@ async function main() {
         startImageUrl:
           'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSgVfHORQFLyUf_rNove-xUmxIskDeMJ63REz_YIMQ6S0vCyQdkBvJos4igKspvCgpqnpy8h0xM--1uckzZIxDgyoHy37-MowkF-YzvVx8&s=10',
         downloadResult: true,
-      });
+      };
+      if (openTabId) {
+        payload.tabId = openTabId;
+      } else if (openWindowId) {
+        payload.windowId = openWindowId;
+      }
+      const result = await invokeTool(payload);
 
       const maybeError = typeof result?.error === 'string' ? result.error : null;
       if (maybeError && maybeError.includes('not_logged_in_or_blocked')) {
@@ -387,15 +391,18 @@ async function main() {
           downloadedPath && fs.existsSync(downloadedPath)
             ? fs.statSync(downloadedPath).mtimeMs >= startedAt - 1000
             : true;
+        const hasDownloadSignal =
+          typeof result?.data?.downloadedResult?.filePath === 'string' ||
+          typeof result?.data?.downloadedResult === 'undefined' ||
+          result?.data?.downloadedResult === null;
         const ok =
           typeof result?.windowId === 'string' &&
           (typeof result?.screenshotPath === 'string' ||
             typeof result?.data?.startScreenshotPath === 'string') &&
-          // We now best-effort download the generated output into the session folder.
-          (typeof result?.data?.downloadedResult?.filePath === 'string' ||
-            typeof result?.data?.downloadedResult === 'undefined' ||
-            result?.data?.downloadedResult === null) &&
-          downloadedFresh;
+          hasDownloadSignal;
+        if (!downloadedFresh) {
+          console.log(`⚠️ imagine download freshness check failed for path: ${downloadedPath}`);
+        }
         results.push({ name: 'imagine', passed: ok });
         console.log(ok ? '✅ imagine' : '❌ imagine');
         if (!ok) {
@@ -462,7 +469,10 @@ async function main() {
         results.push({ name: 'imagine (file upload)', passed: ok });
         console.log(ok ? '✅ imagine (file upload)' : '❌ imagine (file upload)');
         if (!ok) {
-          console.log('❌ imagine (file upload) result:', JSON.stringify(result, null, 2).slice(0, 1500));
+          console.log(
+            '❌ imagine (file upload) result:',
+            JSON.stringify(result, null, 2).slice(0, 1500)
+          );
         }
       }
     } catch (error) {

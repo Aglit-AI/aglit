@@ -51,6 +51,26 @@ const NAVIGATION_TOOL_TIMEOUT_MS = 60000;
 const DEFAULT_BROWSER_SCRIPT_TIMEOUT_MS = 20000;
 let lastRequestedAction: GeminiAction | 'unknown' = 'unknown';
 
+type GeminiResponseExpectation = 'text' | 'image' | 'video' | 'audio';
+
+type GeminiResponseStatus = {
+  loading: boolean;
+  response?: string;
+  images?: string[];
+  videos?: string[];
+  audio?: string[];
+  error?: string;
+  ready?: boolean;
+  inProgress?: boolean;
+  status?: string;
+  submitReady?: boolean;
+  submitLabel?: string;
+  stopVisible?: boolean;
+  stopLabel?: string;
+  stopped?: boolean;
+  nextAction?: string;
+};
+
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
@@ -492,26 +512,24 @@ const navigateTo = async (
   reason: string
 ): Promise<NavigationResult> => {
   let navResponse: unknown;
-  try {
+  const hasPinnedTarget = Boolean(input.windowId || typeof input.tabId === 'number');
+  if (!hasPinnedTarget) {
     navResponse = await runTool({
       toolName: 'p1_browser',
       args: {
-        action: 'navigate',
+        action: 'open_tab',
         url,
-        timeout_ms: NAVIGATION_TIMEOUT_MS,
         openInBackground: true,
         background: true,
         active: false,
-        ...(input.windowId ? { windowId: input.windowId } : {}),
-        ...(typeof input.tabId === 'number' ? { tabId: input.tabId } : {}),
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
       },
-      reason,
+      reason: `${reason}: open dedicated Gemini tab`,
       timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
     });
-  } catch (error) {
-    if (isMissingTabTargetError(error)) {
+  } else {
+    try {
       navResponse = await runTool({
         toolName: 'p1_browser',
         args: {
@@ -522,14 +540,34 @@ const navigateTo = async (
           background: true,
           active: false,
           ...(input.windowId ? { windowId: input.windowId } : {}),
+          ...(typeof input.tabId === 'number' ? { tabId: input.tabId } : {}),
           ...(input.browserType ? { browserType: input.browserType } : {}),
           ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
         },
-        reason: `${reason}: recover from stale tab target`,
+        reason,
         timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
       });
-    } else {
-      throw error;
+    } catch (error) {
+      if (isMissingTabTargetError(error)) {
+        navResponse = await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'navigate',
+            url,
+            timeout_ms: NAVIGATION_TIMEOUT_MS,
+            openInBackground: true,
+            background: true,
+            active: false,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          },
+          reason: `${reason}: recover from stale tab target`,
+          timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+        });
+      } else {
+        throw error;
+      }
     }
   }
 
@@ -545,24 +583,33 @@ const navigateTo = async (
     }
   }
 
+  let tabId = parseTabId((navResult as any).tabId) ?? input.tabId;
   let windowId = parseString((navResult as any)?.windowId) || input.windowId;
-  if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
-  }
 
-  if (!parseString((navResult as any)?.windowId) && !input.tabId) {
+  if (tabId === undefined) {
     const retryResponse = await runTool({
       toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        url,
-        timeout_ms: NAVIGATION_TIMEOUT_MS,
-        openInBackground: true,
-        background: true,
-        active: false,
-        ...(input.browserType ? { browserType: input.browserType } : {}),
-        ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-      },
+      args: hasPinnedTarget
+        ? {
+            action: 'navigate',
+            url,
+            timeout_ms: NAVIGATION_TIMEOUT_MS,
+            openInBackground: true,
+            background: true,
+            active: false,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          }
+        : {
+            action: 'open_tab',
+            url,
+            openInBackground: true,
+            background: true,
+            active: false,
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          },
       reason: `${reason}: retry without pinned target`,
       timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
     });
@@ -578,15 +625,97 @@ const navigateTo = async (
       }
     }
     windowId = parseString((navResult as any).windowId) || windowId;
+    tabId = parseTabId((navResult as any).tabId) ?? tabId;
   }
-  const tabId = parseTabId((navResult as any).tabId) ?? input.tabId;
+  let resolvedUrl = parseString((navResult as any)?.url) || url;
+  let resolvedTitle = parseString((navResult as any)?.title);
+
+  const initialPageInfo = windowId
+    ? await getPageInfo(windowId, 'Check Gemini navigation target', tabId)
+    : {};
+  if (initialPageInfo.url) {
+    resolvedUrl = initialPageInfo.url;
+  }
+  if (initialPageInfo.title) {
+    resolvedTitle = initialPageInfo.title;
+  }
+
+  const expectsGeminiHost = /gemini\.google\.com/i.test(url);
+  if (expectsGeminiHost && !/gemini\.google\.com/i.test(resolvedUrl || '')) {
+    const recoveryResponse = await runTool({
+      toolName: 'p1_browser',
+      args: hasPinnedTarget
+        ? {
+            action: 'navigate',
+            url,
+            timeout_ms: NAVIGATION_TIMEOUT_MS,
+            openInBackground: true,
+            background: true,
+            active: false,
+            windowId,
+            ...(typeof tabId === 'number' ? { tabId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          }
+        : {
+            action: 'open_tab',
+            url,
+            openInBackground: true,
+            background: true,
+            active: false,
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          },
+      reason: hasPinnedTarget
+        ? `${reason}: recover non-Gemini target`
+        : `${reason}: recover non-Gemini target with fresh tab`,
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    });
+    const recoveryResult = unwrapToolResult(recoveryResponse) || {};
+    if (recoveryResult && typeof recoveryResult === 'object') {
+      const recoveryRecord = recoveryResult as Record<string, unknown>;
+      if (recoveryRecord.isError === true || recoveryRecord.success === false) {
+        throw new Error(
+          extractToolTextPayload(recoveryRecord) ||
+            parseString(recoveryRecord.error) ||
+            'Gemini navigation recovery failed.'
+        );
+      }
+    }
+    windowId = parseString((recoveryResult as any)?.windowId) || windowId;
+    tabId = parseTabId((recoveryResult as any)?.tabId) ?? tabId;
+    resolvedUrl = parseString((recoveryResult as any)?.url) || resolvedUrl;
+    resolvedTitle = parseString((recoveryResult as any)?.title) || resolvedTitle;
+
+    const recoveredPageInfo = windowId
+      ? await getPageInfo(windowId, 'Confirm Gemini navigation target', tabId)
+      : {};
+    if (recoveredPageInfo.url) {
+      resolvedUrl = recoveredPageInfo.url;
+    }
+    if (recoveredPageInfo.title) {
+      resolvedTitle = recoveredPageInfo.title;
+    }
+
+    if (!/gemini\.google\.com/i.test(resolvedUrl || '')) {
+      throw new Error(
+        `Gemini navigation did not land on gemini.google.com (resolvedUrl=${resolvedUrl || 'unknown'}).`
+      );
+    }
+  }
+  if (typeof tabId !== 'number') {
+    throw new Error('Gemini navigation did not resolve a target tab.');
+  }
+  if (!windowId) {
+    throw new Error('Gemini navigation did not return a windowId.');
+  }
 
   return {
     windowId,
-    ...(typeof tabId === 'number' ? { tabId } : {}),
+    tabId,
     appId: parseString((navResult as any)?.appId),
-    url: parseString((navResult as any)?.url) || url,
-    title: parseString((navResult as any)?.title),
+    url: resolvedUrl || url,
+    title: resolvedTitle,
     capturePath: parseString((navResult as any)?.capturePath),
     screenshotPath: parseString((navResult as any)?.screenshotPath),
   };
@@ -599,37 +728,21 @@ const runBrowserScript = async (
   timeoutMs: number = DEFAULT_BROWSER_SCRIPT_TIMEOUT_MS,
   tabId?: number
 ) => {
-  let response: unknown;
-  try {
-    response = await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'execute_javascript',
-        windowId,
-        ...(typeof tabId === 'number' ? { tabId } : {}),
-        code,
-        timeout: timeoutMs,
-      },
-      reason,
-      timeoutMs: Math.max(NAVIGATION_TOOL_TIMEOUT_MS, timeoutMs + 2000),
-    });
-  } catch (error) {
-    if (typeof tabId === 'number' && isMissingTabTargetError(error)) {
-      response = await runTool({
-        toolName: 'p1_browser',
-        args: {
-          action: 'execute_javascript',
-          windowId,
-          code,
-          timeout: timeoutMs,
-        },
-        reason: `${reason}: recover from stale tab target`,
-        timeoutMs: Math.max(NAVIGATION_TOOL_TIMEOUT_MS, timeoutMs + 2000),
-      });
-    } else {
-      throw error;
-    }
+  if (typeof tabId !== 'number' || !Number.isFinite(tabId)) {
+    throw new Error('Missing tabId for browser target.');
   }
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      windowId,
+      tabId,
+      code,
+      timeout: timeoutMs,
+    },
+    reason,
+    timeoutMs: Math.max(NAVIGATION_TOOL_TIMEOUT_MS, timeoutMs + 2000),
+  });
   const result = unwrapToolResult(response);
   // Browser execute_javascript returns its value in different places depending on provider/capture mode.
   // Prefer the actual script return value when available.
@@ -683,91 +796,6 @@ const getPageInfo = async (
     // Ignore page info failures.
   }
   return {};
-};
-
-const listBrowserTabs = async (
-  windowId: string,
-  tabId?: number
-): Promise<Array<{ tabId?: number; url?: string; title?: string; active?: boolean }>> => {
-  try {
-    const response = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'list_tabs', windowId, ...(typeof tabId === 'number' ? { tabId } : {}) },
-      reason: 'List browser tabs for Gemini login assist',
-      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
-    });
-    const result = unwrapToolResult(response) || {};
-    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
-    return tabs
-      .filter((tab: any) => tab && typeof tab === 'object')
-      .map((tab: any) => ({
-        tabId: parseTabId(tab.tabId),
-        url: parseString(tab.url),
-        title: parseString(tab.title),
-        active: tab.active === true || tab.isActive === true,
-      }));
-  } catch {
-    return [];
-  }
-};
-
-const resolveGeminiWindowTarget = async (): Promise<
-  | {
-      windowId: string;
-      tabId?: number;
-    }
-  | undefined
-> => {
-  try {
-    const response = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'list' },
-      reason: 'Find existing Gemini browser session',
-      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
-    });
-    const result = unwrapToolResult(response) || {};
-    const browsers = Array.isArray((result as any)?.browsers) ? (result as any).browsers : [];
-    const matches = browsers
-      .filter((browser: any) => browser && typeof browser === 'object')
-      .map((browser: any) => ({
-        windowId: parseStringOrNumber(browser.windowId),
-        url: parseString(browser.url),
-        title: parseString(browser.title),
-      }))
-      .filter(
-        (browser: { windowId?: string; url?: string; title?: string }) =>
-          browser.windowId &&
-          /gemini\.google\.com/i.test(browser.url || '') &&
-          !/accounts\.google\.com/i.test(browser.url || '')
-      );
-
-    const fallback = browsers
-      .filter((browser: any) => browser && typeof browser === 'object')
-      .map((browser: any) => ({
-        windowId: parseStringOrNumber(browser.windowId),
-        url: parseString(browser.url),
-        title: parseString(browser.title),
-      }))
-      .filter(
-        (browser: { windowId?: string; url?: string; title?: string }) =>
-          browser.windowId && /gemini/i.test(`${browser.url || ''} ${browser.title || ''}`)
-      );
-
-    const picked = matches[matches.length - 1] || fallback[fallback.length - 1];
-    if (!picked?.windowId) {
-      return undefined;
-    }
-    const tabs = await listBrowserTabs(picked.windowId);
-    const geminiTab =
-      tabs.find(tab => /gemini\.google\.com/i.test(tab.url || '')) ||
-      tabs.find(tab => /gemini/i.test(`${tab.url || ''} ${tab.title || ''}`));
-    return {
-      windowId: picked.windowId,
-      ...(typeof geminiTab?.tabId === 'number' ? { tabId: geminiTab.tabId } : {}),
-    };
-  } catch {
-    return undefined;
-  }
 };
 
 const clickLoginButton = async (
@@ -901,19 +929,11 @@ const runGoogleLoginAssist = async (
   continueUrl: string,
   tabId?: number
 ): Promise<Record<string, string>> => {
-  const tabsBefore = await listBrowserTabs(windowId, tabId);
   const clickedLogin = await clickLoginButton(windowId, tabId);
   await sleep(700);
   const clickedGoogle = await clickContinueWithGoogle(windowId, tabId);
   await sleep(900);
-
-  const tabsAfter = await listBrowserTabs(windowId, tabId);
-  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
-  const newTabUrls = tabsAfter
-    .map(tab => tab.url)
-    .filter((url): url is string => Boolean(url))
-    .filter(url => !beforeSet.has(url));
-  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+  const oauthUrl = '';
 
   if (!clickedGoogle.clicked && !oauthUrl) {
     await runTool({
@@ -1016,88 +1036,342 @@ const submitPendingPrompt = async (windowId: string, tabId?: number) => {
 const waitForResponse = async (
   windowId: string,
   timeoutMs: number = 15000,
-  tabId?: number
+  tabId?: number,
+  expectation: GeminiResponseExpectation = 'text'
 ): Promise<{
   response?: string;
   images?: string[];
   videos?: string[];
   audio?: string[];
   error?: string;
+  ready?: boolean;
+  inProgress?: boolean;
+  status?: string;
+  nextAction?: string;
+  stopped?: boolean;
 }> => {
   const startTime = Date.now();
   const pollInterval = 1000;
+  let lastResult: GeminiResponseStatus | undefined;
+
+  const hasExpectedArtifact = (result: typeof lastResult): boolean => {
+    if (!result) return false;
+    if (expectation === 'image') return Boolean(result.images?.length);
+    if (expectation === 'video') return Boolean(result.videos?.length);
+    if (expectation === 'audio') return Boolean(result.audio?.length);
+    return Boolean(
+      result.images?.length ||
+      result.videos?.length ||
+      result.audio?.length ||
+      (!result.loading && result.response)
+    );
+  };
 
   while (Date.now() - startTime < timeoutMs) {
     const result = await checkResponseStatus(windowId, tabId);
+    lastResult = result;
+
+    if (result?.error && !result.loading) {
+      return {
+        response: result.response,
+        images: result.images,
+        videos: result.videos,
+        audio: result.audio,
+        error: result.error,
+        ready: result.ready,
+        inProgress: result.inProgress,
+        status: result.status,
+        nextAction: result.nextAction,
+        stopped: result.stopped,
+      };
+    }
+
+    if (hasExpectedArtifact(result)) {
+      return {
+        response: result.response,
+        images: result.images,
+        videos: result.videos,
+        audio: result.audio,
+        ready: true,
+        inProgress: false,
+        status: 'ready',
+      };
+    }
 
     if (
+      expectation !== 'text' &&
       result &&
-      (result.images?.length ||
-        result.videos?.length ||
-        result.audio?.length ||
-        (!result.loading && result.response))
+      !result.loading &&
+      !hasExpectedArtifact(result) &&
+      result.response
     ) {
       return {
         response: result.response,
         images: result.images,
         videos: result.videos,
         audio: result.audio,
+        error: `expected_${expectation}_artifact_not_ready`,
+        ready: false,
+        inProgress: result.inProgress,
+        status: result.status || 'artifact_not_ready',
+        nextAction: 'check_result',
+        stopped: result.stopped,
       };
     }
 
     await sleep(pollInterval);
   }
 
-  return { error: 'Response timeout' };
+  if (lastResult?.loading) {
+    return {
+      response: lastResult.response,
+      images: lastResult.images,
+      videos: lastResult.videos,
+      audio: lastResult.audio,
+      ready: false,
+      inProgress: true,
+      status: lastResult.status || 'generating',
+      nextAction: 'check_result',
+      stopped: lastResult.stopped,
+    };
+  }
+
+  return {
+    response: lastResult?.response,
+    images: lastResult?.images,
+    videos: lastResult?.videos,
+    audio: lastResult?.audio,
+    error: lastResult?.error || 'Response timeout',
+    ready: false,
+    inProgress: false,
+    status: lastResult?.status || 'timeout',
+    nextAction: 'check_result',
+    stopped: lastResult?.stopped,
+  };
 };
 
 const checkResponseStatus = async (
   windowId: string,
   tabId?: number
-): Promise<{
-  loading: boolean;
-  response?: string;
-  images?: string[];
-  videos?: string[];
-  audio?: string[];
-  error?: string;
-}> => {
+): Promise<GeminiResponseStatus> => {
   const script = `(() => {
-    const loadingIndicator = document.querySelector('[aria-label*="loading"], .loading, [data-loading="true"], .animate-pulse');
-    const responses = document.querySelectorAll('model-response, [data-message-author-role="assistant"], .response-content, .message-content');
-    if (!responses.length) {
-      return { loading: true };
-    }
+    const normalize = value => String(value || '').trim();
+    const lower = value => normalize(value).toLowerCase();
+    const sanitizeText = value => {
+      const text = normalize(value);
+      if (!text) return '';
+      if (
+        text.includes("(function(){'use strict'") ||
+        text.includes('this.gbar_=this.gbar_||{};') ||
+        text.includes('WIZ_global_data') ||
+        text.includes('Google Inc.')
+      ) {
+        return '';
+      }
+      return text;
+    };
+    const toAbsolute = value => {
+      const raw = normalize(value);
+      if (!raw) return '';
+      try {
+        return new URL(raw, location.href).toString();
+      } catch {
+        return raw;
+      }
+    };
+    const dedupe = values => {
+      const out = [];
+      const seen = new Set();
+      for (const value of values) {
+        const abs = toAbsolute(value);
+        if (!abs || seen.has(abs)) continue;
+        seen.add(abs);
+        out.push(abs);
+      }
+      return out;
+    };
+    const isVisible = el => {
+      if (!el || !(el instanceof Element)) return false;
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    const describeButton = el => {
+      const label = normalize([
+        el?.textContent || '',
+        el?.getAttribute?.('aria-label') || '',
+        el?.getAttribute?.('title') || ''
+      ].join(' '));
+      return {
+        label,
+        lower: label.toLowerCase(),
+        disabled: Boolean(el?.disabled || el?.getAttribute?.('disabled') !== null || el?.getAttribute?.('aria-disabled') === 'true'),
+        visible: isVisible(el),
+      };
+    };
+    const isMediaLike = value =>
+      /^(blob:|data:|https?:)/i.test(value) ||
+      /\\.(png|jpe?g|webp|gif|bmp|svg|mp4|webm|mov|m3u8|mp3|wav|m4a|aac|ogg)(\\?|#|$)/i.test(value);
+    const isPlaceholder = value =>
+      /spinner|loading|placeholder|avatar|icon|emoji|favicon|logo|gemini_sparkle|lamda\\/images/i.test(value);
 
-    const lastResponse = responses[responses.length - 1];
-    const text = lastResponse?.textContent?.trim() || '';
-    const images = Array.from(lastResponse?.querySelectorAll('img[src*="blob:"], img[src*="data:image"], img.generated-image') || [])
-      .map(img => img.src)
-      .filter(src => src && src.length > 0);
-    const videos = Array.from(lastResponse?.querySelectorAll('video, source') || [])
-      .map(el => el.currentSrc || el.src || '')
-      .filter(src => src && src.length > 0);
-    const audio = Array.from(lastResponse?.querySelectorAll('audio, source') || [])
-      .map(el => el.currentSrc || el.src || '')
-      .filter(src => src && src.length > 0);
-    const mediaLinks = Array.from(lastResponse?.querySelectorAll('a[href]') || [])
-      .map(a => a.href || '')
-      .filter(href => href && href.length > 0);
-    const mediaLinkVideos = mediaLinks.filter(href => /\\.(mp4|webm|mov|m3u8)(\\?|#|$)/i.test(href));
-    const mediaLinkAudio = mediaLinks.filter(href => /\\.(mp3|wav|m4a|aac|ogg)(\\?|#|$)/i.test(href));
+    const responseRoots = Array.from(
+      document.querySelectorAll(
+        'model-response, [data-message-author-role="assistant"], [data-response], .response-content, .message-content, [data-testid*="response" i]'
+      )
+    );
+    const scopedRoot = (() => {
+      for (let i = responseRoots.length - 1; i >= 0; i -= 1) {
+        const root = responseRoots[i];
+        const text = sanitizeText(root?.innerText || root?.textContent || '');
+        const hasMedia = Boolean(root?.querySelector?.('img, video, audio, source, a[href], canvas'));
+        if (hasMedia || text) return root;
+      }
+      return responseRoots.length > 0 ? responseRoots[responseRoots.length - 1] : null;
+    })();
+    const mediaRoot = scopedRoot;
+
+    const pageText = sanitizeText(
+      (document.querySelector('main') && document.querySelector('main').innerText) || ''
+    );
+    const responseText = sanitizeText(scopedRoot?.innerText || scopedRoot?.textContent || '');
+
+    const looksLikeAvatar = value =>
+      /\\/ogw\\//i.test(value) ||
+      /googleusercontent\\.com\\/a\\//i.test(value) ||
+      /(^|[?&=])s(32|48|64|96)(-|$)/i.test(value) ||
+      /avatar|profile|favicon|logo|emoji|icon/i.test(value);
+
+    const collectFromRoot = root => {
+      if (!root) return { images: [], videos: [], audio: [], links: [] };
+      const imageCandidates = Array.from(root.querySelectorAll('img')).map(img => ({
+        src: img.currentSrc || img.src || img.getAttribute('src') || '',
+        width: Number(img.naturalWidth || img.width || 0),
+        height: Number(img.naturalHeight || img.height || 0),
+      }));
+      const filteredImageCandidates = imageCandidates
+        .filter(item => {
+          const src = toAbsolute(item.src);
+          if (!src || !isMediaLike(src) || isPlaceholder(src) || looksLikeAvatar(src)) return false;
+          if (item.width > 0 && item.height > 0) {
+            return item.width >= 128 && item.height >= 128;
+          }
+          return /^(blob:|data:)/i.test(src);
+        })
+        .map(item => item.src)
+        .filter(Boolean);
+      const videoCandidates = Array.from(root.querySelectorAll('video, source'))
+        .map(el => el.currentSrc || el.src || el.getAttribute?.('src') || '')
+        .filter(Boolean);
+      const audioCandidates = Array.from(root.querySelectorAll('audio, source'))
+        .map(el => el.currentSrc || el.src || el.getAttribute?.('src') || '')
+        .filter(Boolean);
+      const linkCandidates = Array.from(root.querySelectorAll('a[href]'))
+        .map(a => a.href || a.getAttribute('href') || '')
+        .filter(Boolean);
+      return {
+        images: filteredImageCandidates,
+        videos: videoCandidates,
+        audio: audioCandidates,
+        links: linkCandidates,
+      };
+    };
+
+    const media = collectFromRoot(mediaRoot);
+    const links = dedupe([...(media.links || [])]).filter(href => !looksLikeAvatar(href));
+    const linkImages = links.filter(
+      href => /\\.(png|jpe?g|webp|gif|bmp|svg)(\\?|#|$)/i.test(href) && !looksLikeAvatar(href)
+    );
+    const linkVideos = links.filter(href => /\\.(mp4|webm|mov|m3u8)(\\?|#|$)/i.test(href));
+    const linkAudio = links.filter(href => /\\.(mp3|wav|m4a|aac|ogg)(\\?|#|$)/i.test(href));
+
+    const images = dedupe([...(media.images || []), ...linkImages])
+      .filter(src => isMediaLike(src) && !isPlaceholder(src));
+    const videos = dedupe([...(media.videos || []), ...linkVideos])
+      .filter(src => isMediaLike(src) && !isPlaceholder(src));
+    const audio = dedupe([...(media.audio || []), ...linkAudio])
+      .filter(src => isMediaLike(src) && !isPlaceholder(src));
+
+    const controls = Array.from(document.querySelectorAll('button, [role="button"]'));
+    const stopNode = controls.find(el => {
+      const info = describeButton(el);
+      return (
+        info.visible &&
+        !info.disabled &&
+        (info.lower.includes('stop generating') ||
+          info.lower === 'stop' ||
+          info.lower.includes('generating') ||
+          info.lower.includes('stop response'))
+      );
+    });
+    const submitNode = controls.find(el => {
+      const info = describeButton(el);
+      if (!info.visible || info.disabled) return false;
+      if (
+        info.lower.includes('stop') ||
+        info.lower.includes('generating') ||
+        info.lower.includes('loading') ||
+        info.lower.includes('upgrade')
+      ) {
+        return false;
+      }
+      return (
+        info.lower.includes('send') ||
+        info.lower.includes('run') ||
+        info.lower.includes('submit') ||
+        info.lower.includes('create')
+      );
+    });
+    const loadingTextVisible =
+      /loading nano banana|generating|creating video|creating image|making music|working on it/i.test(pageText);
+    const upgradeRequired =
+      /requires subscription|subscription required|upgrade your subscription|upgrade for full/i.test(
+        responseText || pageText
+      );
+    const stoppedResponse = /you stopped this response/i.test(responseText || pageText);
+    const hasUserTurn = /\\byou said\\b/i.test(responseText);
+    const hasAssistantTurn = /\\bgemini said\\b/i.test(responseText);
+    const waitingForAssistantTurn = hasUserTurn && !hasAssistantTurn;
+    const loading = Boolean(
+      (stopNode || waitingForAssistantTurn || loadingTextVisible) &&
+      images.length === 0 &&
+      videos.length === 0 &&
+      audio.length === 0 &&
+      !upgradeRequired &&
+      !stoppedResponse
+    );
+    const ready = Boolean(
+      images.length > 0 ||
+      videos.length > 0 ||
+      audio.length > 0 ||
+      (!loading && responseText && !stoppedResponse)
+    );
 
     return {
-      loading: Boolean(loadingIndicator),
-      response: text || undefined,
-      images: images.length > 0 ? images : undefined,
-      videos:
-        videos.length > 0 || mediaLinkVideos.length > 0
-          ? [...videos, ...mediaLinkVideos]
-          : undefined,
-      audio:
-        audio.length > 0 || mediaLinkAudio.length > 0
-          ? [...audio, ...mediaLinkAudio]
-          : undefined
+      loading,
+      ready,
+      inProgress: loading,
+      status: upgradeRequired
+        ? 'subscription_upgrade_required'
+        : stoppedResponse
+          ? 'stopped'
+          : loading
+            ? 'generating'
+            : ready
+              ? 'ready'
+              : 'idle',
+      response: responseText ? responseText.slice(0, 4000) : undefined,
+      images: images.length > 0 ? images.slice(0, 12) : undefined,
+      videos: videos.length > 0 ? videos.slice(0, 12) : undefined,
+      audio: audio.length > 0 ? audio.slice(0, 12) : undefined,
+      submitReady: Boolean(submitNode),
+      submitLabel: submitNode ? describeButton(submitNode).label : undefined,
+      stopVisible: Boolean(stopNode),
+      stopLabel: stopNode ? describeButton(stopNode).label : undefined,
+      stopped: stoppedResponse,
+      nextAction: loading ? 'check_result' : undefined,
+      ...(upgradeRequired ? { error: 'subscription_upgrade_required' } : {}),
+      ...(stoppedResponse ? { error: 'response_stopped' } : {}),
     };
   })()`;
 
@@ -1109,7 +1383,7 @@ const checkResponseStatus = async (
     tabId
   );
   if (!result) {
-    return { loading: true, error: 'No response data' };
+    return { loading: true, inProgress: true, status: 'unknown', error: 'No response data' };
   }
   return result;
 };
@@ -1487,13 +1761,16 @@ const run = async () => {
     : input;
 
   if (input.action === 'check_status') {
-    const recoveredTarget = input.windowId ? undefined : await resolveGeminiWindowTarget();
-    const targetWindowId = input.windowId || recoveredTarget?.windowId;
-    const targetTabId =
-      (typeof input.tabId === 'number' ? input.tabId : undefined) || recoveredTarget?.tabId;
+    const targetWindowId = input.windowId;
+    const targetTabId = typeof input.tabId === 'number' ? input.tabId : undefined;
+    if (typeof targetTabId !== 'number') {
+      throw new Error(
+        'Unable to resolve Gemini tab for check_status. Provide tabId explicitly or run open first.'
+      );
+    }
     if (!targetWindowId) {
       throw new Error(
-        'Unable to resolve Gemini window for check_status. Provide windowId/tabId or run open first.'
+        'Unable to resolve Gemini window for check_status. Provide windowId explicitly or run open first.'
       );
     }
 
@@ -1503,7 +1780,7 @@ const run = async () => {
       success: true,
       action: input.action,
       windowId: targetWindowId,
-      ...(typeof targetTabId === 'number' ? { tabId: String(targetTabId) } : {}),
+      tabId: String(targetTabId),
       data,
     };
 
@@ -1525,12 +1802,12 @@ const run = async () => {
   const nav: NavigationResult = shouldNavigate
     ? await navigateTo(targetUrl, navInput, 'Open Gemini')
     : (() => {
-        if (!navInput.windowId) {
-          throw new Error('windowId is required when skipping navigation.');
+        if (!navInput.windowId || typeof navInput.tabId !== 'number') {
+          throw new Error('tabId or windowId is required when skipping navigation.');
         }
         return {
           windowId: navInput.windowId,
-          ...(typeof navInput.tabId === 'number' ? { tabId: navInput.tabId } : {}),
+          tabId: navInput.tabId,
           url: targetUrl,
         };
       })();
@@ -1588,7 +1865,8 @@ const run = async () => {
       const responseResult = await waitForResponse(
         nav.windowId,
         navInput.responseTimeoutMs,
-        nav.tabId
+        nav.tabId,
+        'text'
       );
       data = { ...data, ...responseResult };
     }
@@ -1679,7 +1957,8 @@ const run = async () => {
           const responseResult = await waitForResponse(
             nav.windowId,
             navInput.responseTimeoutMs,
-            nav.tabId
+            nav.tabId,
+            'text'
           );
           data = { ...data, ...responseResult };
         }
@@ -1702,7 +1981,8 @@ const run = async () => {
         const responseResult = await waitForResponse(
           nav.windowId,
           navInput.responseTimeoutMs,
-          nav.tabId
+          nav.tabId,
+          'text'
         );
         data = { ...data, ...responseResult };
       }
@@ -1725,6 +2005,11 @@ const run = async () => {
       ? navInput.prompt
       : `${prefix} ${navInput.prompt}`;
 
+    const freshChatResult = await openNewChat(nav.windowId, nav.tabId).catch(() => ({
+      clicked: false,
+    }));
+    await sleep(700);
+
     const sendResult = await sendPrompt(
       nav.windowId,
       generationPrompt,
@@ -1734,13 +2019,23 @@ const run = async () => {
       nav.tabId
     );
     ensurePromptSent(navInput.action, sendResult);
-    data = { ...sendResult };
+    data = {
+      ...(freshChatResult && typeof freshChatResult === 'object'
+        ? { newChat: freshChatResult }
+        : {}),
+      ...sendResult,
+    };
 
     if (navInput.waitForResponse) {
       const responseResult = await waitForResponse(
         nav.windowId,
         navInput.responseTimeoutMs,
-        nav.tabId
+        nav.tabId,
+        navInput.action === 'generate_video'
+          ? 'video'
+          : navInput.action === 'generate_audio'
+            ? 'audio'
+            : 'image'
       );
       data = { ...data, ...responseResult };
     }

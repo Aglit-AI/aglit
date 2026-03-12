@@ -33,7 +33,7 @@ export const grokImagineSubmissionLooksStarted = (
   const baselineText = normalizeForMatch(baseline.inputText || '');
   const currentText = normalizeForMatch(current.inputText || '');
   if (!currentText) {
-    return true;
+    return baseline.inputLength > 0 && current.inputLength === 0;
   }
   if (currentText.includes(promptNeedle)) {
     return false;

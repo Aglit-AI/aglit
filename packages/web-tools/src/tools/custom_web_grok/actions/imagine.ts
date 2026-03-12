@@ -54,6 +54,7 @@ type ImagineDeps = {
     windowId: string;
     imagineType: ImagineType;
     timeoutMs: number;
+    allowStatusWithoutProgress?: boolean;
   }) => Promise<unknown>;
   guessDownloadFileName: (args: { url: string; imagineType: ImagineType }) => string;
   downloadFileToSession: (args: {
@@ -88,12 +89,14 @@ export const runImagineAction = async (
   const startScreenshotPath =
     startView?.screenshotPath ??
     (await deps.captureStartImage(nav.appId, 'Grok imagine: start image'));
-  const started = await deps.startImagine({ windowId: nav.windowId, prompt, imagineType });
-  ensureImagineStarted(started);
+  const started = ensureImagineStarted(
+    await deps.startImagine({ windowId: nav.windowId, prompt, imagineType })
+  );
   const result = await deps.waitForImagineResult({
     windowId: nav.windowId,
     imagineType,
     timeoutMs: input.generationTimeoutMs,
+    allowStatusWithoutProgress: started.confirmed === true,
   });
   ensureImagineResult(result, input.generationTimeoutMs);
 
@@ -110,13 +113,14 @@ export const runImagineAction = async (
   const resultScreenshotPath =
     resultView?.screenshotPath ??
     (await deps.captureStartImage(nav.appId, 'Grok imagine: result image (post-generation)'));
+  const canonicalStartScreenshotPath = startScreenshotPath ?? resultScreenshotPath;
 
   return {
     data: {
       action: 'imagine',
       imagineType,
       navScreenshotPath: nav.screenshotPath,
-      startScreenshotPath,
+      startScreenshotPath: canonicalStartScreenshotPath,
       startImage,
       started,
       result,
@@ -125,6 +129,6 @@ export const runImagineAction = async (
       playback,
       resultScreenshotPath,
     },
-    canonicalScreenshotPath: startScreenshotPath,
+    canonicalScreenshotPath: canonicalStartScreenshotPath,
   };
 };

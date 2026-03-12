@@ -103,13 +103,7 @@ const normalizeBrowserTargetIdentifiers = (
   const normalized = { ...input };
   const windowId =
     typeof normalized.windowId === 'string' ? toTrimmedIdentifier(normalized.windowId) : undefined;
-  let tabId = parseTabId(normalized.tabId);
-
-  // Legacy callers sometimes stuffed tab IDs into windowId. For web tools, promote that
-  // numeric identifier into tabId and stop overloading window targets.
-  if (tabId === undefined && windowId && /^\d+$/.test(windowId)) {
-    tabId = Number(windowId);
-  }
+  const tabId = parseTabId(normalized.tabId);
 
   if (windowId) {
     normalized.windowId = windowId;
@@ -132,9 +126,9 @@ type ResolveToolInputOptions = {
 export const resolveToolInput = (
   options: ResolveToolInputOptions = {}
 ): Record<string, unknown> => {
-  const context = parseContextEnv();
-  const cli = parseCliArgs();
-  const resolved = normalizeBrowserTargetIdentifiers({ ...context, ...cli });
+  const context = normalizeBrowserTargetIdentifiers(parseContextEnv());
+  const cli = normalizeBrowserTargetIdentifiers(parseCliArgs());
+  const resolved = { ...context, ...cli } as Record<string, unknown>;
   const requireAction = options.requireAction ?? true;
   if (requireAction) {
     const action = toTrimmedIdentifier(resolved.action);

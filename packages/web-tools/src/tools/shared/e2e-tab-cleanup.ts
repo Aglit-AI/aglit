@@ -1,6 +1,9 @@
 type BrowserTabSnapshot = {
   tabId?: number;
   tabIndex?: number;
+  url?: string;
+  title?: string;
+  active?: boolean;
 };
 
 type BrowserToolHarness = {
@@ -132,8 +135,19 @@ const extractTabsFromListResult = (result: unknown): BrowserTabSnapshot[] => {
     .map((tab: any) => ({
       tabId: ensureNumericTabId(tab.tabId),
       tabIndex:
-        typeof tab.index === 'number' && Number.isFinite(tab.index) ? Math.trunc(tab.index) : undefined,
+        typeof tab.index === 'number' && Number.isFinite(tab.index)
+          ? Math.trunc(tab.index)
+          : undefined,
+      url: typeof tab.url === 'string' ? tab.url : undefined,
+      title: typeof tab.title === 'string' ? tab.title : undefined,
+      active: tab.active === true,
     }));
+};
+
+const isBlankTabUrl = (url: string | undefined): boolean => {
+  if (typeof url !== 'string') return false;
+  const normalized = url.trim().toLowerCase();
+  return normalized === 'about:blank' || normalized.startsWith('about:blank#');
 };
 
 const listTabs = async (
@@ -207,7 +221,9 @@ export const cleanupTrackedBrowserTabs = async (params: {
     const observedTabIds = tracker.touchedTabIdsByWindowId.get(windowId);
     let tabsToClose: BrowserTabSnapshot[] = [];
     if (tabs.length > 0 && observedTabIds && observedTabIds.size) {
-      tabsToClose = tabs.filter(tab => typeof tab.tabId === 'number' && observedTabIds.has(tab.tabId));
+      tabsToClose = tabs.filter(
+        tab => typeof tab.tabId === 'number' && observedTabIds.has(tab.tabId)
+      );
     }
     if (tabs.length > 0 && !tabsToClose.length && tabs.length === 1) {
       tabsToClose = [tabs[0]];
@@ -216,7 +232,26 @@ export const cleanupTrackedBrowserTabs = async (params: {
       tabsToClose = Array.from(observedTabIds).map(tabId => ({ tabId }));
     }
 
+    if (tabs.length > 0) {
+      const blankSideEffectTabs = tabs.filter(tab => {
+        if (typeof tab.tabId !== 'number') return false;
+        if (observedTabIds?.has(tab.tabId)) return false;
+        if (tab.active === true) return false;
+        return isBlankTabUrl(tab.url);
+      });
+      if (blankSideEffectTabs.length > 0) {
+        tabsToClose = tabsToClose.concat(blankSideEffectTabs);
+      }
+    }
+
+    const seenCloseKeys = new Set<string>();
     for (const tab of tabsToClose) {
+      const closeKey =
+        typeof tab.tabId === 'number' ? `tab:${tab.tabId}` : `idx:${tab.tabIndex ?? 'unknown'}`;
+      if (seenCloseKeys.has(closeKey)) {
+        continue;
+      }
+      seenCloseKeys.add(closeKey);
       await closeTab(harness, agentId, sessionId, windowId, tab);
       if (typeof tab.tabId === 'number') {
         closedTabIds.add(tab.tabId);

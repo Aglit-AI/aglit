@@ -9,6 +9,7 @@ type GenerateFromAudioDeps = {
     windowId: string,
     audioPath: string
   ) => Promise<{ selected: boolean; lastError?: string }>;
+  acceptUploadTermsIfPresent: (windowId: string) => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
   waitForSubmitReadyAndClick: (windowId: string, input: any, timeoutMs: number) => Promise<any>;
   buildSubmitBlockedError: (action: any, submitAttempt: any) => string;
@@ -27,9 +28,19 @@ type GenerateFromAudioDeps = {
   ) => Promise<{ songTitle?: string }>;
 };
 
+type GenerateFromAudioInput = {
+  audioPath: string;
+  maxWaitMs?: number;
+  prompt?: string;
+  style?: string;
+  title?: string;
+  lyrics?: string;
+  instrumental?: boolean;
+};
+
 export const runGenerateFromAudioAction = async (
   windowId: string,
-  input: { audioPath: string; maxWaitMs?: number },
+  input: GenerateFromAudioInput,
   deps: GenerateFromAudioDeps
 ) => {
   const core = await runAudioGenerationCore(windowId, input, deps);
@@ -52,7 +63,7 @@ export const runGenerateFromAudioAction = async (
 
 const runAudioGenerationCore = async (
   windowId: string,
-  input: { audioPath: string; maxWaitMs?: number },
+  input: GenerateFromAudioInput,
   deps: GenerateFromAudioDeps
 ) => {
   const prepared = deps.maybeCompressAudioForUpload(input.audioPath);
@@ -62,6 +73,7 @@ const runAudioGenerationCore = async (
     throw new Error(
       `Failed to select audio input file on Suno create page. Error: ${selected.lastError || 'unknown'}`
     );
+  await deps.acceptUploadTermsIfPresent(windowId);
   await deps.sleep(800);
   const submitAttempt = await deps.waitForSubmitReadyAndClick(windowId, input, 20000);
   if (!submitAttempt.submitted)

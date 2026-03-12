@@ -62,6 +62,28 @@ describe('web tool runtime wrapper', () => {
     expect(result.tabId).toBe('644907453');
   });
 
+  it('compacts large payloads by default and writes full output to a file', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'imagine',
+      windowId: 'window-123',
+      tabId: '644907453',
+      data: {
+        downloadedResult: { filePath: '/tmp/generated-image.png', fileName: 'generated-image.png' },
+        debugArtifacts: {
+          huge: 'x'.repeat(6000),
+        },
+      },
+    });
+
+    expect(result.windowId).toBe('window-123');
+    expect(result.tabId).toBe('644907453');
+    expect((result as any).downloadedFilePath).toBe('/tmp/generated-image.png');
+    expect((result as any).data).toBeUndefined();
+    expect((result as any).outputFile?.absolutePath).toBeTruthy();
+    expect(fs.existsSync((result as any).outputFile.absolutePath)).toBe(true);
+  });
+
   it('includes child-tool errors and continuation hint on failure', async () => {
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
       os.tmpdir(),
@@ -82,12 +104,12 @@ describe('web tool runtime wrapper', () => {
       error: 'Navigation failed.',
     });
 
-    expect((result as any).windowId).toBe('window-abc');
+    expect((result as any).windowId).toBeUndefined();
     expect(result.tabId).toBeUndefined();
     expect(Array.isArray(result.childToolErrors)).toBe(true);
     expect(result.childToolErrors?.[0]?.toolName).toBe('p1_browser');
     expect(String(result.error)).toContain('Child tool failure:');
-    expect(result.continuationHint).toContain('windowId="window-abc"');
+    expect(result.continuationHint).toContain('current browser page first');
     expect(result.recoveryContextFile?.absolutePath).toBeTruthy();
     const raw = fs.readFileSync(result.recoveryContextFile!.absolutePath, 'utf8');
     const persisted = JSON.parse(raw) as {
@@ -98,7 +120,7 @@ describe('web tool runtime wrapper', () => {
       observedToolNames?: string[];
       customToolId?: string;
     };
-    expect(persisted.windowId).toBe('window-abc');
+    expect(persisted.windowId).toBeUndefined();
     expect(persisted.tabId).toBeUndefined();
     expect(persisted.lastFailedCall?.toolName).toBe('p1_browser');
     expect((persisted.recentToolCalls || []).length).toBeGreaterThan(0);
@@ -200,7 +222,7 @@ describe('web tool runtime wrapper', () => {
     expect(String(result.continuationHint || '')).not.toContain('browser-953f47e9');
   });
 
-  it('preserves caller-provided windowId when explicitly provided', async () => {
+  it('does not fallback to caller-provided windowId when not explicitly returned', async () => {
     process.env.CUSTOM_TOOL_ID = 'custom_web_meshy_ai';
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
       os.tmpdir(),
@@ -221,10 +243,10 @@ describe('web tool runtime wrapper', () => {
       error: 'Navigation failed.',
     });
 
-    expect((result as any).windowId).toBe('caller-window-1');
+    expect((result as any).windowId).toBeUndefined();
   });
 
-  it('preserves caller-provided windowId when reuseWindowId=true', async () => {
+  it('does not fallback to caller windowId when reuseWindowId=true and no window is returned', async () => {
     process.env.CUSTOM_TOOL_ID = 'custom_web_meshy_ai';
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
       os.tmpdir(),
@@ -250,10 +272,10 @@ describe('web tool runtime wrapper', () => {
       error: 'Navigation failed.',
     });
 
-    expect((result as any).windowId).toBe('caller-window-2');
+    expect((result as any).windowId).toBeUndefined();
   });
 
-  it('seeds tracked tabId from tool input context for wrapper debugging', async () => {
+  it('does not leak seeded tabId from tool input context when tool output has no tabId', async () => {
     process.env.CONTEXT = JSON.stringify({ tabId: 'seed-tab-abc' });
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
       os.tmpdir(),
@@ -274,7 +296,7 @@ describe('web tool runtime wrapper', () => {
       error: 'Navigation failed.',
     });
 
-    expect(result.tabId).toBe('seed-tab-abc');
+    expect(result.tabId).toBeUndefined();
   });
 
   it('extracts wrapped MCP tool errors and treats them as failures', () => {
@@ -301,5 +323,30 @@ describe('web tool runtime wrapper', () => {
     expect(() => assertToolResultSucceeded(wrappedError)).toThrow(
       'Navigation blocked by browser profile restrictions.'
     );
+  });
+
+  it('requires tabId for tab-scoped p1_browser actions', async () => {
+    await expect(
+      runTool({
+        toolName: 'p1_browser',
+        args: { action: 'execute_javascript', code: '1+1' },
+        reason: 'Tab-required action without target',
+      })
+    ).rejects.toThrow('tabId is required for p1_browser action "execute_javascript"');
+  });
+
+  it('does not allow windowId-only fallback for tab-scoped p1_browser actions', async () => {
+    process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
+      os.tmpdir(),
+      `missing-ipc-${Date.now()}-${Math.random().toString(16).slice(2)}.json`
+    );
+
+    await expect(
+      runTool({
+        toolName: 'p1_browser',
+        args: { action: 'execute_javascript', windowId: '644943129', code: '1+1' },
+        reason: 'Window-only target for tab-scoped action',
+      })
+    ).rejects.toThrow('tabId is required for p1_browser action "execute_javascript"');
   });
 });

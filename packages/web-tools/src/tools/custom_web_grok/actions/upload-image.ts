@@ -4,10 +4,7 @@ type PrepareStartImage = (args: {
   startImageFilePath?: string;
 }) => Promise<{ filePath: string } | null>;
 
-type UploadStartImage = (args: {
-  windowId: string;
-  filePath: string;
-}) => Promise<Record<string, unknown>>;
+type UploadStartImage = (args: { windowId: string; filePath: string }) => Promise<unknown>;
 
 export const runUploadImageAction = async (
   windowId: string,

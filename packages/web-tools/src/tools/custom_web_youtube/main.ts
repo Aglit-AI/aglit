@@ -14,7 +14,7 @@ import { runPlayAction } from './actions/play';
 import { runGetTranscriptionAction } from './actions/get-transcription';
 import { runGoogleLoginAssistAction } from './actions/google-login-assist';
 
-type YoutubeAction = YoutubeToolInput['action'] | 'google_login_assist';
+type YoutubeAction = YoutubeToolInput['action'] | 'google_login_assist' | 'list_watch_history';
 
 type CaptionEntry = {
   timestamp: string;
@@ -107,13 +107,15 @@ const safeStringify = (value: unknown) =>
     2
   );
 
-type NormalizedInput = YoutubeToolInput & {
+type NormalizedInput = Omit<YoutubeToolInput, 'action'> & {
   action: YoutubeAction;
   waitMs: number;
   returnView: boolean;
   videoUrl?: string;
   videoId?: string;
   continueUrl?: string;
+  limit: number;
+  page: number;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -124,12 +126,15 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'play',
     'get_transcription',
     'google_login_assist',
+    'list_watch_history',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
 
   const waitMs = parseNumber(raw.waitMs);
+  const limit = parseNumber((raw as any).limit);
+  const page = parseNumber((raw as any).page);
 
   return {
     action,
@@ -142,6 +147,8 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     displayNumber: parseNumber(raw.displayNumber),
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
     returnView: parseBoolean(raw.returnView) ?? false,
+    limit: limit && limit > 0 ? Math.min(Math.floor(limit), 50) : 20,
+    page: page && page > 0 ? Math.floor(page) : 1,
   };
 };
 
@@ -501,6 +508,86 @@ const clickFirstVideo = async (windowId: string) => {
 })()`;
 
   return runBrowserScript(windowId, script, 'Play first YouTube result');
+};
+
+const listWatchHistory = async (
+  windowId: string,
+  page: number,
+  limit: number
+): Promise<YoutubeToolOutput['data']> => {
+  const safePage = Math.max(1, page);
+  const safeLimit = Math.max(1, Math.min(limit, 50));
+  const offset = (safePage - 1) * safeLimit;
+  const needed = offset + safeLimit;
+  const script = `(() => {
+  const maxItems = ${needed};
+  const pageOffset = ${offset};
+  const pageSize = ${safeLimit};
+  const items = [];
+  const seen = new Set();
+  const isDuration = (value) => /^\\d{1,2}:\\d{2}(?::\\d{2})?$/.test((value || '').trim());
+  const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+  const getTitle = (anchor) => {
+    if (!anchor) return '';
+    const attrTitle = normalizeText(anchor.getAttribute('title') || '');
+    const ariaLabel = normalizeText(anchor.getAttribute('aria-label') || '');
+    const text = normalizeText(anchor.textContent || '');
+    const candidates = [attrTitle, ariaLabel, text].filter(Boolean);
+    for (const c of candidates) {
+      if (!isDuration(c)) return c;
+    }
+    return '';
+  };
+
+  const collect = () => {
+    const anchors = Array.from(
+      document.querySelectorAll(
+        'ytd-video-renderer a#video-title, ytd-rich-item-renderer a#video-title, a#video-title, a[href*="/watch?v="]'
+      )
+    );
+    for (const anchor of anchors) {
+      const href = anchor.getAttribute('href') || '';
+      if (!href.includes('/watch')) continue;
+      const absUrl = href.startsWith('http') ? href : ('https://www.youtube.com' + href);
+      if (seen.has(absUrl)) continue;
+      const title = getTitle(anchor);
+      if (!title) continue;
+      seen.add(absUrl);
+      items.push({ title, url: absUrl });
+      if (items.length >= maxItems) break;
+    }
+  };
+
+  let attempts = 0;
+  while (items.length < maxItems && attempts < 12) {
+    collect();
+    if (items.length >= maxItems) break;
+    window.scrollBy(0, Math.max(window.innerHeight * 1.5, 900));
+    attempts += 1;
+  }
+  collect();
+  return items.slice(pageOffset, pageOffset + pageSize);
+})()`;
+
+  const result = await runBrowserScript(windowId, script, 'List YouTube watch history');
+  const records = Array.isArray(result)
+    ? result
+        .map(entry =>
+          entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {}
+        )
+        .map(entry => ({
+          title: parseString(entry.title),
+          url: parseString(entry.url),
+        }))
+        .filter(entry => Boolean(entry.title) && Boolean(entry.url))
+    : [];
+
+  return {
+    page: String(safePage),
+    limit: String(safeLimit),
+    count: String(records.length),
+    watchHistory: safeStringify(records),
+  };
 };
 
 const formatSeconds = (seconds: number): string => {
@@ -1003,6 +1090,8 @@ const run = async () => {
       input.continueUrl || BASE_URL,
       runGoogleLoginAssist
     );
+  } else if (input.action === 'list_watch_history') {
+    data = await listWatchHistory(nav.windowId, input.page, input.limit);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture YouTube view') : undefined;

@@ -2,7 +2,7 @@ type StartImagine = (args: {
   windowId: string;
   prompt: string;
   imagineType: 'image' | 'video';
-}) => Promise<Record<string, unknown>>;
+}) => Promise<unknown>;
 
 export const runSubmitPromptAction = async (
   windowId: string,

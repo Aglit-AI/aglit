@@ -320,7 +320,7 @@ const navigateTo = async (
 
   return {
     windowId,
-    tabId: parseIdentifier(navResult.tabId) || resolvedNavWindowId || windowId,
+    tabId: parseIdentifier(navResult.tabId),
     appId: navResult.appId,
     url: navResult.url || url,
     title: navResult.title,
@@ -1349,7 +1349,7 @@ const run = async () => {
     ...data,
     logs: logs.join('\n'),
     windowId: nav.windowId,
-    tabId: nav.tabId || nav.windowId,
+    tabId: nav.tabId,
   };
 
   const output: GmailToolOutput & { data?: Record<string, string>; debugHint?: string } = {

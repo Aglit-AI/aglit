@@ -51,14 +51,15 @@ type ViewSummary = {
 const BASE_URL = 'https://suno.com';
 const DEFAULT_WAIT_MS = 1200;
 const NAVIGATION_TIMEOUT_MS = 8000;
-// Keep tool calls bounded but generous: web UIs and extension bridges can be slow.
-const NAVIGATION_TOOL_TIMEOUT_MS = 60000;
+// Fail fast so agents can recover on the live page instead of sitting inside the custom tool.
+const NAVIGATION_TOOL_TIMEOUT_MS = 20000;
 // Login/account-assist actions should fail fast so recovery can continue.
 const LOGIN_ASSIST_MAX_ATTEMPTS = 2;
 const AUDIO_UPLOAD_SELECT_TIMEOUT_MS = 10000;
 const AUDIO_UPLOAD_SELECTOR_BUDGET_MS = 25000;
 const AUDIO_UPLOAD_MAX_SELECTOR_ATTEMPTS = 3;
 let lastRequestedAction: SunoAction | 'unknown' = 'unknown';
+let activeSunoTabId: number | undefined;
 
 type BrowserTabSummary = {
   url?: string;
@@ -103,11 +104,35 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
+const isMissingTabTargetError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error || '');
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes('no tab with id') ||
+    normalized.includes('tab not found') ||
+    normalized.includes('invalid tab id') ||
+    normalized.includes('target closed') ||
+    normalized.includes('no tab available')
+  );
+};
+
 const buildBrowserTargetArgs = (
   windowId: string,
   tabId?: number
-): { windowId: string; tabId?: number } =>
-  typeof tabId === 'number' && Number.isFinite(tabId) ? { windowId, tabId } : { windowId };
+): { windowId: string; tabId: number } => {
+  const explicitTabId =
+    typeof tabId === 'number' && Number.isFinite(tabId) ? Math.trunc(tabId) : undefined;
+  const resolvedTabId =
+    typeof explicitTabId === 'number'
+      ? explicitTabId
+      : typeof activeSunoTabId === 'number' && Number.isFinite(activeSunoTabId)
+        ? activeSunoTabId
+        : undefined;
+  if (typeof resolvedTabId !== 'number' || !Number.isFinite(resolvedTabId)) {
+    throw new Error('Missing tabId for browser target.');
+  }
+  return { windowId, tabId: resolvedTabId };
+};
 
 const normalizeUrlForTabMatch = (value?: string): string => {
   if (!value) return '';
@@ -240,6 +265,7 @@ type NormalizedInput = SunoToolInput & {
   waitMs: number;
   returnView: boolean;
   downloadFileName?: string;
+  tabId?: number;
   audioPath?: string;
   maxWaitMs?: number;
   maxResults?: number;
@@ -289,6 +315,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     songId: parseString(raw.songId),
     continueUrl: parseString((raw as any).continueUrl),
     forceRelogin: parseBoolean((raw as any).forceRelogin) ?? false,
+    tabId: parseTabId((raw as any).tabId) ?? parseTabId((raw as any).tab_id),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as SunoToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -322,44 +349,79 @@ const navigateTo = async (
         }
       : {};
   let navResponse: unknown;
-  try {
+  const hasPinnedTarget = Boolean(input.windowId || typeof input.tabId === 'number');
+  if (!hasPinnedTarget) {
     navResponse = await runTool({
       toolName: 'p1_browser',
       args: {
-        action: 'navigate',
+        action: 'open_tab',
         url,
-        timeout_ms: NAVIGATION_TIMEOUT_MS,
         openInBackground: true,
         background: true,
         active: false,
-        ...trackedTarget,
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
       },
-      reason,
+      reason: `${reason}: open dedicated Suno tab`,
       timeoutMs: 90000,
     });
-  } catch (error) {
-    if (allowTimeout && isTimeoutError(error)) {
-      return {
-        windowId: input.windowId || 'pending',
-        url,
-      };
+  } else {
+    try {
+      navResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'navigate',
+          url,
+          timeout_ms: NAVIGATION_TIMEOUT_MS,
+          openInBackground: true,
+          background: true,
+          active: false,
+          ...trackedTarget,
+          ...(input.browserType ? { browserType: input.browserType } : {}),
+          ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason,
+        timeoutMs: 90000,
+      });
+    } catch (error) {
+      if (isMissingTabTargetError(error)) {
+        navResponse = await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'navigate',
+            url,
+            timeout_ms: NAVIGATION_TIMEOUT_MS,
+            openInBackground: true,
+            background: true,
+            active: false,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+          },
+          reason: `${reason}: recover from stale tab target`,
+          timeoutMs: 90000,
+        });
+      } else if (allowTimeout && isTimeoutError(error)) {
+        return {
+          windowId: input.windowId || 'pending',
+          url,
+        };
+      }
+      throw error;
     }
-    throw error;
   }
 
   const navResult = unwrapToolResult(navResponse) || {};
+  const navTabId = parseTabId((navResult as any)?.tabId) ?? input.tabId;
   const windowId = navResult.windowId || input.windowId;
   if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
+    throw new Error('Browser target missing after navigation (tabId/windowId unavailable).');
   }
-  const navTabId = parseTabId((navResult as any)?.tabId);
-  const tabs = await listBrowserTabs(windowId);
-  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
-    preferNewestMatch: !Object.keys(trackedTarget).length,
-  });
-  const tabId = navTabId ?? trackedTab?.tabId;
+  const tabId = navTabId;
+  if (typeof tabId !== 'number') {
+    throw new Error('Suno navigation did not resolve a target tab.');
+  }
+  activeSunoTabId = tabId;
 
   let resolvedUrl = navResult.url || url;
   let resolvedTitle = navResult.title;
@@ -381,7 +443,7 @@ const navigateTo = async (
         openInBackground: true,
         background: true,
         active: false,
-        ...buildBrowserTargetArgs(windowId),
+        ...buildBrowserTargetArgs(windowId, tabId),
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
       },
@@ -401,7 +463,7 @@ const navigateTo = async (
 
   return {
     windowId,
-    ...(typeof tabId === 'number' ? { tabId } : {}),
+    tabId,
     appId: navResult.appId,
     url: resolvedUrl,
     title: resolvedTitle,
@@ -541,30 +603,6 @@ const getPageInfo = async (
     // Ignore page info failures.
   }
   return {};
-};
-
-const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> => {
-  try {
-    const response = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'list_tabs', windowId },
-      reason: 'List browser tabs for Suno login assist',
-      timeoutMs: 60000,
-    });
-    const result = unwrapToolResult(response) || {};
-    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
-    return tabs
-      .filter((tab: any) => tab && typeof tab === 'object')
-      .map((tab: any) => ({
-        url: parseString(tab.url),
-        title: parseString(tab.title),
-        active: tab.active === true || tab.isActive === true,
-        tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
-        index: typeof tab.index === 'number' ? tab.index : undefined,
-      }));
-  } catch {
-    return [];
-  }
 };
 
 const getUrlHost = (value?: string): string => {
@@ -1547,27 +1585,8 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
     titleFieldLabel: null
   };
 
-  const collectRoots = (startNode = document) => {
-    const roots = [startNode];
-    const seen = new Set();
-    for (let i = 0; i < roots.length; i += 1) {
-      const root = roots[i];
-      let elements = [];
-      try {
-        elements = Array.from(root.querySelectorAll ? root.querySelectorAll('*') : []);
-      } catch {
-        elements = [];
-      }
-      for (const el of elements) {
-        const sr = el && typeof el === 'object' ? el.shadowRoot : null;
-        if (sr && !seen.has(sr)) {
-          seen.add(sr);
-          roots.push(sr);
-        }
-      }
-    }
-    return roots;
-  };
+  // Keep selector walks lightweight so extension-based execute_javascript does not time out.
+  const collectRoots = (startNode = document) => [startNode];
 
   const lower = (value) => String(value || '').trim().toLowerCase();
   const compact = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
@@ -1629,6 +1648,37 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
     if (Number(style.opacity || '1') === 0) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
+  };
+
+  const isEditableField = (el) => {
+    if (!el || !isVisible(el)) return false;
+    if (el instanceof HTMLInputElement) {
+      const type = lower(el.type || 'text');
+      if (
+        type === 'checkbox' ||
+        type === 'radio' ||
+        type === 'file' ||
+        type === 'hidden' ||
+        type === 'button' ||
+        type === 'submit' ||
+        type === 'reset'
+      ) {
+        return false;
+      }
+      return !el.disabled && !el.readOnly;
+    }
+    if (el instanceof HTMLTextAreaElement) {
+      return !el.disabled && !el.readOnly;
+    }
+    if (el.isContentEditable) {
+      return true;
+    }
+    const role = lower(el.getAttribute?.('role'));
+    if (role === 'textbox') {
+      const contentEditable = lower(el.getAttribute?.('contenteditable'));
+      return contentEditable === 'true';
+    }
+    return false;
   };
 
   const all = (selector) => {
@@ -1794,7 +1844,7 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
     formRoot,
     'textarea, input[type="text"], input:not([type]), [contenteditable="true"], [role="textbox"]'
   ).filter(el => {
-    if (!isVisible(el)) return false;
+    if (!isEditableField(el)) return false;
     const label = lower(getFieldLabel(el));
     if (!label) return true;
     if (label.includes('search')) return false;
@@ -1805,7 +1855,7 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
   const globalFieldCandidates = all(
     'textarea, input[type="text"], input:not([type]), [contenteditable="true"], [role="textbox"]'
   ).filter(el => {
-    if (!isVisible(el)) return false;
+    if (!isEditableField(el)) return false;
     const label = lower(getFieldLabel(el));
     if (!label) return true;
     if (label.includes('search')) return false;
@@ -2556,6 +2606,38 @@ const selectAudioInputFile = async (
   return { selected: false, lastError };
 };
 
+const acceptUploadTermsIfPresent = async (windowId: string): Promise<boolean> => {
+  const script = `(() => {
+  const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const isVisible = el => {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+  for (const button of buttons) {
+    if (!isVisible(button)) continue;
+    const label = normalize((button.textContent || '') + ' ' + (button.getAttribute?.('aria-label') || ''));
+    if (!label) continue;
+    if (label.includes('agree to terms') || label === 'agree') {
+      try {
+        button.click();
+        return true;
+      } catch {}
+    }
+  }
+  return false;
+})()`;
+  try {
+    const result = await runBrowserScript(windowId, script, 'Accept Suno upload terms if shown');
+    return result === true;
+  } catch {
+    return false;
+  }
+};
+
 const waitForSongResult = async (
   windowId: string,
   maxWaitMs: number,
@@ -3067,6 +3149,7 @@ const downloadAudio = async (
 };
 
 const run = async () => {
+  activeSunoTabId = undefined;
   resetWebToolRuntimeState();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
@@ -3111,11 +3194,20 @@ const run = async () => {
   } else if (input.action === 'generate_from_audio') {
     const result = await runGenerateFromAudioAction(
       nav.windowId,
-      { audioPath: input.audioPath || '', maxWaitMs: input.maxWaitMs },
+      {
+        audioPath: input.audioPath || '',
+        maxWaitMs: input.maxWaitMs,
+        prompt: input.prompt,
+        style: input.style,
+        title: input.title,
+        lyrics: input.lyrics,
+        instrumental: input.instrumental,
+      },
       {
         maybeCompressAudioForUpload,
         collectVisibleSongIds,
         selectAudioInputFile,
+        acceptUploadTermsIfPresent,
         sleep,
         waitForSubmitReadyAndClick,
         buildSubmitBlockedError,
@@ -3215,6 +3307,7 @@ const run = async () => {
 run().catch(error => {
   console.error('[custom_web_suno] Failed:', error);
   const errorMessage = error instanceof Error ? error.message : String(error);
+  const loweredErrorMessage = errorMessage.toLowerCase();
   const errorStack = error instanceof Error ? error.stack : undefined;
   const rawInput = (() => {
     try {
@@ -3232,11 +3325,12 @@ run().catch(error => {
       errorDetails: JSON.stringify({
         message: errorMessage,
         stack: errorStack,
-        hint: errorMessage.includes('IPC config not found')
+        hint: loweredErrorMessage.includes('ipc config not found')
           ? 'The desktop app may not be running. Ensure Aglit AI is running before using this tool.'
-          : errorMessage.includes('windowId missing')
-            ? 'Browser navigation failed. The browser may not have opened correctly.'
-            : errorMessage.includes('prompt or lyrics')
+          : loweredErrorMessage.includes('windowid missing') ||
+              loweredErrorMessage.includes('target missing after navigation')
+            ? 'Browser navigation failed. The browser target was not resolved.'
+            : loweredErrorMessage.includes('prompt or lyrics')
               ? 'You must provide either a prompt or lyrics to generate a song.'
               : 'An unexpected error occurred. Check the error message for details.',
       }),

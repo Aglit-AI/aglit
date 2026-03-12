@@ -41,6 +41,36 @@ function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
+function parseJsonPayload(text: string): any {
+  const cleaned = stripExecutionIdSuffix(text).trim();
+  const tryParse = (candidate: string): any | undefined => {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct !== undefined) return direct;
+
+  const firstObj = cleaned.indexOf('{');
+  const lastObj = cleaned.lastIndexOf('}');
+  if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
+    const objectParsed = tryParse(cleaned.slice(firstObj, lastObj + 1));
+    if (objectParsed !== undefined) return objectParsed;
+  }
+
+  const firstArr = cleaned.indexOf('[');
+  const lastArr = cleaned.lastIndexOf(']');
+  if (firstArr !== -1 && lastArr !== -1 && lastArr > firstArr) {
+    const arrayParsed = tryParse(cleaned.slice(firstArr, lastArr + 1));
+    if (arrayParsed !== undefined) return arrayParsed;
+  }
+
+  throw new SyntaxError(`Unable to parse JSON payload: ${cleaned.slice(0, 180)}`);
+}
+
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
   const rawContent = result.rawResult?.content?.[0];
   let textToParse = '';
@@ -49,11 +79,16 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   } else {
     textToParse = result.response;
   }
-  const parsed = JSON.parse(stripExecutionIdSuffix(textToParse));
+  let parsed: any;
+  try {
+    parsed = parseJsonPayload(textToParse);
+  } catch {
+    return stripExecutionIdSuffix(String(textToParse || ''));
+  }
   if (typeof parsed === 'string') {
     const trimmed = stripExecutionIdSuffix(parsed);
     try {
-      return JSON.parse(trimmed);
+      return parseJsonPayload(trimmed);
     } catch {
       return trimmed;
     }
@@ -362,6 +397,17 @@ async function invokeCustomTool(
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
   const parsedResult = unwrapNestedResult(parsed);
+  if (typeof parsedResult === 'string') {
+    const deferredExecutionId = extractToolExecutionId(parsedResult);
+    if (deferredExecutionId) {
+      const deferredResult = await waitForDeferredToolResult(testAgentId, deferredExecutionId);
+      trackBrowserResult(tabCleanupTracker, deferredResult);
+      return deferredResult;
+    }
+    if (/tool .* failed|error|timed out|timeout/i.test(parsedResult)) {
+      throw new Error(parsedResult);
+    }
+  }
   if (parsedResult?.success === false) {
     const errorText =
       typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';

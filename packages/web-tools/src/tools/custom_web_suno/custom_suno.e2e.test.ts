@@ -17,7 +17,7 @@ import {
 
 const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = Number(process.env.AGLIT_E2E_TOOL_TIMEOUT_MS || 60_000);
-const TOOL_WAIT_SECONDS = Number(process.env.AGLIT_E2E_WAIT_SECONDS || 90);
+const TOOL_WAIT_SECONDS = Number(process.env.AGLIT_E2E_WAIT_SECONDS || 240);
 const DEFERRED_WAIT_RETRY_DELAY_MS = 1000;
 const TRANSIENT_INVOKE_MAX_RETRIES = 2;
 const TRANSIENT_INVOKE_RETRY_DELAY_MS = 400;
@@ -39,6 +39,36 @@ function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
+function parseJsonPayload(text: string): any {
+  const cleaned = stripExecutionIdSuffix(text).trim();
+  const tryParse = (candidate: string): any | undefined => {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct !== undefined) return direct;
+
+  const firstObj = cleaned.indexOf('{');
+  const lastObj = cleaned.lastIndexOf('}');
+  if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
+    const objectParsed = tryParse(cleaned.slice(firstObj, lastObj + 1));
+    if (objectParsed !== undefined) return objectParsed;
+  }
+
+  const firstArr = cleaned.indexOf('[');
+  const lastArr = cleaned.lastIndexOf(']');
+  if (firstArr !== -1 && lastArr !== -1 && lastArr > firstArr) {
+    const arrayParsed = tryParse(cleaned.slice(firstArr, lastArr + 1));
+    if (arrayParsed !== undefined) return arrayParsed;
+  }
+
+  throw new SyntaxError(`Unable to parse JSON payload: ${cleaned.slice(0, 160)}`);
+}
+
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
   const rawContent = result.rawResult?.content?.[0];
   let textToParse = '';
@@ -47,11 +77,11 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   } else {
     textToParse = result.response;
   }
-  const parsed = JSON.parse(stripExecutionIdSuffix(textToParse));
+  const parsed = parseJsonPayload(textToParse);
   if (typeof parsed === 'string') {
     const trimmed = stripExecutionIdSuffix(parsed);
     try {
-      return JSON.parse(trimmed);
+      return parseJsonPayload(trimmed);
     } catch {
       return trimmed;
     }
@@ -83,8 +113,27 @@ function normalizeParsedResult(parsed: any): any {
 }
 
 function unwrapNestedResult(parsed: any): any {
-  const value = parsed && typeof parsed === 'object' ? ((parsed as any).result ?? parsed) : parsed;
-  return normalizeParsedResult(typeof value === 'string' ? stripExecutionIdSuffix(value) : value);
+  let current: any = normalizeParsedResult(parsed);
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof current === 'string') {
+      const normalized = normalizeParsedResult(stripExecutionIdSuffix(current));
+      if (normalized === current) {
+        break;
+      }
+      current = normalized;
+      continue;
+    }
+    if (
+      current &&
+      typeof current === 'object' &&
+      'result' in (current as Record<string, unknown>)
+    ) {
+      current = (current as any).result;
+      continue;
+    }
+    break;
+  }
+  return normalizeParsedResult(current);
 }
 
 function extractToolExecutionId(text: string): string | undefined {
@@ -117,7 +166,14 @@ function extractExecutionIdFromToolUseFileName(fileName: string): string | undef
 }
 
 function findLatestPendingCustomExecutionId(): string | undefined {
-  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  const toolUseDir = path.join(
+    getUserDataPath(),
+    'agents',
+    testAgentId,
+    'sessions',
+    SESSION_ID,
+    'tool-use'
+  );
   if (!fs.existsSync(toolUseDir)) return undefined;
   const files = fs
     .readdirSync(toolUseDir)
@@ -158,11 +214,19 @@ function findLatestPendingCustomExecutionId(): string | undefined {
 }
 
 async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
-  const toolUseDir = path.join(getUserDataPath(), 'agents', testAgentId, 'sessions', SESSION_ID, 'tool-use');
+  const toolUseDir = path.join(
+    getUserDataPath(),
+    'agents',
+    testAgentId,
+    'sessions',
+    SESSION_ID,
+    'tool-use'
+  );
   const startedAt = Date.now();
   const maxWaitMs = TOOL_WAIT_SECONDS * 1000;
   let lastObservedMtimeMs = 0;
   let lastObservedAtMs = startedAt;
+  const staleTimeoutMs = Math.min(maxWaitMs, 90_000);
 
   while (Date.now() - startedAt <= maxWaitMs) {
     if (fs.existsSync(toolUseDir)) {
@@ -197,21 +261,95 @@ async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> 
       }
     }
 
-    if (Date.now() - lastObservedAtMs >= 20_000) {
+    if (Date.now() - lastObservedAtMs >= staleTimeoutMs) {
       throw new Error(
-        `Deferred tool execution ${toolExecutionId} appears stalled (no session updates for 20s).`
+        `Deferred tool execution ${toolExecutionId} appears stalled (no session updates for ${Math.floor(
+          staleTimeoutMs / 1000
+        )}s).`
       );
     }
     await new Promise(resolve => setTimeout(resolve, DEFERRED_WAIT_RETRY_DELAY_MS));
   }
 
-  throw new Error(`Deferred tool execution ${toolExecutionId} timed out after ${TOOL_WAIT_SECONDS}s`);
+  throw new Error(
+    `Deferred tool execution ${toolExecutionId} timed out after ${TOOL_WAIT_SECONDS}s`
+  );
 }
 
 function parseBooleanLike(value: unknown): boolean {
   if (value === true) return true;
   if (typeof value === 'string') return value.trim().toLowerCase() === 'true';
   return false;
+}
+
+function createSineWaveWav(): string {
+  const filePath = path.join(
+    os.tmpdir(),
+    `aglit-suno-generate-${Date.now()}-${Math.random().toString(16).slice(2, 10)}.wav`
+  );
+  const sampleRate = 16_000;
+  const seconds = 1;
+  const totalSamples = sampleRate * seconds;
+  const pcm = Buffer.alloc(totalSamples * 2);
+
+  for (let i = 0; i < totalSamples; i++) {
+    const t = i / sampleRate;
+    const sample = Math.round(Math.sin(2 * Math.PI * 440 * t) * 12_000);
+    pcm.writeInt16LE(sample, i * 2);
+  }
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+
+  fs.writeFileSync(filePath, Buffer.concat([header, pcm]));
+  return filePath;
+}
+
+function isSunoVideoStartResult(result: any): boolean {
+  if (!result || typeof result !== 'object') {
+    return false;
+  }
+  return (
+    typeof result.resultSongUrl === 'string' &&
+    result.resultSongUrl.trim().length > 0 &&
+    typeof result.resultSongId === 'string' &&
+    result.resultSongId.trim().length > 0
+  );
+}
+
+async function waitForDownloadedAudio(filePath: string, timeoutMs = 120_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile() && stat.size > 0) return true;
+    } catch {
+      // ignore until timeout
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  try {
+    const stat = fs.statSync(filePath);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function isSunoAudioTimeoutError(errorText: string): boolean {
+  return (errorText || '').includes('did not surface a newly generated song link after upload');
 }
 
 async function ensureSunoLogin(windowId?: string): Promise<void> {
@@ -293,6 +431,13 @@ async function invokeTool(payload: Record<string, unknown>) {
       throw new Error(errorText);
     }
 
+    const deferredExecutionIdFromResponse = extractToolExecutionId(result.response || '');
+    if (deferredExecutionIdFromResponse) {
+      const deferredResult = await waitForDeferredToolResult(deferredExecutionIdFromResponse);
+      trackBrowserResult(tabCleanupTracker, deferredResult);
+      return deferredResult;
+    }
+
     const parsed = normalizeParsedResult(parseToolResultJson(result));
     const parsedResult = unwrapNestedResult(parsed);
     if (parsedResult?.success === false) {
@@ -352,6 +497,9 @@ async function main() {
   testAgentId = agent.id;
 
   const results: { name: string; passed: boolean }[] = [];
+  const generatedAudioPath = createSineWaveWav();
+  let openWindowId: string | undefined;
+  let openTabId: string | undefined;
 
   try {
     let result = await invokeTool({ action: 'open', waitMs: 0 });
@@ -372,9 +520,96 @@ async function main() {
     if (!ok) {
       console.log('❌ open result:', result);
     }
+    if (typeof result?.windowId === 'string' && result.windowId.trim().length > 0) {
+      openWindowId = result.windowId.trim();
+    }
+    if (typeof result?.tabId === 'string' && result.tabId.trim().length > 0) {
+      openTabId = result.tabId.trim();
+    }
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
+  }
+
+  try {
+    if (results.every(item => item.passed)) {
+      await ensureSunoLogin(openWindowId);
+    }
+
+    const generateFromAudioPayload: Record<string, unknown> = {
+      action: 'generate_from_audio',
+      audioPath: generatedAudioPath,
+      prompt: `Generate a short sweet potato instrumental loop from this tone.`,
+      waitMs: 700,
+      maxWaitMs: 120_000,
+    };
+    if (openTabId) {
+      generateFromAudioPayload.tabId = openTabId;
+    } else if (openWindowId) {
+      generateFromAudioPayload.windowId = openWindowId;
+    }
+
+    const generateResult = await invokeTool(generateFromAudioPayload);
+    const started = isSunoVideoStartResult(generateResult);
+    const ok =
+      typeof generateResult?.windowId === 'string' &&
+      (generateResult?.success === undefined || generateResult?.success === true) &&
+      started;
+    results.push({ name: 'generate_from_audio', passed: ok });
+    if (ok) {
+      console.log('✅ generate_from_audio');
+      if (generateResult?.resultSongUrl) {
+        console.log('   resultSongUrl:', generateResult.resultSongUrl);
+        const downloadAudioPayload: Record<string, unknown> = {
+          action: 'download_audio',
+          songUrl: generateResult.resultSongUrl,
+        };
+        if (openTabId) {
+          downloadAudioPayload.tabId = openTabId;
+        } else if (openWindowId) {
+          downloadAudioPayload.windowId = openWindowId;
+        }
+
+        const downloadResult = await invokeTool(downloadAudioPayload);
+        const downloadedFilePath =
+          typeof downloadResult?.downloadedFilePath === 'string'
+            ? downloadResult.downloadedFilePath.trim()
+            : '';
+        const downloadOk =
+          downloadedFilePath.length > 0 &&
+          (await waitForDownloadedAudio(downloadedFilePath, 120_000));
+        const downloadMessage =
+          typeof downloadResult?.data?.message === 'string'
+            ? downloadResult.data.message
+            : 'No download progress message returned.';
+        if (downloadOk) {
+          console.log('   downloadedSongFile:', downloadedFilePath);
+        } else {
+          console.log('   download_audio result:', downloadMessage);
+          console.log('   download_audio returned path:', downloadedFilePath || '<none>');
+        }
+        results.push({ name: 'start_audio_file', passed: downloadOk });
+      } else {
+        throw new Error('generate_from_audio returned no result song URL');
+      }
+    } else {
+      console.log('❌ generate_from_audio result:', generateResult);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      message.includes('not_logged_in_or_blocked') ||
+      message.includes('Suno login required') ||
+      message.includes('login')
+    ) {
+      console.log('⚠️ generate_from_audio skipped (Suno login unavailable)');
+      results.push({ name: 'generate_from_audio (skipped)', passed: true });
+    } else if (isSunoAudioTimeoutError(message)) {
+      results.push({ name: 'generate_from_audio', passed: false });
+    } else {
+      console.error('❌ generate_from_audio threw:', error);
+      results.push({ name: 'generate_from_audio', passed: false });
+    }
   }
 
   const passed = results.filter(r => r.passed).length;

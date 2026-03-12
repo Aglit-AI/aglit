@@ -60,15 +60,33 @@ export const waitForStartImageReady = async (
   await deps.sleep(500);
 };
 
-export const ensureImagineStarted = (started: unknown) => {
+export const ensureImagineStarted = (started: unknown): Record<string, unknown> => {
   if (!started || typeof started !== 'object') {
-    throw new Error('Grok imagine could not confirm prompt submission.');
+    return {
+      started: false,
+      confirmed: false,
+      warning: 'submission_unconfirmed',
+      reason: 'unexpected_submit_response',
+    };
   }
-  if ((started as any).started !== true) {
-    const reason =
-      typeof (started as any).reason === 'string' ? (started as any).reason : 'submit_not_confirmed';
+  const record = started as Record<string, unknown>;
+  if (record.started === true) {
+    return {
+      ...record,
+      confirmed: true,
+    };
+  }
+  const reason = typeof record.reason === 'string' ? record.reason : 'submit_not_confirmed';
+  if (reason === 'not_logged_in_or_blocked' || reason === 'no_prompt_input') {
     throw new Error(`Grok imagine could not start (${reason}).`);
   }
+  return {
+    ...record,
+    started: false,
+    confirmed: false,
+    warning: 'submission_unconfirmed',
+    reason,
+  };
 };
 
 export const ensureImagineResult = (result: unknown, timeoutMs: number) => {
@@ -135,7 +153,12 @@ export const maybePlayVideo = async (
     success: false,
   };
   try {
-    await deps.playVideo(downloadedResult.filePath);
+    await Promise.race([
+      deps.playVideo(downloadedResult.filePath),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('play_video_timeout_after_10000ms')), 10_000)
+      ),
+    ]);
     playback.success = true;
   } catch (error) {
     playback.error = error instanceof Error ? error.message : String(error);

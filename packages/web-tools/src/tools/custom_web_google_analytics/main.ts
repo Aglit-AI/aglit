@@ -561,7 +561,7 @@ const navigateTo = async (
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
-  const tabId = parseIdentifier(navResult.tabId) || windowId;
+  const tabId = parseIdentifier(navResult.tabId);
 
   return {
     windowId,
@@ -575,8 +575,8 @@ const navigateTo = async (
 };
 
 const buildDebugHint = (tabId?: string, windowId?: string): string => {
-  const target = tabId || windowId || 'the active Analytics tab';
-  return `Debug hint: ask always begins with navigation and may open or target a different tab if windowId is omitted. Reuse windowId/tabId ${target} on retries. Do not call list_tabs for recovery; if context is lost, open a fresh Analytics reports URL in background and continue. If progress is unclear, run p1_browser action="query_dom" every 5 seconds on the same tab/window with selector "${ADVISOR_DOM_POLL_SELECTOR}", visibleOnly=true, includeText=true, includeCoordinates=false, limit=${DOM_QUERY_LIMIT}. Prefer the latest line that contains a metric+number (for example: "43 New users").`;
+  const target = tabId || 'the active Analytics tab';
+  return `Debug hint: ask always begins with navigation and may open or target a different tab if tabId is omitted. Reuse tabId ${target} on retries. Do not call list_tabs for recovery; if context is lost, open a fresh Analytics reports URL in background and continue. If progress is unclear, run p1_browser action="query_dom" every 5 seconds on the same tab with selector "${ADVISOR_DOM_POLL_SELECTOR}", visibleOnly=true, includeText=true, includeCoordinates=false, limit=${DOM_QUERY_LIMIT}. Prefer the latest line that contains a metric+number (for example: "43 New users").`;
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {

@@ -266,7 +266,7 @@ const navigateTo = async (
 
   return {
     windowId,
-    tabId: normalizeTabId(navResult.tabId ?? navResult.windowId),
+    tabId: normalizeTabId(navResult.tabId),
     appId: navResult.appId,
     url: navResult.url || url,
     title: navResult.title,

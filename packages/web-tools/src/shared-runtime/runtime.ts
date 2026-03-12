@@ -353,7 +353,7 @@ const callLocalSdkIpc = async (
 type ToolArguments = { x_aglit_ai_tool_reason: string } & Record<string, unknown>;
 
 // Default tool timeout
-const DEFAULT_IPC_TIMEOUT_MS = 60_000;
+const DEFAULT_IPC_TIMEOUT_MS = 20_000;
 const MAX_IPC_TIMEOUT_MS = 5 * 60_000;
 const DEFERRED_POLL_MIN_WAIT_MS = 15_000;
 const DEFERRED_POLL_MAX_WAIT_MS = 90_000;
@@ -423,6 +423,11 @@ export type PersistedWebToolRecoveryContext = {
 };
 
 export type WebToolRecoveryContextFileRef = {
+  sessionPath: string;
+  absolutePath: string;
+};
+
+export type WebToolOutputFileRef = {
   sessionPath: string;
   absolutePath: string;
 };
@@ -587,7 +592,7 @@ const seedExecutionStateFromToolInput = (): void => {
   if (hasSeededExecutionStateFromInput) return;
   hasSeededExecutionStateFromInput = true;
   try {
-    const input = resolveToolInput();
+    const input = resolveToolInput({ requireAction: false });
     const seededWindowIdRaw = toNonEmptyIdentifier((input as Record<string, unknown>).windowId);
     const seededWindowId = isSyntheticBrowserWindowId(seededWindowIdRaw)
       ? undefined
@@ -619,8 +624,28 @@ const isSyntheticBrowserWindowId = (value: unknown): boolean => {
 
 const trackWindowIdFromArgs = (args: Record<string, unknown>): void => {
   setTabId(args.tabId);
-  setWindowId(args.windowId);
 };
+
+const TAB_REQUIRED_BROWSER_ACTIONS = new Set<string>([
+  'execute_javascript',
+  'query_dom',
+  'add_script',
+  'update_script',
+  'start_recording_actions',
+  'stop_recording_actions',
+  'close_tab',
+  'switch_tab',
+  'click',
+  'scroll',
+  'type_text',
+  'view',
+  'view_logs',
+  'select_file',
+  'download_file',
+]);
+
+const browserActionRequiresTabId = (action?: string): boolean =>
+  Boolean(action && TAB_REQUIRED_BROWSER_ACTIONS.has(action));
 
 const extractBrowserTargetFromPayload = (
   payload: unknown
@@ -629,7 +654,17 @@ const extractBrowserTargetFromPayload = (
 
   const queue: unknown[] = [payload];
   const visited = new Set<unknown>();
-  const priorityKeys = ['windowId', 'tabId', 'window', 'windows', 'result', '_meta', 'data'];
+  const priorityKeys = [
+    'targetWindowId',
+    'targetTabId',
+    'windowId',
+    'tabId',
+    'window',
+    'windows',
+    'result',
+    '_meta',
+    'data',
+  ];
   let scanned = 0;
   const maxScanned = 96;
 
@@ -648,12 +683,18 @@ const extractBrowserTargetFromPayload = (
     }
 
     const record = current as Record<string, unknown>;
+    const explicitTargetWindowId = toNonEmptyIdentifier(record.targetWindowId);
+    const explicitTargetTabId = toNonEmptyIdentifier(record.targetTabId);
     const explicitWindowId = toNonEmptyIdentifier(record.windowId);
     const explicitTabId = toNonEmptyIdentifier(record.tabId);
-    if (explicitWindowId || explicitTabId) {
+    if (explicitTargetWindowId || explicitTargetTabId || explicitWindowId || explicitTabId) {
       return {
-        ...(explicitWindowId ? { windowId: explicitWindowId } : {}),
-        ...(explicitTabId ? { tabId: explicitTabId } : {}),
+        ...(explicitTargetWindowId || explicitWindowId
+          ? { windowId: explicitTargetWindowId || explicitWindowId }
+          : {}),
+        ...(explicitTargetTabId || explicitTabId
+          ? { tabId: explicitTargetTabId || explicitTabId }
+          : {}),
       };
     }
 
@@ -680,16 +721,12 @@ const appendChildToolError = (
 ): void => {
   const message = error instanceof Error ? error.message : String(error);
   const action = toNonEmptyString(args.action);
-  const windowId = toNonEmptyIdentifier(args.windowId);
-  const tabId = toNonEmptyIdentifier(args.tabId) || webToolExecutionState.tabId;
+  const tabId = toNonEmptyIdentifier(args.tabId);
   const entry: WebToolChildError = {
     toolName,
     message,
     occurredAt: new Date().toISOString(),
     ...(action ? { action } : {}),
-    ...(windowId || webToolExecutionState.windowId
-      ? { windowId: windowId || webToolExecutionState.windowId }
-      : {}),
     ...(tabId ? { tabId } : {}),
   };
   webToolExecutionState.childToolErrors.push(entry);
@@ -749,23 +786,16 @@ const compactRecoveryCallTrace = (trace: WebToolCallTrace): WebToolRecoveryCallT
   ...(trace.status === 'error' && trace.error ? { error: trace.error.slice(0, 240) } : {}),
 });
 
-const buildContinuationHint = (windowId?: string, tabId?: string): string => {
+const buildContinuationHint = (_windowId?: string, tabId?: string): string => {
   if (tabId) {
-    return `Debug using tabId="${tabId}" and continue from that tab. Do not restart from scratch.`;
+    return `Inspect the browser page for tabId="${tabId}" first, or use this web tool's check/status action if it has one, then continue from that same tab. Do not restart from scratch.`;
   }
-  if (windowId) {
-    return `Debug using windowId="${windowId}" and continue from that tab/window. Do not restart from scratch.`;
-  }
-  return 'Debug using the existing tab/window context and continue where the failure happened. Do not restart from scratch.';
+  return "Inspect the current browser page first, or use this web tool's check/status action if it has one, then continue where the failure happened. Do not restart from scratch.";
 };
 
-const buildBrowserFallbackHint = (windowId?: string, tabId?: string): string => {
-  const target = tabId
-    ? `tabId="${tabId}"`
-    : windowId
-      ? `windowId="${windowId}"`
-      : 'the current provider tab';
-  return `Fallback: use p1_browser on ${target} to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of restarting the same custom tool call.`;
+const buildBrowserFallbackHint = (_windowId?: string, tabId?: string): string => {
+  const target = tabId ? `tabId="${tabId}"` : 'the current provider tab';
+  return `Fallback: first view the browser page for ${target}, then use this tool's check_status/check_result-style action if available before any browser click recovery. If browser recovery is still needed, do not click controls whose text or aria-label contains stop/generating/loading (including blue-square stop buttons). Only click a real enabled send/run/submit/create control after the page is idle, then wait for the final artifact URL or download control and download from that same tab instead of restarting the same custom tool call.`;
 };
 
 export const getWebToolRuntimeState = (): {
@@ -864,6 +894,129 @@ const persistRecoveryContext = (
   }
 };
 
+const persistFullToolOutput = (
+  output: Record<string, unknown>
+): WebToolOutputFileRef | undefined => {
+  const userDataPath = process.env.AGLIT_USER_DATA_PATH?.trim();
+  const sessionId =
+    process.env.AGLIT_SESSION_ID?.trim() ||
+    process.env.SESSION_ID?.trim() ||
+    process.env.SESSION?.trim();
+  const agentId =
+    process.env.AGLIT_AGENT_ID?.trim() || process.env.AGENT_ID?.trim() || 'root-agent';
+
+  if (!userDataPath || !sessionId) {
+    return undefined;
+  }
+
+  const fileName = `output-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}.json`;
+  const relativePath = path.join('artifacts', 'web-tool-output', fileName);
+  const absolutePath = path.join(
+    userDataPath,
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    relativePath
+  );
+
+  try {
+    fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    fs.writeFileSync(absolutePath, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
+    return {
+      sessionPath: toPosixPath(path.join('agents', agentId, 'sessions', sessionId, relativePath)),
+      absolutePath,
+    };
+  } catch {
+    return undefined;
+  }
+};
+
+const estimateJsonSize = (value: unknown): number => {
+  try {
+    return JSON.stringify(value).length;
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+};
+
+const looksVerbosePayload = (value: unknown): boolean => {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  if (estimateJsonSize(record) > 3000) return true;
+  for (const [key, field] of Object.entries(record)) {
+    if (typeof field === 'string' && field.length > 1200) return true;
+    if (Array.isArray(field) && field.length > 15) return true;
+    if (key === 'debugArtifacts' || key === 'imageUrls' || key === 'candidates') return true;
+  }
+  return false;
+};
+
+const toCompactToolOutput = (
+  normalized: Record<string, unknown>,
+  outputFile?: WebToolOutputFileRef
+): Record<string, unknown> => {
+  const compact: Record<string, unknown> = {};
+  const keepKeys = [
+    'success',
+    'action',
+    'error',
+    'prompt',
+    'query',
+    'url',
+    'title',
+    'windowId',
+    'tabId',
+    'appId',
+    'capturePath',
+    'screenshotPath',
+    'downloadedImagePath',
+    'downloadedVideoPath',
+    'downloadedAudioPath',
+    'downloadedMusicPath',
+    'continuationHint',
+    'browserFallbackHint',
+    'nextStepHint',
+    'recoveryContextFile',
+  ] as const;
+  for (const key of keepKeys) {
+    if (normalized[key] !== undefined) {
+      compact[key] = normalized[key];
+    }
+  }
+
+  if (Array.isArray(normalized.childToolErrors)) {
+    compact.childToolErrors = (normalized.childToolErrors as unknown[]).slice(-3);
+  }
+
+  const data = normalized.data;
+  if (data && typeof data === 'object') {
+    const dataRecord = data as Record<string, unknown>;
+    const downloadedResult =
+      dataRecord.downloadedResult && typeof dataRecord.downloadedResult === 'object'
+        ? (dataRecord.downloadedResult as Record<string, unknown>)
+        : undefined;
+    const downloadedFilePath =
+      (typeof dataRecord.downloadedImagePath === 'string' && dataRecord.downloadedImagePath) ||
+      (typeof dataRecord.downloadedVideoPath === 'string' && dataRecord.downloadedVideoPath) ||
+      (typeof dataRecord.downloadedAudioPath === 'string' && dataRecord.downloadedAudioPath) ||
+      (typeof dataRecord.downloadedMusicPath === 'string' && dataRecord.downloadedMusicPath) ||
+      (typeof downloadedResult?.filePath === 'string' ? downloadedResult.filePath : undefined);
+    if (downloadedFilePath) {
+      compact.downloadedFilePath = downloadedFilePath;
+    }
+
+    if (!looksVerbosePayload(dataRecord)) {
+      compact.data = dataRecord;
+    }
+  }
+
+  if (outputFile) {
+    compact.outputFile = outputFile;
+  }
+  return compact;
+};
+
 export const finalizeWebToolOutput = <T extends object>(
   output: T
 ): T & {
@@ -873,6 +1026,8 @@ export const finalizeWebToolOutput = <T extends object>(
   browserFallbackHint?: string;
   nextStepHint?: string;
   recoveryContextFile?: WebToolRecoveryContextFileRef;
+  outputFile?: WebToolOutputFileRef;
+  downloadedFilePath?: string;
 } => {
   const normalized: Record<string, unknown> = { ...(output as Record<string, unknown>) };
   const outputWindowIdRaw = toNonEmptyIdentifier(normalized.windowId);
@@ -880,11 +1035,16 @@ export const finalizeWebToolOutput = <T extends object>(
     ? undefined
     : outputWindowIdRaw;
   const outputTabId = toNonEmptyIdentifier(normalized.tabId);
-  const trackedWindowId = isSyntheticBrowserWindowId(webToolExecutionState.windowId)
-    ? undefined
-    : webToolExecutionState.windowId;
-  const resolvedWindowId = outputWindowId || trackedWindowId;
-  const resolvedTabId = outputTabId || webToolExecutionState.tabId;
+  const resolvedWindowId = outputWindowId;
+  const resolvedTabId = outputTabId;
+  const embeddedDataError =
+    normalized.data && typeof normalized.data === 'object'
+      ? toNonEmptyString((normalized.data as Record<string, unknown>).error)
+      : undefined;
+  const hasFailureSignal =
+    normalized.success === false ||
+    Boolean(toNonEmptyString(normalized.error)) ||
+    Boolean(embeddedDataError);
 
   if (resolvedWindowId) {
     normalized.windowId = resolvedWindowId;
@@ -897,29 +1057,25 @@ export const finalizeWebToolOutput = <T extends object>(
 
   if (webToolExecutionState.childToolErrors.length > 0) {
     normalized.childToolErrors = [...webToolExecutionState.childToolErrors];
-    normalized.continuationHint = buildContinuationHint(resolvedWindowId, resolvedTabId);
-    normalized.browserFallbackHint = buildBrowserFallbackHint(resolvedWindowId, resolvedTabId);
+    normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
+    normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
     normalized.nextStepHint = normalized.browserFallbackHint;
 
     const latest =
       webToolExecutionState.childToolErrors[webToolExecutionState.childToolErrors.length - 1];
-    const latestWindowId = latest.windowId || resolvedWindowId;
     const latestTabId = latest.tabId || resolvedTabId;
     const latestAction = latest.action ? ` (${latest.action})` : '';
-    const childSummary = `Child tool failure: ${latest.toolName}${latestAction}${latestTabId ? ` on tabId="${latestTabId}"` : latestWindowId ? ` on windowId="${latestWindowId}"` : ''}: ${latest.message}`;
+    const childSummary = `Child tool failure: ${latest.toolName}${latestAction}${latestTabId ? ` on tabId="${latestTabId}"` : ''}: ${latest.message}`;
     const existingError = toNonEmptyString(normalized.error);
-    const browserFallbackHint = buildBrowserFallbackHint(
-      latestWindowId,
-      latestTabId || resolvedTabId
-    );
+    const browserFallbackHint = buildBrowserFallbackHint(undefined, latestTabId || resolvedTabId);
     if (existingError && !existingError.includes('Child tool failure:')) {
-      normalized.error = `${existingError}\n${childSummary}\n${buildContinuationHint(latestWindowId, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
+      normalized.error = `${existingError}\n${childSummary}\n${buildContinuationHint(undefined, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
     } else if (!existingError && normalized.success === false) {
-      normalized.error = `${childSummary}\n${buildContinuationHint(latestWindowId, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
+      normalized.error = `${childSummary}\n${buildContinuationHint(undefined, latestTabId || resolvedTabId)}\n${browserFallbackHint}`;
     }
-  } else if (normalized.success === false) {
-    normalized.continuationHint = buildContinuationHint(resolvedWindowId, resolvedTabId);
-    normalized.browserFallbackHint = buildBrowserFallbackHint(resolvedWindowId, resolvedTabId);
+  } else if (hasFailureSignal) {
+    normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
+    normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
     if (!toNonEmptyString(normalized.nextStepHint)) {
       normalized.nextStepHint = normalized.browserFallbackHint;
     }
@@ -936,13 +1092,22 @@ export const finalizeWebToolOutput = <T extends object>(
     normalized.recoveryContextFile = recoveryContextFile;
   }
 
-  return normalized as T & {
+  const outputFile = persistFullToolOutput(normalized);
+  const compactByDefault = process.env.AGLIT_WEB_TOOL_COMPACT_OUTPUT !== '0';
+  const finalOutput = compactByDefault ? toCompactToolOutput(normalized, outputFile) : normalized;
+  if (!compactByDefault && outputFile) {
+    finalOutput.outputFile = outputFile;
+  }
+
+  return finalOutput as T & {
     tabId?: string;
     childToolErrors?: WebToolChildError[];
     continuationHint?: string;
     browserFallbackHint?: string;
     nextStepHint?: string;
     recoveryContextFile?: WebToolRecoveryContextFileRef;
+    outputFile?: WebToolOutputFileRef;
+    downloadedFilePath?: string;
   };
 };
 
@@ -1093,7 +1258,10 @@ const extractToolResultText = (content: unknown): string | null => {
 export function extractToolResultErrorMessage(value: unknown): string | null {
   const unwrapped = unwrapToolResult({ data: value } as any) ?? value;
   const record = extractToolResultRecord(unwrapped);
-  if (!record || record.isError !== true) {
+  const agentToolError =
+    record?.agentToolError === true ||
+    (record?._meta as Record<string, unknown> | undefined)?.agentToolError === true;
+  if (!record || (record.isError !== true && !agentToolError)) {
     return null;
   }
 
@@ -1205,11 +1373,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Callers can override by explicitly setting openInBackground/background/active.
   if (request.toolName === 'p1_browser') {
     const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
-    const trackedWindowIdRaw = toNonEmptyIdentifier(webToolExecutionState.windowId);
-    const trackedWindowId = isSyntheticBrowserWindowId(trackedWindowIdRaw)
-      ? undefined
-      : trackedWindowIdRaw;
-    const trackedTabId = toNonEmptyIdentifier(webToolExecutionState.tabId);
     const inheritedBrowserProfileId = resolveBrowserProfileId();
     if (!toNonEmptyString(requestArgs.browserProfileId) && inheritedBrowserProfileId) {
       requestArgs.browserProfileId = inheritedBrowserProfileId;
@@ -1228,9 +1391,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       requestArgs.active = false;
     }
 
-    const explicitWindowId = toNonEmptyIdentifier(requestArgs.windowId);
     const explicitTabId = toNonEmptyIdentifier(requestArgs.tabId);
-    const hasWindowContext = explicitWindowId || explicitTabId;
     const preferActiveTab =
       requestArgs.preferActiveTab === true || requestArgs.useActiveTab === true;
     const includeAllWindows = requestArgs.includeAllWindows === true;
@@ -1244,45 +1405,26 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
     if (action === 'navigate' && !preferActiveTab) {
       const hasExplicitTabId = Boolean(explicitTabId);
-      const hasExplicitWindowId = Boolean(explicitWindowId);
 
-      // First navigate in a tool run: open a dedicated tab instead of fabricating a synthetic
-      // window ID. This keeps tool runs isolated while preserving real tab identity.
-      if (!hasExplicitTabId && !hasExplicitWindowId && !trackedTabId && !trackedWindowId) {
+      // Without an explicit tab target, open a dedicated tab.
+      if (!hasExplicitTabId) {
         requestArgs.openInNewTab = true;
         clearTabId();
-      } else if (!hasWindowContext && (trackedTabId || trackedWindowId)) {
-        if (trackedTabId) {
-          requestArgs.tabId = trackedTabId;
-        }
-        if (trackedWindowId) {
-          requestArgs.windowId = trackedWindowId;
-        }
-      } else if (
-        trackedTabId &&
-        hasExplicitWindowId &&
-        !hasExplicitTabId &&
-        trackedWindowId &&
-        explicitWindowId === trackedWindowId
-      ) {
-        requestArgs.tabId = trackedTabId;
       }
     }
 
-    // For browser actions after navigation, always carry tab identity when known so
-    // downstream streaming correlates by tabId instead of drifting across windows.
+    // Browser actions are tab-scoped: callers must pass tabId explicitly.
     if (action && action !== 'navigate') {
-      const hasExplicitWindowId = Boolean(explicitWindowId);
-      const hasExplicitTabId = Boolean(explicitTabId);
-      const canInheritTrackedTab =
-        !includeAllWindows &&
-        (!hasExplicitWindowId || !trackedWindowId || explicitWindowId === trackedWindowId);
-      if (!hasExplicitTabId && trackedTabId && canInheritTrackedTab) {
-        requestArgs.tabId = trackedTabId;
+      if (!includeAllWindows && browserActionRequiresTabId(action) && !explicitTabId) {
+        throw new Error(
+          `tabId is required for p1_browser action "${action}". Provide tabId explicitly.`
+        );
       }
-      if (!hasExplicitWindowId && trackedWindowId && !includeAllWindows) {
-        requestArgs.windowId = trackedWindowId;
-      }
+    }
+
+    // Keep browser targeting tab-centric for web tools.
+    if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
+      delete requestArgs.windowId;
     }
   }
 
@@ -1384,12 +1526,10 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       finishedAt: new Date(finishedAtMs).toISOString(),
       durationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(action ? { action } : {}),
-      ...(windowIdFromResult || windowIdFromArgs || webToolExecutionState.windowId
-        ? { windowId: windowIdFromResult || windowIdFromArgs || webToolExecutionState.windowId }
+      ...(windowIdFromResult || windowIdFromArgs
+        ? { windowId: windowIdFromResult || windowIdFromArgs }
         : {}),
-      ...(tabIdFromResult || tabIdFromArgs || webToolExecutionState.tabId
-        ? { tabId: tabIdFromResult || tabIdFromArgs || webToolExecutionState.tabId }
-        : {}),
+      ...(tabIdFromResult || tabIdFromArgs ? { tabId: tabIdFromResult || tabIdFromArgs } : {}),
       ...(request.reason ? { reason: request.reason } : {}),
     });
 
@@ -1406,16 +1546,8 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       finishedAt: new Date(finishedAtMs).toISOString(),
       durationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(action ? { action } : {}),
-      ...(windowIdFromArgs || webToolExecutionState.windowId
-        ? {
-            windowId: windowIdFromArgs || webToolExecutionState.windowId,
-          }
-        : {}),
-      ...(tabIdFromArgs || webToolExecutionState.tabId
-        ? {
-            tabId: tabIdFromArgs || webToolExecutionState.tabId,
-          }
-        : {}),
+      ...(windowIdFromArgs ? { windowId: windowIdFromArgs } : {}),
+      ...(tabIdFromArgs ? { tabId: tabIdFromArgs } : {}),
       ...(request.reason ? { reason: request.reason } : {}),
       ...(argumentSummary ? { argumentSummary } : {}),
       error: errorMessage,
