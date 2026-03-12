@@ -562,13 +562,14 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     const [toolArgs, executionContext] = executedCalls[0];
     expect(toolArgs.sessionId).toBe('browser-session-chatgpt');
     expect(toolArgs.tabId).toBe(644937837);
-    expect(toolArgs.windowId).toBeUndefined();
+    expect(toolArgs.windowId).toBe('644937837');
+    expect(toolArgs.appId).toBe('com.google.Chrome');
     expect(executionContext.sessionId).toBe('browser-session-chatgpt');
     expect(executionContext.tabId).toBe(644937837);
-    expect(executionContext.windowId).toBeUndefined();
+    expect(executionContext.windowId).toBe('644937837');
     expect(context.sessionId).toBe('browser-session-chatgpt');
     expect(context.tabId).toBe(644937837);
-    expect(context.windowId).toBeUndefined();
+    expect(context.windowId).toBe('644937837');
 
     resolveSpy.mockRestore();
   });
@@ -652,6 +653,94 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(executionContext.tabId).toBe(644937837);
     expect(executionContext.windowId).toBe('644937837');
     expect(context.sessionId).toBe('browser-session-chatgpt');
+    expect(context.tabId).toBe(644937837);
+    expect(context.windowId).toBe('644937837');
+
+    resolveSpy.mockRestore();
+  });
+
+  it('auto-populates windowId and appId for tab-targeted browser actions', async () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn((_agentId, _requestedSessionId, windowId) =>
+        windowId === '644937837' ? 'browser-session-chatgpt' : undefined
+      ),
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        sessionId: 'browser-session-chatgpt',
+        windowId: '644937837',
+        tabId: 644937837,
+      }),
+      getSessionInfo: jest.fn(() => ({
+        sessionId: 'browser-session-chatgpt',
+        windowId: '644937837',
+        browserType: 'chrome',
+      })),
+      getSession: jest.fn(() => undefined),
+      triggerBackgroundCapture: jest.fn(),
+      getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    const context: ToolExecutionContext = {
+      agentId: 'myra-personalization',
+      sessionId: 'chat-session-123',
+    };
+
+    await provider.callTool(
+      'p1_browser',
+      {
+        action: 'click',
+        tabId: 644937837,
+        selector: 'button[aria-label=\"Send\"]',
+      },
+      context
+    );
+
+    const executedCalls =
+      browserActionTool.execute.mock.calls.length > 0
+        ? browserActionTool.execute.mock.calls
+        : browserSessionTool.execute.mock.calls;
+    const [toolArgs, executionContext] = executedCalls[0];
+    expect(toolArgs.tabId).toBe(644937837);
+    expect(toolArgs.windowId).toBe('644937837');
+    expect(toolArgs.appId).toBe('com.google.Chrome');
+    expect(executionContext.tabId).toBe(644937837);
+    expect(executionContext.windowId).toBe('644937837');
     expect(context.tabId).toBe(644937837);
     expect(context.windowId).toBe('644937837');
 
