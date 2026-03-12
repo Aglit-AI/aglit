@@ -83,7 +83,7 @@ function isRetryableTimeoutError(message: string): boolean {
 }
 
 function isRetryableNavigationError(message: string): boolean {
-  return /windowId missing after navigation/i.test(message);
+  return /tabId missing after navigation|missing after navigation/i.test(message);
 }
 
 function isDedicatedTabError(message: string): boolean {
@@ -242,7 +242,7 @@ async function main() {
   testAgentId = agent.id;
 
   const results: CaseResult[] = [];
-  let currentWindowId: string | undefined;
+  let currentTabId: string | undefined;
 
   const runCase = async (
     name: string,
@@ -252,13 +252,13 @@ async function main() {
   ) => {
     const effectivePayload = {
       ...payload,
-      ...(currentWindowId ? { windowId: currentWindowId } : {}),
+      ...(currentTabId ? { tabId: currentTabId } : {}),
     };
 
     try {
       const result = await invokeTool(effectivePayload, 1);
-      if (typeof result?.windowId === 'string' && result.windowId) {
-        currentWindowId = result.windowId;
+      if (typeof result?.tabId === 'string' && result.tabId) {
+        currentTabId = result.tabId;
       }
 
       const ok = validator(result);

@@ -34,14 +34,14 @@ describe('web tool runtime wrapper', () => {
     resetWebToolRuntimeState();
   });
 
-  it('preserves explicit windowId without fabricating tabId', () => {
+  it('drops explicit windowId without fabricating tabId', () => {
     const result = finalizeWebToolOutput({
       success: true,
       action: 'open',
       windowId: 'window-123',
     });
 
-    expect(result.windowId).toBe('window-123');
+    expect((result as any).windowId).toBeUndefined();
     expect(result.tabId).toBeUndefined();
     expect(result.recoveryContextFile?.sessionPath).toContain(
       'agents/root-agent/sessions/runtime-test-session/artifacts/web-tool-recovery/'
@@ -50,7 +50,7 @@ describe('web tool runtime wrapper', () => {
     expect(fs.existsSync(result.recoveryContextFile?.absolutePath || '')).toBe(true);
   });
 
-  it('preserves explicit tabId independently from windowId', () => {
+  it('preserves explicit tabId while dropping windowId', () => {
     const result = finalizeWebToolOutput({
       success: true,
       action: 'open',
@@ -58,7 +58,7 @@ describe('web tool runtime wrapper', () => {
       tabId: '644907453',
     });
 
-    expect(result.windowId).toBe('window-123');
+    expect((result as any).windowId).toBeUndefined();
     expect(result.tabId).toBe('644907453');
   });
 
@@ -76,7 +76,7 @@ describe('web tool runtime wrapper', () => {
       },
     });
 
-    expect(result.windowId).toBe('window-123');
+    expect((result as any).windowId).toBeUndefined();
     expect(result.tabId).toBe('644907453');
     expect((result as any).downloadedFilePath).toBe('/tmp/generated-image.png');
     expect((result as any).data).toBeUndefined();

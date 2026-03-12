@@ -9,6 +9,11 @@ const parseAction = (input: Record<string, unknown>): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
+const emitAndExit = (payload: object) => {
+  const serialized = JSON.stringify(finalizeWebToolOutput(payload));
+  process.stdout.write(`${serialized}\n`, () => process.exit(0));
+};
+
 const main = async () => {
   try {
     resetWebToolRuntimeState();
@@ -25,27 +30,19 @@ const main = async () => {
       input: rawInput,
     });
 
-    console.log(
-      JSON.stringify(
-        finalizeWebToolOutput({
-          ...(data as Record<string, unknown>),
-          action,
-        })
-      )
-    );
+    emitAndExit({
+      ...(data as Record<string, unknown>),
+      action,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || 'unknown_error');
-    console.log(
-      JSON.stringify(
-        finalizeWebToolOutput({
-          success: false,
-          action: 'view_presentation',
-          error: message,
-          tabId: '',
-          appId: 'google_slides',
-        })
-      )
-    );
+    emitAndExit({
+      success: false,
+      action: 'view_presentation',
+      error: message,
+      tabId: '',
+      appId: 'google_slides',
+    });
   }
 };
 

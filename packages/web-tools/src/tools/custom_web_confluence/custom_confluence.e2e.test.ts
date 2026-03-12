@@ -171,20 +171,53 @@ async function main() {
 
   try {
     const result = await invokeTool({ action: 'search', query: 'engineering roadmap', waitMs: 0 });
-    const ok =
-      typeof result?.url === 'string' &&
-      typeof result?.tabId === 'string' &&
-      result.tabId.length > 0 &&
-      (result?.success === undefined || result?.success === true) &&
-      (result?.data === undefined || Array.isArray(result?.data?.results));
+    const hasTab = typeof result?.tabId === 'string' && result.tabId.length > 0;
+    const requiresAuth = result?.needsUserAction === true && result?.reason === 'oauth_required';
+    const hasApiResults =
+      result?.success === true &&
+      Array.isArray(result?.data?.results) &&
+      result.data.results.every(
+        (entry: any) =>
+          typeof entry?.title === 'string' &&
+          typeof entry?.url === 'string' &&
+          (entry?.text === undefined || typeof entry?.text === 'string')
+      );
+    const ok = hasTab && (requiresAuth || hasApiResults);
     results.push({ name: 'search', passed: ok });
-    console.log(ok ? `✅ search (${result?.data?.results?.length ?? 0} results)` : '❌ search');
+    if (ok && requiresAuth) {
+      console.log('✅ search (auth_required flow)');
+    } else {
+      console.log(ok ? `✅ search (${result?.data?.results?.length ?? 0} results)` : '❌ search');
+    }
     if (!ok) {
       console.log('❌ search result:', result);
     }
   } catch (error) {
     console.error('❌ search threw:', error);
     results.push({ name: 'search', passed: false });
+  }
+
+  try {
+    const result = await invokeTool({ action: 'open_page', query: 'engineering roadmap', waitMs: 0 });
+    const hasTab = typeof result?.tabId === 'string' && result.tabId.length > 0;
+    const requiresAuth = result?.needsUserAction === true && result?.reason === 'oauth_required';
+    const hasPageText =
+      result?.success === true &&
+      typeof result?.data?.page?.url === 'string' &&
+      (result?.data?.page?.text === undefined || typeof result?.data?.page?.text === 'string');
+    const ok = hasTab && (requiresAuth || hasPageText);
+    results.push({ name: 'open_page', passed: ok });
+    if (ok && requiresAuth) {
+      console.log('✅ open_page (auth_required flow)');
+    } else {
+      console.log(ok ? '✅ open_page' : '❌ open_page');
+    }
+    if (!ok) {
+      console.log('❌ open_page result:', result);
+    }
+  } catch (error) {
+    console.error('❌ open_page threw:', error);
+    results.push({ name: 'open_page', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

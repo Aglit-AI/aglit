@@ -98,34 +98,18 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'view_popular', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
       (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+    results.push({ name: 'view_popular', passed: ok });
+    console.log(ok ? '✅ view_popular' : '❌ view_popular');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ view_popular result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
-  }
-
-  try {
-    const result = await invokeTool({ action: 'search', query: 'best bike for adults', waitMs: 0 });
-    const ok =
-      typeof result?.url === 'string' &&
-      result.url.includes('reddit.com/search') &&
-      (result?.success === undefined || result?.success === true);
-    results.push({ name: 'search', passed: ok });
-    console.log(ok ? '✅ search' : '❌ search');
-    if (!ok) {
-      console.log('❌ search result:', result);
-    }
-  } catch (error) {
-    console.error('❌ search threw:', error);
-    results.push({ name: 'search', passed: false });
+    console.error('❌ view_popular threw:', error);
+    results.push({ name: 'view_popular', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

@@ -272,6 +272,8 @@ const buildMetadata = (params: {
   dependencyAlias?: string;
   dependencies?: Record<string, unknown>;
   isReadOnly?: boolean | string[];
+  requiresAuth?: boolean;
+  oauthProviderId?: string;
 }) => ({
   name: params.name,
   description: params.description,
@@ -292,6 +294,8 @@ const buildMetadata = (params: {
   ...(params.dependencyAlias ? { dependencyAlias: params.dependencyAlias } : {}),
   ...(params.dependencies ? { dependencies: params.dependencies } : {}),
   ...(params.isReadOnly !== undefined ? { isReadOnly: params.isReadOnly } : {}),
+  ...(params.requiresAuth !== undefined ? { requiresAuth: params.requiresAuth } : {}),
+  ...(params.oauthProviderId ? { oauthProviderId: params.oauthProviderId } : {}),
 });
 
 const transpileTsToJs = (inputPath: string, outputPath: string) => {
@@ -440,6 +444,13 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     typeof spec['x-tool-app-icon'] === 'string' && spec['x-tool-app-icon'].trim()
       ? spec['x-tool-app-icon'].trim()
       : undefined;
+  const requiresAuth =
+    typeof spec['x-tool-requires-auth'] === 'boolean' ? spec['x-tool-requires-auth'] : undefined;
+  const oauthProviderId =
+    typeof spec['x-tool-oauth-provider-id'] === 'string' &&
+    spec['x-tool-oauth-provider-id'].trim()
+      ? spec['x-tool-oauth-provider-id'].trim()
+      : undefined;
   const dependencyAlias =
     typeof spec['x-tool-dependency-alias'] === 'string' && spec['x-tool-dependency-alias'].trim()
       ? spec['x-tool-dependency-alias'].trim()
@@ -536,6 +547,8 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     ...(website ? { website } : {}),
     ...(appId ? { appId } : {}),
     ...(appIcon ? { appIcon } : {}),
+    ...(requiresAuth !== undefined ? { requiresAuth } : {}),
+    ...(oauthProviderId ? { oauthProviderId } : {}),
   });
 
   fs.writeFileSync(path.join(distToolDir, 'metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`, 'utf-8');

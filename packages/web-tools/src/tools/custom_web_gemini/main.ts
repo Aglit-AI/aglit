@@ -46,7 +46,6 @@ const main = async () => {
       response: '',
       attachments: [],
       error: message,
-      windowId: '',
       tabId: '',
       appId: 'gemini',
     } as unknown as GeminiToolOutput;

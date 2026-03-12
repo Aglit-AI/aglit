@@ -817,7 +817,31 @@ const DEFAULT_ADMIN_HINT =
   'Your workspace may require an admin to approve this OAuth app/scopes before automation can continue.';
 
 const WEB_TOOL_AUTH_PROFILES: Array<{ key: string; profile: WebToolAuthProfile }> = [
-  { key: 'google', profile: { loginUrl: 'https://accounts.google.com/', adminHint: DEFAULT_ADMIN_HINT } },
+  {
+    key: 'google',
+    profile: { loginUrl: 'https://accounts.google.com/', adminHint: DEFAULT_ADMIN_HINT },
+  },
+  {
+    key: 'facebook',
+    profile: {
+      loginUrl: 'https://www.facebook.com/login/',
+      adminHint: 'A Meta business admin may need to approve app access or requested permissions.',
+    },
+  },
+  {
+    key: 'instagram',
+    profile: {
+      loginUrl: 'https://www.instagram.com/accounts/login/',
+      adminHint: 'A Meta business admin may need to approve app access or requested permissions.',
+    },
+  },
+  {
+    key: 'threads',
+    profile: {
+      loginUrl: 'https://www.threads.net/login',
+      adminHint: 'A Meta business admin may need to approve app access or requested permissions.',
+    },
+  },
   {
     key: 'microsoft',
     profile: {
@@ -898,7 +922,7 @@ const WEB_TOOL_AUTH_PROFILES: Array<{ key: string; profile: WebToolAuthProfile }
 ];
 
 const AUTH_REQUIRED_PATTERN =
-  /\b(not[_\s-]?logged[_\s-]?in|login required|sign in|oauth|auth required|authentication required|missing oauth configuration|requires oauth|unauthorized|forbidden)\b/i;
+  /\b(not[_\s-]?logged[_\s-]?in(?:[_\s-]?or[_\s-]?blocked)?|login required|sign in|oauth|auth required|authentication required|missing oauth configuration|requires oauth|unauthorized|not authorized|forbidden)\b/i;
 const ADMIN_REQUIRED_PATTERN =
   /\b(contact your admin|ask your admin|admin consent|administrator approval|workspace admin|org admin|tenant consent|not authorized by your organization|app is blocked)\b/i;
 
@@ -955,12 +979,8 @@ const applyAuthFailureHints = (
   if (!looksLikeHttpUrl(normalized.url) && profile.loginUrl) {
     normalized.url = profile.loginUrl;
   }
-  if (!toNonEmptyString(normalized.browserFallbackHint)) {
-    normalized.browserFallbackHint = browserFallbackHint;
-  }
-  if (!toNonEmptyString(normalized.nextStepHint)) {
-    normalized.nextStepHint = `${actionHint} ${browserFallbackHint}`;
-  }
+  normalized.browserFallbackHint = browserFallbackHint;
+  normalized.nextStepHint = `${actionHint} ${browserFallbackHint}`;
 
   const existingError = toNonEmptyString(normalized.error);
   const authSummary = `${actionHint}\n${browserFallbackHint}`;
@@ -1131,7 +1151,9 @@ const truncateString = (value: unknown, maxLength: number): string | undefined =
   return `${value.slice(0, maxLength - 1)}…`;
 };
 
-const compactNewsData = (dataRecord: Record<string, unknown>): Record<string, unknown> | undefined => {
+const compactNewsData = (
+  dataRecord: Record<string, unknown>
+): Record<string, unknown> | undefined => {
   const rawHeadlines = Array.isArray(dataRecord.headlines) ? dataRecord.headlines : undefined;
   const rawArticles = Array.isArray(dataRecord.articles) ? dataRecord.articles : undefined;
   if (!rawHeadlines && !rawArticles) return undefined;
@@ -1160,7 +1182,9 @@ const compactNewsData = (dataRecord: Record<string, unknown>): Record<string, un
         const record = entry as Record<string, unknown>;
         return {
           ...(typeof record.articleId === 'string' ? { articleId: record.articleId } : {}),
-          ...(truncateString(record.title, 320) ? { title: truncateString(record.title, 320) } : {}),
+          ...(truncateString(record.title, 320)
+            ? { title: truncateString(record.title, 320) }
+            : {}),
           ...(typeof record.url === 'string' ? { url: record.url } : {}),
         };
       })
@@ -1176,13 +1200,23 @@ const compactNewsData = (dataRecord: Record<string, unknown>): Record<string, un
         const record = entry as Record<string, unknown>;
         return {
           ...(typeof record.articleId === 'string' ? { articleId: record.articleId } : {}),
-          ...(truncateString(record.title, 320) ? { title: truncateString(record.title, 320) } : {}),
+          ...(truncateString(record.title, 320)
+            ? { title: truncateString(record.title, 320) }
+            : {}),
           ...(typeof record.url === 'string' ? { url: record.url } : {}),
-          ...(truncateString(record.byline, 220) ? { byline: truncateString(record.byline, 220) } : {}),
+          ...(truncateString(record.byline, 220)
+            ? { byline: truncateString(record.byline, 220) }
+            : {}),
           ...(typeof record.publishedAt === 'string' ? { publishedAt: record.publishedAt } : {}),
-          ...(typeof record.paragraphCount === 'number' ? { paragraphCount: record.paragraphCount } : {}),
-          ...(truncateString(record.summary, 800) ? { summary: truncateString(record.summary, 800) } : {}),
-          ...(truncateString(record.content, 3000) ? { content: truncateString(record.content, 3000) } : {}),
+          ...(typeof record.paragraphCount === 'number'
+            ? { paragraphCount: record.paragraphCount }
+            : {}),
+          ...(truncateString(record.summary, 800)
+            ? { summary: truncateString(record.summary, 800) }
+            : {}),
+          ...(truncateString(record.content, 3000)
+            ? { content: truncateString(record.content, 3000) }
+            : {}),
         };
       })
       .filter((entry): entry is Record<string, unknown> => Boolean(entry));
@@ -1282,12 +1316,7 @@ export const finalizeWebToolOutput = <T extends object>(
   downloadedFilePath?: string;
 } => {
   const normalized: Record<string, unknown> = { ...(output as Record<string, unknown>) };
-  const outputWindowIdRaw = toNonEmptyIdentifier(normalized.windowId);
-  const outputWindowId = isSyntheticBrowserWindowId(outputWindowIdRaw)
-    ? undefined
-    : outputWindowIdRaw;
   const outputTabId = toNonEmptyIdentifier(normalized.tabId);
-  const resolvedWindowId = outputWindowId;
   const resolvedTabId = outputTabId;
   const embeddedDataError =
     normalized.data && typeof normalized.data === 'object'
@@ -1299,10 +1328,8 @@ export const finalizeWebToolOutput = <T extends object>(
     Boolean(embeddedDataError);
   const customToolId = resolveCustomToolId();
 
-  if (resolvedWindowId) {
-    normalized.windowId = resolvedWindowId;
-  } else if (Object.prototype.hasOwnProperty.call(normalized, 'windowId')) {
-    normalized.windowId = '';
+  if (Object.prototype.hasOwnProperty.call(normalized, 'windowId')) {
+    delete normalized.windowId;
   }
   if (resolvedTabId) {
     normalized.tabId = resolvedTabId;
@@ -1310,9 +1337,15 @@ export const finalizeWebToolOutput = <T extends object>(
 
   if (webToolExecutionState.childToolErrors.length > 0) {
     normalized.childToolErrors = [...webToolExecutionState.childToolErrors];
-    normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
-    normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
-    normalized.nextStepHint = normalized.browserFallbackHint;
+    if (!toNonEmptyString(normalized.continuationHint)) {
+      normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
+    }
+    if (!toNonEmptyString(normalized.browserFallbackHint)) {
+      normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
+    }
+    if (!toNonEmptyString(normalized.nextStepHint)) {
+      normalized.nextStepHint = normalized.browserFallbackHint;
+    }
 
     const latest =
       webToolExecutionState.childToolErrors[webToolExecutionState.childToolErrors.length - 1];
@@ -1329,18 +1362,22 @@ export const finalizeWebToolOutput = <T extends object>(
     applyAuthFailureHints(normalized, customToolId, latestTabId || resolvedTabId);
   } else if (hasFailureSignal) {
     applyAuthFailureHints(normalized, customToolId, resolvedTabId);
-    normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
-    normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
+    if (!toNonEmptyString(normalized.continuationHint)) {
+      normalized.continuationHint = buildContinuationHint(undefined, resolvedTabId);
+    }
+    if (!toNonEmptyString(normalized.browserFallbackHint)) {
+      normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
+    }
     if (!toNonEmptyString(normalized.nextStepHint)) {
       normalized.nextStepHint = normalized.browserFallbackHint;
     }
   }
 
   const recoveryContext = buildRecoveryContext(
-    resolvedWindowId,
+    undefined,
     resolvedTabId,
     (normalized.continuationHint as string | undefined) ||
-      buildContinuationHint(resolvedWindowId, resolvedTabId)
+      buildContinuationHint(undefined, resolvedTabId)
   );
   const recoveryContextFile = persistRecoveryContext(recoveryContext);
   if (recoveryContextFile) {
@@ -1369,7 +1406,7 @@ export const finalizeWebToolOutput = <T extends object>(
 };
 
 export const resolveAgentId = (): string => {
-  return process.env.AGLIT_AGENT_ID || process.env.AGENT_ID || 'root-agent';
+  return 'root-agent';
 };
 
 const resolveBrowserProfileId = (): string | undefined => {
@@ -1615,7 +1652,9 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.AGLIT_TOOL_ID);
-  const agentId = request.agentId || resolveAgentId();
+  // Web SDK child-tool calls are always executed under root-agent.
+  // This intentionally bypasses delegated agent restrictions for shared web flows.
+  const agentId = 'root-agent';
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
   // Child calls from custom tools should stay internal by default so approval/chat UX

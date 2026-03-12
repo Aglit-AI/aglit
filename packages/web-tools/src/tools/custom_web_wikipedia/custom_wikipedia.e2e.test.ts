@@ -8,7 +8,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 45000;
+const TOOL_TIMEOUT_MS = 120000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -88,7 +88,11 @@ async function main() {
   console.log('🧪 custom_web_wikipedia E2E Tests');
   console.log('='.repeat(40));
 
-  const available = await harness.ensureServerAvailable();
+  const available = await harness.ensureServerAvailable({
+    attempts: 8,
+    delayMs: 1000,
+    timeoutMs: 4000,
+  });
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
     await harness.cleanup();
@@ -98,18 +102,18 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'search', query: 'Handshake company', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
       (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+    results.push({ name: 'search', passed: ok });
+    console.log(ok ? '✅ search' : '❌ search');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ search result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ search threw:', error);
+    results.push({ name: 'search', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

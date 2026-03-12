@@ -14,7 +14,7 @@ const parseAction = (input: Record<string, unknown>): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
-const emitAndExit = (payload: unknown) => {
+const emitAndExit = (payload: object) => {
   const serialized = JSON.stringify(finalizeWebToolOutput(payload));
   process.stdout.write(`${serialized}\n`, () => process.exit(0));
 };
@@ -46,7 +46,6 @@ const main = async () => {
       response: '',
       attachments: [],
       error: message,
-      windowId: '',
       tabId: '',
       appId: 'suno',
     } as unknown as SunoToolOutput;

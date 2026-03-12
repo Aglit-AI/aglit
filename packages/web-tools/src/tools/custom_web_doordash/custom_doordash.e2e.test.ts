@@ -178,18 +178,18 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const result = await invokeTool({ action: 'find_food', query: 'chinese food', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&
       (result?.success === undefined || result?.success === true);
-    results.push({ name: 'open', passed: ok });
-    console.log(ok ? '✅ open' : '❌ open');
+    results.push({ name: 'find_food', passed: ok });
+    console.log(ok ? '✅ find_food' : '❌ find_food');
     if (!ok) {
-      console.log('❌ open result:', result);
+      console.log('❌ find_food result:', result);
     }
   } catch (error) {
-    console.error('❌ open threw:', error);
-    results.push({ name: 'open', passed: false });
+    console.error('❌ find_food threw:', error);
+    results.push({ name: 'find_food', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

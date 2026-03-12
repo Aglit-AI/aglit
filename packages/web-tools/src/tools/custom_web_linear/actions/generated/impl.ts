@@ -27,8 +27,7 @@ const toTabId = (value: unknown): string | number | undefined => {
   return /^\d+$/.test(text) ? Number(text) : text;
 };
 
-const toTargetArgs = (target: { windowId?: string; tabId?: string | number }): Record<string, unknown> => ({
-  ...(target.windowId ? { windowId: target.windowId } : {}),
+const toTargetArgs = (target: { tabId?: string | number }): Record<string, unknown> => ({
   ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
 });
 
@@ -142,7 +141,6 @@ export const runToolAction = async (
     waitMsRaw === undefined ? 1_000 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
 
   const target = {
-    windowId: toNonEmptyString(context.input.windowId),
     tabId: toTabId(context.input.tabId),
   };
 
@@ -172,7 +170,6 @@ export const runToolAction = async (
   }
 
   const resolvedTarget = {
-    windowId: toNonEmptyString(navResult?.windowId) ?? target.windowId,
     tabId: toTabId(navResult?.tabId) ?? target.tabId,
     appId: toNonEmptyString(navResult?.appId) || 'linear',
   };
@@ -195,7 +192,6 @@ export const runToolAction = async (
     ...extras,
     url: toNonEmptyString(pageInfo?.url) ?? toNonEmptyString(navResult?.url) ?? targetUrl,
     title: toNonEmptyString(pageInfo?.title) ?? toNonEmptyString(navResult?.title),
-    ...(resolvedTarget.windowId ? { windowId: resolvedTarget.windowId } : {}),
     ...(resolvedTarget.tabId !== undefined ? { tabId: String(resolvedTarget.tabId) } : {}),
     appId: resolvedTarget.appId,
     ...(toNonEmptyString(navResult?.capturePath) ? { capturePath: navResult.capturePath } : {}),

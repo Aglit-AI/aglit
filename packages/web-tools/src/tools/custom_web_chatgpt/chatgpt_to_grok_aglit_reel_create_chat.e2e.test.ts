@@ -3,7 +3,7 @@
  *
  * Flow:
  * 1) p1_chat send_message to a temporary producer agent
- * 2) Agent runs custom_web_chatgpt (generate/edit keyframe) + custom_web_grok (video imagine)
+ * 2) Agent runs custom_web_chatgpt (send_message for keyframe generate/edit) + custom_web_grok (video imagine)
  * 3) Script polls chat/session artifacts for downloaded MP4
  * 4) Optional ffmpeg vertical polish pass + objective quality gate
  *
@@ -624,7 +624,7 @@ function buildDefaultPrompt(): string {
     '- Real generated media only. Never stitch screenshots into a fake reel.',
     '- 9:16 vertical output, 10-12 seconds, documentary realism.',
     '- Story beats: chaos -> automation -> finished work -> clean CTA-safe ending frame.',
-    '- Use custom_web_chatgpt for image generation/edit, then custom_web_grok imagine with imagineType="video".',
+    '- Use custom_web_chatgpt send_message to generate and then edit a keyframe image (second call with file attachment), then custom_web_grok imagine with imagineType="video".',
     '- In Grok imagine call, set downloadResult=true and return absolute downloaded MP4 file path.',
     '- If blocked by login/readiness, return needsUserAction with exact reason.',
     '',
@@ -730,7 +730,7 @@ async function waitForDeferredToolResult(
         seconds: 300,
         tool_execution_id: toolExecutionId,
         poll_interval_ms: 1000,
-      } as AnyRecord,
+      } as any,
       agentId,
       {
         sessionId: REEL_SESSION_ID,
@@ -1258,7 +1258,7 @@ async function ensureAgent(): Promise<{ id: string; created: boolean }> {
     systemPrompt: [
       'You are a senior performance ad editor for Aglit AI.',
       'Create real generated media only (never screenshot montages).',
-      'Use custom_web_chatgpt generate+edit for keyframe prep and custom_web_grok imagine for final video.',
+      'Use custom_web_chatgpt send_message (generate then edit with attachment) for keyframe prep and custom_web_grok imagine for final video.',
       'If blocked by login/readiness, return needsUserAction with exact reason.',
       'When successful, return an absolute downloaded video path and a short quality note.',
     ].join(' '),
@@ -1555,11 +1555,8 @@ async function main(): Promise<void> {
       `${sessionId}-final`,
       probe.durationSec
     );
-    const usedChatgptGenerate = toolExecutions.some(exec =>
-      isCustomToolAction(exec, 'custom_web_chatgpt', 'generate_image')
-    );
-    const usedChatgptEdit = toolExecutions.some(exec =>
-      isCustomToolAction(exec, 'custom_web_chatgpt', 'edit_image')
+    const usedChatgptSend = toolExecutions.some(exec =>
+      isCustomToolAction(exec, 'custom_web_chatgpt', 'send_message')
     );
     const usedGrokImagine = toolExecutions.some(exec =>
       isCustomToolAction(exec, 'custom_web_grok', 'imagine')
@@ -1567,7 +1564,7 @@ async function main(): Promise<void> {
 
     const quality = scoreQuality({
       probe,
-      usedRealChain: usedChatgptGenerate && usedChatgptEdit && usedGrokImagine,
+      usedRealChain: usedChatgptSend && usedGrokImagine,
       frameDiagnostics,
     });
 
@@ -1599,8 +1596,7 @@ async function main(): Promise<void> {
         sampleFrames: frameDiagnostics.sampleFrames,
       },
       evidence: {
-        usedChatgptGenerate,
-        usedChatgptEdit,
+        usedChatgptSend,
         usedGrokImagine,
       },
       assistantTail: assistantMessages.slice(-3),

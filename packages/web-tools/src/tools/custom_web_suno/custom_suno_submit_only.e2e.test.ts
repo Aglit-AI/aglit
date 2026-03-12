@@ -26,25 +26,12 @@ async function main(): Promise<void> {
   const tabIds = new Set<string>();
 
   try {
-    const open = await invokeCustomTool({
-      harness,
-      agentId: agent.id,
-      sessionId: SESSION_ID,
-      toolId: TOOL_ID,
-      payload: { action: 'open' },
-    });
-    trackTabId(tabIds, open);
-    assertStandardIds(open, 'open');
-
     const login = await invokeCustomTool({
       harness,
       agentId: agent.id,
       sessionId: SESSION_ID,
       toolId: TOOL_ID,
-      payload: {
-        action: 'login_with_google',
-        ...(open.tabId ? { tabId: open.tabId } : {}),
-      },
+      payload: { action: 'login_with_google' },
     });
     trackTabId(tabIds, login);
     assertStandardIds(login, 'login_with_google');
@@ -58,7 +45,7 @@ async function main(): Promise<void> {
         action: 'send_message',
         prompt:
           'Generate a short 8-second instrumental lo-fi beat and return downloadable audio.',
-        ...(login.tabId || open.tabId ? { tabId: login.tabId || open.tabId } : {}),
+        ...(login.tabId ? { tabId: login.tabId } : {}),
       },
     });
     trackTabId(tabIds, send);

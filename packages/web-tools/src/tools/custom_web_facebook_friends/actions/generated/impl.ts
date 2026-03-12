@@ -1,9 +1,17 @@
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
-type FacebookFriendsAction = 'list_friends' | 'search_friends';
+type FacebookFriendsAction =
+  | 'open'
+  | 'check_login'
+  | 'meta_login_assist'
+  | 'list_friends'
+  | 'search_friends';
 
 const FACEBOOK_BASE_URL = 'https://www.facebook.com';
+const FACEBOOK_LOGIN_URL = 'https://www.facebook.com/login/';
+const OAUTH_BROWSER_TOOL_HINT =
+  'OAuth is required. Use p1_browser on this tab to complete login/consent: inspect page, fill credentials if prompted, click Continue/Allow, wait for callback/success, then retry the original action.';
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -32,6 +40,19 @@ const toTabId = (value: unknown): string | number | undefined => {
 const parsePayload = (result: any): any =>
   result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result;
 
+const resolveFacebookOauthAuthorizeUrl = (): string => {
+  const explicit =
+    toNonEmptyString(process.env.AGLIT_FACEBOOK_OAUTH_AUTHORIZE_URL) ||
+    toNonEmptyString(process.env.FACEBOOK_OAUTH_AUTHORIZE_URL) ||
+    toNonEmptyString(process.env.AGLIT_META_OAUTH_AUTHORIZE_URL);
+  if (explicit) {
+    return explicit;
+  }
+  const port =
+    toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT) || '49217';
+  return `http://127.0.0.1:${port}/user/oauth/facebook/authorize`;
+};
+
 const browserCall = async (
   action: string,
   args: Record<string, unknown>,
@@ -47,6 +68,100 @@ const browserCall = async (
   });
   return unwrapToolResult(response) || {};
 };
+
+type FacebookAuthProbe = {
+  currentUrl?: string;
+  credentialInputsVisible: boolean;
+  authPromptVisible: boolean;
+  loginUrlDetected: boolean;
+  blocked: boolean;
+};
+
+const probeFacebookAuthState = async (tabId: string): Promise<FacebookAuthProbe> => {
+  const response = await browserCall(
+    'execute_javascript',
+    {
+      tabId,
+      code: `(() => {
+        const href = String(location.href || '');
+        const bodyText = String(document.body?.innerText || '').toLowerCase();
+        const credentialInputsVisible = Boolean(
+          document.querySelector(
+            'input[type="password"], input[name="pass"], input[name="email"], input[type="email"], input[autocomplete="username"]'
+          )
+        );
+        const authPromptVisible =
+          /\\blog in\\b|\\blogin\\b|\\bsign in\\b|create new account|forgot password|join facebook|continue as/i.test(
+            bodyText
+          );
+        const loginUrlDetected = /facebook\\.com\\/(login|checkpoint|recover)/i.test(href);
+        const blocked =
+          /temporarily blocked|account restricted|security check|checkpoint|confirm your identity/i.test(
+            bodyText
+          ) || /facebook\\.com\\/checkpoint/i.test(href);
+        return {
+          currentUrl: href,
+          credentialInputsVisible,
+          authPromptVisible,
+          loginUrlDetected,
+          blocked,
+        };
+      })()`,
+      timeout: 10_000,
+    },
+    'custom_web_facebook_friends:probe_auth',
+    12_000
+  ).catch(() => ({}));
+
+  const payload = parsePayload(response);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return {
+      credentialInputsVisible: false,
+      authPromptVisible: false,
+      loginUrlDetected: false,
+      blocked: false,
+    };
+  }
+  const record = payload as Record<string, unknown>;
+  return {
+    currentUrl: toNonEmptyString(record.currentUrl),
+    credentialInputsVisible: record.credentialInputsVisible === true,
+    authPromptVisible: record.authPromptVisible === true,
+    loginUrlDetected: record.loginUrlDetected === true,
+    blocked: record.blocked === true,
+  };
+};
+
+const isFacebookAuthenticated = (probe: FacebookAuthProbe): boolean =>
+  !probe.blocked &&
+  !probe.loginUrlDetected &&
+  !probe.credentialInputsVisible &&
+  !probe.authPromptVisible;
+
+const buildAuthRequiredResult = (
+  action: string,
+  tabId: string,
+  probe: FacebookAuthProbe
+): GeneratedActionResult => ({
+  success: false,
+  action,
+  tabId,
+  appId: 'facebook_friends',
+  url: resolveFacebookOauthAuthorizeUrl(),
+  error: `not_logged_in_or_blocked login_url=${FACEBOOK_LOGIN_URL} oauth_start_url=${resolveFacebookOauthAuthorizeUrl()} credential_inputs_visible=${probe.credentialInputsVisible} auth_prompt_visible=${probe.authPromptVisible}`,
+  needsUserAction: true,
+  reason: 'oauth_required',
+  ready: false,
+  data: {
+    oauth_start_url: resolveFacebookOauthAuthorizeUrl(),
+    login_url: FACEBOOK_LOGIN_URL,
+    oauth_tool_hint: OAUTH_BROWSER_TOOL_HINT,
+    credential_inputs_visible: probe.credentialInputsVisible,
+    auth_prompt_visible: probe.authPromptVisible,
+    blocked: probe.blocked,
+    current_url: probe.currentUrl,
+  },
+});
 
 const navigateToTab = async (
   context: GeneratedActionContext,
@@ -130,14 +245,77 @@ export const runToolAction = async (
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
   const waitMs = waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
 
-  const targetUrl =
-    action === 'search_friends'
-      ? `${FACEBOOK_BASE_URL}/search/people/?q=${encodeURIComponent(query || 'friend')}`
-      : `${FACEBOOK_BASE_URL}/friends`;
+  const targetUrl = (() => {
+    if (action === 'meta_login_assist') return resolveFacebookOauthAuthorizeUrl();
+    if (action === 'search_friends') {
+      return `${FACEBOOK_BASE_URL}/search/people/?q=${encodeURIComponent(query || 'friend')}`;
+    }
+    if (action === 'open' || action === 'check_login') return `${FACEBOOK_BASE_URL}/`;
+    return `${FACEBOOK_BASE_URL}/friends`;
+  })();
 
   const nav = await navigateToTab(context, targetUrl);
   if (waitMs > 0) {
     await sleep(waitMs);
+  }
+
+  if (action === 'meta_login_assist') {
+    return {
+      success: true,
+      action,
+      url: nav.url ?? FACEBOOK_LOGIN_URL,
+      title: nav.title,
+      tabId: nav.tabId,
+      appId: 'facebook_friends',
+      needsUserAction: true,
+      reason: 'oauth_required',
+      ready: false,
+      data: {
+        oauth_start_url: resolveFacebookOauthAuthorizeUrl(),
+        login_url: FACEBOOK_LOGIN_URL,
+        oauth_tool_hint: OAUTH_BROWSER_TOOL_HINT,
+      },
+    };
+  }
+
+  const authProbe = await probeFacebookAuthState(nav.tabId);
+  const authenticated = isFacebookAuthenticated(authProbe);
+  if (action === 'check_login') {
+    if (!authenticated) {
+      return buildAuthRequiredResult(action, nav.tabId, authProbe);
+    }
+    return {
+      success: true,
+      action,
+      url: nav.url ?? targetUrl,
+      title: nav.title,
+      tabId: nav.tabId,
+      appId: 'facebook_friends',
+      ready: true,
+      data: {
+        authenticated: true,
+        current_url: authProbe.currentUrl || nav.url || targetUrl,
+      },
+    };
+  }
+
+  if (action !== 'open' && !authenticated) {
+    return buildAuthRequiredResult(action, nav.tabId, authProbe);
+  }
+
+  if (action === 'open') {
+    return {
+      success: true,
+      action,
+      url: nav.url ?? targetUrl,
+      title: nav.title,
+      tabId: nav.tabId,
+      appId: 'facebook_friends',
+      data: {
+        opened: true,
+        authenticated,
+      },
+    };
   }
 
   const people = await extractPeople(nav.tabId, maxResults);

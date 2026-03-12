@@ -96,7 +96,6 @@ export const runToolAction = async (
     attachments: sdkResult.attachments,
     url: tabDetails.url,
     title: tabDetails.title,
-    windowId: sdkResult.windowId,
     tabId: sdkResult.tabId,
     appId: sdkResult.appId,
     ...(sdkResult.error ? { error: sdkResult.error } : {}),

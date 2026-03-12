@@ -7,8 +7,8 @@
  *
  * Useful env overrides:
  *   AGLIT_E2E_KEEP_AGENT=1
- *   CHATGPT_WINDOW_ID=<windowId>
- *   GROK_WINDOW_ID=<windowId>
+ *   CHATGPT_TAB_ID=<tabId>
+ *   GROK_TAB_ID=<tabId>
  *   REEL_IMAGE_WAIT_MS=240000
  *   REEL_VIDEO_WAIT_MS=360000
  *   REEL_MAX_DURATION_S=12
@@ -189,6 +189,14 @@ function extractDownloadedImagePath(value: unknown): string | undefined {
     if (typeof direct === 'string' && direct.trim()) {
       return direct.trim();
     }
+    const attachments = (value as any).attachments;
+    if (Array.isArray(attachments)) {
+      for (const entry of attachments) {
+        if (typeof entry === 'string' && entry.trim()) {
+          return entry.trim();
+        }
+      }
+    }
     if ('result' in (value as any)) {
       const nestedPath = extractDownloadedImagePath((value as any).result);
       if (nestedPath) return nestedPath;
@@ -232,6 +240,14 @@ function extractDownloadedVideoPath(value: unknown): string | undefined {
     const direct = (value as any)?.data?.downloadedResult?.filePath;
     if (typeof direct === 'string' && direct.trim()) {
       return direct.trim();
+    }
+    const attachments = (value as any).attachments;
+    if (Array.isArray(attachments)) {
+      for (const entry of attachments) {
+        if (typeof entry === 'string' && entry.trim()) {
+          return entry.trim();
+        }
+      }
     }
     if ('result' in (value as any)) {
       const nested = extractDownloadedVideoPath((value as any).result);
@@ -900,49 +916,54 @@ async function buildKeyframe(testAgentId: string): Promise<{
 }> {
   const keyframePrompt = process.env.REEL_KEYFRAME_PROMPT || DEFAULT_KEYFRAME_PROMPT;
   const editPrompt = process.env.REEL_EDIT_PROMPT || DEFAULT_EDIT_PROMPT;
-  const chatgptWindowId = process.env.CHATGPT_WINDOW_ID?.trim();
-
-  const chatgptOpen = await invokeCustomTool(testAgentId, 'custom_web_chatgpt', {
-    action: 'open',
+  const chatgptTabId = process.env.CHATGPT_TAB_ID?.trim();
+  const chatgptLogin = await invokeCustomTool(testAgentId, 'custom_web_chatgpt', {
+    action: 'login_with_google',
     waitMs: 0,
-    ...(chatgptWindowId ? { windowId: chatgptWindowId } : {}),
+    ...(chatgptTabId ? { tabId: chatgptTabId } : {}),
   });
-  console.log(typeof chatgptOpen?.url === 'string' ? '✅ chatgpt open' : '❌ chatgpt open');
+  const activeChatgptTabId =
+    (typeof chatgptLogin?.tabId === 'string' && chatgptLogin.tabId.trim()) || chatgptTabId;
+  console.log(typeof chatgptLogin?.tabId === 'string' ? '✅ chatgpt login' : '❌ chatgpt login');
 
   const generated = await invokeCustomTool(testAgentId, 'custom_web_chatgpt', {
-    action: 'generate_image',
+    action: 'send_message',
     prompt: keyframePrompt,
     resultWaitMs: IMAGE_WAIT_MS,
     waitMs: 0,
-    ...(chatgptWindowId ? { windowId: chatgptWindowId } : {}),
+    ...(activeChatgptTabId ? { tabId: activeChatgptTabId } : {}),
   });
 
   const generatedPath = extractDownloadedImagePath(generated) || '';
   if (!generatedPath || !(await waitForFile(generatedPath, 120_000))) {
-    throw new Error('ChatGPT generate_image did not produce a downloadedImagePath');
+    throw new Error('ChatGPT send_message did not produce a downloaded image attachment');
   }
   bestEffortOpen(generatedPath);
   console.log('✅ chatgpt keyframe generated ->', generatedPath);
 
   const edited = await invokeCustomTool(testAgentId, 'custom_web_chatgpt', {
-    action: 'edit_image',
-    imageFilePath: generatedPath,
+    action: 'send_message',
+    fileAssetPaths: [generatedPath],
     prompt: editPrompt,
     resultWaitMs: IMAGE_WAIT_MS,
     waitMs: 0,
-    ...(chatgptWindowId ? { windowId: chatgptWindowId } : {}),
+    ...(typeof generated?.tabId === 'string'
+      ? { tabId: generated.tabId }
+      : activeChatgptTabId
+        ? { tabId: activeChatgptTabId }
+        : {}),
   });
 
   const editedPath = extractDownloadedImagePath(edited) || '';
   if (!editedPath || !(await waitForFile(editedPath, 120_000))) {
-    throw new Error('ChatGPT edit_image did not produce a downloadedImagePath');
+    throw new Error('ChatGPT edit send_message did not produce a downloaded image attachment');
   }
 
   const generatedHash = sha256File(generatedPath);
   const editedHash = sha256File(editedPath);
   const editedImageHashChanged = generatedHash !== editedHash;
   if (!editedImageHashChanged) {
-    throw new Error('ChatGPT edit_image output is byte-identical to generated keyframe');
+    throw new Error('ChatGPT edited output is byte-identical to generated keyframe');
   }
 
   bestEffortOpen(editedPath);
@@ -956,27 +977,28 @@ async function buildKeyframe(testAgentId: string): Promise<{
 }
 
 async function generateGrokVideo(testAgentId: string, startImagePath: string): Promise<string> {
-  const grokWindowId = process.env.GROK_WINDOW_ID?.trim();
+  const grokTabId = process.env.GROK_TAB_ID?.trim();
   const videoPrompt = process.env.REEL_VIDEO_PROMPT || DEFAULT_VIDEO_PROMPT;
-
-  const grokOpen = await invokeCustomTool(testAgentId, 'custom_web_grok', {
-    action: 'open',
+  const grokLogin = await invokeCustomTool(testAgentId, 'custom_web_grok', {
+    action: 'login_with_google',
     waitMs: 0,
-    ...(grokWindowId ? { windowId: grokWindowId } : {}),
+    ...(grokTabId ? { tabId: grokTabId } : {}),
   });
-  console.log(typeof grokOpen?.url === 'string' ? '✅ grok open' : '❌ grok open');
+  const activeGrokTabId =
+    (typeof grokLogin?.tabId === 'string' && grokLogin.tabId.trim()) || grokTabId;
+  console.log(typeof grokLogin?.tabId === 'string' ? '✅ grok login' : '❌ grok login');
 
   const video = await invokeCustomTool(testAgentId, 'custom_web_grok', {
     action: 'imagine',
     imagineType: 'video',
     prompt: videoPrompt,
-    startImageFilePath: startImagePath,
+    fileAssetPaths: [startImagePath],
     generationTimeoutMs: VIDEO_WAIT_MS,
     downloadResult: true,
     downloadResultTimeoutMs: VIDEO_WAIT_MS,
     autoPlayResult: true,
     waitMs: 800,
-    ...(grokWindowId ? { windowId: grokWindowId } : {}),
+    ...(activeGrokTabId ? { tabId: activeGrokTabId } : {}),
   });
 
   const maybeError = typeof video?.error === 'string' ? video.error : null;

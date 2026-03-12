@@ -394,6 +394,37 @@ const setNeedsUserAction = (data: Record<string, unknown>, reason: string, logs:
   logs.push(reason);
 };
 
+const buildDatadogAuthHints = (
+  action: DatadogAction,
+  tabId: string | number,
+  loginOrTargetUrl: string
+): {
+  browserFallbackHint: string;
+  nextStepHint: string;
+  oauthRecovery: {
+    loginOrTargetUrl: string;
+    tabId: string;
+    steps: string[];
+  };
+} => {
+  const normalizedTabId = String(tabId);
+  const browserFallbackHint = `OAuth missing/stuck. Continue Datadog sign-in in tabId=${normalizedTabId} using p1_browser actions (click/type/execute_javascript).`;
+  const nextStepHint = `Finish Datadog login in tabId=${normalizedTabId} at ${loginOrTargetUrl}, then rerun action "${action}" with this tabId.`;
+  return {
+    browserFallbackHint,
+    nextStepHint,
+    oauthRecovery: {
+      loginOrTargetUrl,
+      tabId: normalizedTabId,
+      steps: [
+        `Reuse tabId=${normalizedTabId} and complete Datadog login/consent.`,
+        'Stay in the same tab through redirects until Datadog app loads.',
+        `Rerun custom_web_datadog action "${action}" with tabId=${normalizedTabId}.`,
+      ],
+    },
+  };
+};
+
 const runDatadogApiRequest = async (
   context: GeneratedActionContext,
   input: NormalizedInput,
@@ -1078,6 +1109,9 @@ export const runToolAction = async (
     const reason = needsUserAction
       ? `Datadog action "${input.action}" requires an authenticated Datadog tab. Sign in on this tab and rerun with tabId.`
       : undefined;
+    const authHints = needsUserAction
+      ? buildDatadogAuthHints(input.action, fallbackNav.tabId, fallbackNav.url || targetUrl)
+      : undefined;
 
     return {
       success: true,
@@ -1094,6 +1128,9 @@ export const runToolAction = async (
         'Provide tabId from an authenticated Datadog tab to enable live API-backed actions.',
       needsUserAction,
       reason,
+      browserFallbackHint: authHints?.browserFallbackHint,
+      nextStepHint: authHints?.nextStepHint,
+      ...(authHints ? { oauthRecovery: authHints.oauthRecovery } : {}),
       ready: !needsUserAction,
     };
   }
@@ -1102,16 +1139,17 @@ export const runToolAction = async (
   if (nav.tabId === undefined) {
     throw new Error('Datadog navigation failed: tabId was not returned.');
   }
+  const navTabId = nav.tabId as string | number;
 
   if (input.waitMs > 0) {
     await sleep(input.waitMs);
   }
 
   data.actionUrl = nav.url || targetUrl;
-  data.tabId = nav.tabId !== undefined ? String(nav.tabId) : undefined;
+  data.tabId = String(navTabId);
 
   const pageState = (await readPageState(context, input, {
-    tabId: nav.tabId,
+    tabId: navTabId,
   })) as Record<string, unknown>;
   data.pageState = pageState;
 
@@ -1142,7 +1180,7 @@ export const runToolAction = async (
       const metricResult = await runDatadogApiRequest(
         context,
         input,
-        { tabId: nav.tabId },
+        { tabId: navTabId },
         { method: 'GET', path: queryPath },
         'query metrics api'
       );
@@ -1180,7 +1218,7 @@ export const runToolAction = async (
       const listResult = await runDatadogApiRequest(
         context,
         input,
-        { tabId: nav.tabId },
+        { tabId: navTabId },
         { method: 'GET', path, redactSecrets: true },
         input.action
       );
@@ -1215,7 +1253,7 @@ export const runToolAction = async (
       const monitorCreate = await runDatadogApiRequest(
         context,
         input,
-        { tabId: nav.tabId },
+        { tabId: navTabId },
         {
           method: 'POST',
           path: '/api/v1/monitor',
@@ -1251,7 +1289,7 @@ export const runToolAction = async (
         const reopened = await navigate(
           context,
           input,
-          { tabId: nav.tabId },
+          { tabId: navTabId },
           monitorUrl,
           'open created monitor'
         );
@@ -1307,7 +1345,7 @@ export const runToolAction = async (
       const dashboardCreate = await runDatadogApiRequest(
         context,
         input,
-        { tabId: nav.tabId },
+        { tabId: navTabId },
         {
           method: 'POST',
           path: '/api/v1/dashboard',
@@ -1384,7 +1422,7 @@ export const runToolAction = async (
           const reopened = await navigate(
             context,
             input,
-            { tabId: nav.tabId },
+            { tabId: navTabId },
             createdDashboardUrl,
             'open created dashboard'
           );
@@ -1398,7 +1436,7 @@ export const runToolAction = async (
         const dashboardValidation = await runMetricsSummaryQuery(
           context,
           input,
-          { tabId: nav.tabId },
+          { tabId: navTabId },
           PROVIDER_ERROR_RATE_QUERY,
           DEFAULT_QUERY_WINDOW_SECONDS,
           0
@@ -1478,7 +1516,7 @@ export const runToolAction = async (
       const keyCreate = await runDatadogApiRequest(
         context,
         input,
-        { tabId: nav.tabId },
+        { tabId: navTabId },
         keyRequest,
         isApiKey ? 'create api key' : 'create application key'
       );
@@ -1531,7 +1569,7 @@ export const runToolAction = async (
     ...(input.query ? { query: input.query } : {}),
     url: nav.url || targetUrl,
     ...(nav.title ? { title: nav.title } : {}),
-    tabId: String(nav.tabId),
+    tabId: String(navTabId),
     appId: nav.appId || 'datadog',
     ...(nav.capturePath ? { capturePath: nav.capturePath } : {}),
     ...(nav.screenshotPath ? { screenshotPath: nav.screenshotPath } : {}),
@@ -1541,6 +1579,9 @@ export const runToolAction = async (
       'For Datadog region routing, prefer explicit siteUrl, then open tabs, then browser history, then current tab origin.',
     needsUserAction: data.needsUserAction === true,
     reason: toNonEmptyString(data.reason),
+    ...(data.needsUserAction === true
+      ? buildDatadogAuthHints(input.action, navTabId, nav.url || targetUrl)
+      : {}),
     ready: data.needsUserAction === true ? false : true,
   };
 };

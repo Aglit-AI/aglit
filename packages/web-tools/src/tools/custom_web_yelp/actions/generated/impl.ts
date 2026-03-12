@@ -244,7 +244,9 @@ const extractRestaurantsFromSearchTab = async (tabId: string): Promise<Array<Rec
 
   const payload = parsePayload(response) || {};
   const restaurants = Array.isArray(payload?.restaurants) ? payload.restaurants : [];
-  return restaurants.filter(item => typeof item?.url === 'string' && item.url.length > 0);
+  return restaurants.filter(
+    (item: any) => typeof item?.url === 'string' && item.url.length > 0
+  );
 };
 
 const buildFindFoodUrl = (query: string, location: string, page: number): string => {

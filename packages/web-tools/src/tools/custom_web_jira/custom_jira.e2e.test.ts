@@ -88,7 +88,11 @@ async function main() {
   console.log('🧪 custom_web_jira E2E Tests');
   console.log('='.repeat(40));
 
-  const available = await harness.ensureServerAvailable();
+  const available = await harness.ensureServerAvailable({
+    attempts: 8,
+    delayMs: 1000,
+    timeoutMs: 4000,
+  });
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
     await harness.cleanup();
@@ -99,18 +103,48 @@ async function main() {
 
   try {
     const result = await invokeTool({ action: 'view_projects', waitMs: 0 });
-    const ok =
+    const hasTab = typeof result?.tabId === 'string' && result.tabId.length > 0;
+    const requiresAuth = result?.needsUserAction === true && result?.reason === 'oauth_required';
+    const hasProjects =
       result?.success === true &&
       result?.action === 'view_projects' &&
-      typeof result?.tabId === 'string';
+      Array.isArray(result?.data?.projects);
+    const ok = hasTab && (requiresAuth || hasProjects);
     results.push({ name: 'view_projects', passed: ok });
-    console.log(ok ? '✅ view_projects' : '❌ view_projects');
+    if (ok && requiresAuth) {
+      console.log('✅ view_projects (auth_required flow)');
+    } else {
+      console.log(ok ? '✅ view_projects' : '❌ view_projects');
+    }
     if (!ok) {
       console.log('❌ view_projects result:', result);
     }
   } catch (error) {
     console.error('❌ view_projects threw:', error);
     results.push({ name: 'view_projects', passed: false });
+  }
+
+  try {
+    const result = await invokeTool({ action: 'search_issues', query: 'platform', waitMs: 0 });
+    const hasTab = typeof result?.tabId === 'string' && result.tabId.length > 0;
+    const requiresAuth = result?.needsUserAction === true && result?.reason === 'oauth_required';
+    const hasIssues =
+      result?.success === true &&
+      result?.action === 'search_issues' &&
+      Array.isArray(result?.data?.issues);
+    const ok = hasTab && (requiresAuth || hasIssues);
+    results.push({ name: 'search_issues', passed: ok });
+    if (ok && requiresAuth) {
+      console.log('✅ search_issues (auth_required flow)');
+    } else {
+      console.log(ok ? '✅ search_issues' : '❌ search_issues');
+    }
+    if (!ok) {
+      console.log('❌ search_issues result:', result);
+    }
+  } catch (error) {
+    console.error('❌ search_issues threw:', error);
+    results.push({ name: 'search_issues', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S npx ts-node
 import type { CnnToolOutput } from './shared/action-tool-types';
-import { resolveToolInput, finalizeWebToolOutput, resetWebToolRuntimeState } from '../../shared-runtime/web-sdk';
+import { resolveToolInput, finalizeWebToolOutput, resetWebToolRuntimeState } from '../../web-sdk';
 import { GENERATED_ACTION_HANDLERS } from './actions/generated';
 
 const TOOL_ID = 'custom_web_reuters';
@@ -10,7 +10,7 @@ const parseAction = (input: Record<string, unknown>): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
-const emitAndExit = (payload: unknown) => {
+const emitAndExit = (payload: object) => {
   const serialized = JSON.stringify(finalizeWebToolOutput(payload));
   process.stdout.write(`${serialized}\n`, () => process.exit(0));
 };

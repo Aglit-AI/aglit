@@ -92,14 +92,15 @@ function assertIds(value: any, label: string): void {
   if (typeof value.tabId !== 'string') {
     throw new Error(`${label} missing tabId: ${JSON.stringify(value)}`);
   }
-  if (typeof value.windowId !== 'string') {
-    throw new Error(`${label} missing windowId: ${JSON.stringify(value)}`);
-  }
 }
 
 async function main(): Promise<void> {
   console.log('🧪 custom_web_suno simplified E2E');
-  const available = await harness.ensureServerAvailable();
+  const available = await harness.ensureServerAvailable({
+    attempts: 8,
+    delayMs: 1000,
+    timeoutMs: 4000,
+  });
   if (!available) {
     throw new Error('Server not available. Start with pnpm run dev');
   }

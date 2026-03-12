@@ -126,20 +126,17 @@ const AUTH_CX_PROFILES: Record<string, AuthCxProfile> = {
   dropbox: {
     label: 'Dropbox',
     loginUrl: 'https://www.dropbox.com/login',
-    adminHint:
-      'A Dropbox team admin may need to approve this app and requested permissions.',
+    adminHint: 'A Dropbox team admin may need to approve this app and requested permissions.',
   },
   box: {
     label: 'Box',
     loginUrl: 'https://account.box.com/login',
-    adminHint:
-      'A Box enterprise admin may need to approve this app in the admin console.',
+    adminHint: 'A Box enterprise admin may need to approve this app in the admin console.',
   },
   github: {
     label: 'GitHub',
     loginUrl: 'https://github.com/login',
-    adminHint:
-      'A GitHub org admin may need to approve OAuth app access for this organization.',
+    adminHint: 'A GitHub org admin may need to approve OAuth app access for this organization.',
   },
 };
 
@@ -184,9 +181,7 @@ const buildAuthRequiredResult = (
 ): WebSdkActionResult => {
   const profile = resolveAuthCxProfile(config);
   const browserFallbackHint = buildBrowserFallbackHint(target);
-  const adminLine = adminBlocked
-    ? profile.adminHint
-    : `Sign in to ${profile.label} to continue.`;
+  const adminLine = adminBlocked ? profile.adminHint : `Sign in to ${profile.label} to continue.`;
   const reason = adminBlocked ? 'admin_action_required' : 'oauth_required';
   return {
     response: `${loginResponse} ${adminLine}`,
@@ -223,6 +218,10 @@ const isTransientBrowserTransportError = (message: string): boolean =>
   /native messaging timeout|local sdk ipc timeout|timed out|connection closed|browser closed/i.test(
     message
   );
+const EDITABLE_FOCUS_ERROR_PATTERN =
+  /No active element is editable|Failed to focus editable element for selector|No editable element found|No matching element found/i;
+const isEditableFocusError = (message: string): boolean =>
+  EDITABLE_FOCUS_ERROR_PATTERN.test(message);
 const isTabBusyBrowserError = (message: string): boolean =>
   /target tab is busy|busy with another debugger operation|another debugger operation|debugger operation in progress/i.test(
     message
@@ -406,10 +405,7 @@ const extractTargetFromPayload = (payload: unknown): Partial<Target> => {
     }
 
     const record = current as Record<string, unknown>;
-    const tabId =
-      toTabId(record.targetTabId) ??
-      toTabId(record.tabId) ??
-      toTabId(record.tab);
+    const tabId = toTabId(record.targetTabId) ?? toTabId(record.tabId) ?? toTabId(record.tab);
     const windowId =
       toWindowId(record.targetWindowId) ?? toWindowId(record.windowId) ?? toWindowId(record.window);
     const appId =
@@ -534,7 +530,12 @@ const ensureTargetTabAvailable = async (
     if (!isMissingTabError(message)) {
       return target;
     }
-    return ensureTab(runtime, { ...target, tabId: undefined, windowId: undefined }, url, reasonPrefix);
+    return ensureTab(
+      runtime,
+      { ...target, tabId: undefined, windowId: undefined },
+      url,
+      reasonPrefix
+    );
   }
 };
 
@@ -723,6 +724,9 @@ const sendPrompt = async (
           text: chunks[index],
           clear_before_type: false,
           submit_command: index === chunks.length - 1,
+          ...(options.selector ? { selector: options.selector } : {}),
+          ...(options.matchIndex !== undefined ? { matchIndex: options.matchIndex } : {}),
+          ...(options.selector ? { visibleOnly: true } : {}),
         },
         `${options.label} [${index + 1}/${chunks.length}]`,
         DEFAULT_TYPE_TIMEOUT_MS
@@ -828,11 +832,7 @@ const sendPrompt = async (
           return true;
         }
         const message = error instanceof Error ? error.message : String(error || '');
-        if (
-          !/No active element is editable|Failed to focus editable element for selector|No editable element found|No matching element found/i.test(
-            message
-          )
-        ) {
+        if (!isEditableFocusError(message)) {
           throw error;
         }
       }
@@ -850,8 +850,7 @@ const sendPrompt = async (
   const preferredMatchIndex = initialFocus.matchIndex ?? 0;
 
   const isSafeRetryError = (message: string): boolean =>
-    /No active element is editable|Failed to focus editable element for selector/i.test(message) ||
-    isTransientBrowserTransportError(message);
+    isEditableFocusError(message) || isTransientBrowserTransportError(message);
 
   try {
     if (preferredSelector) {
@@ -938,7 +937,11 @@ const sendPromptWithoutBrowserJs = async (
     return chunks;
   };
 
-  const typePromptChunks = async (options: { label: string; selector?: string }): Promise<void> => {
+  const typePromptChunks = async (options: {
+    label: string;
+    selector?: string;
+    matchIndex?: number;
+  }): Promise<void> => {
     const deadline = Date.now() + MAX_PROMPT_SUBMIT_MS;
     const chunks = splitPromptForTyping(prompt);
     for (let index = 0; index < chunks.length; index += 1) {
@@ -953,6 +956,9 @@ const sendPromptWithoutBrowserJs = async (
           text: chunks[index],
           clear_before_type: false,
           submit_command: index === chunks.length - 1,
+          ...(options.selector ? { selector: options.selector } : {}),
+          ...(options.matchIndex !== undefined ? { matchIndex: options.matchIndex } : {}),
+          ...(options.selector ? { visibleOnly: true } : {}),
         },
         `${options.label} [${index + 1}/${chunks.length}]`,
         DEFAULT_TYPE_TIMEOUT_MS
@@ -968,14 +974,12 @@ const sendPromptWithoutBrowserJs = async (
     )
   );
 
-  const typeOnce = async (label: string, selector?: string): Promise<void> => {
-    await typePromptChunks({ label, selector });
+  const typeOnce = async (label: string, selector?: string, matchIndex = 0): Promise<void> => {
+    await typePromptChunks({ label, selector, matchIndex });
   };
 
   const safeSelectorFailure = (message: string): boolean =>
-    /No active element is editable|Failed to focus editable element for selector|No editable element found|No matching element found/i.test(
-      message
-    ) || isTransientBrowserTransportError(message);
+    isEditableFocusError(message) || isTransientBrowserTransportError(message);
 
   for (const selector of normalizedSelectors) {
     try {
@@ -991,7 +995,7 @@ const sendPromptWithoutBrowserJs = async (
         `${reasonPrefix}: focus composer (selector ${selector})`,
         20_000
       ).catch(() => null);
-      await typeOnce(`${reasonPrefix}: type+submit (selector ${selector})`, selector);
+      await typeOnce(`${reasonPrefix}: type+submit (selector ${selector})`, selector, 0);
       return;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error || '');
@@ -1068,15 +1072,56 @@ const uploadFiles = async (
   selector: string,
   reasonPrefix: string
 ): Promise<string[]> => {
+  const uploadActivatorSelectors = [
+    'button[aria-label*="upload" i]',
+    'button[aria-label*="attach" i]',
+    '[role="button"][aria-label*="upload" i]',
+    '[role="button"][aria-label*="attach" i]',
+    'button[title*="upload" i]',
+    'button[title*="attach" i]',
+    '[data-testid*="upload" i]',
+    '[data-testid*="attach" i]',
+  ];
   const attached: string[] = [];
   for (const filePath of files) {
     const expectedFileName = path.basename(filePath);
-    const candidateSelectors = Array.from(new Set([selector, 'input[type="file"]']));
+    const candidateSelectors = Array.from(
+      new Set([
+        selector,
+        'input[type="file"]',
+        'input[accept*="image" i]',
+        'input[accept*="video" i]',
+        'input[accept*="audio" i]',
+      ])
+    );
     let uploaded = false;
     try {
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const attemptSelector = candidateSelectors[Math.min(attempt, candidateSelectors.length - 1)];
+        const attemptSelector =
+          candidateSelectors[Math.min(attempt, candidateSelectors.length - 1)];
         try {
+          if (attempt > 0 || attemptSelector !== selector) {
+            for (const activatorSelector of uploadActivatorSelectors) {
+              const clicked = await browserCall(
+                runtime,
+                'click',
+                {
+                  ...toTargetArgs(target),
+                  selector: activatorSelector,
+                  matchIndex: 0,
+                  visibleOnly: true,
+                },
+                `${reasonPrefix}: reveal upload control (${activatorSelector})`,
+                15_000
+              )
+                .then(() => true)
+                .catch(() => false);
+              if (clicked) {
+                await runtime.sleep(250);
+                break;
+              }
+            }
+          }
           const selectResult = await browserCall(
             runtime,
             'select_file',
@@ -1349,6 +1394,23 @@ const dismissTransientOverlays = async (
   ).catch(() => null);
 };
 
+const recoverComposerAfterFocusTrap = async (
+  runtime: RuntimeFns,
+  target: Target,
+  composerSelectors: string[],
+  reasonPrefix: string,
+  settleDelayMs = 1_200
+): Promise<boolean> => {
+  await dismissTransientOverlays(runtime, target, reasonPrefix).catch(() => null);
+  if (settleDelayMs > 0) {
+    await runtime.sleep(settleDelayMs);
+  }
+  await dismissTransientOverlays(runtime, target, `${reasonPrefix}: second pass`).catch(() => null);
+  return ensureComposerFocused(runtime, target, composerSelectors, reasonPrefix, 18_000).catch(
+    () => false
+  );
+};
+
 const extractResponseAndUrls = async (
   runtime: RuntimeFns,
   target: Target,
@@ -1445,6 +1507,152 @@ const extractResponseAndUrls = async (
         .filter((entry: string | undefined): entry is string => Boolean(entry))
     : [];
   return { response, urls };
+};
+
+const hasMediaPathHint = (value: string): boolean =>
+  /\.(png|jpe?g|webp|gif|bmp|svg|mp4|mov|webm|m4v|m4a|mp3|wav|ogg)(\?|#|$)/i.test(value) ||
+  /[?&](format|mime|content[-_]?type)=/i.test(value);
+
+const hasTrustedMediaHostHint = (value: string): boolean =>
+  /(googleusercontent|openai|oaidalleapiprodscus\.blob\.core\.windows\.net|suno\.ai|x\.com|twimg\.com)/i.test(
+    value
+  );
+
+const isLikelyMediaUrl = (value: string): boolean =>
+  hasMediaPathHint(value) || hasTrustedMediaHostHint(value);
+
+const collectLikelyMediaUrls = (value: unknown): string[] => {
+  const urls = new Set<string>();
+  const queue: unknown[] = [value];
+  const visited = new Set<unknown>();
+  let scanned = 0;
+  const maxScanned = 160;
+
+  while (queue.length > 0 && scanned < maxScanned) {
+    const current = queue.shift();
+    if (!current) continue;
+    scanned += 1;
+
+    if (typeof current === 'string') {
+      const trimmed = current.trim();
+      if (/^https?:\/\//i.test(trimmed) && isLikelyMediaUrl(trimmed)) {
+        urls.add(trimmed);
+      }
+      continue;
+    }
+
+    if (typeof current !== 'object') continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
+
+    if (Array.isArray(current)) {
+      for (const entry of current) queue.push(entry);
+      continue;
+    }
+
+    const record = current as Record<string, unknown>;
+    for (const key of ['href', 'src', 'url', 'downloadUrl', 'mediaUrl']) {
+      const candidate = toNonEmptyString(record[key]);
+      if (candidate && /^https?:\/\//i.test(candidate) && isLikelyMediaUrl(candidate)) {
+        urls.add(candidate);
+      }
+    }
+    for (const entry of Object.values(record)) {
+      if (entry !== undefined) queue.push(entry);
+    }
+  }
+
+  return [...urls];
+};
+
+const extractResponseAndUrlsWithoutBrowserJs = async (
+  runtime: RuntimeFns,
+  target: Target,
+  responseSelectors: string[],
+  reasonPrefix: string
+): Promise<{ response: string; urls: string[] }> => {
+  const textCandidates: string[] = [];
+  const mediaUrls = new Set<string>();
+  const selectors = Array.from(
+    new Set(
+      [
+        ...responseSelectors,
+        'a[href]',
+        'img[src]',
+        'video[src]',
+        'video source[src]',
+        'audio[src]',
+        'audio source[src]',
+      ]
+        .map(selector => toNonEmptyString(selector))
+        .filter((selector): selector is string => Boolean(selector))
+    )
+  );
+
+  for (const selector of selectors) {
+    const queried = await browserCall(
+      runtime,
+      'query_dom',
+      {
+        ...toTargetArgs(target),
+        selector,
+      },
+      `${reasonPrefix}: query dom (${selector})`,
+      18_000
+    ).catch(() => ({}));
+    const payload = queried?.returnValue ?? queried?.result ?? queried;
+    for (const url of collectLikelyMediaUrls(payload)) {
+      mediaUrls.add(url);
+    }
+
+    const matches = Array.isArray(payload?.matches) ? payload.matches : [];
+    for (const match of matches) {
+      const text =
+        toNonEmptyString(match?.text) ||
+        toNonEmptyString(match?.innerText) ||
+        toNonEmptyString(match?.html) ||
+        toNonEmptyString(match?.outerHtml) ||
+        undefined;
+      if (text) {
+        textCandidates.push(text.replace(/\s+/g, ' ').trim());
+      }
+      if (match?.attributes && typeof match.attributes === 'object') {
+        for (const key of ['href', 'src']) {
+          const attrValue = toNonEmptyString((match.attributes as Record<string, unknown>)[key]);
+          if (attrValue && /^https?:\/\//i.test(attrValue) && isLikelyMediaUrl(attrValue)) {
+            mediaUrls.add(attrValue);
+          }
+        }
+      }
+    }
+  }
+
+  const response = textCandidates.find(entry => entry.length > 0) || '';
+  return { response, urls: [...mediaUrls] };
+};
+
+const waitForReadyMediaWithoutBrowserJs = async (
+  runtime: RuntimeFns,
+  target: Target,
+  responseSelectors: string[],
+  reasonPrefix: string,
+  timeoutMs = 120_000
+): Promise<{ response: string; urls: string[] }> => {
+  const deadline = Date.now() + Math.max(2_000, timeoutMs);
+  let latest: { response: string; urls: string[] } = { response: '', urls: [] };
+  while (Date.now() < deadline) {
+    latest = await extractResponseAndUrlsWithoutBrowserJs(
+      runtime,
+      target,
+      responseSelectors,
+      reasonPrefix
+    ).catch(() => latest);
+    if (latest.urls.length > 0) {
+      return latest;
+    }
+    await runtime.sleep(2_000);
+  }
+  return latest;
 };
 
 const inferExtensionFromUrl = (url: string): string => {
@@ -1925,7 +2133,9 @@ const normalizeGrokImaginePrompt = (prompt: string): string => {
 
 const pickBestGrokMediaUrls = (urls: string[], imagineType: GrokImagineType): string[] => {
   const unique = Array.from(
-    new Set(urls.map(entry => toNonEmptyString(entry)).filter((entry): entry is string => Boolean(entry)))
+    new Set(
+      urls.map(entry => toNonEmptyString(entry)).filter((entry): entry is string => Boolean(entry))
+    )
   );
   const videoUrls = unique.filter(
     url =>
@@ -2101,9 +2311,7 @@ const waitForGrokImagineResult = async (
     if (type === 'video') {
       if (lowerUrl.includes('/share-videos/')) return true;
       if (tag === 'video') return true;
-      return (
-        lowerUrl.includes('.mp4') || lowerUrl.includes('.mov') || lowerUrl.includes('.webm')
-      );
+      return lowerUrl.includes('.mp4') || lowerUrl.includes('.mov') || lowerUrl.includes('.webm');
     }
     if (lowerUrl.includes('/share-videos/')) return false;
     if (tag === 'img') return true;
@@ -2278,8 +2486,7 @@ const waitForGrokImagineResult = async (
         }
         return {};
       });
-      const observerPayload =
-        observerState?.returnValue ?? observerState?.result ?? observerState;
+      const observerPayload = observerState?.returnValue ?? observerState?.result ?? observerState;
       return Array.isArray(observerPayload?.urls)
         ? observerPayload.urls
             .map((entry: unknown) => toNonEmptyString(entry))
@@ -2317,8 +2524,9 @@ const waitForGrokImagineResult = async (
               return url ? { url, tag } : null;
             })
             .filter(
-              (entry: { url: string; tag?: string } | null): entry is { url: string; tag?: string } =>
-                entry !== null
+              (
+                entry: { url: string; tag?: string } | null
+              ): entry is { url: string; tag?: string } => entry !== null
             )
         : [];
       const inProgress = payload?.inProgress === true;
@@ -3175,7 +3383,8 @@ export const runWebSdkAction = async (
       config.baseUrl
     );
     const browserJsAllowed = !isExecuteJavascriptNotAllowedError(login.response || '');
-    const likelyLoggedOut = !login.loggedIn && (login.adminBlocked || /login required/i.test(login.response));
+    const likelyLoggedOut =
+      !login.loggedIn && (login.adminBlocked || /login required/i.test(login.response));
     if (likelyLoggedOut && !prompt && fileAssetPaths.length === 0) {
       await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
       return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
@@ -3192,7 +3401,7 @@ export const runWebSdkAction = async (
     const grokDownloadMode = shouldDownload && config.appId === 'grok' && grokMediaIntent;
     const chatgptBaselineUrls = new Set<string>();
     const grokBaselineUrls = new Set<string>();
-    if (chatgptDownloadMode) {
+    if (chatgptDownloadMode && browserJsAllowed) {
       await ensureChatgptImagesMode(runtime, target, reasonPrefix).catch(() => null);
       const baselineState = await extractChatgptMediaState(runtime, target, reasonPrefix).catch(
         () => ({
@@ -3213,7 +3422,7 @@ export const runWebSdkAction = async (
         chatgptBaselineUrls.add(baselineState.candidate.href);
       }
     }
-    if (grokDownloadMode) {
+    if (grokDownloadMode && browserJsAllowed) {
       const baselineUrls = await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(
         () => []
       );
@@ -3250,31 +3459,60 @@ export const runWebSdkAction = async (
     }
     if (prompt) {
       try {
+        const submitPromptWithRecovery = async (): Promise<void> => {
+          if (!browserJsAllowed) {
+            await sendPromptWithoutBrowserJs(
+              runtime,
+              target,
+              prompt,
+              config.composerSelectors,
+              reasonPrefix
+            );
+            return;
+          }
+          try {
+            await sendPrompt(runtime, target, prompt, config.composerSelectors, reasonPrefix);
+          } catch (sendError) {
+            const message =
+              sendError instanceof Error ? sendError.message : String(sendError || '');
+            if (config.appId !== 'chatgpt' || !isEditableFocusError(message)) {
+              throw sendError;
+            }
+            await recoverComposerAfterFocusTrap(
+              runtime,
+              target,
+              config.composerSelectors,
+              `${reasonPrefix}: recover focus trap`,
+              fileAssetPaths.length > 0 ? 1_600 : 900
+            ).catch(() => false);
+            await sendPrompt(runtime, target, prompt, config.composerSelectors, reasonPrefix);
+          }
+        };
+
         if (browserJsAllowed) {
           if (config.appId === 'chatgpt') {
-            await dismissTransientOverlays(runtime, target, reasonPrefix).catch(() => null);
+            await recoverComposerAfterFocusTrap(
+              runtime,
+              target,
+              config.composerSelectors,
+              `${reasonPrefix}: pre-send focus recovery`,
+              fileAssetPaths.length > 0 ? 1_300 : 700
+            ).catch(() => false);
+          } else {
+            await ensureComposerFocused(
+              runtime,
+              target,
+              config.composerSelectors,
+              reasonPrefix
+            ).catch(() => false);
           }
-          await ensureComposerFocused(
-            runtime,
-            target,
-            config.composerSelectors,
-            reasonPrefix
-          ).catch(() => false);
         }
-        if (browserJsAllowed) {
-          await sendPrompt(runtime, target, prompt, config.composerSelectors, reasonPrefix);
-        } else {
-          await sendPromptWithoutBrowserJs(
-            runtime,
-            target,
-            prompt,
-            config.composerSelectors,
-            reasonPrefix
-          );
-        }
+        await submitPromptWithRecovery();
       } catch (error) {
         if (likelyLoggedOut) {
-          await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
+          await openUrl(
+            resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl
+          );
           return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
         }
         throw error;
@@ -3283,7 +3521,20 @@ export const runWebSdkAction = async (
 
     let extracted: { response: string; urls: string[] };
     if (!browserJsAllowed) {
-      extracted = { response: '', urls: [] };
+      extracted = shouldDownload
+        ? await waitForReadyMediaWithoutBrowserJs(
+            runtime,
+            target,
+            config.responseSelectors,
+            reasonPrefix,
+            120_000
+          )
+        : await extractResponseAndUrlsWithoutBrowserJs(
+            runtime,
+            target,
+            config.responseSelectors,
+            reasonPrefix
+          );
     } else if (chatgptDownloadMode) {
       extracted = await waitForChatgptReadyMedia(
         runtime,
@@ -3318,21 +3569,20 @@ export const runWebSdkAction = async (
         reasonPrefix
       );
     }
-    let attachments =
-      browserJsAllowed && shouldDownload
-        ? await downloadUrls(
-            runtime,
-            target,
-            extracted.urls,
-            reasonPrefix,
-            config.appId === 'chatgpt' ||
-              config.appId === 'gemini' ||
-              config.appId === 'grok' ||
-              config.appId === 'suno'
-              ? 1
-              : 3
-          )
-        : [];
+    let attachments = shouldDownload
+      ? await downloadUrls(
+          runtime,
+          target,
+          extracted.urls,
+          reasonPrefix,
+          config.appId === 'chatgpt' ||
+            config.appId === 'gemini' ||
+            config.appId === 'grok' ||
+            config.appId === 'suno'
+            ? 1
+            : 3
+        )
+      : [];
     if (browserJsAllowed && grokDownloadMode && attachments.length === 0) {
       const fallbackUrls = pickBestGrokMediaUrls(
         await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(() => []),
@@ -3361,13 +3611,14 @@ export const runWebSdkAction = async (
       config.baseUrl
     );
     const browserJsAllowed = !isExecuteJavascriptNotAllowedError(login.response || '');
-    const likelyLoggedOut = !login.loggedIn && (login.adminBlocked || /login required/i.test(login.response));
+    const likelyLoggedOut =
+      !login.loggedIn && (login.adminBlocked || /login required/i.test(login.response));
     if (likelyLoggedOut && !prompt) {
       await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
       return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
     }
     const grokBaselineUrls = new Set<string>();
-    if (config.appId === 'grok') {
+    if (config.appId === 'grok' && browserJsAllowed) {
       const baselineUrls = await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(
         () => []
       );
@@ -3401,48 +3652,85 @@ export const runWebSdkAction = async (
         ).catch(() => false);
       }
     }
-    const promptForImagine =
-      config.appId === 'grok' ? normalizeGrokImaginePrompt(prompt) : prompt;
+    const promptForImagine = config.appId === 'grok' ? normalizeGrokImaginePrompt(prompt) : prompt;
     if (promptForImagine) {
       try {
-        if (browserJsAllowed) {
-          if (config.appId === 'chatgpt') {
-            await dismissTransientOverlays(runtime, target, reasonPrefix).catch(() => null);
-          } else if (config.appId === 'grok') {
-            await ensureGrokImagineTypeSelected(
+        const submitImaginePromptWithRecovery = async (): Promise<void> => {
+          if (!browserJsAllowed) {
+            await sendPromptWithoutBrowserJs(
               runtime,
               target,
-              imagineType,
+              promptForImagine,
+              config.composerSelectors,
               reasonPrefix
-            ).catch(() => null);
+            );
+            return;
           }
-          await ensureComposerFocused(
-            runtime,
-            target,
-            config.composerSelectors,
-            reasonPrefix
-          ).catch(() => false);
-        }
+          try {
+            await sendPrompt(
+              runtime,
+              target,
+              promptForImagine,
+              config.composerSelectors,
+              reasonPrefix
+            );
+          } catch (sendError) {
+            const message =
+              sendError instanceof Error ? sendError.message : String(sendError || '');
+            if (config.appId !== 'chatgpt' || !isEditableFocusError(message)) {
+              throw sendError;
+            }
+            await recoverComposerAfterFocusTrap(
+              runtime,
+              target,
+              config.composerSelectors,
+              `${reasonPrefix}: recover focus trap`,
+              fileAssetPaths.length > 0 ? 1_600 : 900
+            ).catch(() => false);
+            await sendPrompt(
+              runtime,
+              target,
+              promptForImagine,
+              config.composerSelectors,
+              reasonPrefix
+            );
+          }
+        };
+
         if (browserJsAllowed) {
-          await sendPrompt(
-            runtime,
-            target,
-            promptForImagine,
-            config.composerSelectors,
-            reasonPrefix
-          );
-        } else {
-          await sendPromptWithoutBrowserJs(
-            runtime,
-            target,
-            promptForImagine,
-            config.composerSelectors,
-            reasonPrefix
-          );
+          if (config.appId === 'chatgpt') {
+            await recoverComposerAfterFocusTrap(
+              runtime,
+              target,
+              config.composerSelectors,
+              `${reasonPrefix}: pre-send focus recovery`,
+              fileAssetPaths.length > 0 ? 1_300 : 700
+            ).catch(() => false);
+          } else if (config.appId === 'grok') {
+            await ensureGrokImagineTypeSelected(runtime, target, imagineType, reasonPrefix).catch(
+              () => null
+            );
+            await ensureComposerFocused(
+              runtime,
+              target,
+              config.composerSelectors,
+              reasonPrefix
+            ).catch(() => false);
+          } else {
+            await ensureComposerFocused(
+              runtime,
+              target,
+              config.composerSelectors,
+              reasonPrefix
+            ).catch(() => false);
+          }
         }
+        await submitImaginePromptWithRecovery();
       } catch (error) {
         if (likelyLoggedOut) {
-          await openUrl(resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl);
+          await openUrl(
+            resolveAuthCxProfile(config).loginUrl || config.signInUrl || config.baseUrl
+          );
           return buildAuthRequiredResult(config, target, login.response, login.adminBlocked);
         }
         throw error;
@@ -3460,16 +3748,20 @@ export const runWebSdkAction = async (
             fileAssetPaths.length > 0 ? 45_000 : 35_000
           )
         : await extractReadyMedia(runtime, target, config.responseSelectors, reasonPrefix, 120_000)
-      : { response: '', urls: [] };
-    let attachments = browserJsAllowed
-      ? await downloadUrls(
+      : await waitForReadyMediaWithoutBrowserJs(
           runtime,
           target,
-          extracted.urls,
+          config.responseSelectors,
           reasonPrefix,
-          config.appId === 'grok' ? 1 : 3
-        )
-      : [];
+          120_000
+        );
+    let attachments = await downloadUrls(
+      runtime,
+      target,
+      extracted.urls,
+      reasonPrefix,
+      config.appId === 'grok' ? 1 : 3
+    );
     if (browserJsAllowed && config.appId === 'grok' && attachments.length === 0) {
       const fallbackUrls = pickBestGrokMediaUrls(
         await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(() => []),

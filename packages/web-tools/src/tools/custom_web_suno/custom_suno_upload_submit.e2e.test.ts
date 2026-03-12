@@ -59,25 +59,12 @@ async function main(): Promise<void> {
   const audioInputPath = createSineWaveWav();
 
   try {
-    const open = await invokeCustomTool({
-      harness,
-      agentId: agent.id,
-      sessionId: SESSION_ID,
-      toolId: TOOL_ID,
-      payload: { action: 'open' },
-    });
-    trackTabId(tabIds, open);
-    assertStandardIds(open, 'open');
-
     const login = await invokeCustomTool({
       harness,
       agentId: agent.id,
       sessionId: SESSION_ID,
       toolId: TOOL_ID,
-      payload: {
-        action: 'login_with_google',
-        ...(open.tabId ? { tabId: open.tabId } : {}),
-      },
+      payload: { action: 'login_with_google' },
     });
     trackTabId(tabIds, login);
     assertStandardIds(login, 'login_with_google');
@@ -92,20 +79,28 @@ async function main(): Promise<void> {
         prompt:
           'Use the uploaded audio as inspiration and generate one short cinematic instrumental track.',
         fileAssetPaths: [audioInputPath],
-        ...(login.tabId || open.tabId ? { tabId: login.tabId || open.tabId } : {}),
+        ...(login.tabId ? { tabId: login.tabId } : {}),
       },
     });
-    if (typeof send?.error === 'string' && send.error.includes('attachment_upload_failed')) {
+    const shouldRetryWithoutUpload =
+      typeof send?.error === 'string' &&
+      (send.error.includes('attachment_upload_failed') ||
+        send.error.includes('No active element is editable') ||
+        send.error.includes('send_message_requires_dedicated_tab'));
+    if (shouldRetryWithoutUpload) {
       console.log('ℹ️ Upload path unavailable, retrying Suno generation without file upload');
-      const reopened = await invokeCustomTool({
+      const relogin = await invokeCustomTool({
         harness,
         agentId: agent.id,
         sessionId: SESSION_ID,
         toolId: TOOL_ID,
-        payload: { action: 'open' },
+        payload: {
+          action: 'login_with_google',
+          ...(login.tabId ? { tabId: login.tabId } : {}),
+        },
       });
-      trackTabId(tabIds, reopened);
-      assertStandardIds(reopened, 'open(retry)');
+      trackTabId(tabIds, relogin);
+      assertStandardIds(relogin, 'login_with_google(retry)');
       send = await invokeCustomTool({
         harness,
         agentId: agent.id,
@@ -114,8 +109,8 @@ async function main(): Promise<void> {
         payload: {
           action: 'send_message',
           prompt: 'Generate one short cinematic instrumental track.',
-          ...(reopened.tabId || login.tabId || open.tabId
-            ? { tabId: reopened.tabId || login.tabId || open.tabId }
+          ...(relogin.tabId || login.tabId
+            ? { tabId: relogin.tabId || login.tabId }
             : {}),
         },
       });

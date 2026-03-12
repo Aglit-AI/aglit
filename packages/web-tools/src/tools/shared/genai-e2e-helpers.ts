@@ -202,7 +202,4 @@ export const assertStandardIds = (value: any, label: string): void => {
   if (typeof value.tabId !== 'string') {
     throw new Error(`${label} missing tabId: ${JSON.stringify(value)}`);
   }
-  if (typeof value.windowId !== 'string') {
-    throw new Error(`${label} missing windowId: ${JSON.stringify(value)}`);
-  }
 };

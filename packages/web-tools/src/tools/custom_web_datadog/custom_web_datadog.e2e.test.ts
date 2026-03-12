@@ -265,15 +265,14 @@ function assertDatadogSecretsRedacted(result: DatadogResult, action: string) {
   }
 }
 
-async function closeToolTabs(rawWindowId: unknown, rawTabId: unknown) {
-  const windowId = typeof rawWindowId === 'string' ? rawWindowId.trim() : undefined;
+async function closeToolTabs(rawTabId: unknown) {
   const tabId = ensureNumericTabId(rawTabId);
-  if (!windowId || tabId === undefined) return;
+  if (tabId === undefined) return;
 
   try {
     await harness.executeTool(
       'p1_browser',
-      { action: 'close_tab', windowId, tabId } as any,
+      { action: 'close_tab', tabId } as any,
       testAgentId,
       {
         timeout: 8_000,
@@ -322,7 +321,6 @@ async function invokeTool(payload: Record<string, unknown>) {
   }
 
   await closeToolTabs(
-    resultObj?.windowId,
     resultObj?.tabId ??
       (typeof resultObj?.data === 'object' &&
       resultObj.data !== null &&
@@ -338,7 +336,7 @@ type DatadogResult = {
   url?: string;
   needsUserAction?: boolean;
   data?: Record<string, unknown>;
-  view?: { indexPath?: string; indexUri?: string; windowId?: string };
+  view?: { indexPath?: string; indexUri?: string };
   [key: string]: unknown;
 };
 
