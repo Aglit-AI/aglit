@@ -96,7 +96,7 @@ class PersistentIpcConnection {
   private config: LocalSdkIpcConfig;
   private pending = new Map<
     string,
-    { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+    { resolve: (v: unknown) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }
   >();
 
   constructor(private configPath: string) {
@@ -219,7 +219,9 @@ class PersistentIpcConnection {
       const pending = this.pending.get(id);
       if (!pending) continue;
 
-      clearTimeout(pending.timer);
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+      }
       this.pending.delete(id);
 
       if (!(parsed as any).ok) {
@@ -236,7 +238,9 @@ class PersistentIpcConnection {
       this.readyReject(error);
     }
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+      }
       pending.reject(error);
     }
     this.pending.clear();
@@ -251,18 +255,13 @@ class PersistentIpcConnection {
     this.handleError(new Error('Local SDK IPC connection closed by client'));
   }
 
-  async send(payload: IpcEnvelope, timeoutMs: number): Promise<unknown> {
+  async send(payload: IpcEnvelope): Promise<unknown> {
     const attemptSend = async (): Promise<unknown> => {
       await this.ensureConnected();
       if (!this.socket) throw new Error('Local SDK IPC connection is not available');
 
       return await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.pending.delete(payload.id);
-          reject(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
-        }, timeoutMs);
-
-        this.pending.set(payload.id, { resolve, reject, timer });
+        this.pending.set(payload.id, { resolve, reject });
         this.socket!.write(`${JSON.stringify(payload)}\n`);
       });
     };
@@ -333,7 +332,6 @@ const callLocalSdkIpc = async (
   options?: { timeoutMs?: number; configPath?: string }
 ): Promise<unknown> => {
   const configPath = options?.configPath?.trim() || resolveIpcConfigPath();
-  const timeoutMs = options?.timeoutMs ?? 30_000;
   const id =
     typeof (crypto as any).randomUUID === 'function'
       ? (crypto as any).randomUUID()
@@ -343,7 +341,7 @@ const callLocalSdkIpc = async (
 
   for (let attempt = 1; attempt <= maxSocketAttempts; attempt += 1) {
     try {
-      return await getConnection(configPath).send(payload, timeoutMs);
+      return await getConnection(configPath).send(payload);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const canRetry = shouldRetrySocket(message) && attempt < maxSocketAttempts;
