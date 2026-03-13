@@ -9,6 +9,7 @@ import type { Provider } from '@aglit-ai/types';
 import { providerDisplayLabel } from '@aglit-ai/types';
 
 import { useProviderAuthFlow } from '../../../hooks/useProviderAuthFlow';
+import { usePendingBooleanOverride } from '../../../hooks/usePendingBooleanOverride';
 import { type TaskTrigger, useTasks, useUpdateTask } from '../../../hooks/useTasks';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
@@ -218,6 +219,8 @@ export function UnifiedSetupWizard({
       isDailySixAmTrigger(personalizationRefreshTask),
     [personalizationRefreshTask]
   );
+  const [optimisticDailyPersonalizationEnabled, setOptimisticDailyPersonalizationEnabled] =
+    usePendingBooleanOverride(dailyPersonalizationEnabled, updateTaskMutation.isPending);
 
   const providerOptions = useMemo<ProviderSelectorOption[]>(
     () =>
@@ -235,6 +238,7 @@ export function UnifiedSetupWizard({
 
   const handleToggleDailyPersonalization = useCallback(
     async (enabled: boolean) => {
+      setOptimisticDailyPersonalizationEnabled(enabled);
       try {
         let taskId = personalizationRefreshTask?.id ?? null;
         let taskForUpdate = personalizationRefreshTask;
@@ -276,7 +280,12 @@ export function UnifiedSetupWizard({
         console.error('[UnifiedSetupWizard] Failed to update daily personalization task:', error);
       }
     },
-    [personalizationRefreshTask, tasks, updateTaskMutation]
+    [
+      personalizationRefreshTask,
+      setOptimisticDailyPersonalizationEnabled,
+      tasks,
+      updateTaskMutation,
+    ]
   );
 
   const primeGeminiProviderDefaults = useCallback(async () => {
@@ -1462,7 +1471,7 @@ export function UnifiedSetupWizard({
             wakeWordEnabled={wakeWordSummonEnabled}
             approvalMode={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
             agentLearningEnabled={agentLearningEnabled}
-            dailyPersonalizationEnabled={dailyPersonalizationEnabled}
+            dailyPersonalizationEnabled={optimisticDailyPersonalizationEnabled}
             dailyPersonalizationPending={updateTaskMutation.isPending}
             onWakeWordEnabledChange={handleSetSmartSummonsEnabled}
             onApprovalModeChange={handleSetSmartSummonsApprovalMode}

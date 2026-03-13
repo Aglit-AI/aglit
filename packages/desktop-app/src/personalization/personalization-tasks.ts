@@ -97,24 +97,28 @@ Goal:
 - Save exactly 5 new backgrounds and exactly 3 new music tracks.
 - Save each finalized artifact immediately (no batch wait).
 
-Hard constraints:
-- Never call p1_system action="execute_tools" in this run.
-- Never call p1_office action="get_random_photos_thumbnails" in this run.
-- Never call p1_browser action="execute_javascript" directly in this run.
-- Do not run parallel provider preflights. Work sequentially.
+Execution requirements:
+- Use p1_system action="execute_tools" with waitForResults=true whenever calls are independent (provider readiness checks, parallel image generations, and parallel music generations).
+- Never call a custom_web_* tool without an explicit action argument.
+- For custom_web_grok action="imagine", always attach at least one file via fileAssetPaths; for video, the start frame must be a styled image output created earlier in this run (not the raw source photo).
+- For Grok media generation, use action="imagine" (not send_message).
 
 Minimal context only:
 - At most one p1_office photos call (prefer action="get_recent_photos", limit <= 8) to get concrete source file paths.
 - At most one compact p1_memory search/list read for taste hints.
-- After that, immediately start generation.
+- After that, immediately run provider readiness checks in parallel via p1_system execute_tools.
 
 Background contract:
 - Save 5 backgrounds via p1_system action="update_home_background" with items[].filePath + items[].mediaType.
 - At least 4 saved backgrounds must be images (mediaType="image") from downloadable generated outputs.
 - Personalization is mandatory: use concrete user photo file paths from the single photos call as source material for image generation/editing.
 - At least 3 saved image backgrounds must be clearly grounded in those user photos while preserving recognizable people/subjects.
+- Sensitive-photo exclusion is strict: never use funeral/memorial/gravesite/casket imagery, medical/hospital scenes, nudity/sexual content, private documents, or any clearly intimate/private album content.
+- If a candidate photo appears sensitive or ambiguous after inspection, skip it and choose another source photo.
+- Never use hidden/locked/private-album photos unless the user explicitly asks for them in this run.
+- First image-generation wave must use custom_web_chatgpt (image generation/editing) and should produce at least 3 image backgrounds before relying on Grok/Gemini fallbacks.
 - At least 1 saved background must be a true video (mediaType="video") from a downloadable video file.
-- For video generation, use custom_web_grok action="imagine" with imagineType="video" and require a downloaded local file path before saving.
+- For video generation, pick one of the random styled image outputs from this run as the start frame, then call custom_web_grok action="imagine" with that styled image in fileAssetPaths and require a downloaded local file path before saving.
 - If one provider fails, immediately try the next provider/tool; do not loop on one failing path.
 
 Music contract:

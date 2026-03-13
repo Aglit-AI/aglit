@@ -16,6 +16,7 @@ import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
+import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
 import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
 import {
@@ -566,6 +567,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       isDailySixAmTrigger(personalizationRefreshTask),
     [personalizationRefreshTask]
   );
+  const [personalizedGlintDailyChecked, setPersonalizedGlintDailyChecked] =
+    usePendingBooleanOverride(personalizedGlintDailyEnabled, updateTaskMutation.isPending);
   const useWorkspaceTaskRailOnly = selectedWorkspace.kind === 'reference';
   const sessionApiConfig = React.useMemo(() => {
     if (!forcedReferenceId) {
@@ -1120,6 +1123,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const handleTogglePersonalizedGlintDaily = React.useCallback(
     async (enabled: boolean) => {
+      setPersonalizedGlintDailyChecked(enabled);
       try {
         let taskId = personalizationRefreshTask?.id ?? null;
         let taskForUpdate = personalizationRefreshTask;
@@ -1165,7 +1169,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
         showError('Failed to update Personalized Glint schedule.');
       }
     },
-    [personalizationRefreshTask, showError, showSuccess, tasks, updateTaskMutation]
+    [
+      personalizationRefreshTask,
+      setPersonalizedGlintDailyChecked,
+      showError,
+      showSuccess,
+      tasks,
+      updateTaskMutation,
+    ]
   );
 
   React.useEffect(() => {
@@ -2062,7 +2073,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               {!useWorkspaceTaskRailOnly ? (
                 <div className="flex justify-end py-2">
                   <div className="relative flex items-center gap-2">
-                    <div className="absolute bottom-full right-0 mb-2">
+                    <div className="absolute bottom-full right-0 z-50 mb-2">
                       <AnchoredDialog
                         isOpen={personalizeDialogOpen}
                         onClose={() => setPersonalizeDialogOpen(false)}
@@ -2072,7 +2083,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                           <label className="flex items-start gap-3 text-left">
                             <input
                               type="checkbox"
-                              checked={personalizedGlintDailyEnabled}
+                              checked={personalizedGlintDailyChecked}
                               onChange={event =>
                                 void handleTogglePersonalizedGlintDaily(event.target.checked)
                               }

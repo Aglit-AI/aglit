@@ -423,6 +423,28 @@ export class PhotosTool extends BaseAppleTool {
 
   private async getRecentPhotos(limit: number): Promise<CallToolResult> {
     const safeLimit = Math.max(1, Math.min(limit, 100));
+    const sampledRecent = await sampleRandomPhotos({
+      count: safeLimit,
+      includeAssetUrl: false,
+      preferRecent: true,
+    });
+
+    if (sampledRecent.length > 0) {
+      const previewLines = sampledRecent
+        .map(photo => {
+          const name = photo.filePath.split('/').pop() || photo.filePath;
+          return `${name} (${photo.modifiedAt})`;
+        })
+        .join('\n');
+      return this.createSuccessResult(
+        {
+          photos: sampledRecent,
+          success: true,
+          operation: 'get_recent_photos',
+        },
+        `Sampled ${sampledRecent.length} recent photos with local file paths.\n\n${previewLines}`
+      );
+    }
 
     const script = `
       tell application "Photos"
@@ -441,10 +463,28 @@ export class PhotosTool extends BaseAppleTool {
         repeat with i from photosCount to (photosCount - maxPhotos + 1) by -1
           try
             set currentPhoto to item i of allPhotos
-            set photoName to name of currentPhoto
             set photoDate to date of currentPhoto
+            set photoName to ""
+            set photoFilename to ""
 
-            set photoInfo to photoName & " (" & (photoDate as string) & ")"
+            try
+              set photoName to name of currentPhoto
+            end try
+
+            try
+              set photoFilename to filename of currentPhoto
+            end try
+
+            set displayName to photoName
+            if displayName is missing value or displayName is "" then
+              if photoFilename is not missing value and photoFilename is not "" then
+                set displayName to photoFilename
+              else
+                set displayName to "Untitled"
+              end if
+            end if
+
+            set photoInfo to displayName & " (" & (photoDate as string) & ")"
 
             try
               set photoKeywords to keywords of currentPhoto

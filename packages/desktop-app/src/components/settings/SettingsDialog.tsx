@@ -10,6 +10,7 @@ import {
   useTypedTranslation,
 } from '@/i18n';
 import { type ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
+import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -1404,6 +1405,10 @@ export const SettingsDialog = memo(function SettingsDialog({
     () => (personalizationRefreshTask ? isDailySixAmTrigger(personalizationRefreshTask) : false),
     [personalizationRefreshTask]
   );
+  const [myraDailyGlintSelection, setMyraDailyGlintSelection] = usePendingBooleanOverride(
+    myraDailyGlintEnabled,
+    updateTaskMutation.isPending
+  );
 
   useEffect(() => {
     if (companyIds.length === 0) {
@@ -1838,6 +1843,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const handleToggleMyraDailyGlint = useCallback(
     async (enabled: boolean) => {
+      setMyraDailyGlintSelection(enabled);
       try {
         let taskId = personalizationRefreshTask?.id ?? null;
         let taskForUpdate = personalizationRefreshTask;
@@ -1879,7 +1885,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         console.error('[SettingsDialog] Failed to update Myra daily personalization:', error);
       }
     },
-    [personalizationRefreshTask, tasks, updateTaskMutation]
+    [personalizationRefreshTask, setMyraDailyGlintSelection, tasks, updateTaskMutation]
   );
 
   const renderActiveSettingsContent = () => {
@@ -2718,7 +2724,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       void handleToggleMyraDailyGlint(true);
                     }}
                     className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                      myraDailyGlintEnabled
+                      myraDailyGlintSelection
                         ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
                         : 'border-slate-600/70 bg-slate-900/40 text-slate-300 hover:border-slate-500/80'
                     }`}
@@ -2732,7 +2738,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       void handleToggleMyraDailyGlint(false);
                     }}
                     className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                      !myraDailyGlintEnabled
+                      !myraDailyGlintSelection
                         ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
                         : 'border-slate-600/70 bg-slate-900/40 text-slate-300 hover:border-slate-500/80'
                     }`}

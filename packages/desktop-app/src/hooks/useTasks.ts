@@ -88,6 +88,29 @@ const dedupeTasks = (tasks: Task[]): Task[] => {
   return Array.from(deduped.values());
 };
 
+const mergeTaskIntoTaskList = (tasks: readonly Task[] | undefined, nextTask: Task): Task[] => {
+  const currentTasks = tasks ? [...tasks] : [];
+  const nextStableKey =
+    buildManagedSourceStableKey(resolveManagedTaskSource(nextTask), nextTask.id) || nextTask.id;
+  let replaced = false;
+
+  const merged = currentTasks.map(task => {
+    const stableKey =
+      buildManagedSourceStableKey(resolveManagedTaskSource(task), task.id) || task.id;
+    if (task.id === nextTask.id || stableKey === nextStableKey) {
+      replaced = true;
+      return nextTask;
+    }
+    return task;
+  });
+
+  if (!replaced) {
+    merged.push(nextTask);
+  }
+
+  return dedupeTasks(merged);
+};
+
 const normalizeTask = (task: ApiTask): Task => task;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -171,6 +194,9 @@ export function useCreateTask() {
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
+      queryClient.setQueryData<Task[]>(taskKeys.list(), current =>
+        mergeTaskIntoTaskList(current, task)
+      );
       queryClient.setQueryData(taskKeys.detail(task.id), task);
     },
   });
@@ -214,6 +240,9 @@ export function useUpdateTask() {
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
+      queryClient.setQueryData<Task[]>(taskKeys.list(), current =>
+        mergeTaskIntoTaskList(current, task)
+      );
       queryClient.setQueryData(taskKeys.detail(task.id), task);
     },
   });

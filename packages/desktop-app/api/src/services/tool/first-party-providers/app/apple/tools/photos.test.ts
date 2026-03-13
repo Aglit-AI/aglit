@@ -1,4 +1,9 @@
 import { PhotosTool } from './photos';
+import { sampleRandomPhotos } from '../../shared/random-photo-sampler';
+
+jest.mock('../../shared/random-photo-sampler', () => ({
+  sampleRandomPhotos: jest.fn(),
+}));
 
 const successResult = {
   content: [{ type: 'text', text: 'ok' }],
@@ -6,8 +11,13 @@ const successResult = {
 } as any;
 
 describe('PhotosTool', () => {
+  const mockedSampleRandomPhotos = sampleRandomPhotos as jest.MockedFunction<
+    typeof sampleRandomPhotos
+  >;
+
   afterEach(() => {
     jest.restoreAllMocks();
+    mockedSampleRandomPhotos.mockReset();
   });
 
   it('supports list action with sort=recent', async () => {
@@ -85,5 +95,36 @@ describe('PhotosTool', () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain('Invalid sort value');
+  });
+
+  it('returns structured recent photos with file paths for get_recent_photos', async () => {
+    const tool = new PhotosTool();
+    jest.spyOn(tool as any, 'checkMacOSCompatibility').mockImplementation(() => {});
+    mockedSampleRandomPhotos.mockResolvedValue([
+      {
+        filePath: '/Users/allen/Pictures/photo-a.jpg',
+        location: '/Users/allen/Pictures',
+        locationLabel: 'Pictures',
+        caption: 'photo-a',
+        modifiedAt: '2026-03-12T10:00:00.000Z',
+      },
+    ] as any);
+
+    const result = await tool.execute({
+      action: 'get_recent_photos',
+      limit: 2,
+    } as any);
+
+    expect(result.isError).toBe(false);
+    expect(mockedSampleRandomPhotos).toHaveBeenCalledWith(
+      expect.objectContaining({
+        count: 2,
+        includeAssetUrl: false,
+        preferRecent: true,
+      })
+    );
+    const metaResult = (result as any)._meta?.result;
+    expect(Array.isArray(metaResult?.photos)).toBe(true);
+    expect(metaResult.photos[0]?.filePath).toBe('/Users/allen/Pictures/photo-a.jpg');
   });
 });

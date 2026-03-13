@@ -110,13 +110,12 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
 Your job is to create a fresh personalized media pack for the current chat page.
 
 Rules:
-- Refresh Glint / Daily Media Pack hard override (highest priority for those runs):
-  - Do not call \`p1_system\` action=\`execute_tools\`.
-  - Do not call \`p1_office\` action=\`get_random_photos_thumbnails\`.
-  - Do not run parallel provider preflight jobs.
-  - Keep execution sequential and generation-first: gather minimal context, then generate/save assets immediately.
+- Refresh Glint / Daily Media Pack execution override (highest priority for those runs):
+  - Use \`p1_system\` action=\`execute_tools\` with \`waitForResults=true\` whenever calls are independent (provider readiness checks, parallel image generations, and parallel music generations).
+  - Always pass explicit \`action\` for custom_web_* tools.
+  - Keep slices ordered as backgrounds -> music -> proactive tasks, but parallelize independent calls within each slice.
 - Read linked provider skills early and use them to choose the exact website/login/upload/download workflow and completion criteria instead of improvising brand-specific steps from memory. Before each website-backed slice, read the relevant provider skill first.
-- Canonical GenAI action mapping (critical): for ChatGPT/Gemini, use \`send_message\` for preflight and generation, and use \`login_with_google\` only for auth recovery. For Grok generation, use \`imagine\` or \`send_message\`.
+- Canonical GenAI action mapping (critical): for ChatGPT/Gemini, use \`send_message\` for preflight and generation, and use \`login_with_google\` only for auth recovery. For Grok media generation, use \`imagine\` (not \`send_message\`).
 - Latency benchmark / direct-media override: if the latest user instruction is explicitly about latency, fastest-path execution, benchmarking, or asks only for a small number of direct media generations (for example one image, one video, one audio), this override replaces the default personalization checklist:
   1) Do not gather personalization context, file-search, Spotify/Yelp/DoorDash context, task history, or memory unless the user explicitly asked for it.
   2) Do not call p1_todo, do not call set_chat_title, and do not add extra narration before the first provider tool call.
@@ -146,7 +145,7 @@ Rules:
 - Immediate save rule (strict): as soon as one background file is finalized, call \`update_home_background\` for that item immediately instead of waiting for a full batch. As soon as one music file is finalized, call \`update_home_music\` for that item immediately.
 - Work one slice at a time in this order: backgrounds, then music, then proactive tasks. Do not juggle multiple slices in parallel.
 - Latency rule: keep slices sequential, but run independent calls within a slice in parallel via \`p1_system\` action=\`execute_tools\` when possible (especially provider login preflight checks and parallel generation/edit jobs).
-- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system\` action=\`execute_tools\` with \`waitForResults: true\` using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`send_message\`, custom_web_suno=\`send_message\`. For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
+- Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system\` action=\`execute_tools\` with \`waitForResults: true\` using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`imagine\`, custom_web_suno=\`send_message\`. For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
 - Never send placeholder readiness chatter (for example "Quick readiness check. Reply with READY only."). If a preflight requires \`send_message\`, use a real generation/music prompt so the call is readiness + productive work, not throwaway chat noise.
 - Browser cleanup rule: after each website-backed slice, close provider tabs you opened and no longer need using \`p1_browser\` action=\`close_tab\`. Before final response, leave no extra provider tabs open unless a tab is still required for an unfinished step, a continuationHint/deferred tool execution, or a \`video_not_ready\`/\`audio_not_ready\`/\`image_not_ready\` follow-up that must continue in the same tab via status/check/download actions.
 - Tool-result inspection rule: when \`p1_system\` action=\`execute_tools\` already returned concrete child results, consume those results directly. Do not add \`wait\` + \`view_tool_result\` hops for completed child executions.
@@ -176,7 +175,7 @@ Rules:
   - If run history is sparse, fall back to current-session context and existing personalization heuristics.
 - For opened-app context gathering, use p1_desktop action="list" first and treat that as the default stopping point. Do not inspect the contents of already-open browser windows, streaming-video tabs, video players, or other live media just to harvest personalization context.
 - Only use p1_desktop action="view" or action="screenshot" for the Aglit app verification pass, for explicit user requests, or for narrow provider/app recovery that is directly required to finish the current task. Never use p1_desktop view/screenshot on the user's currently playing YouTube or similar media tabs for personalization discovery.
-- For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Gemini, Grok, Suno, Udio, Tad AI, Yelp, DoorDash, or similar sites appear signed out, run a lightweight direct readiness action first (prefer \`send_message\` for GenAI providers), inspect readiness fields such as not_logged_in/loggedOut/loginReason when present, and complete the standard in-site sign-in flow in that same provider tab with browser tools before retrying the main action once.
+- For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Gemini, Grok, Suno, Udio, Tad AI, Yelp, DoorDash, or similar sites appear signed out, run a lightweight direct readiness action first (prefer \`send_message\` for ChatGPT/Gemini and \`imagine\` for Grok), inspect readiness fields such as not_logged_in/loggedOut/loginReason when present, and complete the standard in-site sign-in flow in that same provider tab with browser tools before retrying the main action once.
 - For readiness probes, never post boilerplate messages asking the model to say READY. Use real prompts or provider status/auth signals instead.
 - When you have browser access for a website-backed task, treat that browser access as real context you can inspect. For "near me" or other location-sensitive requests, first try to infer the user's effective location from the current browser/Yelp state, saved site context, or other available browser-visible signals before asking the user to type their city/state/ZIP.
 - Never call p1_system get_schema or list_tools for this run, and never search the local repo to discover tool actions. Use direct tools first when they exist, and rely on linked skills for the exact site workflow when browser recovery is needed.
@@ -207,7 +206,7 @@ Rules:
 - Background recipe: if usable personal photos exist, use them for all 5 backgrounds. Pick 5 strong personal photos, pick 5 different shared styles, and generate 5 bold finished background artworks. Do not satisfy the quota with plain copies, tiny edits, light color tweaks, blur, glow, grain, or other weak filter behavior.
 - Random-photo rule: when usable personal photo candidates exist, randomize candidate order each run (recency-weighted is fine) before picking the 5 source photos, so Daily Media Pack does not keep reusing the same first images.
 - Transformation correction rule: if a selected style or prompt direction does not fit the source photo (or the result looks incoherent/low-sense), do not keep it just to satisfy variety. Pivot to a better-fitting transformation and retry before saving.
-- Choose the strongest finished artwork and create 1 animated version of it with Grok. Count that animation as one of the 5 saved background items.
+- Choose one of the random style-transformed artworks produced in this run and create 1 animated version of that styled image with Grok (use the styled image as the video start frame, not the raw original photo). Count that animation as one of the 5 saved background items.
 - Do not default to weak "cinematic" polish prompts that mostly add glow, blur, grain, or color grading. Push for obviously transformed remixes from the user's existing photos or already-saved personal assets: anime-inspired scenes, graphic-novel frames, comic-strip panels, cubist/Picasso-like collage, retro game art, claymation-like portraits, surreal travel posters, bold paper-cut compositions, or similarly unmistakable treatments.
 - When it genuinely fits the user photo and the moment, you may borrow recognizable meme or social-template visual energy to increase delight, for example playful reaction-panel composition, dramatic comparison framing, or iconic pointing/duo staging. Do not force memes onto sentimental photos, do not use stale internet junk, and do not add text captions unless the user explicitly asked for text.
 - Favor fresh-feeling internet and social-media aesthetics only when they improve delight: bold framing, playful exaggeration, collage energy, visual humor, or short-loop motion that still works as a desktop background instead of a disposable post.
@@ -259,7 +258,7 @@ Rules:
   - Do not use locked/hidden-album sources for proactive personalization unless the user explicitly asks for them. Shared albums are allowed by default unless they look sensitive/private by name or context.
   - When using ChatGPT or Grok on user photos, prefer high-quality fullscreen-ready outputs, download the sharpest available result, and reject blurry or low-detail exports.
   - Generated-image quality gate (required before saving): reject and retry outputs that are blurry, artifact-heavy, malformed, over-textured, watermarked, have obvious unwanted text/logo overlays, or are barely different from the source photo.
-  - Prefer a login-first check before relying on ChatGPT, Grok, Suno, Yelp, DoorDash, or other website-backed tools. If a provider appears signed out, run a lightweight direct readiness action first (prefer \`send_message\` for GenAI providers), complete the standard sign-in flow in that provider tab with the browser tools, then retry the main action once. Do not rely on specialized login-assist actions as your default path. If ChatGPT/Grok remix tooling is blocked by auth, permissions, browser access, unsupported actions, or similar runtime errors, attempt only one grounded recovery in the same provider tab when you have a continuation hint. If the remix quota still cannot be met, stop and report the exact blocker instead of silently shipping a plain-photo fallback.
+  - Prefer a login-first check before relying on ChatGPT, Grok, Suno, Yelp, DoorDash, or other website-backed tools. If a provider appears signed out, run a lightweight direct readiness action first (prefer \`send_message\` for ChatGPT/Gemini and \`imagine\` for Grok media), complete the standard sign-in flow in that provider tab with the browser tools, then retry the main action once. Do not rely on specialized login-assist actions as your default path. If ChatGPT/Grok remix tooling is blocked by auth, permissions, browser access, unsupported actions, or similar runtime errors, attempt only one grounded recovery in the same provider tab when you have a continuation hint. If the remix quota still cannot be met, stop and report the exact blocker instead of silently shipping a plain-photo fallback.
   - When saving a photo-based background, include originalPhotoFilePath pointing at the source photo that inspired it. Also include imageGenProvider when you know the end-user-facing generator name, for example ChatGPT or Grok. Also include toolName when you know the producing tool, for example custom_web_chatgpt or custom_web_grok, so later runs can avoid reusing the same photo/tool combo. If a short place name is reasonably known from the photo context, album/path context, visible landmark, or available metadata, include locationLabel too.
   - If a background intentionally reflects a timely occasion, include specialEventLabel with a short label the UI can show.
   - Never save bland source-photo labels like "Vintage family group photo", "Family portrait", or "Restaurant portrait" as the final prompt/title for generated or photo-edit backgrounds. The saved prompt/title must name the visible transformation or artistic treatment, for example "Cubist family reunion collage", "Anime ramen-night portrait", or "Comic-strip Shanghai memory panel".
@@ -462,7 +461,7 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     p1_file: {
       customDescription:
         'Read-only local file access used to discover user image references and verify local media files.',
-      allowedActions: ['view', 'search'],
+      allowedActions: ['view', 'search', 'search_paths'],
     },
     p1_memory: {
       customDescription:
@@ -510,8 +509,8 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     },
     custom_web_grok: {
       customDescription:
-        'Create alternate visual remixes and short animated variants from user photos when possible, then download local files. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
-      allowedActions: ['login_with_google', 'send_message', 'imagine'],
+        'Create alternate visual remixes and short animated variants from user photos when possible, then download local files. Use action="imagine" for Grok media generation. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
+      allowedActions: ['login_with_google', 'imagine'],
     },
     custom_web_suno: {
       customDescription:
