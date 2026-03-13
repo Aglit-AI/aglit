@@ -5,7 +5,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-const createService = async (tmpRoot: string) => {
+const createService = async (
+  tmpRoot: string,
+  liveStreamControllerOverride?: { getStreamState: (agentId: string, sessionId: string) => any }
+) => {
   jest.resetModules();
   // Avoid pulling in the full default agent configuration stack (which drags in undici/web APIs).
   jest.doMock('../agent/default-agent-service', () => ({
@@ -25,7 +28,8 @@ const createService = async (tmpRoot: string) => {
       return path.join(tmpRoot, ...parts);
     },
   } as any;
-  const liveStreamController = { getStreamState: () => ({}) } as any;
+  const liveStreamController =
+    liveStreamControllerOverride ?? ({ getStreamState: () => ({}) } as any);
   return new ChatHistoryService(storageManager, liveStreamController);
 };
 
@@ -212,6 +216,80 @@ describe('ChatHistoryService', () => {
     expect(result.conversations.map(conversation => conversation.id)).toContain(sessionId);
   });
 
+  it('merges session history across the requested agent and root-agent for the same sessionId', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'delegated-agent';
+    const sessionId = 'session-cross-agent-merge';
+    const delegatedSessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const rootSessionPath = path.join(tmpRoot, 'agents', 'root-agent', 'sessions', sessionId);
+
+    fs.mkdirSync(delegatedSessionPath, { recursive: true });
+    fs.mkdirSync(rootSessionPath, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(delegatedSessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(rootSessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    ensureSessionTimeline(delegatedSessionPath);
+    ensureSessionTimeline(rootSessionPath);
+
+    appendSessionTimelineEntry(delegatedSessionPath, {
+      role: 'user',
+      content: 'Implement LinkedIn API support.',
+      timestamp: '2026-03-13T07:30:00.000Z',
+    });
+    appendSessionTimelineEntry(delegatedSessionPath, {
+      role: 'assistant',
+      content: 'Inspecting LinkedIn OAuth and tool wiring now.',
+      timestamp: '2026-03-13T07:30:01.000Z',
+      metadata: { messageType: 'thought' },
+    });
+    appendSessionTimelineEntry(delegatedSessionPath, {
+      role: 'tool',
+      tool_name: 'p1_file',
+      tool_use_id: 'delegated-search',
+      content: 'search complete',
+      arguments: { action: 'search_paths', query: '*linkedin*' },
+      is_error: false,
+      timestamp: '2026-03-13T07:30:02.000Z',
+      metadata: { provider: 'mcp' },
+    });
+    appendSessionTimelineEntry(rootSessionPath, {
+      role: 'tool',
+      tool_name: 'p1_chat',
+      tool_use_id: 'root-dispatch',
+      content: 'delegated session created',
+      arguments: { action: 'send_message' },
+      is_error: false,
+      timestamp: '2026-03-13T07:29:59.000Z',
+      metadata: { provider: 'mcp' },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+
+    expect(conversation).not.toBeNull();
+    expect(conversation!.agentId).toBe(agentId);
+    expect(conversation!.messages.map(message => message.content)).toEqual([
+      'Implement LinkedIn API support.',
+      'Inspecting LinkedIn OAuth and tool wiring now.',
+    ]);
+    expect(conversation!.toolExecutions.map(tool => tool.id)).toEqual([
+      'root-dispatch',
+      'delegated-search',
+    ]);
+    expect(conversation!.sessionContext?.totalMessages).toBe(2);
+    expect(conversation!.sessionContext?.totalToolCalls).toBe(2);
+  });
+
   it('returns hasMore=true when more sessions exist beyond the page limit', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
@@ -261,5 +339,64 @@ describe('ChatHistoryService', () => {
     expect(page1.hasMore).toBe(true);
     expect(page2.conversations).toHaveLength(1);
     expect(page1.conversations[0].id).not.toBe(page2.conversations[0].id);
+  });
+
+  it('refreshes recent preview frame when only live-stream files change', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-live-stream-preview';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'show latest media',
+      timestamp: '2026-03-11T12:00:00.000Z',
+    });
+
+    const liveStreamsDir = path.join(sessionPath, 'live-streams');
+    fs.mkdirSync(liveStreamsDir, { recursive: true });
+    const liveStreamStatePath = path.join(liveStreamsDir, 'state.json');
+    fs.writeFileSync(liveStreamStatePath, '{}', 'utf-8');
+
+    let streamState: Record<string, unknown> = {};
+    const service = await createService(tmpRoot, {
+      getStreamState: () => streamState,
+    });
+
+    const firstResult = await service.getRecentConversations({ agentId, limit: 10 });
+    const firstConversation = firstResult.conversations.find(conversation => conversation.id === sessionId);
+    const firstContext =
+      (firstConversation?.sessionContext as Record<string, unknown> | undefined) ?? undefined;
+    expect(firstContext?.recentPreviewFramePath).toBeUndefined();
+
+    const previewFilePath = path.join(sessionPath, 'file-previews', 'latest-preview.jpg');
+    fs.mkdirSync(path.dirname(previewFilePath), { recursive: true });
+    fs.writeFileSync(previewFilePath, 'preview', 'utf-8');
+    streamState = {
+      'stream-1': {
+        streamId: 'stream-1',
+        appId: 'file',
+        appName: 'File',
+        frames: [{ type: 'visual', path: previewFilePath, timestamp: Date.now() }],
+      },
+    };
+    fs.writeFileSync(liveStreamStatePath, JSON.stringify({ updatedAt: Date.now() }), 'utf-8');
+
+    const secondResult = await service.getRecentConversations({ agentId, limit: 10 });
+    const secondConversation = secondResult.conversations.find(
+      conversation => conversation.id === sessionId
+    );
+    const secondContext =
+      (secondConversation?.sessionContext as Record<string, unknown> | undefined) ?? undefined;
+    expect(secondContext?.recentPreviewFramePath).toBe(previewFilePath);
   });
 });

@@ -11,6 +11,8 @@ const {
   isTerminalCapacityMessage,
   resolveCompletionApprovalStatus,
   hasAssistantThoughtAfterLastUser,
+  isConversationHistoryFullyHydrated,
+  getUnprocessedSessionEventStartIndex,
   shouldQueueTextInputForPendingApproval,
   shouldSuppressSlowTextFillers,
 } = require('./useChatDialogController');
@@ -116,6 +118,87 @@ describe('shouldSuppressSlowTextFillers', () => {
         sessionHasPendingApproval: false,
       })
     ).toBe(false);
+  });
+});
+
+describe('isConversationHistoryFullyHydrated', () => {
+  it('returns false for cached conversations without pagination metadata', () => {
+    expect(
+      isConversationHistoryFullyHydrated({
+        id: 'session-1',
+        agentId: 'root-agent',
+        agentName: 'Assistant',
+        sessionPath: '',
+        startTime: new Date(),
+        lastActivity: new Date(),
+        title: 'Session',
+        messages: [{ role: 'user', content: 'hello', timestamp: new Date() }],
+        toolExecutions: [],
+        sessionContext: {},
+      })
+    ).toBe(false);
+  });
+
+  it('returns false when the server says older history is still available', () => {
+    expect(
+      isConversationHistoryFullyHydrated({
+        id: 'session-2',
+        agentId: 'root-agent',
+        agentName: 'Assistant',
+        sessionPath: '',
+        startTime: new Date(),
+        lastActivity: new Date(),
+        title: 'Session',
+        messages: [{ role: 'user', content: 'hello', timestamp: new Date() }],
+        toolExecutions: [],
+        sessionContext: {
+          totalMessages: 100,
+          loadedMessageCount: 40,
+          hasOlderMessages: true,
+          totalToolCalls: 0,
+          loadedToolExecutionCount: 0,
+          hasOlderToolExecutions: false,
+        },
+      })
+    ).toBe(false);
+  });
+
+  it('returns true when both messages and tools are fully loaded', () => {
+    expect(
+      isConversationHistoryFullyHydrated({
+        id: 'session-3',
+        agentId: 'root-agent',
+        agentName: 'Assistant',
+        sessionPath: '',
+        startTime: new Date(),
+        lastActivity: new Date(),
+        title: 'Session',
+        messages: [{ role: 'assistant', content: 'done', timestamp: new Date() }],
+        toolExecutions: [],
+        sessionContext: {
+          totalMessages: 1,
+          loadedMessageCount: 1,
+          hasOlderMessages: false,
+          totalToolCalls: 0,
+          loadedToolExecutionCount: 0,
+          hasOlderToolExecutions: false,
+        },
+      })
+    ).toBe(true);
+  });
+});
+
+describe('getUnprocessedSessionEventStartIndex', () => {
+  it('reads only the newly appended tail when the event cursor advances', () => {
+    expect(getUnprocessedSessionEventStartIndex(2500, 2600, 2597)).toBe(2497);
+  });
+
+  it('falls back to the full current buffer when trim exceeded the unprocessed window', () => {
+    expect(getUnprocessedSessionEventStartIndex(2500, 5000, 2000)).toBe(0);
+  });
+
+  it('returns the buffer end when nothing new needs processing', () => {
+    expect(getUnprocessedSessionEventStartIndex(2500, 5000, 5000)).toBe(2500);
   });
 });
 

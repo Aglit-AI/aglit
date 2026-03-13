@@ -273,6 +273,43 @@ const toNonNegativeInt = (value: unknown, fallback = 0): number => {
 const buildScopedSessionKey = (agentId: string, sessionId: string): string =>
   `${agentId}:${sessionId}`;
 
+const logRecentChatHistoryDebug = (message: string, payload?: Record<string, unknown>): void => {
+  if (!payload) {
+    console.log(`[RecentChatDebug][HistoryService] ${message}`);
+    return;
+  }
+
+  try {
+    console.log(`[RecentChatDebug][HistoryService] ${message} ${JSON.stringify(payload)}`);
+  } catch (error) {
+    console.log(`[RecentChatDebug][HistoryService] ${message}`, payload, error);
+  }
+};
+
+const ROOT_AGENT_ID = 'root-agent';
+
+const messageIdentityKey = (message: SessionMessage): string => {
+  const timestamp =
+    message.timestamp instanceof Date ? message.timestamp.toISOString() : String(message.timestamp);
+  const content =
+    typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? null);
+  const messageType = typeof message.messageType === 'string' ? message.messageType : '';
+  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
+  const hidden = message.hidden === true ? 'hidden' : 'visible';
+  return `${timestamp}::${message.role}::${messageType}::${toolUseId}::${hidden}::${content}`;
+};
+
+const toolExecutionIdentityKey = (execution: ToolExecutionRecord): string => {
+  if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+    return `id:${execution.id.trim()}`;
+  }
+  const timestamp =
+    execution.timestamp instanceof Date
+      ? execution.timestamp.toISOString()
+      : String(execution.timestamp);
+  return `${timestamp}::${execution.toolName}::${JSON.stringify(execution.arguments ?? {})}`;
+};
+
 const paginateFromNewest = <T>(
   items: T[],
   options: { limit?: number; offset?: number }
@@ -569,6 +606,154 @@ export class ChatHistoryService {
     return sessionPath.includes(hiddenToken) || sessionPath.endsWith(`${path.sep}hidden`);
   }
 
+  private discoverAgentCandidatesForSession(
+    requestedAgentId: string,
+    sessionId: string
+  ): string[] {
+    const normalizedRequestedAgentId = requestedAgentId.trim();
+    const candidates: string[] = [];
+    const pushCandidate = (agentId: string) => {
+      const normalized = agentId.trim();
+      if (!normalized || candidates.includes(normalized)) {
+        return;
+      }
+      const sessionPath = this.storageManager.getFullFilePath([
+        'agents',
+        normalized,
+        'sessions',
+        sessionId,
+      ]);
+      if (fs.existsSync(sessionPath)) {
+        candidates.push(normalized);
+      }
+    };
+
+    pushCandidate(normalizedRequestedAgentId);
+    if (normalizedRequestedAgentId !== ROOT_AGENT_ID) {
+      pushCandidate(ROOT_AGENT_ID);
+    }
+
+    try {
+      const agentsPath = this.storageManager.getFullFilePath(['agents'], { ensureParent: false });
+      if (!fs.existsSync(agentsPath)) {
+        return candidates;
+      }
+      const discoveredAgents = fs
+        .readdirSync(agentsPath, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
+        .map(entry => entry.name)
+        .sort((a, b) => a.localeCompare(b));
+      for (const agentId of discoveredAgents) {
+        pushCandidate(agentId);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️  [SessionHistoryService] Failed to discover agent candidates for session ${sessionId}:`,
+        error
+      );
+    }
+
+    return candidates;
+  }
+
+  private mergeConversationsAcrossAgents(
+    requestedAgentId: string,
+    conversations: SessionConversation[]
+  ): SessionConversation | null {
+    if (conversations.length === 0) {
+      return null;
+    }
+    if (conversations.length === 1) {
+      return conversations[0] ?? null;
+    }
+
+    const primaryConversation =
+      conversations.find(conversation => conversation.agentId === requestedAgentId) ??
+      conversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
+      conversations[0];
+    if (!primaryConversation) {
+      return null;
+    }
+
+    const mergedMessages: SessionMessage[] = [];
+    const seenMessageKeys = new Set<string>();
+    const mergedToolExecutions: ToolExecutionRecord[] = [];
+    const toolExecutionIndexByKey = new Map<string, number>();
+    const mergedLiveStreamSnapshots: Record<string, LiveStream> = {};
+    let lastActivity = primaryConversation.lastActivity;
+    let pausedAction = primaryConversation.pausedAction ?? null;
+    let followUpSuggestions = primaryConversation.followUpSuggestions;
+    let bugs = primaryConversation.bugs;
+
+    for (const conversation of conversations) {
+      if (conversation.lastActivity > lastActivity) {
+        lastActivity = conversation.lastActivity;
+      }
+      if (!pausedAction && conversation.pausedAction) {
+        pausedAction = conversation.pausedAction;
+      }
+      if ((!followUpSuggestions || followUpSuggestions.length === 0) && conversation.followUpSuggestions) {
+        followUpSuggestions = conversation.followUpSuggestions;
+      }
+      if ((!bugs || bugs.length === 0) && conversation.bugs) {
+        bugs = conversation.bugs;
+      }
+
+      for (const message of conversation.messages ?? []) {
+        const key = messageIdentityKey(message);
+        if (seenMessageKeys.has(key)) {
+          continue;
+        }
+        seenMessageKeys.add(key);
+        mergedMessages.push(message);
+      }
+
+      for (const toolExecution of conversation.toolExecutions ?? []) {
+        const key = toolExecutionIdentityKey(toolExecution);
+        const existingIndex = toolExecutionIndexByKey.get(key);
+        if (existingIndex === undefined) {
+          toolExecutionIndexByKey.set(key, mergedToolExecutions.length);
+          mergedToolExecutions.push(toolExecution);
+          continue;
+        }
+        const existing = mergedToolExecutions[existingIndex];
+        mergedToolExecutions[existingIndex] = {
+          ...existing,
+          ...toolExecution,
+          metadata: {
+            ...(existing.metadata as Record<string, any> | undefined),
+            ...(toolExecution.metadata as Record<string, any> | undefined),
+          },
+        } as ToolExecutionRecord;
+      }
+
+      for (const [streamId, snapshot] of Object.entries(conversation.liveStreamSnapshots ?? {})) {
+        if (!mergedLiveStreamSnapshots[streamId]) {
+          mergedLiveStreamSnapshots[streamId] = snapshot;
+        }
+      }
+    }
+
+    mergedMessages.sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
+    mergedToolExecutions.sort(
+      (left, right) => left.timestamp.getTime() - right.timestamp.getTime()
+    );
+
+    return {
+      ...primaryConversation,
+      agentId: primaryConversation.agentId || requestedAgentId,
+      lastActivity,
+      messages: mergedMessages,
+      toolExecutions: mergedToolExecutions,
+      pausedAction,
+      ...(Object.keys(mergedLiveStreamSnapshots).length > 0
+        ? { liveStreamSnapshots: mergedLiveStreamSnapshots }
+        : {}),
+      ...(followUpSuggestions ? { followUpSuggestions } : {}),
+      ...(bugs ? { bugs } : {}),
+    };
+  }
+
   /**
    * Get a specific conversation by session ID
    */
@@ -586,35 +771,97 @@ export class ChatHistoryService {
       toolExecutionLimit: options.toolExecutionLimit,
       toolExecutionOffset: options.toolExecutionOffset,
     };
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
+    const candidateAgentIds = this.discoverAgentCandidatesForSession(agentId, sessionId);
+    const sessionPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+    logRecentChatHistoryDebug('getConversationById request', {
       sessionId,
-    ]);
+      agentId,
+      includeMessages: hydrationOptions.includeMessages,
+      includeToolExecutions: hydrationOptions.includeToolExecutions,
+      includeFullToolData: hydrationOptions.includeFullToolData,
+      messageLimit: hydrationOptions.messageLimit ?? null,
+      messageOffset: hydrationOptions.messageOffset ?? 0,
+      toolExecutionLimit: hydrationOptions.toolExecutionLimit ?? null,
+      toolExecutionOffset: hydrationOptions.toolExecutionOffset ?? 0,
+      candidateAgentIds,
+    });
 
-    if (!fs.existsSync(sessionPath)) {
+    if (candidateAgentIds.length === 0) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
       return null;
     }
 
-    const metadata = await this.parseSessionMetadataAsync(sessionPath, agentId, sessionId);
-    const conversation = await this.reconstructConversation(metadata, hydrationOptions);
+    const requiresCrossAgentMerge = candidateAgentIds.length > 1;
+    let conversation: SessionConversation | null = null;
+
+    if (requiresCrossAgentMerge) {
+      const mergeHydrationOptions: ConversationHydrationOptions = {
+        includeMessages: true,
+        includeToolExecutions: true,
+        includeFullToolData: hydrationOptions.includeFullToolData,
+      };
+      const reconstructedConversations: SessionConversation[] = [];
+      for (const candidateAgentId of candidateAgentIds) {
+        const candidateSessionPath = this.storageManager.getFullFilePath([
+          'agents',
+          candidateAgentId,
+          'sessions',
+          sessionId,
+        ]);
+        if (!fs.existsSync(candidateSessionPath)) {
+          continue;
+        }
+        const metadata = await this.parseSessionMetadataAsync(
+          candidateSessionPath,
+          candidateAgentId,
+          sessionId
+        );
+        const reconstructed = await this.reconstructConversation(metadata, mergeHydrationOptions);
+        if (reconstructed) {
+          reconstructedConversations.push(reconstructed);
+        }
+      }
+      const mergedConversation = this.mergeConversationsAcrossAgents(
+        agentId,
+        reconstructedConversations
+      );
+      conversation = mergedConversation
+        ? this.projectConversationForOptions(mergedConversation, hydrationOptions, {
+            totalMessages: mergedConversation.messages.length,
+            totalToolExecutions: mergedConversation.toolExecutions.length,
+          })
+        : null;
+    } else {
+      const metadata = await this.parseSessionMetadataAsync(sessionPath, agentId, sessionId);
+      conversation = await this.reconstructConversation(metadata, hydrationOptions);
+    }
 
     // For direct session lookups, return an empty conversation if the session exists but has no data yet
     // This handles newly created sessions that haven't received any messages
-    if (!conversation && fs.existsSync(sessionPath)) {
-      const agentName = await this.loadAgentName(sessionPath, agentId);
-      const extractedInfo = await this.extractLLMInfo(sessionPath);
+    if (!conversation && candidateAgentIds.length > 0) {
+      const fallbackAgentId = candidateAgentIds[0] ?? agentId;
+      const fallbackSessionPath = this.storageManager.getFullFilePath([
+        'agents',
+        fallbackAgentId,
+        'sessions',
+        sessionId,
+      ]);
+      const fallbackMetadata = await this.parseSessionMetadataAsync(
+        fallbackSessionPath,
+        fallbackAgentId,
+        sessionId
+      );
+      const agentName = await this.loadAgentName(fallbackSessionPath, fallbackAgentId);
+      const extractedInfo = await this.extractLLMInfo(fallbackSessionPath);
       const hiddenUntilUserMessage = extractedInfo.hiddenUntilUserMessage === true;
       const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
-      return {
+      const emptyConversation = {
         id: sessionId,
-        agentId,
+        agentId: fallbackAgentId,
         agentName,
-        sessionPath,
-        startTime: metadata.createdAt,
-        lastActivity: metadata.lastActivity,
+        sessionPath: fallbackSessionPath,
+        startTime: fallbackMetadata.createdAt,
+        lastActivity: fallbackMetadata.lastActivity,
         title: `Session ${sessionId.split('-').pop()}`,
         messages: [],
         toolExecutions: [],
@@ -651,8 +898,34 @@ export class ChatHistoryService {
             : {}),
         },
       };
+      logRecentChatHistoryDebug('getConversationById fallback empty conversation', {
+        sessionId,
+        agentId: fallbackAgentId,
+        messageCount: 0,
+        toolExecutionCount: 0,
+      });
+      return emptyConversation;
     }
 
+    if (conversation) {
+      logRecentChatHistoryDebug('getConversationById response', {
+        sessionId,
+        agentId: conversation.agentId,
+        messageCount: conversation.messages?.length ?? 0,
+        toolExecutionCount: conversation.toolExecutions?.length ?? 0,
+        loadedMessages: conversation.sessionContext?.loadedMessageCount ?? null,
+        totalMessages: conversation.sessionContext?.totalMessages ?? null,
+        hasOlderMessages: conversation.sessionContext?.hasOlderMessages ?? null,
+        loadedToolExecutions: conversation.sessionContext?.loadedToolExecutionCount ?? null,
+        totalToolExecutions: conversation.sessionContext?.totalToolCalls ?? null,
+        hasOlderToolExecutions: conversation.sessionContext?.hasOlderToolExecutions ?? null,
+      });
+    } else {
+      logRecentChatHistoryDebug('getConversationById response null', {
+        sessionId,
+        agentId,
+      });
+    }
     return conversation;
   }
 
@@ -812,9 +1085,21 @@ export class ChatHistoryService {
 
   private async getSessionLastModifiedAsync(sessionPath: string): Promise<number> {
     const toolUsePath = path.join(sessionPath, 'tool-use');
+    const liveStreamsPath = path.join(sessionPath, 'live-streams');
+    const legacyLiveStreamPath = path.join(sessionPath, 'live-stream');
 
     // Check all paths in parallel
-    const [sessionMtime, conversationMtime, toolUseMtime] = await Promise.all([
+    const [
+      sessionMtime,
+      conversationMtime,
+      toolUseMtime,
+      liveStreamsDirMtime,
+      liveStreamsStateMtime,
+      liveStreamsEventsMtime,
+      legacyLiveStreamDirMtime,
+      legacyLiveStreamStateMtime,
+      legacyLiveStreamEventsMtime,
+    ] = await Promise.all([
       fsPromises
         .stat(sessionPath)
         .then(s => s.mtimeMs)
@@ -824,9 +1109,43 @@ export class ChatHistoryService {
         .stat(toolUsePath)
         .then(s => s.mtimeMs)
         .catch(() => 0),
+      fsPromises
+        .stat(liveStreamsPath)
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(path.join(liveStreamsPath, 'state.json'))
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(path.join(liveStreamsPath, 'events.jsonl'))
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(legacyLiveStreamPath)
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(path.join(legacyLiveStreamPath, 'state.json'))
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(path.join(legacyLiveStreamPath, 'events.jsonl'))
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
     ]);
 
-    return Math.max(sessionMtime, conversationMtime, toolUseMtime);
+    return Math.max(
+      sessionMtime,
+      conversationMtime,
+      toolUseMtime,
+      liveStreamsDirMtime,
+      liveStreamsStateMtime,
+      liveStreamsEventsMtime,
+      legacyLiveStreamDirMtime,
+      legacyLiveStreamStateMtime,
+      legacyLiveStreamEventsMtime
+    );
   }
 
   // Keep sync versions for backwards compatibility where needed
@@ -857,6 +1176,33 @@ export class ChatHistoryService {
       }
     } catch (_) {
       // Ignore directory stat errors
+    }
+
+    // Include live stream snapshot/event files so preview frame updates invalidate cache
+    const liveStreamCandidates = [path.join(sessionPath, 'live-streams'), path.join(sessionPath, 'live-stream')];
+    for (const liveStreamPath of liveStreamCandidates) {
+      try {
+        if (!fs.existsSync(liveStreamPath)) {
+          continue;
+        }
+        const liveStreamStat = fs.statSync(liveStreamPath);
+        lastModified = Math.max(lastModified, liveStreamStat.mtimeMs);
+      } catch (_) {
+        // Ignore directory stat errors
+      }
+
+      for (const fileName of ['state.json', 'events.jsonl']) {
+        try {
+          const filePath = path.join(liveStreamPath, fileName);
+          if (!fs.existsSync(filePath)) {
+            continue;
+          }
+          const fileStat = fs.statSync(filePath);
+          lastModified = Math.max(lastModified, fileStat.mtimeMs);
+        } catch (_) {
+          // Ignore file stat errors
+        }
+      }
     }
 
     return lastModified;

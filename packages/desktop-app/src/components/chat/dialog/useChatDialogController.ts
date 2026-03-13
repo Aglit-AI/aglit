@@ -86,7 +86,6 @@ import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 const LIVE_STREAM_HYDRATION_TAIL = 120;
-const INITIAL_SESSION_HISTORY_PAGE_SIZE = 40;
 const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
 const PROACTIVE_PHRASE_FETCH_DELAY_MS = 2200;
 const PROACTIVE_PHRASE_CACHE_VERSION = 'v3';
@@ -410,6 +409,19 @@ const TEXT_CHAT_SLOW_FILLER_VARIATIONS = [
   'I have not forgotten, still thinking.',
   'Almost done, thanks for waiting.',
 ] as const;
+
+const logRecentChatDebug = (message: string, payload?: Record<string, unknown>): void => {
+  if (!payload) {
+    console.log(`[RecentChatDebug][Controller] ${message}`);
+    return;
+  }
+
+  try {
+    console.log(`[RecentChatDebug][Controller] ${message} ${JSON.stringify(payload)}`);
+  } catch (error) {
+    console.log(`[RecentChatDebug][Controller] ${message}`, payload, error);
+  }
+};
 
 const normalizeTextChatFillerPhrase = (phrase: string): string => {
   const trimmed = phrase.trim();
@@ -1263,6 +1275,87 @@ const defaultHistoryPaginationState = (): SessionHistoryPaginationState => ({
   hasOlderToolExecutions: false,
   loadingOlder: false,
 });
+
+export const hasConversationHistoryPaginationMetadata = (
+  conversation?: SessionConversation | null
+): boolean => {
+  const context = conversation?.sessionContext;
+  if (!context) {
+    return false;
+  }
+
+  return (
+    typeof context.totalMessages === 'number' ||
+    typeof context.loadedMessageCount === 'number' ||
+    typeof context.hasOlderMessages === 'boolean' ||
+    typeof context.nextMessageOffset === 'number' ||
+    typeof context.totalToolCalls === 'number' ||
+    typeof context.loadedToolExecutionCount === 'number' ||
+    typeof context.hasOlderToolExecutions === 'boolean' ||
+    typeof context.nextToolExecutionOffset === 'number'
+  );
+};
+
+export const isConversationHistoryFullyHydrated = (
+  conversation?: SessionConversation | null
+): boolean => {
+  if (!conversation || !hasConversationHistoryPaginationMetadata(conversation)) {
+    return false;
+  }
+
+  const context = conversation.sessionContext ?? {};
+  const totalMessages =
+    typeof context.totalMessages === 'number' && Number.isFinite(context.totalMessages)
+      ? Math.max(0, Math.trunc(context.totalMessages))
+      : conversation.messages?.length ?? 0;
+  const loadedMessages =
+    typeof context.nextMessageOffset === 'number' && Number.isFinite(context.nextMessageOffset)
+      ? Math.max(0, Math.trunc(context.nextMessageOffset))
+      : typeof context.loadedMessageCount === 'number' &&
+          Number.isFinite(context.loadedMessageCount)
+        ? Math.max(0, Math.trunc(context.loadedMessageCount))
+        : conversation.messages?.length ?? 0;
+  const totalToolExecutions =
+    typeof context.totalToolCalls === 'number' && Number.isFinite(context.totalToolCalls)
+      ? Math.max(0, Math.trunc(context.totalToolCalls))
+      : conversation.toolExecutions?.length ?? 0;
+  const loadedToolExecutions =
+    typeof context.nextToolExecutionOffset === 'number' &&
+    Number.isFinite(context.nextToolExecutionOffset)
+      ? Math.max(0, Math.trunc(context.nextToolExecutionOffset))
+      : typeof context.loadedToolExecutionCount === 'number' &&
+          Number.isFinite(context.loadedToolExecutionCount)
+        ? Math.max(0, Math.trunc(context.loadedToolExecutionCount))
+        : conversation.toolExecutions?.length ?? 0;
+
+  const hasOlderMessages =
+    typeof context.hasOlderMessages === 'boolean'
+      ? context.hasOlderMessages
+      : loadedMessages < totalMessages;
+  const hasOlderToolExecutions =
+    typeof context.hasOlderToolExecutions === 'boolean'
+      ? context.hasOlderToolExecutions
+      : loadedToolExecutions < totalToolExecutions;
+
+  return !hasOlderMessages && !hasOlderToolExecutions;
+};
+
+export const getUnprocessedSessionEventStartIndex = (
+  totalBufferedEvents: number,
+  currentCursor: number,
+  processedCursor: number
+): number => {
+  const normalizedTotal = Math.max(0, Math.trunc(totalBufferedEvents));
+  const normalizedCurrentCursor = Math.max(0, Math.trunc(currentCursor));
+  const normalizedProcessedCursor = Math.max(0, Math.trunc(processedCursor));
+
+  if (normalizedProcessedCursor >= normalizedCurrentCursor) {
+    return normalizedTotal;
+  }
+
+  const unprocessedCount = normalizedCurrentCursor - normalizedProcessedCursor;
+  return Math.max(0, normalizedTotal - unprocessedCount);
+};
 
 const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
   const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
@@ -2831,7 +2924,7 @@ export function useChatDialogController({
     }
   }, [clearStopLatch, currentSession, forkSessionId, initialSession?.id, isOpen, sessionId]);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
-  const processedEventCountsRef = useRef<Record<string, number>>({});
+  const processedEventCursorsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
   const sessionLatencyStatsRef = useRef<
     Record<
@@ -4286,7 +4379,7 @@ export function useChatDialogController({
 
       // Pending approvals are recovered from tool execution records.
 
-      processedEventCountsRef.current[normalized.id] = 0;
+      processedEventCursorsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
       applySnapshotsToLiveStreamStore(normalized.id, normalized.agentId, normalizedSnapshots, {
         assumeFinalized: true,
@@ -4870,6 +4963,11 @@ export function useChatDialogController({
 
       recentToolHydrationInflightRef.current[targetSessionId] = true;
       try {
+        logRecentChatDebug('hydrating recent tool history', {
+          targetSessionId,
+          targetAgentId,
+          force: force === true,
+        });
         const toolResult = await p1_chatTools.chat(
           {
             action: 'get',
@@ -4878,7 +4976,6 @@ export function useChatDialogController({
             includeMessages: false,
             includeToolExecutions: true,
             includeFullToolData: false,
-            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             toolExecutionOffset: 0,
           },
           'UI: Hydrate recent tool history',
@@ -4895,6 +4992,13 @@ export function useChatDialogController({
         if (!toolChunk) {
           return;
         }
+        logRecentChatDebug('received recent tool history', {
+          targetSessionId,
+          toolExecutions: toolChunk.toolExecutions?.length ?? 0,
+          loadedToolExecutions: toolChunk.sessionContext?.loadedToolExecutionCount,
+          totalToolExecutions: toolChunk.sessionContext?.totalToolCalls,
+          hasOlderToolExecutions: toolChunk.sessionContext?.hasOlderToolExecutions,
+        });
 
         recentToolHydratedSessionsRef.current.add(targetSessionId);
         recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
@@ -5004,10 +5108,12 @@ export function useChatDialogController({
       // Note: Don't activate stop latch here. Historical sessions don't need a stop button,
       // and active sessions will get stopAvailable=true from isChatActive or SSE state.
       // Calling activateStopLatch() here caused a momentary flash of the stop button when
-      console.log('[RecentChatDebug][Controller] Hydrating session history', {
+      logRecentChatDebug('hydrating session history', {
         sessionId: targetSessionId,
         targetAgentId: agentId,
+        includeMessages: true,
         includeToolExecutions: !shouldHydrateToolsInBackground,
+        force: force === true,
         executionAgentId: 'root-agent',
       });
       // reopening any session (including historical ones).
@@ -5022,11 +5128,9 @@ export function useChatDialogController({
             includeMessages: true,
             includeToolExecutions: !shouldHydrateToolsInBackground,
             includeFullToolData: false,
-            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             messageOffset: 0,
             ...(!shouldHydrateToolsInBackground
               ? {
-                  toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
                   toolExecutionOffset: 0,
                 }
               : {}),
@@ -5040,6 +5144,17 @@ export function useChatDialogController({
         if (result.success && result.data) {
           const conversation = (result.data as any).conversation as SessionConversation | undefined;
           if (conversation) {
+            logRecentChatDebug('received session history', {
+              sessionId: targetSessionId,
+              messageCount: conversation.messages?.length ?? 0,
+              toolExecutionCount: conversation.toolExecutions?.length ?? 0,
+              loadedMessages: conversation.sessionContext?.loadedMessageCount,
+              totalMessages: conversation.sessionContext?.totalMessages,
+              hasOlderMessages: conversation.sessionContext?.hasOlderMessages,
+              loadedToolExecutions: conversation.sessionContext?.loadedToolExecutionCount,
+              totalToolExecutions: conversation.sessionContext?.totalToolCalls,
+              hasOlderToolExecutions: conversation.sessionContext?.hasOlderToolExecutions,
+            });
             hydratedSessionsRef.current.add(targetSessionId);
             hydrationRetryAttemptsRef.current[targetSessionId] = 0;
             hydrationCompletedAtRef.current[targetSessionId] = Date.now();
@@ -5058,7 +5173,20 @@ export function useChatDialogController({
                 void hydrateRecentToolWindow(targetSessionId, streamsAgentId, { force });
               }
             }
+          } else {
+            const resultRecord = result.data as unknown as Record<string, unknown>;
+            logRecentChatDebug('hydrate returned success without conversation payload', {
+              sessionId: targetSessionId,
+              resultKeys: Object.keys(resultRecord),
+            });
           }
+        } else {
+          logRecentChatDebug('hydrate returned no data', {
+            sessionId: targetSessionId,
+            success: result.success,
+            hasData: Boolean(result.data),
+            error: result.error ?? null,
+          });
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -6245,14 +6373,34 @@ export function useChatDialogController({
         // Remote chat can restore stale cached snapshots, so always force a fresh hydrate there.
         const hasInitialMessages = (initialSession?.messages?.length ?? 0) > 0;
         const shouldSkipHydration =
-          !sessionApiConfig && hasInitialMessages && initialSession?.id === targetSessionId;
+          !sessionApiConfig &&
+          hasInitialMessages &&
+          initialSession?.id === targetSessionId &&
+          isConversationHistoryFullyHydrated(initialSession);
+        logRecentChatDebug('dialog opened', {
+          targetSessionId,
+          hasInitialMessages,
+          shouldSkipHydration,
+          hasInitialSession: Boolean(initialSession),
+          initialLoadedMessages: initialSession?.sessionContext?.loadedMessageCount,
+          initialTotalMessages: initialSession?.sessionContext?.totalMessages,
+          initialHasOlderMessages: initialSession?.sessionContext?.hasOlderMessages,
+        });
         if (shouldSkipHydration) {
           hydratedSessionsRef.current.add(targetSessionId);
         } else {
           hydratedSessionsRef.current.delete(targetSessionId);
+          logRecentChatDebug('forcing hydrate on open', {
+            targetSessionId,
+            reason: 'initial session not fully hydrated',
+          });
           void hydrateSession(targetSessionId, { force: true });
         }
       } else if (!hydratedSessionsRef.current.has(targetSessionId)) {
+        logRecentChatDebug('hydrating while dialog remains open', {
+          targetSessionId,
+          reason: 'session not marked hydrated',
+        });
         void hydrateSession(targetSessionId);
       }
       return;
@@ -6344,7 +6492,14 @@ export function useChatDialogController({
     }
 
     const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
-    if (hasMessages) {
+    if (hasMessages && isConversationHistoryFullyHydrated(currentSession)) {
+      logRecentChatDebug('using current session without hydrate', {
+        targetSessionId,
+        source: 'currentSession',
+        loadedMessages: currentSession?.sessionContext?.loadedMessageCount,
+        totalMessages: currentSession?.sessionContext?.totalMessages,
+        hasOlderMessages: currentSession?.sessionContext?.hasOlderMessages,
+      });
       hydratedSessionsRef.current.add(targetSessionId);
       return;
     }
@@ -6355,7 +6510,15 @@ export function useChatDialogController({
       .getState()
       .getConversation(targetSessionId);
     if (sharedConversation && (sharedConversation.messages?.length ?? 0) > 0) {
-      hydratedSessionsRef.current.add(targetSessionId);
+      logRecentChatDebug('adopting shared conversation snapshot', {
+        targetSessionId,
+        loadedMessages: sharedConversation.sessionContext?.loadedMessageCount,
+        totalMessages: sharedConversation.sessionContext?.totalMessages,
+        hasOlderMessages: sharedConversation.sessionContext?.hasOlderMessages,
+        loadedToolExecutions: sharedConversation.sessionContext?.loadedToolExecutionCount,
+        totalToolExecutions: sharedConversation.sessionContext?.totalToolCalls,
+        hasOlderToolExecutions: sharedConversation.sessionContext?.hasOlderToolExecutions,
+      });
       initializeSessionFromConversation(sharedConversation, { fromServer: true });
       setHistoryPaginationBySession(prev => ({
         ...prev,
@@ -6364,9 +6527,20 @@ export function useChatDialogController({
           prev[targetSessionId] ?? defaultHistoryPaginationState()
         ),
       }));
-      return;
+      if (isConversationHistoryFullyHydrated(sharedConversation)) {
+        logRecentChatDebug('shared conversation is already fully hydrated', {
+          targetSessionId,
+        });
+        hydratedSessionsRef.current.add(targetSessionId);
+        return;
+      }
     }
 
+    logRecentChatDebug('requesting hydrate from backend', {
+      targetSessionId,
+      hasCurrentMessages: hasMessages,
+      hasSharedConversation: Boolean(sharedConversation),
+    });
     void hydrateSession(targetSessionId);
   }, [
     agentId,
@@ -9920,7 +10094,7 @@ export function useChatDialogController({
       return;
     }
     if (!isOpen) {
-      delete processedEventCountsRef.current[sessionId];
+      delete processedEventCursorsRef.current[sessionId];
       delete liveProcessedEventBufferRef.current[sessionId];
     }
   }, [isOpen, sessionId]);
@@ -9991,12 +10165,19 @@ export function useChatDialogController({
         return;
       }
 
-      let processedCount = processedEventCountsRef.current[targetSessionId] ?? 0;
-      if (processedCount > events.length) {
-        processedCount = 0;
+      const currentCursor = sessionEventsManager.getEventCursor(targetSessionId);
+      let processedCursor = processedEventCursorsRef.current[targetSessionId] ?? 0;
+      if (processedCursor > currentCursor) {
+        processedCursor = 0;
       }
 
-      for (let index = processedCount; index < events.length; index += 1) {
+      const startIndex = getUnprocessedSessionEventStartIndex(
+        events.length,
+        currentCursor,
+        processedCursor
+      );
+
+      for (let index = startIndex; index < events.length; index += 1) {
         const event = events[index];
         const signature = serializeEvent(event);
         if (signature) {
@@ -10014,7 +10195,7 @@ export function useChatDialogController({
         }
       }
 
-      processedEventCountsRef.current[targetSessionId] = events.length;
+      processedEventCursorsRef.current[targetSessionId] = currentCursor;
     };
 
     processPendingEvents();
@@ -10028,9 +10209,7 @@ export function useChatDialogController({
 
     return () => {
       unsubscribe();
-      // Keep processedEventCountsRef to avoid reprocessing old events when dialog reopens
-      // The counter will be preserved across dialog open/close cycles so only new events are processed
-      // delete processedEventCountsRef.current[targetSessionId];
+      // Keep processedEventCursorsRef to avoid reprocessing old events when dialog reopens.
       delete liveProcessedEventBufferRef.current[targetSessionId];
     };
   }, [sessionId, initialSession?.id, storeSessionKey]);

@@ -66,6 +66,19 @@ function getWindowedChatAPI(): WindowedChatAPI | null {
   return api ?? null;
 }
 
+const logWindowedChatDebug = (message: string, payload?: Record<string, unknown>): void => {
+  if (!payload) {
+    console.log(`[RecentChatDebug][WindowedChat] ${message}`);
+    return;
+  }
+
+  try {
+    console.log(`[RecentChatDebug][WindowedChat] ${message} ${JSON.stringify(payload)}`);
+  } catch (error) {
+    console.log(`[RecentChatDebug][WindowedChat] ${message}`, payload, error);
+  }
+};
+
 export function WindowedChatApp() {
   const { t } = useTypedTranslation();
   // Session state
@@ -120,7 +133,7 @@ export function WindowedChatApp() {
     setSessionBootstrapPending(true);
     setPreloadedSession(prev => (prev?.id === sessionId ? prev : null));
 
-    console.log('[RecentChatDebug][WindowedChat] Preloading conversation', {
+    logWindowedChatDebug('preloading conversation', {
       sessionId,
       targetAgentId: agentId,
       executionAgentId: 'root-agent',
@@ -137,7 +150,14 @@ export function WindowedChatApp() {
         }
         const conversation = (result.data as { conversation?: P1ChatConversation } | undefined)
           ?.conversation;
-        console.log('[RecentChatDebug][WindowedChat] Preload result', {
+        const sessionContext = conversation?.sessionContext as
+          | {
+              loadedMessageCount?: number;
+              totalMessages?: number;
+              hasOlderMessages?: boolean;
+            }
+          | undefined;
+        logWindowedChatDebug('preload result', {
           sessionId,
           targetAgentId: agentId,
           success: result.success,
@@ -145,6 +165,13 @@ export function WindowedChatApp() {
           conversationId: conversation?.id ?? null,
           messageCount: conversation?.messages?.length ?? 0,
           toolExecutionCount: conversation?.toolExecutions?.length ?? 0,
+          loadedMessages: sessionContext?.loadedMessageCount ?? null,
+          totalMessages: sessionContext?.totalMessages ?? null,
+          hasOlderMessages: sessionContext?.hasOlderMessages ?? null,
+          dataKeys:
+            result.data && typeof result.data === 'object'
+              ? Object.keys(result.data as unknown as Record<string, unknown>)
+              : [],
           error: result.error,
         });
         if (result.success && conversation?.id === sessionId) {

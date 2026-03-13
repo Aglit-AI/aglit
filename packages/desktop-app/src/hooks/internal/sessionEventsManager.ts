@@ -143,6 +143,7 @@ interface SessionEventsStore {
   sessionId: string;
   agentId: string;
   events: SessionEvent[];
+  eventCursor: number;
   lastEventTime: number;
   lastToolEventTime: number;
   connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
@@ -331,6 +332,14 @@ class SessionEventsManager {
   }
 
   /**
+   * Get the monotonic event cursor for a session.
+   * This continues increasing even when the in-memory event buffer is trimmed.
+   */
+  getEventCursor(sessionId: string): number {
+    return this.sessions.get(sessionId)?.eventCursor ?? 0;
+  }
+
+  /**
    * Get all sessions being tracked
    */
   getActiveSessions(): string[] {
@@ -365,6 +374,7 @@ class SessionEventsManager {
         sessionId,
         agentId: '',
         events: [],
+        eventCursor: 0,
         lastEventTime: Date.now(),
         lastToolEventTime: 0,
         connectionState: 'disconnected',
@@ -391,6 +401,7 @@ class SessionEventsManager {
 
     // Store the event
     store.events.push(event);
+    store.eventCursor += 1;
     this.trimEvents(store);
     store.lastEventTime = Date.now();
     if (this.isToolEvent(normalizedType)) {
@@ -448,6 +459,7 @@ class SessionEventsManager {
         sessionId,
         agentId,
         events: [],
+        eventCursor: 0,
         lastEventTime: Date.now(),
         lastToolEventTime: 0,
         connectionState: 'connecting',
@@ -469,6 +481,7 @@ class SessionEventsManager {
         );
         // Clear the ended state so reconnection can proceed
         existingStore.events = [];
+        existingStore.eventCursor = 0;
         existingStore.retryAttempt = 0;
         existingStore.connectionState = 'connecting';
         existingStore.lastEventTime = Date.now();
@@ -1257,6 +1270,7 @@ class SessionEventsManager {
 
     // Store event
     store.events.push(event);
+    store.eventCursor += 1;
     this.trimEvents(store);
     store.lastEventTime = Date.now();
     if (this.isToolEvent(normalizedType)) {
