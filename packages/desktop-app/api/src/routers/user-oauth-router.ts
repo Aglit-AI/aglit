@@ -25,6 +25,9 @@ let cachedAccessToken: { token: string; validatedAt: number } | null = null;
 // Apple OAuth configuration
 const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
 const APPLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/auth/apple/callback';
+const FACEBOOK_OAUTH_REDIRECT_URI =
+  process.env.AGLIT_FACEBOOK_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/oauth/callback';
+const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const GOOGLE_LOGIN_SCOPES = [
   'openid',
   'https://www.googleapis.com/auth/userinfo.profile',
@@ -107,6 +110,15 @@ type SpoofState = {
 
 const BUILTIN_COMPANY_DOMAIN = 'aglit.ai';
 const BUILTIN_COMPANY_NAME = 'Aglit AI, Inc.';
+const getDefaultDesktopAppScheme = (): string =>
+  process.env.AGLIT_APP_SCHEME || (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
+
+const buildFacebookDesktopOAuthState = (): string => {
+  const nonce = Math.random().toString(36).substring(7);
+  const port = process.env.SERVER_PORT || '49117';
+  return `${nonce}${FACEBOOK_DESKTOP_STATE_MARKER}${getDefaultDesktopAppScheme()}::${port}`;
+};
+
 const deriveBuiltinCompanyAssociation = (email: string): AssociatedCompanyInfo | null => {
   const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!normalized.endsWith(`@${BUILTIN_COMPANY_DOMAIN}`)) {
@@ -130,8 +142,7 @@ export class UserOAuthRouter {
   }
 
   public static get FACEBOOK_REDIRECT_URI(): string {
-    const port = process.env.SERVER_PORT || '49117';
-    return `http://localhost:${port}/oauth/facebook/callback`;
+    return FACEBOOK_OAUTH_REDIRECT_URI;
   }
 
   public static get X_REDIRECT_URI(): string {
@@ -747,6 +758,16 @@ export class UserOAuthRouter {
             expiresAt: tokenExpiry.toISOString(),
             scopes: normalizeScopeList(workerData.scopes, session.requestedScopes),
           },
+          publicApiSession:
+            typeof workerData.sessionId === 'string' && workerData.sessionId.trim().length > 0
+              ? {
+                  sessionId: workerData.sessionId,
+                  csrfToken:
+                    typeof workerData.csrfToken === 'string' && workerData.csrfToken.trim().length > 0
+                      ? workerData.csrfToken
+                      : undefined,
+                }
+              : undefined,
           session: {
             createdAt: now.toISOString(),
             lastActivity: now.toISOString(),
@@ -792,7 +813,7 @@ export class UserOAuthRouter {
 
   private async getFacebookAuthUrl(req: Request, res: Response) {
     try {
-      const state = Math.random().toString(36).substring(7);
+      const state = buildFacebookDesktopOAuthState();
       const redirectUrl = req.query.redirect as string;
 
       const session: OAuthRequestSession = {
@@ -882,6 +903,16 @@ export class UserOAuthRouter {
           expiresAt: tokenExpiry.toISOString(),
           scopes: normalizeScopeList(workerData.scopes, FACEBOOK_LOGIN_SCOPES),
         },
+        publicApiSession:
+          typeof workerData.sessionId === 'string' && workerData.sessionId.trim().length > 0
+            ? {
+                sessionId: workerData.sessionId,
+                csrfToken:
+                  typeof workerData.csrfToken === 'string' && workerData.csrfToken.trim().length > 0
+                    ? workerData.csrfToken
+                    : undefined,
+              }
+            : undefined,
         session: {
           createdAt: now.toISOString(),
           lastActivity: now.toISOString(),
@@ -1044,6 +1075,16 @@ export class UserOAuthRouter {
           expiresAt: tokenExpiry.toISOString(),
           scopes: normalizeScopeList(workerData.scopes, X_LOGIN_SCOPES),
         },
+        publicApiSession:
+          typeof workerData.sessionId === 'string' && workerData.sessionId.trim().length > 0
+            ? {
+                sessionId: workerData.sessionId,
+                csrfToken:
+                  typeof workerData.csrfToken === 'string' && workerData.csrfToken.trim().length > 0
+                    ? workerData.csrfToken
+                    : undefined,
+              }
+            : undefined,
         session: {
           createdAt: now.toISOString(),
           lastActivity: now.toISOString(),
@@ -1225,6 +1266,13 @@ export class UserOAuthRouter {
           tokenType: 'Bearer',
           expiresAt: data.accessTokenExpiresAt || new Date(Date.now() + 3600 * 1000).toISOString(),
           scopes: ['email', 'name'],
+        },
+        publicApiSession: {
+          sessionId: data.sessionId,
+          csrfToken:
+            typeof data.csrfToken === 'string' && data.csrfToken.trim().length > 0
+              ? data.csrfToken
+              : undefined,
         },
       };
 

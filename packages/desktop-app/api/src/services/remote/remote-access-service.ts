@@ -3549,30 +3549,67 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     try {
-      // Use instance access token if provided, otherwise try to get persisted token
-      let accessToken = this.accessToken;
-      if (!accessToken) {
-        accessToken =
-          (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(this.storageManager)) ||
-          undefined;
-      }
-      if (!accessToken) {
-        // Fallback to cookie approach
-        accessToken = this.getAccessTokenFromCookies() || undefined;
+      let unifiedStorage: UnifiedOAuthStorage | null = null;
+      try {
+        unifiedStorage =
+          (await this.storageManager.get<UnifiedOAuthStorage>(
+            OAuthStorageHelper.STORAGE_KEY,
+            'sessions'
+          )) || null;
+      } catch (storageError) {
+        console.warn('⚠️ [Worker] Failed to load unified OAuth storage:', storageError);
       }
 
-      if (accessToken) {
-        headers['Authorization'] = `Bearer ${accessToken}`;
-        verboseLog('✅ [Worker] Added OAuth authorization header');
-      } else {
-        console.warn('⚠️ [Worker] No access token found - request may fail with 401');
+      const activeSession = unifiedStorage
+        ? Object.values(unifiedStorage.userSessions)
+            .filter(session => session.session.isActive)
+            .sort(
+              (a, b) =>
+                new Date(b.session.lastActivity).getTime() -
+                new Date(a.session.lastActivity).getTime()
+            )
+            .find(session => session.publicApiSession?.sessionId)
+          ?? OAuthStorageHelper.getMostRecentSession(unifiedStorage)
+        : null;
+      const publicApiSession = activeSession?.publicApiSession;
+
+      if (publicApiSession?.sessionId) {
+        headers['Cookie'] = `aglit_session_id=${encodeURIComponent(publicApiSession.sessionId)}`;
+        if (publicApiSession.csrfToken) {
+          headers['X-AGLIT-CSRF'] = publicApiSession.csrfToken;
+        }
+        verboseLog('✅ [Worker] Added public API session cookie authentication');
+      }
+
+      // Use instance access token if provided, otherwise try to get persisted token
+      if (!headers['Cookie']) {
+        let accessToken = this.accessToken;
+        if (!accessToken) {
+          accessToken =
+            (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(this.storageManager)) ||
+            undefined;
+        }
+        if (!accessToken) {
+          // Fallback to cookie approach
+          accessToken = this.getAccessTokenFromCookies() || undefined;
+        }
+
+        if (accessToken) {
+          headers['Authorization'] = `Bearer ${accessToken}`;
+          verboseLog('✅ [Worker] Added OAuth authorization header');
+        } else {
+          console.warn('⚠️ [Worker] No access token found - request may fail with 401');
+        }
       }
     } catch (error) {
       console.warn('⚠️ [Worker] Failed to get access token:', error);
     }
 
-    if (!headers['Authorization']) {
-      throw new RegistrationError('Remote access auth not ready (no access token available)', true);
+    if (!headers['Authorization'] && !headers['Cookie']) {
+      throw new RegistrationError(
+        'Remote access auth not ready (no public API session or access token available)',
+        true
+      );
     }
 
     let response: Response;

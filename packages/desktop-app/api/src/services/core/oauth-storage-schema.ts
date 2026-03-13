@@ -58,6 +58,15 @@ export interface UserOAuthSession {
     expiresAt: string; // ISO date string
     scopes: string[];
   };
+  /**
+   * Public API app-session material returned by /users/create-with-oauth.
+   * Use this for authenticated public API calls that require session cookie + CSRF,
+   * especially for non-Google providers where Bearer auth is not supported.
+   */
+  publicApiSession?: {
+    sessionId: string;
+    csrfToken?: string;
+  };
   session: {
     createdAt: string; // ISO date string
     lastActivity: string; // ISO date string
