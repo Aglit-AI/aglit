@@ -60,7 +60,12 @@ export const isAppToolEvent = (eventData: any): boolean => {
     return false;
   }
   // Check provider name (app provider tools)
-  return identifier === 'p1_office' || identifier.startsWith('p1_office_');
+  return (
+    identifier === 'p1_office' ||
+    identifier.startsWith('p1_office_') ||
+    identifier === 'p1_photos' ||
+    identifier.startsWith('p1_photos_')
+  );
 };
 
 export const isDesktopToolEvent = (eventData: any): boolean => {
@@ -77,7 +82,12 @@ export const isDesktopToolEvent = (eventData: any): boolean => {
     return true;
   }
 
-  if (identifier === 'p1_office' || identifier.startsWith('p1_office_')) {
+  if (
+    identifier === 'p1_office' ||
+    identifier.startsWith('p1_office_') ||
+    identifier === 'p1_photos' ||
+    identifier.startsWith('p1_photos_')
+  ) {
     return true;
   }
 

@@ -6,6 +6,7 @@ p1_agent:
     - list
     - list_versions
     - get_version
+    - get_skills
   inputSchema:
     $defs:
       P1AgentExamplePhrase:
@@ -163,6 +164,7 @@ p1_agent:
       - $ref: ./get_memories.yaml#/$defs/P1AgentGetMemoriesInput
       - $ref: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesInput
       - $ref: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesInput
+      - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
       - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
       - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
       - $ref: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationInput
@@ -203,6 +205,7 @@ p1_agent:
         get_memories: ./get_memories.yaml#/$defs/P1AgentGetMemoriesInput
         update_memories: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesInput
         clear_memories: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesInput
+        get_skills: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
         get_suggested_phrases: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
         clear_suggested_phrases: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
         get_evaluation: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationInput
@@ -938,6 +941,22 @@ p1_agent:
             type: boolean
             description: Memory enabled.
         additionalProperties: false
+      AgentSkills:
+        type: object
+        properties:
+          text:
+            type: string
+            description: Text.
+          updatedAt:
+            type: string
+            description: Updated at.
+          sizeBytes:
+            type: number
+            description: Size bytes.
+          byteLimit:
+            type: number
+            description: Byte limit.
+        additionalProperties: false
       P1AgentVersionDelta:
         type: object
         properties:
@@ -1186,6 +1205,7 @@ p1_agent:
       - $ref: ./get_memories.yaml#/$defs/P1AgentGetMemoriesOutput
       - $ref: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesOutput
       - $ref: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesOutput
+      - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsOutput
       - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesOutput
       - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesOutput
       - $ref: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationOutput

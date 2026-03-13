@@ -52,7 +52,7 @@ describe('Windows Tools E2E Tests', () => {
           name: 'Windows Tools Test Agent',
           shortDescription: 'Test agent for Windows tools',
           provider: 'claude',
-          toolIds: ['p1_office'],
+          toolIds: ['p1_office', 'p1_photos'],
           systemPrompt: 'You are a test agent for Windows tools.',
         }),
         new Promise<never>((_, reject) =>
@@ -140,7 +140,13 @@ describe('Windows Tools E2E Tests', () => {
     itWindows('should create/read/update/delete a note', async () => {
       const createResult = await harness.executeCustomTool(
         'p1_office',
-        { tool: 'app', app: 'notes', action: 'create', title: testNoteTitle, content: 'Test content' },
+        {
+          tool: 'app',
+          app: 'notes',
+          action: 'create',
+          title: testNoteTitle,
+          content: 'Test content',
+        },
         testAgentId
       );
       expect(createResult.success).toBe(true);
@@ -190,7 +196,13 @@ describe('Windows Tools E2E Tests', () => {
     itWindows('should create/complete/delete a reminder', async () => {
       const createResult = await harness.executeCustomTool(
         'p1_office',
-        { tool: 'app', app: 'reminders', action: 'create', title: testReminderTitle, notes: 'Test reminder' },
+        {
+          tool: 'app',
+          app: 'reminders',
+          action: 'create',
+          title: testReminderTitle,
+          notes: 'Test reminder',
+        },
         testAgentId
       );
       expect(createResult.success).toBe(true);
@@ -262,8 +274,8 @@ describe('Windows Tools E2E Tests', () => {
   describe('office_app_photos', () => {
     itWindows('should list photo albums', async () => {
       const result = await harness.executeCustomTool(
-        'p1_office',
-        { tool: 'app', app: 'photos', action: 'list_albums' },
+        'p1_photos',
+        { action: 'list_albums' },
         testAgentId
       );
 
@@ -272,8 +284,8 @@ describe('Windows Tools E2E Tests', () => {
 
     itWindows('should list recent photos', async () => {
       const result = await harness.executeCustomTool(
-        'p1_office',
-        { tool: 'app', app: 'photos', action: 'get_recent_photos', limit: 5 },
+        'p1_photos',
+        { action: 'get_recent_photos', limit: 5 },
         testAgentId
       );
 

@@ -104,27 +104,6 @@ const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
 const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
-  p1_browser: 'use the browser',
-  p1_terminal: 'use the terminal',
-  p1_file: 'work with files',
-  p1_desktop: 'use the desktop',
-  p1_system: 'use system tools',
-  p1_chat: 'use chat tools',
-  p1_avatar: 'use the avatar',
-  p1_memory: 'use memory tools',
-  p1_mcp: 'use MCP tools',
-  p1_custom: 'use a custom tool',
-  p1_tool: 'manage tools',
-  p1_task: 'manage tasks',
-  p1_widget: 'manage widgets',
-  p1_todo: 'manage todos',
-  p1_profile: 'use profiles',
-  p1_model: 'use model settings',
-  p1_office: 'use office tools',
-  p1_device: 'use device tools',
-  p1_camera: 'use the camera',
-};
 const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_system', 'p1_todo']);
 type LocalCodingProvider = 'codex' | 'claude' | 'gemini';
 const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
@@ -324,6 +303,52 @@ const getOfficeAppActionPresentation = (
   return null;
 };
 
+const getPhotosActionPresentation = (
+  args: Record<string, any>,
+  platform: NodeJS.Platform
+): ToolActionPresentationOverride | null => {
+  const action = normalizeOptionalString(args.action);
+  if (!action) {
+    return null;
+  }
+
+  const inputSchema = getToolSchema('p1_photos')?.inputSchema as
+    | Record<string, unknown>
+    | undefined;
+  if (!isRecord(inputSchema)) {
+    return null;
+  }
+
+  const properties = isRecord(inputSchema.properties) ? inputSchema.properties : null;
+  const actionSchema =
+    properties && isRecord(properties.action)
+      ? (properties.action as Record<string, unknown>)
+      : null;
+  if (!actionSchema) {
+    return null;
+  }
+
+  const presentationMapRaw = actionSchema[ACTION_PRESENTATION_EXTENSION];
+  if (!isRecord(presentationMapRaw)) {
+    return null;
+  }
+
+  const actionEntry = getCaseInsensitiveRecordValue(presentationMapRaw, action);
+  if (!actionEntry) {
+    return null;
+  }
+
+  const platformKey = platform.toLowerCase();
+  if (isRecord(actionEntry)) {
+    const platformEntry = getCaseInsensitiveRecordValue(actionEntry, platformKey);
+    if (isRecord(platformEntry)) {
+      return coerceActionPresentationOverride(platformEntry);
+    }
+  }
+
+  return null;
+};
+
 const toolListIncludesIdentifier = (
   toolIds: readonly string[] | undefined,
   candidate: string | undefined | null
@@ -378,10 +403,9 @@ const replaceToolIdsInText = (value: string, fallbackLabel?: string): string => 
   if (!value) {
     return value;
   }
-  const fallback = fallbackLabel ? `use ${fallbackLabel}` : 'use a tool';
   return value.replace(TOOL_ID_APPROVAL_PATTERN, match => {
     const key = match.toLowerCase();
-    return TOOL_ID_APPROVAL_REPLACEMENTS[key] ?? fallback;
+    return getToolSchema(key)?.displayName?.trim() || fallbackLabel || match;
   });
 };
 
@@ -924,7 +948,7 @@ export class AgentManagementService {
     desktopAppleBundleId: string | null;
   }> {
     const normalizedToolName = normalizeToolIdentifier(params.toolName);
-    if (normalizedToolName !== 'p1_office') {
+    if (normalizedToolName !== 'p1_office' && normalizedToolName !== 'p1_photos') {
       return {
         displayName: params.displayName,
         resolvedToolId: params.resolvedToolId,
@@ -935,7 +959,10 @@ export class AgentManagementService {
       };
     }
 
-    const actionPresentation = getOfficeAppActionPresentation(params.args, process.platform);
+    const actionPresentation =
+      normalizedToolName === 'p1_photos'
+        ? getPhotosActionPresentation(params.args, process.platform)
+        : getOfficeAppActionPresentation(params.args, process.platform);
     if (!actionPresentation) {
       return {
         displayName: params.displayName,
@@ -6615,10 +6642,7 @@ try {
     return args?.__customToolInvokeReadOnly === true;
   }
 
-  private isNeverApprovalToolAction(
-    requestedToolName: string,
-    operation?: string | null
-  ): boolean {
+  private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     if (NEVER_APPROVAL_TOOL_IDS.has(normalizedToolId)) {
       return true;

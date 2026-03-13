@@ -1,6 +1,11 @@
 p1_tool:
   displayName: Tool
   description: Manage custom tools and MCP servers.
+  x_aglit_ai_autoexecute:
+    - list
+    - get
+    - list_versions
+    - get_metadata
   inputSchema:
     $defs:
       ToolDefinitionDef:

@@ -681,6 +681,7 @@ $defs:
 p1_memory:
   displayName: Memory
   description: Unified memory management for apps and.
+  x_aglit_ai_autoexecute: true
   inputSchema:
     oneOf:
       - $ref: ./input_1.yaml#/$defs/P1MemoryInput1Input

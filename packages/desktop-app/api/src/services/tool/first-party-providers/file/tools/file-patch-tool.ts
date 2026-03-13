@@ -80,11 +80,11 @@ const END_OF_FILE_SENTINEL = '*** End of File';
 
 export class FilePatchTool {
   get name(): string {
-    return 'p1_file_patch';
+    return 'p1_file';
   }
 
   get id(): string {
-    return 'p1_file_patch';
+    return 'p1_file';
   }
 
   private validateArgs(args: any): asserts args is FilePatchArgs {

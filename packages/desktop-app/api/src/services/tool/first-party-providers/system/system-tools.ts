@@ -155,6 +155,7 @@ import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
 import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 import { OfficeTool } from './tools/office-tool';
+import { PhotosTool } from './tools/photos-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
 import { TodoTool } from './tools/todo-tool';
@@ -372,6 +373,7 @@ export class SystemToolsProvider {
   private emitLiveStreamTool: EmitLiveStreamTool;
   private cameraTool: CameraTool;
   private officeTool: OfficeTool;
+  private photosTool: PhotosTool;
   private profileTool: ProfileTool;
   private deviceTool: DeviceTool;
 
@@ -464,6 +466,7 @@ export class SystemToolsProvider {
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
     this.officeTool = new OfficeTool();
+    this.photosTool = new PhotosTool();
     this.profileTool = new ProfileTool();
     this.deviceTool = new DeviceTool();
 
@@ -521,6 +524,7 @@ export class SystemToolsProvider {
       this.musicTool,
       this.videoTool,
       this.officeTool,
+      this.photosTool,
       this.deviceTool,
     ].map(tool => this.toProviderTool(tool));
 
@@ -595,6 +599,8 @@ export class SystemToolsProvider {
         return this.videoTool.execute(args, context);
       case 'p1_office':
         return this.officeTool.execute(args, context);
+      case 'p1_photos':
+        return this.photosTool.execute(args, context);
       case 'p1_device':
         return this.deviceTool.execute(args, context);
 
@@ -1600,7 +1606,10 @@ export class SystemToolsProvider {
       return this.createErrorResult(`Tool not found: ${toolName}`);
     }
 
-    const osFilteredInputSchema = filterSchemaActionsForOs(resolvedTool.inputSchema, process.platform);
+    const osFilteredInputSchema = filterSchemaActionsForOs(
+      resolvedTool.inputSchema,
+      process.platform
+    );
     const callableInputSchema = enforceReasonRequirementOnSchema(osFilteredInputSchema);
     const filteredInputSchema = this.compactFilteredActionSchema(
       requestedAction
@@ -1651,7 +1660,8 @@ export class SystemToolsProvider {
     return tools.find(tool => {
       const candidates = [tool.id, tool.name, tool.displayName];
       return candidates.some(
-        candidate => typeof candidate === 'string' && candidate.trim().toLowerCase() === normalizedToolName
+        candidate =>
+          typeof candidate === 'string' && candidate.trim().toLowerCase() === normalizedToolName
       );
     });
   }
@@ -1868,7 +1878,9 @@ export class SystemToolsProvider {
     const preview = {
       toolName: result.toolName,
       ...(result.toolAction ? { toolAction: result.toolAction } : {}),
-      ...(Array.isArray(result.availableActions) ? { availableActions: result.availableActions } : {}),
+      ...(Array.isArray(result.availableActions)
+        ? { availableActions: result.availableActions }
+        : {}),
       inputSchema: result.inputSchema,
       ...(result.outputSchema ? { outputSchema: result.outputSchema } : {}),
     };
@@ -4765,8 +4777,10 @@ export class SystemToolsProvider {
       (response as { _meta: { result?: unknown } })._meta.result &&
       typeof (response as { _meta: { result?: unknown } })._meta.result === 'object' &&
       !Array.isArray((response as { _meta: { result?: unknown } })._meta.result)
-        ? ((response as { _meta: { result: Record<string, unknown> } })._meta
-            .result as Record<string, unknown>)
+        ? ((response as { _meta: { result: Record<string, unknown> } })._meta.result as Record<
+            string,
+            unknown
+          >)
         : null;
 
     for (const chunk of textChunks) {

@@ -1,4 +1,4 @@
-import { getAllToolIds } from '@aglit-ai/types';
+import { getAllToolIds, getToolSchema } from '@aglit-ai/types';
 import { collectFirstPartyToolIds } from './tool-manifest';
 
 /**
@@ -26,7 +26,7 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (19)
+  // System tools (20)
   'p1_aglit', // package resources and publishing operations
   'p1_approvals', // approval requests
   'p1_agent', // agent management
@@ -40,6 +40,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
   'p1_office', // slides/spreadsheets/plot
+  'p1_photos', // native Photos library actions
   'p1_profile', // profile management (browser/terminal/desktop)
   'p1_remote', // remote access management
   'p1_system', // core utilities + update
@@ -67,13 +68,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 28 first-party tools', () => {
+  it('verifies the schema has the expected first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(28);
+    expect(firstPartyIds.length).toBe(EXPECTED_TOOL_IDS.length);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 
@@ -230,5 +231,22 @@ describe('First-party tool schema coverage', () => {
     }
 
     expect(unexpectedNonSchemaTools).toEqual([]);
+  });
+
+  it('keeps lookup-style memory, custom-tool, and skill reads auto-executable', () => {
+    expect(getToolSchema('p1_memory')?.isReadOnly).toBe(true);
+    expect(getToolSchema('p1_tool')?.isReadOnly).toEqual([
+      'list',
+      'get',
+      'list_versions',
+      'get_metadata',
+    ]);
+    expect(getToolSchema('p1_agent')?.isReadOnly).toEqual([
+      'get',
+      'list',
+      'list_versions',
+      'get_version',
+      'get_skills',
+    ]);
   });
 });

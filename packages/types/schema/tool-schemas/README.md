@@ -14,8 +14,9 @@ Each tool now lives in its own folder:
 | `browser/p1_browser.yaml` | p1_browser | Browser automation tools |
 | `desktop/p1_desktop.yaml` | p1_desktop | Desktop automation tools |
 | `file/p1_file.yaml` | p1_file | File operation tools |
+| `photos/p1_photos.yaml` | p1_photos | Native Photos library actions |
 | `system/p1_system.yaml` | p1_system | Core system actions |
-| `office/p1_office.yaml` | p1_office | Office content + macOS app actions + transcription |
+| `office/p1_office.yaml` | p1_office | Office content + app actions + transcription |
 | `music/p1_music.yaml` | p1_music | Music create/edit jobs with background auto-install |
 | `video/p1_video.yaml` | p1_video | Local video generation with optional start image |
 

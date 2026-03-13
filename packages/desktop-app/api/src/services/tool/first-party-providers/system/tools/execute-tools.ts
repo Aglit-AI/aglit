@@ -77,11 +77,11 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return `Execute multiple tools in parallel. Pass array of {toolName, parameters} objects.`;
+    return `Execute multiple tools in parallel. Pass array of {toolName, parameters} objects. For the wrapper call itself, always set x_aglit_ai_tool_reason and x_aglit_ai_approval_request to a concise aggregate summary of the whole batch, describing what all child tools are doing together rather than repeating a single child tool.`;
   }
 
   get shortDescription(): string {
-    return 'Execute multiple tools in parallel';
+    return 'Execute multiple tools in parallel with one aggregate batch summary';
   }
 
   get categories(): string[] {
@@ -147,7 +147,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         throw new Error(result.body.error.message || 'Tool execution failed');
       }
       return result.body?.result || result.body;
-      });
+    });
   }
 
   private buildApprovalRequest(

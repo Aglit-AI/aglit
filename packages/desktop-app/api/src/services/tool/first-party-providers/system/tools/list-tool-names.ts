@@ -47,6 +47,10 @@ const PROVIDER_DEFINITIONS = {
     prefix: 'p1_office',
     description: 'Office content: slides, spreadsheets, and plots',
   },
+  p1_photos: {
+    prefix: 'p1_photos',
+    description: 'Photos app: browse, search, and export photos from the native library',
+  },
   p1_device: {
     prefix: 'p1_device',
     description: 'Device control: smart home, TVs, and printers',

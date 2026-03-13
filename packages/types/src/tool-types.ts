@@ -418,6 +418,10 @@ export function deriveToolIcon(toolName?: string | null): string | null {
     return TOOL_ICON_FILE;
   }
 
+  if (normalized === 'p1_photos' || normalized.startsWith('p1_photos_')) {
+    return TOOL_ICON_IMAGE;
+  }
+
   // App tools (macOS native apps)
   if (normalized === 'p1_office' || normalized.startsWith('p1_office_')) {
     return TOOL_ICON_APP;

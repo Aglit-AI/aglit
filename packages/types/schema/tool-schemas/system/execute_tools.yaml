@@ -7,6 +7,17 @@ $defs:
       action:
         type: string
         const: execute_tools
+      x_aglit_ai_tool_reason:
+        type: string
+        description:
+          Concise aggregate summary for the whole batch. Describe what all child tools are doing together, not just one child tool.
+      x_aglit_ai_approval_request:
+        type: string
+        description:
+          User-facing aggregate approval question for the whole batch. Summarize the combined action across all child tools.
+      x_aglit_approval_request:
+        type: string
+        description: Legacy alias for x_aglit_ai_approval_request on the wrapper call.
       tools:
         type: array
         minItems: 1

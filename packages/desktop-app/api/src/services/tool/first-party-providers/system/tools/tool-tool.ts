@@ -1653,7 +1653,8 @@ const termResult = await invokeTool('p1_terminal', {
 | \`p1_terminal\` | Run terminal commands |
 | \`p1_desktop\` | Mouse/keyboard input and window management |
 | \`p1_file\` | Read/write/update/search files |
-| \`p1_office\` | Office content + macOS apps + transcription |
+| \`p1_office\` | Office content + productivity apps + transcription |
+| \`p1_photos\` | Native Photos library browsing/search/export |
 
 ## Environment Variables
 
