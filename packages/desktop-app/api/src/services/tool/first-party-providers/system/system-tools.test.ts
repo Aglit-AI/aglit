@@ -160,6 +160,14 @@ describe('SystemToolsProvider voice helpers', () => {
           displayName: 'File',
           description: 'Unified file operations',
           inputSchema: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['view', 'search_paths'] },
+              file_path: { type: 'string' },
+              file_pattern: { type: 'string' },
+              unrelated_flag: { type: 'boolean' },
+            },
+            required: ['action'],
             oneOf: [
               {
                 type: 'object',
@@ -213,6 +221,12 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(result._meta?.result?.inputSchema?.oneOf?.[0]?.properties?.action?.const).toBe(
       'search_paths'
     );
+    expect(result._meta?.result?.inputSchema?.properties).toEqual({
+      action: { type: 'string', enum: ['search_paths'] },
+      file_pattern: { type: 'string' },
+    });
+    expect(result.content?.[0]?.type).toBe('text');
+    expect(String(result.content?.[0]?.text)).not.toContain('unrelated_flag');
   });
 
   it('routes p1_system action=get_system_prompt through system-prompt handler', async () => {

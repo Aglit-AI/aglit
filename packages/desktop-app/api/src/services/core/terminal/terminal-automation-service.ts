@@ -173,6 +173,8 @@ export interface TerminalSession {
     streamId: string;
     terminalKey: string;
   };
+  lastExitCode?: number;
+  lastExitSignal?: number;
 }
 
 export interface TerminalHistoryRecord {
@@ -3433,6 +3435,8 @@ This README is generated once per session and provides guidance for analyzing te
     });
 
     pty.onExit(({ exitCode, signal }) => {
+      session.lastExitCode = exitCode ?? 0;
+      session.lastExitSignal = signal ?? 0;
       const exitMessage =
         signal != null
           ? `Process terminated by signal ${signal}`

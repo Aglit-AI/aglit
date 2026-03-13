@@ -423,6 +423,11 @@ export class WaitTool extends BaseTool {
         }
       }
 
+      const fallbackHint = buildCustomWebFallbackHint({
+        toolName: lastKnownToolName,
+        tabId: lastKnownTabId,
+        windowId: lastKnownWindowId,
+      });
       const timeoutMessageLines = [
         `Timed out after ${seconds}s waiting for tool execution to finish.`,
         `tool_execution_id: ${toolExecutionId}`,
@@ -430,13 +435,33 @@ export class WaitTool extends BaseTool {
         `isExecuting: ${lastKnownIsExecuting === null ? 'unknown' : String(lastKnownIsExecuting)}`,
         lastKnownIsError === null ? null : `lastKnownIsError: ${String(lastKnownIsError)}`,
         toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
-        buildCustomWebFallbackHint({
-          toolName: lastKnownToolName,
-          tabId: lastKnownTabId,
-          windowId: lastKnownWindowId,
-        }) || null,
-        `Call p1_system wait again (or use a larger seconds) to keep waiting.`,
+        lastKnownIsExecuting
+          ? 'The execution still appears active. This is not a failure. Keep waiting on the same tool_execution_id and then call p1_system action="view_tool_result" again.'
+          : null,
+        !lastKnownIsExecuting ? fallbackHint || null : null,
+        `Call p1_system wait again${lastKnownIsExecuting ? ' on the same execution' : ' (or use a larger seconds)'} to continue.`,
       ].filter(Boolean) as string[];
+
+      if (lastKnownIsExecuting) {
+        return {
+          content: [{ type: 'text', text: timeoutMessageLines.join('\n') }],
+          isError: false,
+          _meta: {
+            windowId: 'system',
+            toolName: this.name,
+            result: {
+              action: 'wait',
+              mode: 'tool_execution',
+              toolExecutionId,
+              toolName: lastKnownToolName,
+              toolUseFilePath,
+              isExecuting: true,
+              timedOut: true,
+              seconds,
+            },
+          },
+        };
+      }
 
       return this.createErrorResult(timeoutMessageLines.join('\n'), {
         windowId: 'system',

@@ -1,6 +1,7 @@
 import { CallToolResult, ExtendedJSONSchema, getToolSchema } from '@aglit-ai/types';
 import { container, singleton } from 'tsyringe';
 
+import { detectShellFlavor, quoteShellToken } from '../../../../core/terminal/terminal-shell-command';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ChangeDirectoryTool } from './change-directory-tool';
@@ -12,6 +13,7 @@ import { ViewTerminalTool } from './view-terminal';
 import { TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
 
 type TerminalSessionAction = 'open' | 'type' | 'list' | 'close' | 'change_directory' | 'query';
+type TerminalSessionRequestedAction = TerminalSessionAction | 'run_command';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected terminal session action: ${x}`);
@@ -59,12 +61,21 @@ export class TerminalSessionTool {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
     }
-    const action = args.action as TerminalSessionAction | undefined;
+    const action = args.action as TerminalSessionRequestedAction | undefined;
     if (
       !action ||
-      !['open', 'type', 'list', 'close', 'change_directory', 'query'].includes(action)
+      !['open', 'type', 'list', 'close', 'change_directory', 'query', 'run_command'].includes(
+        action
+      )
     ) {
-      throw new Error('action must be one of: open, type, list, close, change_directory, query.');
+      throw new Error(
+        'action must be one of: open, type, list, close, change_directory, query.'
+      );
+    }
+    if (action === 'run_command') {
+      if (typeof args.command !== 'string' || args.command.length === 0) {
+        throw new Error('command is required and must be a non-empty string for query action.');
+      }
     }
     if (action === 'change_directory') {
       if (typeof args.path !== 'string' || args.path.length === 0) {
@@ -128,6 +139,36 @@ export class TerminalSessionTool {
     return normalized;
   }
 
+  private normalizeRunCommandArgs(
+    terminalService: TerminalService,
+    args: Record<string, any>
+  ): Record<string, any> {
+    const normalized = { ...args };
+    const rawCommand = typeof normalized.command === 'string' ? normalized.command.trim() : '';
+    const rawPath = typeof normalized.path === 'string' ? normalized.path.trim() : '';
+
+    if (!rawPath) {
+      return normalized;
+    }
+
+    const sessionShell = (() => {
+      const windowId =
+        typeof normalized.windowId === 'string' || typeof normalized.windowId === 'number'
+          ? String(normalized.windowId)
+          : '';
+      if (!windowId) {
+        return undefined;
+      }
+      return terminalService.getSession(windowId)?.shell;
+    })();
+
+    const shellFlavor = detectShellFlavor(sessionShell, process.platform);
+    const quotedPath = quoteShellToken(rawPath, shellFlavor);
+    normalized.command = `cd ${quotedPath} && ${rawCommand}`;
+    delete normalized.path;
+    return normalized;
+  }
+
   async execute(
     terminalService: TerminalService,
     args: Record<string, any>,
@@ -136,7 +177,7 @@ export class TerminalSessionTool {
     this.validateArgs(args);
 
     const { action: rawAction, ...rest } = args;
-    const action = rawAction as TerminalSessionAction;
+    const action = rawAction === 'run_command' ? 'query' : (rawAction as TerminalSessionAction);
     let result: CallToolResult;
 
     switch (action) {
@@ -171,7 +212,11 @@ export class TerminalSessionTool {
         result = await this.changeDirectoryTool.execute(terminalService, rest, context);
         break;
       case 'query':
-        result = await this.queryTool.execute(terminalService, rest, context);
+        result = await this.queryTool.execute(
+          terminalService,
+          rawAction === 'run_command' ? this.normalizeRunCommandArgs(terminalService, rest) : rest,
+          context
+        );
         break;
       default:
         assertNever(action);

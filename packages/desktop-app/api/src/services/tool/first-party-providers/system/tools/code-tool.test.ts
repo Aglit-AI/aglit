@@ -100,11 +100,17 @@ describe('CodeTool', () => {
       streamId: 'stream-1',
     }));
     const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest.fn().mockReturnValue(false);
+    const getTerminalBacklog = jest.fn().mockReturnValue('Implemented change\nTests passed');
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 0 });
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
       createStandaloneTerminal,
       sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
     });
 
     const result = await tool.execute(
@@ -125,6 +131,7 @@ describe('CodeTool', () => {
       })
     );
     expect(sendInput).not.toHaveBeenCalled();
+    expect(hasLiveSession).toHaveBeenCalledWith('terminal-1');
     expect(capturedPrompt).toContain('[MANDATORY RULES]');
     expect(capturedPrompt).toContain(
       'NEVER EVER REVERT, DELETE, OR GIT RESET/CHECKOUT JUST BECAUSE YOU DETECTED ANOTHER AGENT MAKING CHANGES.'
@@ -138,6 +145,10 @@ describe('CodeTool', () => {
     const payload = (result as any)._meta?.result;
     expect(payload?.projectPath).toBe(path.resolve(projectPath));
     expect(payload?.mode).toBe('oneshot');
+    expect(payload?.completed).toBe(true);
+    expect(payload?.exitCode).toBe(0);
+    expect(payload?.outputPreview).toContain('Tests passed');
+    expect(tool.description).toContain('p1_system wait');
   });
 
   it('defaults to oneshot mode when the caller omits the oneshot flag', async () => {
@@ -152,11 +163,17 @@ describe('CodeTool', () => {
       streamId: 'stream-default',
     }));
     const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest.fn().mockReturnValue(false);
+    const getTerminalBacklog = jest.fn().mockReturnValue('Autonomous run finished');
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 0 });
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
       createStandaloneTerminal,
       sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
     });
 
     const result = await tool.execute(
@@ -190,6 +207,9 @@ describe('CodeTool', () => {
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
       createStandaloneTerminal,
       sendInput,
+      hasLiveSession: jest.fn(),
+      getTerminalBacklog: jest.fn(),
+      getSession: jest.fn(),
     });
 
     const result = await tool.execute(
@@ -224,6 +244,9 @@ describe('CodeTool', () => {
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
       createStandaloneTerminal,
       sendInput,
+      hasLiveSession: jest.fn(),
+      getTerminalBacklog: jest.fn(),
+      getSession: jest.fn(),
     });
 
     const result = await tool.execute(
@@ -259,11 +282,17 @@ describe('CodeTool', () => {
       streamId: 'stream-3',
     }));
     const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest.fn().mockReturnValue(false);
+    const getTerminalBacklog = jest.fn().mockReturnValue('Check session id passthrough.');
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 0 });
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
       createStandaloneTerminal,
       sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
     });
 
     const result = await tool.execute(
@@ -294,6 +323,92 @@ describe('CodeTool', () => {
     expect(payload?.codeSessionId).toBe('session-root-123');
   });
 
+  it('waits for oneshot terminal completion before returning', async () => {
+    const tool = new CodeTool();
+    const adapter = createMockAdapter(() => undefined);
+
+    const createStandaloneTerminal = jest.fn(() => ({
+      windowId: 'terminal-wait',
+      streamId: 'stream-wait',
+    }));
+    const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest
+      .fn()
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true)
+      .mockReturnValue(false);
+    const getTerminalBacklog = jest
+      .fn()
+      .mockReturnValue('Investigated LinkedIn tool\nImplemented OAuth bridge\nValidation passed');
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 0 });
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(tool as any, 'sleep').mockResolvedValue(undefined);
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
+      createStandaloneTerminal,
+      sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
+    });
+
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath,
+        oneshot: true,
+        task: 'Finish the implementation and validation.',
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(hasLiveSession).toHaveBeenCalledTimes(3);
+    expect((result as any)._meta?.result?.completed).toBe(true);
+    expect((result as any)._meta?.result?.outputPreview).toContain('Validation passed');
+  });
+
+  it('returns an error when oneshot terminal exits non-zero', async () => {
+    const tool = new CodeTool();
+    const adapter = createMockAdapter(() => undefined);
+
+    const createStandaloneTerminal = jest.fn(() => ({
+      windowId: 'terminal-fail',
+      streamId: 'stream-fail',
+    }));
+    const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest.fn().mockReturnValue(false);
+    const getTerminalBacklog = jest
+      .fn()
+      .mockReturnValue('LinkedIn auth wiring failed\nTypeScript compile failed');
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 2 });
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
+      createStandaloneTerminal,
+      sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
+    });
+
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath,
+        oneshot: true,
+        task: 'Try the change and report the terminal result.',
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result as any)._meta?.result?.exitCode).toBe(2);
+    expect((result.content?.[0] as any)?.text).toContain('TypeScript compile failed');
+  });
+
   it('formats Windows commands with a PowerShell-safe call operator', () => {
     const tool = new CodeTool();
     jest.spyOn(tool as any, 'getCommandShellFlavor').mockReturnValue('powershell');
@@ -305,6 +420,49 @@ describe('CodeTool', () => {
 
     expect(command).toBe(
       '& "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Allen\\Projects\\aglit-ai\\node_modules\\@google\\gemini-cli\\dist\\index.js" "--version"'
+    );
+  });
+
+  it('expands a tilde projectPath before validating and launching the code session', async () => {
+    const tool = new CodeTool();
+    const adapter = createMockAdapter(() => undefined);
+
+    const createStandaloneTerminal = jest.fn(() => ({
+      windowId: 'terminal-tilde',
+      streamId: 'stream-tilde',
+    }));
+    const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest.fn().mockReturnValue(false);
+    const getTerminalBacklog = jest.fn().mockReturnValue('Expanded home path');
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 0 });
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(PathManager, 'expandTilde').mockReturnValue(projectPath);
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
+      createStandaloneTerminal,
+      sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
+    });
+
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath: '~/Projects/aglit-ai',
+        oneshot: true,
+        task: 'Verify tilde expansion before launch.',
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(PathManager.expandTilde).toHaveBeenCalledWith('~/Projects/aglit-ai');
+    expect(createStandaloneTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workingDirectory: path.resolve(projectPath),
+      })
     );
   });
 });

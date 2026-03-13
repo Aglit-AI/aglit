@@ -162,4 +162,46 @@ describe('WaitTool', () => {
     expect((result as any)._meta?.result?.toolExecutionId).toBe(toolExecutionId);
     expect((result as any).content?.[0]?.text).toContain('status: error');
   });
+
+  it('treats timeout on an still-active tool_execution_id as a keep-waiting result, not a failure', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-'));
+    process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
+
+    const agentId = 'agent-1';
+    const sessionId = 'session-1';
+    const toolExecutionId = '81c46e55-1ce5-4f3f-af68-0c6bfa78f3c7';
+
+    const toolUseDir = path.join(tmp, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+
+    const toolFilePath = path.join(toolUseDir, `2026-02-10T00-00-02Z_${toolExecutionId}.json`);
+    fs.writeFileSync(
+      toolFilePath,
+      JSON.stringify(
+        {
+          request: { toolName: 'p1_code', arguments: { action: 'launch' } },
+          response: null,
+          isError: false,
+          timestamp: new Date().toISOString(),
+          metadata: { isExecuting: true },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const tool = new WaitTool();
+    const result = await tool.execute(
+      { seconds: 1, tool_execution_id: toolExecutionId, poll_interval_ms: 25 },
+      { sessionId, agentId } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.toolExecutionId).toBe(toolExecutionId);
+    expect((result as any)._meta?.result?.timedOut).toBe(true);
+    expect((result as any)._meta?.result?.isExecuting).toBe(true);
+    expect((result as any).content?.[0]?.text).toContain('This is not a failure');
+    expect((result as any).content?.[0]?.text).toContain('Keep waiting on the same tool_execution_id');
+  });
 });

@@ -30,6 +30,13 @@ interface CodeLaunchArgs {
   providerArgs?: string[];
 }
 
+type OneshotCompletion = {
+  exitCode?: number;
+  exitSignal?: number;
+  fullOutput: string;
+  outputPreview: string;
+};
+
 const CODE_SESSION_PREFIX = 'code';
 const MANDATORY_CODE_AGENT_RULES: string[] = [
   'NEVER EVER REVERT, DELETE, OR GIT RESET/CHECKOUT JUST BECAUSE YOU DETECTED ANOTHER AGENT MAKING CHANGES.',
@@ -49,8 +56,12 @@ export class CodeTool extends BaseTool {
     return 'p1_code';
   }
 
+  get description(): string {
+    return 'Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. When a oneshot run is still executing, keep tracking that same tool execution with p1_system wait and p1_system view_tool_result instead of starting duplicate fallback investigation for the same deliverable.';
+  }
+
   get shortDescription(): string {
-    return 'Launch coding CLIs (Claude/Codex/Gemini) with Aglit MCP wiring.';
+    return 'Launch coding CLIs with MCP wiring; for running oneshot work, keep tracking the same execution until it completes.';
   }
 
   get categories(): string[] {
@@ -90,7 +101,8 @@ export class CodeTool extends BaseTool {
       return this.createErrorResult('projectPath is required.', { windowId: 'system' });
     }
 
-    const projectPath = path.resolve(projectPathInput);
+    const expandedProjectPath = PathManager.expandTilde(projectPathInput);
+    const projectPath = path.resolve(expandedProjectPath);
     if (!this.isDirectory(projectPath)) {
       return this.createErrorResult(
         `projectPath does not exist or is not a directory: ${projectPath}`,
@@ -178,6 +190,55 @@ export class CodeTool extends BaseTool {
       const mode = oneshot ? 'oneshot' : 'interactive';
       const actionNote =
         rawAction !== 'launch' ? ` Interpreted action "${rawAction}" as "launch".` : '';
+      if (oneshot) {
+        const completion = await this.waitForOneshotCompletion(
+          terminalService,
+          terminal.windowId,
+          context
+        );
+        const payload = {
+          action: 'launch',
+          success: (completion.exitCode ?? 0) === 0,
+          provider,
+          projectPath,
+          terminalId: terminal.windowId,
+          streamId: terminal.streamId,
+          codeSessionId,
+          oneshot,
+          mode,
+          completed: true,
+          exitCode: completion.exitCode,
+          exitSignal: completion.exitSignal,
+          outputPreview: completion.outputPreview,
+          fullOutput: completion.fullOutput,
+          taskSubmitted,
+        };
+        const completionMessage = [
+          `Completed ${provider} code session in ${mode} mode at ${projectPath}. Terminal ID: ${terminal.windowId}.`,
+          completion.exitCode !== undefined ? `Exit code: ${completion.exitCode}.` : null,
+          completion.outputPreview.length > 0
+            ? `Output preview:\n${completion.outputPreview}`
+            : 'No terminal output captured.',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        if ((completion.exitCode ?? 0) !== 0) {
+          return {
+            content: [{ type: 'text', text: completionMessage }],
+            isError: true,
+            _meta: {
+              windowId: 'system',
+              toolName: this.name,
+              error: `Code session exited with code ${completion.exitCode ?? 'unknown'}.`,
+              result: payload,
+            },
+          };
+        }
+
+        return this.createSuccessResult(payload, 'system', `${completionMessage}${actionNote}`);
+      }
+
       return this.createSuccessResult(
         {
           action: 'launch',
@@ -189,7 +250,7 @@ export class CodeTool extends BaseTool {
           codeSessionId,
           oneshot,
           mode,
-          hint: 'Use p1_terminal action=list with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action=view/list/write/update/search and reuse session read paths when available. If tests require local dev services, start/fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code. If all coding providers fail, continue implementation directly with p1_file write/update.',
+          hint: 'Use p1_terminal action="list" with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action="view", action="search_paths", action="search_content", action="write", action="update", and action="patch", and reuse session read paths when available. If a oneshot code run is still executing, keep tracking that same tool_execution_id with p1_system action="wait" and action="view_tool_result" instead of starting duplicate fallback investigation for the same deliverable. If a wait call times out but the code run is still active, wait again instead of branching. If tests require local dev services, start or fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code. If all coding providers fail, continue implementation directly with p1_file action="write"/"update"/"patch".',
           taskSubmitted,
         },
         'system',
@@ -312,5 +373,70 @@ export class CodeTool extends BaseTool {
     } catch {
       return false;
     }
+  }
+
+  private async waitForOneshotCompletion(
+    terminalService: TerminalService,
+    terminalId: string,
+    context?: ToolExecutionContext
+  ): Promise<OneshotCompletion> {
+    while (terminalService.hasLiveSession(terminalId)) {
+      this.throwIfAborted(context?.abortSignal);
+      await this.sleep(250, context?.abortSignal);
+    }
+
+    this.throwIfAborted(context?.abortSignal);
+
+    const session = terminalService.getSession(terminalId);
+    const fullOutput = terminalService.getTerminalBacklog(terminalId).trim();
+    return {
+      exitCode: session?.lastExitCode,
+      exitSignal: session?.lastExitSignal,
+      fullOutput,
+      outputPreview: this.buildOutputPreview(fullOutput),
+    };
+  }
+
+  private buildOutputPreview(output: string): string {
+    if (!output) {
+      return '';
+    }
+
+    const normalized = output
+      .split('\n')
+      .map(line => line.trimEnd())
+      .filter(line => line.trim().length > 0);
+    const tail = normalized.slice(-12).join('\n').trim();
+    if (tail.length <= 4000) {
+      return tail;
+    }
+    return tail.slice(-4000);
+  }
+
+  private throwIfAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) {
+      throw new Error('Code session wait was aborted before completion.');
+    }
+  }
+
+  private sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, ms);
+
+      const onAbort = () => {
+        cleanup();
+        reject(new Error('Code session wait was aborted before completion.'));
+      };
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 }

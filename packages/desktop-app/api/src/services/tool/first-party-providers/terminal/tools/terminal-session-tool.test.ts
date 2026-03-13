@@ -86,4 +86,33 @@ describe('TerminalSessionTool type argument normalization', () => {
       } as any)
     ).toThrow('conflict');
   });
+
+  it('maps run_command compatibility calls to query', async () => {
+    const tool = new TerminalSessionTool();
+    const executeMock = jest
+      .spyOn((tool as any).queryTool, 'execute')
+      .mockResolvedValue(makeResult());
+
+    await tool.execute(
+      {
+        getSession: jest.fn().mockReturnValue({ shell: '/bin/zsh' }),
+      } as any,
+      {
+        action: 'run_command',
+        command: 'rg -n "linkedin" packages',
+        path: '/Users/allen/Projects/aglit-ai',
+        windowId: 'terminal-3',
+      },
+      { sessionId: 'session-3' } as any
+    );
+
+    expect(executeMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        command: 'cd "/Users/allen/Projects/aglit-ai" && rg -n "linkedin" packages',
+        windowId: 'terminal-3',
+      }),
+      { sessionId: 'session-3' }
+    );
+  });
 });

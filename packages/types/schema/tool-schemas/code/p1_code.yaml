@@ -1,6 +1,6 @@
 p1_code:
   displayName: Code
-  description: Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring.
+  description: Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. When a oneshot run is still executing, keep tracking that same tool execution with p1_system wait and p1_system view_tool_result instead of starting duplicate fallback investigation for the same deliverable.
   categories:
     - Builder
     - Terminal

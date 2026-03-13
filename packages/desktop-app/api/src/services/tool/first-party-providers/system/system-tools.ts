@@ -1643,10 +1643,7 @@ export class SystemToolsProvider {
     const header = requestedAction
       ? `Callable schema for ${resolvedTool.id} action="${requestedAction}"`
       : `Callable schema for ${resolvedTool.id}`;
-    return this.createSuccessResult(
-      result,
-      `${header}:\n\n${JSON.stringify(result, null, 2)}`
-    );
+    return this.createSuccessResult(result, this.buildActionSchemaPreviewMessage(header, result));
   }
 
   private resolveToolByName(tools: ProviderTool[], rawToolName: string): ProviderTool | undefined {
@@ -1714,14 +1711,127 @@ export class SystemToolsProvider {
     }
 
     const clone = JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
+    return this.compactFilteredActionSchemaNode(clone) as ExtendedJSONSchema;
+  }
+
+  private compactFilteredActionSchemaNode(node: unknown): unknown {
+    if (Array.isArray(node)) {
+      return node
+        .map(child => this.compactFilteredActionSchemaNode(child))
+        .filter(child => child !== undefined);
+    }
+    if (!node || typeof node !== 'object') {
+      return node;
+    }
+
+    const clone = node as Record<string, unknown>;
+
     for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
       const variants = clone[key];
       if (!Array.isArray(variants)) {
         continue;
       }
-      clone[key] = variants.filter(variant => !this.isEmptyFilteredActionVariant(variant));
+      const compactedVariants = variants
+        .map(variant => this.compactFilteredActionSchemaNode(variant))
+        .filter(variant => variant !== undefined && !this.isEmptyFilteredActionVariant(variant));
+      if (compactedVariants.length > 0) {
+        clone[key] = compactedVariants;
+      } else {
+        delete clone[key];
+      }
     }
-    return clone as ExtendedJSONSchema;
+
+    const properties =
+      clone.properties && typeof clone.properties === 'object'
+        ? (clone.properties as Record<string, unknown>)
+        : undefined;
+    if (properties) {
+      for (const [propertyName, propertySchema] of Object.entries(properties)) {
+        const compactedProperty = this.compactFilteredActionSchemaNode(propertySchema);
+        if (compactedProperty === undefined) {
+          delete properties[propertyName];
+        } else {
+          properties[propertyName] = compactedProperty;
+        }
+      }
+
+      const actionScopedPropertyNames = this.collectActionScopedPropertyNames(clone);
+      if (actionScopedPropertyNames) {
+        for (const propertyName of Object.keys(properties)) {
+          if (!actionScopedPropertyNames.has(propertyName)) {
+            delete properties[propertyName];
+          }
+        }
+        if (Array.isArray(clone.required)) {
+          clone.required = clone.required.filter(
+            propertyName =>
+              typeof propertyName === 'string' && actionScopedPropertyNames.has(propertyName)
+          );
+        }
+      }
+    }
+
+    return clone;
+  }
+
+  private collectActionScopedPropertyNames(node: Record<string, unknown>): Set<string> | null {
+    const branchPropertyNames = new Set<string>();
+    let sawActionBranch = false;
+
+    for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
+      const variants = node[key];
+      if (!Array.isArray(variants)) {
+        continue;
+      }
+      for (const variant of variants) {
+        if (!variant || typeof variant !== 'object') {
+          continue;
+        }
+        const variantRecord = variant as Record<string, unknown>;
+        if (!this.variantDeclaresAction(variantRecord)) {
+          continue;
+        }
+        sawActionBranch = true;
+        const variantProperties =
+          variantRecord.properties && typeof variantRecord.properties === 'object'
+            ? (variantRecord.properties as Record<string, unknown>)
+            : undefined;
+        if (!variantProperties) {
+          continue;
+        }
+        for (const propertyName of Object.keys(variantProperties)) {
+          branchPropertyNames.add(propertyName);
+        }
+      }
+    }
+
+    if (!sawActionBranch) {
+      return null;
+    }
+
+    branchPropertyNames.add('action');
+    return branchPropertyNames;
+  }
+
+  private variantDeclaresAction(variant: Record<string, unknown>): boolean {
+    const properties =
+      variant.properties && typeof variant.properties === 'object'
+        ? (variant.properties as Record<string, unknown>)
+        : undefined;
+    const actionProperty =
+      properties?.action && typeof properties.action === 'object'
+        ? (properties.action as Record<string, unknown>)
+        : undefined;
+
+    if (typeof actionProperty?.const === 'string') {
+      return actionProperty.const.trim().length > 0;
+    }
+    if (Array.isArray(actionProperty?.enum)) {
+      return actionProperty.enum.some(
+        candidate => typeof candidate === 'string' && candidate.trim().length > 0
+      );
+    }
+    return false;
   }
 
   private isEmptyFilteredActionVariant(variant: unknown): boolean {
@@ -1743,6 +1853,27 @@ export class SystemToolsProvider {
         : null;
 
     return Array.isArray(actionProperty?.enum) && actionProperty.enum.length === 0;
+  }
+
+  private buildActionSchemaPreviewMessage(
+    header: string,
+    result: {
+      toolName: string;
+      toolAction?: string;
+      availableActions?: string[];
+      inputSchema?: ExtendedJSONSchema;
+      outputSchema?: ExtendedJSONSchema;
+    }
+  ): string {
+    const preview = {
+      toolName: result.toolName,
+      ...(result.toolAction ? { toolAction: result.toolAction } : {}),
+      ...(Array.isArray(result.availableActions) ? { availableActions: result.availableActions } : {}),
+      inputSchema: result.inputSchema,
+      ...(result.outputSchema ? { outputSchema: result.outputSchema } : {}),
+    };
+
+    return `${header}:\n\n${JSON.stringify(preview, null, 2)}`;
   }
 
   private toProviderTool(tool: BaseTool): ProviderTool {
