@@ -167,7 +167,7 @@ export const HomeAgentCard = memo(function HomeAgentCard({
             <LauncherMenuItem
               icon={<Sparkles className="h-[11px] w-[11px]" />}
               label="Details"
-              subtitle="Name and description"
+              subtitle="Name, description, instructions, start directory"
               onClick={() => openDialog('details')}
             />
             <LauncherMenuItem

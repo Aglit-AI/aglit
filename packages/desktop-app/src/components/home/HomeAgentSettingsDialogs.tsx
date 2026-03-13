@@ -17,7 +17,6 @@ import {
   MessageSquareText,
   Monitor,
   RefreshCw,
-  Save,
   Sparkles,
   SquareTerminal,
 } from 'lucide-react';
@@ -40,6 +39,7 @@ import {
 
 export type HomeAgentSettingsDialogKey = 'details' | 'security' | 'intelligence' | null;
 
+type HomeAgentDetailsItemKey = 'name' | 'description' | 'instructions' | 'startDirectory';
 type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'terminal' | 'apps';
 type HomeAgentIntelligenceItemKey = 'memories' | 'instructions';
 
@@ -123,10 +123,28 @@ const primaryButtonClassName =
 
 const detailsItems: SettingsSectionShellItem[] = [
   {
-    id: 'details',
-    label: 'Details',
-    description: 'Edit the agent name and short description.',
+    id: 'name',
+    label: 'Name',
+    description: 'Edit the display name.',
     Icon: Sparkles,
+  },
+  {
+    id: 'description',
+    label: 'Description',
+    description: 'Edit the short summary.',
+    Icon: MessageSquareText,
+  },
+  {
+    id: 'instructions',
+    label: 'Instructions',
+    description: 'Edit the system prompt.',
+    Icon: BrainCircuit,
+  },
+  {
+    id: 'startDirectory',
+    label: 'Start directory',
+    description: 'Choose where coding sessions begin.',
+    Icon: FolderOpen,
   },
 ];
 
@@ -541,8 +559,7 @@ function HomeDialogActions({
           disabled={Boolean(saveDisabled || saving)}
           className={primaryButtonClassName}
         >
-          {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          {saveLabel ?? t('common.action.save')}
+          {saving ? 'Saving...' : saveLabel ?? t('common.action.save')}
         </button>
       ) : null}
     </div>
@@ -582,6 +599,7 @@ export function HomeAgentSettingsDialogs({
   const { browserProfile, terminalProfile, desktopProfile, loading, error, refresh } =
     useAgentSecurityProfiles(agent, shouldLoadProfiles);
 
+  const [activeDetailsItem, setActiveDetailsItem] = useState<HomeAgentDetailsItemKey>('name');
   const [activeSecurityItem, setActiveSecurityItem] =
     useState<HomeAgentSecurityItemKey>('websites');
   const [activeIntelligenceItem, setActiveIntelligenceItem] =
@@ -601,6 +619,7 @@ export function HomeAgentSettingsDialogs({
     agent.shortDescription?.trim() || agent.description?.trim() || ''
   );
   const [instructionsValue, setInstructionsValue] = useState(agent.systemPrompt ?? '');
+  const [detailsStartDirectory, setDetailsStartDirectory] = useState(agent.startDirectory ?? '');
 
   const [browserOrigins, setBrowserOrigins] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
@@ -612,9 +631,13 @@ export function HomeAgentSettingsDialogs({
     setDetailsName(agent.name ?? '');
     setDetailsDescription(agent.shortDescription?.trim() || agent.description?.trim() || '');
     setInstructionsValue(agent.systemPrompt ?? '');
-  }, [agent.description, agent.name, agent.shortDescription, agent.systemPrompt]);
+    setDetailsStartDirectory(agent.startDirectory ?? '');
+  }, [agent.description, agent.name, agent.shortDescription, agent.startDirectory, agent.systemPrompt]);
 
   useEffect(() => {
+    if (activeDialog === 'details') {
+      setActiveDetailsItem('name');
+    }
     if (activeDialog === 'security') {
       setActiveSecurityItem('websites');
     }
@@ -675,6 +698,7 @@ export function HomeAgentSettingsDialogs({
     }
 
     const trimmedDescription = detailsDescription.trim();
+    const trimmedStartDirectory = detailsStartDirectory.trim();
     const existingShort = agent.shortDescription?.trim() || '';
     const existingDescription = agent.description?.trim() || '';
     const shouldUpdateLongDescription =
@@ -687,6 +711,8 @@ export function HomeAgentSettingsDialogs({
           name: trimmedName,
           shortDescription: trimmedDescription || undefined,
           ...(shouldUpdateLongDescription ? { description: trimmedDescription || undefined } : {}),
+          systemPrompt: instructionsValue,
+          startDirectory: trimmedStartDirectory || undefined,
         },
       });
       toast.success('Agent details updated.');
@@ -703,6 +729,8 @@ export function HomeAgentSettingsDialogs({
     agentReadOnly,
     detailsDescription,
     detailsName,
+    detailsStartDirectory,
+    instructionsValue,
     onClose,
     toast,
     updateAgent,
@@ -1027,40 +1055,90 @@ export function HomeAgentSettingsDialogs({
       saving={updateAgent.isPending}
     />
   );
-  const detailsContent = (
-    <div className="space-y-5">
-      <SectionIntro
-        title="Details"
-        description="Update the identity shown for this agent across the home page and launcher surfaces."
-      />
-      {agentReadOnly ? (
-        <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
-      ) : null}
-      <section className="rounded-2xl border border-slate-800/75 bg-slate-950/55 p-4">
-        <div className="mb-3">
-          <h3 className="text-sm font-semibold text-slate-100">Name</h3>
+  const detailsContent = (() => {
+    if (activeDetailsItem === 'name') {
+      return (
+        <div className="space-y-5">
+          <SectionIntro
+            title="Name"
+            description="Update the display name shown for this agent across the home page and launcher."
+          />
+          {agentReadOnly ? (
+            <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
+          ) : null}
+          <input
+            value={detailsName}
+            onChange={event => setDetailsName(event.target.value)}
+            className={inputClassName}
+            disabled={agentReadOnly || updateAgent.isPending}
+          />
         </div>
+      );
+    }
+
+    if (activeDetailsItem === 'description') {
+      return (
+        <div className="space-y-5">
+          <SectionIntro title="Description" description="Edit the short summary of what this agent does." />
+          {agentReadOnly ? (
+            <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
+          ) : null}
+          <textarea
+            value={detailsDescription}
+            onChange={event => setDetailsDescription(event.target.value)}
+            className={textareaClassName}
+            placeholder={t('home.defaultAgentDescription')}
+            disabled={agentReadOnly || updateAgent.isPending}
+          />
+        </div>
+      );
+    }
+
+    if (activeDetailsItem === 'instructions') {
+      return (
+        <div className="space-y-5">
+          <SectionIntro
+            title="Instructions"
+            description="Edit the system prompt that shapes how this agent behaves."
+          />
+          {agentReadOnly ? (
+            <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
+          ) : null}
+          <textarea
+            value={instructionsValue}
+            onChange={event => setInstructionsValue(event.target.value)}
+            className="min-h-[280px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-[12px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60"
+            placeholder={t('agents.detailsTab.systemPromptPlaceholder')}
+            disabled={agentReadOnly || updateAgent.isPending}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        <SectionIntro
+          title="Start directory"
+          description="Choose where the agent starts when it opens tools for coding workflows."
+        />
+        {agentReadOnly ? (
+          <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
+        ) : null}
+        <p className="text-[12px] leading-5 text-slate-400">
+          {detailsStartDirectory.trim()
+            ? `This will start the agent in ${detailsStartDirectory.trim()}, which is useful for coding projects.`
+            : 'This will start the agent in the directory you set here, which is useful for coding projects.'}
+        </p>
         <input
-          value={detailsName}
-          onChange={event => setDetailsName(event.target.value)}
+          value={detailsStartDirectory}
+          onChange={event => setDetailsStartDirectory(event.target.value)}
           className={inputClassName}
+          placeholder={t('agents.detailsTab.agentOverview.placeholders.startDirectory')}
           disabled={agentReadOnly || updateAgent.isPending}
         />
-      </section>
-      <section className="rounded-2xl border border-slate-800/75 bg-slate-950/55 p-4">
-        <div className="mb-3">
-          <h3 className="text-sm font-semibold text-slate-100">Description</h3>
-        </div>
-        <textarea
-          value={detailsDescription}
-          onChange={event => setDetailsDescription(event.target.value)}
-          className={textareaClassName}
-          placeholder={t('home.defaultAgentDescription')}
-          disabled={agentReadOnly || updateAgent.isPending}
-        />
-      </section>
-    </div>
-  );
+      </div>
+    );
+  })();
 
   let securityFooter: ReactNode = null;
   const securityContent = (() => {
@@ -1487,9 +1565,9 @@ export function HomeAgentSettingsDialogs({
       >
         <SettingsSectionShell
           compact={compact}
-          activeItemId="details"
+          activeItemId={activeDetailsItem}
           items={detailsItems}
-          onItemSelect={() => {}}
+          onItemSelect={itemId => setActiveDetailsItem(itemId as HomeAgentDetailsItemKey)}
           onClose={onClose}
           footer={detailsFooter}
         >
