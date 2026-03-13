@@ -23,7 +23,7 @@ import {
   buildExecuteToolsChildren,
   isSystemExecuteToolsTool,
   resolveExecuteToolsParentId,
-  resolveToolAction,
+  shouldHideToolExecutionPill,
 } from '../shared/toolExecutionPillUtils';
 import {
   doesExecutionMatchPendingApproval,
@@ -110,32 +110,6 @@ const isChatSendMessageTool = (tool: ToolExecutionRecord | null | undefined): bo
         ? metadata.action.trim().toLowerCase()
         : '';
   return action === 'send_message' || action === 'send_messages';
-};
-
-const shouldHideToolPill = (tool: ToolExecutionRecord | null | undefined): boolean => {
-  if (!tool) {
-    return false;
-  }
-  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-  const action = resolveToolAction(tool);
-  if (normalizedToolId === 'p1_avatar' && action === 'speak') {
-    return true;
-  }
-  if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
-    const suffixAction = normalizedToolId.startsWith('p1_system_')
-      ? normalizedToolId.slice('p1_system_'.length)
-      : '';
-    const effectiveAction = action || suffixAction;
-    return (
-      effectiveAction === 'respond_to_user' ||
-      effectiveAction === 'request_clarification' ||
-      effectiveAction === 'speak' ||
-      effectiveAction === 'wait' ||
-      effectiveAction === 'wait_for_message' ||
-      effectiveAction === 'view_tool_result'
-    );
-  }
-  return false;
 };
 
 const formatAttachmentUrl = (
@@ -583,7 +557,7 @@ export const MessageItem = memo(function MessageItem({
       if (!tool) {
         return false;
       }
-      if (isChatSendMessageTool(tool) || shouldHideToolPill(tool)) {
+      if (isChatSendMessageTool(tool) || shouldHideToolExecutionPill(tool)) {
         return false;
       }
       const key = resolveToolExecutionKey(

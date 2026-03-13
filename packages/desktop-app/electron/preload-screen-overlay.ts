@@ -6,6 +6,8 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 
+import type { ScreenOverlayState } from '../shared/screen-overlay';
+
 // Types for screen overlay API
 interface BorderBounds {
   x: number;
@@ -19,6 +21,28 @@ interface BorderBounds {
 
 // Expose screen overlay API to renderer
 contextBridge.exposeInMainWorld('screenOverlayAPI', {
+  getState: (): Promise<ScreenOverlayState | null> => ipcRenderer.invoke('screen-overlay:get-state'),
+
+  onSetState: (callback: (state: ScreenOverlayState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, nextState: ScreenOverlayState) => {
+      callback(nextState);
+    };
+    ipcRenderer.on('screen-overlay:set-state', handler);
+    return () => {
+      ipcRenderer.removeListener('screen-overlay:set-state', handler);
+    };
+  },
+
+  onClearState: (callback: () => void) => {
+    const handler = () => {
+      callback();
+    };
+    ipcRenderer.on('screen-overlay:clear-state', handler);
+    return () => {
+      ipcRenderer.removeListener('screen-overlay:clear-state', handler);
+    };
+  },
+
   // Listen for draw border commands
   onDrawBorder: (callback: (bounds: BorderBounds) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, bounds: BorderBounds) => {

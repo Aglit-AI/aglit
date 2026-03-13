@@ -1,5 +1,6 @@
 // Type declarations for Electron API exposed via preload script
 import type { Message as _Message } from '@aglit-ai/types';
+import type { ScreenOverlayState } from '../shared/screen-overlay';
 
 interface ElectronAPI {
   platform?: string;
@@ -87,6 +88,11 @@ interface ElectronAPI {
       mode: 'local' | 'remote';
       error?: string;
     }>;
+  };
+
+  screenOverlay?: {
+    setState: (state: ScreenOverlayState) => Promise<{ success: boolean }>;
+    clearState: () => Promise<{ success: boolean }>;
   };
 
   // OAuth and external URL support

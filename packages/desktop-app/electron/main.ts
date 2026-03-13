@@ -32,6 +32,7 @@ import {
   sweepOrphanOverlayWindows,
   pruneInactiveSessionOverlays,
 } from './session-overlay';
+import { setupScreenOverlayHandlers } from './screen-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
 export const logger = log;
@@ -2804,7 +2805,56 @@ const getServerPortNumber = (): number => {
   return Number.isFinite(candidate) ? candidate : DEFAULT_SERVER_PORT;
 };
 
+const logMacDockState = (reason: string): void => {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+  try {
+    const dockVisible =
+      app.dock && typeof (app.dock as { isVisible?: () => boolean }).isVisible === 'function'
+        ? (app.dock as { isVisible: () => boolean }).isVisible()
+        : 'unknown';
+    const activationPolicy =
+      typeof (app as { getActivationPolicy?: () => unknown }).getActivationPolicy === 'function'
+        ? (app as { getActivationPolicy: () => unknown }).getActivationPolicy()
+        : 'unknown';
+    const allWindows = BrowserWindow.getAllWindows().map((win: InstanceType<typeof BrowserWindow>) => ({
+      title: win.getTitle(),
+      visible: win.isVisible(),
+      focused: win.isFocused(),
+      minimized: win.isMinimized(),
+      destroyed: win.isDestroyed(),
+    }));
+    console.log('[DockDebug]', {
+      reason,
+      dockVisible,
+      activationPolicy,
+      appReady: app.isReady(),
+      hidden: typeof app.isHidden === 'function' ? app.isHidden() : 'unknown',
+      mainWindow: mainWindow
+        ? {
+            visible: mainWindow.isVisible(),
+            focused: mainWindow.isFocused(),
+            minimized: mainWindow.isMinimized(),
+            destroyed: mainWindow.isDestroyed(),
+          }
+        : null,
+      windowCount: allWindows.length,
+      windows: allWindows,
+    });
+  } catch (error) {
+    console.warn('[DockDebug] Failed to collect dock state', {
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
+
 function focusMainApplicationWindow(): void {
+  if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
+    app.dock.show();
+  }
+  logMacDockState('focusMainApplicationWindow:before');
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
@@ -2822,6 +2872,7 @@ function focusMainApplicationWindow(): void {
       console.warn('⚠️ [Tray] Failed to focus Electron app:', error);
     }
   }
+  logMacDockState('focusMainApplicationWindow:after');
 }
 
 const showTrayNotification = (title: string, body: string) => {
@@ -6763,6 +6814,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
   const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
 
+  if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
+    app.dock.show();
+  }
+  logMacDockState('createWindow:enter');
+
   appendStartupProfile('createWindow_enter', {
     mode,
     isDev,
@@ -6824,6 +6880,19 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   mainWindow.once('show', () => {
     appendStartupProfile('browserWindow_show');
+    logMacDockState('mainWindow:show');
+  });
+
+  mainWindow.on('hide', () => {
+    logMacDockState('mainWindow:hide');
+  });
+
+  mainWindow.on('focus', () => {
+    logMacDockState('mainWindow:focus');
+  });
+
+  mainWindow.on('blur', () => {
+    logMacDockState('mainWindow:blur');
   });
 
   mainWindow.webContents.once('dom-ready', () => {
@@ -7003,6 +7072,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
   setupSessionOverlayHandlers(mainWindow);
+  setupScreenOverlayHandlers();
   setupInteractiveLearningHandlers();
   setupProactiveLearningHandlers();
   if (powerMonitor && !systemSuspendListenerRegistered) {
@@ -7326,12 +7396,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // User can still quit via Cmd+Q or tray menu
   mainWindow.on('close', (event: any) => {
     if (process.platform === 'darwin' && !app.isQuitting) {
+      logMacDockState('mainWindow:close:before-hide');
       event.preventDefault();
       mainWindow?.hide();
-      // Optionally hide dock icon when window is hidden
-      if (app.dock && typeof app.dock.hide === 'function') {
-        app.dock.hide();
-      }
+      logMacDockState('mainWindow:close:after-hide');
       return;
     }
 
@@ -8182,6 +8250,7 @@ if (shouldStartElectronApp) {
     if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
       app.dock.show();
     }
+    logMacDockState('app:activate:before');
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
@@ -8191,15 +8260,21 @@ if (shouldStartElectronApp) {
         console.error('❌ Failed to restore window on activate:', error);
       });
     }
+    logMacDockState('app:activate:after');
   });
 
   // Handle second instance (focus main window)
   app.on('second-instance', (event: any, argv: string[]) => {
     // Focus the main window if someone tries to run another instance
+    if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
+      app.dock.show();
+    }
+    logMacDockState('app:second-instance:before');
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
+    logMacDockState('app:second-instance:after');
     try {
       const schemePrefix = `${APP_SCHEME}://`;
       const deepLinkArg = argv.find(arg => typeof arg === 'string' && arg.startsWith(schemePrefix));

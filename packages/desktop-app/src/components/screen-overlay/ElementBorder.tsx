@@ -73,8 +73,9 @@ export function ElementBorder({
 
   return (
     <div
-      className="absolute pointer-events-none"
       style={{
+        position: 'absolute',
+        pointerEvents: 'none',
         left: x,
         top: y,
         width,
@@ -86,43 +87,61 @@ export function ElementBorder({
     >
       {/* Outer glow */}
       <div
-        className="absolute inset-0 animate-pulse"
         style={{
+          position: 'absolute',
+          inset: 0,
           border: `3px solid ${colors.border}`,
           borderRadius: '8px',
           boxShadow: `0 0 20px ${colors.glow}, inset 0 0 20px ${colors.glow}`,
           backgroundColor: colors.bg,
+          animation: 'aglit-screen-overlay-pulse 1.3s ease-in-out infinite',
         }}
       />
 
       {/* Corner accents */}
       <div
-        className="absolute -top-1 -left-1 w-4 h-4"
         style={{
+          position: 'absolute',
+          top: -4,
+          left: -4,
+          width: 16,
+          height: 16,
           borderTop: `3px solid ${colors.border}`,
           borderLeft: `3px solid ${colors.border}`,
           borderRadius: '4px 0 0 0',
         }}
       />
       <div
-        className="absolute -top-1 -right-1 w-4 h-4"
         style={{
+          position: 'absolute',
+          top: -4,
+          right: -4,
+          width: 16,
+          height: 16,
           borderTop: `3px solid ${colors.border}`,
           borderRight: `3px solid ${colors.border}`,
           borderRadius: '0 4px 0 0',
         }}
       />
       <div
-        className="absolute -bottom-1 -left-1 w-4 h-4"
         style={{
+          position: 'absolute',
+          bottom: -4,
+          left: -4,
+          width: 16,
+          height: 16,
           borderBottom: `3px solid ${colors.border}`,
           borderLeft: `3px solid ${colors.border}`,
           borderRadius: '0 0 0 4px',
         }}
       />
       <div
-        className="absolute -bottom-1 -right-1 w-4 h-4"
         style={{
+          position: 'absolute',
+          bottom: -4,
+          right: -4,
+          width: 16,
+          height: 16,
           borderBottom: `3px solid ${colors.border}`,
           borderRight: `3px solid ${colors.border}`,
           borderRadius: '0 0 4px 0',
@@ -131,14 +150,22 @@ export function ElementBorder({
 
       {/* Label */}
       <div
-        className="absolute -top-7 left-0 px-2 py-0.5 rounded-md text-xs font-medium text-white shadow-lg"
         style={{
+          position: 'absolute',
+          top: -28,
+          left: 0,
+          padding: '2px 8px',
+          borderRadius: '6px',
+          fontSize: '12px',
+          fontWeight: 600,
+          color: '#fff',
+          boxShadow: '0 10px 22px rgba(15, 23, 42, 0.45)',
           backgroundColor: colors.border,
           whiteSpace: 'nowrap',
         }}
       >
         {getActionLabel()}
-        {toolName && <span className="ml-1 opacity-80">• {toolName}</span>}
+        {toolName && <span style={{ marginLeft: 4, opacity: 0.8 }}>• {toolName}</span>}
       </div>
     </div>
   );

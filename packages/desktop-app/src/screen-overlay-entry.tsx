@@ -7,7 +7,6 @@
 import ReactDOM from 'react-dom/client';
 
 import { ScreenOverlayApp } from './components/screen-overlay/ScreenOverlayApp';
-import './index.css';
 
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'screen-overlay';

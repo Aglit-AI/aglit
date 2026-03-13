@@ -10,6 +10,9 @@ const {
   isTransientCapacityMessage,
   isTerminalCapacityMessage,
   resolveCompletionApprovalStatus,
+  hasAssistantThoughtAfterLastUser,
+  shouldQueueTextInputForPendingApproval,
+  shouldSuppressSlowTextFillers,
 } = require('./useChatDialogController');
 
 describe('isTerminalCapacityMessage', () => {
@@ -75,5 +78,53 @@ describe('resolveCompletionApprovalStatus', () => {
         isError: true,
       })
     ).toBe('approved');
+  });
+});
+
+describe('shouldQueueTextInputForPendingApproval', () => {
+  it('returns true only for pending approvals', () => {
+    expect(shouldQueueTextInputForPendingApproval('pending')).toBe(true);
+    expect(shouldQueueTextInputForPendingApproval('approved')).toBe(false);
+    expect(shouldQueueTextInputForPendingApproval('rejected')).toBe(false);
+    expect(shouldQueueTextInputForPendingApproval(null)).toBe(false);
+  });
+});
+
+describe('shouldSuppressSlowTextFillers', () => {
+  it('suppresses fillers while an approval is pending', () => {
+    expect(
+      shouldSuppressSlowTextFillers({
+        approvalStatus: 'pending',
+        sessionHasPendingApproval: false,
+      })
+    ).toBe(true);
+  });
+
+  it('suppresses fillers when the session still reports a pending approval', () => {
+    expect(
+      shouldSuppressSlowTextFillers({
+        approvalStatus: null,
+        sessionHasPendingApproval: true,
+      })
+    ).toBe(true);
+  });
+
+  it('allows fillers when there is no pending approval state', () => {
+    expect(
+      shouldSuppressSlowTextFillers({
+        approvalStatus: 'approved',
+        sessionHasPendingApproval: false,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('assistant text detection', () => {
+  it('treats a final assistant message after the last user as enough to suppress filler', () => {
+    const messages = [
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: 'done', messageType: 'message' },
+    ];
+    expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
   });
 });

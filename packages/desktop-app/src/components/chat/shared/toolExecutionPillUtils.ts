@@ -39,6 +39,39 @@ export const resolveToolAction = (tool: ToolExecutionRecord): string => {
       : '';
 };
 
+export const shouldHideToolExecutionPill = (
+  tool: ToolExecutionRecord | null | undefined
+): boolean => {
+  if (!tool) {
+    return false;
+  }
+
+  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+  const action = resolveToolAction(tool);
+
+  if (normalizedToolId === 'p1_avatar' && action === 'speak') {
+    return true;
+  }
+
+  if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
+    const suffixAction = normalizedToolId.startsWith('p1_system_')
+      ? normalizedToolId.slice('p1_system_'.length)
+      : '';
+    const effectiveAction = action || suffixAction;
+    return (
+      effectiveAction === 'respond_to_user' ||
+      effectiveAction === 'request_clarification' ||
+      effectiveAction === 'speak' ||
+      effectiveAction === 'wait' ||
+      effectiveAction === 'wait_for_message' ||
+      effectiveAction === 'view_tool_result' ||
+      effectiveAction === 'view_action_input_schema'
+    );
+  }
+
+  return false;
+};
+
 export const isSystemExecuteToolsTool = (tool: ToolExecutionRecord): boolean => {
   const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
   if (!(normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_'))) {

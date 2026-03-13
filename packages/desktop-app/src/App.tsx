@@ -59,6 +59,7 @@ import { useAglitAccessStore } from './stores/aglitAccessStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
+import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
@@ -66,6 +67,7 @@ import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
+import type { ScreenOverlayState } from '../shared/screen-overlay';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -121,6 +123,7 @@ const PROACTIVE_AGENT_PROMPT_STORAGE_KEY = 'AGLIT_PROACTIVE_AGENT_PROMPT_DISMISS
 const DEPENDENCY_INSTALL_POLL_INTERVAL_MS = 1200;
 const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
 const TRIAL_UPGRADE_NAG_INTERVAL_MS = 15 * 60 * 1000;
+const SCREEN_OVERLAY_MIN_VISIBLE_MS = 6000;
 
 const DEPENDENCY_SPLASH_LABEL_KEYS: Record<string, TranslationKey> = {
   chrome: 'common.startup.dependencies.chrome',
@@ -432,10 +435,16 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const proactiveUILearningEnabled = providerSettingsStore(
     state => state.proactiveUILearningEnabled
   );
+  const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
   const setProactiveAgentModeEnabled = providerSettingsStore(
     state => state.setProactiveAgentModeEnabled
   );
+  const agents = useAgentStore(state => state.agents);
+  const conversations = useSessionConversationStore(state => state.conversations);
+  const voiceConnectionState = useVoiceServiceStore(state => state.connectionState);
+  const voiceConnectionReasons = useVoiceServiceStore(state => state.connectionReasons);
+  const voiceIsCapturing = useVoiceServiceStore(state => state.isCapturing);
 
   useEffect(() => {
     if (!remoteScoped || !initialView) {
@@ -1003,6 +1012,129 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const activeVoiceAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const voiceSubscriptionCount = useVoiceServiceStore(state => state.subscriptions.size);
+  const voiceSubscriptions = useVoiceServiceStore(state => state.subscriptions);
+  const screenOverlayVisibleUntilRef = useRef(0);
+  const [screenOverlayState, setScreenOverlayState] = useState<ScreenOverlayState | null>(null);
+
+  const desiredScreenOverlayState = useMemo<ScreenOverlayState | null>(() => {
+    const executingDesktopTool = Object.values(conversations).some(conversation =>
+      conversation.toolExecutions.some(execution => {
+        const resolvedToolId = execution.toolExecutionContext?.resolvedToolId;
+        const toolName = execution.toolName;
+        const isDesktopTool =
+          (typeof resolvedToolId === 'string' && resolvedToolId.startsWith('p1_desktop')) ||
+          (typeof toolName === 'string' && toolName.startsWith('p1_desktop'));
+        return isDesktopTool && execution.toolExecutionContext?.status === 'executing';
+      })
+    );
+
+    if (executingDesktopTool) {
+      return {
+        mode: 'desktop-control',
+        label: 'Aglit is controlling your computer',
+      };
+    }
+
+    const voiceChatActive = voiceConnectionReasons.has('voiceChat');
+    const wakeWordListenerActive = voiceConnectionReasons.has('wakeWordSummon');
+    const wakeWordVoiceSubscription =
+      (activeVoiceAgentId ? voiceSubscriptions.get(activeVoiceAgentId) : undefined) ??
+      Array.from(voiceSubscriptions.values()).find(
+        subscription =>
+          subscription.summonedViaWakeWord === true &&
+          subscription.agentId !== 'wake-word-summon-listener'
+      );
+
+    if (
+      voiceChatActive &&
+      voiceIsCapturing &&
+      wakeWordVoiceSubscription?.summonedViaWakeWord === true
+    ) {
+      const listeningAgentName =
+        wakeWordVoiceSubscription.agentName ||
+        agents.find(agent => agent.id === wakeWordVoiceSubscription.agentId)?.name ||
+        'Aglit';
+      return {
+        mode: 'voice-listening',
+        label: `${listeningAgentName} is listening to you`,
+      };
+    }
+
+    if (
+      wakeWordSummonEnabled &&
+      wakeWordListenerActive &&
+      voiceConnectionState === 'connected' &&
+      voiceIsCapturing &&
+      !voiceChatActive
+    ) {
+      return {
+        mode: 'wake-word-listening',
+        label: 'Aglit is listening for wake words',
+      };
+    }
+
+    return null;
+  }, [
+    activeVoiceAgentId,
+    agents,
+    conversations,
+    voiceConnectionReasons,
+    voiceConnectionState,
+    voiceIsCapturing,
+    voiceSubscriptions,
+    wakeWordSummonEnabled,
+  ]);
+
+  useEffect(() => {
+    if (!isDesktop || isOverlayWindow) {
+      return;
+    }
+
+    if (desiredScreenOverlayState) {
+      screenOverlayVisibleUntilRef.current = Date.now() + SCREEN_OVERLAY_MIN_VISIBLE_MS;
+      setScreenOverlayState(desiredScreenOverlayState);
+      return;
+    }
+
+    const remaining = screenOverlayVisibleUntilRef.current - Date.now();
+    if (remaining <= 0) {
+      setScreenOverlayState(null);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      screenOverlayVisibleUntilRef.current = 0;
+      setScreenOverlayState(null);
+    }, remaining);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [desiredScreenOverlayState, isDesktop, isOverlayWindow]);
+
+  useEffect(() => {
+    if (!isDesktop || isOverlayWindow) {
+      return;
+    }
+
+    const overlayApi = window.electronAPI?.screenOverlay;
+    if (!overlayApi) {
+      return;
+    }
+
+    if (screenOverlayState) {
+      console.info('[App] Publishing screen overlay state', screenOverlayState);
+      void overlayApi.setState(screenOverlayState).catch(error => {
+        console.warn('[App] Failed to update screen overlay state:', error);
+      });
+      return;
+    }
+
+    console.info('[App] Clearing screen overlay state');
+    void overlayApi.clearState().catch(error => {
+      console.warn('[App] Failed to clear screen overlay state:', error);
+    });
+  }, [isDesktop, isOverlayWindow, screenOverlayState]);
 
   const resolveOverlayMessageRoute = useCallback(
     (dataAgentId?: string, dataSessionId?: string | null) => {

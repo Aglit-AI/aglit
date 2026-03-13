@@ -16,10 +16,9 @@ import {
 import { ExecuteToolsChildrenList, ToolExecutionPill } from './shared/ToolExecutionPill';
 import {
   buildExecuteToolsChildren,
-  resolveToolAction,
   resolveExecuteToolsParentId,
+  shouldHideToolExecutionPill,
 } from './shared/toolExecutionPillUtils';
-import { normalizeToolIdentifier } from './toolIdentifiers';
 
 export type ToolSegment = {
   key: string;
@@ -41,15 +40,6 @@ export type ToolSegment = {
 };
 
 const TERMINAL_APP_ID = WELL_KNOWN_APP_IDS.TERMINAL;
-
-const shouldHideToolPill = (tool: ToolExecutionRecord | null | undefined): boolean => {
-  if (!tool) {
-    return false;
-  }
-  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-  const action = resolveToolAction(tool);
-  return normalizedToolId === 'p1_avatar' && action === 'speak';
-};
 
 const LazyPreview = ({
   children,
@@ -131,7 +121,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   );
   const isExecuteToolsExpanded =
     executeToolsChildren.length > 0 && expandedExecuteToolsParentId === executeToolsParentId;
-  const hideToolPill = shouldHideToolPill(row.tool);
+  const hideToolPill = shouldHideToolExecutionPill(row.tool);
   useEffect(() => {
     if (executeToolsChildren.length > 0) {
       return;

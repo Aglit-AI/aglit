@@ -1156,7 +1156,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // knows the active session). Use the voice service's active session ID as a first-class
   // routing key to avoid blank voice dialogs and mis-keyed voice stores.
   const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
-
   const sessionIdForStreams = useMemo(() => {
     const normalizedSessionId = normalizeChatSessionId(sessionId);
     if (normalizedSessionId) {
@@ -2767,13 +2766,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         message.metadata && typeof message.metadata === 'object'
           ? (message.metadata as Record<string, unknown>)
           : null;
+      const text = typeof message.content === 'string' ? message.content.trim() : '';
       const metadataMessageType =
         typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-      const isFinalAssistantMessage =
+      const hasAssistantText =
+        text.length > 0 ||
         message.messageType === 'message' ||
         metadataMessageType === 'message' ||
         metadata?.fromRespondToUserTool === true;
-      if (!isFinalAssistantMessage) {
+      if (hasAssistantText) {
         return true;
       }
     }

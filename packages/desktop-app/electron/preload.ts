@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 import type { ApiAgent } from '../src/types/api';
+import type { ScreenOverlayState } from '../shared/screen-overlay';
 
 type AgentConfig = ApiAgent & {
   greetingPhrases?: string[];
@@ -244,6 +245,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.removeListener('vm-execution:mode-changed', listener);
       };
     },
+  },
+
+  screenOverlay: {
+    setState: (state: ScreenOverlayState) => ipcRenderer.invoke('screen-overlay:set-state', state),
+    clearState: () => ipcRenderer.invoke('screen-overlay:clear-state'),
   },
 
   agentSessions: {

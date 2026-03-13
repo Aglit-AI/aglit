@@ -429,7 +429,20 @@ const normalizeTextChatFillerPhrase = (phrase: string): string => {
 const areEquivalentTextChatFillerPhrases = (left: string, right: string): boolean =>
   normalizeTextChatFillerPhrase(left) === normalizeTextChatFillerPhrase(right);
 
-const hasAssistantThoughtAfterLastUser = (
+export const shouldQueueTextInputForPendingApproval = (
+  approvalStatus: string | null | undefined
+): boolean => normalizeApprovalStatus(approvalStatus) === 'pending';
+
+export const shouldSuppressSlowTextFillers = ({
+  approvalStatus,
+  sessionHasPendingApproval,
+}: {
+  approvalStatus: string | null | undefined;
+  sessionHasPendingApproval: boolean;
+}): boolean =>
+  sessionHasPendingApproval || shouldQueueTextInputForPendingApproval(approvalStatus);
+
+export const hasAssistantThoughtAfterLastUser = (
   messages:
     | Array<{
         role?: string;
@@ -458,13 +471,18 @@ const hasAssistantThoughtAfterLastUser = (
       message.metadata && typeof message.metadata === 'object'
         ? (message.metadata as Record<string, unknown>)
         : null;
+    const text =
+      typeof (message as { content?: unknown }).content === 'string'
+        ? (message as { content?: string }).content?.trim() ?? ''
+        : '';
     const metadataMessageType =
       typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-    const isFinalAssistantMessage =
+    const hasAssistantText =
+      text.length > 0 ||
       message.messageType === 'message' ||
       metadataMessageType === 'message' ||
       metadata?.fromRespondToUserTool === true;
-    if (!isFinalAssistantMessage) {
+    if (hasAssistantText) {
       return true;
     }
   }
@@ -2449,6 +2467,27 @@ export function useChatDialogController({
   const fillerRotationIndexRef = useRef(0);
   const FILLER_INITIAL_DELAY_MS = 3000;
   const FILLER_ROTATION_INTERVAL_MS = 5000;
+
+  const clearSlowTextFillers = useCallback(
+    (options: { clearText?: boolean } = {}) => {
+      const { clearText = true } = options;
+      if (fillerTimerRef.current) {
+        clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+      if (fillerIntervalRef.current) {
+        clearInterval(fillerIntervalRef.current);
+        fillerIntervalRef.current = null;
+      }
+      if (clearText) {
+        setSlowTextFillerPending(false);
+        setSlowTextFillerText('');
+        syntheticFillerTextRef.current = null;
+        fillerRotationIndexRef.current = 0;
+      }
+    },
+    [setSlowTextFillerPending, setSlowTextFillerText]
+  );
   const [streamHealthTick, setStreamHealthTick] = useState(0);
   const [activeSessionsConnectionState, setActiveSessionsConnectionState] =
     useState<SSEConnectionState>(() => sseSubscriptionManager.getConnectionState());
@@ -5301,18 +5340,11 @@ export function useChatDialogController({
   // Rotate filler phrases while text mode is waiting on a slow response.
   // Voice server loop mode handles filler server-side via voice-websocket-service.ts.
   useEffect(() => {
-    const shouldRunSlowFillers = effectiveLoading || slowTextFillerPending;
-
-    const clearFillerTimers = () => {
-      if (fillerTimerRef.current) {
-        clearTimeout(fillerTimerRef.current);
-        fillerTimerRef.current = null;
-      }
-      if (fillerIntervalRef.current) {
-        clearInterval(fillerIntervalRef.current);
-        fillerIntervalRef.current = null;
-      }
-    };
+    const suppressSlowFillers = shouldSuppressSlowTextFillers({
+      approvalStatus: pendingToolApproval?.status,
+      sessionHasPendingApproval: storeActiveSession?.hasPendingApproval === true,
+    });
+    const shouldRunSlowFillers = !suppressSlowFillers && (effectiveLoading || slowTextFillerPending);
 
     const emitNextFiller = () => {
       if (!fillerPhrases.length) {
@@ -5335,7 +5367,7 @@ export function useChatDialogController({
       setSlowTextFillerText(nextFiller);
     };
 
-    clearFillerTimers();
+    clearSlowTextFillers({ clearText: false });
 
     const voiceSession = sessionId ? useVoiceSessionStore.getState().sessions[sessionId] : null;
     const shouldSkipForVoiceServerLoop =
@@ -5410,15 +5442,18 @@ export function useChatDialogController({
     }
 
     return () => {
-      clearFillerTimers();
+      clearSlowTextFillers({ clearText: false });
     };
   }, [
+    clearSlowTextFillers,
     currentSession?.id,
     effectiveLoading,
     fillerPhrases,
     isSyntheticFillerOutput,
+    pendingToolApproval?.status,
     sessionId,
     slowTextFillerPending,
+    storeActiveSession?.hasPendingApproval,
   ]);
 
   // Proactively hydrate live streams when an active session has too few frames yet.
@@ -7058,6 +7093,7 @@ export function useChatDialogController({
           setProviderQuotaDialogOpen(true);
         }
 
+        clearSlowTextFillers();
         clearProviderErrorStreamingState();
         setLoading(false);
         sessionEndedRef.current = !shouldKeepSessionOpenOnProviderError;
@@ -7102,6 +7138,7 @@ export function useChatDialogController({
         if (!trimmedFinal) {
           return;
         }
+        clearSlowTextFillers();
         const finalTimestamp =
           timestampValue instanceof Date ||
           typeof timestampValue === 'string' ||
@@ -8223,8 +8260,7 @@ export function useChatDialogController({
             ? event.delta.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
         if (delta) {
-          setSlowTextFillerPending(false);
-          setSlowTextFillerText('');
+          clearSlowTextFillers();
           // Accumulate in buffer, but guard against streams that send full text snapshots
           const currentBuffer = streamingBufferRef.current;
           if (currentBuffer && delta.startsWith(currentBuffer)) {
@@ -8358,8 +8394,7 @@ export function useChatDialogController({
           ) {
             return;
           }
-          setSlowTextFillerPending(false);
-          setSlowTextFillerText('');
+          clearSlowTextFillers();
           updateStreamingOutput(() => '');
         }
 
@@ -8870,20 +8905,28 @@ export function useChatDialogController({
         return;
       }
 
-      const pendingApproval = pendingToolApproval ?? null;
+      const pendingApproval = shouldQueueTextInputForPendingApproval(pendingToolApproval?.status)
+        ? pendingToolApproval
+        : null;
       if (pendingApproval) {
         if (attachments && attachments.length > 0) {
           showError('Attachments are not supported while a tool approval is pending.');
           return;
         }
-        console.log('[ChatDialogController] Treating pending-approval message as rejection', {
+        console.log('[ChatDialogController] Queueing follow-up while approval is pending', {
           sessionId: activeSessionId,
           approvalId: pendingApproval.id,
           approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
           messagePreview: trimmed.slice(0, 120),
           voiceMode,
         });
-        await handleRejectTool(pendingApproval.id, trimmed, pendingApproval);
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+          toolReason: 'UI: Queue follow-up while tool approval pending',
+          toast: 'Message queued until the pending approval is resolved.',
+          noSessionMessage: 'Start a session before sending another message.',
+        });
         return;
       }
 
