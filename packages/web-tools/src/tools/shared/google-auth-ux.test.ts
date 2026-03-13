@@ -51,7 +51,7 @@ describe('maybeResolveGoogleAuthUx', () => {
       throw new Error(`Unexpected browser action: ${String(args.action)}`);
     });
 
-    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
       expect(String(input)).toBe('http://localhost:49217/oauth/google/auth-url');
       return {
         ok: true,
