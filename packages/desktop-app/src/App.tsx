@@ -1018,14 +1018,16 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
 
   const desiredScreenOverlayState = useMemo<ScreenOverlayState | null>(() => {
     const executingDesktopTool = Object.values(conversations).some(conversation =>
-      conversation.toolExecutions.some(execution => {
+      (Array.isArray(conversation?.toolExecutions) ? conversation.toolExecutions : []).some(
+        execution => {
         const resolvedToolId = execution.toolExecutionContext?.resolvedToolId;
         const toolName = execution.toolName;
         const isDesktopTool =
           (typeof resolvedToolId === 'string' && resolvedToolId.startsWith('p1_desktop')) ||
           (typeof toolName === 'string' && toolName.startsWith('p1_desktop'));
         return isDesktopTool && execution.toolExecutionContext?.status === 'executing';
-      })
+        }
+      )
     );
 
     if (executingDesktopTool) {
