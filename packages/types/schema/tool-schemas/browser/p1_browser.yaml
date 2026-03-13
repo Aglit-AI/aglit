@@ -4,6 +4,7 @@ p1_browser:
   x_aglit_ai_autoexecute:
     - list
     - list_history
+    - list_windows
     - list_tabs
     - view
     - view_logs
@@ -22,6 +23,7 @@ p1_browser:
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
       - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+      - $ref: ./list_windows.yaml#/$defs/P1BrowserListWindowsInput
       - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
       - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
       - $ref: ./open_tab.yaml#/$defs/P1BrowserOpenTabInput
@@ -47,6 +49,7 @@ p1_browser:
         update_script: ./update_script.yaml#/$defs/P1BrowserUpdateScriptInput
         start_recording_actions: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsInput
         stop_recording_actions: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsInput
+        list_windows: ./list_windows.yaml#/$defs/P1BrowserListWindowsInput
         list_tabs: ./list_tabs.yaml#/$defs/P1BrowserListTabsInput
         list_history: ./list_history.yaml#/$defs/P1BrowserListHistoryInput
         open_tab: ./open_tab.yaml#/$defs/P1BrowserOpenTabInput
@@ -71,6 +74,7 @@ p1_browser:
       - $ref: ./update_script.yaml#/$defs/P1BrowserUpdateScriptOutput
       - $ref: ./start_recording_actions.yaml#/$defs/P1BrowserStartRecordingActionsOutput
       - $ref: ./stop_recording_actions.yaml#/$defs/P1BrowserStopRecordingActionsOutput
+      - $ref: ./list_windows.yaml#/$defs/P1BrowserListWindowsOutput
       - $ref: ./list_tabs.yaml#/$defs/P1BrowserListTabsOutput
       - $ref: ./list_history.yaml#/$defs/P1BrowserListHistoryOutput
       - $ref: ./open_tab.yaml#/$defs/P1BrowserOpenTabOutput

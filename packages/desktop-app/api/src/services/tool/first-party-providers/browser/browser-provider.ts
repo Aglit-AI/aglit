@@ -32,6 +32,9 @@ export class BrowserProvider {
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();
   private defaultBrowserIds: Map<string, string> = new Map();
+  private browserOperationQueueByKey: Map<string, Promise<void>> = new Map();
+  private static readonly BROWSER_QUEUE_CONTENTION_PATTERN =
+    /target tab is busy|busy with another debugger operation|another debugger operation|debugger operation in progress|local sdk ipc timeout|native messaging timeout|timed out|connection closed/i;
 
   private normalizePreviewString(value: unknown): string | null {
     if (typeof value !== 'string') {
@@ -175,6 +178,106 @@ export class BrowserProvider {
       toolName === 'p1_browser_session' ||
       toolName === 'p1_browser_action'
     );
+  }
+
+  private buildBrowserOperationQueueKey(params: {
+    toolName: string;
+    context?: ToolExecutionContext;
+    resolvedSessionId?: string;
+    resolvedBrowserId?: string;
+    resolvedTabId?: number;
+  }): string | null {
+    if (!this.isBrowserActionTool(params.toolName)) {
+      return null;
+    }
+    const agentId =
+      typeof params.context?.agentId === 'string' && params.context.agentId.trim().length > 0
+        ? params.context.agentId.trim()
+        : 'unknown-agent';
+    const sessionIdCandidate =
+      typeof params.resolvedSessionId === 'string' && params.resolvedSessionId.trim().length > 0
+        ? params.resolvedSessionId.trim()
+        : typeof params.context?.sessionId === 'string' && params.context.sessionId.trim().length > 0
+          ? params.context.sessionId.trim()
+          : 'unknown-session';
+    if (typeof params.resolvedTabId === 'number' && Number.isFinite(params.resolvedTabId)) {
+      return `${agentId}:${sessionIdCandidate}:tab:${Math.trunc(params.resolvedTabId)}`;
+    }
+    if (typeof params.resolvedBrowserId === 'string' && params.resolvedBrowserId.trim().length > 0) {
+      return `${agentId}:${sessionIdCandidate}:window:${params.resolvedBrowserId.trim()}`;
+    }
+    return `${agentId}:${sessionIdCandidate}:global`;
+  }
+
+  private async withBrowserOperationQueue<T>(
+    queueKey: string | null,
+    operation: () => Promise<T>,
+    metadata?: {
+      toolName?: string;
+      action?: string;
+      sessionId?: string;
+      agentId?: string;
+      windowId?: string;
+      tabId?: number;
+    }
+  ): Promise<T> {
+    if (!queueKey) {
+      return await operation();
+    }
+    const previous = this.browserOperationQueueByKey.get(queueKey) ?? Promise.resolve();
+    let releaseCurrent!: () => void;
+    const current = new Promise<void>(resolve => {
+      releaseCurrent = resolve;
+    });
+    const queueTail = previous.catch(() => undefined).then(() => current);
+    this.browserOperationQueueByKey.set(queueKey, queueTail);
+    const queuedAtMs = Date.now();
+    await previous.catch(() => undefined);
+    const queueWaitMs = Date.now() - queuedAtMs;
+    if (queueWaitMs >= 150) {
+      console.warn(
+        `[BrowserProviderQueue] acquired key=${queueKey} waitMs=${queueWaitMs} tool=${
+          metadata?.toolName || 'unknown'
+        } action=${metadata?.action || 'unknown'} session=${metadata?.sessionId || 'unknown'} agent=${
+          metadata?.agentId || 'unknown'
+        } windowId=${metadata?.windowId || 'unknown'} tabId=${
+          typeof metadata?.tabId === 'number' ? metadata.tabId : 'unknown'
+        }`
+      );
+    }
+    const opStartedMs = Date.now();
+    try {
+      return await operation();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error || '');
+      if (BrowserProvider.BROWSER_QUEUE_CONTENTION_PATTERN.test(message)) {
+        console.warn(
+          `[BrowserProviderQueue] contention key=${queueKey} tool=${
+            metadata?.toolName || 'unknown'
+          } action=${metadata?.action || 'unknown'} session=${metadata?.sessionId || 'unknown'} agent=${
+            metadata?.agentId || 'unknown'
+          } windowId=${metadata?.windowId || 'unknown'} tabId=${
+            typeof metadata?.tabId === 'number' ? metadata.tabId : 'unknown'
+          } error="${message}"`
+        );
+      }
+      throw error;
+    } finally {
+      const opDurationMs = Date.now() - opStartedMs;
+      if (opDurationMs >= 1_500) {
+        console.warn(
+          `[BrowserProviderQueue] release key=${queueKey} durationMs=${opDurationMs} tool=${
+            metadata?.toolName || 'unknown'
+          } action=${metadata?.action || 'unknown'} session=${metadata?.sessionId || 'unknown'} agent=${
+            metadata?.agentId || 'unknown'
+          }`
+        );
+      }
+      releaseCurrent();
+      if (this.browserOperationQueueByKey.get(queueKey) === queueTail) {
+        this.browserOperationQueueByKey.delete(queueKey);
+      }
+    }
   }
 
   private resolveExtensionAppId(browserType?: string): string {
@@ -593,9 +696,10 @@ export class BrowserProvider {
         sessionOperation === 'navigate_with_debugger' ||
         sessionOperation === 'navigate_with_network_logs';
       const isNavigateOperation = isBrowserSessionTool && sessionOperation === 'navigate';
-      const isListTabsOperation = requestedAction === 'list_tabs';
+      const isBrowserAgnosticListingOperation =
+        requestedAction === 'list_tabs' || requestedAction === 'list_windows';
       const shouldResolveImplicitBrowserId =
-        requestedAction !== 'list_history' && !isListTabsOperation;
+        requestedAction !== 'list_history' && !isBrowserAgnosticListingOperation;
       const desktopToolAllowsImplicitBrowserId =
         isBrowserSessionTool && isSessionNavigationOperation;
 
@@ -706,7 +810,9 @@ export class BrowserProvider {
         !isUntargetedNavigate &&
         !shouldStartFreshNavigationContext &&
         (requestedAction
-          ? requestedAction !== 'list' && requestedAction !== 'list_history' && !isListTabsOperation
+          ? requestedAction !== 'list' &&
+            requestedAction !== 'list_history' &&
+            !isBrowserAgnosticListingOperation
           : true);
       const shouldSkipEnsureForElectronAutomation =
         this.isElectronAutomationWindowId(resolvedBrowserId) &&
@@ -826,13 +932,36 @@ export class BrowserProvider {
         }
       }
 
+      const browserOperationQueueKey = this.buildBrowserOperationQueueKey({
+        toolName,
+        context,
+        resolvedSessionId,
+        resolvedBrowserId,
+        resolvedTabId,
+      });
+
       // Check if should run in background
       if (executionOptions.run_in_background) {
         if (!resolvedBrowserId && resolvedTabId === undefined) {
           throw new Error('Browser tools running in background require a tabId or windowId');
         }
 
-        const executeFunction = () => (tool as any).execute(toolArgsWithContext, executionContext);
+        const executeFunction = () =>
+          this.withBrowserOperationQueue(
+            browserOperationQueueKey,
+            async () => (tool as any).execute(toolArgsWithContext, executionContext),
+            {
+              toolName,
+              action:
+                typeof toolArgs?.action === 'string' && toolArgs.action.trim().length > 0
+                  ? toolArgs.action.trim()
+                  : undefined,
+              sessionId: resolvedSessionId,
+              agentId: context.agentId,
+              windowId: resolvedBrowserId,
+              tabId: resolvedTabId,
+            }
+          );
 
         const execution = await this.backgroundManager.startBackgroundExecution(
           toolName,
@@ -865,7 +994,21 @@ export class BrowserProvider {
         };
       }
 
-      const result = await (tool as any).execute(toolArgsWithContext, executionContext);
+      const result = await this.withBrowserOperationQueue(
+        browserOperationQueueKey,
+        async () => (tool as any).execute(toolArgsWithContext, executionContext),
+        {
+          toolName,
+          action:
+            typeof toolArgs?.action === 'string' && toolArgs.action.trim().length > 0
+              ? toolArgs.action.trim()
+              : undefined,
+          sessionId: resolvedSessionId,
+          agentId: context.agentId,
+          windowId: resolvedBrowserId,
+          tabId: resolvedTabId,
+        }
+      );
       if (resolvedAppId) {
         if (!result._meta || typeof result._meta !== 'object') {
           result._meta = {};

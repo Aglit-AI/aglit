@@ -79,6 +79,7 @@ export type ToolName =
   | 'type'
   | 'close_browser'
   | 'snapshot'
+  | 'list_windows'
   | 'list_tabs'
   | 'open_tab'
   | 'close_tab'

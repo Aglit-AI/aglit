@@ -407,14 +407,17 @@ export class NavigateTool extends BaseBrowserTool {
       }
 
       const resolvedSessionId = navigationResult.sessionId || sessionId;
-      const resolvedBrowserId =
-        typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
-          ? navigationResult.windowId.trim()
-          : windowId;
       const resolvedNavigationTabId =
         typeof navigationResult.tabId === 'number' && Number.isFinite(navigationResult.tabId)
           ? Math.trunc(navigationResult.tabId)
           : undefined;
+      const resolvedBrowserId =
+        typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
+          ? navigationResult.windowId.trim()
+          : windowId ??
+            (typeof resolvedNavigationTabId === 'number'
+              ? String(resolvedNavigationTabId)
+              : undefined);
       const resolvedTabId = resolvedNavigationTabId ?? tabId;
 
       // If we reused an existing window, avoid forcing focus/activation
@@ -566,9 +569,7 @@ export class NavigateTool extends BaseBrowserTool {
         success: navigationResult.success,
         sessionId: resolvedSessionId,
         ...(typeof resolvedTabId === 'number' ? { tabId: String(resolvedTabId) } : {}),
-        ...(typeof resolvedTabId !== 'number' && displayWindowId
-          ? { windowId: displayWindowId }
-          : {}),
+        ...(displayWindowId ? { windowId: displayWindowId } : {}),
         runtime,
         ...(runtime === 'electron-automation'
           ? { electronAutomationAppId: electronAutomationAppId ?? 'default' }
@@ -611,7 +612,7 @@ export class NavigateTool extends BaseBrowserTool {
         _meta: {
           action: 'navigate',
           appId,
-          ...(typeof resolvedTabId !== 'number' ? { windowId: resolvedBrowserId } : {}),
+          ...(resolvedBrowserId ? { windowId: resolvedBrowserId } : {}),
           ...(typeof resolvedTabId === 'number' ? { tabId: resolvedTabId } : {}),
           ...(typeof navigationResult.title === 'string' && navigationResult.title.trim().length > 0
             ? { tabName: navigationResult.title.trim() }

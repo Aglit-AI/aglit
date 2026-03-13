@@ -11,6 +11,7 @@ import { BrowserClickTool } from './click';
 import { CloseTabTool } from './close-tab';
 import { ExecuteJavaScriptTool } from './execute-javascript';
 import { ListTabsTool } from './list-tabs';
+import { ListWindowsTool } from './list-windows';
 import { ListHistoryTool } from './list-history';
 import { OpenTabTool } from './open-tab';
 import { BrowserSelectFileTool } from './select-file';
@@ -26,6 +27,7 @@ type BrowserActionOperation =
   | 'query_dom'
   | 'add_script'
   | 'update_script'
+  | 'list_windows'
   | 'list_tabs'
   | 'list_history'
   | 'open_tab'
@@ -51,6 +53,7 @@ export class BrowserActionTool extends BaseTool {
   private readonly addScriptTool: AddScriptTool;
   private readonly updateScriptTool: UpdateScriptTool;
   private readonly clickTool: BrowserClickTool;
+  private readonly listWindowsTool: ListWindowsTool;
   private readonly listTabsTool: ListTabsTool;
   private readonly listHistoryTool: ListHistoryTool;
   private readonly openTabTool: OpenTabTool;
@@ -71,6 +74,7 @@ export class BrowserActionTool extends BaseTool {
     this.addScriptTool = container.resolve(AddScriptTool);
     this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.clickTool = container.resolve(BrowserClickTool);
+    this.listWindowsTool = container.resolve(ListWindowsTool);
     this.listTabsTool = container.resolve(ListTabsTool);
     this.listHistoryTool = container.resolve(ListHistoryTool);
     this.openTabTool = container.resolve(OpenTabTool);
@@ -126,6 +130,8 @@ export class BrowserActionTool extends BaseTool {
         return await this.runTool(this.addScriptTool, args, context);
       case 'update_script':
         return await this.runTool(this.updateScriptTool, args, context);
+      case 'list_windows':
+        return await this.runTool(this.listWindowsTool, args, context);
       case 'list_tabs':
         return await this.runTool(this.listTabsTool, args, context);
       case 'list_history':

@@ -147,11 +147,24 @@ describe('BrowserAutomationService browser profile session modes', () => {
     });
 
     expect(ensured.runtime).toBe('extension');
-    expect(ensured.windowId).toBe('8');
+    expect(ensured.windowId).toBe('202');
     expect(ensured.tabId).toBe(202);
     const tracked = service.extensionSessions.get('session-1');
-    expect(tracked?.windowId).toBe('8');
+    expect(tracked?.windowId).toBe('202');
     expect(tracked?.tabId).toBe(202);
+    expect(tracked?.browserWindowId).toBe(8);
+  });
+
+  it('keeps extension session identity on the tab id when updating browser window metadata', () => {
+    const service = createService();
+    service.trackExtensionSession('session-1', 'agent-1', '101', 'chrome', undefined, 101, 7);
+
+    service.updateExtensionSessionTab('session-1', 202, 8);
+
+    const tracked = service.extensionSessions.get('session-1');
+    expect(tracked?.windowId).toBe('202');
+    expect(tracked?.tabId).toBe(202);
+    expect(tracked?.browserWindowId).toBe(8);
   });
 
   it('preserves explicit requested tabId when mismatch recovery cannot resolve that tab', async () => {

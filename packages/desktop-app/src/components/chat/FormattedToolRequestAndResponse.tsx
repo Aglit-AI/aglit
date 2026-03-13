@@ -46,6 +46,8 @@ import {
   BrowserListBrowsersResponse,
   BrowserListTabsRequest,
   BrowserListTabsResponse,
+  BrowserListWindowsRequest,
+  BrowserListWindowsResponse,
   // Browser
   BrowserNavigateRequest,
   BrowserNavigateResponse,
@@ -846,6 +848,18 @@ function FormattedToolRequestAndResponseComponent({
           return <BrowserNavigateRequest args={args} />;
         case 'execute_javascript':
           return renderBrowserExecuteJavascript();
+        case 'list_windows':
+          if (showResponse) {
+            return (
+              <BrowserListWindowsResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <BrowserListWindowsRequest args={args} />;
         case 'list_tabs':
           if (showResponse) {
             return (

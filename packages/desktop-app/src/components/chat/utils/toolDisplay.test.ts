@@ -354,6 +354,20 @@ describe('toolDisplay utilities', () => {
     expect(resolveToolAppIcon(execution)).toBe('icon:p1_browser');
   });
 
+  it('does not use website display metadata for browser-agnostic list_windows', () => {
+    const execution = {
+      toolName: 'p1_browser',
+      displayName: 'Browser',
+      arguments: { action: 'list_windows' },
+      metadata: {
+        streamLabel: 'Google Chrome: ChatGPT',
+      },
+    } as any;
+
+    expect(resolveToolDisplayName(execution)).toBe('Browser');
+    expect(resolveToolAppIcon(execution)).toBe('icon:p1_browser');
+  });
+
   it('resolves browser website name from approval request text when url is unavailable', () => {
     const displayName = resolveToolDisplayName(
       {

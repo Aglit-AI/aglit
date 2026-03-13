@@ -353,6 +353,41 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
 });
 BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
 
+export const BrowserListWindowsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const result = extractTypedOutput<{
+    success?: boolean;
+    totalWindows?: number;
+    activeWindowIndex?: number;
+    windows?: Array<{
+      browserWindowId?: number | string;
+      totalTabs?: number;
+      activeTabId?: number;
+      activeTabTitle?: string;
+      activeTabUrl?: string;
+    }>;
+    error?: string;
+  }>(_meta?.result, _meta);
+
+  return (
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Layers size={12} />}
+        <span className="font-medium text-xs">Browser Windows</span>
+      </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: result?.success },
+          { label: 'Total windows', value: result?.totalWindows },
+          { label: 'Active window', value: result?.activeWindowIndex },
+          { label: 'Windows', value: result?.windows },
+          { label: 'Error', value: result?.error },
+        ]}
+      />
+    </div>
+  );
+});
+BrowserListWindowsResponse.displayName = 'BrowserListWindowsResponse';
+
 // p1_browser (action=select_file)
 export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();

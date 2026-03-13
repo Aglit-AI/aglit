@@ -126,6 +126,14 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const session = resolvedSessionId
       ? this.browserService.getSessionForAgent(agentId, resolvedSessionId, windowId)
       : this.browserService.getSessionForAgent(agentId, undefined, windowId);
+    const assetAgentId =
+      typeof args.assetAgentId === 'string' && args.assetAgentId.trim().length > 0
+        ? args.assetAgentId.trim()
+        : agentId;
+    const assetSessionId =
+      typeof args.assetSessionId === 'string' && args.assetSessionId.trim().length > 0
+        ? args.assetSessionId.trim()
+        : sessionId;
 
     const downloadReason = extractReasonFromArgs(args);
 
@@ -220,8 +228,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       const { streamId, expectedFileName } = this.downloadManager.registerDownload({
         url,
         fileName: requestedFileName,
-        agentId,
-        sessionId,
+        agentId: assetAgentId,
+        sessionId: assetSessionId,
         browserType,
         windowId,
       });
@@ -249,6 +257,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             sessionId,
             windowId,
             agentId,
+            assetAgentId,
+            assetSessionId,
             action: 'browser_download',
             streamId,
             // IMPORTANT: BaseBrowserTool annotates browser actions and overwrites _meta.streamId
@@ -272,8 +282,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const { streamId, expectedFileName } = this.downloadManager.registerDownload({
       url: args.url,
       fileName: args.file_name,
-      agentId,
-      sessionId,
+      agentId: assetAgentId,
+      sessionId: assetSessionId,
       browserType,
       windowId,
     });
@@ -316,6 +326,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
                 sessionId,
                 windowId,
                 agentId,
+                assetAgentId,
+                assetSessionId,
                 action: 'browser_download',
                 streamId,
                 downloadStreamId: streamId,
@@ -403,6 +415,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             sessionId,
             windowId,
             agentId,
+            assetAgentId,
+            assetSessionId,
             action: 'browser_download',
             streamId,
             downloadStreamId: streamId,
@@ -428,6 +442,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             sessionId,
             windowId,
             agentId,
+            assetAgentId,
+            assetSessionId,
             action: 'browser_download',
             url: args.url,
             reason: downloadReason,

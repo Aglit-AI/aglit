@@ -1,5 +1,6 @@
 const state = {
   attachedTabIds: new Set(), // Per-tab debugger tracking (replaces single attachedTabId)
+  indicatorTabIds: new Set(), // Tabs currently showing the browser-action indicator
   networkLogs: [],
   maxNetworkLogs: 500,
   downloads: new Map(), // Map<downloadId, {streamId, url, fileName, startTime, status}>
@@ -1385,6 +1386,25 @@ async function sendBrowserActionIndicator(tabId, command, labelText) {
   await sendTabMessage(tabId, message);
 }
 
+async function resetBrowserActionIndicators(exceptTabId = null) {
+  const candidateTabIds = Array.from(state.indicatorTabIds).filter(tabId =>
+    Number.isInteger(tabId)
+  );
+  if (candidateTabIds.length === 0) {
+    return;
+  }
+
+  await Promise.all(
+    candidateTabIds.map(async tabId => {
+      if (Number.isInteger(exceptTabId) && tabId === exceptTabId) {
+        return;
+      }
+      await sendBrowserActionIndicator(tabId, 'reset').catch(() => undefined);
+      state.indicatorTabIds.delete(tabId);
+    })
+  );
+}
+
 async function withBrowserActionIndicator(message, handler) {
   const type = typeof message?.type === 'string' ? message.type : '';
   if (!shouldShowBrowserActionIndicator(type)) {
@@ -1397,11 +1417,14 @@ async function withBrowserActionIndicator(message, handler) {
   }
 
   const labelText = `${resolveIndicatorControllerName(message)} is controlling this tab`;
+  await resetBrowserActionIndicators(tabId).catch(() => undefined);
   await sendBrowserActionIndicator(tabId, 'start', labelText).catch(() => undefined);
+  state.indicatorTabIds.add(tabId);
   try {
     return await handler();
   } finally {
     await sendBrowserActionIndicator(tabId, 'stop').catch(() => undefined);
+    state.indicatorTabIds.delete(tabId);
   }
 }
 
@@ -3568,6 +3591,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 chrome.tabs.onRemoved.addListener(tabId => {
   state.scriptRuns.delete(tabId);
   state.networkPolicies.delete(tabId);
+  state.indicatorTabIds.delete(tabId);
   debuggerActionLocks.delete(tabId);
   debuggerActiveOperationCounts.delete(tabId);
   fileInputOperationLocks.delete(tabId);
@@ -3875,6 +3899,7 @@ function ensureNativeHostConnection() {
 
 // Ensure the keepalive alarm + native host connection whenever the service worker boots.
 ensureNativeHostConnection();
+fireAndForget(resetBrowserActionIndicators(), 'resetBrowserActionIndicators:startup');
 
 chrome.runtime.onInstalled.addListener(() => {
   ensureNativeHostConnection();

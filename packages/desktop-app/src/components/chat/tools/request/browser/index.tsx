@@ -193,6 +193,36 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserListTabsRequest.displayName = 'BrowserListTabsRequest';
 
+export const BrowserListWindowsRequest = memo(({ args }: ToolRequestProps) => {
+  const {
+    x_aglit_ai_tool_reason,
+    windowId,
+    browserWindowId,
+    sessionId,
+  } = args as Record<string, unknown>;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <Layers size={12} className="text-blue-400" />
+        <span className="font-medium text-xs">List Browser Windows</span>
+      </div>
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Browser', value: windowId, mono: true },
+          { label: 'Native window', value: browserWindowId, mono: true },
+          { label: 'Session', value: sessionId, mono: true },
+        ]}
+      />
+    </div>
+  );
+});
+BrowserListWindowsRequest.displayName = 'BrowserListWindowsRequest';
+
 // p1_browser (action=select_file)
 export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();

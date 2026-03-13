@@ -99,4 +99,97 @@ describe('ListTabsTool', () => {
       'browser-window-1'
     );
   });
+
+  it('returns JSON text for empty tab lists', async () => {
+    const { tool } = buildTool();
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        agentId: 'agent-1',
+        windowId: 'browser-window-1',
+      },
+      {
+        agentId: 'agent-1',
+      } as ToolExecutionContext
+    );
+
+    const firstContent = runResult.result.content?.[0];
+    expect(firstContent?.type).toBe('text');
+    if (!firstContent || firstContent.type !== 'text') {
+      throw new Error('Expected text content');
+    }
+    const parsed = JSON.parse(firstContent.text);
+    expect(parsed.action).toBe('list_tabs');
+    expect(parsed.success).toBe(true);
+    expect(parsed.totalTabs).toBe(0);
+    expect(parsed.tabs).toEqual([]);
+  });
+
+  it('returns JSON text for populated tab lists', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.getAllPages.mockResolvedValue([
+      {
+        index: 0,
+        url: 'https://example.com',
+        title: 'Example Domain',
+        isActive: true,
+        tabId: 101,
+        windowId: 44,
+      },
+      {
+        index: 1,
+        url: 'https://example.org',
+        title: 'Example Org',
+        isActive: false,
+        tabId: 102,
+        windowId: 44,
+      },
+    ]);
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        agentId: 'agent-1',
+        windowId: 'browser-window-1',
+      },
+      {
+        agentId: 'agent-1',
+      } as ToolExecutionContext
+    );
+
+    const firstContent = runResult.result.content?.[0];
+    expect(firstContent?.type).toBe('text');
+    if (!firstContent || firstContent.type !== 'text') {
+      throw new Error('Expected text content');
+    }
+    const parsed = JSON.parse(firstContent.text);
+    expect(parsed.action).toBe('list_tabs');
+    expect(parsed.success).toBe(true);
+    expect(parsed.totalTabs).toBe(2);
+    expect(parsed.activeTabIndex).toBe(0);
+    expect(parsed.tabs).toHaveLength(2);
+    expect(parsed.tabs[0]).toMatchObject({
+      tabId: 101,
+      isActive: true,
+      url: 'https://example.com',
+    });
+  });
+
+  it('scopes list_tabs to the requested native browser window id', async () => {
+    const { tool, browserService } = buildTool();
+
+    await (tool as any).executeWithBrowser(
+      {
+        agentId: 'agent-1',
+        windowId: 'browser-window-1',
+        browserWindowId: '44',
+      },
+      {
+        agentId: 'agent-1',
+      } as ToolExecutionContext
+    );
+
+    expect(browserService.getAllPages).toHaveBeenCalledWith('browser-session-1', {
+      browserWindowId: 44,
+      includeAllWindows: false,
+    });
+  });
 });

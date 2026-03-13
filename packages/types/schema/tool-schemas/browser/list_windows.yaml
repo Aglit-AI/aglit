@@ -1,0 +1,22 @@
+$defs:
+  P1BrowserListWindowsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_windows
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserListWindowsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_windows
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true
