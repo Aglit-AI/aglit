@@ -2077,7 +2077,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                                 void handleTogglePersonalizedGlintDaily(event.target.checked)
                               }
                               disabled={updateTaskMutation.isPending}
-                              className="mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 focus:ring-sky-500"
+                              className="mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 accent-sky-500 focus:ring-sky-500"
                             />
                             <span className="block text-[12px] font-medium text-slate-100">
                               Run once a day on autopilot

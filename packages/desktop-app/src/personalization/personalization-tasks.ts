@@ -111,6 +111,8 @@ Minimal context only:
 Background contract:
 - Save 5 backgrounds via p1_system action="update_home_background" with items[].filePath + items[].mediaType.
 - At least 4 saved backgrounds must be images (mediaType="image") from downloadable generated outputs.
+- Personalization is mandatory: use concrete user photo file paths from the single photos call as source material for image generation/editing.
+- At least 3 saved image backgrounds must be clearly grounded in those user photos while preserving recognizable people/subjects.
 - At least 1 saved background must be a true video (mediaType="video") from a downloadable video file.
 - For video generation, use custom_web_grok action="imagine" with imagineType="video" and require a downloaded local file path before saving.
 - If one provider fails, immediately try the next provider/tool; do not loop on one failing path.
