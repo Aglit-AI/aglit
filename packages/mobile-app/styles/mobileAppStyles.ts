@@ -387,6 +387,42 @@ export const mobileAppStyles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 15,
   },
+  xButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    alignSelf: 'stretch',
+    backgroundColor: '#111111',
+    shadowColor: '#111111',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+    overflow: 'hidden',
+  },
+  xButtonDisabled: {
+    opacity: 0.7,
+  },
+  xButtonContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+  },
+  xButtonIcon: {
+    color: '#ffffff',
+    fontWeight: '700',
+    fontSize: 17,
+  },
+  xButtonLabel: {
+    color: '#ffffff',
+    fontWeight: '600',
+    fontSize: 15,
+  },
   // Facebook Sign In Button - Brand blue background with white icon/text
   facebookButton: {
     flexDirection: 'row',

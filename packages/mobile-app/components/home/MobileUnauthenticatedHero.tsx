@@ -14,6 +14,7 @@ type MobileUnauthenticatedHeroProps = {
   isSigningIn: boolean;
   isAppleAuthAvailable: boolean;
   onSignIn: () => void;
+  onXSignIn: () => void;
   onFacebookSignIn: () => void;
   onAppleSignIn: () => void;
   onOpenTerms: () => void;
@@ -21,6 +22,7 @@ type MobileUnauthenticatedHeroProps = {
   termsLabel: string;
   privacyLabel: string;
   googleLabel: string;
+  xLabel: string;
   facebookLabel: string;
   appleLabel: string;
   copyrightLabel: string;
@@ -39,6 +41,7 @@ export function MobileUnauthenticatedHero({
   isSigningIn,
   isAppleAuthAvailable,
   onSignIn,
+  onXSignIn,
   onFacebookSignIn,
   onAppleSignIn,
   onOpenTerms,
@@ -46,6 +49,7 @@ export function MobileUnauthenticatedHero({
   termsLabel,
   privacyLabel,
   googleLabel,
+  xLabel,
   facebookLabel,
   appleLabel,
   copyrightLabel,
@@ -133,6 +137,24 @@ export function MobileUnauthenticatedHero({
                 </View>
               </TouchableOpacity>
             ) : null}
+
+            <TouchableOpacity
+              style={[styles.xButton, isSigningIn && styles.xButtonDisabled]}
+              disabled={isSigningIn}
+              onPress={onXSignIn}
+              activeOpacity={0.85}
+            >
+              <View style={styles.xButtonContent}>
+                {isSigningIn ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <>
+                    <Text style={styles.xButtonIcon}>X</Text>
+                    <Text style={styles.xButtonLabel}>{xLabel}</Text>
+                  </>
+                )}
+              </View>
+            </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.facebookButton, isSigningIn && styles.facebookButtonDisabled]}

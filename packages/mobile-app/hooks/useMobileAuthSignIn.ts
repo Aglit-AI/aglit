@@ -5,6 +5,12 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Device from 'expo-device';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
+import {
+  buildXPkceAuthorizeUrl,
+  createOAuthNonce,
+  createXPkceCodeChallenge,
+  createXPkceCodeVerifier,
+} from '../utils/xOauth';
 
 type GoogleSignInResult = {
   serverAuthCode: string | null;
@@ -65,14 +71,19 @@ export function useMobileAuthSignIn(props: any) {
     setIsRestoringSession,
     finalizeWithAuthorizationCodeRef,
     finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
     pendingGoogleBrowserOAuthStateRef,
     pendingFacebookBrowserOAuthStateRef,
+    pendingXOAuthRequestRef,
     csrfTokenStorageKey,
     oauthProviderStorageKey,
+    xOauthRequestStorageKey,
     googleOauthRedirectUri,
     facebookOauthRedirectUri,
     facebookAppId,
     appleOauthRedirectUri,
+    xOauthRedirectUri,
     googleNativeCallbackUrl,
     googleStrictAndroidNativeAuth,
     logAppEvent,
@@ -82,6 +93,20 @@ export function useMobileAuthSignIn(props: any) {
     createNativeFacebookOAuthState,
     buildNativeFacebookOAuthAuthorizeUrl,
   } = props;
+
+  const readResponseMessage = useCallback(async (response: Response): Promise<string> => {
+    const rawText = await response.text();
+    if (!rawText) {
+      return '';
+    }
+
+    try {
+      const parsed = JSON.parse(rawText) as { message?: string; error?: string };
+      return parsed.message || parsed.error || rawText;
+    } catch {
+      return rawText;
+    }
+  }, []);
 
   const finalizeWithAuthorizationCode = useCallback(
     async (
@@ -240,6 +265,158 @@ export function useMobileAuthSignIn(props: any) {
   useEffect(() => {
     finalizeWithFacebookAuthorizationCodeRef.current = finalizeWithFacebookAuthorizationCode;
   }, [finalizeWithFacebookAuthorizationCode, finalizeWithFacebookAuthorizationCodeRef]);
+
+  const finalizeWithXOAuth1 = useCallback(
+    async (params: { oauthToken: string; oauthVerifier: string; oauthTokenSecret: string }) => {
+      const exchangeResponse = await fetchWithRetry(
+        `${apiBaseUrl}/users/create-with-oauth`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            provider: 'x',
+            oauthToken: params.oauthToken,
+            oauthVerifier: params.oauthVerifier,
+            oauthTokenSecret: params.oauthTokenSecret,
+          }),
+        }),
+        {
+          onRetry: async (_: number, res: Response | undefined) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!exchangeResponse.ok) {
+        const reason = await exchangeResponse.text();
+        console.error('[auth] X OAuth exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete X Sign In.');
+      }
+
+      const payload = await exchangeResponse.json();
+
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
+      }
+
+      oauthProviderRef.current = 'x';
+      await SecureStore.setItemAsync(oauthProviderStorageKey, 'x');
+      await SecureStore.deleteItemAsync(xOauthRequestStorageKey);
+      pendingXOAuthRequestRef.current = null;
+      await applyAuthPayload(payload);
+
+      if (payload.sessionId && !payload.refreshToken) {
+        setHasSession(true);
+        setIsRestoringSession(false);
+      }
+
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+    },
+    [
+      accessExpiryRef,
+      apiBaseUrl,
+      applyAuthPayload,
+      buildAuthHeaders,
+      csrfTokenRef,
+      csrfTokenStorageKey,
+      fetchWithRetry,
+      oauthProviderRef,
+      oauthProviderStorageKey,
+      pendingXOAuthRequestRef,
+      refreshAccessTokenSafely,
+      scheduleRefresh,
+      setAuthError,
+      setHasSession,
+      setIsRestoringSession,
+      xOauthRequestStorageKey,
+    ]
+  );
+
+  useEffect(() => {
+    finalizeWithXOAuth1Ref.current = finalizeWithXOAuth1;
+  }, [finalizeWithXOAuth1, finalizeWithXOAuth1Ref]);
+
+  const finalizeWithXAuthorizationCode = useCallback(
+    async (params: { authorizationCode: string; codeVerifier: string }) => {
+      const exchangeResponse = await fetchWithRetry(
+        `${apiBaseUrl}/users/create-with-oauth`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            provider: 'x',
+            authorizationCode: params.authorizationCode,
+            redirectUri: xOauthRedirectUri,
+            codeVerifier: params.codeVerifier,
+          }),
+        }),
+        {
+          onRetry: async (_: number, res: Response | undefined) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!exchangeResponse.ok) {
+        const reason = await readResponseMessage(exchangeResponse);
+        console.error('[auth] X PKCE exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete X Sign In.');
+      }
+
+      const payload = await exchangeResponse.json();
+
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
+      }
+
+      oauthProviderRef.current = 'x';
+      await SecureStore.setItemAsync(oauthProviderStorageKey, 'x');
+      await SecureStore.deleteItemAsync(xOauthRequestStorageKey);
+      pendingXOAuthRequestRef.current = null;
+      await applyAuthPayload(payload);
+
+      if (payload.sessionId && !payload.refreshToken) {
+        setHasSession(true);
+        setIsRestoringSession(false);
+      }
+
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+    },
+    [
+      accessExpiryRef,
+      apiBaseUrl,
+      applyAuthPayload,
+      buildAuthHeaders,
+      csrfTokenRef,
+      csrfTokenStorageKey,
+      fetchWithRetry,
+      oauthProviderRef,
+      oauthProviderStorageKey,
+      pendingXOAuthRequestRef,
+      readResponseMessage,
+      refreshAccessTokenSafely,
+      scheduleRefresh,
+      setAuthError,
+      setHasSession,
+      setIsRestoringSession,
+      xOauthRedirectUri,
+      xOauthRequestStorageKey,
+    ]
+  );
+
+  useEffect(() => {
+    finalizeWithXAuthorizationCodeRef.current = finalizeWithXAuthorizationCode;
+  }, [finalizeWithXAuthorizationCode, finalizeWithXAuthorizationCodeRef]);
 
   const startAndroidGoogleBrowserOAuthFallback = useCallback(async () => {
     const state = createNativeGoogleOAuthState();
@@ -695,9 +872,134 @@ export function useMobileAuthSignIn(props: any) {
     setIsSigningIn,
   ]);
 
+  const handleXSignIn = useCallback(async () => {
+    try {
+      setAuthError(null);
+      setIsSigningIn(true);
+      logAppEvent('signin_started', { provider: 'x' });
+
+      const clientConfigResponse = await fetchWithRetry(
+        `${apiBaseUrl}/users/oauth/x/client-config`,
+        () => ({
+          method: 'GET',
+          headers: buildAuthHeaders(),
+          credentials: 'include',
+        })
+      );
+
+      if (clientConfigResponse.ok) {
+        const clientConfigPayload = (await clientConfigResponse.json()) as {
+          clientId?: string;
+        };
+        const clientId = clientConfigPayload.clientId?.trim();
+
+        if (!clientId) {
+          throw new Error('X Sign In client configuration was missing a clientId.');
+        }
+
+        const state = createOAuthNonce();
+        const codeVerifier = createXPkceCodeVerifier();
+        const codeChallenge = await createXPkceCodeChallenge(codeVerifier);
+        const authUrl = buildXPkceAuthorizeUrl({
+          clientId,
+          redirectUri: xOauthRedirectUri,
+          state,
+          codeChallenge,
+        });
+
+        pendingXOAuthRequestRef.current = {
+          flow: 'pkce',
+          state,
+          codeVerifier,
+          createdAtMs: Date.now(),
+        };
+        await SecureStore.setItemAsync(
+          xOauthRequestStorageKey,
+          JSON.stringify(pendingXOAuthRequestRef.current)
+        );
+
+        await Linking.openURL(authUrl);
+        setIsSigningIn(false);
+        return;
+      }
+
+      const requestTokenResponse = await fetchWithRetry(
+        `${apiBaseUrl}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(xOauthRedirectUri)}`,
+        () => ({
+          method: 'GET',
+          headers: buildAuthHeaders(),
+          credentials: 'include',
+        })
+      );
+
+      if (!requestTokenResponse.ok) {
+        const configReason = await readResponseMessage(clientConfigResponse);
+        const requestTokenReason = await readResponseMessage(requestTokenResponse);
+        console.error('[auth] X startup failed', {
+          clientConfigStatus: clientConfigResponse.status,
+          clientConfigReason: configReason,
+          requestTokenStatus: requestTokenResponse.status,
+          requestTokenReason,
+        });
+        throw new Error(requestTokenReason || configReason || 'Unable to start X Sign In.');
+      }
+
+      const payload = (await requestTokenResponse.json()) as {
+        oauthToken?: string;
+        oauthTokenSecret?: string;
+        authUrl?: string;
+      };
+      const oauthToken = payload.oauthToken?.trim();
+      const oauthTokenSecret = payload.oauthTokenSecret?.trim();
+      const authUrl = payload.authUrl?.trim();
+
+      if (!oauthToken || !oauthTokenSecret || !authUrl) {
+        throw new Error('X Sign In did not return the required request token details.');
+      }
+
+      pendingXOAuthRequestRef.current = {
+        flow: 'oauth1',
+        oauthToken,
+        oauthTokenSecret,
+        createdAtMs: Date.now(),
+      };
+      await SecureStore.setItemAsync(
+        xOauthRequestStorageKey,
+        JSON.stringify(pendingXOAuthRequestRef.current)
+      );
+
+      await Linking.openURL(authUrl);
+      setIsSigningIn(false);
+    } catch (error) {
+      console.error('[auth] X Sign In failed to start', error);
+      pendingXOAuthRequestRef.current = null;
+      await SecureStore.deleteItemAsync(xOauthRequestStorageKey);
+      setAuthError(
+        error instanceof Error ? error.message : 'Unable to start X Sign In. Please try again.'
+      );
+      logAppEvent('signin_failed', {
+        provider: 'x',
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
+      setIsSigningIn(false);
+    }
+  }, [
+    apiBaseUrl,
+    buildAuthHeaders,
+    fetchWithRetry,
+    logAppEvent,
+    pendingXOAuthRequestRef,
+    readResponseMessage,
+    setAuthError,
+    setIsSigningIn,
+    xOauthRedirectUri,
+    xOauthRequestStorageKey,
+  ]);
+
   return {
     handleSignIn,
     handleFacebookSignIn,
     handleAppleSignIn,
+    handleXSignIn,
   };
 }

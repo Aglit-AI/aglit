@@ -17,15 +17,21 @@ export function useMobileDeepLinkNotifications(props: any) {
     defaultTextChatMode,
     parseGoogleOAuthDeepLink,
     parseFacebookOAuthDeepLink,
+    parseXOAuthDeepLink,
     googleNativeStateMarker,
     googleNativeOauthStateTtlMs,
     facebookNativeStateMarker,
     facebookNativeOauthStateTtlMs,
     pendingGoogleBrowserOAuthStateRef,
     pendingFacebookBrowserOAuthStateRef,
+    xOauthRequestTtlMs,
+    pendingXOAuthRequestRef,
+    xOAuthRequestStorageKey,
     setAuthError,
     finalizeWithAuthorizationCodeRef,
     finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
     setIsSigningIn,
     parseDeepLink,
     hasSession,
@@ -107,6 +113,68 @@ export function useMobileDeepLinkNotifications(props: any) {
       setShowNavDrawer,
     ]
   );
+
+  const readPendingXOAuthRequest = useCallback(async () => {
+    const inMemoryRequest = pendingXOAuthRequestRef.current;
+    if (inMemoryRequest) {
+      return inMemoryRequest;
+    }
+
+    const storedRequest = await SecureStore.getItemAsync(xOAuthRequestStorageKey);
+    if (!storedRequest) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(storedRequest) as {
+        flow?: string;
+        oauthToken?: string;
+        oauthTokenSecret?: string;
+        state?: string;
+        codeVerifier?: string;
+        createdAtMs?: number;
+      };
+      if (parsed.flow === 'pkce') {
+        if (typeof parsed.state !== 'string' || typeof parsed.codeVerifier !== 'string') {
+          return null;
+        }
+        const normalizedRequest = {
+          flow: 'pkce' as const,
+          state: parsed.state,
+          codeVerifier: parsed.codeVerifier,
+          createdAtMs: parsed.createdAtMs,
+        };
+        if (typeof normalizedRequest.createdAtMs !== 'number') {
+          return null;
+        }
+        pendingXOAuthRequestRef.current = normalizedRequest;
+        return normalizedRequest;
+      }
+      if (
+        typeof parsed.oauthToken !== 'string' ||
+        typeof parsed.oauthTokenSecret !== 'string' ||
+        typeof parsed.createdAtMs !== 'number'
+      ) {
+        return null;
+      }
+      const normalizedRequest = {
+        flow: 'oauth1' as const,
+        oauthToken: parsed.oauthToken,
+        oauthTokenSecret: parsed.oauthTokenSecret,
+        createdAtMs: parsed.createdAtMs,
+      };
+      pendingXOAuthRequestRef.current = normalizedRequest;
+      return normalizedRequest;
+    } catch (error) {
+      console.warn('[auth] Failed to parse stored X OAuth request', error);
+      return null;
+    }
+  }, [pendingXOAuthRequestRef, xOAuthRequestStorageKey]);
+
+  const clearPendingXOAuthRequest = useCallback(async () => {
+    pendingXOAuthRequestRef.current = null;
+    await SecureStore.deleteItemAsync(xOAuthRequestStorageKey);
+  }, [pendingXOAuthRequestRef, xOAuthRequestStorageKey]);
 
   const handleDeepLink = useCallback(
     (url: string | null) => {
@@ -236,6 +304,114 @@ export function useMobileDeepLinkNotifications(props: any) {
         return;
       }
 
+      const xOAuthPayload = parseXOAuthDeepLink(url);
+      if (xOAuthPayload) {
+        const finalizeOAuth1 = finalizeWithXOAuth1Ref.current;
+        const finalizePkce = finalizeWithXAuthorizationCodeRef.current;
+        if (!finalizeOAuth1 && !finalizePkce) {
+          setAuthError('X Sign-In is not ready yet. Please try again.');
+          return;
+        }
+
+        void (async () => {
+          const pendingXOAuthRequest = await readPendingXOAuthRequest();
+
+          if (!pendingXOAuthRequest) {
+            setAuthError('X Sign-In session expired. Please try signing in again.');
+            return;
+          }
+
+          if (Date.now() - pendingXOAuthRequest.createdAtMs > xOauthRequestTtlMs) {
+            await clearPendingXOAuthRequest();
+            setAuthError('X Sign-In session expired. Please try signing in again.');
+            return;
+          }
+
+          if (pendingXOAuthRequest.flow === 'pkce') {
+            if (xOAuthPayload.error) {
+              await clearPendingXOAuthRequest();
+              setAuthError(`X Sign-In failed: ${xOAuthPayload.error}`);
+              return;
+            }
+
+            if (!xOAuthPayload.state || pendingXOAuthRequest.state !== xOAuthPayload.state) {
+              await clearPendingXOAuthRequest();
+              setAuthError('X Sign-In state mismatch. Please try signing in again.');
+              return;
+            }
+
+            if (!xOAuthPayload.authorizationCode) {
+              await clearPendingXOAuthRequest();
+              setAuthError('X Sign-In did not return an authorization code.');
+              return;
+            }
+
+            if (!finalizePkce) {
+              setAuthError('X Sign-In is not ready yet. Please try again.');
+              return;
+            }
+
+            setAuthError(null);
+            setIsSigningIn(true);
+            void finalizePkce({
+              authorizationCode: xOAuthPayload.authorizationCode,
+              codeVerifier: pendingXOAuthRequest.codeVerifier,
+            })
+              .catch(async (error: any) => {
+                console.error('[auth] Failed to finalize X PKCE callback', error);
+                await clearPendingXOAuthRequest();
+                setAuthError(
+                  error instanceof Error ? error.message : 'Unable to complete sign-in.'
+                );
+              })
+              .finally(() => {
+                setIsSigningIn(false);
+              });
+            return;
+          }
+
+          if (xOAuthPayload.denied) {
+            await clearPendingXOAuthRequest();
+            setAuthError('X Sign-In was cancelled.');
+            return;
+          }
+
+          if (!xOAuthPayload.oauthToken || !xOAuthPayload.oauthVerifier) {
+            await clearPendingXOAuthRequest();
+            setAuthError('X Sign-In did not return a verifier.');
+            return;
+          }
+
+          if (pendingXOAuthRequest.oauthToken !== xOAuthPayload.oauthToken) {
+            await clearPendingXOAuthRequest();
+            setAuthError('X Sign-In token mismatch. Please try signing in again.');
+            return;
+          }
+
+          if (!finalizeOAuth1) {
+            setAuthError('X Sign-In is not ready yet. Please try again.');
+            return;
+          }
+
+          setAuthError(null);
+          setIsSigningIn(true);
+          void finalizeOAuth1({
+            oauthToken: xOAuthPayload.oauthToken,
+            oauthVerifier: xOAuthPayload.oauthVerifier,
+            oauthTokenSecret: pendingXOAuthRequest.oauthTokenSecret,
+          })
+            .catch(async (error: any) => {
+              console.error('[auth] Failed to finalize X OAuth callback', error);
+              await clearPendingXOAuthRequest();
+              setAuthError(error instanceof Error ? error.message : 'Unable to complete sign-in.');
+            })
+            .finally(() => {
+              setIsSigningIn(false);
+            });
+        })();
+        return;
+      }
+
       const target = parseDeepLink(url);
       if (!target) {
         console.log('[DeepLink] Could not parse URL:', url);
@@ -254,8 +430,11 @@ export function useMobileDeepLinkNotifications(props: any) {
       openDeepLinkTarget(target);
     },
     [
+      clearPendingXOAuthRequest,
       finalizeWithAuthorizationCodeRef,
       finalizeWithFacebookAuthorizationCodeRef,
+      finalizeWithXOAuth1Ref,
+      finalizeWithXAuthorizationCodeRef,
       facebookNativeOauthStateTtlMs,
       facebookNativeStateMarker,
       googleNativeOauthStateTtlMs,
@@ -266,9 +445,12 @@ export function useMobileDeepLinkNotifications(props: any) {
       parseDeepLink,
       parseFacebookOAuthDeepLink,
       parseGoogleOAuthDeepLink,
+      parseXOAuthDeepLink,
       pendingFacebookBrowserOAuthStateRef,
       pendingDeepLinkRef,
       pendingGoogleBrowserOAuthStateRef,
+      readPendingXOAuthRequest,
+      xOauthRequestTtlMs,
       setAuthError,
       setIsSigningIn,
     ]

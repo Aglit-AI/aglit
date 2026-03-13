@@ -2717,6 +2717,7 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 };
 
 const USER_WORKER_PUBLIC_ROUTES = [
+  buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
   buildRouteMatcher('POST', /^\/oauth\/meta\/exchange$/),
@@ -3179,6 +3180,25 @@ app.post('/oauth/meta/exchange', async c => {
       500
     );
   }
+});
+
+// GET /oauth/x/request-token - Start Sign in with X (OAuth 1.0a)
+app.get('/oauth/x/client-config', async c => {
+  const clientId = c.env.X_CLIENT_ID?.trim();
+  if (!clientId) {
+    return c.json(
+      {
+        error: 'Service Unavailable',
+        message: 'X Sign In client config is not available',
+      },
+      503
+    );
+  }
+
+  return c.json({
+    clientId,
+    redirectUris: ['aglit-ai://oauth/x/callback', 'aglit-ai-dev://oauth/x/callback'],
+  });
 });
 
 // GET /oauth/x/request-token - Start Sign in with X (OAuth 1.0a)

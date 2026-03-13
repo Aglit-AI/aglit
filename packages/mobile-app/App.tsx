@@ -571,6 +571,8 @@ const GOOGLE_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
 const FACEBOOK_NATIVE_STATE_MARKER = '::facebook-native::';
 const FACEBOOK_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/facebook/callback';
 const FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
+const X_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/x/callback';
+const X_OAUTH_REQUEST_TTL_MS = 5 * 60 * 1000;
 const FACEBOOK_APP_ID =
   process.env.EXPO_PUBLIC_FACEBOOK_APP_ID || process.env.EXPO_PUBLIC_META_APP_ID || '';
 const APP_VERSION =
@@ -591,6 +593,7 @@ const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'APPLE_OAUTH_REDIRECT_URI',
   'https://app.aglit.ai/auth/apple/callback'
 );
+const X_OAUTH_REDIRECT_URI = resolvePlatformEnv('X_OAUTH_REDIRECT_URI', X_NATIVE_CALLBACK_URL);
 const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
@@ -605,6 +608,7 @@ const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
+const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
 const HOME_RESOURCE_SCOPE_STORAGE_KEY = 'aglit_home_resource_scope';
 const HOME_RESOURCE_SCOPE_ALL_VALUE = '__all_resources__';
 
@@ -1109,6 +1113,15 @@ type FacebookOAuthDeepLinkPayload = {
   state: string | null;
 };
 
+type XOAuthDeepLinkPayload = {
+  authorizationCode: string | null;
+  state: string | null;
+  error: string | null;
+  oauthToken: string | null;
+  oauthVerifier: string | null;
+  denied: string | null;
+};
+
 type PendingGoogleBrowserOAuthState = {
   value: string;
   createdAtMs: number;
@@ -1118,6 +1131,20 @@ type PendingFacebookBrowserOAuthState = {
   value: string;
   createdAtMs: number;
 };
+
+type PendingXOAuthRequest =
+  | {
+      flow: 'oauth1';
+      oauthToken: string;
+      oauthTokenSecret: string;
+      createdAtMs: number;
+    }
+  | {
+      flow: 'pkce';
+      state: string;
+      codeVerifier: string;
+      createdAtMs: number;
+    };
 
 const parseGoogleOAuthDeepLink = (url: string): GoogleOAuthDeepLinkPayload | null => {
   if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
@@ -1169,6 +1196,35 @@ const parseFacebookOAuthDeepLink = (url: string): FacebookOAuthDeepLinkPayload |
     return { authorizationCode, error, state };
   } catch (error) {
     console.warn('[auth] Failed to parse Facebook OAuth deep link', error);
+    return null;
+  }
+};
+
+const parseXOAuthDeepLink = (url: string): XOAuthDeepLinkPayload | null => {
+  if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
+    return null;
+  }
+
+  try {
+    const parsed = Linking.parse(url);
+    const host = (parsed.hostname || '').toLowerCase();
+    const path = (parsed.path || '').replace(/^\/+/, '').toLowerCase();
+    const isXOAuthPath = (host === 'oauth' && path === 'x/callback') || path === 'oauth/x/callback';
+
+    if (!isXOAuthPath) {
+      return null;
+    }
+
+    const queryParams = parsed.queryParams ?? {};
+    const authorizationCode = readQueryParam(queryParams.code)?.trim() || null;
+    const state = readQueryParam(queryParams.state)?.trim() || null;
+    const error = readQueryParam(queryParams.error)?.trim() || null;
+    const oauthToken = readQueryParam(queryParams.oauth_token)?.trim() || null;
+    const oauthVerifier = readQueryParam(queryParams.oauth_verifier)?.trim() || null;
+    const denied = readQueryParam(queryParams.denied)?.trim() || null;
+    return { authorizationCode, state, error, oauthToken, oauthVerifier, denied };
+  } catch (error) {
+    console.warn('[auth] Failed to parse X OAuth deep link', error);
     return null;
   }
 };
@@ -2404,7 +2460,7 @@ function AppContent(): React.JSX.Element {
   console.log(`[app] render #${renderCount.current}`);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
-  const oauthProviderRef = useRef<'google' | 'apple' | 'facebook'>('google');
+  const oauthProviderRef = useRef<'google' | 'apple' | 'facebook' | 'x'>('google');
   const csrfTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<(() => Promise<void> | void) | undefined>(undefined);
@@ -2426,10 +2482,19 @@ function AppContent(): React.JSX.Element {
     | ((authorizationCode: string) => Promise<void>)
     | null
   >(null);
+  const finalizeWithXOAuth1Ref = useRef<
+    | ((params: { oauthToken: string; oauthVerifier: string; oauthTokenSecret: string }) => Promise<void>)
+    | null
+  >(null);
+  const finalizeWithXAuthorizationCodeRef = useRef<
+    | ((params: { authorizationCode: string; codeVerifier: string }) => Promise<void>)
+    | null
+  >(null);
   const pendingGoogleBrowserOAuthStateRef = useRef<PendingGoogleBrowserOAuthState | null>(null);
   const pendingFacebookBrowserOAuthStateRef = useRef<PendingFacebookBrowserOAuthState | null>(
     null
   );
+  const pendingXOAuthRequestRef = useRef<PendingXOAuthRequest | null>(null);
 
   const [hasSession, setHasSession] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -3669,15 +3734,21 @@ function AppContent(): React.JSX.Element {
     defaultTextChatMode: DEFAULT_TEXT_CHAT_MODE,
     parseGoogleOAuthDeepLink,
     parseFacebookOAuthDeepLink,
+    parseXOAuthDeepLink,
     googleNativeStateMarker: GOOGLE_NATIVE_STATE_MARKER,
     googleNativeOauthStateTtlMs: GOOGLE_NATIVE_OAUTH_STATE_TTL_MS,
     facebookNativeStateMarker: FACEBOOK_NATIVE_STATE_MARKER,
     facebookNativeOauthStateTtlMs: FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS,
     pendingGoogleBrowserOAuthStateRef,
     pendingFacebookBrowserOAuthStateRef,
+    xOauthRequestTtlMs: X_OAUTH_REQUEST_TTL_MS,
+    pendingXOAuthRequestRef,
+    xOAuthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
     setAuthError,
     finalizeWithAuthorizationCodeRef,
     finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
     setIsSigningIn,
     parseDeepLink,
     hasSession,
@@ -4522,6 +4593,7 @@ true;
       await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
       await SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY);
       await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(X_OAUTH_REQUEST_STORAGE_KEY);
       // Also delete from native storage used by background notification decryption
       if (SharedKeychainModule) {
         void SharedKeychainModule.deleteEncryptionKey().catch(() => {});
@@ -4781,7 +4853,8 @@ true;
     csrfTokenRef,
   });
 
-  const { handleSignIn, handleFacebookSignIn, handleAppleSignIn } = useMobileAuthSignIn({
+  const { handleSignIn, handleFacebookSignIn, handleAppleSignIn, handleXSignIn } =
+    useMobileAuthSignIn({
     apiBaseUrl: API_BASE_URL,
     buildAuthHeaders,
     fetchWithRetry,
@@ -4798,14 +4871,19 @@ true;
     setIsRestoringSession,
     finalizeWithAuthorizationCodeRef,
     finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
     pendingGoogleBrowserOAuthStateRef,
     pendingFacebookBrowserOAuthStateRef,
+    pendingXOAuthRequestRef,
     csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
     oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
+    xOauthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
     googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
     facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,
     facebookAppId: FACEBOOK_APP_ID,
     appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
+    xOauthRedirectUri: X_OAUTH_REDIRECT_URI,
     googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
     googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
     logAppEvent,
@@ -4814,7 +4892,7 @@ true;
     buildNativeGoogleOAuthAuthorizeUrl,
     createNativeFacebookOAuthState,
     buildNativeFacebookOAuthAuthorizeUrl,
-  });
+    });
 
   const { openAccountDrawer, closeAccountDrawer, handleAccountSignOut, deleteAccount } =
     useMobileAccountActions({
@@ -7291,6 +7369,7 @@ true;
       isSigningIn={isSigningIn}
       isAppleAuthAvailable={isAppleAuthAvailable}
       onSignIn={handleSignIn}
+      onXSignIn={handleXSignIn}
       onFacebookSignIn={handleFacebookSignIn}
       onAppleSignIn={handleAppleSignIn}
       onOpenTerms={handleTermsPress}
@@ -7298,6 +7377,7 @@ true;
       termsLabel={t('settings.terms')}
       privacyLabel={t('settings.privacy')}
       googleLabel={t('common.auth.signInWithGoogle')}
+      xLabel="Continue with X"
       facebookLabel="Continue with Facebook"
       appleLabel={t('common.auth.signInWithApple')}
       copyrightLabel={t('webApp.footer.copyright', {

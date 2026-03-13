@@ -296,7 +296,8 @@ true;
         if (
           storedProvider === 'google' ||
           storedProvider === 'apple' ||
-          storedProvider === 'facebook'
+          storedProvider === 'facebook' ||
+          storedProvider === 'x'
         ) {
           oauthProviderRef.current = storedProvider;
         }
