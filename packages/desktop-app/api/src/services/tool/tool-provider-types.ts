@@ -86,10 +86,10 @@ export type ToolExecutionContext = {
   /** Vision model to use for this session */
   visionModel?: string | null;
   /**
-   * Maximum size (in bytes) for tool response content before truncation.
+   * Maximum size (in bytes) tools should target when producing large textual output.
    * Defaults to 20KB (20480 bytes). Set to null for no limit.
    * Tools should use this value or fall back to DEFAULT_MAX_TOOL_RESPONSE_SIZE
-   * from tools-provider-service.ts if not specified.
+   * from tool-response-size.ts if not specified.
    */
   maxToolResponseSize?: number | null;
 };

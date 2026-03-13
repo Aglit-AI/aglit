@@ -6,7 +6,7 @@ import type {
 } from '../../../../core/terminal/terminal-automation-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tools-provider-service';
+import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tool-response-size';
 import type { TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import { sanitizeTerminalPreview } from '../terminal-output-service';

@@ -4,7 +4,7 @@ import * as path from 'path';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tools-provider-service';
+import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tool-response-size';
 import { prepareImageAttachment } from '../../common/capture-analysis-helper';
 import {
   createTextAssetEventMetadata,

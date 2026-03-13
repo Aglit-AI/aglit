@@ -3,7 +3,7 @@
  * Stress regression for write-retention guardrails.
  *
  * Verifies under repeated large terminal query responses:
- * - full tool response spill files are retained within cap
+ * - direct SDK tool calls do not spill truncated full-response artifacts
  * - terminal assets no longer explode into timestamped files
  */
 
@@ -20,12 +20,7 @@ const TEST_TIMEOUT_MS = Number(process.env.AGLIT_RETENTION_STRESS_TIMEOUT_MS ?? 
 const FILE_VIEW_ITERATIONS = Number(process.env.AGLIT_RETENTION_STRESS_FILE_ITERATIONS ?? 220);
 const TERMINAL_ITERATIONS = Number(process.env.AGLIT_RETENTION_STRESS_TERMINAL_ITERATIONS ?? 80);
 const TERMINAL_COMMAND = process.env.AGLIT_RETENTION_STRESS_COMMAND ?? 'git ls-files';
-const FULL_RESPONSE_MAX_FILES = 200;
-const FULL_RESPONSE_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const TERMINAL_SWEEP_WAIT_MS = 4000;
-const FULL_RESPONSE_SWEEP_WAIT_MS = Number(
-  process.env.AGLIT_RETENTION_STRESS_SWEEP_WAIT_MS ?? 65000
-);
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -60,47 +55,6 @@ function getUserDataPath(): string {
 
 function getSessionBasePath(agentId: string, sessionId: string): string {
   return path.join(getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
-}
-
-async function waitForFullResponseBounds(fullResponseDir: string): Promise<{
-  fileCount: number;
-  totalBytes: number;
-}> {
-  const deadline = Date.now() + 30000;
-  while (Date.now() < deadline) {
-    let fileCount = 0;
-    let totalBytes = 0;
-    try {
-      const entries = await fs.promises.readdir(fullResponseDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isFile()) continue;
-        fileCount += 1;
-        const stats = await fs.promises.stat(path.join(fullResponseDir, entry.name));
-        totalBytes += stats.size;
-      }
-    } catch (error: any) {
-      if (error?.code === 'ENOENT') {
-        return { fileCount: 0, totalBytes: 0 };
-      }
-      throw error;
-    }
-
-    if (fileCount <= FULL_RESPONSE_MAX_FILES && totalBytes <= FULL_RESPONSE_MAX_TOTAL_BYTES) {
-      return { fileCount, totalBytes };
-    }
-    await sleep(1000);
-  }
-
-  let finalCount = 0;
-  let finalBytes = 0;
-  const entries = await fs.promises.readdir(fullResponseDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    finalCount += 1;
-    const stats = await fs.promises.stat(path.join(fullResponseDir, entry.name));
-    finalBytes += stats.size;
-  }
-  return { fileCount: finalCount, totalBytes: finalBytes };
 }
 
 describeRetention('Write retention stress E2E', () => {
@@ -157,7 +111,7 @@ describeRetention('Write retention stress E2E', () => {
   });
 
   it(
-    'keeps full-response and terminal-asset growth bounded',
+    'does not spill full-response artifacts for direct SDK calls and keeps terminal-asset growth bounded',
     async () => {
       if (!serverAvailable || !testAgentId) {
         return;
@@ -166,7 +120,6 @@ describeRetention('Write retention stress E2E', () => {
       const fileSessionId = `retention-file-${Date.now().toString(36)}`;
       const fileSessionBasePath = getSessionBasePath(testAgentId, fileSessionId);
       const fullResponseDir = path.join(fileSessionBasePath, 'tool-use', 'full-response');
-      let sawTruncation = false;
 
       for (let i = 0; i < FILE_VIEW_ITERATIONS; i += 1) {
         const result = await harness.executeTool(
@@ -189,49 +142,12 @@ describeRetention('Write retention stress E2E', () => {
           );
         }
 
-        const meta = (result.rawResult?._meta ?? {}) as Record<string, unknown>;
-        if (meta.x_aglit_ai_tool_response_truncated === true) {
-          sawTruncation = true;
-        }
-
         if ((i + 1) % 25 === 0) {
-          console.log(
-            `[WriteRetention] file-view iteration=${i + 1}/${FILE_VIEW_ITERATIONS} truncationSeen=${sawTruncation}`
-          );
+          console.log(`[WriteRetention] file-view iteration=${i + 1}/${FILE_VIEW_ITERATIONS}`);
         }
       }
 
-      expect(sawTruncation).toBe(true);
-
-      // Full-response retention sweep is throttled to once per minute.
-      // Wait past the sweep interval, then perform one more truncated write
-      // to trigger pruning before asserting file-count bounds.
-      await sleep(FULL_RESPONSE_SWEEP_WAIT_MS);
-      const triggerResult = await harness.executeTool(
-        'p1_file',
-        {
-          action: 'view',
-          file_path: largeFixturePath,
-        },
-        testAgentId,
-        {
-          sessionId: fileSessionId,
-          timeout: 60000,
-          reason: 'Retention stress sweep trigger write',
-        }
-      );
-      if (isToolError(triggerResult)) {
-        throw new Error(
-          `Retention sweep trigger write failed: ${triggerResult.error || triggerResult.response || 'unknown'}`
-        );
-      }
-
-      const fullResponseStats = await waitForFullResponseBounds(fullResponseDir);
-      console.log(
-        `[WriteRetention] full-response files=${fullResponseStats.fileCount} totalBytes=${fullResponseStats.totalBytes}`
-      );
-      expect(fullResponseStats.fileCount).toBeLessThanOrEqual(FULL_RESPONSE_MAX_FILES);
-      expect(fullResponseStats.totalBytes).toBeLessThanOrEqual(FULL_RESPONSE_MAX_TOTAL_BYTES);
+      expect(fs.existsSync(fullResponseDir)).toBe(false);
 
       const terminalSessionId = `retention-terminal-${Date.now().toString(36)}`;
       const terminalSessionBasePath = getSessionBasePath(testAgentId, terminalSessionId);

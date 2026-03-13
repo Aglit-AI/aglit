@@ -151,6 +151,49 @@ describe('ToolsProviderService Integration', () => {
   });
 
   describe('executeTool', () => {
+    it('preserves oversized payloads for non-MCP callers', async () => {
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'First Party',
+          originalId: 'system',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'short visible response' }],
+        isError: false,
+        _meta: {
+          executionId: 'existing-exec',
+          action: 'file_view',
+          assetEvent: {
+            metadata: {
+              snapshotText: 'X'.repeat(150_000),
+            },
+          },
+        },
+        metadata: {
+          giantPreview: 'Y'.repeat(150_000),
+        },
+      });
+
+      const result = await service.executeTool(
+        'p1_system',
+        { action: 'set_chat_title', title: 'Compact oversized payload' },
+        {
+          id: 'exec-oversized',
+          sessionId: 'session-oversized',
+          agentId: 'root-agent',
+        } as any
+      );
+
+      expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeGreaterThan(20480);
+      expect(result._meta?.x_aglit_ai_tool_response_truncated).toBeUndefined();
+      expect((result as any).metadata).toEqual({
+        giantPreview: 'Y'.repeat(150_000),
+      });
+    });
+
     it('does not consume pending message on queue_message action', async () => {
       const pendingService = {
         consumeAll: jest.fn().mockReturnValue(['queued message']),

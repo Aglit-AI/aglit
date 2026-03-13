@@ -24,6 +24,7 @@ import * as http from 'http';
 import * as https from 'https';
 import * as path from 'path';
 import { URL } from 'url';
+import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 import { runWithSessionId } from '../utils/logging-context';
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
@@ -31,6 +32,7 @@ import {
   filterInputSchemaByAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
+import { McpStdioResponseSizeLimiter } from './mcp-stdio-response-size';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -273,6 +275,45 @@ const normalizeToolResult = (response: ToolExecutionResponse | null | undefined)
     content: [{ type: 'text', text }],
     isError: (result as any)?.isError === true,
   };
+};
+
+const responseSizeLimiter = new McpStdioResponseSizeLimiter();
+
+const getConfiguredMaxToolResponseSize = (): number | null | undefined => {
+  if (
+    cachedAgentConfig &&
+    Object.prototype.hasOwnProperty.call(cachedAgentConfig, 'maxToolResponseSize')
+  ) {
+    return cachedAgentConfig.maxToolResponseSize;
+  }
+
+  const configFilePath = process.env.AGLIT_AGENT_CONFIG_FILE;
+  if (configFilePath) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
+      cachedAgentConfig = parsed;
+      return parsed.maxToolResponseSize;
+    } catch (error) {
+      process.stderr.write(
+        `⚠️ [MCP Stdio] Failed to read maxToolResponseSize from config file: ${error}\n`
+      );
+    }
+  }
+
+  const envAgentConfig = process.env.AGLIT_AGENT_CONFIG;
+  if (envAgentConfig) {
+    try {
+      const parsed = JSON.parse(envAgentConfig);
+      cachedAgentConfig = parsed;
+      return parsed.maxToolResponseSize;
+    } catch (error) {
+      process.stderr.write(
+        `⚠️ [MCP Stdio] Failed to parse maxToolResponseSize from env config: ${error}\n`
+      );
+    }
+  }
+
+  return undefined;
 };
 
 // Parse command line arguments
@@ -913,7 +954,25 @@ function setupMCPHandlers(server: Server) {
         process.stderr.write(
           `📤 [MCP Stdio] Response: ${JSON.stringify(response).substring(0, 200)}...\n`
         );
-        return normalizeToolResult(response as ToolExecutionResponse);
+
+        const normalizedResult = normalizeToolResult(response as ToolExecutionResponse);
+        const configuredMaxToolResponseSize = getConfiguredMaxToolResponseSize();
+        const limitedResult = await responseSizeLimiter.apply(normalizedResult, {
+          agentId,
+          sessionId: mcpSessionId,
+          sessionPath: effectiveSessionPath,
+          toolId,
+          maxToolResponseSize:
+            configuredMaxToolResponseSize === undefined
+              ? DEFAULT_MAX_TOOL_RESPONSE_SIZE
+              : configuredMaxToolResponseSize,
+        });
+        if (limitedResult !== normalizedResult) {
+          process.stderr.write(
+            `✂️ [MCP Stdio] Truncated tool response for ${toolId} to fit stdio payload limits\n`
+          );
+        }
+        return limitedResult;
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
         process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${errorMsg}\n`);

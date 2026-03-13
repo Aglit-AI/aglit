@@ -1,7 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
-import * as fs from 'fs';
-import * as path from 'path';
 
 import { perfLog } from '../../utils/perf-log';
 import {
@@ -15,6 +13,7 @@ import {
   parseToolId,
 } from './tool-provider-types';
 import { normalizeSampleUtterances } from './sample-utterance-matching-service';
+import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
@@ -23,14 +22,6 @@ import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-in
 import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { SemanticMatchingService } from './semantic-matching-service';
-import { FileStorageManager } from '../core/file-storage-manager';
-
-/** Default max tool response size in bytes (20KB) */
-export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
-const FULL_RESPONSE_RETENTION_MAX_FILES = 200;
-const FULL_RESPONSE_RETENTION_MAX_BYTES = 50 * 1024 * 1024;
-const FULL_RESPONSE_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const FULL_RESPONSE_RETENTION_SWEEP_INTERVAL_MS = 60 * 1000;
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
   'after',
@@ -173,7 +164,6 @@ export class ToolsProviderService {
   private dependencyInjectionComplete = false;
   private refreshPromise: Promise<void> | null = null;
   private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
-  private readonly fullResponseSweepByDirectory = new Map<string, number>();
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -191,90 +181,13 @@ export class ToolsProviderService {
     @inject(delay(() => PendingUserMessageService))
     private readonly pendingUserMessageService?: PendingUserMessageService,
     @inject(SemanticMatchingService)
-    private readonly semanticService?: SemanticMatchingService,
-    @inject(delay(() => FileStorageManager))
-    private readonly storageManager?: FileStorageManager
+    private readonly semanticService?: SemanticMatchingService
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
       { type: 'local', adapter: this.localProvider },
       { type: 'third-party', adapter: this.thirdPartyProvider },
     ];
-  }
-
-  private sanitizeFileToken(value: string): string {
-    return value.replace(/[^a-zA-Z0-9._-]+/g, '_');
-  }
-
-  private resolveSessionPath(context?: ToolExecutionContext): string | null {
-    if (!context?.agentId || !context?.sessionId || !this.storageManager) {
-      return null;
-    }
-    return this.storageManager.getFullFilePath(
-      ['agents', context.agentId, 'sessions', context.sessionId],
-      { ensureDirectory: false, ensureParent: true }
-    );
-  }
-
-  private maybePruneFullResponseArtifacts(fullResponseDir: string): void {
-    const now = Date.now();
-    const lastSweep = this.fullResponseSweepByDirectory.get(fullResponseDir) ?? 0;
-    if (now - lastSweep < FULL_RESPONSE_RETENTION_SWEEP_INTERVAL_MS) {
-      return;
-    }
-    this.fullResponseSweepByDirectory.set(fullResponseDir, now);
-    void this.pruneFullResponseArtifacts(fullResponseDir);
-  }
-
-  private async pruneFullResponseArtifacts(fullResponseDir: string): Promise<void> {
-    try {
-      const entries = await fs.promises.readdir(fullResponseDir, { withFileTypes: true });
-      const now = Date.now();
-      const candidates: Array<{ filePath: string; mtimeMs: number; size: number }> = [];
-
-      for (const entry of entries) {
-        if (!entry.isFile()) {
-          continue;
-        }
-        const filePath = path.join(fullResponseDir, entry.name);
-        try {
-          const stats = await fs.promises.stat(filePath);
-          if (now - stats.mtimeMs > FULL_RESPONSE_RETENTION_MAX_AGE_MS) {
-            await fs.promises.unlink(filePath);
-            continue;
-          }
-          candidates.push({ filePath, mtimeMs: stats.mtimeMs, size: stats.size });
-        } catch {
-          // Ignore races with concurrent writers/cleanup.
-        }
-      }
-
-      let totalBytes = candidates.reduce((sum, item) => sum + item.size, 0);
-      candidates.sort((a, b) => a.mtimeMs - b.mtimeMs);
-
-      while (
-        candidates.length > FULL_RESPONSE_RETENTION_MAX_FILES ||
-        totalBytes > FULL_RESPONSE_RETENTION_MAX_BYTES
-      ) {
-        const oldest = candidates.shift();
-        if (!oldest) {
-          break;
-        }
-        try {
-          await fs.promises.unlink(oldest.filePath);
-          totalBytes -= oldest.size;
-        } catch {
-          // Ignore races with concurrent writers/cleanup.
-        }
-      }
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') {
-        console.warn(
-          `[ToolsProviderService] Failed to prune full response artifacts in ${fullResponseDir}:`,
-          error
-        );
-      }
-    }
   }
 
   /**
@@ -553,7 +466,7 @@ export class ToolsProviderService {
         console.warn('[ToolsProviderService] Streaming interceptor error:', err);
       }
 
-      let finalResult = await this.applyResponseSizeLimit(result, enrichedContext);
+      let finalResult = result;
 
       // Check for and inject pending user message
       if (enrichedContext?.sessionId && this.pendingUserMessageService && !isQueueMessageAction) {
@@ -613,143 +526,6 @@ export class ToolsProviderService {
       );
       throw error;
     }
-  }
-
-  /**
-   * Truncate tool response content if it exceeds the configured max size.
-   * Adds x_aglit_ai_tool_response_truncated: true to _meta when truncation occurs.
-   */
-  private async applyResponseSizeLimit(
-    result: CallToolResult,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    // Get max size from context (already resolved in executeTool) or use default
-    // null means no limit
-    if (context?.maxToolResponseSize === null) {
-      return result;
-    }
-    const maxSize = context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE;
-
-    // Check if response needs truncation
-    if (!result.content || !Array.isArray(result.content)) {
-      return result;
-    }
-
-    // Calculate total content size
-    let totalSize = 0;
-    for (const item of result.content) {
-      if (item.type === 'text' && typeof item.text === 'string') {
-        totalSize += Buffer.byteLength(item.text, 'utf8');
-      }
-    }
-
-    if (totalSize <= maxSize) {
-      return result;
-    }
-
-    const sessionPath = this.resolveSessionPath(context);
-    let fullResponsePath: string | null = null;
-    if (sessionPath && context?.id) {
-      try {
-        const fullResponseDir = path.join(sessionPath, 'tool-use', 'full-response');
-        const fileName = `${this.sanitizeFileToken(context.id)}.full-response.json`;
-        fullResponsePath = path.join(fullResponseDir, fileName);
-        await fs.promises.mkdir(path.dirname(fullResponsePath), { recursive: true });
-        await fs.promises.writeFile(
-          fullResponsePath,
-          JSON.stringify(
-            {
-              storedAt: new Date().toISOString(),
-              executionId: context.id,
-              sessionId: context.sessionId,
-              agentId: context.agentId,
-              toolId: context.toolId,
-              result,
-            },
-            null,
-            2
-          ),
-          'utf-8'
-        );
-        this.maybePruneFullResponseArtifacts(fullResponseDir);
-      } catch (error) {
-        console.warn('[ToolsProviderService] Failed to persist full tool response:', error);
-        fullResponsePath = null;
-      }
-    }
-
-    // Truncate content
-    const truncatedContent: Array<{ type: 'text'; text: string }> = [];
-    let remainingSize = maxSize;
-    const hintLines: string[] = [];
-    if (sessionPath) {
-      hintLines.push(`Full tool response available under: ${path.join(sessionPath, 'tool-use')}`);
-    }
-    if (fullResponsePath) {
-      hintLines.push(`Full response file: ${fullResponsePath}`);
-    }
-    const hintSuffix = hintLines.length > 0 ? `\n\n${hintLines.join('\n')}` : '';
-
-    for (const item of result.content) {
-      if (item.type === 'text' && typeof item.text === 'string') {
-        const itemSize = Buffer.byteLength(item.text, 'utf8');
-        if (itemSize <= remainingSize) {
-          truncatedContent.push(item as { type: 'text'; text: string });
-          remainingSize -= itemSize;
-        } else if (remainingSize > 0) {
-          // Truncate this item to fit remaining space
-          const truncatedText = this.truncateToByteLength(item.text, remainingSize);
-          truncatedContent.push({
-            type: 'text',
-            text:
-              truncatedText +
-              `\n\n[Response truncated: ${totalSize} bytes exceeded ${maxSize} byte limit]${hintSuffix}`,
-          });
-          remainingSize = 0;
-        }
-      } else {
-        // Keep non-text items (images, etc.)
-        truncatedContent.push(item as { type: 'text'; text: string });
-      }
-    }
-
-    // Return truncated result with indicator in _meta
-    return {
-      ...result,
-      content: truncatedContent,
-      _meta: {
-        ...(result as any)._meta,
-        x_aglit_ai_tool_response_truncated: true,
-        x_aglit_ai_original_size: totalSize,
-        x_aglit_ai_truncated_to: maxSize,
-        ...(sessionPath ? { x_aglit_ai_tool_response_session_path: sessionPath } : {}),
-        ...(fullResponsePath ? { x_aglit_ai_tool_response_full_path: fullResponsePath } : {}),
-      },
-    };
-  }
-
-  /**
-   * Truncate a string to fit within a byte length limit.
-   */
-  private truncateToByteLength(str: string, maxBytes: number): string {
-    const buf = Buffer.from(str, 'utf8');
-    if (buf.length <= maxBytes) {
-      return str;
-    }
-
-    // Binary search for the right character count
-    let low = 0;
-    let high = str.length;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (Buffer.byteLength(str.slice(0, mid), 'utf8') <= maxBytes) {
-        low = mid;
-      } else {
-        high = mid - 1;
-      }
-    }
-
-    return str.slice(0, low);
   }
 
   async getProvider(providerId: string) {
