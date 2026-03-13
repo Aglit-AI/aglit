@@ -98,7 +98,10 @@ describe('web-sdk prompt focus recovery', () => {
 
     expect(typeAttempts).toBe(3);
     expect(
-      executeJavascriptReasons.some(reason => reason.includes('recover focus trap'))
+      executeJavascriptReasons.some(
+        reason =>
+          reason.includes('recover focus trap') || reason.includes('refocus after type failure')
+      )
     ).toBe(true);
     expect(result.response).toContain('Assistant reply');
     expect(result.attachments).toEqual([]);

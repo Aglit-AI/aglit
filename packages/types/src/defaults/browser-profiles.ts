@@ -193,7 +193,7 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
     name: 'Myra Personalization Sites Only',
     description:
       'Restrict browser access for Myra personalization workflows to approved image, music, food, news, and required login domains.',
-    version: 5,
+    version: 6,
     settings: {
       securitySettings: {
         allowedOrigins: [
@@ -213,6 +213,11 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
           'https://*.suno.ai/*',
           'https://gemini.google.com/*',
           'https://*.google.com/*',
+          'https://notion.so/*',
+          'https://www.notion.so/*',
+          'https://*.notion.so/*',
+          'https://api.notion.com/*',
+          'https://mcp.notion.com/*',
           'https://udio.com/*',
           'https://*.udio.com/*',
           'https://tad.ai/*',

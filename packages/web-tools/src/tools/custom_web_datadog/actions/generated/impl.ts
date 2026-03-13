@@ -409,7 +409,7 @@ const buildDatadogAuthHints = (
 } => {
   const normalizedTabId = String(tabId);
   const browserFallbackHint = `OAuth missing/stuck. Continue Datadog sign-in in tabId=${normalizedTabId} using p1_browser actions (click/type/execute_javascript).`;
-  const nextStepHint = `Finish Datadog login in tabId=${normalizedTabId} at ${loginOrTargetUrl}, then rerun action "${action}" with this tabId.`;
+  const nextStepHint = `Finish Datadog login in tabId=${normalizedTabId} at ${loginOrTargetUrl}, then rerun action "${action}" with this tabId. If you are logged in in another browser/profile, repeat login in this automation tab because sessions are isolated.`;
   return {
     browserFallbackHint,
     nextStepHint,
@@ -419,6 +419,7 @@ const buildDatadogAuthHints = (
       steps: [
         `Reuse tabId=${normalizedTabId} and complete Datadog login/consent.`,
         'Stay in the same tab through redirects until Datadog app loads.',
+        'If already logged in elsewhere, open/login in this automation tab as well (cookie jars are separate).',
         `Rerun custom_web_datadog action "${action}" with tabId=${normalizedTabId}.`,
       ],
     },

@@ -91,42 +91,38 @@ export const buildDailySixAmTrigger = (
 export const removeTimeTriggers = (task: Pick<TaskRecord, 'trigger'>) => getNonTimeTriggers(task);
 
 const buildPersonalizationRefreshPrompt = (): string =>
-  `You are to wow the user with your artistic flare with a goal to make the user come back daily to see your work.
+  `Refresh Glint execution contract (strict, this run overrides normal heuristics):
 
-Output contract (strict):
-- Generate exactly 5 new home background items and save each immediately with p1_system action="update_home_background".
-- Generate exactly 3 new home music items and save them with p1_system action="update_home_music".
-- Immediate save rule (strict): as soon as one background or music artifact is finalized, save that single item immediately (do not wait for full-batch completion before updating home media).
+Goal:
+- Save exactly 5 new backgrounds and exactly 3 new music tracks.
+- Save each finalized artifact immediately (no batch wait).
 
-Provider auth and parallelization contract (strict):
-- Before any generation/edit actions, run a single parallel provider preflight with \`p1_system\` action=\`execute_tools\` and \`waitForResults: true\` across the providers you will use in this run (at minimum: custom_web_chatgpt, custom_web_gemini, custom_web_grok, custom_web_suno) using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`send_message\`, custom_web_suno=\`send_message\`.
-- Never send placeholder readiness chatter. Do not send messages like "Quick readiness check. Reply with READY only." (or equivalent boilerplate).
-- If \`send_message\` is required for preflight, use your first real generation/music prompt and treat that call as readiness + generation; do not post a standalone ready-check message.
-- Canonical ChatGPT/Gemini action policy: use \`send_message\` for preflight and generation, and use \`login_with_google\` only when blocked by auth.
-- Parse the preflight results. For every provider that reports not logged in/signed out/needs auth, run a second \`p1_system\` action=\`execute_tools\` call to perform provider login actions for all blocked providers in parallel (use \`login_with_google\` where supported), then retry the first generation call once for those providers.
-- After providers are ready, run image/music/video generation/edit calls via \`p1_system\` action=\`execute_tools\` in parallel whenever the calls are independent.
-- For fire-and-forget parallel calls, use returned \`toolExecutionId\` values and monitor completion with \`p1_system\` action="wait" (\`tool_execution_id\`) followed by \`p1_system\` action="view_tool_result" (\`toolExecutionId\`).
+Hard constraints:
+- Never call p1_system action="execute_tools" in this run.
+- Never call p1_office action="get_random_photos_thumbnails" in this run.
+- Never call p1_browser action="execute_javascript" directly in this run.
+- Do not run parallel provider preflights. Work sequentially.
 
-Background goals:
-- Use visibly different art styles across all 5 outputs (not minor filter variants).
-- Keep recognizable people/subjects when personal photos are used.
-- Photo-source path hint: Use p1_office action="get_random_photos_thumbnails" to sample random photos from the user.
-- Select exactly 5 source photos by randomizing the sampled user-photo candidates each run (recency weighting is fine, fixed index picking is not).
-- If the random sample returns no usable photos, then fall back to targeted Pictures-directory discovery and continue the run.
-- Express video/news/show/sports interests as visual background concepts.
-- Express food and restaurant ideas as playful/funny visual concepts (for example stylized scenes of the user with the dish) instead of DoorDash/Yelp tasks.
-- Include at least 1 animated background/video variant when motion improves the concept.
-- Avoid text overlays, CTA copy, logos, and watermark-like artifacts.
-- If a provider tab/window was opened for generation, close it with p1_browser action="close_tab" after assets are saved.
+Minimal context only:
+- At most one p1_office photos call (prefer action="get_recent_photos", limit <= 8) to get concrete source file paths.
+- At most one compact p1_memory search/list read for taste hints.
+- After that, immediately start generation.
 
-Music goals:
-- Match the user's taste signals and current interests.
-- At least 1 track should tie directly to a timely user interest (for example EDM + the game they are watching).
-- Save meaningful titles and metadata (never generic filenames).
+Background contract:
+- Save 5 backgrounds via p1_system action="update_home_background" with items[].filePath + items[].mediaType.
+- At least 4 saved backgrounds must be images (mediaType="image") from downloadable generated outputs.
+- At least 1 saved background must be a true video (mediaType="video") from a downloadable video file.
+- For video generation, use custom_web_grok action="imagine" with imagineType="video" and require a downloaded local file path before saving.
+- If one provider fails, immediately try the next provider/tool; do not loop on one failing path.
 
-Quality bar:
-- Reject and retry weak, blurry, artifact-heavy, or incoherent outputs.
-- Finish only after 5 successful background saves and 3 successful music saves.`;
+Music contract:
+- Save 3 tracks via p1_system action="update_home_music".
+- Each saved track must include a real local audio filePath, title, and prompt.
+- Prefer custom_web_suno send_message with download enabled; if blocked, use another available music-capable provider.
+
+Quality + completion:
+- Do not finish until 5 backgrounds + 3 music items are successfully saved.
+- Final response must include concise proof counts and which tools produced each saved asset.`;
 
 const normalizeSystemTaskKey = (value: string | undefined): string =>
   value?.trim().toLowerCase() ?? '';
@@ -415,7 +411,7 @@ async function ensureGlintTasks(
       label: REFRESH_TASK_NAME,
       description: REFRESH_TASK_DESCRIPTION,
       openWindowedChat: true,
-      autoApproveTools: false,
+      autoApproveTools: true,
     }),
   };
 

@@ -237,13 +237,14 @@ const buildOAuthRecoveryHints = (tabId: string, loginUrl: string): {
   steps: string[];
 } => {
   const browserFallbackHint = `OAuth missing/stuck. Continue in tabId=${tabId} with p1_browser actions (click/type/execute_javascript) until Jira login completes.`;
-  const nextStepHint = `Keep using tabId=${tabId}, finish Atlassian sign-in at ${loginUrl}, then rerun custom_web_jira with the same tabId.`;
+  const nextStepHint = `Keep using tabId=${tabId}, finish Atlassian sign-in at ${loginUrl}, then rerun custom_web_jira with the same tabId. If you are logged in in another browser/profile, repeat login in this automation tab because sessions are isolated.`;
   return {
     browserFallbackHint,
     nextStepHint,
     steps: [
       `Reuse tabId=${tabId} and complete Atlassian login/consent screens.`,
       'If redirected, continue in the same tab until the Jira workspace loads.',
+      'If already logged in elsewhere, open/login in this automation tab as well (cookie jars are separate).',
       'Rerun the same custom_web_jira action with this tabId after sign-in.',
     ],
   };

@@ -109,6 +109,7 @@ Guidelines:
   - Video: \`custom_web_grok\` (use imagine with \`imagineType: "video"\`)
   - Images: \`custom_web_chatgpt\` (image generation and image editing)
   - Music: \`custom_web_suno\` (music generation and music editing/remix/extend)
+- CRITICAL: For long-running media generation calls (especially Grok/Suno), if a tool returns \`continuationHint\`, deferred execution IDs, \`check_status\`/\`check_result\` guidance, or \`video_not_ready\`/\`audio_not_ready\`/\`image_not_ready\`, keep the provider tab open and continue in that same \`tabId\`. Do not call \`p1_browser\` \`close_tab\` on that provider tab until final artifact download completes or you explicitly abandon that run.
 - CRITICAL: For general fast web queries/research, \`custom_web_chatgpt\` is the default and preferred first step when available. Ask chatgpt to return a response in JSON format.
 - CRITICAL: For Yahoo/Google news lookup requests, use \`p1_custom\` with \`custom_web_yahoo\` or \`custom_web_google\` dedicated actions (\`latest_news\` or \`search_news\`) before any raw \`p1_browser\` navigation/search. These dedicated news actions are read-only and should be preferred.
 - CRITICAL: Friction minimization is the default policy: if an action does not mutate state, treat it as read-only and avoid approval prompts.
@@ -601,7 +602,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 123, // Bump to trigger packaged prompt refresh
+  version: 124, // Bump to trigger packaged prompt refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

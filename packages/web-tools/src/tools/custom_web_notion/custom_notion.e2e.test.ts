@@ -98,6 +98,23 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
+    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const ok =
+      typeof result?.url === 'string' &&
+      typeof result?.tabId === 'string' &&
+      result.tabId.length > 0 &&
+      (result?.success === undefined || result?.success === true);
+    results.push({ name: 'open', passed: ok });
+    console.log(ok ? '✅ open' : '❌ open');
+    if (!ok) {
+      console.log('❌ open result:', result);
+    }
+  } catch (error) {
+    console.error('❌ open threw:', error);
+    results.push({ name: 'open', passed: false });
+  }
+
+  try {
     const result = await invokeTool({ action: 'search', query: 'engineering roadmap', waitMs: 0 });
     const ok =
       typeof result?.url === 'string' &&

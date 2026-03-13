@@ -44,6 +44,9 @@ type Target = {
   appId?: string;
 };
 
+type GrokImagineType = 'image' | 'video';
+type ExpectedMediaKind = 'any' | 'image' | 'video' | 'audio';
+
 export type WebSdkToolConfig = {
   appId: string;
   providerName?: string;
@@ -227,6 +230,31 @@ const isTabBusyBrowserError = (message: string): boolean =>
     message
   );
 
+const formatWebSdkTargetForLog = (target: Target): string => {
+  const tabId = target.tabId !== undefined ? String(target.tabId) : 'unknown';
+  const windowId = target.windowId || 'unknown';
+  const appId = target.appId || 'unknown';
+  return `tabId=${tabId} windowId=${windowId} appId=${appId}`;
+};
+
+const logWebSdkContention = (params: {
+  phase: string;
+  reasonPrefix: string;
+  target: Target;
+  message: string;
+  context?: string;
+}): void => {
+  const message = params.message.trim();
+  if (!message) return;
+  if (!isTabBusyBrowserError(message) && !isTransientBrowserTransportError(message)) return;
+  const suffix = params.context ? ` ${params.context}` : '';
+  console.warn(
+    `[WebSdkContention] phase=${params.phase} reason="${params.reasonPrefix}" ${formatWebSdkTargetForLog(
+      params.target
+    )} error="${message}"${suffix}`
+  );
+};
+
 const DEFAULT_TYPE_TIMEOUT_MS = 40_000;
 const MAX_TYPE_CHUNK_CHARS = 320;
 const MAX_PROMPT_SUBMIT_MS = 75_000;
@@ -260,6 +288,59 @@ const parsePromptFromInput = (input: Record<string, unknown>): string =>
   toNonEmptyString(input.message) ||
   toNonEmptyString(input.query) ||
   '';
+
+const parseOptionalBoolean = (value: unknown): boolean | undefined => {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) {
+      return undefined;
+    }
+    if (normalized === 'true' || normalized === '1' || normalized === 'yes') {
+      return true;
+    }
+    if (normalized === 'false' || normalized === '0' || normalized === 'no') {
+      return false;
+    }
+  }
+  return undefined;
+};
+
+const parseTimeoutMs = (
+  value: unknown,
+  bounds: { min: number; max: number }
+): number | undefined => {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Number(value.trim())
+        : Number.NaN;
+  if (!Number.isFinite(parsed)) {
+    return undefined;
+  }
+  const normalized = Math.floor(parsed);
+  if (normalized < bounds.min || normalized > bounds.max) {
+    return undefined;
+  }
+  return normalized;
+};
+
+const normalizeGrokImagineTypeHint = (value: unknown): GrokImagineType | undefined => {
+  const text = toNonEmptyString(value)?.toLowerCase();
+  if (!text) {
+    return undefined;
+  }
+  if (text === 'video' || text.includes('video') || text.includes('animate')) {
+    return 'video';
+  }
+  if (text === 'image' || text.includes('image') || text.includes('photo') || text.includes('still')) {
+    return 'image';
+  }
+  return undefined;
+};
 
 const parseFileAssetPathsFromInput = (input: Record<string, unknown>): string[] => {
   const aliases = [
@@ -343,7 +424,17 @@ const waitForNavigatedHttpUrl = async (
       },
       `${reasonPrefix}: inspect current url`,
       8_000
-    ).catch(() => ({}));
+    ).catch(error => {
+      const message = error instanceof Error ? error.message : String(error || '');
+      logWebSdkContention({
+        phase: 'waitForNavigatedHttpUrl:execute_javascript',
+        reasonPrefix,
+        target,
+        message,
+        context: `attempt=${attempts}`,
+      });
+      return {};
+    });
     const jsPayload = jsResult?.returnValue ?? jsResult?.result ?? jsResult;
     let currentUrl = extractUrlFromPayload(jsPayload);
     if (!currentUrl && attempts % 4 === 0) {
@@ -353,7 +444,17 @@ const waitForNavigatedHttpUrl = async (
         { ...toTargetArgs(target) },
         `${reasonPrefix}: inspect current url fallback`,
         12_000
-      ).catch(() => ({}));
+      ).catch(error => {
+        const message = error instanceof Error ? error.message : String(error || '');
+        logWebSdkContention({
+          phase: 'waitForNavigatedHttpUrl:view',
+          reasonPrefix,
+          target,
+          message,
+          context: `attempt=${attempts}`,
+        });
+        return {};
+      });
       currentUrl = extractUrlFromPayload(viewed);
     }
     if (currentUrl && /^https?:\/\//i.test(currentUrl)) {
@@ -527,6 +628,13 @@ const ensureTargetTabAvailable = async (
     return target;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || '');
+    logWebSdkContention({
+      phase: 'ensureTargetTabAvailable:view',
+      reasonPrefix,
+      target,
+      message,
+      context: `url="${url}"`,
+    });
     if (!isMissingTabError(message)) {
       return target;
     }
@@ -559,11 +667,16 @@ const focusComposer = async (
     const editable = (el) => {
       try {
         if (!(el instanceof HTMLElement)) return false;
-        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLTextAreaElement) {
+          if (el.disabled || el.readOnly) return false;
+          return true;
+        }
         if (el instanceof HTMLInputElement) {
+          if (el.disabled || el.readOnly) return false;
           const type = String(el.type || 'text').toLowerCase();
           return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden'].includes(type);
         }
+        if (el.getAttribute('aria-disabled') === 'true') return false;
         if (el.isContentEditable) return true;
         const role = String(el.getAttribute('role') || '').toLowerCase();
         return role === 'textbox';
@@ -665,7 +778,16 @@ const focusComposer = async (
       clickType: 'left',
     },
     `${reasonPrefix}: focus composer`
-  ).catch(() => null);
+  ).catch(error => {
+    const message = error instanceof Error ? error.message : String(error || '');
+    logWebSdkContention({
+      phase: 'focusComposer:click',
+      reasonPrefix,
+      target,
+      message,
+    });
+    return null;
+  });
   return {
     focused: true,
     selector: toNonEmptyString(result.selector),
@@ -904,7 +1026,14 @@ const sendPrompt = async (
     if (await wasPromptAlreadySubmitted()) {
       return;
     }
-    throw retryError;
+    const message = retryError instanceof Error ? retryError.message : String(retryError || '');
+    if (!isSafeRetryError(message)) {
+      throw retryError;
+    }
+    if (await typeWithKnownSelectors(`${reasonPrefix}: type+submit final fallback`)) {
+      return;
+    }
+    await typeWithActiveElement(`${reasonPrefix}: type+submit final fallback`);
   }
 };
 
@@ -1075,12 +1204,27 @@ const uploadFiles = async (
   const uploadActivatorSelectors = [
     'button[aria-label*="upload" i]',
     'button[aria-label*="attach" i]',
+    'button[aria-label*="file" i]',
+    'button[aria-label*="image" i]',
+    'button[aria-label*="photo" i]',
+    'button[aria-label*="plus" i]',
     '[role="button"][aria-label*="upload" i]',
     '[role="button"][aria-label*="attach" i]',
+    '[role="button"][aria-label*="file" i]',
+    '[role="button"][aria-label*="image" i]',
+    '[role="button"][aria-label*="photo" i]',
+    '[role="button"][aria-label*="plus" i]',
     'button[title*="upload" i]',
     'button[title*="attach" i]',
+    'button[title*="file" i]',
     '[data-testid*="upload" i]',
     '[data-testid*="attach" i]',
+    'button[data-testid*="upload" i]',
+    'button[data-testid*="attach" i]',
+    'button[data-testid*="file" i]',
+    '[data-testid*="file" i]',
+    '[data-testid*="paperclip" i]',
+    '[data-testid*="composer-plus" i]',
   ];
   const attached: string[] = [];
   for (const filePath of files) {
@@ -1089,14 +1233,23 @@ const uploadFiles = async (
       new Set([
         selector,
         'input[type="file"]',
+        'input[type="file"][multiple]',
+        'input[type="file"][accept*="image" i]',
+        'input[type="file"][accept*="video" i]',
+        'input[type="file"][accept*="audio" i]',
         'input[accept*="image" i]',
         'input[accept*="video" i]',
         'input[accept*="audio" i]',
+        'form input[type="file"]',
+        '[data-testid*="upload" i] input[type="file"]',
+        '[data-testid*="attach" i] input[type="file"]',
+        '[data-testid*="file" i] input[type="file"]',
       ])
     );
     let uploaded = false;
     try {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      const maxAttempts = Math.max(3, candidateSelectors.length);
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const attemptSelector =
           candidateSelectors[Math.min(attempt, candidateSelectors.length - 1)];
         try {
@@ -1186,11 +1339,16 @@ const waitForComposerReadyAfterUpload = async (
     const isEditable = (el) => {
       try {
         if (!(el instanceof HTMLElement)) return false;
-        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLTextAreaElement) {
+          if (el.disabled || el.readOnly) return false;
+          return true;
+        }
         if (el instanceof HTMLInputElement) {
+          if (el.disabled || el.readOnly) return false;
           const type = String(el.type || 'text').toLowerCase();
           return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden'].includes(type);
         }
+        if (el.getAttribute('aria-disabled') === 'true') return false;
         if (el.isContentEditable) return true;
         const role = String(el.getAttribute('role') || '').toLowerCase();
         return role === 'textbox';
@@ -1261,11 +1419,16 @@ const ensureComposerFocused = async (
     const isEditable = (el) => {
       try {
         if (!(el instanceof HTMLElement)) return false;
-        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLTextAreaElement) {
+          if (el.disabled || el.readOnly) return false;
+          return true;
+        }
         if (el instanceof HTMLInputElement) {
+          if (el.disabled || el.readOnly) return false;
           const type = String(el.type || 'text').toLowerCase();
           return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden'].includes(type);
         }
+        if (el.getAttribute('aria-disabled') === 'true') return false;
         if (el.isContentEditable) return true;
         const role = String(el.getAttribute('role') || '').toLowerCase();
         return role === 'textbox';
@@ -1666,6 +1829,174 @@ const inferExtensionFromUrl = (url: string): string => {
   }
 };
 
+const VIDEO_EXT_PATTERN = /\.(mp4|mov|webm|m4v)(?:$|[?#])/i;
+const IMAGE_EXT_PATTERN = /\.(png|jpe?g|webp|gif|bmp|svg)(?:$|[?#])/i;
+const AUDIO_EXT_PATTERN = /\.(mp3|wav|ogg|m4a|aac|flac)(?:$|[?#])/i;
+const MIN_DOWNLOADED_AUDIO_BYTES = 12 * 1024;
+const MIN_DOWNLOADED_IMAGE_BYTES = 4 * 1024;
+const MIN_DOWNLOADED_VIDEO_BYTES = 80 * 1024;
+const MIN_DOWNLOADED_GENERIC_BYTES = 1024;
+
+const readFileHeader = (filePath: string, bytes = 16): Buffer | null => {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) {
+      return null;
+    }
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size <= 0) {
+      return null;
+    }
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const size = Math.min(bytes, Math.max(1, stat.size));
+      const buffer = Buffer.alloc(size);
+      fs.readSync(fd, buffer, 0, size, 0);
+      return buffer;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+};
+
+const hasVideoFileSignature = (filePath: string): boolean => {
+  const header = readFileHeader(filePath, 16);
+  if (!header || header.length < 4) {
+    return false;
+  }
+  // Matroska/WebM EBML header.
+  const ebmlMagic = header.length >= 4 && header.readUInt32BE(0) === 0x1a45dfa3;
+  if (ebmlMagic) {
+    return true;
+  }
+  // MP4/MOV family typically has "ftyp" at bytes 4..7.
+  if (header.length >= 8) {
+    const boxType = header.subarray(4, 8).toString('ascii').toLowerCase();
+    if (boxType === 'ftyp') {
+      return true;
+    }
+  }
+  return false;
+};
+
+const hasImageFileSignature = (filePath: string): boolean => {
+  const header = readFileHeader(filePath, 12);
+  if (!header || header.length < 4) {
+    return false;
+  }
+  const startsWith = (bytes: number[]) =>
+    bytes.every((value, index) => header[index] === value);
+
+  // PNG / JPEG / GIF
+  if (startsWith([0x89, 0x50, 0x4e, 0x47])) return true;
+  if (startsWith([0xff, 0xd8, 0xff])) return true;
+  if (startsWith([0x47, 0x49, 0x46, 0x38])) return true;
+  // WebP (RIFF....WEBP)
+  if (
+    header.length >= 12 &&
+    header.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    header.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const hasAudioFileSignature = (filePath: string): boolean => {
+  const header = readFileHeader(filePath, 12);
+  if (!header || header.length < 3) {
+    return false;
+  }
+  // MP3 ID3 or frame sync, WAV RIFF, OGG, M4A/MP4 family ftyp.
+  if (header.subarray(0, 3).toString('ascii') === 'ID3') return true;
+  if (header.length >= 2 && header[0] === 0xff && (header[1] & 0xe0) === 0xe0) return true;
+  if (header.length >= 4 && header.subarray(0, 4).toString('ascii') === 'OggS') return true;
+  if (
+    header.length >= 12 &&
+    header.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    header.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return true;
+  }
+  if (header.length >= 8 && header.subarray(4, 8).toString('ascii').toLowerCase() === 'ftyp') {
+    return true;
+  }
+  return false;
+};
+
+const matchesExpectedMediaKind = (filePath: string, expected: ExpectedMediaKind): boolean => {
+  if (expected === 'any') {
+    return true;
+  }
+  if (!filePath) {
+    return false;
+  }
+  if (expected === 'video') {
+    return VIDEO_EXT_PATTERN.test(filePath) || hasVideoFileSignature(filePath);
+  }
+  if (expected === 'image') {
+    return IMAGE_EXT_PATTERN.test(filePath) || hasImageFileSignature(filePath);
+  }
+  if (expected === 'audio') {
+    return AUDIO_EXT_PATTERN.test(filePath) || hasAudioFileSignature(filePath);
+  }
+  return false;
+};
+
+const getDownloadedFileSize = (filePath: string): number | null => {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) {
+      return null;
+    }
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      return null;
+    }
+    return stat.size;
+  } catch {
+    return null;
+  }
+};
+
+const resolveDetectedMediaKind = (filePath: string): ExpectedMediaKind | 'unknown' => {
+  if (matchesExpectedMediaKind(filePath, 'audio')) {
+    return 'audio';
+  }
+  if (matchesExpectedMediaKind(filePath, 'video')) {
+    return 'video';
+  }
+  if (matchesExpectedMediaKind(filePath, 'image')) {
+    return 'image';
+  }
+  return 'unknown';
+};
+
+const hasMinimumDownloadedMediaSize = (
+  filePath: string,
+  expected: ExpectedMediaKind
+): boolean => {
+  const size = getDownloadedFileSize(filePath);
+  if (size === null) {
+    return false;
+  }
+
+  const effectiveKind =
+    expected === 'any'
+      ? resolveDetectedMediaKind(filePath)
+      : (expected as ExpectedMediaKind | 'unknown');
+  if (effectiveKind === 'audio') {
+    return size >= MIN_DOWNLOADED_AUDIO_BYTES;
+  }
+  if (effectiveKind === 'video') {
+    return size >= MIN_DOWNLOADED_VIDEO_BYTES;
+  }
+  if (effectiveKind === 'image') {
+    return size >= MIN_DOWNLOADED_IMAGE_BYTES;
+  }
+  return size >= MIN_DOWNLOADED_GENERIC_BYTES;
+};
+
 const looksLikeHtmlDownload = (filePath: string): boolean => {
   try {
     if (!filePath || !fs.existsSync(filePath)) return false;
@@ -1705,10 +2036,22 @@ const downloadUrls = async (
   target: Target,
   urls: string[],
   reasonPrefix: string,
-  maxDownloads = 3
+  maxDownloads = 3,
+  options?: {
+    expectedMediaKind?: ExpectedMediaKind;
+    downloadStartTimeoutMs?: number;
+    downloadProgressTimeoutMs?: number;
+  }
 ): Promise<string[]> => {
-  const downloadStartTimeoutMs = 60_000;
-  const downloadProgressTimeoutMs = 45_000;
+  const downloadStartTimeoutMs =
+    options?.downloadStartTimeoutMs && options.downloadStartTimeoutMs > 0
+      ? options.downloadStartTimeoutMs
+      : 60_000;
+  const downloadProgressTimeoutMs =
+    options?.downloadProgressTimeoutMs && options.downloadProgressTimeoutMs > 0
+      ? options.downloadProgressTimeoutMs
+      : 45_000;
+  const expectedMediaKind = options?.expectedMediaKind || 'any';
   const attachments: string[] = [];
   const unique = Array.from(new Set(urls)).slice(0, maxDownloads);
   for (let index = 0; index < unique.length; index += 1) {
@@ -1728,7 +2071,11 @@ const downloadUrls = async (
       );
       const directPath = resolveFilePath(started);
       if (directPath) {
-        if (!looksLikeHtmlDownload(directPath)) {
+        if (
+          !looksLikeHtmlDownload(directPath) &&
+          matchesExpectedMediaKind(directPath, expectedMediaKind) &&
+          hasMinimumDownloadedMediaSize(directPath, expectedMediaKind)
+        ) {
           attachments.push(directPath);
         }
         continue;
@@ -1750,7 +2097,11 @@ const downloadUrls = async (
           toNonEmptyString(progress?.status) || toNonEmptyString(progress?._meta?.status);
         const filePath = resolveFilePath(progress);
         if (status === 'completed' && filePath) {
-          if (!looksLikeHtmlDownload(filePath)) {
+          if (
+            !looksLikeHtmlDownload(filePath) &&
+            matchesExpectedMediaKind(filePath, expectedMediaKind) &&
+            hasMinimumDownloadedMediaSize(filePath, expectedMediaKind)
+          ) {
             attachments.push(filePath);
           }
           break;
@@ -1767,7 +2118,7 @@ const downloadUrls = async (
 };
 
 const MEDIA_PROMPT_PATTERN =
-  /\b(image|photo|picture|edit|render|generate|illustration|transparent|video|clip|animate|animation|audio|music|song|voice|soundtrack)\b/i;
+  /\b(imagine|image|photo|picture|edit|render|generate|illustration|transparent|video|clip|animate|animation|audio|music|song|voice|soundtrack)\b/i;
 
 const looksLikeMediaPrompt = (prompt: string): boolean => MEDIA_PROMPT_PATTERN.test(prompt);
 
@@ -2119,10 +2470,46 @@ const ensureChatgptImagesMode = async (
   await runtime.sleep(600);
 };
 
-type GrokImagineType = 'image' | 'video';
-
 const inferGrokImagineType = (prompt: string): GrokImagineType =>
   /\b(video|animate|animation|clip|cinematic|motion)\b/i.test(prompt) ? 'video' : 'image';
+
+const resolveGrokImagineType = (
+  input: Record<string, unknown>,
+  prompt: string,
+  fallbackHint?: GrokImagineType
+): GrokImagineType =>
+  fallbackHint ||
+  normalizeGrokImagineTypeHint(input.imagineType) ||
+  normalizeGrokImagineTypeHint(input.mediaType) ||
+  normalizeGrokImagineTypeHint(input.outputType) ||
+  inferGrokImagineType(prompt);
+
+const resolveGenerationTimeoutMs = (
+  input: Record<string, unknown>,
+  imagineType: GrokImagineType
+): number => {
+  const explicit = parseTimeoutMs(input.generationTimeoutMs, { min: 5_000, max: 900_000 });
+  if (explicit) {
+    return explicit;
+  }
+  return imagineType === 'video' ? 120_000 : 60_000;
+};
+
+const resolveDownloadResultTimeoutMs = (
+  input: Record<string, unknown>,
+  generationTimeoutMs: number,
+  imagineType: GrokImagineType
+): number => {
+  const explicit = parseTimeoutMs(input.downloadResultTimeoutMs, { min: 5_000, max: 900_000 });
+  if (explicit) {
+    return explicit;
+  }
+  const defaultCap = imagineType === 'video' ? 120_000 : 90_000;
+  return Math.max(5_000, Math.min(generationTimeoutMs, defaultCap));
+};
+
+const resolveDownloadResultEnabled = (input: Record<string, unknown>): boolean =>
+  parseOptionalBoolean(input.downloadResult) !== false;
 
 const normalizeGrokImaginePrompt = (prompt: string): string => {
   const trimmed = String(prompt || '').trim();
@@ -2152,7 +2539,6 @@ const pickBestGrokMediaUrls = (urls: string[], imagineType: GrokImagineType): st
 
   if (imagineType === 'video') {
     if (videoUrls.length > 0) return [videoUrls[0]];
-    if (imageUrls.length > 0) return [imageUrls[0]];
     return [];
   }
   if (imageUrls.length > 0) return [imageUrls[0]];
@@ -2298,9 +2684,6 @@ const waitForGrokImagineResult = async (
   baselineUrls: Set<string>,
   timeoutMs = 120_000
 ): Promise<{ response: string; urls: string[] }> => {
-  const isLikelyImageUrl = (rawUrl: string): boolean =>
-    /\.(png|jpe?g|webp|gif|bmp|svg)(\?|#|$)/i.test(rawUrl) ||
-    /\/generated\/.+\/image(\?|#|$|\/)/i.test(rawUrl);
   const isDesiredUrlForImagine = (
     rawUrl: string,
     tag: string | undefined,
@@ -2325,10 +2708,8 @@ const waitForGrokImagineResult = async (
 
   const deadline = Date.now() + Math.max(1_000, timeoutMs);
   const inProgressWindowDeadline = Date.now() + 30_000;
-  const videoPreferenceDeadline = Date.now() + 45_000;
   let generationSeenInProgress = false;
   let lastDesiredUrl = '';
-  let lastImageFallbackUrl = '';
   let lastStatusText = '';
 
   const script = `(() => {
@@ -2481,6 +2862,13 @@ const waitForGrokImagineResult = async (
         12_000
       ).catch(error => {
         const message = error instanceof Error ? error.message : String(error || '');
+        logWebSdkContention({
+          phase: 'waitForGrokImagineResult:readObserverUrls',
+          reasonPrefix,
+          target,
+          message,
+          context: `imagineType=${imagineType}`,
+        });
         if (isTabBusyBrowserError(message) || isTransientBrowserTransportError(message)) {
           return {};
         }
@@ -2508,6 +2896,13 @@ const waitForGrokImagineResult = async (
         20_000
       ).catch(error => {
         const message = error instanceof Error ? error.message : String(error || '');
+        logWebSdkContention({
+          phase: 'waitForGrokImagineResult:checkStatus',
+          reasonPrefix,
+          target,
+          message,
+          context: `imagineType=${imagineType} iteration=${iteration}`,
+        });
         if (isTabBusyBrowserError(message) || isTransientBrowserTransportError(message)) {
           return {};
         }
@@ -2553,26 +2948,6 @@ const waitForGrokImagineResult = async (
           lastDesiredUrl = candidate.url;
           return { response: lastStatusText, urls: [candidate.url] };
         }
-
-        if (imagineType === 'video' && Date.now() >= videoPreferenceDeadline) {
-          for (const freshUrl of observerUrls) {
-            if (baselineUrls.has(freshUrl)) continue;
-            if (!isLikelyImageUrl(freshUrl)) continue;
-            lastImageFallbackUrl = freshUrl;
-            break;
-          }
-          if (!lastImageFallbackUrl) {
-            for (const candidate of candidates) {
-              if (baselineUrls.has(candidate.url)) continue;
-              if (!isLikelyImageUrl(candidate.url)) continue;
-              lastImageFallbackUrl = candidate.url;
-              break;
-            }
-          }
-          if (lastImageFallbackUrl) {
-            return { response: lastStatusText, urls: [lastImageFallbackUrl] };
-          }
-        }
       }
 
       if (iteration % 4 === 0) {
@@ -2582,14 +2957,6 @@ const waitForGrokImagineResult = async (
           if (!isDesiredUrlForImagine(freshUrl, undefined, imagineType)) continue;
           lastDesiredUrl = freshUrl;
           break;
-        }
-        if (imagineType === 'video' && Date.now() >= videoPreferenceDeadline) {
-          for (const freshUrl of observerUrls) {
-            if (baselineUrls.has(freshUrl)) continue;
-            if (!isLikelyImageUrl(freshUrl)) continue;
-            lastImageFallbackUrl = freshUrl;
-            break;
-          }
         }
       }
 
@@ -2615,12 +2982,22 @@ const waitForGrokImagineResult = async (
       },
       `${reasonPrefix}: cleanup grok media observer`,
       12_000
-    ).catch(() => null);
+    ).catch(error => {
+      const message = error instanceof Error ? error.message : String(error || '');
+      logWebSdkContention({
+        phase: 'waitForGrokImagineResult:cleanupObserver',
+        reasonPrefix,
+        target,
+        message,
+        context: `imagineType=${imagineType}`,
+      });
+      return null;
+    });
   }
 
   return {
     response: lastStatusText,
-    urls: lastDesiredUrl ? [lastDesiredUrl] : lastImageFallbackUrl ? [lastImageFallbackUrl] : [],
+    urls: lastDesiredUrl ? [lastDesiredUrl] : [],
   };
 };
 
@@ -3199,6 +3576,21 @@ const loginWithGoogleFirstEmail = async (
   return { response: `Logged in with Google account: ${chosenEmail || 'first account'}` };
 };
 
+const normalizeActionAlias = (
+  action: string
+): { normalizedAction: string; forcedImagineType?: GrokImagineType } => {
+  if (action === 'generate_video') {
+    return { normalizedAction: 'imagine', forcedImagineType: 'video' };
+  }
+  if (action === 'generate_image') {
+    return { normalizedAction: 'imagine', forcedImagineType: 'image' };
+  }
+  if (action === 'ask' || action === 'submit_prompt') {
+    return { normalizedAction: 'send_message' };
+  }
+  return { normalizedAction: action };
+};
+
 export const runWebSdkAction = async (
   context: WebSdkActionContext,
   runtime: RuntimeFns,
@@ -3206,6 +3598,19 @@ export const runWebSdkAction = async (
 ): Promise<WebSdkActionResult> => {
   const prompt = parsePromptFromInput(context.input);
   const fileAssetPaths = parseFileAssetPathsFromInput(context.input);
+  const actionAlias = normalizeActionAlias(context.action);
+  const action = actionAlias.normalizedAction;
+  const grokImagineType =
+    config.appId === 'grok'
+      ? resolveGrokImagineType(context.input, prompt, actionAlias.forcedImagineType)
+      : 'image';
+  const generationTimeoutMs = resolveGenerationTimeoutMs(context.input, grokImagineType);
+  const downloadResultTimeoutMs = resolveDownloadResultTimeoutMs(
+    context.input,
+    generationTimeoutMs,
+    grokImagineType
+  );
+  const downloadResultEnabled = resolveDownloadResultEnabled(context.input);
   let target: Target = {
     tabId: toTabId(context.input.tabId),
     windowId: toWindowId(context.input.windowId),
@@ -3215,8 +3620,7 @@ export const runWebSdkAction = async (
   if (target.tabId === undefined) {
     target.windowId = undefined;
   }
-  const action = context.action;
-  const reasonPrefix = `${context.toolId}:${action}`;
+  const reasonPrefix = `${context.toolId}:${context.action}`;
 
   const openUrl = async (url: string): Promise<void> => {
     target = await ensureTab(runtime, target, url, reasonPrefix);
@@ -3397,7 +3801,11 @@ export const runWebSdkAction = async (
     const grokMediaIntent =
       action === 'imagine' ||
       fileAssetPaths.length > 0 ||
-      /\b(video|image|photo|picture|render|generate|animate|animation|clip)\b/i.test(prompt);
+      /^\/imagine\b/i.test(prompt) ||
+      Boolean(normalizeGrokImagineTypeHint(context.input.imagineType)) ||
+      /\b(imagine|video|image|photo|picture|render|generate|animate|animation|clip)\b/i.test(
+        prompt
+      );
     const grokDownloadMode = shouldDownload && config.appId === 'grok' && grokMediaIntent;
     const chatgptBaselineUrls = new Set<string>();
     const grokBaselineUrls = new Set<string>();
@@ -3548,9 +3956,9 @@ export const runWebSdkAction = async (
         runtime,
         target,
         reasonPrefix,
-        inferGrokImagineType(prompt),
+        grokImagineType,
         grokBaselineUrls,
-        fileAssetPaths.length > 0 ? 45_000 : 35_000
+        generationTimeoutMs
       );
     } else if (shouldDownload) {
       extracted = await extractReadyMedia(
@@ -3569,8 +3977,9 @@ export const runWebSdkAction = async (
         reasonPrefix
       );
     }
-    let attachments = shouldDownload
-      ? await downloadUrls(
+    let attachments =
+      shouldDownload && downloadResultEnabled
+        ? await downloadUrls(
           runtime,
           target,
           extracted.urls,
@@ -3580,17 +3989,56 @@ export const runWebSdkAction = async (
             config.appId === 'grok' ||
             config.appId === 'suno'
             ? 1
-            : 3
+            : 3,
+          {
+            expectedMediaKind:
+              config.appId === 'grok'
+                ? grokImagineType === 'video'
+                  ? 'video'
+                  : 'image'
+                : config.appId === 'suno'
+                  ? 'audio'
+                : 'any',
+            downloadProgressTimeoutMs: downloadResultTimeoutMs,
+          }
         )
-      : [];
+        : [];
     if (browserJsAllowed && grokDownloadMode && attachments.length === 0) {
       const fallbackUrls = pickBestGrokMediaUrls(
         await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(() => []),
-        inferGrokImagineType(prompt)
+        grokImagineType
       );
       if (fallbackUrls.length > 0) {
-        attachments = await downloadUrls(runtime, target, fallbackUrls, reasonPrefix, 1);
+        attachments = await downloadUrls(runtime, target, fallbackUrls, reasonPrefix, 1, {
+          expectedMediaKind: grokImagineType === 'video' ? 'video' : 'image',
+          downloadProgressTimeoutMs: downloadResultTimeoutMs,
+        });
       }
+    }
+    if (grokDownloadMode && grokImagineType === 'video' && attachments.length === 0) {
+      console.warn(
+        `[WebSdkContention] phase=runWebSdkAction:videoNotReady reason="${reasonPrefix}" ${formatWebSdkTargetForLog(
+          target
+        )} imagineType=${grokImagineType} extractedUrls=${extracted.urls.length} fallbackChecked=true`
+      );
+      return {
+        response:
+          (uploadedFiles.length > 0 ? `Uploaded ${uploadedFiles.length} file(s). ` : '') +
+          'Video generation did not produce a downloadable video yet.',
+        attachments: [],
+        error: 'video_not_ready',
+        ...targetToOutput(target, config.appId),
+      };
+    }
+    if (config.appId === 'suno' && shouldDownload && attachments.length === 0) {
+      return {
+        response:
+          (uploadedFiles.length > 0 ? `Uploaded ${uploadedFiles.length} file(s). ` : '') +
+          'Audio generation did not produce a valid downloadable audio file yet.',
+        attachments: [],
+        error: 'audio_not_ready',
+        ...targetToOutput(target, config.appId),
+      };
     }
     return {
       response:
@@ -3602,7 +4050,7 @@ export const runWebSdkAction = async (
   }
 
   if (action === 'imagine') {
-    const imagineType = config.appId === 'grok' ? inferGrokImagineType(prompt) : 'image';
+    const imagineType = config.appId === 'grok' ? grokImagineType : 'image';
     const login = await runCheckLogin(
       runtime,
       target,
@@ -3745,7 +4193,7 @@ export const runWebSdkAction = async (
             reasonPrefix,
             imagineType,
             grokBaselineUrls,
-            fileAssetPaths.length > 0 ? 45_000 : 35_000
+            generationTimeoutMs
           )
         : await extractReadyMedia(runtime, target, config.responseSelectors, reasonPrefix, 120_000)
       : await waitForReadyMediaWithoutBrowserJs(
@@ -3755,21 +4203,44 @@ export const runWebSdkAction = async (
           reasonPrefix,
           120_000
         );
-    let attachments = await downloadUrls(
-      runtime,
-      target,
-      extracted.urls,
-      reasonPrefix,
-      config.appId === 'grok' ? 1 : 3
-    );
+    let attachments =
+      downloadResultEnabled
+        ? await downloadUrls(runtime, target, extracted.urls, reasonPrefix, config.appId === 'grok' ? 1 : 3, {
+            expectedMediaKind:
+              config.appId === 'grok'
+                ? imagineType === 'video'
+                  ? 'video'
+                  : 'image'
+                : 'any',
+            downloadProgressTimeoutMs: downloadResultTimeoutMs,
+          })
+        : [];
     if (browserJsAllowed && config.appId === 'grok' && attachments.length === 0) {
       const fallbackUrls = pickBestGrokMediaUrls(
         await extractGrokMediaUrls(runtime, target, reasonPrefix).catch(() => []),
         imagineType
       );
       if (fallbackUrls.length > 0) {
-        attachments = await downloadUrls(runtime, target, fallbackUrls, reasonPrefix, 1);
+        attachments = await downloadUrls(runtime, target, fallbackUrls, reasonPrefix, 1, {
+          expectedMediaKind: imagineType === 'video' ? 'video' : 'image',
+          downloadProgressTimeoutMs: downloadResultTimeoutMs,
+        });
       }
+    }
+    if (config.appId === 'grok' && imagineType === 'video' && attachments.length === 0) {
+      console.warn(
+        `[WebSdkContention] phase=runWebSdkAction:imagineVideoNotReady reason="${reasonPrefix}" ${formatWebSdkTargetForLog(
+          target
+        )} imagineType=${imagineType} extractedUrls=${extracted.urls.length} fallbackChecked=true`
+      );
+      return {
+        response:
+          (uploadedFiles.length > 0 ? `Uploaded ${uploadedFiles.length} file(s). ` : '') +
+          'Video generation did not produce a downloadable video yet.',
+        attachments: [],
+        error: 'video_not_ready',
+        ...targetToOutput(target, config.appId),
+      };
     }
     return {
       response:
@@ -3797,8 +4268,20 @@ export const runWebSdkAction = async (
         config.appId === 'grok' ||
         config.appId === 'suno'
         ? 1
-        : 3
+        : 3,
+      {
+        expectedMediaKind: config.appId === 'suno' ? 'audio' : 'any',
+      }
     );
+    if (config.appId === 'suno' && attachments.length === 0) {
+      return {
+        response: extracted.response || 'Audio is not ready yet.',
+        attachments: [],
+        error: 'audio_not_ready',
+        ready: false,
+        ...targetToOutput(target, config.appId),
+      };
+    }
     return {
       response: extracted.response || 'Checked current result.',
       attachments,
@@ -3827,4 +4310,12 @@ export const runWebSdkAction = async (
     attachments: [],
     ...targetToOutput(target, config.appId),
   };
+};
+
+export const __webActionsTestUtils = {
+  inferGrokImagineType,
+  resolveGrokImagineType,
+  pickBestGrokMediaUrls,
+  resolveGenerationTimeoutMs,
+  resolveDownloadResultTimeoutMs,
 };

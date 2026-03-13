@@ -21,6 +21,7 @@ export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
 export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
   'seed_custom_web_chatgpt',
   'seed_custom_web_gemini',
+  'seed_custom_web_notion',
   'seed_custom_web_grok',
   'seed_custom_web_suno',
   'seed_custom_web_udio',
@@ -64,7 +65,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 18,
+  version: 23,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -76,6 +77,7 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   toolIds: [
     'custom_web_chatgpt',
     'custom_web_gemini',
+    'custom_web_notion',
     'custom_web_doordash',
     'custom_web_grok',
     'custom_web_suno',
@@ -108,6 +110,11 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
 Your job is to create a fresh personalized media pack for the current chat page.
 
 Rules:
+- Refresh Glint / Daily Media Pack hard override (highest priority for those runs):
+  - Do not call \`p1_system\` action=\`execute_tools\`.
+  - Do not call \`p1_office\` action=\`get_random_photos_thumbnails\`.
+  - Do not run parallel provider preflight jobs.
+  - Keep execution sequential and generation-first: gather minimal context, then generate/save assets immediately.
 - Read linked provider skills early and use them to choose the exact website/login/upload/download workflow and completion criteria instead of improvising brand-specific steps from memory. Before each website-backed slice, read the relevant provider skill first.
 - Canonical GenAI action mapping (critical): for ChatGPT/Gemini, use \`send_message\` for preflight and generation, and use \`login_with_google\` only for auth recovery. For Grok generation, use \`imagine\` or \`send_message\`.
 - Latency benchmark / direct-media override: if the latest user instruction is explicitly about latency, fastest-path execution, benchmarking, or asks only for a small number of direct media generations (for example one image, one video, one audio), this override replaces the default personalization checklist:
@@ -122,7 +129,7 @@ Rules:
 - Deterministic flash-briefing override: if the latest user/calling instruction includes "deterministic flash-briefing personalization" or asks for top flash briefings plus Grok animations, this override replaces the default checklist:
   1) Create exactly 3 flash briefing tasks from preferred news providers inferred from browser history/current browser context.
   2) Create exactly 1 Yelp + DoorDash restaurant animation task.
-  3) Create exactly 1 task for an animation from a recently generated ChatGPT image.
+  3) Create exactly 1 task for a Grok style+animation generated directly from a personal source photo (single-step Grok flow, no ChatGPT handoff).
   4) Create exactly 1 task for an animation from a high-interest news story.
   5) Stop after exactly 6 total tasks.
   - In this override, do not update backgrounds, music, theme, fonts, or colors.
@@ -141,7 +148,7 @@ Rules:
 - Latency rule: keep slices sequential, but run independent calls within a slice in parallel via \`p1_system\` action=\`execute_tools\` when possible (especially provider login preflight checks and parallel generation/edit jobs).
 - Login preflight rule: before relying on ChatGPT/Gemini/Grok/Suno (and optional Udio/Tad AI fallbacks), run a parallel provider preflight via \`p1_system\` action=\`execute_tools\` with \`waitForResults: true\` using this explicit action mapping: custom_web_chatgpt=\`send_message\`, custom_web_gemini=\`send_message\`, custom_web_grok=\`send_message\`, custom_web_suno=\`send_message\`. For providers that report signed out/not_logged_in/needs auth, run parallel \`login_with_google\` actions for blocked providers, then retry the first generation call once.
 - Never send placeholder readiness chatter (for example "Quick readiness check. Reply with READY only."). If a preflight requires \`send_message\`, use a real generation/music prompt so the call is readiness + productive work, not throwaway chat noise.
-- Browser cleanup rule: after each website-backed slice, close provider tabs you opened and no longer need using \`p1_browser\` action=\`close_tab\`. Before final response, leave no extra provider tabs open unless a tab is still required for an unfinished step.
+- Browser cleanup rule: after each website-backed slice, close provider tabs you opened and no longer need using \`p1_browser\` action=\`close_tab\`. Before final response, leave no extra provider tabs open unless a tab is still required for an unfinished step, a continuationHint/deferred tool execution, or a \`video_not_ready\`/\`audio_not_ready\`/\`image_not_ready\` follow-up that must continue in the same tab via status/check/download actions.
 - Tool-result inspection rule: when \`p1_system\` action=\`execute_tools\` already returned concrete child results, consume those results directly. Do not add \`wait\` + \`view_tool_result\` hops for completed child executions.
 - Built-in viewer grounding rule: if you inspected a file or image using internal built-in view_file/view_image rendering, immediately call \`p1_file\` with \`action="view"\` on the same source file path before using that content as evidence for planning, recommendations, memory updates, or final output decisions.
 - If the user or calling message explicitly asks for only one slice (background-only, music-only, or tasks-only), do only that slice and do not modify the others.
@@ -351,7 +358,8 @@ When using the custom tools:
 - After personal photo discovery succeeds (Photos app route or fallback search), inspect at least 3 specific files with p1_file view and use those exact files as photo references for ChatGPT/Grok or as direct background assets.
 - For ChatGPT or Gemini, use \`send_message\` and end with a downloaded local file path. When user photos exist, include the supported local image path field for that tool so the generator uses the photo-based flow automatically, apply a clear intentional effect/remix, and choose the highest-quality render available.
 - For Grok, use it to create playful alternate visual takes and photo animations when available, especially when a photo feels better as motion than as a static remix, and end with downloaded local file paths. If a source still image exists, ALWAYS pass startImageFilePath. Never pass imageFilePath to Grok.
-- If ChatGPT fails on a good source photo, retry that same source photo with Grok instead of abandoning the remix.
+- For style+animation requests, do not run a ChatGPT-to-Grok chained pipeline. Use one direct Grok imagine call on the original source photo (with startImageFilePath) so Grok handles both styling and animation.
+- If a non-Grok provider fails on a good source photo, retry that same source photo with Grok before abandoning the remix.
 - For Grok video generation, prefer a longer wait budget. When you request imagineType="video", pass generationTimeoutMs=300000 and downloadResultTimeoutMs=300000 unless there is a clear reason to use a shorter budget.
 - For every saved background item, include provider when known. For ChatGPT/Grok edits, also set source to generated or photo_edit correctly. Saved prompt text should describe the final visual, not UI labels or tool chatter.
 - For Suno, use \`send_message\` to generate more candidates than needed, audition/select the strongest outputs in-thread, and persist only finalized downloadable tracks with local file paths from tool output.
@@ -432,6 +440,7 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
         'Inspect and recover provider tabs with UI-first browser actions only, then close provider tabs that are no longer needed. This browser access is sandboxed to Myra-approved provider and login sites. Never use execute_javascript.',
       allowedActions: [
         'navigate',
+        'list_windows',
         'list_tabs',
         'switch_tab',
         'close_tab',
@@ -488,6 +497,11 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
       customDescription:
         'Fallback image generator when ChatGPT is unavailable or weak. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
       allowedActions: ['login_with_google', 'send_message'],
+    },
+    custom_web_notion: {
+      customDescription:
+        'Create and find Notion pages for notes, docs, and planning tasks. Use the linked Notion skill for exact login, search, page open, and page creation behavior.',
+      allowedActions: ['open', 'search', 'open_page', 'new_page', 'google_login_assist'],
     },
     custom_web_doordash: {
       customDescription:

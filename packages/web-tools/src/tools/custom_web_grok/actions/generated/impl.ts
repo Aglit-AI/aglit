@@ -27,9 +27,9 @@ export const runToolAction = async (
       ],
       responseSelectors: ['article', '[data-testid="message"]', 'main'],
       uploadSelector: 'input[type="file"]',
-      sendActions: ['send_message'],
-      uploadOnlyActions: [],
-      mediaActions: ['imagine'],
+      sendActions: ['send_message', 'ask', 'submit_prompt'],
+      uploadOnlyActions: ['upload_image'],
+      mediaActions: ['imagine', 'generate_image', 'generate_video'],
     }
   );
 };

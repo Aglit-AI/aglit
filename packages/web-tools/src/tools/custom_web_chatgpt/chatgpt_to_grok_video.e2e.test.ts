@@ -10,9 +10,8 @@ import {
 } from '../shared/genai-e2e-helpers.js';
 
 const harness = new TestHarness();
-const CHATGPT_TOOL_ID = 'custom_web_chatgpt';
 const GROK_TOOL_ID = 'custom_web_grok';
-const SESSION_ID = `chatgpt-to-grok-video-e2e-${Date.now().toString(36)}`;
+const SESSION_ID = `grok-style-animation-video-e2e-${Date.now().toString(36)}`;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -41,56 +40,20 @@ const firstExistingPath = (paths: unknown[]): string | undefined => {
 };
 
 async function main(): Promise<void> {
-  console.log('🧪 chatgpt_to_grok_video E2E');
+  console.log('🧪 grok style+animation video E2E');
   const available = await harness.ensureServerAvailable();
   if (!available) {
     throw new Error('Server not available. Start with pnpm run dev');
   }
 
   const agent = await harness.createTestAgent({
-    name: 'ChatGPT To Grok Video E2E',
-    toolIds: ['p1_custom', 'p1_browser', 'p1_system', CHATGPT_TOOL_ID, GROK_TOOL_ID],
+    name: 'Grok Style Animation Video E2E',
+    toolIds: ['p1_custom', 'p1_browser', 'p1_system', GROK_TOOL_ID],
   });
   const tabIds = new Set<string>();
   const sourceImagePath = resolveSourceImagePath();
 
   try {
-    const chatgptLogin = await invokeCustomTool({
-      harness,
-      agentId: agent.id,
-      sessionId: SESSION_ID,
-      toolId: CHATGPT_TOOL_ID,
-      payload: { action: 'login_with_google' },
-    });
-    trackTabId(tabIds, chatgptLogin);
-    assertStandardIds(chatgptLogin, 'chatgpt.login_with_google');
-
-    const chatgptEdit = await invokeCustomTool({
-      harness,
-      agentId: agent.id,
-      sessionId: SESSION_ID,
-      toolId: CHATGPT_TOOL_ID,
-      payload: {
-        action: 'send_message',
-        prompt:
-          'Edit this image into a clean icon with transparent background, smooth edges, and neon cyan fill. Return only the final edited image.',
-        fileAssetPaths: [sourceImagePath],
-        ...(chatgptLogin.tabId ? { tabId: chatgptLogin.tabId } : {}),
-      },
-    });
-    trackTabId(tabIds, chatgptEdit);
-    assertStandardIds(chatgptEdit, 'chatgpt.send_message');
-    if (chatgptEdit.error) {
-      throw new Error(`chatgpt edit returned error: ${JSON.stringify(chatgptEdit)}`);
-    }
-    if (!Array.isArray(chatgptEdit.attachments) || chatgptEdit.attachments.length === 0) {
-      throw new Error(`chatgpt edit missing downloaded image: ${JSON.stringify(chatgptEdit)}`);
-    }
-    const editedImagePath = firstExistingPath(chatgptEdit.attachments);
-    if (!editedImagePath) {
-      throw new Error(`chatgpt edit attachments missing on disk: ${JSON.stringify(chatgptEdit)}`);
-    }
-
     const grokLogin = await invokeCustomTool({
       harness,
       agentId: agent.id,
@@ -109,8 +72,9 @@ async function main(): Promise<void> {
       payload: {
         action: 'imagine',
         prompt:
-          'Use the provided start image exactly and create a short looping video with smooth cinematic motion and subtle glow.',
-        fileAssetPaths: [editedImagePath],
+          'Use the provided start image as the subject. First apply a strong stylized remix with bold color and clean composition, then animate it into a short seamless looping background video with gentle cinematic motion.',
+        startImageFilePath: sourceImagePath,
+        imagineType: 'video',
         ...(grokLogin.tabId ? { tabId: grokLogin.tabId } : {}),
       },
     });
@@ -127,9 +91,8 @@ async function main(): Promise<void> {
       throw new Error(`grok imagine attachments missing on disk: ${JSON.stringify(grokImagine)}`);
     }
 
-    console.log('✅ ChatGPT edit -> Grok video pipeline passed');
+    console.log('✅ Grok style+animation video pipeline passed');
     console.log(`   sourceImage=${sourceImagePath}`);
-    console.log(`   editedImage=${editedImagePath}`);
     console.log(`   video=${videoPath}`);
   } finally {
     await closeTrackedTabs({

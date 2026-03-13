@@ -455,8 +455,23 @@ const webToolExecutionState: WebToolExecutionState = {
 };
 let hasSeededExecutionStateFromInput = false;
 
+type BrowserToolLaneState = {
+  tail: Promise<void>;
+  cooldownUntilMs: number;
+};
+const browserToolLanes = new Map<string, BrowserToolLaneState>();
+
 const MAX_CHILD_TOOL_ERRORS = 8;
 const MAX_RECENT_TOOL_CALLS = 8;
+const BROWSER_LANE_DEFAULT_COOLDOWN_MS = 2_500;
+const BROWSER_LANE_MIN_COOLDOWN_MS = 1_200;
+const BROWSER_LANE_MAX_COOLDOWN_MS = 15_000;
+const BROWSER_LANE_TIMEOUT_PATTERN = /timeout after (\d+)ms/i;
+const BROWSER_LANE_CONTENTION_PATTERN =
+  /busy with another debugger operation|another debugger operation|debugger operation in progress|local sdk ipc timeout|native messaging timeout|timed out|connection closed/i;
+const BROWSER_LANE_DEBUG =
+  process.env.AGLIT_BROWSER_LANE_DEBUG === '1' ||
+  process.env.AGLIT_BROWSER_LANE_DEBUG === 'true';
 const TRACE_ARG_KEYS = [
   'action',
   'windowId',
@@ -487,6 +502,75 @@ const toNonEmptyIdentifier = (value: unknown): string | undefined => {
     return String(Math.trunc(value));
   }
   return undefined;
+};
+
+const buildBrowserToolLaneKey = (sessionId: string, args: Record<string, unknown>): string => {
+  const tabId = toNonEmptyIdentifier(args.tabId);
+  if (tabId) return `${sessionId}:tab:${tabId}`;
+  const windowId = toNonEmptyIdentifier(args.windowId);
+  if (windowId) return `${sessionId}:window:${windowId}`;
+  return `${sessionId}:global`;
+};
+
+const acquireBrowserToolLane = async (
+  laneKey: string,
+  context?: { toolName?: string; action?: string; sessionId?: string }
+): Promise<{ lane: BrowserToolLaneState; release: () => void }> => {
+  const lane = browserToolLanes.get(laneKey) ?? {
+    tail: Promise.resolve(),
+    cooldownUntilMs: 0,
+  };
+  browserToolLanes.set(laneKey, lane);
+
+  const prior = lane.tail.catch(() => undefined);
+  let released = false;
+  let release!: () => void;
+  lane.tail = new Promise<void>(resolve => {
+    release = () => {
+      if (released) return;
+      released = true;
+      resolve();
+    };
+  });
+
+  const queuedAtMs = Date.now();
+  await prior;
+  const queueWaitMs = Date.now() - queuedAtMs;
+  if (queueWaitMs >= 150 || BROWSER_LANE_DEBUG) {
+    console.warn(
+      `[WebToolRuntime] browser_lane_acquired lane=${laneKey} waitMs=${queueWaitMs} tool=${
+        context?.toolName || 'unknown'
+      } action=${context?.action || 'unknown'} session=${context?.sessionId || 'unknown'}`
+    );
+  }
+  const cooldownWaitMs = lane.cooldownUntilMs - Date.now();
+  if (cooldownWaitMs > 0) {
+    console.warn(
+      `[WebToolRuntime] browser_lane_cooldown_wait lane=${laneKey} waitMs=${cooldownWaitMs} tool=${
+        context?.toolName || 'unknown'
+      } action=${context?.action || 'unknown'} session=${context?.sessionId || 'unknown'}`
+    );
+    await sleep(cooldownWaitMs);
+  }
+
+  return { lane, release };
+};
+
+const applyBrowserToolLaneCooldown = (
+  lane: BrowserToolLaneState,
+  errorMessage: string
+): number | null => {
+  if (!BROWSER_LANE_CONTENTION_PATTERN.test(errorMessage)) {
+    return null;
+  }
+  const timeoutMatch = errorMessage.match(BROWSER_LANE_TIMEOUT_PATTERN);
+  const timeoutMs = timeoutMatch ? Number(timeoutMatch[1]) : Number.NaN;
+  const derivedCooldownMs = Number.isFinite(timeoutMs)
+    ? Math.max(BROWSER_LANE_MIN_COOLDOWN_MS, Math.floor(timeoutMs * 0.35))
+    : BROWSER_LANE_DEFAULT_COOLDOWN_MS;
+  const cooldownMs = Math.min(BROWSER_LANE_MAX_COOLDOWN_MS, derivedCooldownMs);
+  lane.cooldownUntilMs = Math.max(lane.cooldownUntilMs, Date.now() + cooldownMs);
+  return cooldownMs;
 };
 
 const deriveCustomToolIdFromCwd = (): string | undefined => {
@@ -1409,6 +1493,11 @@ export const resolveAgentId = (): string => {
   return 'root-agent';
 };
 
+const resolveAssetAgentId = (): string =>
+  toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
+  toNonEmptyString(process.env.AGENT_ID) ||
+  'root-agent';
+
 const resolveBrowserProfileId = (): string | undefined => {
   return (
     toNonEmptyString(process.env.AGLIT_BROWSER_PROFILE_ID) ||
@@ -1656,6 +1745,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // This intentionally bypasses delegated agent restrictions for shared web flows.
   const agentId = 'root-agent';
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
+  const assetAgentId = request.agentId || resolveAssetAgentId();
   const parentReason = resolveParentToolReason();
   // Child calls from custom tools should stay internal by default so approval/chat UX
   // behaves like a single custom-tool action unless explicitly overridden.
@@ -1668,6 +1758,13 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Web/action tools should avoid stealing user focus by default.
   // Callers can override by explicitly setting openInBackground/background/active.
   if (request.toolName === 'p1_browser') {
+    if (!toNonEmptyString(requestArgs.assetAgentId)) {
+      requestArgs.assetAgentId = assetAgentId;
+    }
+    if (!toNonEmptyString(requestArgs.assetSessionId)) {
+      requestArgs.assetSessionId = sessionId;
+    }
+
     const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
     const inheritedBrowserProfileId = resolveBrowserProfileId();
     if (!toNonEmptyString(requestArgs.browserProfileId) && inheritedBrowserProfileId) {
@@ -1776,9 +1873,22 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const windowIdFromArgs = toNonEmptyIdentifier(requestArgs.windowId);
   const tabIdFromArgs = toNonEmptyIdentifier(requestArgs.tabId);
   const argumentSummary = buildTraceArgumentSummary(requestArgs);
+  const browserLaneKey =
+    request.toolName === 'p1_browser' ? buildBrowserToolLaneKey(sessionId, requestArgs) : undefined;
+  let acquiredBrowserLane: BrowserToolLaneState | undefined;
+  let releaseBrowserLane: (() => void) | undefined;
 
   if (debug) {
     console.error(`[runTool] Calling ${request.toolName} with timeout ${timeoutMs}ms`);
+  }
+  if (browserLaneKey) {
+    const acquired = await acquireBrowserToolLane(browserLaneKey, {
+      toolName: request.toolName,
+      action,
+      sessionId,
+    });
+    acquiredBrowserLane = acquired.lane;
+    releaseBrowserLane = acquired.release;
   }
   try {
     let result = await callLocalSdkIpc(
@@ -1843,6 +1953,16 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     appendChildToolError(request.toolName, requestArgs, error);
     const finishedAtMs = Date.now();
     const errorMessage = error instanceof Error ? error.message : String(error);
+    if (acquiredBrowserLane && request.toolName === 'p1_browser') {
+      const cooldownMs = applyBrowserToolLaneCooldown(acquiredBrowserLane, errorMessage);
+      if (cooldownMs && browserLaneKey) {
+        console.warn(
+          `[WebToolRuntime] browser_lane_contention lane=${browserLaneKey} cooldownMs=${cooldownMs} tool=${request.toolName} action=${
+            action || 'unknown'
+          } session=${sessionId} error="${errorMessage}"`
+        );
+      }
+    }
     appendToolCallTrace({
       callId,
       toolName: request.toolName,
@@ -1861,6 +1981,8 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       console.error(`[runTool] ${request.toolName} error:`, errorMessage);
     }
     throw error;
+  } finally {
+    releaseBrowserLane?.();
   }
 }
 

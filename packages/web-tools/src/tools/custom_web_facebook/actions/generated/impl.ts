@@ -83,7 +83,7 @@ const resolveFacebookOauthAuthorizeUrl = (): string => {
     return explicit;
   }
   const port =
-    toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT) || '49217';
+    toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT) || '49117';
   return `http://127.0.0.1:${port}/user/oauth/facebook/authorize`;
 };
 
@@ -113,15 +113,23 @@ const resolveLocalApiBaseUrls = (): string[] => {
   push(toNonEmptyString(process.env.AGLIT_API_BASE_URL));
   push(toNonEmptyString(process.env.AGLIT_PUBLIC_API_BASE_URL));
 
-  const port =
-    toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT) || '49217';
-  push(`http://127.0.0.1:${port}`);
-  push(`http://localhost:${port}`);
+  const configuredPort = toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT);
+  const candidatePorts = configuredPort ? [configuredPort, '49117', '49217'] : ['49117', '49217'];
+  for (const port of candidatePorts) {
+    push(`http://127.0.0.1:${port}`);
+    push(`http://localhost:${port}`);
+  }
 
   return Array.from(new Set(candidates));
 };
 
-const resolveFacebookOauthStartUrl = async (): Promise<{ oauthStartUrl: string; source: string }> => {
+const resolveFacebookOauthStartUrl = async (): Promise<{
+  oauthStartUrl: string;
+  source: string;
+  setupHint?: string;
+  setupReason?: string;
+  requiredEnv?: string[];
+}> => {
   const authorizeFallback = resolveFacebookOauthAuthorizeUrl();
   const baseUrls = resolveLocalApiBaseUrls();
   for (const baseUrl of baseUrls) {
@@ -144,6 +152,21 @@ const resolveFacebookOauthStartUrl = async (): Promise<{ oauthStartUrl: string; 
       const authUrl = toNonEmptyString(payload?.authUrl);
       if (response.ok && authUrl) {
         return { oauthStartUrl: authUrl, source: 'oauth_start_endpoint' };
+      }
+      const setupHint = toNonEmptyString(payload?.hint);
+      if (!response.ok && setupHint) {
+        const reason = toNonEmptyString(payload?.reason);
+        const requiredEnv = Array.isArray(payload?.requiredEnv)
+          ? payload.requiredEnv.filter((value: unknown): value is string => typeof value === 'string')
+          : undefined;
+        const authorizeUrl = `${baseUrl}/user/oauth/${META_OAUTH_PROVIDER_ID}/authorize`;
+        return {
+          oauthStartUrl: authorizeUrl,
+          source: 'oauth_start_error',
+          setupHint,
+          ...(reason ? { setupReason: reason } : {}),
+          ...(requiredEnv && requiredEnv.length > 0 ? { requiredEnv } : {}),
+        };
       }
     } catch {
       // Try next candidate base URL.
@@ -797,7 +820,16 @@ const draftMessage = async (tabId: string, text: string): Promise<boolean> => {
 
 const openFacebookOauthAssistTab = async (
   context: GeneratedActionContext
-): Promise<{ tabId?: string; url?: string; title?: string; oauthStartUrl: string; oauthSource: string }> => {
+): Promise<{
+  tabId?: string;
+  url?: string;
+  title?: string;
+  oauthStartUrl: string;
+  oauthSource: string;
+  setupHint?: string;
+  setupReason?: string;
+  requiredEnv?: string[];
+}> => {
   const oauthStart = await resolveFacebookOauthStartUrl();
   const oauthStartUrl = oauthStart.oauthStartUrl;
   try {
@@ -806,6 +838,9 @@ const openFacebookOauthAssistTab = async (
       ...oauthNav,
       oauthStartUrl,
       oauthSource: oauthStart.source,
+      ...(oauthStart.setupHint ? { setupHint: oauthStart.setupHint } : {}),
+      ...(oauthStart.setupReason ? { setupReason: oauthStart.setupReason } : {}),
+      ...(oauthStart.requiredEnv ? { requiredEnv: oauthStart.requiredEnv } : {}),
     };
   } catch {
     try {
@@ -814,9 +849,18 @@ const openFacebookOauthAssistTab = async (
         ...loginNav,
         oauthStartUrl,
         oauthSource: oauthStart.source,
+        ...(oauthStart.setupHint ? { setupHint: oauthStart.setupHint } : {}),
+        ...(oauthStart.setupReason ? { setupReason: oauthStart.setupReason } : {}),
+        ...(oauthStart.requiredEnv ? { requiredEnv: oauthStart.requiredEnv } : {}),
       };
     } catch {
-      return { oauthStartUrl, oauthSource: oauthStart.source };
+      return {
+        oauthStartUrl,
+        oauthSource: oauthStart.source,
+        ...(oauthStart.setupHint ? { setupHint: oauthStart.setupHint } : {}),
+        ...(oauthStart.setupReason ? { setupReason: oauthStart.setupReason } : {}),
+        ...(oauthStart.requiredEnv ? { requiredEnv: oauthStart.requiredEnv } : {}),
+      };
     }
   }
 };
@@ -844,6 +888,9 @@ const buildGraphOauthRequiredResult = async (
       oauth_source: oauthAssist.oauthSource,
       login_url: FACEBOOK_LOGIN_URL,
       oauth_tool_hint: OAUTH_BROWSER_TOOL_HINT,
+      ...(oauthAssist.setupHint ? { oauth_setup_hint: oauthAssist.setupHint } : {}),
+      ...(oauthAssist.setupReason ? { oauth_setup_reason: oauthAssist.setupReason } : {}),
+      ...(oauthAssist.requiredEnv ? { oauth_required_env: oauthAssist.requiredEnv } : {}),
     },
   };
 };
@@ -874,6 +921,9 @@ export const runToolAction = async (
         oauth_source: oauthAssist.oauthSource,
         login_url: FACEBOOK_LOGIN_URL,
         oauth_tool_hint: OAUTH_BROWSER_TOOL_HINT,
+        ...(oauthAssist.setupHint ? { oauth_setup_hint: oauthAssist.setupHint } : {}),
+        ...(oauthAssist.setupReason ? { oauth_setup_reason: oauthAssist.setupReason } : {}),
+        ...(oauthAssist.requiredEnv ? { oauth_required_env: oauthAssist.requiredEnv } : {}),
       },
     };
   }
