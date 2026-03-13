@@ -4,6 +4,7 @@ export function useAnywhereAccessDialogHandlers(props: any) {
   const {
     setShowAnywhereAccessDialog,
     openedAnywhereAccessDialogRef,
+    suppressAutoTwoFactorDialogRef,
     allowAnyDeviceForTwoFactorRef,
     setTwoFactorChallenge,
     setTwoFactorCode,
@@ -18,6 +19,7 @@ export function useAnywhereAccessDialogHandlers(props: any) {
   } = props;
 
   const handleCloseAnywhereAccessDialog = useCallback(() => {
+    suppressAutoTwoFactorDialogRef.current = true;
     setShowAnywhereAccessDialog(false);
     openedAnywhereAccessDialogRef.current = false;
     allowAnyDeviceForTwoFactorRef.current = false;
@@ -31,9 +33,11 @@ export function useAnywhereAccessDialogHandlers(props: any) {
     setTwoFactorChallenge,
     setTwoFactorCode,
     setTwoFactorError,
+    suppressAutoTwoFactorDialogRef,
   ]);
 
   const handleRetryAnywhereAccessDialog = useCallback(() => {
+    suppressAutoTwoFactorDialogRef.current = false;
     setAgentsError(null);
     setChatsError(null);
     setTwoFactorChallenge(null);
@@ -55,9 +59,11 @@ export function useAnywhereAccessDialogHandlers(props: any) {
     setTwoFactorChallenge,
     setTwoFactorCode,
     setTwoFactorError,
+    suppressAutoTwoFactorDialogRef,
   ]);
 
   const handleReconnectAnywhereAccessDialog = useCallback(() => {
+    suppressAutoTwoFactorDialogRef.current = false;
     reconnectAttemptRef.current = 0;
     hadValidSessionRef.current = false;
     setAgentsError(null);
@@ -81,6 +87,7 @@ export function useAnywhereAccessDialogHandlers(props: any) {
     setTwoFactorChallenge,
     setTwoFactorCode,
     setTwoFactorError,
+    suppressAutoTwoFactorDialogRef,
   ]);
 
   return {

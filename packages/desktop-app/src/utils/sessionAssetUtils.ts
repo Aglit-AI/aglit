@@ -4,7 +4,7 @@
  * This module handles resolution of session asset URLs using the app scheme.
  * Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
  *
- * The scheme is configurable via VITE_APP_SCHEME env var (defaults to aglit-ai).
+ * The scheme is configurable via VITE_APP_SCHEME env var (defaults to aglit-ai-dev in development).
  * Use aglit-ai-dev in development to avoid conflicts with production app.
  *
  * This scheme is the single source of truth for session assets and works across:
@@ -21,8 +21,9 @@ import {
   getPublicChatSessionOwnerToken,
 } from '../config/api';
 
-// App scheme from environment, defaults to aglit-ai
-export const APP_SCHEME = import.meta.env.VITE_APP_SCHEME || 'aglit-ai';
+// App scheme from environment, defaults to aglit-ai-dev in development.
+export const APP_SCHEME =
+  import.meta.env.VITE_APP_SCHEME || (import.meta.env.DEV ? 'aglit-ai-dev' : 'aglit-ai');
 export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
 
 // Both possible session asset schemes (for parsing URIs that may have been created in different environments)
@@ -247,7 +248,8 @@ const absoluteHostFilePathToSessionAssets = (
     return undefined;
   }
 
-  const agentId = typeof hostFileContext?.agentId === 'string' ? hostFileContext.agentId.trim() : '';
+  const agentId =
+    typeof hostFileContext?.agentId === 'string' ? hostFileContext.agentId.trim() : '';
   const sessionId =
     typeof hostFileContext?.sessionId === 'string' ? hostFileContext.sessionId.trim() : '';
   if (!agentId || !sessionId) {

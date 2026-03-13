@@ -39,6 +39,7 @@ const AppPortalHomePage = lazy(() =>
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
+const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const HERO_BENEFIT_KEYS = [
   'webApp.marketing.heroBenefits.explicitApprovals',
   'webApp.marketing.heroBenefits.scopedAccess',
@@ -71,6 +72,16 @@ const BACKGROUND_SPARKLES = [
   { left: '79%', top: '60%', size: 2.2, opacity: 0.74, delay: '2s', duration: '6.4s' },
   { left: '87%', top: '76%', size: 1.9, opacity: 0.68, delay: '2.4s', duration: '6.9s' },
 ] as const;
+
+const getFacebookDesktopCallbackPort = (state: string): string => {
+  const markerIndex = state.indexOf(FACEBOOK_DESKTOP_STATE_MARKER);
+  if (markerIndex === -1) {
+    return '49217';
+  }
+  const encodedConfig = state.slice(markerIndex + FACEBOOK_DESKTOP_STATE_MARKER.length).trim();
+  const port = encodedConfig.split('::')[1]?.trim() ?? '';
+  return /^\d+$/.test(port) ? port : '49217';
+};
 
 type ShowcaseImageSlide = {
   id: string;
@@ -214,6 +225,7 @@ function MarketingHomePage() {
   const [isDemoRequestSubmitting, setIsDemoRequestSubmitting] = useState(false);
   const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
   const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
+  const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
@@ -277,6 +289,42 @@ function MarketingHomePage() {
   useEffect(() => {
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(window.location.search);
+      const openAppRedirect = (url: string) => {
+        setOauthAppRedirectUrl(url);
+        window.setTimeout(() => {
+          window.location.replace(url);
+        }, 50);
+      };
+      const buildNativeDeepLink = (
+        provider: 'google' | 'facebook',
+        nextParams: Record<string, string | null | undefined>
+      ) => {
+        const deepLinkParams = new URLSearchParams();
+        Object.entries(nextParams).forEach(([key, value]) => {
+          if (typeof value === 'string' && value.length > 0) {
+            deepLinkParams.set(key, value);
+          }
+        });
+        openAppRedirect(
+          `${APP_PROTOCOL_PREFIX}oauth/${provider}/callback?${deepLinkParams.toString()}`
+        );
+      };
+
+      const buildFacebookDesktopCallbackRedirect = (
+        nextParams: Record<string, string | null | undefined>
+      ) => {
+        const callbackPort =
+          typeof state === 'string' ? getFacebookDesktopCallbackPort(state) : '49217';
+        const deepLinkParams = new URLSearchParams();
+        Object.entries(nextParams).forEach(([key, value]) => {
+          if (typeof value === 'string' && value.length > 0) {
+            deepLinkParams.set(key, value);
+          }
+        });
+        openAppRedirect(
+          `http://localhost:${callbackPort}/oauth/facebook/callback?${deepLinkParams.toString()}`
+        );
+      };
 
       // Check for Apple OAuth callback (Apple uses form_post, so tokens come via query params from our server redirect)
       const appleIdToken = params.get('apple_id_token');
@@ -288,7 +336,12 @@ function MarketingHomePage() {
       // Check for Google OAuth callback
       const code = params.get('code');
       const state = params.get('state');
-      const googleError = params.get('error');
+      const oauthError = params.get('error');
+      const isGoogleNativeFlow = typeof state === 'string' && state.includes('::native::');
+      const isFacebookNativeFlow =
+        typeof state === 'string' && state.includes('::facebook-native::');
+      const isFacebookDesktopFlow =
+        typeof state === 'string' && state.includes(FACEBOOK_DESKTOP_STATE_MARKER);
 
       // Handle Apple error
       if (appleError) {
@@ -390,14 +443,27 @@ function MarketingHomePage() {
       }
 
       // Handle Google OAuth callback
-      if (googleError && typeof state === 'string' && state.includes('::native::')) {
-        const deepLinkParams = new URLSearchParams({
-          error: googleError,
+      if (oauthError && isFacebookNativeFlow) {
+        buildNativeDeepLink('facebook', {
+          error: oauthError,
           state,
         });
-        window.location.replace(
-          `${APP_PROTOCOL_PREFIX}oauth/google/callback?${deepLinkParams.toString()}`
-        );
+        return;
+      }
+
+      if (oauthError && isFacebookDesktopFlow) {
+        buildFacebookDesktopCallbackRedirect({
+          error: oauthError,
+          state,
+        });
+        return;
+      }
+
+      if (oauthError && isGoogleNativeFlow) {
+        buildNativeDeepLink('google', {
+          error: oauthError,
+          state,
+        });
         return;
       }
 
@@ -487,21 +553,35 @@ function MarketingHomePage() {
       if (code && state) {
         try {
           // Verify state
-          const isNativeFlow = typeof state === 'string' && state.includes('::native::');
+          const isManagedExternallyFlow =
+            isGoogleNativeFlow || isFacebookNativeFlow || isFacebookDesktopFlow;
           const savedState = consumeOAuthState();
-          if (!isNativeFlow && savedState && savedState !== state) {
+          if (!isManagedExternallyFlow && savedState && savedState !== state) {
             console.error('Invalid OAuth state');
             return;
           }
 
-          if (isNativeFlow) {
-            const deepLinkParams = new URLSearchParams({
+          if (isFacebookNativeFlow) {
+            buildNativeDeepLink('facebook', {
               code,
               state,
             });
-            window.location.replace(
-              `${APP_PROTOCOL_PREFIX}oauth/google/callback?${deepLinkParams.toString()}`
-            );
+            return;
+          }
+
+          if (isFacebookDesktopFlow) {
+            buildFacebookDesktopCallbackRedirect({
+              code,
+              state,
+            });
+            return;
+          }
+
+          if (isGoogleNativeFlow) {
+            buildNativeDeepLink('google', {
+              code,
+              state,
+            });
             return;
           }
 
@@ -761,6 +841,20 @@ function MarketingHomePage() {
 
       {/* ── Main ── */}
       <main className="relative z-10 flex flex-1 flex-col items-center px-4 pb-28 pt-28 sm:px-6 sm:pt-32">
+        {oauthAppRedirectUrl ? (
+          <section className="mb-6 w-full max-w-2xl rounded-2xl border border-cyan-300/20 bg-slate-900/75 p-4 text-center shadow-[0_20px_70px_rgba(8,47,73,0.35)] backdrop-blur">
+            <p className="text-sm text-slate-200">Completing sign-in in the app.</p>
+            <p className="mt-1 text-sm text-slate-400">
+              If nothing opened automatically, use the button below.
+            </p>
+            <a
+              href={oauthAppRedirectUrl}
+              className="mt-4 inline-flex items-center justify-center rounded-xl border border-cyan-300/35 bg-cyan-500/15 px-4 py-2 text-sm font-semibold text-cyan-100 transition-all hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
+            >
+              Open app
+            </a>
+          </section>
+        ) : null}
         {/* ── Hero ── */}
         <section
           className="animate-fade-in-up w-full max-w-4xl text-center"

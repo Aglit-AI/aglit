@@ -863,7 +863,9 @@ export function useMobileAuthSignIn(props: any) {
 
   const handleFacebookSignIn = useCallback(async () => {
     if (!facebookAppId) {
-      setAuthError('Facebook Sign In is not configured. Missing EXPO_PUBLIC_FACEBOOK_APP_ID.');
+      setAuthError(
+        'Facebook Sign In is not configured. Set EXPO_PUBLIC_FACEBOOK_APP_ID or EXPO_PUBLIC_META_APP_ID.'
+      );
       logAppEvent('signin_failed', { provider: 'facebook', reason: 'missing_facebook_app_id' });
       return;
     }

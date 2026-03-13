@@ -3,7 +3,6 @@ import { useCallback } from 'react';
 export function useMobileToolExecutors(props: any) {
   const {
     hasSession,
-    accessTokenRef,
     refreshAccessTokenSafely,
     resolveAgentTarget,
     rootAgentId,
@@ -119,18 +118,6 @@ export function useMobileToolExecutors(props: any) {
         throw new Error(missingSessionMessage);
       }
 
-      const getBearerToken = async (): Promise<string> => {
-        let token = accessTokenRef.current;
-        if (!token) {
-          await refreshAccessTokenSafely();
-          token = accessTokenRef.current;
-        }
-        if (!token) {
-          throw new Error('Missing access token');
-        }
-        return token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-      };
-
       const executeOnce = async (): Promise<Response> => {
         const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
         const toolUrl = appendRemoteAccessDeviceId(
@@ -151,15 +138,10 @@ export function useMobileToolExecutors(props: any) {
         const signedRequest = buildSignedRequest('POST', requestPayload, {
           encrypt: true,
         });
-        const bearerToken = await getBearerToken();
-        const headers = {
-          ...signedRequest.headers,
-          Authorization: signedRequest.headers.Authorization || bearerToken,
-          'X-Aglit-Authorization': signedRequest.headers['X-Aglit-Authorization'] || bearerToken,
-        };
         return fetch(toolUrl, {
           method: 'POST',
-          headers,
+          headers: signedRequest.headers,
+          credentials: 'include',
           body: signedRequest.body,
         });
       };
@@ -196,7 +178,6 @@ export function useMobileToolExecutors(props: any) {
       return parsedResult;
     },
     [
-      accessTokenRef,
       activeRemoteDeviceIdRef,
       appendRemoteAccessDeviceId,
       buildSignedRequest,

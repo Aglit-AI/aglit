@@ -516,11 +516,14 @@ export const mobileAppStyles = StyleSheet.create({
   userBadgeText: {
     flex: 1,
     minWidth: 0,
+    overflow: 'hidden',
   },
   userBadgeLabel: {
     color: '#e2e8f0',
     fontWeight: '600',
     fontSize: 14,
+    flexShrink: 1,
+    minWidth: 0,
   },
   userBadgeCaption: {
     marginTop: 2,
@@ -2403,6 +2406,43 @@ export const mobileAppStyles = StyleSheet.create({
   menuErrorText: {
     color: '#fda4af',
     fontSize: 13,
+  },
+  mobileStatusBanner: {
+    marginBottom: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.28)',
+    backgroundColor: 'rgba(51, 65, 85, 0.28)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  mobileStatusBannerIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mobileStatusBannerTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  mobileStatusBannerTitle: {
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mobileStatusBannerBody: {
+    marginTop: 2,
+    color: '#cbd5e1',
+    fontSize: 12,
+    lineHeight: 18,
   },
   menuEmpty: {
     paddingHorizontal: 20,

@@ -1859,6 +1859,21 @@ const resolveAuthenticatedUser = async (
   const cookieRefreshToken = parseCookieValue(cookieHeader, REFRESH_TOKEN_COOKIE);
   const cookieExpiresAt = parseCookieValue(cookieHeader, ACCESS_TOKEN_EXPIRES_COOKIE);
 
+  if (sessionId) {
+    try {
+      const session = await authService.validateSession(sessionId);
+      if (session?.email) {
+        return {
+          email: session.email,
+          id: session.userId,
+          source: 'session',
+        };
+      }
+    } catch (error) {
+      console.error('[RemoteChatProxy] Session validation failed', error);
+    }
+  }
+
   if (cookieAccessToken) {
     const mappedUser = await mapTokenToUser(cookieAccessToken);
     if (mappedUser) {
@@ -1912,110 +1927,6 @@ const resolveAuthenticatedUser = async (
       }
     } catch (error) {
       console.warn('[RemoteChatProxy] Refresh with cookie token failed', error);
-    }
-  }
-
-  if (sessionId) {
-    let session: Awaited<ReturnType<typeof authService.validateSession>> | null = null;
-    try {
-      session = await authService.validateSession(sessionId);
-    } catch (error) {
-      console.error('[RemoteChatProxy] Session validation failed', error);
-      session = null;
-    }
-
-    if (session) {
-      const tokenRecord = await authService.getSessionTokens(sessionId);
-      let accessToken = tokenRecord?.accessToken ?? cookieAccessToken ?? undefined;
-      let refreshToken = tokenRecord?.refreshToken ?? cookieRefreshToken ?? undefined;
-      let expiresAt = tokenRecord?.expiresAt ?? cookieExpiresAt ?? null;
-
-      const needsIntrospection = !accessToken;
-
-      if (needsIntrospection) {
-        infoLog('[RemoteChatProxy] Token missing; introspecting session cookies', {
-          sessionPrefix: sessionId.substring(0, 8),
-          hasCookieAccessToken: Boolean(cookieAccessToken),
-          hasCookieRefreshToken: Boolean(cookieRefreshToken),
-        });
-      } else {
-        infoLog('[RemoteChatProxy] Session token lookup', {
-          sessionPrefix: sessionId.substring(0, 8),
-          hasRecord: Boolean(tokenRecord),
-          hasStoredAccessToken: Boolean(tokenRecord?.accessToken),
-          hasStoredRefreshToken: Boolean(tokenRecord?.refreshToken),
-        });
-      }
-
-      const expiresMs = expiresAt ? Date.parse(expiresAt) : null;
-      const needsRefresh =
-        !accessToken || (expiresMs !== null && expiresMs - Date.now() < 60 * 1000);
-
-      if (needsRefresh && refreshToken) {
-        try {
-          const refreshed = await authService.refreshAccessToken(
-            refreshToken,
-            env.GOOGLE_CLIENT_ID,
-            env.GOOGLE_CLIENT_SECRET
-          );
-          if (refreshed) {
-            accessToken = refreshed.accessToken;
-            refreshToken = refreshed.refreshToken ?? refreshToken;
-            expiresAt =
-              typeof refreshed.expiresIn === 'number'
-                ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
-                : expiresAt;
-
-            await authService.storeSessionTokens(sessionId, {
-              accessToken,
-              refreshToken,
-              expiresAt: expiresAt ?? undefined,
-              expiresInSeconds: refreshed.expiresIn,
-            });
-
-            setTokenCookies(c, authService, {
-              accessToken,
-              refreshToken,
-              expiresAt,
-              expiresInSeconds: refreshed.expiresIn ?? null,
-            });
-
-            infoLog(
-              '[RemoteChatProxy] Refreshed token via session store',
-              sessionId.substring(0, 8)
-            );
-          } else {
-            console.warn(
-              '[RemoteChatProxy] Refresh attempt failed for session',
-              sessionId.substring(0, 8)
-            );
-          }
-        } catch (error) {
-          console.warn('[RemoteChatProxy] Failed to refresh token via session store', error);
-        }
-      }
-
-      if (accessToken) {
-        const mappedUser = await mapTokenToUser(accessToken);
-        if (mappedUser) {
-          return {
-            email: mappedUser.email,
-            id: mappedUser.id,
-            source: 'oauth-token',
-            accessToken,
-          };
-        } else {
-          console.warn(
-            '[RemoteChatProxy] Stored access token failed verification',
-            sessionId.substring(0, 8)
-          );
-        }
-      } else {
-        console.warn(
-          '[RemoteChatProxy] No usable tokens found after refresh attempt',
-          sessionId.substring(0, 8)
-        );
-      }
     }
   }
 

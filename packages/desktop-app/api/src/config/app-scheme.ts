@@ -6,7 +6,9 @@
  *
  * Set via AGLIT_APP_SCHEME environment variable.
  */
-export const APP_SCHEME = process.env.AGLIT_APP_SCHEME || 'aglit-ai';
+export const APP_SCHEME =
+  process.env.AGLIT_APP_SCHEME ||
+  (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
 
 /** Full scheme prefix for session assets (e.g., "aglit-ai://session/") */
 export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;

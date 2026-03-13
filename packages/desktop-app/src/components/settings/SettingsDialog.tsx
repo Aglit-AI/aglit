@@ -1,3 +1,4 @@
+import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -10,7 +11,6 @@ import {
   useTypedTranslation,
 } from '@/i18n';
 import { type ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
-import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -66,7 +66,6 @@ import { Dialog } from '../Dialog';
 import { UpgradePlanDialog } from '../UpgradePlanDialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
-import { AnywhereAccessUnlockDialog } from './AnywhereAccessUnlockDialog';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
 import { SettingsSectionShell, type SettingsSectionShellItem } from './SettingsSectionShell';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
@@ -86,11 +85,6 @@ type SettingsSidebarTab =
   | 'ai'
   | 'system'
   | 'developer';
-
-const isAnywhereAccessEntitlementError = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return message.includes('ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED');
-};
 
 type UserCompanyAssociation = {
   companyId: string;
@@ -454,7 +448,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
-  const [isAnywhereAccessUnlockOpen, setIsAnywhereAccessUnlockOpen] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
   const { data: tasks = [] } = useTasks({ enabled: isOpen });
@@ -787,10 +780,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
       }
     } catch (error: any) {
-      if (enabled && isAnywhereAccessEntitlementError(error)) {
-        setIsAnywhereAccessUnlockOpen(true);
-        return;
-      }
       console.error('Failed to update anywhere access:', error);
       alert(error.message || t('settingsDialog.anywhereAccessUpdateFailed'));
     } finally {
@@ -3050,18 +3039,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         onXSignIn={handleXSignIn}
         onFacebookSignIn={handleFacebookSignIn}
         onAppleSignIn={handleAppleSignIn}
-      />
-      <AnywhereAccessUnlockDialog
-        isOpen={isAnywhereAccessUnlockOpen}
-        onClose={() => setIsAnywhereAccessUnlockOpen(false)}
-        requireTwoFactor={builderAccessTwoFactorEnabled}
-        currentPlan={subscription.plan}
-        currentTier={subscriptionTier}
-        onEnabled={nextRequireTwoFactor => {
-          setBuilderAccessEnabled(true);
-          setBuilderAccessTwoFactorEnabled(nextRequireTwoFactor);
-          setIsAnywhereAccessUnlockOpen(false);
-        }}
       />
       {/* Voice Provider Setup Dialog */}
       {voiceSettingsMode && (

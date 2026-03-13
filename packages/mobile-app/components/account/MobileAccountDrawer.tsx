@@ -102,7 +102,7 @@ export function MobileAccountDrawer(props: any) {
               <View style={styles.userBadge}>
                 <UserCircle2 size={28} color="#38bdf8" strokeWidth={2.2} />
                 <View style={styles.userBadgeText}>
-                  <Text style={styles.userBadgeLabel} numberOfLines={1}>
+                  <Text style={styles.userBadgeLabel} numberOfLines={1} ellipsizeMode="middle">
                     {userEmail || t('common.auth.signInWithGoogle')}
                   </Text>
                 </View>

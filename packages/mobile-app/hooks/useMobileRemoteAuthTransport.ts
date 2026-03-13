@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 export function useMobileRemoteAuthTransport(props: any) {
   const {
     accessTokenRef,
+    oauthProviderRef,
     csrfTokenRef,
     remoteSessionTokenRef,
     signingKeysRef,
@@ -21,11 +22,18 @@ export function useMobileRemoteAuthTransport(props: any) {
   const buildAuthHeaders = useCallback(
     (body?: unknown): Record<string, string> => {
       const token = accessTokenRef.current;
+      const oauthProvider = oauthProviderRef.current;
       const csrfToken = csrfTokenRef.current;
       const remoteSessionToken = remoteSessionTokenRef.current;
       const signingKeys = signingKeysRef.current;
+      const shouldUseBearerAuth = oauthProvider === 'google';
 
-      console.log('[buildAuthHeaders] Token:', token ? 'present' : 'missing');
+      console.log(
+        '[buildAuthHeaders] Token:',
+        token ? 'present' : 'missing',
+        'provider:',
+        oauthProvider
+      );
       console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
       console.log(
         '[buildAuthHeaders] Remote session token:',
@@ -33,15 +41,12 @@ export function useMobileRemoteAuthTransport(props: any) {
       );
       console.log('[buildAuthHeaders] Signing keys:', signingKeys ? 'present' : 'missing');
 
-      if (!token || token.length === 0) {
-        return {};
+      const headers: Record<string, string> = {};
+      if (shouldUseBearerAuth && token && token.length > 0) {
+        const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+        headers.Authorization = bearerToken;
+        headers['X-Aglit-Authorization'] = bearerToken;
       }
-
-      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-      const headers: Record<string, string> = {
-        Authorization: bearerToken,
-        'X-Aglit-Authorization': bearerToken,
-      };
 
       if (csrfToken && csrfToken.length > 0) {
         headers['X-AGLIT-CSRF'] = csrfToken;
@@ -82,6 +87,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       accessTokenRef,
       csrfTokenRef,
       generateNonce,
+      oauthProviderRef,
       remoteSessionTokenRef,
       resetRemoteAccessCredentials,
       signRequestWithKey,
@@ -208,15 +214,14 @@ export function useMobileRemoteAuthTransport(props: any) {
 
   const buildPreviewAssetHeaders = useCallback((): Record<string, string> => {
     const token = accessTokenRef.current;
-    if (!token) {
-      return {};
-    }
+    const oauthProvider = oauthProviderRef.current;
+    const headers: Record<string, string> = {};
 
-    const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-    const headers: Record<string, string> = {
-      Authorization: bearerToken,
-      'X-Aglit-Authorization': bearerToken,
-    };
+    if (oauthProvider === 'google' && token) {
+      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      headers.Authorization = bearerToken;
+      headers['X-Aglit-Authorization'] = bearerToken;
+    }
 
     const remoteSessionToken = remoteSessionTokenRef.current;
     if (remoteSessionToken && remoteSessionToken.length > 0) {
@@ -241,19 +246,25 @@ export function useMobileRemoteAuthTransport(props: any) {
     }
 
     return headers;
-  }, [accessTokenRef, generateNonce, remoteSessionTokenRef, signRequestWithKey, signingKeysRef]);
+  }, [
+    accessTokenRef,
+    generateNonce,
+    oauthProviderRef,
+    remoteSessionTokenRef,
+    signRequestWithKey,
+    signingKeysRef,
+  ]);
 
   const buildProtectedAssetImageHeaders = useCallback((): Record<string, string> => {
     const token = accessTokenRef.current;
-    if (!token) {
-      return {};
-    }
+    const oauthProvider = oauthProviderRef.current;
+    const headers: Record<string, string> = {};
 
-    const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-    const headers: Record<string, string> = {
-      Authorization: bearerToken,
-      'X-Aglit-Authorization': bearerToken,
-    };
+    if (oauthProvider === 'google' && token) {
+      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      headers.Authorization = bearerToken;
+      headers['X-Aglit-Authorization'] = bearerToken;
+    }
 
     const remoteSessionToken = remoteSessionTokenRef.current;
     if (remoteSessionToken && remoteSessionToken.length > 0) {
@@ -261,7 +272,7 @@ export function useMobileRemoteAuthTransport(props: any) {
     }
 
     return headers;
-  }, [accessTokenRef, remoteSessionTokenRef]);
+  }, [accessTokenRef, oauthProviderRef, remoteSessionTokenRef]);
 
   const buildSignedRequest = useCallback(
     (

@@ -10,7 +10,7 @@ export function useMobileRemoteDevices(props: any) {
   const {
     hasSession,
     apiBaseUrl,
-    accessTokenRef,
+    buildAuthHeaders,
     activeRemoteDeviceIdRef,
     pinnedRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
@@ -33,17 +33,11 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const token = accessTokenRef.current;
-      if (!token) {
-        setRemoteDevices([]);
-        return;
-      }
-      const bearer = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
       const response = await fetch(`${apiBaseUrl}/users/me/devices`, {
         method: 'GET',
         headers: {
-          Authorization: bearer,
           'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
         },
         credentials: 'include',
       });
@@ -136,10 +130,10 @@ export function useMobileRemoteDevices(props: any) {
       setRemoteDevicesLoading(false);
     }
   }, [
-    accessTokenRef,
     activeRemoteDeviceIdRef,
     apiBaseUrl,
     applyRemoteSessionForDevice,
+    buildAuthHeaders,
     encryptionKeysRef,
     hasSession,
     persistRemoteSessionMap,

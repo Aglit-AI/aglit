@@ -19,14 +19,14 @@ export function useMobileProviderSettings({
   apiBaseUrl,
   hasSession,
   showAccountDrawer,
-  accessTokenRef,
+  buildAuthHeaders,
   t,
   loadRemoteDevices,
 }: {
   apiBaseUrl: string;
   hasSession: boolean;
   showAccountDrawer: boolean;
-  accessTokenRef: { current: string | null };
+  buildAuthHeaders: (body?: unknown) => Record<string, string>;
   t: (...args: any[]) => string;
   loadRemoteDevices: () => Promise<void> | void;
 }) {
@@ -63,20 +63,22 @@ export function useMobileProviderSettings({
     setProviderSettingsError(null);
 
     try {
-      const token = accessTokenRef.current;
-      if (!token) {
-        setProviderSettingsError(t('mobileApp.provider.notAuthenticated'));
-        return;
-      }
-
       const headers = {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
+        ...buildAuthHeaders(),
       };
 
       const [settingsResponse, modelsResponse] = await Promise.all([
-        fetch(`${apiBaseUrl}/users/me/provider-settings`, { method: 'GET', headers }),
-        fetch(`${apiBaseUrl}/users/me/provider-models`, { method: 'GET', headers }),
+        fetch(`${apiBaseUrl}/users/me/provider-settings`, {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+        }),
+        fetch(`${apiBaseUrl}/users/me/provider-models`, {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+        }),
       ]);
 
       if (!settingsResponse.ok) {
@@ -112,7 +114,7 @@ export function useMobileProviderSettings({
     } finally {
       setProviderSettingsLoading(false);
     }
-  }, [accessTokenRef, apiBaseUrl, hasSession, t]);
+  }, [apiBaseUrl, buildAuthHeaders, hasSession, t]);
 
   const saveProviderSettings = useCallback(
     async (settings: {
@@ -123,11 +125,6 @@ export function useMobileProviderSettings({
       aglitRouteTargets?: AglitRouteTarget[];
     }) => {
       try {
-        const token = accessTokenRef.current;
-        if (!token) {
-          return false;
-        }
-
         const providerSettings = {
           chatProvider:
             settings.chatProvider !== undefined ? settings.chatProvider : selectedProvider,
@@ -145,8 +142,9 @@ export function useMobileProviderSettings({
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+            ...buildAuthHeaders(providerSettings),
           },
+          credentials: 'include',
           body: JSON.stringify({ providerSettings }),
         });
 
@@ -163,9 +161,9 @@ export function useMobileProviderSettings({
       }
     },
     [
-      accessTokenRef,
       aglitRouteTargets,
       apiBaseUrl,
+      buildAuthHeaders,
       modelName,
       selectedProvider,
       visionModelName,

@@ -1,5 +1,9 @@
 import type { ComponentType, MutableRefObject } from 'react';
-import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView as ScrollViewType } from 'react-native';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView as ScrollViewType,
+} from 'react-native';
 import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 
 import { LinearGradient } from 'expo-linear-gradient';
@@ -12,11 +16,11 @@ import {
   WifiOff,
 } from 'lucide-react-native';
 
+import type { TypedTFunction } from '../../i18n';
 import {
   type MobileHomeWidgetItem,
   MobileHomeWidgetsSection,
 } from '../home/MobileHomeWidgetsSection';
-import type { TypedTFunction } from '../../i18n';
 
 type AgentSummary = {
   id: string;
@@ -73,6 +77,7 @@ type MobileHomePageProps = {
   connectionLostReason: string;
   deviceSetupRequiredReason: string;
   desktopUnreachableReason: string;
+  chatsError: string | null;
 };
 
 export function MobileHomePage({
@@ -110,9 +115,41 @@ export function MobileHomePage({
   connectionLostReason,
   deviceSetupRequiredReason,
   desktopUnreachableReason,
+  chatsError,
 }: MobileHomePageProps) {
+  const statusReason = agentsError ?? chatsError;
+  const showDesktopStatusBanner =
+    statusReason === connectionLostReason ||
+    statusReason === deviceSetupRequiredReason ||
+    statusReason === desktopUnreachableReason;
+  const statusTitle =
+    statusReason === connectionLostReason
+      ? t('mobile.twoFactor.connectionLost')
+      : t('mobile.twoFactor.desktopUnreachable');
+  const statusBody =
+    statusReason === connectionLostReason
+      ? t('mobile.connectionLostTapReconnect')
+      : t('mobile.desktopUnavailableTapSetup');
+
   return (
     <>
+      {showDesktopStatusBanner ? (
+        <TouchableOpacity
+          style={[styles.section, styles.mobileStatusBanner, { maxWidth: sectionMaxWidth }]}
+          onPress={onOpenReconnect}
+          activeOpacity={0.8}
+        >
+          <View style={styles.mobileStatusBannerIconWrap}>
+            <WifiOff size={16} color="#fbbf24" strokeWidth={2.2} />
+          </View>
+          <View style={styles.mobileStatusBannerTextWrap}>
+            <Text style={styles.mobileStatusBannerTitle}>{statusTitle}</Text>
+            <Text style={styles.mobileStatusBannerBody}>{statusBody}</Text>
+          </View>
+          <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+        </TouchableOpacity>
+      ) : null}
+
       <MobileHomeWidgetsSection
         widgets={scopedHomeWidgets}
         isLoading={homeWidgetsLoading}

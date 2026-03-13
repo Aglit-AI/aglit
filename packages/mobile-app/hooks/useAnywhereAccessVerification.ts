@@ -11,6 +11,7 @@ export function useAnywhereAccessVerification(props: any) {
     desktopUnreachable,
     connectionLost,
     accessTokenRef,
+    buildAuthHeaders,
     clientInstanceIdRef,
     clientInstanceStorageKey,
     generateNonce,
@@ -164,16 +165,6 @@ export function useAnywhereAccessVerification(props: any) {
     });
 
     try {
-      const token = accessTokenRef.current;
-      if (!token) {
-        setTwoFactorError('Sign in to request a verification code.');
-        logAppEvent('two_factor_challenge_failed', {
-          flow: twoFactorFlowRef.current,
-          reason: 'missing_auth_token',
-        });
-        return;
-      }
-
       const fetchWithTimeout = async (url: string, init: RequestInit) => {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), twoFactorRequestTimeoutMs);
@@ -221,9 +212,8 @@ export function useAnywhereAccessVerification(props: any) {
         'Cache-Control': 'no-cache',
         'X-Aglit-Client-Instance': clientInstanceId,
         'X-Aglit-Device-Label': deviceLabel,
+        ...buildAuthHeaders(),
       };
-
-      headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
 
       const activeDeviceId = activeRemoteDeviceIdRef.current;
       const targetDeviceToken = targetDeviceId
@@ -253,6 +243,7 @@ export function useAnywhereAccessVerification(props: any) {
         const resetResponse = await fetchWithTimeout(resetUrl.toString(), {
           method: 'GET',
           headers: resetHeaders,
+          credentials: 'include',
         });
 
         if (!resetResponse.ok) {
@@ -287,6 +278,7 @@ export function useAnywhereAccessVerification(props: any) {
       const response = await fetchWithTimeout(authUrl, {
         method: 'GET',
         headers,
+        credentials: 'include',
       });
 
       if (!response.ok) {
@@ -479,12 +471,12 @@ export function useAnywhereAccessVerification(props: any) {
       setIsTwoFactorLoading(false);
     }
   }, [
-    accessTokenRef,
     activeRemoteDeviceIdRef,
     allowAnyDeviceForTwoFactorRef,
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
     buildDefaultDeviceLabel,
+    buildAuthHeaders,
     deriveAESKey,
     derivedAesKeyRef,
     encryptionKeysRef,
@@ -604,12 +596,9 @@ export function useAnywhereAccessVerification(props: any) {
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          Authorization: accessTokenRef.current
-            ? accessTokenRef.current.startsWith('Bearer ')
-              ? accessTokenRef.current
-              : `Bearer ${accessTokenRef.current}`
-            : '',
+          ...buildAuthHeaders(body),
         },
+        credentials: 'include',
         body: JSON.stringify(body),
       });
 
@@ -842,12 +831,12 @@ export function useAnywhereAccessVerification(props: any) {
       setIsTwoFactorVerifying(false);
     }
   }, [
-    accessTokenRef,
     activeRemoteDeviceIdRef,
     allowAnyDeviceForTwoFactorRef,
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
     buildDefaultDeviceLabel,
+    buildAuthHeaders,
     deriveAESKey,
     derivedAesKeyRef,
     encryptionKeysRef,

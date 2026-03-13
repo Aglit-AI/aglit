@@ -36,6 +36,7 @@ directory = "./chat-dist"
 [vars]
 ENVIRONMENT = "production"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
+FACEBOOK_APP_ID = "1457037565868722"
 # Datadog (logs/metrics) - set AGLIT_DATADOG_API_KEY via `wrangler secret put`
 AGLIT_DATADOG_SITE = "us5.datadoghq.com"
 AGLIT_DATADOG_SERVICE = "aglit-public-api"

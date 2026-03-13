@@ -118,6 +118,7 @@ export function useMobileAgentsAndChats(props: any) {
       if (!response.ok) {
         if (response.status === 404) {
           setAgents([]);
+          setAgentsError(desktopUnreachable);
           return;
         }
         if (response.status >= 500) {
@@ -368,11 +369,13 @@ export function useMobileAgentsAndChats(props: any) {
             if (!incremental) {
               setChats([]);
               setTotalChatCount(0);
+              setChatsError(desktopUnreachable);
             }
-            logAppEvent('chat_list_load_empty', {
+            logAppEvent('chat_list_load_failed', {
               fetch_limit: effectiveLimit,
               incremental,
               status_code: response.status,
+              error_type: 'desktop_unreachable',
             });
             return;
           }

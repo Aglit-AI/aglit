@@ -26,6 +26,8 @@ export function useAnywhereAccessDialogEntry(props: any) {
     signingKeysRef,
     encryptionKeysRef,
     remoteSessionTokenRef,
+    remoteSessionIdRef,
+    derivedAesKeyRef,
     agentsError,
     chatsError,
     deviceSetupRequired,
@@ -190,6 +192,20 @@ export function useAnywhereAccessDialogEntry(props: any) {
     chatsError === deviceSetupRequired ||
     chatsError === desktopUnreachable ||
     chatsError === connectionLost;
+  const hasAnyRemoteAuthArtifact =
+    Boolean(remoteSessionTokenRef.current) ||
+    Boolean(remoteSessionIdRef.current) ||
+    Boolean(signingKeysRef.current) ||
+    Boolean(encryptionKeysRef.current) ||
+    Boolean(derivedAesKeyRef.current);
+  const hasCompleteRemoteAuthState =
+    Boolean(remoteSessionTokenRef.current) &&
+    Boolean(remoteSessionIdRef.current) &&
+    Boolean(signingKeysRef.current) &&
+    Boolean(encryptionKeysRef.current) &&
+    Boolean(derivedAesKeyRef.current);
+  const needsRemoteAuthRepair =
+    hasSession && !isRestoringSession && hasAnyRemoteAuthArtifact && !hasCompleteRemoteAuthState;
 
   useEffect(() => {
     if (
@@ -208,28 +224,25 @@ export function useAnywhereAccessDialogEntry(props: any) {
   ]);
 
   useEffect(() => {
+    if (!needsSetupDialog && !needsRemoteAuthRepair) {
+      suppressAutoTwoFactorDialogRef.current = false;
+    }
+  }, [needsRemoteAuthRepair, needsSetupDialog, suppressAutoTwoFactorDialogRef]);
+
+  useEffect(() => {
     if (
-      hasSession &&
-      !isRestoringSession &&
+      needsRemoteAuthRepair &&
       !openedAnywhereAccessDialogRef.current &&
-      !suppressAutoTwoFactorDialogRef.current &&
-      !signingKeysRef.current &&
-      !encryptionKeysRef.current
+      !suppressAutoTwoFactorDialogRef.current
     ) {
-      if (remoteSessionTokenRef.current && !signingKeysRef.current) {
-        console.log('[2FA] Have session token but no signing keys - showing setup dialog');
-        openedAnywhereAccessDialogRef.current = true;
-        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
-      }
+      console.log('[2FA] Incomplete Anywhere Access state detected - showing setup dialog');
+      openedAnywhereAccessDialogRef.current = true;
+      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
     }
   }, [
-    encryptionKeysRef,
-    hasSession,
-    isRestoringSession,
+    needsRemoteAuthRepair,
     openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
-    remoteSessionTokenRef,
-    signingKeysRef,
     suppressAutoTwoFactorDialogRef,
   ]);
 

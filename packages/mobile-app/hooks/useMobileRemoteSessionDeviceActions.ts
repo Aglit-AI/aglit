@@ -5,7 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 
 export function useMobileRemoteSessionDeviceActions(props: any) {
   const {
-    accessTokenRef,
+    buildAuthHeaders,
     t,
     logAppEvent,
     setDeletingRemoteDeviceIds,
@@ -38,14 +38,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
 
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
-      const token = accessTokenRef.current;
-      if (!token) {
-        Alert.alert(
-          t('mobileApp.errors.unableRemoveComputer'),
-          t('mobileApp.errors.signInAgainManageDevices')
-        );
-        return;
-      }
       logAppEvent('remote_device_delete_started', { has_device_id: Boolean(deviceId) });
 
       setDeletingRemoteDeviceIds((prev: Record<string, boolean>) => ({
@@ -54,14 +46,13 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }));
 
       try {
-        const bearer = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
         const response = await fetch(
           `${apiBaseUrl}/users/me/devices/${encodeURIComponent(deviceId)}`,
           {
             method: 'DELETE',
             headers: {
-              Authorization: bearer,
               'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
             },
             credentials: 'include',
           }
@@ -126,7 +117,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }
     },
     [
-      accessTokenRef,
       activeRemoteDeviceIdRef,
       apiBaseUrl,
       applyRemoteSessionForDevice,
@@ -156,10 +146,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       if (!trimmedDeviceId) {
         return false;
       }
-      const token = accessTokenRef.current;
-      if (!token) {
-        return false;
-      }
 
       try {
         const clientInstanceId =
@@ -174,7 +160,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           'X-Requested-With': 'XMLHttpRequest',
           'Cache-Control': 'no-cache',
           'X-Aglit-Client-Instance': clientInstanceId,
-          Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}`,
+          ...buildAuthHeaders({}),
           ...getSigningHeaders({}),
         };
         const targetDeviceToken = remoteSessionByDeviceRef.current[trimmedDeviceId]?.sessionToken;
@@ -186,6 +172,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
         const response = await fetch(authUrl, {
           method: 'GET',
           headers,
+          credentials: 'include',
         });
         if (!response.ok) {
           return false;
@@ -229,10 +216,10 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }
     },
     [
-      accessTokenRef,
       apiBaseUrl,
       applyChallengeTargetFromPayload,
       applyRemoteSessionForDevice,
+      buildAuthHeaders,
       clientInstanceIdRef,
       clientInstanceStorageKey,
       encryptionKeysRef,

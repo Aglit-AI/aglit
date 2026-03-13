@@ -2450,19 +2450,6 @@ export function createSystemRouter(
           `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${session.email || 'unknown'})`
         );
 
-        const entitlement = await resolveAnywhereAccessEntitlement(userId, session.accessToken);
-        if (enableAnywhereAccess && !entitlement.eligible) {
-          return res.status(403).json({
-            success: false,
-            error: ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED_ERROR,
-            message: 'Anywhere Access requires a paid plan or a one-time social share unlock.',
-            data: {
-              ...entitlement,
-              sharePlatforms: ANYWHERE_ACCESS_SHARE_PLATFORMS,
-            },
-          } as any);
-        }
-
         const applyResult = await applyAnywhereAccessSetting(
           userId,
           enableAnywhereAccess,

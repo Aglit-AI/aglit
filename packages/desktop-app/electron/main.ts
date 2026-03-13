@@ -246,9 +246,11 @@ function isDevModeEarly(): boolean {
 // AGLIT_USER_DATA_PATH is set after Electron app is imported (see below)
 // using app.getPath('userData') for platform-standard paths
 
-// App URI scheme - defaults to aglit-ai, can be overridden via AGLIT_APP_SCHEME env var
-// Use aglit-ai-dev in development to avoid conflicts with production app
-const APP_SCHEME = process.env.AGLIT_APP_SCHEME || 'aglit-ai';
+// App URI scheme - defaults to aglit-ai-dev in development and aglit-ai in production,
+// unless explicitly overridden via AGLIT_APP_SCHEME.
+const APP_SCHEME =
+  process.env.AGLIT_APP_SCHEME ||
+  (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
 
 const WINDOWS_SYSTEM_ROOT = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
 const WINDOWS_SYSTEM32 =
@@ -2818,13 +2820,15 @@ const logMacDockState = (reason: string): void => {
       typeof (app as { getActivationPolicy?: () => unknown }).getActivationPolicy === 'function'
         ? (app as { getActivationPolicy: () => unknown }).getActivationPolicy()
         : 'unknown';
-    const allWindows = BrowserWindow.getAllWindows().map((win: InstanceType<typeof BrowserWindow>) => ({
-      title: win.getTitle(),
-      visible: win.isVisible(),
-      focused: win.isFocused(),
-      minimized: win.isMinimized(),
-      destroyed: win.isDestroyed(),
-    }));
+    const allWindows = BrowserWindow.getAllWindows().map(
+      (win: InstanceType<typeof BrowserWindow>) => ({
+        title: win.getTitle(),
+        visible: win.isVisible(),
+        focused: win.isFocused(),
+        minimized: win.isMinimized(),
+        destroyed: win.isDestroyed(),
+      })
+    );
     console.log('[DockDebug]', {
       reason,
       dockVisible,
@@ -8136,6 +8140,14 @@ async function handleDeepLink(url: string): Promise<void> {
       parsed.pathname.startsWith('/oauth/') ||
       parsed.pathname.startsWith('oauth/')
     ) {
+      const oauthPathSegments =
+        normalizedHost === 'oauth'
+          ? pathSegments
+          : pathSegments.length > 0 && normalizeResource(pathSegments[0]) === 'oauth'
+            ? pathSegments.slice(1)
+            : [];
+      const oauthProvider = normalizeResource(oauthPathSegments[0] || '');
+      const oauthAction = normalizeResource(oauthPathSegments[1] || '');
       const params = parsed.searchParams;
       const appleIdToken = params.get('apple_id_token');
       const appleCode = params.get('apple_code');
@@ -8143,8 +8155,54 @@ async function handleDeepLink(url: string): Promise<void> {
       const appleFirstName = params.get('apple_first_name');
       const appleLastName = params.get('apple_last_name');
       const appleError = params.get('apple_error');
+      const facebookCode = params.get('code');
+      const facebookError =
+        params.get('error_message') || params.get('error_description') || params.get('error');
 
-      if (appleError) {
+      if (oauthProvider === 'facebook' && oauthAction === 'callback') {
+        if (facebookError) {
+          console.error('📘 [DeepLink] Facebook Sign In error:', facebookError);
+          if (mainWindow) {
+            mainWindow.webContents.send('oauth-error', {
+              provider: 'facebook',
+              error: facebookError,
+            });
+          }
+          return;
+        }
+
+        if (!facebookCode || !state) {
+          console.warn('⚠️ [DeepLink] Facebook callback missing code or state:', url);
+          return;
+        }
+
+        console.log('📘 [DeepLink] Processing Facebook OAuth callback...');
+        const serverPort = process.env.SERVER_PORT || '49117';
+        const callbackUrl = new URL(`http://localhost:${serverPort}/oauth/facebook/callback`);
+        callbackUrl.searchParams.set('code', facebookCode);
+        callbackUrl.searchParams.set('state', state);
+
+        const response = await fetch(callbackUrl.toString(), {
+          method: 'GET',
+        });
+
+        if (response.ok) {
+          console.log('✅ [DeepLink] Facebook OAuth completed successfully');
+          if (mainWindow) {
+            mainWindow.webContents.send('oauth-complete', { provider: 'facebook' });
+            mainWindow.focus();
+          }
+        } else {
+          const errorText = await response.text();
+          console.error('❌ [DeepLink] Facebook OAuth failed:', errorText);
+          if (mainWindow) {
+            mainWindow.webContents.send('oauth-error', { provider: 'facebook', error: errorText });
+          }
+        }
+        return;
+      }
+
+      if (appleError && oauthProvider === 'apple' && oauthAction === 'callback') {
         console.error('🍎 [DeepLink] Apple Sign In error:', appleError);
         // Show error in main window
         if (mainWindow) {
@@ -8153,7 +8211,7 @@ async function handleDeepLink(url: string): Promise<void> {
         return;
       }
 
-      if (appleIdToken) {
+      if (appleIdToken && oauthProvider === 'apple' && oauthAction === 'callback') {
         console.log('🍎 [DeepLink] Processing Apple OAuth callback...');
 
         // Call the local OAuth endpoint to complete the sign-in

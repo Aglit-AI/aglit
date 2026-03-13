@@ -165,20 +165,20 @@ import { useMobileRemoteSessionDeviceActions } from './hooks/useMobileRemoteSess
 import { useMobileToolExecutors } from './hooks/useMobileToolExecutors';
 import { useTypedTranslation } from './i18n';
 import {
-  hasStoredRemoteSessionForDevice,
-  pickPreferredRemoteDesktopDeviceId,
-  type RemoteDesktopDevice,
-  type RemoteSessionRecord,
-} from './remote-access/deviceSessionSelection';
-import { useAnywhereAccessStore } from './stores/anywhere-access-store';
-import { mobileAppStyles as styles } from './styles/mobileAppStyles';
-import {
+  type PushRegistration,
   registerDeviceWithBackend as registerDeviceWithBackendWithContext,
   registerForPushNotificationsAsync as registerForPushNotificationsAsyncWithContext,
   requestCameraPermission,
   requestMicrophonePermission,
-  type PushRegistration,
 } from './notifications/mobilePushRegistration';
+import {
+  type RemoteDesktopDevice,
+  type RemoteSessionRecord,
+  hasStoredRemoteSessionForDevice,
+  pickPreferredRemoteDesktopDeviceId,
+} from './remote-access/deviceSessionSelection';
+import { useAnywhereAccessStore } from './stores/anywhere-access-store';
+import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -573,8 +573,11 @@ const FACEBOOK_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/facebook/callback';
 const FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
 const X_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/x/callback';
 const X_OAUTH_REQUEST_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_FACEBOOK_APP_ID = '1457037565868722';
 const FACEBOOK_APP_ID =
-  process.env.EXPO_PUBLIC_FACEBOOK_APP_ID || process.env.EXPO_PUBLIC_META_APP_ID || '';
+  process.env.EXPO_PUBLIC_FACEBOOK_APP_ID ||
+  process.env.EXPO_PUBLIC_META_APP_ID ||
+  DEFAULT_FACEBOOK_APP_ID;
 const APP_VERSION =
   Constants.expoConfig?.version ||
   ((Constants.manifest2?.extra as { expoClient?: { version?: string } } | undefined)?.expoClient
@@ -587,7 +590,7 @@ const GOOGLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
 );
 const FACEBOOK_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'FACEBOOK_OAUTH_REDIRECT_URI',
-  FACEBOOK_NATIVE_CALLBACK_URL
+  'https://app.aglit.ai/oauth/callback'
 );
 const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'APPLE_OAUTH_REDIRECT_URI',
@@ -2481,21 +2484,21 @@ function AppContent(): React.JSX.Element {
     | null
   >(null);
   const finalizeWithFacebookAuthorizationCodeRef = useRef<
-    | ((authorizationCode: string) => Promise<void>)
-    | null
+    ((authorizationCode: string) => Promise<void>) | null
   >(null);
   const finalizeWithXOAuth1Ref = useRef<
-    | ((params: { oauthToken: string; oauthVerifier: string; oauthTokenSecret: string }) => Promise<void>)
+    | ((params: {
+        oauthToken: string;
+        oauthVerifier: string;
+        oauthTokenSecret: string;
+      }) => Promise<void>)
     | null
   >(null);
   const finalizeWithXAuthorizationCodeRef = useRef<
-    | ((params: { authorizationCode: string; codeVerifier: string }) => Promise<void>)
-    | null
+    ((params: { authorizationCode: string; codeVerifier: string }) => Promise<void>) | null
   >(null);
   const pendingGoogleBrowserOAuthStateRef = useRef<PendingGoogleBrowserOAuthState | null>(null);
-  const pendingFacebookBrowserOAuthStateRef = useRef<PendingFacebookBrowserOAuthState | null>(
-    null
-  );
+  const pendingFacebookBrowserOAuthStateRef = useRef<PendingFacebookBrowserOAuthState | null>(null);
   const pendingXOAuthRequestRef = useRef<PendingXOAuthRequest | null>(null);
 
   const [hasSession, setHasSession] = useState(false);
@@ -3230,11 +3233,38 @@ function AppContent(): React.JSX.Element {
     },
     [persistRemoteSessionMap]
   );
+  const {
+    buildAuthHeaders,
+    appendRemoteAccessDeviceId,
+    getSigningHeaders,
+    encryptRequestBody,
+    decryptResponseData,
+    ensurePreviewAesKey,
+    buildPreviewAssetHeaders,
+    buildProtectedAssetImageHeaders,
+    buildSignedRequest,
+  } = useMobileRemoteAuthTransport({
+    accessTokenRef,
+    oauthProviderRef,
+    csrfTokenRef,
+    remoteSessionTokenRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    activeRemoteDeviceIdRef,
+    resetRemoteAccessCredentials,
+    generateNonce,
+    signRequestWithKey,
+    encryptPayload,
+    deriveAESKey,
+    decryptPayload,
+    isEncryptedEnvelope,
+  });
   const { remoteDevices, setRemoteDevices, remoteDevicesLoading, loadRemoteDevices } =
     useMobileRemoteDevices({
       hasSession,
       apiBaseUrl: API_BASE_URL,
-      accessTokenRef,
+      buildAuthHeaders,
       activeRemoteDeviceIdRef,
       pinnedRemoteDeviceIdRef,
       remoteSessionByDeviceRef,
@@ -3278,36 +3308,9 @@ function AppContent(): React.JSX.Element {
     apiBaseUrl: API_BASE_URL,
     hasSession,
     showAccountDrawer,
-    accessTokenRef,
+    buildAuthHeaders,
     t,
     loadRemoteDevices,
-  });
-
-  const {
-    buildAuthHeaders,
-    appendRemoteAccessDeviceId,
-    getSigningHeaders,
-    encryptRequestBody,
-    decryptResponseData,
-    ensurePreviewAesKey,
-    buildPreviewAssetHeaders,
-    buildProtectedAssetImageHeaders,
-    buildSignedRequest,
-  } = useMobileRemoteAuthTransport({
-    accessTokenRef,
-    csrfTokenRef,
-    remoteSessionTokenRef,
-    signingKeysRef,
-    encryptionKeysRef,
-    derivedAesKeyRef,
-    activeRemoteDeviceIdRef,
-    resetRemoteAccessCredentials,
-    generateNonce,
-    signRequestWithKey,
-    encryptPayload,
-    deriveAESKey,
-    decryptPayload,
-    isEncryptedEnvelope,
   });
   const chatLandingPreviewImageHeaders = useMemo(
     () => buildProtectedAssetImageHeaders(),
@@ -3638,22 +3641,13 @@ function AppContent(): React.JSX.Element {
       };
 
       const executeOnce = async (): Promise<Response> => {
-        const token = accessTokenRef.current;
-        if (!token) {
-          throw new Error('Missing access token');
-        }
         const signedRequest = buildSignedRequest('POST', requestPayload, {
           encrypt: true,
         });
-        const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-        const headers = {
-          ...signedRequest.headers,
-          Authorization: signedRequest.headers.Authorization || bearerToken,
-          'X-Aglit-Authorization': signedRequest.headers['X-Aglit-Authorization'] || bearerToken,
-        };
         return fetch(toolUrl, {
           method: 'POST',
-          headers,
+          headers: signedRequest.headers,
+          credentials: 'include',
           body: signedRequest.body,
         });
       };
@@ -3682,18 +3676,13 @@ function AppContent(): React.JSX.Element {
       const fallbackResponse = await fetchWithRetry(
         `${API_BASE_URL}/users/me/computer-metrics`,
         () => {
-          const token = accessTokenRef.current;
-          const bearerToken = token
-            ? token.startsWith('Bearer ')
-              ? token
-              : `Bearer ${token}`
-            : '';
           return {
             method: 'GET',
             headers: {
               'Content-Type': 'application/json',
-              ...(bearerToken ? { Authorization: bearerToken } : {}),
+              ...buildAuthHeaders(),
             },
+            credentials: 'include',
           };
         },
         {
@@ -4857,43 +4846,43 @@ true;
 
   const { handleSignIn, handleFacebookSignIn, handleAppleSignIn, handleXSignIn } =
     useMobileAuthSignIn({
-    apiBaseUrl: API_BASE_URL,
-    buildAuthHeaders,
-    fetchWithRetry,
-    refreshAccessTokenSafely,
-    applyAuthPayload,
-    scheduleRefresh,
-    accessExpiryRef,
-    csrfTokenRef,
-    oauthProviderRef,
-    setAuthError,
-    setIsSigningIn,
-    setUserEmail,
-    setHasSession,
-    setIsRestoringSession,
-    finalizeWithAuthorizationCodeRef,
-    finalizeWithFacebookAuthorizationCodeRef,
-    finalizeWithXOAuth1Ref,
-    finalizeWithXAuthorizationCodeRef,
-    pendingGoogleBrowserOAuthStateRef,
-    pendingFacebookBrowserOAuthStateRef,
-    pendingXOAuthRequestRef,
-    csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
-    oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
-    xOauthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
-    googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
-    facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,
-    facebookAppId: FACEBOOK_APP_ID,
-    appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
-    xOauthRedirectUri: X_OAUTH_REDIRECT_URI,
-    googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
-    googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
-    logAppEvent,
-    describeGoogleSignInError,
-    createNativeGoogleOAuthState,
-    buildNativeGoogleOAuthAuthorizeUrl,
-    createNativeFacebookOAuthState,
-    buildNativeFacebookOAuthAuthorizeUrl,
+      apiBaseUrl: API_BASE_URL,
+      buildAuthHeaders,
+      fetchWithRetry,
+      refreshAccessTokenSafely,
+      applyAuthPayload,
+      scheduleRefresh,
+      accessExpiryRef,
+      csrfTokenRef,
+      oauthProviderRef,
+      setAuthError,
+      setIsSigningIn,
+      setUserEmail,
+      setHasSession,
+      setIsRestoringSession,
+      finalizeWithAuthorizationCodeRef,
+      finalizeWithFacebookAuthorizationCodeRef,
+      finalizeWithXOAuth1Ref,
+      finalizeWithXAuthorizationCodeRef,
+      pendingGoogleBrowserOAuthStateRef,
+      pendingFacebookBrowserOAuthStateRef,
+      pendingXOAuthRequestRef,
+      csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
+      oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
+      xOauthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
+      googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+      facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,
+      facebookAppId: FACEBOOK_APP_ID,
+      appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
+      xOauthRedirectUri: X_OAUTH_REDIRECT_URI,
+      googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
+      googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
+      logAppEvent,
+      describeGoogleSignInError,
+      createNativeGoogleOAuthState,
+      buildNativeGoogleOAuthAuthorizeUrl,
+      createNativeFacebookOAuthState,
+      buildNativeFacebookOAuthAuthorizeUrl,
     });
 
   const { openAccountDrawer, closeAccountDrawer, handleAccountSignOut, deleteAccount } =
@@ -4966,7 +4955,6 @@ true;
     executeFileTool,
   } = useMobileToolExecutors({
     hasSession,
-    accessTokenRef,
     refreshAccessTokenSafely,
     resolveAgentTarget,
     rootAgentId: ROOT_AGENT_ID,
@@ -5009,6 +4997,8 @@ true;
     signingKeysRef,
     encryptionKeysRef,
     remoteSessionTokenRef,
+    remoteSessionIdRef,
+    derivedAesKeyRef,
     agentsError,
     chatsError,
     deviceSetupRequired: DEVICE_SETUP_REQUIRED,
@@ -6126,6 +6116,10 @@ true;
       return;
     }
 
+    if (isRestoringSession) {
+      return;
+    }
+
     const bootstrapKey = `${activeRemoteDeviceId ?? activeRemoteDeviceIdRef.current ?? 'no-device'}`;
     if (lastHomeBootstrapKeyRef.current === bootstrapKey) {
       return;
@@ -6145,7 +6139,7 @@ true;
     void runLoadTasks();
     void runLoadHomeReferences();
     void runLoadHomeWidgets();
-  }, [activeRemoteDeviceId, hasSession]);
+  }, [activeRemoteDeviceId, hasSession, isRestoringSession]);
 
   useEffect(() => {
     if (!hasSession) {
@@ -6163,6 +6157,7 @@ true;
     desktopUnreachable: DESKTOP_UNREACHABLE,
     connectionLost: CONNECTION_LOST,
     accessTokenRef,
+    buildAuthHeaders,
     clientInstanceIdRef,
     clientInstanceStorageKey: CLIENT_INSTANCE_STORAGE_KEY,
     generateNonce,
@@ -6473,6 +6468,7 @@ true;
   const { deleteRemoteDevice, tryReuseServerSessionForDevice } =
     useMobileRemoteSessionDeviceActions({
       accessTokenRef,
+      buildAuthHeaders,
       t,
       logAppEvent,
       setDeletingRemoteDeviceIds,
@@ -7257,6 +7253,7 @@ true;
   } = useAnywhereAccessDialogHandlers({
     setShowAnywhereAccessDialog,
     openedAnywhereAccessDialogRef,
+    suppressAutoTwoFactorDialogRef,
     allowAnyDeviceForTwoFactorRef,
     setTwoFactorChallenge,
     setTwoFactorCode,
@@ -7425,6 +7422,12 @@ true;
         onPersonalizeSuggestions={() => {
           void handlePersonalizeChatLandingSuggestions();
         }}
+        t={t}
+        statusReason={agentsError ?? chatsError}
+        onOpenReconnect={() => openTwoFactorDialogForDevice(null, { allowAnyDevice: true })}
+        connectionLostReason={CONNECTION_LOST}
+        deviceSetupRequiredReason={DEVICE_SETUP_REQUIRED}
+        desktopUnreachableReason={DESKTOP_UNREACHABLE}
       />
     ) : (
       <MobileHomePage
@@ -7467,6 +7470,7 @@ true;
         connectionLostReason={CONNECTION_LOST}
         deviceSetupRequiredReason={DEVICE_SETUP_REQUIRED}
         desktopUnreachableReason={DESKTOP_UNREACHABLE}
+        chatsError={chatsError}
       />
     );
 

@@ -1,6 +1,9 @@
 import type { ComponentType, MutableRefObject } from 'react';
-import { Text, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 
+import { ChevronRight, WifiOff } from 'lucide-react-native';
+
+import type { TypedTFunction } from '../../i18n';
 import { ChatLandingSuggestionControls } from '../home/ChatLandingSuggestionControls';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
 import { MobileChatLandingSuggestionRail } from '../home/MobileChatLandingSuggestionRail';
@@ -41,6 +44,12 @@ type MobileNewChatPageProps = {
   onClosePersonalizeDialog: () => void;
   onShuffleSuggestions: () => void;
   onPersonalizeSuggestions: () => void;
+  t: TypedTFunction;
+  statusReason: string | null;
+  onOpenReconnect: () => void;
+  connectionLostReason: string;
+  deviceSetupRequiredReason: string;
+  desktopUnreachableReason: string;
 };
 
 export function MobileNewChatPage({
@@ -73,7 +82,26 @@ export function MobileNewChatPage({
   onClosePersonalizeDialog,
   onShuffleSuggestions,
   onPersonalizeSuggestions,
+  t,
+  statusReason,
+  onOpenReconnect,
+  connectionLostReason,
+  deviceSetupRequiredReason,
+  desktopUnreachableReason,
 }: MobileNewChatPageProps) {
+  const showDesktopStatusBanner =
+    statusReason === connectionLostReason ||
+    statusReason === deviceSetupRequiredReason ||
+    statusReason === desktopUnreachableReason;
+  const statusTitle =
+    statusReason === connectionLostReason
+      ? t('mobile.twoFactor.connectionLost')
+      : t('mobile.twoFactor.desktopUnreachable');
+  const statusBody =
+    statusReason === connectionLostReason
+      ? t('mobile.connectionLostTapReconnect')
+      : t('mobile.desktopUnavailableTapSetup');
+
   return (
     <View
       style={[
@@ -84,6 +112,23 @@ export function MobileNewChatPage({
         },
       ]}
     >
+      {showDesktopStatusBanner ? (
+        <TouchableOpacity
+          style={styles.mobileStatusBanner}
+          onPress={onOpenReconnect}
+          activeOpacity={0.8}
+        >
+          <View style={styles.mobileStatusBannerIconWrap}>
+            <WifiOff size={16} color="#fbbf24" strokeWidth={2.2} />
+          </View>
+          <View style={styles.mobileStatusBannerTextWrap}>
+            <Text style={styles.mobileStatusBannerTitle}>{statusTitle}</Text>
+            <Text style={styles.mobileStatusBannerBody}>{statusBody}</Text>
+          </View>
+          <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+        </TouchableOpacity>
+      ) : null}
+
       <View style={styles.chatLandingTopSection}>
         <Text style={[styles.chatLandingTitle, themeStyles.title]}>{title}</Text>
         <Text style={[styles.chatLandingSubtitle, themeStyles.subtitle]}>{description}</Text>
