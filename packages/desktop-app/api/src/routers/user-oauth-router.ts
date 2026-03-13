@@ -1,5 +1,5 @@
 /**
- * User OAuth Router - Google and Apple OAuth authentication for user management
+ * User OAuth Router - Google, Apple, and Facebook OAuth authentication for user management
  */
 
 import { SuccessTemplates } from '@aglit-ai/types';
@@ -25,10 +25,12 @@ let cachedAccessToken: { token: string; validatedAt: number } | null = null;
 // Apple OAuth configuration
 const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
 const APPLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/auth/apple/callback';
-const GOOGLE_WORKSPACE_SCOPES = [
+const GOOGLE_LOGIN_SCOPES = [
   'openid',
   'https://www.googleapis.com/auth/userinfo.profile',
   'https://www.googleapis.com/auth/userinfo.email',
+];
+const GOOGLE_ADDITIONAL_TOOL_SCOPES = [
   'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/documents',
   'https://www.googleapis.com/auth/spreadsheets',
@@ -36,7 +38,20 @@ const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
 ];
-
+const GOOGLE_WORKSPACE_SCOPES = [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES];
+const GOOGLE_SCOPE_ALIAS_MAP = new Map<string, string>(
+  [
+    ...GOOGLE_LOGIN_SCOPES,
+    ...GOOGLE_ADDITIONAL_TOOL_SCOPES,
+  ].flatMap(scope => {
+    const alias = scope.startsWith('https://www.googleapis.com/auth/')
+      ? scope.slice('https://www.googleapis.com/auth/'.length)
+      : scope;
+    return [[alias, scope], [scope, scope]] as const;
+  })
+);
+const FACEBOOK_LOGIN_SCOPES = ['email', 'public_profile'];
+const X_LOGIN_SCOPES = ['users.read', 'users.email', 'offline.access'];
 const normalizeScopeList = (value: unknown, fallback: string[] = []): string[] => {
   const parsed = Array.isArray(value)
     ? value
@@ -52,12 +67,20 @@ interface OAuthRequestSession {
   state: string;
   redirectUrl?: string;
   createdAt: Date;
+  provider?: 'google' | 'facebook' | 'x';
+  requestedScopes?: string[];
+  codeVerifier?: string;
+  oauthTokenSecret?: string;
 }
 
 interface StoredOAuthRequestSession {
   state: string;
   redirectUrl?: string;
   createdAt: string;
+  provider?: 'google' | 'facebook' | 'x';
+  requestedScopes?: string[];
+  codeVerifier?: string;
+  oauthTokenSecret?: string;
 }
 
 interface LegacyAuthenticatedUserSession {
@@ -106,10 +129,22 @@ export class UserOAuthRouter {
     return `http://localhost:${port}/oauth/google/callback`;
   }
 
+  public static get FACEBOOK_REDIRECT_URI(): string {
+    const port = process.env.SERVER_PORT || '49117';
+    return `http://localhost:${port}/oauth/facebook/callback`;
+  }
+
+  public static get X_REDIRECT_URI(): string {
+    const port = process.env.SERVER_PORT || '49117';
+    return `http://localhost:${port}/oauth/x/callback`;
+  }
+
   // Google OAuth Web Client ID - loaded from env (root .env.shared), falls back to production
   private static readonly GOOGLE_CLIENT_ID =
     process.env.GOOGLE_WEB_CLIENT_ID ||
     '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+  private static readonly FACEBOOK_APP_ID =
+    process.env.AGLIT_FACEBOOK_APP_ID || process.env.FACEBOOK_APP_ID || process.env.META_APP_ID || '';
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
   private static readonly REQUEST_SESSION_STORAGE_KEY = 'requestSessions';
@@ -127,15 +162,14 @@ export class UserOAuthRouter {
    * Generate Google OAuth authorization URL.
    * Created lazily to ensure SERVER_PORT is set correctly (especially in bundled apps).
    */
-  private buildGoogleOAuthUrl(state: string): string {
+  private buildGoogleOAuthUrl(state: string, scopes: string[] = GOOGLE_LOGIN_SCOPES): string {
     const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
-    const scopes = GOOGLE_WORKSPACE_SCOPES.join(' ');
 
     const params = new URLSearchParams({
       client_id: UserOAuthRouter.GOOGLE_CLIENT_ID,
       redirect_uri: redirectUri,
       response_type: 'code',
-      scope: scopes,
+      scope: normalizeScopeList(scopes, GOOGLE_LOGIN_SCOPES).join(' '),
       state,
       access_type: 'offline',
       prompt: 'consent',
@@ -143,6 +177,42 @@ export class UserOAuthRouter {
     });
 
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  }
+
+  private buildFacebookOAuthUrl(state: string): string {
+    if (!UserOAuthRouter.FACEBOOK_APP_ID) {
+      throw new Error('Facebook OAuth is not configured. Missing AGLIT_FACEBOOK_APP_ID.');
+    }
+
+    const params = new URLSearchParams({
+      client_id: UserOAuthRouter.FACEBOOK_APP_ID,
+      redirect_uri: UserOAuthRouter.FACEBOOK_REDIRECT_URI,
+      response_type: 'code',
+      scope: FACEBOOK_LOGIN_SCOPES.join(','),
+      state,
+    });
+
+    return `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`;
+  }
+
+  private resolveRequestedGoogleScopes(rawScopes: unknown): string[] {
+    const parts = Array.isArray(rawScopes)
+      ? rawScopes.flatMap(value =>
+          typeof value === 'string' ? value.split(/[,\s]+/).map(entry => entry.trim()) : []
+        )
+      : typeof rawScopes === 'string'
+        ? rawScopes.split(/[,\s]+/).map(value => value.trim())
+        : [];
+
+    if (parts.length === 0) {
+      return GOOGLE_LOGIN_SCOPES;
+    }
+
+    const resolved = parts
+      .map(value => GOOGLE_SCOPE_ALIAS_MAP.get(value))
+      .filter((value): value is string => typeof value === 'string' && value.length > 0);
+
+    return normalizeScopeList(resolved, GOOGLE_LOGIN_SCOPES);
   }
 
   /**
@@ -216,6 +286,10 @@ export class UserOAuthRouter {
       state: session.state,
       redirectUrl: session.redirectUrl,
       createdAt: session.createdAt.toISOString(),
+      provider: session.provider,
+      requestedScopes: session.requestedScopes,
+      codeVerifier: session.codeVerifier,
+      oauthTokenSecret: session.oauthTokenSecret,
     };
     await this.saveRequestSessionsToStorage(stored);
   }
@@ -236,6 +310,10 @@ export class UserOAuthRouter {
       state: entry.state,
       redirectUrl: entry.redirectUrl,
       createdAt: new Date(entry.createdAt),
+      provider: entry.provider,
+      requestedScopes: entry.requestedScopes,
+      codeVerifier: entry.codeVerifier,
+      oauthTokenSecret: entry.oauthTokenSecret,
     };
     UserOAuthRouter.sessions.set(state, session);
     return session;
@@ -544,12 +622,14 @@ export class UserOAuthRouter {
     try {
       const state = Math.random().toString(36).substring(7);
       const redirectUrl = req.query.redirect as string;
+      const requestedScopes = this.resolveRequestedGoogleScopes(req.query.scopes);
 
       // Store session for callback validation
       const session: OAuthRequestSession = {
         state,
         redirectUrl,
         createdAt: new Date(),
+        requestedScopes,
       };
       await this.storeOAuthRequestSession(session);
 
@@ -558,9 +638,9 @@ export class UserOAuthRouter {
       await this.pruneOAuthRequestSessions(maxAgeMs);
 
       // Generate OAuth URL locally (only needs client ID, not secret)
-      const authUrl = this.buildGoogleOAuthUrl(state);
+      const authUrl = this.buildGoogleOAuthUrl(state, requestedScopes);
 
-      res.json({ authUrl });
+      res.json({ authUrl, scopes: requestedScopes });
     } catch (error) {
       console.error('Failed to generate auth URL:', error);
       res.status(500).json({ error: 'Failed to generate authorization URL' });
@@ -665,7 +745,7 @@ export class UserOAuthRouter {
             refreshToken: workerData.refreshToken,
             tokenType: 'Bearer',
             expiresAt: tokenExpiry.toISOString(),
-            scopes: normalizeScopeList(workerData.scopes, GOOGLE_WORKSPACE_SCOPES),
+            scopes: normalizeScopeList(workerData.scopes, session.requestedScopes),
           },
           session: {
             createdAt: now.toISOString(),
@@ -706,6 +786,287 @@ export class UserOAuthRouter {
       res.send(authSuccessHtml);
     } catch (error) {
       console.error('OAuth callback error:', error);
+      res.status(500).json({ error: 'Authentication failed' });
+    }
+  }
+
+  private async getFacebookAuthUrl(req: Request, res: Response) {
+    try {
+      const state = Math.random().toString(36).substring(7);
+      const redirectUrl = req.query.redirect as string;
+
+      const session: OAuthRequestSession = {
+        state,
+        redirectUrl,
+        createdAt: new Date(),
+      };
+      await this.storeOAuthRequestSession(session);
+
+      const maxAgeMs = process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
+      await this.pruneOAuthRequestSessions(maxAgeMs);
+
+      const authUrl = this.buildFacebookOAuthUrl(state);
+      res.json({ authUrl });
+    } catch (error) {
+      console.error('Failed to generate Facebook auth URL:', error);
+      res.status(500).json({ error: 'Failed to generate Facebook authorization URL' });
+    }
+  }
+
+  private async handleFacebookCallback(req: Request, res: Response) {
+    try {
+      const { code, state } = req.query;
+
+      if (!code || !state) {
+        return res.status(400).json({ error: 'Missing authorization code or state' });
+      }
+
+      const session = await this.getOAuthRequestSession(state as string);
+      if (!session) {
+        return res.status(400).json({
+          error: 'Invalid or expired state',
+          message:
+            'OAuth session has expired or is invalid. Please start the sign-in process again.',
+        });
+      }
+
+      const requestPayload = {
+        provider: 'facebook',
+        authorizationCode: code as string,
+        redirectUri: UserOAuthRouter.FACEBOOK_REDIRECT_URI,
+      };
+
+      const managementApiBase = getManagementApiBase();
+      const workerUrl = `${managementApiBase}/users/create-with-oauth`;
+
+      const workerResponse = await fetch(workerUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestPayload),
+      });
+
+      if (!workerResponse.ok) {
+        const errorText = await workerResponse.text();
+        throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
+      }
+
+      const workerData = await workerResponse.json();
+      const user = workerData.user;
+      if (!user) {
+        throw new Error('No user data returned from Cloudflare Worker');
+      }
+
+      const sessionId = Math.random().toString(36).substring(7);
+      const now = new Date();
+      const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+      const tokenExpiresIn = workerData.expiresIn || 3600;
+      const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
+
+      const userSession: UserOAuthSession = {
+        sessionId,
+        user: {
+          id: user.id,
+          userId: user.userId,
+          email: user.email,
+          firstName: user.firstName || '',
+          lastName: user.lastName || '',
+          provider: 'facebook',
+          providerId: user.id,
+        },
+        tokens: {
+          accessToken: workerData.accessToken || '',
+          refreshToken: workerData.refreshToken,
+          tokenType: 'Bearer',
+          expiresAt: tokenExpiry.toISOString(),
+          scopes: normalizeScopeList(workerData.scopes, FACEBOOK_LOGIN_SCOPES),
+        },
+        session: {
+          createdAt: now.toISOString(),
+          lastActivity: now.toISOString(),
+          expiresAt: sessionExpiry.toISOString(),
+          isActive: true,
+        },
+      };
+
+      if (this.unifiedStorage) {
+        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
+        await this.persistUnifiedStorage();
+      }
+
+      await this.removeOAuthRequestSession(state as string);
+
+      const authSuccessHtml = SuccessTemplates.oauth(code as string, state as string);
+      res.setHeader('Content-Type', 'text/html');
+      res.send(authSuccessHtml);
+    } catch (error) {
+      console.error('Facebook OAuth callback error:', error);
+      res.status(500).json({ error: 'Authentication failed' });
+    }
+  }
+
+  private async getXAuthUrl(req: Request, res: Response) {
+    try {
+      const redirectUrl = req.query.redirect as string;
+      const workerResponse = await fetch(
+        `${getManagementApiBase()}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(
+          UserOAuthRouter.X_REDIRECT_URI
+        )}`
+      );
+
+      if (!workerResponse.ok) {
+        const errorText = await workerResponse.text();
+        throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
+      }
+
+      const workerData = await workerResponse.json();
+      const oauthToken = workerData.oauthToken?.trim();
+      const oauthTokenSecret = workerData.oauthTokenSecret?.trim();
+      const authUrl = workerData.authUrl?.trim();
+
+      if (!oauthToken || !oauthTokenSecret || !authUrl) {
+        throw new Error('X request token response was missing required fields');
+      }
+
+      const session: OAuthRequestSession = {
+        state: oauthToken,
+        redirectUrl,
+        createdAt: new Date(),
+        provider: 'x',
+        oauthTokenSecret,
+      };
+      await this.storeOAuthRequestSession(session);
+
+      const maxAgeMs =
+        process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
+      await this.pruneOAuthRequestSessions(maxAgeMs);
+
+      res.json({ authUrl });
+    } catch (error) {
+      console.error('Failed to generate X auth URL:', error);
+      res.status(500).json({ error: 'Failed to generate X authorization URL' });
+    }
+  }
+
+  private async handleXCallback(req: Request, res: Response) {
+    try {
+      const {
+        oauth_token: oauthToken,
+        oauth_verifier: oauthVerifier,
+        denied,
+        error,
+        error_description: errorDescription,
+      } = req.query;
+
+      if (typeof error === 'string' && error.trim()) {
+        return res.status(400).json({
+          error: 'Authentication failed',
+          message: errorDescription || error,
+        });
+      }
+
+      if (typeof denied === 'string' && denied.trim()) {
+        return res.status(400).json({
+          error: 'Authentication failed',
+          message: 'X authorization was denied.',
+        });
+      }
+
+      if (!oauthToken || !oauthVerifier) {
+        return res.status(400).json({ error: 'Missing oauth_token or oauth_verifier' });
+      }
+
+      const session = await this.getOAuthRequestSession(oauthToken as string);
+      if (!session) {
+        return res.status(400).json({
+          error: 'Invalid or expired oauth_token',
+          message:
+            'OAuth session has expired or is invalid. Please start the sign-in process again.',
+        });
+      }
+
+      if (!session.oauthTokenSecret) {
+        return res.status(400).json({
+          error: 'Missing request token secret',
+          message: 'The X OAuth request is missing its temporary token secret. Please try again.',
+        });
+      }
+
+      const workerResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'x',
+          oauthToken: oauthToken as string,
+          oauthVerifier: oauthVerifier as string,
+          oauthTokenSecret: session.oauthTokenSecret,
+        }),
+      });
+
+      if (!workerResponse.ok) {
+        const errorText = await workerResponse.text();
+        throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
+      }
+
+      const workerData = await workerResponse.json();
+      const user = workerData.user;
+      if (!user) {
+        throw new Error('No user data returned from Cloudflare Worker');
+      }
+
+      const sessionId = Math.random().toString(36).substring(7);
+      const now = new Date();
+      const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+      const tokenExpiresIn =
+        typeof workerData.expiresIn === 'number' && workerData.expiresIn > 0
+          ? workerData.expiresIn
+          : 365 * 24 * 60 * 60;
+      const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
+
+      const userSession: UserOAuthSession = {
+        sessionId,
+        user: {
+          id: user.id,
+          userId: user.userId,
+          email: user.email,
+          firstName: user.firstName || '',
+          lastName: user.lastName || '',
+          provider: 'x',
+          providerId: user.id,
+        },
+        tokens: {
+          accessToken: workerData.accessToken || '',
+          refreshToken: workerData.refreshToken,
+          tokenType: 'Bearer',
+          expiresAt: tokenExpiry.toISOString(),
+          scopes: normalizeScopeList(workerData.scopes, X_LOGIN_SCOPES),
+        },
+        session: {
+          createdAt: now.toISOString(),
+          lastActivity: now.toISOString(),
+          expiresAt: sessionExpiry.toISOString(),
+          isActive: true,
+        },
+      };
+
+      if (this.unifiedStorage) {
+        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
+        await this.persistUnifiedStorage();
+      }
+
+      await this.removeOAuthRequestSession(oauthToken as string);
+
+      const authSuccessHtml = SuccessTemplates.oauth(
+        oauthToken as string,
+        oauthVerifier as string
+      );
+      res.setHeader('Content-Type', 'text/html');
+      res.send(authSuccessHtml);
+    } catch (error) {
+      console.error('X OAuth callback error:', error);
       res.status(500).json({ error: 'Authentication failed' });
     }
   }
@@ -1838,6 +2199,36 @@ export function createUserOAuthRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['handleGoogleCallback'](req, res);
+      },
+    },
+    // Facebook OAuth routes
+    {
+      path: '/facebook/auth-url',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getFacebookAuthUrl'](req, res);
+      },
+    },
+    {
+      path: '/facebook/callback',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['handleFacebookCallback'](req, res);
+      },
+    },
+    // X OAuth routes
+    {
+      path: '/x/auth-url',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getXAuthUrl'](req, res);
+      },
+    },
+    {
+      path: '/x/callback',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['handleXCallback'](req, res);
       },
     },
     // Apple OAuth routes

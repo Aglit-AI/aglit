@@ -430,6 +430,7 @@ const CONNECTION_LOST = 'connection_lost'; // Desktop restarted or session expir
 // Max reconnection attempts before showing manual reconnect button
 const MAX_RECONNECT_ATTEMPTS = 3;
 const RECONNECT_BACKOFF_MS = [2000, 5000, 10000]; // Exponential backoff delays
+const MOBILE_STARTUP_SPLASH_FALLBACK_MS = 12000;
 const TWO_FACTOR_REQUEST_TIMEOUT_MS = 20000;
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
@@ -567,6 +568,11 @@ const ANDROID_GA_MEASUREMENT_ID =
 const GOOGLE_NATIVE_STATE_MARKER = '::native::';
 const GOOGLE_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/google/callback';
 const GOOGLE_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
+const FACEBOOK_NATIVE_STATE_MARKER = '::facebook-native::';
+const FACEBOOK_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/facebook/callback';
+const FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
+const FACEBOOK_APP_ID =
+  process.env.EXPO_PUBLIC_FACEBOOK_APP_ID || process.env.EXPO_PUBLIC_META_APP_ID || '';
 const APP_VERSION =
   Constants.expoConfig?.version ||
   ((Constants.manifest2?.extra as { expoClient?: { version?: string } } | undefined)?.expoClient
@@ -576,6 +582,10 @@ const APP_VERSION =
 const GOOGLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'GOOGLE_OAUTH_REDIRECT_URI',
   'https://app.aglit.ai/oauth/callback'
+);
+const FACEBOOK_OAUTH_REDIRECT_URI = resolvePlatformEnv(
+  'FACEBOOK_OAUTH_REDIRECT_URI',
+  FACEBOOK_NATIVE_CALLBACK_URL
 );
 const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'APPLE_OAUTH_REDIRECT_URI',
@@ -1093,7 +1103,18 @@ type GoogleOAuthDeepLinkPayload = {
   state: string | null;
 };
 
+type FacebookOAuthDeepLinkPayload = {
+  authorizationCode: string | null;
+  error: string | null;
+  state: string | null;
+};
+
 type PendingGoogleBrowserOAuthState = {
+  value: string;
+  createdAtMs: number;
+};
+
+type PendingFacebookBrowserOAuthState = {
   value: string;
   createdAtMs: number;
 };
@@ -1125,12 +1146,47 @@ const parseGoogleOAuthDeepLink = (url: string): GoogleOAuthDeepLinkPayload | nul
   }
 };
 
+const parseFacebookOAuthDeepLink = (url: string): FacebookOAuthDeepLinkPayload | null => {
+  if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
+    return null;
+  }
+
+  try {
+    const parsed = Linking.parse(url);
+    const host = (parsed.hostname || '').toLowerCase();
+    const path = (parsed.path || '').replace(/^\/+/, '').toLowerCase();
+    const isFacebookOAuthPath =
+      (host === 'oauth' && path === 'facebook/callback') || path === 'oauth/facebook/callback';
+
+    if (!isFacebookOAuthPath) {
+      return null;
+    }
+
+    const queryParams = parsed.queryParams ?? {};
+    const authorizationCode = readQueryParam(queryParams.code)?.trim() || null;
+    const error = readQueryParam(queryParams.error)?.trim() || null;
+    const state = readQueryParam(queryParams.state)?.trim() || null;
+    return { authorizationCode, error, state };
+  } catch (error) {
+    console.warn('[auth] Failed to parse Facebook OAuth deep link', error);
+    return null;
+  }
+};
+
 const createNativeGoogleOAuthState = () => {
   const nonce =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
   return `${nonce}${GOOGLE_NATIVE_STATE_MARKER}`;
+};
+
+const createNativeFacebookOAuthState = () => {
+  const nonce =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  return `${nonce}${FACEBOOK_NATIVE_STATE_MARKER}`;
 };
 
 const buildNativeGoogleOAuthAuthorizeUrl = (state: string) => {
@@ -1145,6 +1201,17 @@ const buildNativeGoogleOAuthAuthorizeUrl = (state: string) => {
     include_granted_scopes: 'true',
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+};
+
+const buildNativeFacebookOAuthAuthorizeUrl = (state: string) => {
+  const params = new URLSearchParams({
+    client_id: FACEBOOK_APP_ID,
+    redirect_uri: FACEBOOK_OAUTH_REDIRECT_URI,
+    response_type: 'code',
+    scope: 'email,public_profile',
+    state,
+  });
+  return `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`;
 };
 
 const buildQuickLaunchUrl = (agentId: string, mode: ChatModeParam) => {
@@ -2337,7 +2404,7 @@ function AppContent(): React.JSX.Element {
   console.log(`[app] render #${renderCount.current}`);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
-  const oauthProviderRef = useRef<'google' | 'apple'>('google');
+  const oauthProviderRef = useRef<'google' | 'apple' | 'facebook'>('google');
   const csrfTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<(() => Promise<void> | void) | undefined>(undefined);
@@ -2355,7 +2422,14 @@ function AppContent(): React.JSX.Element {
     | ((authorizationCode: string, options?: { includeWebRedirectUri?: boolean }) => Promise<void>)
     | null
   >(null);
+  const finalizeWithFacebookAuthorizationCodeRef = useRef<
+    | ((authorizationCode: string) => Promise<void>)
+    | null
+  >(null);
   const pendingGoogleBrowserOAuthStateRef = useRef<PendingGoogleBrowserOAuthState | null>(null);
+  const pendingFacebookBrowserOAuthStateRef = useRef<PendingFacebookBrowserOAuthState | null>(
+    null
+  );
 
   const [hasSession, setHasSession] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -3594,11 +3668,16 @@ function AppContent(): React.JSX.Element {
     setActiveChat,
     defaultTextChatMode: DEFAULT_TEXT_CHAT_MODE,
     parseGoogleOAuthDeepLink,
+    parseFacebookOAuthDeepLink,
     googleNativeStateMarker: GOOGLE_NATIVE_STATE_MARKER,
     googleNativeOauthStateTtlMs: GOOGLE_NATIVE_OAUTH_STATE_TTL_MS,
+    facebookNativeStateMarker: FACEBOOK_NATIVE_STATE_MARKER,
+    facebookNativeOauthStateTtlMs: FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS,
     pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
     setAuthError,
     finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
     setIsSigningIn,
     parseDeepLink,
     hasSession,
@@ -4702,7 +4781,7 @@ true;
     csrfTokenRef,
   });
 
-  const { handleSignIn, handleAppleSignIn } = useMobileAuthSignIn({
+  const { handleSignIn, handleFacebookSignIn, handleAppleSignIn } = useMobileAuthSignIn({
     apiBaseUrl: API_BASE_URL,
     buildAuthHeaders,
     fetchWithRetry,
@@ -4718,10 +4797,14 @@ true;
     setHasSession,
     setIsRestoringSession,
     finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
     pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
     csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
     oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
     googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+    facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,
+    facebookAppId: FACEBOOK_APP_ID,
     appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
     googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
     googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
@@ -4729,6 +4812,8 @@ true;
     describeGoogleSignInError,
     createNativeGoogleOAuthState,
     buildNativeGoogleOAuthAuthorizeUrl,
+    createNativeFacebookOAuthState,
+    buildNativeFacebookOAuthAuthorizeUrl,
   });
 
   const { openAccountDrawer, closeAccountDrawer, handleAccountSignOut, deleteAccount } =
@@ -7206,12 +7291,14 @@ true;
       isSigningIn={isSigningIn}
       isAppleAuthAvailable={isAppleAuthAvailable}
       onSignIn={handleSignIn}
+      onFacebookSignIn={handleFacebookSignIn}
       onAppleSignIn={handleAppleSignIn}
       onOpenTerms={handleTermsPress}
       onOpenPrivacy={handlePrivacyPress}
       termsLabel={t('settings.terms')}
       privacyLabel={t('settings.privacy')}
       googleLabel={t('common.auth.signInWithGoogle')}
+      facebookLabel="Continue with Facebook"
       appleLabel={t('common.auth.signInWithApple')}
       copyrightLabel={t('webApp.footer.copyright', {
         year: new Date().getFullYear(),
@@ -7406,9 +7493,25 @@ export default function App(): React.JSX.Element {
     [DESKTOP_TITLE_FONT_FAMILY]: require('./assets/fonts/Sora-Variable.ttf'),
     [DESKTOP_BODY_FONT_FAMILY]: require('./assets/fonts/Manrope-Variable.ttf'),
   });
+  const [startupSplashPlaybackCompleted, setStartupSplashPlaybackCompleted] = useState(false);
 
-  if (!fontsLoaded) {
-    return <View style={styles.safeArea} />;
+  useEffect(() => {
+    const timeoutId = setTimeout(() => {
+      setStartupSplashPlaybackCompleted(true);
+    }, MOBILE_STARTUP_SPLASH_FALLBACK_MS);
+    return () => {
+      clearTimeout(timeoutId);
+    };
+  }, []);
+
+  if (!fontsLoaded || !startupSplashPlaybackCompleted) {
+    return (
+      <StartupSplash
+        onPlaybackComplete={() => {
+          setStartupSplashPlaybackCompleted(true);
+        }}
+      />
+    );
   }
 
   return <AppContent />;

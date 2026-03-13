@@ -20,6 +20,7 @@ interface UseAuthResult {
   isLoading: boolean;
   isAuthenticated: boolean;
   signIn: () => void;
+  signInWithX: () => Promise<void>;
   signInWithApple: () => void;
   signOut: () => Promise<void>;
   checkAuth: () => Promise<void>;
@@ -27,6 +28,7 @@ interface UseAuthResult {
 
 const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
 const OAUTH_STATE_TTL_SECONDS = 5 * 60;
+const X_REQUEST_TOKEN_SECRET_STORAGE_KEY = 'oauth_x_request_token_secrets';
 
 // Google OAuth configuration - loaded from env (root .env.shared), falls back to production
 const GOOGLE_CLIENT_ID =
@@ -105,10 +107,61 @@ const storeOAuthState = (state: string) => {
   writeCookie(OAUTH_STATE_COOKIE_NAME, state, OAUTH_STATE_TTL_SECONDS);
 };
 
+const readXRequestTokenSecrets = (): Record<string, string> => {
+  if (!isBrowser) {
+    return {};
+  }
+
+  try {
+    const rawValue = window.sessionStorage.getItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY);
+    if (!rawValue) {
+      return {};
+    }
+
+    const parsed = JSON.parse(rawValue) as Record<string, string> | null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (error) {
+    console.warn('[useAuth] Failed to read X request-token secrets from sessionStorage:', error);
+    return {};
+  }
+};
+
+const storeXRequestTokenSecret = (oauthToken: string, oauthTokenSecret: string) => {
+  if (!isBrowser) {
+    return;
+  }
+
+  const nextSecrets = {
+    ...readXRequestTokenSecrets(),
+    [oauthToken]: oauthTokenSecret,
+  };
+  window.sessionStorage.setItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY, JSON.stringify(nextSecrets));
+};
+
 export const consumeOAuthState = (): string | null => {
   const value = readCookie(OAUTH_STATE_COOKIE_NAME);
   if (value) {
     deleteCookie(OAUTH_STATE_COOKIE_NAME);
+  }
+  return value;
+};
+
+export const consumeXRequestTokenSecret = (oauthToken: string): string | null => {
+  if (!isBrowser) {
+    return null;
+  }
+
+  const secrets = readXRequestTokenSecrets();
+  const value = typeof secrets[oauthToken] === 'string' ? secrets[oauthToken] : null;
+  if (!value) {
+    return null;
+  }
+
+  delete secrets[oauthToken];
+  if (Object.keys(secrets).length === 0) {
+    window.sessionStorage.removeItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY);
+  } else {
+    window.sessionStorage.setItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY, JSON.stringify(secrets));
   }
   return value;
 };
@@ -238,6 +291,40 @@ export function useAuth(): UseAuthResult {
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }, []);
 
+  const signInWithX = useCallback(async () => {
+    const redirectUri = getOAuthRedirectUri();
+    const response = await fetch(
+      `${API_BASE_URL}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(redirectUri)}`,
+      {
+        method: 'GET',
+        credentials: 'include',
+      }
+    );
+
+    if (!response.ok) {
+      const message = await response.text();
+      console.error('[signInWithX] Failed to create X request token:', message);
+      alert('X Sign In is not yet configured. Please use another sign-in method.');
+      throw new Error(message || 'Failed to create X request token');
+    }
+
+    const data = (await response.json()) as {
+      oauthToken?: string;
+      oauthTokenSecret?: string;
+      authUrl?: string;
+    };
+    const oauthToken = data.oauthToken?.trim();
+    const oauthTokenSecret = data.oauthTokenSecret?.trim();
+    const authUrl = data.authUrl?.trim();
+
+    if (!oauthToken || !oauthTokenSecret || !authUrl) {
+      throw new Error('X request token response was missing required fields');
+    }
+
+    storeXRequestTokenSecret(oauthToken, oauthTokenSecret);
+    window.location.href = authUrl;
+  }, []);
+
   /**
    * Sign In with Apple
    * Apple uses a different OAuth flow - it returns an identity token (JWT) directly
@@ -320,8 +407,10 @@ export function useAuth(): UseAuthResult {
     const urlParams = new URLSearchParams(window.location.search);
     const isGoogleOAuthCallback = urlParams.has('code') && urlParams.has('state');
     const isAppleOAuthCallback = urlParams.has('apple_id_token');
+    const isXOAuthCallback =
+      urlParams.has('oauth_token') && (urlParams.has('oauth_verifier') || urlParams.has('denied'));
 
-    if (isGoogleOAuthCallback || isAppleOAuthCallback) {
+    if (isGoogleOAuthCallback || isAppleOAuthCallback || isXOAuthCallback) {
       // Don't call checkAuth, but stop showing loading state
       // The callback handler will call checkAuth after processing
       setIsLoading(false);
@@ -336,6 +425,7 @@ export function useAuth(): UseAuthResult {
     isLoading,
     isAuthenticated: user !== null,
     signIn,
+    signInWithX,
     signInWithApple,
     signOut,
     checkAuth,

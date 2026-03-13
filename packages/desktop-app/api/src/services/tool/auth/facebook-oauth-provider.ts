@@ -1,14 +1,16 @@
 import { AuthProvider, OAuthConfig, TokenData } from '@aglit-ai/types';
+import fs from 'fs';
+import path from 'path';
+import { getManagementApiBaseUrl } from '../../../config/remote-config';
 
-type FacebookTokenResponse = {
-  access_token?: string;
-  token_type?: string;
-  expires_in?: number;
-  error?: {
-    message?: string;
-    type?: string;
-    code?: number;
-  };
+type PublicApiMetaExchangeResponse = {
+  accessToken?: string;
+  expiresIn?: number;
+  scopes?: string[];
+  reason?: string;
+  requiredEnv?: string[];
+  error?: string;
+  message?: string;
 };
 
 const DEFAULT_SCOPES = [
@@ -21,17 +23,67 @@ const DEFAULT_SCOPES = [
   'instagram_content_publish',
 ];
 
+const parseDotenv = (filePath: string): Map<string, string> => {
+  const entries = new Map<string, string>();
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIndex = trimmed.indexOf('=');
+      if (eqIndex <= 0) continue;
+      const key = trimmed.slice(0, eqIndex).trim();
+      let value = trimmed.slice(eqIndex + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (key) {
+        entries.set(key, value);
+      }
+    }
+  } catch {
+    // Best effort only.
+  }
+  return entries;
+};
+
+const resolveFromEnvAndDotenv = (...keys: string[]): string => {
+  for (const key of keys) {
+    const processValue = process.env[key];
+    if (typeof processValue === 'string' && processValue.trim()) {
+      return processValue.trim();
+    }
+  }
+
+  const cwd = process.cwd();
+  const dotenvFiles = [path.join(cwd, '.env.development'), path.join(cwd, '.env')];
+  for (const dotenvFile of dotenvFiles) {
+    const entries = parseDotenv(dotenvFile);
+    for (const key of keys) {
+      const value = entries.get(key);
+      if (typeof value === 'string' && value.trim()) {
+        return value.trim();
+      }
+    }
+  }
+
+  return '';
+};
+
 const resolveServerPort = (): string =>
-  String(process.env.SERVER_PORT || process.env.PORT || '49217').trim() || '49217';
+  String(resolveFromEnvAndDotenv('SERVER_PORT', 'PORT') || '49217').trim() || '49217';
 
 const resolveRedirectUri = (): string =>
   (
-    process.env.AGLIT_FACEBOOK_REDIRECT_URI ||
+    resolveFromEnvAndDotenv('AGLIT_FACEBOOK_REDIRECT_URI') ||
     `http://localhost:${resolveServerPort()}/user/oauth/facebook/callback`
   ).trim();
 
 const resolveScopes = (): string[] => {
-  const configured = process.env.AGLIT_FACEBOOK_SCOPES?.trim();
+  const configured = resolveFromEnvAndDotenv('AGLIT_FACEBOOK_SCOPES');
   if (!configured) {
     return DEFAULT_SCOPES;
   }
@@ -42,120 +94,102 @@ const resolveScopes = (): string[] => {
   return parsed.length > 0 ? parsed : DEFAULT_SCOPES;
 };
 
-const parseTokenResponse = async (response: Response): Promise<FacebookTokenResponse> => {
-  const raw = await response.text();
-  try {
-    return raw ? (JSON.parse(raw) as FacebookTokenResponse) : {};
-  } catch {
-    return {};
-  }
-};
-
-const assertFacebookSuccess = (
-  payload: FacebookTokenResponse,
-  fallbackMessage: string
-): string => {
-  const accessToken = typeof payload.access_token === 'string' ? payload.access_token.trim() : '';
-  if (!accessToken) {
-    const errorMessage =
-      payload?.error?.message?.trim() ||
-      payload?.error?.type?.trim() ||
-      fallbackMessage;
-    throw new Error(errorMessage);
-  }
-  return accessToken;
-};
-
 export class FacebookOAuthProvider implements AuthProvider {
   id = 'facebook';
   name = 'Facebook';
   config: OAuthConfig;
 
   constructor() {
-    const clientId = (
-      process.env.AGLIT_FACEBOOK_APP_ID ||
-      process.env.FACEBOOK_APP_ID ||
-      process.env.META_APP_ID ||
-      ''
-    ).trim();
-    const clientSecret = (
-      process.env.AGLIT_FACEBOOK_APP_SECRET ||
-      process.env.FACEBOOK_APP_SECRET ||
-      process.env.META_APP_SECRET ||
-      ''
-    ).trim();
-    const redirectUri = resolveRedirectUri();
-    const scopes = resolveScopes();
+    this.config = this.resolveConfig();
+  }
 
-    this.config = {
-      clientId,
-      clientSecret,
-      redirectUri,
-      scopes,
+  private resolveConfig(): OAuthConfig {
+    const clientId = resolveFromEnvAndDotenv(
+      'AGLIT_FACEBOOK_APP_ID',
+      'FACEBOOK_APP_ID',
+      'META_APP_ID'
+    );
+
+    const config: OAuthConfig = {
+      clientId: clientId.trim(),
+      clientSecret: '',
+      redirectUri: resolveRedirectUri(),
+      scopes: resolveScopes(),
       authUrl: 'https://www.facebook.com/v22.0/dialog/oauth',
       tokenUrl: 'https://graph.facebook.com/v22.0/oauth/access_token',
     };
+    this.config = config;
+    return config;
   }
 
   isConfigured(): boolean {
-    return Boolean(this.config.clientId && this.config.clientSecret);
+    const config = this.resolveConfig();
+    return Boolean(config.clientId);
   }
 
   getAuthUrl(state: string): string {
     if (!this.isConfigured()) {
-      throw new Error('Facebook OAuth is not configured. Missing app id/secret.');
+      throw new Error('Facebook OAuth is not configured. Missing app id.');
     }
+    const config = this.resolveConfig();
     const params = new URLSearchParams({
-      client_id: this.config.clientId,
-      redirect_uri: this.config.redirectUri,
+      client_id: config.clientId,
+      redirect_uri: config.redirectUri,
       state,
       response_type: 'code',
-      scope: this.config.scopes.join(','),
+      scope: config.scopes.join(','),
     });
-    return `${this.config.authUrl}?${params.toString()}`;
+    return `${config.authUrl}?${params.toString()}`;
   }
 
   async exchangeCodeForToken(code: string): Promise<TokenData> {
     if (!this.isConfigured()) {
-      throw new Error('Facebook OAuth is not configured. Missing app id/secret.');
+      throw new Error('Facebook OAuth is not configured. Missing app id.');
+    }
+    const config = this.resolveConfig();
+    const managementApiBase = getManagementApiBaseUrl().replace(/\/+$/, '');
+    const response = await fetch(`${managementApiBase}/users/oauth/meta/exchange`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        provider: 'facebook',
+        authorizationCode: code,
+        redirectUri: config.redirectUri,
+      }),
+    });
+
+    let payload: PublicApiMetaExchangeResponse = {};
+    try {
+      payload = (await response.json()) as PublicApiMetaExchangeResponse;
+    } catch {
+      payload = {};
     }
 
-    const params = new URLSearchParams({
-      client_id: this.config.clientId,
-      client_secret: this.config.clientSecret,
-      redirect_uri: this.config.redirectUri,
-      code,
-    });
+    if (!response.ok || !payload.accessToken) {
+      const requiredEnv = Array.isArray(payload.requiredEnv)
+        ? payload.requiredEnv.filter(entry => typeof entry === 'string' && entry.trim())
+        : [];
+      if (payload.reason === 'public_api_facebook_oauth_not_configured') {
+        throw new Error(
+          `Meta Graph OAuth is not configured in public-api. Missing env: ${requiredEnv.join(', ') || 'FACEBOOK_APP_ID, FACEBOOK_APP_SECRET'}`
+        );
+      }
+      const message =
+        payload.message ||
+        payload.error ||
+        `Public API Meta OAuth exchange failed with status ${response.status}`;
+      throw new Error(message);
+    }
 
-    const shortLivedResponse = await fetch(`${this.config.tokenUrl}?${params.toString()}`, {
-      method: 'GET',
-    });
-    const shortLivedPayload = await parseTokenResponse(shortLivedResponse);
-    const shortLivedToken = assertFacebookSuccess(
-      shortLivedPayload,
-      'Failed to exchange Facebook auth code for access token.'
-    );
-
-    // Exchange for long-lived user token when possible.
-    const longLivedParams = new URLSearchParams({
-      grant_type: 'fb_exchange_token',
-      client_id: this.config.clientId,
-      client_secret: this.config.clientSecret,
-      fb_exchange_token: shortLivedToken,
-    });
-    const longLivedResponse = await fetch(`${this.config.tokenUrl}?${longLivedParams.toString()}`, {
-      method: 'GET',
-    });
-    const longLivedPayload = await parseTokenResponse(longLivedResponse);
-    const accessToken = longLivedResponse.ok
-      ? assertFacebookSuccess(longLivedPayload, 'Failed to exchange Facebook token.')
-      : shortLivedToken;
-    const expiresIn = longLivedPayload.expires_in || shortLivedPayload.expires_in;
+    const expiresIn = payload.expiresIn;
 
     return {
-      accessToken,
+      accessToken: payload.accessToken,
       expiresAt: typeof expiresIn === 'number' ? Date.now() + expiresIn * 1000 : undefined,
-      scopes: this.config.scopes,
+      scopes:
+        Array.isArray(payload.scopes) && payload.scopes.length > 0 ? payload.scopes : config.scopes,
     };
   }
 

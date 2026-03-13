@@ -313,6 +313,9 @@ export class UserInformationService {
     if (provider === 'apple') {
       return 'apple';
     }
+    if (provider === 'facebook') {
+      return 'facebook';
+    }
     return 'google';
   }
 

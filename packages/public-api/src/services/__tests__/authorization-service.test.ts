@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { webcrypto } from 'crypto';
 import type { User } from '@aglit-ai/types';
 import { AuthorizationService } from '../authorization-service';
@@ -16,6 +16,7 @@ describe('AuthorizationService', () => {
   beforeEach(() => {
     kv = createInMemoryKV();
     service = new AuthorizationService(kv as any);
+    jest.restoreAllMocks();
   });
 
   it('creates and validates sessions stored in KV', async () => {
@@ -132,5 +133,93 @@ describe('AuthorizationService', () => {
     expect(record).toBeNull();
     const stored = await kv.get('session-token:bad', 'text');
     expect(stored).toBeNull();
+  });
+
+  it('creates an X OAuth 1.0a request token and auth URL', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('oauth_token=req-token&oauth_token_secret=req-secret', {
+        status: 200,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      })
+    );
+
+    const result = await service.createXRequestToken(
+      'http://localhost:6173/oauth/callback',
+      'consumer-key',
+      'consumer-secret'
+    );
+
+    expect(result).toEqual({
+      oauthToken: 'req-token',
+      oauthTokenSecret: 'req-secret',
+      authUrl: 'https://api.x.com/oauth/authenticate?oauth_token=req-token',
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://api.x.com/oauth/request_token',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: expect.stringContaining('OAuth '),
+        }),
+      })
+    );
+  });
+
+  it('exchanges an X OAuth 1.0a request token for user info', async () => {
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          'oauth_token=access-token&oauth_token_secret=access-secret&user_id=12345&screen_name=allenx',
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id_str: '12345',
+            name: 'Allen Wang',
+            screen_name: 'allenx',
+            email: 'allen@example.com',
+            profile_image_url_https: 'https://img.example.com/x.jpg',
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        )
+      );
+
+    const result = await service.exchangeXOAuth1RequestToken(
+      'request-token',
+      'verifier-123',
+      'request-secret',
+      'consumer-key',
+      'consumer-secret'
+    );
+
+    expect(result).toEqual({
+      accessToken: 'access-token',
+      accessTokenSecret: 'access-secret',
+      userInfo: {
+        id: '12345',
+        name: 'Allen Wang',
+        username: 'allenx',
+        confirmed_email: 'allen@example.com',
+        profile_image_url: 'https://img.example.com/x.jpg',
+      },
+    });
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      2,
+      'https://api.x.com/1.1/account/verify_credentials.json?include_email=true&skip_status=true&include_entities=false',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: expect.stringContaining('OAuth '),
+        }),
+      })
+    );
   });
 });

@@ -238,11 +238,13 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Register local tool OAuth providers.
   try {
     const facebookOAuthProvider = new FacebookOAuthProvider();
+    oauthManager.registerProvider(facebookOAuthProvider);
     if (facebookOAuthProvider.isConfigured()) {
-      oauthManager.registerProvider(facebookOAuthProvider);
       console.log('[Bootstrap] Registered Facebook OAuth provider for tools');
     } else {
-      console.log('[Bootstrap] Facebook OAuth provider not configured (missing app id/secret)');
+      console.log(
+        '[Bootstrap] Registered Facebook OAuth provider in setup-required mode (missing app id)'
+      );
     }
   } catch (error) {
     console.warn('[Bootstrap] Failed to initialize Facebook OAuth provider:', error);

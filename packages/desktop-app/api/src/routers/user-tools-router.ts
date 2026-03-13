@@ -5,6 +5,7 @@ import {
 } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
+import { FacebookOAuthProvider } from '../services/tool/auth/facebook-oauth-provider';
 import { ToolMetricsService } from '../services/tool/tool-metrics-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import {
@@ -23,6 +24,12 @@ export interface UserToolsRouterDependencies {
 export function createUserToolsRouter(deps: UserToolsRouterDependencies, config: BaseRouterConfig) {
   const baseRouter = new BaseRouter(config);
   const TOOL_OAUTH_USER_ID = 'default-user';
+  const ensureFacebookProvider = () => {
+    if (deps.oauthManager.getProvider('facebook')) {
+      return;
+    }
+    deps.oauthManager.registerProvider(new FacebookOAuthProvider());
+  };
 
   // Initialize services
   const userToolsService = container.resolve(LocalToolsProviderService);
@@ -277,6 +284,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
 
   const listOauthProvidersHandler = async (_req: any, res: any) => {
     try {
+      ensureFacebookProvider();
       const providers = deps.oauthManager.getAllProviders().map(provider => ({
         id: provider.id,
         name: provider.name,
@@ -290,8 +298,28 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     }
   };
 
+  const getOauthSetupHint = (providerId: string, message: string) => {
+    if (providerId !== 'facebook') {
+      return undefined;
+    }
+    if (
+      /missing app id|public-api.*not configured|not configured|provider facebook not found/i.test(
+        message || ''
+      )
+    ) {
+      return {
+        reason: 'facebook_oauth_provider_not_configured',
+        hint:
+          'Set AGLIT_FACEBOOK_APP_ID in desktop API env and FACEBOOK_APP_ID/FACEBOOK_APP_SECRET in public-api env, then retry OAuth.',
+        requiredEnv: ['AGLIT_FACEBOOK_APP_ID', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+      };
+    }
+    return undefined;
+  };
+
   const startOauthHandler = async (req: any, res: any) => {
     try {
+      ensureFacebookProvider();
       const providerId = String(req.params?.providerId || '').trim();
       if (!providerId) {
         sendBadRequest(res, 'providerId is required');
@@ -305,12 +333,22 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       res.json({ providerId, authUrl });
     } catch (error) {
       console.error('Start OAuth error:', error);
-      sendServerError(res, `Failed to start OAuth: ${error instanceof Error ? error.message : String(error)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      const setupHint = getOauthSetupHint(String(req.params?.providerId || '').trim(), message);
+      if (setupHint) {
+        res.status(503).json({
+          error: `Failed to start OAuth: ${message}`,
+          ...setupHint,
+        });
+        return;
+      }
+      sendServerError(res, `Failed to start OAuth: ${message}`);
     }
   };
 
   const authorizeOauthHandler = async (req: any, res: any) => {
     try {
+      ensureFacebookProvider();
       const providerId = String(req.params?.providerId || '').trim();
       if (!providerId) {
         sendBadRequest(res, 'providerId is required');
@@ -325,6 +363,22 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     } catch (error) {
       console.error('Authorize OAuth error:', error);
       const message = error instanceof Error ? error.message : String(error);
+      const setupHint = getOauthSetupHint(String(req.params?.providerId || '').trim(), message);
+      if (setupHint) {
+        const acceptsHtml = String(req.headers?.accept || '').toLowerCase().includes('text/html');
+        if (acceptsHtml) {
+          const html = `<!doctype html><html><body><h3>OAuth setup required</h3><p>${setupHint.hint}</p><pre>${message}</pre><p>Required env vars: ${setupHint.requiredEnv.join(
+            ', '
+          )}</p></body></html>`;
+          res.status(503).set('Content-Type', 'text/html; charset=utf-8').send(html);
+          return;
+        }
+        res.status(503).json({
+          error: `Failed to authorize OAuth: ${message}`,
+          ...setupHint,
+        });
+        return;
+      }
       sendServerError(res, `Failed to authorize OAuth: ${message}`);
     }
   };
@@ -360,10 +414,21 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     } catch (callbackError) {
       console.error('OAuth callback error:', callbackError);
       const message = callbackError instanceof Error ? callbackError.message : String(callbackError);
+      const setupHint = getOauthSetupHint('facebook', message);
       const acceptsHtml = String(req.headers?.accept || '').toLowerCase().includes('text/html');
       if (acceptsHtml) {
-        const html = `<!doctype html><html><body><h3>OAuth failed</h3><pre>${message}</pre></body></html>`;
+        const hintHtml = setupHint
+          ? `<p>${setupHint.hint}</p><p>Required env vars: ${setupHint.requiredEnv.join(', ')}</p>`
+          : '';
+        const html = `<!doctype html><html><body><h3>OAuth failed</h3>${hintHtml}<pre>${message}</pre></body></html>`;
         res.status(500).set('Content-Type', 'text/html; charset=utf-8').send(html);
+        return;
+      }
+      if (setupHint) {
+        res.status(503).json({
+          error: `OAuth callback failed: ${message}`,
+          ...setupHint,
+        });
         return;
       }
       sendServerError(res, `OAuth callback failed: ${message}`);

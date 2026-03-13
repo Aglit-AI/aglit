@@ -63,7 +63,15 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
   const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
   const [seatQuantityInput, setSeatQuantityInput] = useState('1');
-  const { user, isAuthenticated, signIn, signInWithApple, isSigningIn } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    signIn,
+    signInWithX,
+    signInWithFacebook,
+    signInWithApple,
+    isSigningIn,
+  } = useAuth();
   const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
   const isControlled = typeof open === 'boolean';
   const isOpen = isControlled ? Boolean(open) : internalIsOpen;
@@ -485,6 +493,12 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
               isSigningIn={isSigningIn}
               onGoogleSignIn={() => {
                 void signIn().catch(() => {});
+              }}
+              onXSignIn={() => {
+                void signInWithX().catch(() => {});
+              }}
+              onFacebookSignIn={() => {
+                void signInWithFacebook().catch(() => {});
               }}
               onAppleSignIn={() => {
                 void signInWithApple().catch(() => {});

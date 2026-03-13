@@ -387,6 +387,38 @@ export const mobileAppStyles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 15,
   },
+  // Facebook Sign In Button - Brand blue background with white icon/text
+  facebookButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    alignSelf: 'stretch',
+    backgroundColor: '#1877F2',
+    shadowColor: '#0b3f8a',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+    overflow: 'hidden',
+  },
+  facebookButtonDisabled: {
+    opacity: 0.7,
+  },
+  facebookButtonContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+  },
+  facebookButtonLabel: {
+    color: '#ffffff',
+    fontWeight: '600',
+    fontSize: 15,
+  },
   // Apple Sign In Button - Black background with white Apple logo (Apple guidelines)
   appleButton: {
     flexDirection: 'row',

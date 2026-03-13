@@ -293,7 +293,11 @@ true;
         if (storedEmail) {
           setUserEmail(storedEmail);
         }
-        if (storedProvider === 'google' || storedProvider === 'apple') {
+        if (
+          storedProvider === 'google' ||
+          storedProvider === 'apple' ||
+          storedProvider === 'facebook'
+        ) {
           oauthProviderRef.current = storedProvider;
         }
         if (storedCsrfToken) {

@@ -30,6 +30,39 @@ type MockTokenResult = {
   userInfo: MockGoogleUser;
 };
 
+type MockFacebookTokenResult = {
+  accessToken?: string;
+  expiresIn?: number;
+  scopes?: string[];
+  userInfo?: {
+    id: string;
+    email?: string;
+    name?: string;
+    first_name?: string;
+    last_name?: string;
+  };
+};
+
+type MockXTokenResult = {
+  accessToken?: string;
+  accessTokenSecret?: string;
+  refreshToken?: string;
+  expiresIn?: number;
+  scopes?: string[];
+  userInfo?: {
+    id: string;
+    confirmed_email?: string;
+    username?: string;
+    name?: string;
+  };
+};
+
+type MockXRequestTokenResult = {
+  oauthToken: string;
+  oauthTokenSecret: string;
+  authUrl: string;
+};
+
 const hashPushToken = async (token: string): Promise<string> => {
   const encoder = new TextEncoder();
   const data = encoder.encode(token);
@@ -45,10 +78,16 @@ const authState: {
   session: MockSession | null;
   bearerUser: MockGoogleUser | null;
   tokenResult: MockTokenResult | null;
+  facebookTokenResult: MockFacebookTokenResult | null;
+  xTokenResult: MockXTokenResult | null;
+  xRequestTokenResult: MockXRequestTokenResult | null;
 } = {
   session: null,
   bearerUser: null,
   tokenResult: null,
+  facebookTokenResult: null,
+  xTokenResult: null,
+  xRequestTokenResult: null,
 };
 
 const globalWithCrypto = globalThis as typeof globalThis & {
@@ -103,10 +142,15 @@ const mockAuthService = {
     };
   }),
   exchangeCodeForToken: jest.fn(async () => authState.tokenResult),
+  exchangeFacebookAuthorizationCode: jest.fn(async () => authState.facebookTokenResult),
+  exchangeXAuthorizationCode: jest.fn(async () => authState.xTokenResult),
+  createXRequestToken: jest.fn(async () => authState.xRequestTokenResult),
+  exchangeXOAuth1RequestToken: jest.fn(async () => authState.xTokenResult),
   verifyAppleIdentityToken: jest.fn(async () => null),
   generateAppleClientSecret: jest.fn(async () => 'secret'),
   exchangeAppleAuthorizationCode: jest.fn(async () => null),
   refreshAppleToken: jest.fn(async () => null),
+  refreshXToken: jest.fn(async () => null),
   refreshAccessToken: jest.fn(async () => null),
   storeSessionTokens: jest.fn(async () => undefined),
   getSessionTokens: jest.fn(async () => null),
@@ -136,6 +180,12 @@ const createEnv = () => ({
   APPLE_TEAM_ID: 'apple-team',
   APPLE_KEY_ID: 'apple-key',
   APPLE_PRIVATE_KEY: 'apple-private',
+  FACEBOOK_APP_ID: 'facebook-app-id',
+  FACEBOOK_APP_SECRET: 'facebook-app-secret',
+  X_CLIENT_ID: 'x-client-id',
+  X_CLIENT_SECRET: 'x-client-secret',
+  X_CONSUMER_KEY: 'x-consumer-key',
+  X_CONSUMER_SECRET: 'x-consumer-secret',
   APNS_KEY: 'REDACTED PRIVATE KEY',
   APNS_KEY_ID: 'apns-key-id',
   APNS_TEAM_ID: 'apns-team',
@@ -182,7 +232,7 @@ const putUserRecord = async (
     email: string;
     firstName?: string;
     lastName?: string;
-    provider?: 'google' | 'apple';
+    provider?: 'google' | 'apple' | 'x';
     plan?: 'Free' | 'Pro' | 'Business' | 'Enterprise';
     planExpirationDate?: number;
     subscriptionID?: string;
@@ -219,6 +269,9 @@ describe('User management auth routes', () => {
     authState.session = null;
     authState.bearerUser = null;
     authState.tokenResult = null;
+    authState.facebookTokenResult = null;
+    authState.xTokenResult = null;
+    authState.xRequestTokenResult = null;
     jest.clearAllMocks();
   });
 
@@ -806,6 +859,45 @@ describe('User management auth routes', () => {
     expect(payload.message).toBe('Invalid redirect origin');
   });
 
+  it('exchanges meta oauth code for graph token via public route', async () => {
+    authState.facebookTokenResult = {
+      accessToken: 'fb-access-token',
+      expiresIn: 5184000,
+      scopes: ['email', 'public_profile'],
+      userInfo: {
+        id: 'fb-user-123',
+        email: 'facebook@example.com',
+        name: 'Face Book',
+        first_name: 'Face',
+        last_name: 'Book',
+      },
+    };
+
+    const response = await app.request(
+      '/oauth/meta/exchange',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'facebook',
+          authorizationCode: 'fb-auth-code',
+          redirectUri: 'http://localhost:49217/oauth/facebook/callback',
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      accessToken?: string;
+      user?: { email?: string };
+      scopes?: string[];
+    };
+    expect(payload.accessToken).toBe('fb-access-token');
+    expect(payload.user?.email).toBe('facebook@example.com');
+    expect(payload.scopes).toEqual(expect.arrayContaining(['email', 'public_profile']));
+  });
+
   it('requires identity token for Apple Sign In', async () => {
     const response = await app.request(
       '/create-with-oauth',
@@ -907,6 +999,210 @@ describe('User management auth routes', () => {
     const storedUser = await env.USER_REGISTRY.get('user:google_google-123', 'json');
     expect(storedUser?.email).toBe('google@example.com');
     expect(storedUser?.googleRefreshToken).toBe('refresh-token');
+  });
+
+  it('creates a user with facebook oauth code flow', async () => {
+    authState.facebookTokenResult = {
+      accessToken: 'fb-login-token',
+      expiresIn: 3600,
+      scopes: ['email', 'public_profile'],
+      userInfo: {
+        id: 'facebook-111',
+        email: 'fb-login@example.com',
+        first_name: 'Face',
+        last_name: 'Book',
+      },
+    };
+    authState.session = {
+      sessionId: 'session-fb-1',
+      userId: 'facebook_facebook-111',
+      email: 'fb-login@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const env = createEnv();
+    const response = await app.request(
+      '/create-with-oauth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'facebook',
+          authorizationCode: 'fb-auth-code',
+          redirectUri: 'http://localhost:49217/oauth/facebook/callback',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as {
+      user?: { email?: string; provider?: string };
+      accessToken?: string;
+    };
+    expect(payload.user?.email).toBe('fb-login@example.com');
+    expect(payload.user?.provider).toBe('facebook');
+    expect(payload.accessToken).toBe('fb-login-token');
+
+    const storedUser = await env.USER_REGISTRY.get('user:facebook_facebook-111', 'json');
+    expect(storedUser?.facebookAccessToken).toBe('fb-login-token');
+  });
+
+  it('creates a user with x oauth code flow', async () => {
+    authState.xTokenResult = {
+      accessToken: 'x-login-token',
+      refreshToken: 'x-refresh-token',
+      expiresIn: 7200,
+      scopes: ['users.read', 'users.email', 'offline.access'],
+      userInfo: {
+        id: 'x-111',
+        confirmed_email: 'x-login@example.com',
+        username: 'xlogin',
+        name: 'X Login',
+      },
+    };
+    authState.session = {
+      sessionId: 'session-x-1',
+      userId: 'x_x-111',
+      email: 'x-login@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const env = createEnv();
+    const executionCtx: ExecutionContext = {
+      waitUntil: async (promise: Promise<unknown>) => promise,
+      passThroughOnException: () => {},
+      props: {},
+    };
+    const response = await app.request(
+      '/create-with-oauth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'x',
+          authorizationCode: 'x-auth-code',
+          redirectUri: 'http://localhost:6173/oauth/callback',
+          codeVerifier: 'verifier-123',
+        }),
+      },
+      env,
+      executionCtx
+    );
+
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as {
+      user?: { email?: string; provider?: string };
+      accessToken?: string;
+      refreshToken?: string;
+    };
+    expect(payload.user?.email).toBe('x-login@example.com');
+    expect(payload.user?.provider).toBe('x');
+    expect(payload.accessToken).toBe('x-login-token');
+    expect(payload.refreshToken).toBe('x-refresh-token');
+
+    const storedUser = await env.USER_REGISTRY.get('user:x_x-111', 'json');
+    expect(storedUser?.xAccessToken).toBe('x-login-token');
+    expect(storedUser?.xRefreshToken).toBe('x-refresh-token');
+    expect(storedUser?.xUsername).toBe('xlogin');
+  });
+
+  it('creates an x request token for allowed callback origins', async () => {
+    authState.xRequestTokenResult = {
+      oauthToken: 'request-token-1',
+      oauthTokenSecret: 'request-secret-1',
+      authUrl: 'https://api.x.com/oauth/authenticate?oauth_token=request-token-1',
+    };
+
+    const response = await app.request(
+      '/oauth/x/request-token?callbackUrl=http%3A%2F%2Flocalhost%3A6173%2Foauth%2Fcallback',
+      { method: 'GET' },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      oauthToken?: string;
+      oauthTokenSecret?: string;
+      authUrl?: string;
+    };
+    expect(payload).toEqual(authState.xRequestTokenResult);
+    expect(mockAuthService.createXRequestToken).toHaveBeenCalledWith(
+      'http://localhost:6173/oauth/callback',
+      'x-consumer-key',
+      'x-consumer-secret'
+    );
+  });
+
+  it('creates a user with x oauth 1.0a request-token flow', async () => {
+    authState.xTokenResult = {
+      accessToken: 'x-oauth1-token',
+      accessTokenSecret: 'x-oauth1-secret',
+      userInfo: {
+        id: 'x-222',
+        username: 'xoauth1',
+        name: 'X OAuth One',
+      },
+    };
+    authState.session = {
+      sessionId: 'session-x-2',
+      userId: 'x_x-222',
+      email: 'x_x-222@users.x.aglit.local',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const env = createEnv();
+    const executionCtx: ExecutionContext = {
+      waitUntil: async (promise: Promise<unknown>) => promise,
+      passThroughOnException: () => {},
+      props: {},
+    };
+    const response = await app.request(
+      '/create-with-oauth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'x',
+          oauthToken: 'request-token-1',
+          oauthVerifier: 'verifier-1',
+          oauthTokenSecret: 'request-secret-1',
+        }),
+      },
+      env,
+      executionCtx
+    );
+
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as {
+      user?: { email?: string; provider?: string };
+      accessToken?: string;
+      refreshToken?: string;
+    };
+    expect(payload.user?.provider).toBe('x');
+    expect(payload.user?.email).toBe('x_x-222@users.x.aglit.local');
+    expect(payload.accessToken).toBe('x-oauth1-token');
+    expect(payload.refreshToken).toBeUndefined();
+
+    const storedUser = await env.USER_REGISTRY.get('user:x_x-222', 'json');
+    expect(storedUser?.xAccessToken).toBe('x-oauth1-token');
+    expect(storedUser?.xUsername).toBe('xoauth1');
+    expect(mockAuthService.exchangeXOAuth1RequestToken).toHaveBeenCalledWith(
+      'request-token-1',
+      'verifier-1',
+      'request-secret-1',
+      'x-consumer-key',
+      'x-consumer-secret'
+    );
   });
 
   it('requires refresh tokens for token refresh requests', async () => {

@@ -243,6 +243,26 @@ export class UserInformationService {
       ...(request.appleSignInClientId !== undefined && {
         appleSignInClientId: request.appleSignInClientId || undefined,
       }),
+      // Facebook OAuth tokens
+      ...(request.facebookAccessToken !== undefined && {
+        facebookAccessToken: request.facebookAccessToken || undefined,
+      }),
+      ...(request.facebookAccessTokenExpiresAt !== undefined && {
+        facebookAccessTokenExpiresAt: request.facebookAccessTokenExpiresAt || undefined,
+      }),
+      // X OAuth tokens
+      ...(request.xRefreshToken !== undefined && {
+        xRefreshToken: request.xRefreshToken || undefined,
+      }),
+      ...(request.xAccessToken !== undefined && {
+        xAccessToken: request.xAccessToken || undefined,
+      }),
+      ...(request.xAccessTokenExpiresAt !== undefined && {
+        xAccessTokenExpiresAt: request.xAccessTokenExpiresAt || undefined,
+      }),
+      ...(request.xUsername !== undefined && {
+        xUsername: request.xUsername || undefined,
+      }),
       updatedAt: new Date().toISOString(),
     };
 

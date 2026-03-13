@@ -91,6 +91,12 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  FACEBOOK_APP_ID?: string;
+  FACEBOOK_APP_SECRET?: string;
+  X_CONSUMER_KEY?: string;
+  X_CONSUMER_SECRET?: string;
+  X_CLIENT_ID?: string;
+  X_CLIENT_SECRET?: string;
   // Apple Sign In configuration
   APPLE_CLIENT_ID: string;
   APPLE_BUNDLE_ID?: string; // iOS app bundle ID for native Sign in with Apple
@@ -2711,13 +2717,61 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 };
 
 const USER_WORKER_PUBLIC_ROUTES = [
+  buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
+  buildRouteMatcher('POST', /^\/oauth\/meta\/exchange$/),
   buildRouteMatcher('POST', /^\/refresh-token$/),
   buildRouteMatcher('POST', /^\/telemetry$/),
   buildRouteMatcher('POST', /^\/me\/push\/diagnostic$/),
   buildRouteMatcher('GET', /^\/[^/]+\/agents\/[^/]+$/),
   buildRouteMatcher('GET', /^\/[^/]+\/agents\/[^/]+\/info$/),
 ];
+
+const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
+  'https://app.aglit.ai',
+  'http://localhost:49117',
+  'http://127.0.0.1:49117',
+  'http://localhost:49118',
+  'http://127.0.0.1:49118',
+  'http://localhost:49217',
+  'http://127.0.0.1:49217',
+  'http://localhost:49218',
+  'http://127.0.0.1:49218',
+  'http://localhost:6173',
+  'http://127.0.0.1:6173',
+  'http://localhost:8787',
+  'http://127.0.0.1:8787',
+  'http://10.0.2.2:8787',
+]);
+
+const ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS = new Set([
+  'aglit-ai://oauth/google/callback',
+  'aglit-ai://oauth/facebook/callback',
+  'aglit-ai://oauth/x/callback',
+  'aglit-ai-dev://oauth/google/callback',
+  'aglit-ai-dev://oauth/facebook/callback',
+  'aglit-ai-dev://oauth/x/callback',
+]);
+
+const normalizeCustomOauthRedirectUri = (parsed: URL): string =>
+  `${parsed.protocol}//${parsed.host}${parsed.pathname}`.replace(/\/+$/, '');
+
+const isAllowedOauthRedirectUri = (redirectUri: string): boolean => {
+  try {
+    const parsed = new URL(redirectUri);
+    if (ALLOWED_OAUTH_REDIRECT_ORIGINS.has(parsed.origin)) {
+      return true;
+    }
+    if (parsed.protocol === 'aglit-ai:' || parsed.protocol === 'aglit-ai-dev:') {
+      return ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS.has(normalizeCustomOauthRedirectUri(parsed));
+    }
+    return false;
+  } catch {
+    return false;
+  }
+};
+
+const buildSyntheticXEmail = (xId: string): string => `x_${xId}@users.x.aglit.local`;
 
 app.use('*', createDefaultDenyAuthMiddleware(USER_WORKER_PUBLIC_ROUTES, requireAuth));
 
@@ -3017,13 +3071,193 @@ const sanitizeTelemetryLog = (log: unknown): TelemetryLogInput | null => {
   };
 };
 
-// POST /create-with-oauth - Create user with Google or Apple OAuth
+// POST /oauth/meta/exchange - Exchange Meta/Facebook OAuth code for Graph token (server-side)
+app.post('/oauth/meta/exchange', async c => {
+  try {
+    const requestBody = (await c.req.json()) as {
+      authorizationCode?: string;
+      redirectUri?: string;
+      provider?: 'facebook' | 'instagram' | 'threads';
+    };
+    const authorizationCode = requestBody.authorizationCode?.trim();
+    const redirectUri = requestBody.redirectUri?.trim();
+    const provider = requestBody.provider || 'facebook';
+
+    if (!authorizationCode) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'authorizationCode is required',
+        },
+        400
+      );
+    }
+    if (!redirectUri) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'redirectUri is required',
+        },
+        400
+      );
+    }
+
+    if (!isAllowedOauthRedirectUri(redirectUri)) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid redirect origin',
+        },
+        401
+      );
+    }
+
+    const appId = c.env.FACEBOOK_APP_ID?.trim();
+    const appSecret = c.env.FACEBOOK_APP_SECRET?.trim();
+    if (!appId || !appSecret) {
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message: 'Meta Graph OAuth is not configured',
+          reason: 'public_api_facebook_oauth_not_configured',
+          requiredEnv: ['FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+        },
+        503
+      );
+    }
+
+    const authService = c.get('authService');
+    const result = await authService.exchangeFacebookAuthorizationCode(
+      authorizationCode,
+      appId,
+      appSecret,
+      redirectUri
+    );
+
+    if (!result?.accessToken) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid authorization code or redirect URI',
+        },
+        401
+      );
+    }
+
+    const accessTokenExpiresAt =
+      typeof result.expiresIn === 'number'
+        ? new Date(Date.now() + result.expiresIn * 1000).toISOString()
+        : undefined;
+
+    return c.json(
+      {
+        provider,
+        accessToken: result.accessToken,
+        expiresIn: result.expiresIn,
+        accessTokenExpiresAt,
+        scopes: result.scopes,
+        user: result.userInfo
+          ? {
+              id: result.userInfo.id,
+              email: result.userInfo.email,
+              name: result.userInfo.name,
+              firstName: result.userInfo.first_name,
+              lastName: result.userInfo.last_name,
+              picture: result.userInfo.picture?.data?.url,
+            }
+          : undefined,
+      },
+      200
+    );
+  } catch (error) {
+    console.error('Meta OAuth exchange error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// GET /oauth/x/request-token - Start Sign in with X (OAuth 1.0a)
+app.get('/oauth/x/request-token', async c => {
+  try {
+    const authService = c.get('authService');
+    const callbackUrl = c.req.query('callbackUrl')?.trim();
+
+    if (!callbackUrl) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'callbackUrl is required',
+        },
+        400
+      );
+    }
+
+    if (!isAllowedOauthRedirectUri(callbackUrl)) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid redirect origin',
+        },
+        401
+      );
+    }
+
+    const consumerKey = c.env.X_CONSUMER_KEY?.trim();
+    const consumerSecret = c.env.X_CONSUMER_SECRET?.trim();
+    if (!consumerKey || !consumerSecret) {
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message: 'X Sign In is not configured',
+          reason: 'public_api_x_oauth1_not_configured',
+          requiredEnv: ['X_CONSUMER_KEY', 'X_CONSUMER_SECRET'],
+        },
+        503
+      );
+    }
+
+    const requestToken = await authService.createXRequestToken(
+      callbackUrl,
+      consumerKey,
+      consumerSecret
+    );
+
+    if (!requestToken) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Failed to create X request token',
+        },
+        401
+      );
+    }
+
+    return c.json(requestToken);
+  } catch (error) {
+    console.error('X request token error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// POST /create-with-oauth - Create user with Google, Apple, Facebook, or X OAuth
 app.post('/create-with-oauth', async c => {
   try {
     const requestBody = (await c.req.json()) as CreateUserWithOAuthRequest & {
       // Additional fields for code exchange flow
       authorizationCode?: string;
       redirectUri?: string;
+      codeVerifier?: string;
     };
 
     const authService = c.get('authService');
@@ -3039,8 +3273,9 @@ app.post('/create-with-oauth', async c => {
     let refreshToken: string | undefined;
     let expiresIn: number | undefined;
     let scopes: string[] | undefined;
-    let provider: 'google' | 'apple';
+    let provider: 'google' | 'apple' | 'facebook' | 'x';
     let appleSignInClientId: string | undefined;
+    let xUsername: string | undefined;
 
     if (requestBody.provider === 'apple') {
       // ==================== Apple Sign In Flow ====================
@@ -3143,26 +3378,7 @@ app.post('/create-with-oauth', async c => {
       const { authorizationCode, redirectUri } = requestBody;
       const normalizedRedirectUri = redirectUri?.trim() || null;
 
-      const allowedRedirectOrigins = new Set([
-        'https://app.aglit.ai',
-        'http://localhost:49117',
-        'http://127.0.0.1:49117',
-        'http://localhost:49118',
-        'http://127.0.0.1:49118',
-        'http://localhost:49217', // Dev server
-        'http://127.0.0.1:49217',
-        'http://localhost:49218', // Dev remote access server
-        'http://127.0.0.1:49218',
-        'http://localhost:6173',
-        'http://127.0.0.1:6173',
-        'http://localhost:8787', // Local dev public-api worker
-        'http://127.0.0.1:8787',
-        'http://10.0.2.2:8787', // Android emulator host loopback
-      ]);
-
-      const redirectOrigin = normalizedRedirectUri ? new URL(normalizedRedirectUri).origin : null;
-
-      if (redirectOrigin && !allowedRedirectOrigins.has(redirectOrigin)) {
+      if (normalizedRedirectUri && !isAllowedOauthRedirectUri(normalizedRedirectUri)) {
         console.warn(
           '⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:',
           normalizedRedirectUri
@@ -3228,11 +3444,275 @@ app.post('/create-with-oauth', async c => {
         expiresIn: expiresIn,
         googleUserId: userId, // Log the Google ID to trace double-prefix issue
       });
+    } else if (requestBody.provider === 'facebook') {
+      // ==================== Facebook Login Flow ====================
+      provider = 'facebook';
+      const { authorizationCode, redirectUri } = requestBody;
+      const normalizedRedirectUri = redirectUri?.trim() || null;
+
+      if (!authorizationCode) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'authorizationCode is required for Facebook Sign In',
+          },
+          400
+        );
+      }
+
+      if (!normalizedRedirectUri) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'redirectUri is required for Facebook Sign In',
+          },
+          400
+        );
+      }
+
+      if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid redirect origin',
+          },
+          401
+        );
+      }
+
+      const appId = c.env.FACEBOOK_APP_ID?.trim();
+      const appSecret = c.env.FACEBOOK_APP_SECRET?.trim();
+      if (!appId || !appSecret) {
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message: 'Facebook Sign In is not configured',
+            reason: 'public_api_facebook_oauth_not_configured',
+            requiredEnv: ['FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+          },
+          503
+        );
+      }
+
+      const tokenResult = await authService.exchangeFacebookAuthorizationCode(
+        authorizationCode,
+        appId,
+        appSecret,
+        normalizedRedirectUri
+      );
+
+      if (!tokenResult?.accessToken) {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid Facebook authorization code or redirect URI',
+          },
+          401
+        );
+      }
+
+      const facebookUserInfo = tokenResult.userInfo;
+      const facebookEmail = facebookUserInfo?.email?.trim();
+      const facebookId = facebookUserInfo?.id?.trim();
+
+      if (!facebookEmail || !facebookId) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message:
+              'Facebook account did not provide required id/email. Ensure email scope is granted on the app and user account.',
+          },
+          400
+        );
+      }
+
+      userEmail = facebookEmail;
+      userId = facebookId;
+      firstName =
+        facebookUserInfo?.first_name ||
+        facebookUserInfo?.name?.trim().split(/\s+/)[0] ||
+        undefined;
+      lastName = facebookUserInfo?.last_name;
+      accessToken = tokenResult.accessToken;
+      expiresIn = tokenResult.expiresIn;
+      scopes = tokenResult.scopes;
+    } else if (requestBody.provider === 'x') {
+      provider = 'x';
+      let tokenResult:
+        | {
+            accessToken: string;
+            refreshToken?: string;
+            expiresIn?: number;
+            scopes?: string[];
+            userInfo?: {
+              id: string;
+              name?: string;
+              username?: string;
+              confirmed_email?: string;
+              profile_image_url?: string;
+            };
+          }
+        | {
+            accessToken: string;
+            accessTokenSecret: string;
+            userInfo?: {
+              id: string;
+              name?: string;
+              username?: string;
+              confirmed_email?: string;
+              profile_image_url?: string;
+            };
+          }
+        | null = null;
+
+      if (
+        'oauthToken' in requestBody &&
+        'oauthVerifier' in requestBody &&
+        'oauthTokenSecret' in requestBody
+      ) {
+        const oauthToken = requestBody.oauthToken?.trim();
+        const oauthVerifier = requestBody.oauthVerifier?.trim();
+        const oauthTokenSecret = requestBody.oauthTokenSecret?.trim();
+
+        if (!oauthToken || !oauthVerifier || !oauthTokenSecret) {
+          return c.json(
+            {
+              error: 'Bad Request',
+              message: 'oauthToken, oauthVerifier, and oauthTokenSecret are required for X Sign In',
+            },
+            400
+          );
+        }
+
+        const consumerKey = c.env.X_CONSUMER_KEY?.trim();
+        const consumerSecret = c.env.X_CONSUMER_SECRET?.trim();
+        if (!consumerKey || !consumerSecret) {
+          return c.json(
+            {
+              error: 'Service Unavailable',
+              message: 'X Sign In is not configured',
+              reason: 'public_api_x_oauth1_not_configured',
+              requiredEnv: ['X_CONSUMER_KEY', 'X_CONSUMER_SECRET'],
+            },
+            503
+          );
+        }
+
+        tokenResult = await authService.exchangeXOAuth1RequestToken(
+          oauthToken,
+          oauthVerifier,
+          oauthTokenSecret,
+          consumerKey,
+          consumerSecret
+        );
+      } else {
+        const { authorizationCode, redirectUri, codeVerifier } = requestBody;
+        const normalizedRedirectUri = redirectUri?.trim() || null;
+        const normalizedCodeVerifier = codeVerifier?.trim() || null;
+
+        if (!authorizationCode) {
+          return c.json(
+            {
+              error: 'Bad Request',
+              message: 'authorizationCode is required for X Sign In',
+            },
+            400
+          );
+        }
+
+        if (!normalizedRedirectUri) {
+          return c.json(
+            {
+              error: 'Bad Request',
+              message: 'redirectUri is required for X Sign In',
+            },
+            400
+          );
+        }
+
+        if (!normalizedCodeVerifier) {
+          return c.json(
+            {
+              error: 'Bad Request',
+              message: 'codeVerifier is required for X Sign In',
+            },
+            400
+          );
+        }
+
+        if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+          return c.json(
+            {
+              error: 'Unauthorized',
+              message: 'Invalid redirect origin',
+            },
+            401
+          );
+        }
+
+        const clientId = c.env.X_CLIENT_ID?.trim();
+        const clientSecret = c.env.X_CLIENT_SECRET?.trim();
+        if (!clientId) {
+          return c.json(
+            {
+              error: 'Service Unavailable',
+              message: 'X Sign In is not configured',
+              reason: 'public_api_x_oauth_not_configured',
+              requiredEnv: ['X_CLIENT_ID'],
+            },
+            503
+          );
+        }
+
+        tokenResult = await authService.exchangeXAuthorizationCode(
+          authorizationCode,
+          clientId,
+          normalizedRedirectUri,
+          normalizedCodeVerifier,
+          clientSecret || undefined
+        );
+      }
+
+      if (!tokenResult?.accessToken) {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid X authorization code, redirect URI, or PKCE verifier',
+          },
+          401
+        );
+      }
+
+      const xUserInfo = tokenResult.userInfo;
+      const xEmail = xUserInfo?.confirmed_email?.trim();
+      const xId = xUserInfo?.id?.trim();
+
+      if (!xId) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'X account did not provide a stable user id.',
+          },
+          400
+        );
+      }
+
+      userEmail = xEmail || buildSyntheticXEmail(xId);
+      userId = xId;
+      xUsername = xUserInfo?.username?.trim() || undefined;
+      const xDisplayName = xUserInfo?.name?.trim() || '';
+      const xNameParts = xDisplayName ? xDisplayName.split(/\s+/).filter(Boolean) : [];
+      firstName = xNameParts[0] || xUsername;
+      lastName = xNameParts.length > 1 ? xNameParts.slice(1).join(' ') : undefined;
+      accessToken = tokenResult.accessToken;
+      refreshToken = 'refreshToken' in tokenResult ? tokenResult.refreshToken : undefined;
+      expiresIn = 'expiresIn' in tokenResult ? tokenResult.expiresIn : undefined;
+      scopes = 'scopes' in tokenResult ? tokenResult.scopes : undefined;
     } else {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'provider must be "google" or "apple"',
+          message: 'provider must be "google", "apple", "facebook", or "x"',
         },
         400
       );
@@ -3307,6 +3787,26 @@ app.post('/create-with-oauth', async c => {
       }
       if (appleSignInClientId !== undefined) {
         userUpdatePayload.appleSignInClientId = appleSignInClientId;
+      }
+    } else if (provider === 'facebook') {
+      if (accessToken !== undefined) {
+        userUpdatePayload.facebookAccessToken = accessToken;
+      }
+      if (accessTokenExpiresAt !== undefined) {
+        userUpdatePayload.facebookAccessTokenExpiresAt = accessTokenExpiresAt;
+      }
+    } else if (provider === 'x') {
+      if (refreshToken !== undefined) {
+        userUpdatePayload.xRefreshToken = refreshToken;
+      }
+      if (accessToken !== undefined) {
+        userUpdatePayload.xAccessToken = accessToken;
+      }
+      if (accessTokenExpiresAt !== undefined) {
+        userUpdatePayload.xAccessTokenExpiresAt = accessTokenExpiresAt;
+      }
+      if (xUsername !== undefined) {
+        userUpdatePayload.xUsername = xUsername;
       }
     }
 
@@ -3395,6 +3895,61 @@ app.post('/create-with-oauth', async c => {
         mutated = true;
       }
 
+      // Facebook token updates
+      if (userUpdatePayload.facebookAccessToken !== undefined) {
+        if (userUpdatePayload.facebookAccessToken) {
+          user.facebookAccessToken = userUpdatePayload.facebookAccessToken;
+        } else {
+          delete user.facebookAccessToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.facebookAccessTokenExpiresAt !== undefined) {
+        if (userUpdatePayload.facebookAccessTokenExpiresAt) {
+          user.facebookAccessTokenExpiresAt = userUpdatePayload.facebookAccessTokenExpiresAt;
+        } else {
+          delete user.facebookAccessTokenExpiresAt;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.xRefreshToken !== undefined) {
+        if (userUpdatePayload.xRefreshToken) {
+          user.xRefreshToken = userUpdatePayload.xRefreshToken;
+        } else {
+          delete user.xRefreshToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.xAccessToken !== undefined) {
+        if (userUpdatePayload.xAccessToken) {
+          user.xAccessToken = userUpdatePayload.xAccessToken;
+        } else {
+          delete user.xAccessToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.xAccessTokenExpiresAt !== undefined) {
+        if (userUpdatePayload.xAccessTokenExpiresAt) {
+          user.xAccessTokenExpiresAt = userUpdatePayload.xAccessTokenExpiresAt;
+        } else {
+          delete user.xAccessTokenExpiresAt;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.xUsername !== undefined) {
+        if (userUpdatePayload.xUsername) {
+          user.xUsername = userUpdatePayload.xUsername;
+        } else {
+          delete user.xUsername;
+        }
+        mutated = true;
+      }
+
       if (mutated) {
         user.updatedAt = new Date().toISOString();
       }
@@ -3408,15 +3963,27 @@ app.post('/create-with-oauth', async c => {
     const effectiveAccessToken =
       provider === 'google'
         ? accessToken || user.googleAccessToken
-        : accessToken || user.appleAccessToken;
+        : provider === 'apple'
+          ? accessToken || user.appleAccessToken
+          : provider === 'facebook'
+            ? accessToken || user.facebookAccessToken
+            : accessToken || user.xAccessToken;
     const effectiveRefreshToken =
       provider === 'google'
         ? refreshToken || user.googleRefreshToken
-        : refreshToken || user.appleRefreshToken;
+        : provider === 'apple'
+          ? refreshToken || user.appleRefreshToken
+          : provider === 'x'
+            ? refreshToken || user.xRefreshToken
+            : undefined;
     const effectiveAccessTokenExpiresAt =
       provider === 'google'
         ? accessTokenExpiresAt || user.googleAccessTokenExpiresAt
-        : accessTokenExpiresAt || user.appleAccessTokenExpiresAt;
+        : provider === 'apple'
+          ? accessTokenExpiresAt || user.appleAccessTokenExpiresAt
+          : provider === 'facebook'
+            ? accessTokenExpiresAt || user.facebookAccessTokenExpiresAt
+            : accessTokenExpiresAt || user.xAccessTokenExpiresAt;
     const effectiveExpiresInSeconds = effectiveAccessTokenExpiresAt
       ? Math.max(
           1,
@@ -3487,7 +4054,22 @@ app.post('/create-with-oauth', async c => {
       userUpdatePayload.appleRefreshToken !== undefined ||
       userUpdatePayload.appleAccessToken !== undefined ||
       userUpdatePayload.appleAccessTokenExpiresAt !== undefined ||
-      userUpdatePayload.appleSignInClientId !== undefined;
+      userUpdatePayload.appleSignInClientId !== undefined ||
+      userUpdatePayload.facebookAccessToken !== undefined ||
+      userUpdatePayload.facebookAccessTokenExpiresAt !== undefined ||
+      userUpdatePayload.xRefreshToken !== undefined ||
+      userUpdatePayload.xAccessToken !== undefined ||
+      userUpdatePayload.xAccessTokenExpiresAt !== undefined ||
+      userUpdatePayload.xUsername !== undefined;
+
+    const resolveExecutionCtx = (): { waitUntil?: (promise: Promise<unknown>) => void } | null => {
+      try {
+        return (c.executionCtx as { waitUntil?: (promise: Promise<unknown>) => void }) || null;
+      } catch {
+        return null;
+      }
+    };
+    const executionCtx = resolveExecutionCtx();
 
     if (shouldPersistUserUpdate) {
       const persistUserMutation = userService
@@ -3501,8 +4083,8 @@ app.post('/create-with-oauth', async c => {
           console.warn('[Hono] Failed to persist OAuth profile for user', user.email, error);
         });
 
-      if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-        c.executionCtx.waitUntil(persistUserMutation);
+      if (executionCtx && typeof executionCtx.waitUntil === 'function') {
+        executionCtx.waitUntil(persistUserMutation);
       } else {
         await persistUserMutation;
       }
@@ -3521,8 +4103,8 @@ app.post('/create-with-oauth', async c => {
         console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
       });
 
-    if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-      c.executionCtx.waitUntil(persistSessionTokens);
+    if (executionCtx && typeof executionCtx.waitUntil === 'function') {
+      executionCtx.waitUntil(persistSessionTokens);
     } else {
       await persistSessionTokens;
     }
@@ -3616,12 +4198,12 @@ app.post('/create-with-oauth', async c => {
   }
 });
 
-// POST /refresh-token - Refresh access token using refresh token (Google or Apple)
+// POST /refresh-token - Refresh access token using refresh token (Google, Apple, or X)
 app.post('/refresh-token', async c => {
   try {
     const { refreshToken, provider, userEmail } = (await c.req.json()) as {
       refreshToken?: string;
-      provider?: 'google' | 'apple';
+      provider?: 'google' | 'apple' | 'facebook' | 'x';
       userEmail?: string;
     };
 
@@ -3638,6 +4220,17 @@ app.post('/refresh-token', async c => {
     // Default to google for backwards compatibility
     const authProvider = provider || 'google';
     infoLog('🔄 [Hono] Token refresh request received', { provider: authProvider });
+
+    if (authProvider === 'facebook') {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message:
+            'Facebook token refresh is not supported in /refresh-token. Re-run OAuth to obtain a fresh token.',
+        },
+        400
+      );
+    }
 
     const authService = c.get('authService');
     const userService = c.get('userService');
@@ -3779,6 +4372,20 @@ app.post('/refresh-token', async c => {
           }
         );
       }
+    } else if (authProvider === 'x') {
+      const clientId = c.env.X_CLIENT_ID?.trim();
+      const clientSecret = c.env.X_CLIENT_SECRET?.trim();
+      if (!clientId) {
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message: 'X Sign In refresh not configured',
+          },
+          503
+        );
+      }
+
+      result = await authService.refreshXToken(refreshToken, clientId, clientSecret || undefined);
     } else {
       // Google token refresh (default)
       result = await authService.refreshAccessToken(

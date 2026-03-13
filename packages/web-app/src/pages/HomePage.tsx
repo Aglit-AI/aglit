@@ -1,9 +1,9 @@
 import { type FormEvent, Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import aglitSplashScreenVideo from '../assets/aglit-splash-screen.mp4';
 import productAppUsageScreenshot from '../assets/product-app-usage.png';
 import productBrowserUsageScreenshot from '../assets/product-browser-usage.png';
-import productDashboardScreenshot from '../assets/product-dashboard.png';
 import productMemoryAgentCreationScreenshot from '../assets/product-memory-agent-creation.png';
 import productMobileUsageScreenshot from '../assets/product-mobile-usage.png';
 import productSecurityScreenshot from '../assets/product-security.png';
@@ -16,6 +16,7 @@ import { Apple, Sparkles, Windows } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
   consumeOAuthState,
+  consumeXRequestTokenSecret,
   ensureHostSessionCookies,
   getAppProtocolPrefix,
   getAppleOAuthRedirectUri,
@@ -81,6 +82,16 @@ type ShowcaseImageSlide = {
   imagePosition: string;
 };
 
+type ShowcaseVideoSlide = {
+  id: string;
+  titleKey: TranslationKey;
+  shortTitleKey: TranslationKey;
+  video: string;
+  videoAltKey: TranslationKey;
+  videoFit: 'cover' | 'contain';
+  videoPosition: string;
+};
+
 type ShowcaseTextSlide = {
   id: string;
   titleKey: TranslationKey;
@@ -89,13 +100,26 @@ type ShowcaseTextSlide = {
   kind: 'text';
 };
 
-type ShowcaseSlide = ShowcaseImageSlide | ShowcaseTextSlide;
+type ShowcaseSlide = ShowcaseImageSlide | ShowcaseVideoSlide | ShowcaseTextSlide;
 
 const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
-  return !('kind' in slide);
+  return 'image' in slide;
+};
+
+const isVideoSlide = (slide: ShowcaseSlide): slide is ShowcaseVideoSlide => {
+  return 'video' in slide;
 };
 
 const SHOWCASE_SLIDES: ShowcaseSlide[] = [
+  {
+    id: 'voice-mode',
+    titleKey: 'webApp.marketing.showcase.voiceMode.title',
+    shortTitleKey: 'webApp.marketing.showcase.voiceMode.shortTitle',
+    video: aglitSplashScreenVideo,
+    videoAltKey: 'webApp.marketing.showcase.voiceMode.imageAlt',
+    videoFit: 'cover',
+    videoPosition: 'center center',
+  },
   {
     id: 'control-terminal',
     titleKey: 'webApp.marketing.showcase.controlTerminal.title',
@@ -129,15 +153,6 @@ const SHOWCASE_SLIDES: ShowcaseSlide[] = [
     shortTitleKey: 'webApp.marketing.showcase.secureApprovals.shortTitle',
     image: productSecurityScreenshot,
     imageAltKey: 'webApp.marketing.showcase.secureApprovals.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'voice-mode',
-    titleKey: 'webApp.marketing.showcase.voiceMode.title',
-    shortTitleKey: 'webApp.marketing.showcase.voiceMode.shortTitle',
-    image: productDashboardScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.voiceMode.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
@@ -383,6 +398,89 @@ function MarketingHomePage() {
         window.location.replace(
           `${APP_PROTOCOL_PREFIX}oauth/google/callback?${deepLinkParams.toString()}`
         );
+        return;
+      }
+
+      if (params.has('denied')) {
+        console.error('X OAuth authorization was denied');
+        navigate('/', { replace: true });
+        return;
+      }
+
+      if (params.has('oauth_token') && params.has('oauth_verifier')) {
+        try {
+          const oauthToken = params.get('oauth_token')?.trim();
+          const oauthVerifier = params.get('oauth_verifier')?.trim();
+          if (!oauthToken || !oauthVerifier) {
+            console.error('Missing X OAuth callback params');
+            return;
+          }
+
+          const oauthTokenSecret = consumeXRequestTokenSecret(oauthToken);
+          if (!oauthTokenSecret) {
+            console.error('Missing X OAuth request token secret');
+            return;
+          }
+
+          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              provider: 'x',
+              oauthToken,
+              oauthVerifier,
+              oauthTokenSecret,
+            }),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+              alert(data.seatWarning);
+            }
+
+            if (data.sessionId && typeof window !== 'undefined') {
+              const isAppHost = window.location.hostname === 'app.aglit.ai';
+              try {
+                const syncPayload = {
+                  sessionId: data.sessionId,
+                  csrfToken: data.csrfToken,
+                  accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                  refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                  accessTokenExpiresAt:
+                    typeof data.accessTokenExpiresAt === 'string'
+                      ? data.accessTokenExpiresAt
+                      : null,
+                };
+
+                if (isAppHost) {
+                  ensureHostSessionCookies(syncPayload);
+                }
+
+                await fetch(
+                  isAppHost
+                    ? USER_SESSION_SYNC_PATH
+                    : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify(syncPayload),
+                  }
+                );
+              } catch (syncError) {
+                console.warn('Failed to sync session cookie:', syncError);
+              }
+            }
+            navigate('/', { replace: true });
+            await checkAuth();
+          } else {
+            console.error('X OAuth failed:', await response.text());
+          }
+        } catch (error) {
+          console.error('X OAuth callback error:', error);
+        }
         return;
       }
 
@@ -835,6 +933,23 @@ function MarketingHomePage() {
                     height={1000}
                     loading="eager"
                   />
+                ) : isVideoSlide(activeSlide) ? (
+                  <video
+                    key={activeSlide.id}
+                    className="h-full w-full transition-opacity duration-500"
+                    style={{
+                      objectFit: activeSlide.videoFit,
+                      objectPosition: activeSlide.videoPosition,
+                    }}
+                    aria-label={t(activeSlide.videoAltKey)}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    preload={activeSlideIndex === 0 ? 'auto' : 'metadata'}
+                  >
+                    <source src={activeSlide.video} type="video/mp4" />
+                  </video>
                 ) : (
                   <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(56,189,248,0.15),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(14,165,233,0.12),transparent_50%),linear-gradient(135deg,rgba(15,23,42,0.98),rgba(2,6,23,0.99))] p-8 text-center">
                     <p className="text-2xl font-bold text-cyan-100">{t(activeSlide.textKey)}</p>

@@ -95,7 +95,17 @@ export const Sidebar = memo(function Sidebar({
 
   const { agents } = useAgentStore();
   const { subscription } = useUserContext();
-  const { user, isSigningIn, signIn, signInWithApple, signOut, checkAuth } = useAuth();
+  const {
+    user,
+    isSigningIn,
+    signIn,
+    signInWithX,
+    signInWithFacebook,
+    signInWithApple,
+    signOut,
+    checkAuth,
+  } =
+    useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
 
   // Use store for centralized agent status management
@@ -596,6 +606,26 @@ export const Sidebar = memo(function Sidebar({
       console.error('Apple sign-in failed:', error);
     }
   }, [isSigningIn, signInWithApple]);
+  const handleXSignIn = React.useCallback(async () => {
+    if (isSigningIn) {
+      return;
+    }
+    try {
+      await signInWithX();
+    } catch (error) {
+      console.error('X sign-in failed:', error);
+    }
+  }, [isSigningIn, signInWithX]);
+  const handleFacebookSignIn = React.useCallback(async () => {
+    if (isSigningIn) {
+      return;
+    }
+    try {
+      await signInWithFacebook();
+    } catch (error) {
+      console.error('Facebook sign-in failed:', error);
+    }
+  }, [isSigningIn, signInWithFacebook]);
 
   React.useEffect(() => {
     if (user && showSettingsLoginDialog) {
@@ -1077,11 +1107,13 @@ export const Sidebar = memo(function Sidebar({
 
       <SettingsLoginDialog
         isOpen={showSettingsLoginDialog}
-        onClose={() => setShowSettingsLoginDialog(false)}
-        isSigningIn={isSigningIn}
-        onGoogleSignIn={handleGoogleSignIn}
-        onAppleSignIn={handleAppleSignIn}
-      />
+                    onClose={() => setShowSettingsLoginDialog(false)}
+                    isSigningIn={isSigningIn}
+                    onGoogleSignIn={handleGoogleSignIn}
+                    onXSignIn={handleXSignIn}
+                    onFacebookSignIn={handleFacebookSignIn}
+                    onAppleSignIn={handleAppleSignIn}
+                  />
       <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
     </>
   );

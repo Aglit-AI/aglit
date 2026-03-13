@@ -10,6 +10,8 @@ interface SettingsLoginDialogProps {
   onClose: () => void;
   isSigningIn: boolean;
   onGoogleSignIn: () => void | Promise<void>;
+  onXSignIn: () => void | Promise<void>;
+  onFacebookSignIn: () => void | Promise<void>;
   onAppleSignIn: () => void | Promise<void>;
 }
 
@@ -18,6 +20,8 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   onClose,
   isSigningIn,
   onGoogleSignIn,
+  onXSignIn,
+  onFacebookSignIn,
   onAppleSignIn,
 }: SettingsLoginDialogProps) {
   const { t } = useTypedTranslation();
@@ -99,6 +103,50 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
             </svg>
           )}
           <span>Continue with Apple</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            void onFacebookSignIn();
+          }}
+          disabled={isSigningIn}
+          className="flex w-full items-center justify-center gap-2 rounded-full border border-[#1d4ed8]/50 bg-[#1877F2] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1669d8] disabled:opacity-60"
+          title="Sign in with Facebook"
+        >
+          {isSigningIn ? (
+            <div className="h-4 w-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+          ) : (
+            <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="white"
+                d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.03 1.79-4.7 4.53-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.95.93-1.95 1.88v2.26h3.32l-.53 3.49h-2.79V24C19.61 23.1 24 18.1 24 12.07z"
+              />
+            </svg>
+          )}
+          <span>Continue with Facebook</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            void onXSignIn();
+          }}
+          disabled={isSigningIn}
+          className="flex w-full items-center justify-center gap-2 rounded-full border border-zinc-700 bg-black px-4 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-900 disabled:opacity-60"
+          title="Sign in with X"
+        >
+          {isSigningIn ? (
+            <div className="h-4 w-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+          ) : (
+            <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M18.244 2H21l-6.56 7.497L22.157 22h-6.042l-4.73-6.18L5.98 22H3.22l7.016-8.017L2 2h6.195l4.276 5.593L18.244 2zm-2.12 18h1.527L7.37 3.895H5.73L16.124 20z"
+              />
+            </svg>
+          )}
+          <span>Continue with X</span>
         </button>
       </AnchoredDialog>
     </Dialog>

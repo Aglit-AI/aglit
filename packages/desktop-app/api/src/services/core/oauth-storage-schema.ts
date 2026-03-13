@@ -48,7 +48,7 @@ export interface UserOAuthSession {
     email: string;
     firstName: string;
     lastName: string;
-    provider: 'google' | 'apple' | 'microsoft' | 'github'; // Future extensibility
+    provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft' | 'github'; // Future extensibility
     providerId: string;
   };
   tokens: {

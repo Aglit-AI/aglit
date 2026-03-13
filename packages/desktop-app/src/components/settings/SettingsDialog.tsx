@@ -301,7 +301,16 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { defaultTab, defaultSection } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
-  const { user, isSigningIn, signIn, signInWithApple, signOut, checkAuth } = useAuth();
+  const {
+    user,
+    isSigningIn,
+    signIn,
+    signInWithX,
+    signInWithFacebook,
+    signInWithApple,
+    signOut,
+    checkAuth,
+  } = useAuth();
   const {
     toolApprovalMode,
     setToolApprovalMode,
@@ -682,6 +691,24 @@ export const SettingsDialog = memo(function SettingsDialog({
       await signInWithApple();
     } catch (error) {
       console.error('Apple sign-in failed:', error);
+    }
+  };
+
+  const handleXSignIn = async () => {
+    if (isSigningIn) return;
+    try {
+      await signInWithX();
+    } catch (error) {
+      console.error('X sign-in failed:', error);
+    }
+  };
+
+  const handleFacebookSignIn = async () => {
+    if (isSigningIn) return;
+    try {
+      await signInWithFacebook();
+    } catch (error) {
+      console.error('Facebook sign-in failed:', error);
     }
   };
 
@@ -3014,6 +3041,8 @@ export const SettingsDialog = memo(function SettingsDialog({
         onClose={() => setIsLoginDialogOpen(false)}
         isSigningIn={isSigningIn}
         onGoogleSignIn={handleGoogleSignIn}
+        onXSignIn={handleXSignIn}
+        onFacebookSignIn={handleFacebookSignIn}
         onAppleSignIn={handleAppleSignIn}
       />
       <AnywhereAccessUnlockDialog

@@ -55,6 +55,8 @@ const WORKERS = [
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
 const SECRET_VARS = [
   'GOOGLE_CLIENT_SECRET',
+  'X_CONSUMER_SECRET',
+  'X_CLIENT_SECRET',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
   'AGLIT_DATADOG_API_KEY',
@@ -69,6 +71,8 @@ const SECRET_VARS = [
 const ENV_OVERRIDES = [
   // OAuth client can differ between dev/prod (localhost redirect URIs).
   'GOOGLE_CLIENT_ID',
+  'X_CONSUMER_KEY',
+  'X_CLIENT_ID',
   'AGLIT_DATADOG_FORCE_ENABLE',
   'AGLIT_DATADOG_LOGS_ENABLED',
   'AGLIT_DATADOG_METRICS_ENABLED',

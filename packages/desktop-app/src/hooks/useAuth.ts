@@ -11,6 +11,8 @@ interface UseAuthResult {
   isAuthenticated: boolean;
   isAuthResolved: boolean;
   signIn: () => Promise<void>;
+  signInWithX: () => Promise<void>;
+  signInWithFacebook: () => Promise<void>;
   signInWithApple: () => Promise<void>;
   signOut: () => Promise<void>;
   checkAuth: () => Promise<void>;
@@ -39,7 +41,7 @@ let oauthListenersAttached = false;
 
 /**
  * Hook for managing user authentication state
- * Uses the OAuth endpoints for Google and Apple authentication
+ * Uses the OAuth endpoints for Google, Facebook, and Apple authentication
  */
 export function useAuth(): UseAuthResult {
   const user = useAuthStore(state => state.user);
@@ -198,6 +200,110 @@ export function useAuth(): UseAuthResult {
     }
   }, [resolveElectronInvoke]);
 
+  const signInWithX = useCallback(async () => {
+    try {
+      setIsSigningIn(true);
+
+      const invoke = resolveElectronInvoke();
+      const response = await invoke('api', {
+        method: 'GET',
+        path: '/oauth/x/auth-url',
+      });
+
+      if (!response.authUrl) {
+        throw new Error('Failed to get X authorization URL');
+      }
+
+      await invoke('api', {
+        method: 'POST',
+        path: '/system/open-external',
+        body: { url: response.authUrl },
+      });
+
+      const pollForAuthCompletion = () => {
+        const checkForUser = async () => {
+          try {
+            const pollInvoke = resolveElectronInvoke();
+            const userResponse = await pollInvoke('api', {
+              method: 'GET',
+              path: '/oauth/user',
+            });
+            if (userResponse.user) {
+              const user = userResponse.user as UserType;
+              setUser(user);
+              setIsAuthResolved(true);
+              setIsSigningIn(false);
+              return;
+            }
+          } catch {
+            // No user found yet, continue polling.
+          }
+          setTimeout(checkForUser, 2000);
+        };
+
+        checkForUser();
+      };
+
+      pollForAuthCompletion();
+    } catch (error) {
+      console.error('X Sign in failed:', error);
+      setIsSigningIn(false);
+      throw error;
+    }
+  }, [resolveElectronInvoke]);
+
+  const signInWithFacebook = useCallback(async () => {
+    try {
+      setIsSigningIn(true);
+
+      const invoke = resolveElectronInvoke();
+      const response = await invoke('api', {
+        method: 'GET',
+        path: '/oauth/facebook/auth-url',
+      });
+
+      if (!response.authUrl) {
+        throw new Error('Failed to get Facebook authorization URL');
+      }
+
+      await invoke('api', {
+        method: 'POST',
+        path: '/system/open-external',
+        body: { url: response.authUrl },
+      });
+
+      const pollForAuthCompletion = () => {
+        const checkForUser = async () => {
+          try {
+            const pollInvoke = resolveElectronInvoke();
+            const userResponse = await pollInvoke('api', {
+              method: 'GET',
+              path: '/oauth/user',
+            });
+            if (userResponse.user) {
+              const user = userResponse.user as UserType;
+              setUser(user);
+              setIsAuthResolved(true);
+              setIsSigningIn(false);
+              return;
+            }
+          } catch {
+            // No user found yet, continue polling.
+          }
+          setTimeout(checkForUser, 2000);
+        };
+
+        checkForUser();
+      };
+
+      pollForAuthCompletion();
+    } catch (error) {
+      console.error('Facebook Sign in failed:', error);
+      setIsSigningIn(false);
+      throw error;
+    }
+  }, [resolveElectronInvoke]);
+
   const signOut = useCallback(async () => {
     try {
       // Clear authentication via backend
@@ -284,6 +390,8 @@ export function useAuth(): UseAuthResult {
     isAuthenticated: user !== null,
     isAuthResolved,
     signIn,
+    signInWithX,
+    signInWithFacebook,
     signInWithApple,
     signOut,
     checkAuth,

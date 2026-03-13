@@ -4,6 +4,8 @@ interface AuthProviderButtonsProps {
   isSigningIn: boolean;
   onGoogleSignIn: () => void | Promise<void>;
   onAppleSignIn: () => void | Promise<void>;
+  onFacebookSignIn: () => void | Promise<void>;
+  onXSignIn: () => void | Promise<void>;
   className?: string;
 }
 
@@ -11,6 +13,8 @@ export function AuthProviderButtons({
   isSigningIn,
   onGoogleSignIn,
   onAppleSignIn,
+  onFacebookSignIn,
+  onXSignIn,
   className = '',
 }: AuthProviderButtonsProps) {
   const { t } = useTypedTranslation();
@@ -70,6 +74,50 @@ export function AuthProviderButtons({
               />
             </svg>
             {t('auth.providerButtons.apple')}
+          </>
+        )}
+      </button>
+      <button
+        onClick={() => {
+          void onFacebookSignIn();
+        }}
+        disabled={isSigningIn}
+        className="px-3 py-2 text-xs font-medium text-white bg-[#1877F2] hover:bg-[#1669d8] disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm border border-[#155ec4]"
+        title="Sign in with Facebook"
+      >
+        {isSigningIn ? (
+          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+        ) : (
+          <>
+            <svg className="w-4 h-4" viewBox="0 0 24 24">
+              <path
+                fill="white"
+                d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.03 1.79-4.7 4.53-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.95.93-1.95 1.88v2.26h3.32l-.53 3.49h-2.79V24C19.61 23.1 24 18.1 24 12.07z"
+              />
+            </svg>
+            Facebook
+          </>
+        )}
+      </button>
+      <button
+        onClick={() => {
+          void onXSignIn();
+        }}
+        disabled={isSigningIn}
+        className="px-3 py-2 text-xs font-medium text-white bg-black hover:bg-zinc-900 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm border border-zinc-700"
+        title="Sign in with X"
+      >
+        {isSigningIn ? (
+          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+        ) : (
+          <>
+            <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M18.244 2H21l-6.56 7.497L22.157 22h-6.042l-4.73-6.18L5.98 22H3.22l7.016-8.017L2 2h6.195l4.276 5.593L18.244 2zm-2.12 18h1.527L7.37 3.895H5.73L16.124 20z"
+              />
+            </svg>
+            X
           </>
         )}
       </button>

@@ -16,11 +16,16 @@ export function useMobileDeepLinkNotifications(props: any) {
     setActiveChat,
     defaultTextChatMode,
     parseGoogleOAuthDeepLink,
+    parseFacebookOAuthDeepLink,
     googleNativeStateMarker,
     googleNativeOauthStateTtlMs,
+    facebookNativeStateMarker,
+    facebookNativeOauthStateTtlMs,
     pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
     setAuthError,
     finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
     setIsSigningIn,
     parseDeepLink,
     hasSession,
@@ -170,6 +175,67 @@ export function useMobileDeepLinkNotifications(props: any) {
         return;
       }
 
+      const facebookOAuthPayload = parseFacebookOAuthDeepLink(url);
+      if (facebookOAuthPayload) {
+        const callbackState = facebookOAuthPayload.state;
+        const pendingBrowserOAuthState = pendingFacebookBrowserOAuthStateRef.current;
+        const hasNativeMarker =
+          typeof callbackState === 'string' && callbackState.includes(facebookNativeStateMarker);
+
+        if (!callbackState || !hasNativeMarker) {
+          pendingFacebookBrowserOAuthStateRef.current = null;
+          setAuthError('Facebook Sign-In state was missing or invalid. Please try again.');
+          return;
+        }
+
+        if (!pendingBrowserOAuthState) {
+          setAuthError('Facebook Sign-In session expired. Please try signing in again.');
+          return;
+        }
+
+        if (Date.now() - pendingBrowserOAuthState.createdAtMs > facebookNativeOauthStateTtlMs) {
+          pendingFacebookBrowserOAuthStateRef.current = null;
+          setAuthError('Facebook Sign-In session expired. Please try signing in again.');
+          return;
+        }
+
+        if (pendingBrowserOAuthState.value !== callbackState) {
+          pendingFacebookBrowserOAuthStateRef.current = null;
+          setAuthError('Facebook Sign-In state mismatch. Please try signing in again.');
+          return;
+        }
+
+        if (facebookOAuthPayload.error) {
+          pendingFacebookBrowserOAuthStateRef.current = null;
+          setAuthError(`Facebook Sign-In failed: ${facebookOAuthPayload.error}`);
+          return;
+        }
+        if (!facebookOAuthPayload.authorizationCode) {
+          pendingFacebookBrowserOAuthStateRef.current = null;
+          setAuthError('Facebook Sign-In did not return an authorization code.');
+          return;
+        }
+
+        const finalize = finalizeWithFacebookAuthorizationCodeRef.current;
+        if (!finalize) {
+          setAuthError('Facebook Sign-In is not ready yet. Please try again.');
+          return;
+        }
+
+        pendingFacebookBrowserOAuthStateRef.current = null;
+        setAuthError(null);
+        setIsSigningIn(true);
+        void finalize(facebookOAuthPayload.authorizationCode)
+          .catch((error: any) => {
+            console.error('[auth] Failed to finalize Facebook OAuth callback', error);
+            setAuthError(error instanceof Error ? error.message : 'Unable to complete sign-in.');
+          })
+          .finally(() => {
+            setIsSigningIn(false);
+          });
+        return;
+      }
+
       const target = parseDeepLink(url);
       if (!target) {
         console.log('[DeepLink] Could not parse URL:', url);
@@ -189,13 +255,18 @@ export function useMobileDeepLinkNotifications(props: any) {
     },
     [
       finalizeWithAuthorizationCodeRef,
+      finalizeWithFacebookAuthorizationCodeRef,
+      facebookNativeOauthStateTtlMs,
+      facebookNativeStateMarker,
       googleNativeOauthStateTtlMs,
       googleNativeStateMarker,
       hasSession,
       logAppEvent,
       openDeepLinkTarget,
       parseDeepLink,
+      parseFacebookOAuthDeepLink,
       parseGoogleOAuthDeepLink,
+      pendingFacebookBrowserOAuthStateRef,
       pendingDeepLinkRef,
       pendingGoogleBrowserOAuthStateRef,
       setAuthError,

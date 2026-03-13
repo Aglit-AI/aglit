@@ -64,10 +64,14 @@ export function useMobileAuthSignIn(props: any) {
     setHasSession,
     setIsRestoringSession,
     finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
     pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
     csrfTokenStorageKey,
     oauthProviderStorageKey,
     googleOauthRedirectUri,
+    facebookOauthRedirectUri,
+    facebookAppId,
     appleOauthRedirectUri,
     googleNativeCallbackUrl,
     googleStrictAndroidNativeAuth,
@@ -75,6 +79,8 @@ export function useMobileAuthSignIn(props: any) {
     describeGoogleSignInError,
     createNativeGoogleOAuthState,
     buildNativeGoogleOAuthAuthorizeUrl,
+    createNativeFacebookOAuthState,
+    buildNativeFacebookOAuthAuthorizeUrl,
   } = props;
 
   const finalizeWithAuthorizationCode = useCallback(
@@ -161,6 +167,79 @@ export function useMobileAuthSignIn(props: any) {
   useEffect(() => {
     finalizeWithAuthorizationCodeRef.current = finalizeWithAuthorizationCode;
   }, [finalizeWithAuthorizationCode, finalizeWithAuthorizationCodeRef]);
+
+  const finalizeWithFacebookAuthorizationCode = useCallback(
+    async (authorizationCode: string) => {
+      const oauthRequest: Record<string, unknown> = {
+        provider: 'facebook',
+        authorizationCode,
+        redirectUri: facebookOauthRedirectUri,
+      };
+
+      const exchangeResponse = await fetchWithRetry(
+        `${apiBaseUrl}/users/create-with-oauth`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify(oauthRequest),
+        }),
+        {
+          onRetry: async (_: number, res: Response | undefined) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!exchangeResponse.ok) {
+        const reason = await exchangeResponse.text();
+        console.error('[auth] Facebook OAuth exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete Facebook Sign In.');
+      }
+
+      const payload = await exchangeResponse.json();
+
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
+      }
+
+      oauthProviderRef.current = 'facebook';
+      await SecureStore.setItemAsync(oauthProviderStorageKey, 'facebook');
+      await applyAuthPayload(payload);
+
+      if (payload.sessionId && !payload.refreshToken) {
+        setHasSession(true);
+        setIsRestoringSession(false);
+      }
+
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+    },
+    [
+      accessExpiryRef,
+      apiBaseUrl,
+      applyAuthPayload,
+      buildAuthHeaders,
+      csrfTokenRef,
+      csrfTokenStorageKey,
+      facebookOauthRedirectUri,
+      fetchWithRetry,
+      oauthProviderRef,
+      oauthProviderStorageKey,
+      refreshAccessTokenSafely,
+      scheduleRefresh,
+      setAuthError,
+      setHasSession,
+      setIsRestoringSession,
+    ]
+  );
+
+  useEffect(() => {
+    finalizeWithFacebookAuthorizationCodeRef.current = finalizeWithFacebookAuthorizationCode;
+  }, [finalizeWithFacebookAuthorizationCode, finalizeWithFacebookAuthorizationCodeRef]);
 
   const startAndroidGoogleBrowserOAuthFallback = useCallback(async () => {
     const state = createNativeGoogleOAuthState();
@@ -571,8 +650,54 @@ export function useMobileAuthSignIn(props: any) {
     }
   }, [finalizeWithAppleAuth, logAppEvent, setAuthError, setIsSigningIn, setUserEmail]);
 
+  const handleFacebookSignIn = useCallback(async () => {
+    if (!facebookAppId) {
+      setAuthError('Facebook Sign In is not configured. Missing EXPO_PUBLIC_FACEBOOK_APP_ID.');
+      logAppEvent('signin_failed', { provider: 'facebook', reason: 'missing_facebook_app_id' });
+      return;
+    }
+
+    try {
+      setAuthError(null);
+      setIsSigningIn(true);
+      logAppEvent('signin_started', { provider: 'facebook' });
+
+      const state = createNativeFacebookOAuthState();
+      pendingFacebookBrowserOAuthStateRef.current = {
+        value: state,
+        createdAtMs: Date.now(),
+      };
+
+      const authUrl = buildNativeFacebookOAuthAuthorizeUrl(state);
+      await Linking.openURL(authUrl);
+      setIsSigningIn(false);
+    } catch (error) {
+      console.error('[auth] Facebook Sign In failed to start', error);
+      pendingFacebookBrowserOAuthStateRef.current = null;
+      setAuthError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to start Facebook Sign In. Please try again.'
+      );
+      logAppEvent('signin_failed', {
+        provider: 'facebook',
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
+      setIsSigningIn(false);
+    }
+  }, [
+    buildNativeFacebookOAuthAuthorizeUrl,
+    createNativeFacebookOAuthState,
+    facebookAppId,
+    logAppEvent,
+    pendingFacebookBrowserOAuthStateRef,
+    setAuthError,
+    setIsSigningIn,
+  ]);
+
   return {
     handleSignIn,
+    handleFacebookSignIn,
     handleAppleSignIn,
   };
 }

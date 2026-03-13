@@ -5,6 +5,7 @@
 
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
+import { createHmac, randomBytes } from 'crypto';
 
 interface AuthSession {
   sessionId: string;
@@ -69,6 +70,162 @@ interface AppleJWK {
 interface AppleJWKS {
   keys: AppleJWK[];
 }
+
+interface FacebookOAuthError {
+  message?: string;
+  type?: string;
+  code?: number;
+}
+
+interface FacebookOAuthTokenResponse {
+  access_token?: string;
+  token_type?: string;
+  expires_in?: number;
+  error?: FacebookOAuthError;
+}
+
+interface FacebookPermissionEntry {
+  permission?: string;
+  status?: string;
+}
+
+interface FacebookPermissionsResponse {
+  data?: FacebookPermissionEntry[];
+  error?: FacebookOAuthError;
+}
+
+interface FacebookUserInfo {
+  id: string;
+  email?: string;
+  name?: string;
+  first_name?: string;
+  last_name?: string;
+  picture?: {
+    data?: {
+      url?: string;
+    };
+  };
+}
+
+interface FacebookProfileResponse extends FacebookUserInfo {
+  error?: FacebookOAuthError;
+}
+
+interface XOAuthError {
+  error?: string;
+  error_description?: string;
+}
+
+interface XOAuthTokenResponse extends XOAuthError {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  scope?: string;
+  token_type?: string;
+}
+
+interface XUserInfo {
+  id: string;
+  name?: string;
+  username?: string;
+  confirmed_email?: string;
+  profile_image_url?: string;
+}
+
+interface XUserResponse {
+  data?: XUserInfo;
+  errors?: Array<{ detail?: string; title?: string }>;
+}
+
+interface XOAuth1VerifyCredentialsResponse {
+  id_str?: string;
+  name?: string;
+  screen_name?: string;
+  email?: string;
+  profile_image_url_https?: string;
+}
+
+const X_USER_FIELDS_WITH_EMAIL = 'id,name,username,profile_image_url,confirmed_email';
+const X_USER_FIELDS_FALLBACK = 'id,name,username,profile_image_url';
+
+const oauth1PercentEncode = (value: string): string =>
+  encodeURIComponent(value).replace(/[!'()*]/g, char =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+
+const buildOAuth1SignatureBaseString = (
+  method: string,
+  url: string,
+  params: Array<[string, string]>
+): string => {
+  const normalizedParams = params
+    .map(([key, value]) => [oauth1PercentEncode(key), oauth1PercentEncode(value)] as const)
+    .sort(([leftKey, leftValue], [rightKey, rightValue]) => {
+      if (leftKey === rightKey) {
+        return leftValue.localeCompare(rightValue);
+      }
+      return leftKey.localeCompare(rightKey);
+    })
+    .map(([key, value]) => `${key}=${value}`)
+    .join('&');
+
+  return [
+    method.toUpperCase(),
+    oauth1PercentEncode(url),
+    oauth1PercentEncode(normalizedParams),
+  ].join('&');
+};
+
+const buildOAuth1AuthorizationHeader = ({
+  method,
+  url,
+  consumerKey,
+  consumerSecret,
+  token,
+  tokenSecret,
+  extraOauthParams = {},
+  extraSignatureParams = {},
+}: {
+  method: string;
+  url: string;
+  consumerKey: string;
+  consumerSecret: string;
+  token?: string;
+  tokenSecret?: string;
+  extraOauthParams?: Record<string, string>;
+  extraSignatureParams?: Record<string, string>;
+}): string => {
+  const oauthParams: Record<string, string> = {
+    oauth_consumer_key: consumerKey,
+    oauth_nonce: randomBytes(16).toString('hex'),
+    oauth_signature_method: 'HMAC-SHA1',
+    oauth_timestamp: Math.floor(Date.now() / 1000).toString(),
+    oauth_version: '1.0',
+    ...extraOauthParams,
+  };
+  if (token) {
+    oauthParams.oauth_token = token;
+  }
+
+  const signatureBaseString = buildOAuth1SignatureBaseString(method, url, [
+    ...Object.entries(oauthParams),
+    ...Object.entries(extraSignatureParams),
+  ]);
+  const signingKey = `${oauth1PercentEncode(consumerSecret)}&${oauth1PercentEncode(tokenSecret || '')}`;
+  const oauthSignature = createHmac('sha1', signingKey)
+    .update(signatureBaseString)
+    .digest('base64');
+
+  const headerParams = {
+    ...oauthParams,
+    oauth_signature: oauthSignature,
+  };
+
+  return `OAuth ${Object.entries(headerParams)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => `${oauth1PercentEncode(key)}=\"${oauth1PercentEncode(value)}\"`)
+    .join(', ')}`;
+};
 
 export class AuthorizationService {
   private sessions: KVNamespace;
@@ -228,6 +385,428 @@ export class AuthorizationService {
       };
     } catch (error) {
       console.error('Error refreshing access token:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Exchange Facebook OAuth authorization code for a user access token.
+   * Uses short-lived exchange first, then upgrades to long-lived token when available.
+   */
+  async exchangeFacebookAuthorizationCode(
+    authorizationCode: string,
+    appId: string,
+    appSecret: string,
+    redirectUri: string
+  ): Promise<{
+    accessToken: string;
+    expiresIn?: number;
+    scopes?: string[];
+    userInfo?: FacebookUserInfo;
+  } | null> {
+    try {
+      const tokenEndpoint = 'https://graph.facebook.com/v22.0/oauth/access_token';
+      const shortLivedParams = new URLSearchParams({
+        client_id: appId,
+        client_secret: appSecret,
+        redirect_uri: redirectUri,
+        code: authorizationCode,
+      });
+
+      const shortLivedResponse = await fetch(`${tokenEndpoint}?${shortLivedParams.toString()}`, {
+        method: 'GET',
+      });
+      const shortLivedPayload = (await shortLivedResponse.json()) as FacebookOAuthTokenResponse;
+
+      const shortToken = shortLivedPayload.access_token?.trim();
+      if (!shortLivedResponse.ok || !shortToken) {
+        console.error(
+          '❌ [AuthService] Facebook short-lived token exchange failed:',
+          shortLivedResponse.status,
+          shortLivedPayload.error?.message || 'missing access_token'
+        );
+        return null;
+      }
+
+      // Best-effort long-lived token exchange.
+      const longLivedParams = new URLSearchParams({
+        grant_type: 'fb_exchange_token',
+        client_id: appId,
+        client_secret: appSecret,
+        fb_exchange_token: shortToken,
+      });
+      const longLivedResponse = await fetch(`${tokenEndpoint}?${longLivedParams.toString()}`, {
+        method: 'GET',
+      });
+      let accessToken = shortToken;
+      let expiresIn = shortLivedPayload.expires_in;
+      if (longLivedResponse.ok) {
+        const longLivedPayload = (await longLivedResponse.json()) as FacebookOAuthTokenResponse;
+        if (longLivedPayload.access_token?.trim()) {
+          accessToken = longLivedPayload.access_token.trim();
+          expiresIn = longLivedPayload.expires_in;
+        }
+      }
+
+      const encodedAccessToken = encodeURIComponent(accessToken);
+      const [permissionsResponse, profileResponse] = await Promise.all([
+        fetch(`https://graph.facebook.com/v22.0/me/permissions?access_token=${encodedAccessToken}`),
+        fetch(
+          `https://graph.facebook.com/v22.0/me?fields=id,name,email,first_name,last_name,picture&access_token=${encodedAccessToken}`
+        ),
+      ]);
+
+      let scopes: string[] | undefined;
+      if (permissionsResponse.ok) {
+        const permissionsPayload =
+          (await permissionsResponse.json()) as FacebookPermissionsResponse;
+        scopes = (permissionsPayload.data || [])
+          .filter(entry => entry.status === 'granted' && typeof entry.permission === 'string')
+          .map(entry => String(entry.permission).trim())
+          .filter(Boolean);
+      }
+
+      let userInfo: FacebookUserInfo | undefined;
+      if (profileResponse.ok) {
+        const profilePayload = (await profileResponse.json()) as FacebookProfileResponse;
+        if (typeof profilePayload.id === 'string' && profilePayload.id.trim()) {
+          userInfo = {
+            id: profilePayload.id,
+            email: profilePayload.email,
+            name: profilePayload.name,
+            first_name: profilePayload.first_name,
+            last_name: profilePayload.last_name,
+            picture: profilePayload.picture,
+          };
+        }
+      }
+
+      console.log('✅ [AuthService] Facebook code exchanged successfully', {
+        hasAccessToken: !!accessToken,
+        expiresIn,
+        scopeCount: scopes?.length ?? 0,
+        hasUserInfo: !!userInfo?.id,
+      });
+
+      return { accessToken, expiresIn, scopes, userInfo };
+    } catch (error) {
+      console.error('❌ [AuthService] Error exchanging Facebook authorization code:', error);
+      return null;
+    }
+  }
+
+  async exchangeXAuthorizationCode(
+    authorizationCode: string,
+    clientId: string,
+    redirectUri: string,
+    codeVerifier: string,
+    clientSecret?: string
+  ): Promise<{
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    scopes?: string[];
+    userInfo?: XUserInfo;
+  } | null> {
+    try {
+      const normalizedClientSecret = clientSecret?.trim();
+      const tokenParams = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: authorizationCode,
+        redirect_uri: redirectUri,
+        code_verifier: codeVerifier,
+      });
+      if (!normalizedClientSecret) {
+        tokenParams.set('client_id', clientId);
+      }
+
+      const tokenHeaders: Record<string, string> = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      };
+      if (normalizedClientSecret) {
+        tokenHeaders.Authorization = `Basic ${btoa(`${clientId}:${normalizedClientSecret}`)}`;
+      }
+
+      const tokenResponse = await fetch('https://api.x.com/2/oauth2/token', {
+        method: 'POST',
+        headers: tokenHeaders,
+        body: tokenParams.toString(),
+      });
+      const tokenPayload = (await tokenResponse.json()) as XOAuthTokenResponse;
+      const accessToken = tokenPayload.access_token?.trim();
+
+      if (!tokenResponse.ok || !accessToken) {
+        console.error(
+          '❌ [AuthService] X token exchange failed:',
+          tokenResponse.status,
+          tokenPayload.error_description || tokenPayload.error || 'missing access_token'
+        );
+        return null;
+      }
+
+      const scopes = String(tokenPayload.scope || '')
+        .split(/\s+/)
+        .map(scope => scope.trim())
+        .filter(Boolean);
+
+      let userInfo: XUserInfo | undefined;
+      for (const userFields of [X_USER_FIELDS_WITH_EMAIL, X_USER_FIELDS_FALLBACK]) {
+        const userResponse = await fetch(`https://api.x.com/2/users/me?user.fields=${userFields}`, {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+
+        if (userResponse.ok) {
+          const userPayload = (await userResponse.json()) as XUserResponse;
+          if (userPayload.data?.id?.trim()) {
+            userInfo = userPayload.data;
+            break;
+          }
+        } else {
+          const errorText = await userResponse.text();
+          console.warn(
+            '⚠️ [AuthService] X user lookup failed:',
+            userResponse.status,
+            userFields,
+            errorText
+          );
+        }
+      }
+
+      console.log('✅ [AuthService] X code exchanged successfully', {
+        hasAccessToken: !!accessToken,
+        hasRefreshToken: !!tokenPayload.refresh_token,
+        expiresIn: tokenPayload.expires_in,
+        scopeCount: scopes.length,
+        hasUserInfo: !!userInfo?.id,
+      });
+
+      return {
+        accessToken,
+        refreshToken: tokenPayload.refresh_token?.trim() || undefined,
+        expiresIn: tokenPayload.expires_in,
+        scopes,
+        userInfo,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error exchanging X authorization code:', error);
+      return null;
+    }
+  }
+
+  async refreshXToken(
+    refreshToken: string,
+    clientId: string,
+    clientSecret?: string
+  ): Promise<{
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    scopes?: string[];
+  } | null> {
+    try {
+      const normalizedClientSecret = clientSecret?.trim();
+      const params = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      });
+      if (!normalizedClientSecret) {
+        params.set('client_id', clientId);
+      }
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      };
+      if (normalizedClientSecret) {
+        headers.Authorization = `Basic ${btoa(`${clientId}:${normalizedClientSecret}`)}`;
+      }
+
+      const response = await fetch('https://api.x.com/2/oauth2/token', {
+        method: 'POST',
+        headers,
+        body: params.toString(),
+      });
+      const payload = (await response.json()) as XOAuthTokenResponse;
+      const accessToken = payload.access_token?.trim();
+
+      if (!response.ok || !accessToken) {
+        console.error(
+          '❌ [AuthService] X token refresh failed:',
+          response.status,
+          payload.error_description || payload.error || 'missing access_token'
+        );
+        return null;
+      }
+
+      const scopes = String(payload.scope || '')
+        .split(/\s+/)
+        .map(scope => scope.trim())
+        .filter(Boolean);
+
+      return {
+        accessToken,
+        refreshToken: payload.refresh_token?.trim() || undefined,
+        expiresIn: payload.expires_in,
+        scopes,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error refreshing X access token:', error);
+      return null;
+    }
+  }
+
+  async createXRequestToken(
+    callbackUrl: string,
+    consumerKey: string,
+    consumerSecret: string
+  ): Promise<{
+    oauthToken: string;
+    oauthTokenSecret: string;
+    authUrl: string;
+  } | null> {
+    try {
+      const endpoint = 'https://api.x.com/oauth/request_token';
+      const authorization = buildOAuth1AuthorizationHeader({
+        method: 'POST',
+        url: endpoint,
+        consumerKey,
+        consumerSecret,
+        extraOauthParams: {
+          oauth_callback: callbackUrl,
+        },
+      });
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: authorization,
+        },
+      });
+      const responseText = await response.text();
+      const payload = new URLSearchParams(responseText);
+      const oauthToken = payload.get('oauth_token')?.trim();
+      const oauthTokenSecret = payload.get('oauth_token_secret')?.trim();
+
+      if (!response.ok || !oauthToken || !oauthTokenSecret) {
+        console.error('❌ [AuthService] X request token exchange failed:', response.status, responseText);
+        return null;
+      }
+
+      return {
+        oauthToken,
+        oauthTokenSecret,
+        authUrl: `https://api.x.com/oauth/authenticate?oauth_token=${encodeURIComponent(oauthToken)}`,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error creating X request token:', error);
+      return null;
+    }
+  }
+
+  async exchangeXOAuth1RequestToken(
+    oauthToken: string,
+    oauthVerifier: string,
+    oauthTokenSecret: string,
+    consumerKey: string,
+    consumerSecret: string
+  ): Promise<{
+    accessToken: string;
+    accessTokenSecret: string;
+    userInfo?: XUserInfo;
+  } | null> {
+    try {
+      const accessTokenEndpoint = 'https://api.x.com/oauth/access_token';
+      const accessTokenAuthorization = buildOAuth1AuthorizationHeader({
+        method: 'POST',
+        url: accessTokenEndpoint,
+        consumerKey,
+        consumerSecret,
+        token: oauthToken,
+        tokenSecret: oauthTokenSecret,
+        extraSignatureParams: {
+          oauth_verifier: oauthVerifier,
+        },
+      });
+
+      const accessTokenResponse = await fetch(accessTokenEndpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: accessTokenAuthorization,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          oauth_verifier: oauthVerifier,
+        }).toString(),
+      });
+      const accessTokenText = await accessTokenResponse.text();
+      const accessTokenPayload = new URLSearchParams(accessTokenText);
+      const accessToken = accessTokenPayload.get('oauth_token')?.trim();
+      const accessTokenSecret = accessTokenPayload.get('oauth_token_secret')?.trim();
+      const fallbackUserId = accessTokenPayload.get('user_id')?.trim() || undefined;
+      const fallbackScreenName = accessTokenPayload.get('screen_name')?.trim() || undefined;
+
+      if (!accessTokenResponse.ok || !accessToken || !accessTokenSecret) {
+        console.error('❌ [AuthService] X access token exchange failed:', accessTokenResponse.status, accessTokenText);
+        return null;
+      }
+
+      const verifyEndpoint = 'https://api.x.com/1.1/account/verify_credentials.json';
+      const queryParams = {
+        include_email: 'true',
+        skip_status: 'true',
+        include_entities: 'false',
+      };
+      const verifyUrl = `${verifyEndpoint}?${new URLSearchParams(queryParams).toString()}`;
+      const verifyAuthorization = buildOAuth1AuthorizationHeader({
+        method: 'GET',
+        url: verifyEndpoint,
+        consumerKey,
+        consumerSecret,
+        token: accessToken,
+        tokenSecret: accessTokenSecret,
+        extraSignatureParams: queryParams,
+      });
+
+      const verifyResponse = await fetch(verifyUrl, {
+        headers: {
+          Authorization: verifyAuthorization,
+        },
+      });
+
+      let userInfo: XUserInfo | undefined;
+      if (verifyResponse.ok) {
+        const verifyPayload =
+          (await verifyResponse.json()) as XOAuth1VerifyCredentialsResponse;
+        const userId = verifyPayload.id_str?.trim() || fallbackUserId;
+        if (userId) {
+          userInfo = {
+            id: userId,
+            name: verifyPayload.name?.trim() || undefined,
+            username: verifyPayload.screen_name?.trim() || fallbackScreenName,
+            confirmed_email: verifyPayload.email?.trim() || undefined,
+            profile_image_url: verifyPayload.profile_image_url_https?.trim() || undefined,
+          };
+        }
+      } else {
+        const verifyText = await verifyResponse.text();
+        console.warn('⚠️ [AuthService] X verify_credentials lookup failed:', verifyResponse.status, verifyText);
+      }
+
+      if (!userInfo?.id && fallbackUserId) {
+        userInfo = {
+          id: fallbackUserId,
+          username: fallbackScreenName,
+        };
+      }
+
+      return {
+        accessToken,
+        accessTokenSecret,
+        userInfo,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error exchanging X OAuth 1.0a token:', error);
       return null;
     }
   }

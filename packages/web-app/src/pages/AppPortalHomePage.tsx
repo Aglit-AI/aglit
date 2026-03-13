@@ -46,6 +46,7 @@ import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import {
   consumeOAuthState,
+  consumeXRequestTokenSecret,
   ensureHostSessionCookies,
   getAppProtocolPrefix,
   getOAuthRedirectUri,
@@ -173,7 +174,8 @@ type BuildShortcut = {
 
 export function AppPortalHomePage() {
   const navigate = useNavigate();
-  const { user, isLoading: authLoading, signIn, signInWithApple, signOut, checkAuth } = useAuth();
+  const { user, isLoading: authLoading, signIn, signInWithX, signInWithApple, signOut, checkAuth } =
+    useAuth();
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [openScenarioMenu, setOpenScenarioMenu] = useState<{
@@ -214,7 +216,9 @@ export function AppPortalHomePage() {
 
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | null>(null);
+  const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | 'x' | null>(
+    null
+  );
   const oauthProcessingRef = useRef(false);
 
   // Subscribe to active sessions stream for real-time status
@@ -1404,6 +1408,102 @@ export function AppPortalHomePage() {
         return;
       }
 
+      const xOauthToken = params.get('oauth_token')?.trim();
+      const xOauthVerifier = params.get('oauth_verifier')?.trim();
+      const xDenied = params.get('denied');
+      if (xDenied || (xOauthToken && xOauthVerifier)) {
+        oauthProcessingRef.current = true;
+
+        try {
+          if (xDenied) {
+            setAuthError(t('webApp.appPortal.errors.signInGeneric'));
+            oauthProcessingRef.current = false;
+            return;
+          }
+
+          if (!xOauthToken || !xOauthVerifier) {
+            setAuthError(t('webApp.appPortal.errors.signInGeneric'));
+            oauthProcessingRef.current = false;
+            return;
+          }
+
+          const oauthTokenSecret = consumeXRequestTokenSecret(xOauthToken);
+          if (!oauthTokenSecret) {
+            setAuthError(t('webApp.appPortal.errors.signInGeneric'));
+            oauthProcessingRef.current = false;
+            return;
+          }
+
+          const oauthRequest: CreateUserWithOAuthRequest = {
+            provider: 'x',
+            oauthToken: xOauthToken,
+            oauthVerifier: xOauthVerifier,
+            oauthTokenSecret,
+          };
+
+          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(oauthRequest),
+          });
+
+          if (!response.ok) {
+            const message = await response.text();
+            setAuthError(message || t('webApp.appPortal.errors.signInGeneric'));
+            oauthProcessingRef.current = false;
+            return;
+          }
+
+          const data = await response.json();
+
+          if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+            alert(data.seatWarning);
+          }
+
+          if (data.sessionId && typeof window !== 'undefined') {
+            const isAppHost = window.location.hostname === 'app.aglit.ai';
+            try {
+              const syncPayload = {
+                sessionId: data.sessionId,
+                csrfToken: data.csrfToken,
+                accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                accessTokenExpiresAt:
+                  typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+              };
+
+              if (isAppHost) {
+                ensureHostSessionCookies(syncPayload);
+              }
+
+              await fetch(
+                isAppHost ? USER_SESSION_SYNC_PATH : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify(syncPayload),
+                }
+              );
+            } catch (syncError) {
+              console.warn('Failed to sync session cookie:', syncError);
+            }
+          }
+
+          window.history.replaceState({}, '', '/');
+          setAuthError(null);
+          await checkAuth();
+          oauthProcessingRef.current = false;
+          return;
+        } catch (error) {
+          console.error('X OAuth callback error:', error);
+          setAuthError(t('webApp.appPortal.errors.signInGeneric'));
+          oauthProcessingRef.current = false;
+          return;
+        }
+      }
+
       if (!code || !state) {
         return;
       }
@@ -1411,6 +1511,7 @@ export function AppPortalHomePage() {
       oauthProcessingRef.current = true;
 
       try {
+
         const isNativeFlow = typeof state === 'string' && state.includes('::native::');
         const savedState = consumeOAuthState();
 
@@ -1542,6 +1643,20 @@ export function AppPortalHomePage() {
     });
     signIn();
   }, [signIn]);
+
+  const handleXSignIn = useCallback(() => {
+    setIsSigningIn(true);
+    setSigningInProvider('x');
+    trackEvent('login_click', {
+      provider: 'x',
+      surface: 'app_portal_account_drawer',
+    });
+    void signInWithX().catch(error => {
+      console.error('X sign-in failed:', error);
+      setIsSigningIn(false);
+      setSigningInProvider(null);
+    });
+  }, [signInWithX]);
 
   const handleAppleSignIn = useCallback(() => {
     setIsSigningIn(true);
@@ -2496,7 +2611,6 @@ export function AppPortalHomePage() {
                     ? t('common.status.loading')
                     : t('common.auth.signInWithGoogle')}
                 </button>
-                {/* Apple Sign In Button */}
                 <button
                   type="button"
                   onClick={() => {
@@ -2516,6 +2630,29 @@ export function AppPortalHomePage() {
                   {isSigningIn && signingInProvider === 'apple'
                     ? t('common.status.loading')
                     : t('common.auth.signInWithApple')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAccountDrawer(false);
+                    handleXSignIn();
+                  }}
+                  disabled={isSigningIn}
+                  className="flex w-full items-center justify-center gap-3 rounded-2xl border border-zinc-700 bg-black px-5 py-3 text-sm font-semibold text-white transition hover:bg-zinc-900 disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isSigningIn && signingInProvider === 'x' ? (
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  ) : (
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M18.244 2H21l-6.56 7.497L22.157 22h-6.042l-4.73-6.18L5.98 22H3.22l7.016-8.017L2 2h6.195l4.276 5.593L18.244 2zm-2.12 18h1.527L7.37 3.895H5.73L16.124 20z"
+                      />
+                    </svg>
+                  )}
+                  {isSigningIn && signingInProvider === 'x'
+                    ? t('common.status.loading')
+                    : 'Sign in with X'}
                 </button>
               </div>
             )}
