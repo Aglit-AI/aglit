@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { AGLIT_AGLIT_PACKAGE } from '../dist/src/manifest.js';
 import { AGLIT_PROFILE_IDS } from '../dist/src/profiles/index.js';
+import {
+  DEFAULT_BROWSER_PROFILE_IDS,
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+} from '@aglit-ai/types';
 import { AGLIT_CUSTOM_TOOL_ALLOWLIST } from '../dist/src/tools/index.js';
 
 function run(): void {
@@ -10,9 +15,18 @@ function run(): void {
   assert(resources.agents.length === 4, 'Expected exactly 4 managed agents.');
   assert(resources.tasks.length === 9, 'Expected exactly 9 managed on-demand tasks.');
 
-  const browserIds = new Set(resources.browserProfiles.map(profile => profile.id));
-  const terminalIds = new Set(resources.containerProfiles.map(profile => profile.id));
-  const desktopIds = new Set(resources.desktopAppProfiles.map(profile => profile.id));
+  const browserIds = new Set([
+    ...resources.browserProfiles.map(profile => profile.id),
+    DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
+  ]);
+  const terminalIds = new Set([
+    ...resources.containerProfiles.map(profile => profile.id),
+    DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+  ]);
+  const desktopIds = new Set([
+    ...resources.desktopAppProfiles.map(profile => profile.id),
+    DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
+  ]);
 
   const cloudflareAgent = resources.agents.find(
     agent => agent.id === 'aglit-cloudflare-security-agent'
@@ -71,9 +85,19 @@ function run(): void {
     !lucasAgent.securityConfig,
     'Lucas engineering agent should not enforce profile constraints.'
   );
+  assert(agleAgent.securityConfig, 'Agle principal engineering agent should define securityConfig.');
   assert(
-    !agleAgent.securityConfig,
-    'Agle principal engineering agent should not enforce profile constraints.'
+    agleAgent.securityConfig?.browserProfileId === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
+    'Agle principal engineering agent should use the unrestricted browser profile.'
+  );
+  assert(
+    agleAgent.securityConfig?.terminalProfileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+    'Agle principal engineering agent should use the unrestricted terminal profile.'
+  );
+  assert(
+    agleAgent.securityConfig?.desktopAppProfileId ===
+      DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
+    'Agle principal engineering agent should use the unrestricted desktop profile.'
   );
   assert(
     agleAgent.startDirectory === '~/Projects/aglit-ai',
@@ -175,7 +199,7 @@ function run(): void {
       assert(/desktop app/i.test(message), 'Release task should mention desktop app.');
       assert(/Gemini OAuth/i.test(message), 'Release task should mention Gemini OAuth.');
       assert(/hello/i.test(message), 'Release task should mention hello message.');
-      assert(enableAutopilot === true, 'Release task should enable autopilot.');
+      assert(enableAutopilot === false, 'Release task should keep autopilot disabled.');
       assert(awaitFinalMessage === true, 'Release task should await final message.');
     }
     if (taskTemplate.id === 'aglit-implement-feature-x-on-demand') {
@@ -184,7 +208,10 @@ function run(): void {
         /~\/Projects\/aglit-ai/.test(message),
         'Feature implementation task should mention the aglit-ai codebase location.'
       );
-      assert(enableAutopilot === true, 'Feature implementation task should enable autopilot.');
+      assert(
+        enableAutopilot === false,
+        'Feature implementation task should keep autopilot disabled.'
+      );
       assert(awaitFinalMessage === true, 'Feature implementation task should await final message.');
     }
     if (taskTemplate.id === 'aglit-cloudflare-past-hour-fix-pr-on-demand') {
@@ -196,7 +223,7 @@ function run(): void {
       assert(/PR/i.test(message), 'Cloudflare PR task should mention PR creation.');
       assert(/~\/Projects\/aglit-ai/.test(message), 'Cloudflare PR task should mention aglit-ai.');
       assert(/worktree/i.test(message), 'Cloudflare PR task should require git worktree usage.');
-      assert(enableAutopilot === true, 'Cloudflare PR task should enable autopilot.');
+      assert(enableAutopilot === false, 'Cloudflare PR task should keep autopilot disabled.');
       assert(awaitFinalMessage === true, 'Cloudflare PR task should await final message.');
     }
     if (taskTemplate.id === 'aglit-marketing-video-on-demand') {
@@ -237,7 +264,7 @@ function run(): void {
         /blocked-account-mismatch/i.test(message),
         'Branding rollout task should define blocked-account-mismatch status.'
       );
-      assert(enableAutopilot === true, 'Branding rollout task should enable autopilot.');
+      assert(enableAutopilot === false, 'Branding rollout task should keep autopilot disabled.');
       assert(awaitFinalMessage === true, 'Branding rollout task should await final message.');
     }
     if (taskTemplate.id === 'aglit-cloudflare-error-log-breakdown-on-demand') {

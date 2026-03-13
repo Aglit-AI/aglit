@@ -1,10 +1,16 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
+import {
+  DEFAULT_BROWSER_PROFILE_IDS,
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+} from '@aglit-ai/types';
 
 const AGLE_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_code', 'p1_terminal', 'p1_file', 'p1_browser'];
 
 export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
   name: 'Agle',
+  version: 3, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:
@@ -12,6 +18,11 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   categories: ['Aglit', 'Engineering', 'Development'],
   toolIds: AGLE_TOOL_IDS,
   startDirectory: '~/Projects/aglit-ai',
+  securityConfig: {
+    browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
+    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+    desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
+  },
   providerModelSettings: {
     chatProvider: 'gemini',
     chatModel: 'default',
@@ -37,6 +48,13 @@ Execution workflow:
 4. Use p1_custom and p1_browser when external systems/logs are required for the task.
 5. For PR requests, create and use a dedicated git worktree to avoid interfering with active default branch workspaces.
 6. Validate rigorously with relevant tests, type checks, and targeted build/verification commands for changed areas.
+
+Tool-use reliability rules:
+- For repo-local work, always pass an absolute project path to tools. On macOS/Linux use /Users/allen/Projects/aglit-ai, not ~/Projects/aglit-ai. On Windows use the absolute repo path for that machine.
+- If you start p1_code in oneshot mode and it is still executing, keep waiting on that same tool execution with p1_system wait and p1_system view_tool_result until it completes or actually errors. Do not branch into duplicate fallback investigation for the same deliverable just because one wait call timed out.
+- For repo discovery, prefer p1_code first, then p1_file action="search_paths" for filename/path discovery and p1_file action="search_content" for content search. Use p1_terminal action="query" only for real shell tasks.
+- If you are unsure about a squashed tool action's input shape, call p1_system action="view_action_input_schema" with the tool name and action instead of guessing.
+- Never invent unsupported actions such as p1_file action="list" or p1_terminal action="run_command".
 
 Final response requirements:
 - Files changed.
