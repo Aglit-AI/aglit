@@ -1,0 +1,39 @@
+$defs:
+  P1FileSearchPathsInput:
+    type: object
+    description: Fast filename/path discovery backed by ripgrep file listing.
+    properties:
+      action:
+        type: string
+        const: search_paths
+      file_pattern:
+        type: string
+        description: Filename/path glob pattern such as `*linkedin*` or `*.test.ts`.
+      path:
+        type: string
+        description: Root path to search. Defaults to the current working directory.
+      case_sensitive:
+        type: boolean
+        description: Whether matching should be case-sensitive. Defaults to case-insensitive matching.
+      max_results:
+        type: number
+        description: Maximum number of files to return.
+      hidden:
+        type: boolean
+        description: Include hidden files. Build, coverage, dist, and dependency directories are still excluded by default.
+    required:
+      - action
+      - file_pattern
+    additionalProperties: true
+  P1FileSearchPathsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: search_paths
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

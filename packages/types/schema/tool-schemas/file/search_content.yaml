@@ -1,0 +1,48 @@
+$defs:
+  P1FileSearchContentInput:
+    type: object
+    description: Fast content search backed by ripgrep line search.
+    properties:
+      action:
+        type: string
+        const: search_content
+      pattern:
+        type: string
+        description: Content search pattern to search within file contents.
+      path:
+        type: string
+        description: Root path to search. Defaults to the current working directory.
+      glob:
+        type: string
+        description: Optional ripgrep glob filter for content searches.
+      type:
+        type: string
+        description: Optional ripgrep file type filter for content searches.
+      case_sensitive:
+        type: boolean
+        description: Whether matching should be case-sensitive.
+      max_results:
+        type: number
+        description: Maximum number of matches to return.
+      context_lines:
+        type: number
+        description: Number of surrounding context lines for each match.
+      hidden:
+        type: boolean
+        description: Include hidden files. Build, coverage, dist, and dependency directories are still excluded by default.
+    required:
+      - action
+      - pattern
+    additionalProperties: true
+  P1FileSearchContentOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: search_content
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

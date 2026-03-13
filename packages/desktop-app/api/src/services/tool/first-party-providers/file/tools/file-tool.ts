@@ -26,6 +26,8 @@ type CanonicalFileAction =
   | 'image_to_text'
   | 'annotate'
   | 'search'
+  | 'search_paths'
+  | 'search_content'
   | 'open'
   | 'patch'
   | 'session_write'
@@ -69,7 +71,7 @@ export class FileTool implements FileToolInterface {
   }
 
   get description(): string {
-    return 'Unified file operations tool. Use action parameter for view, write, update, patch, revert, delete, image_analyze, image_to_text, annotate, search, open, or session_write.';
+    return 'Unified file operations tool. Use action parameter for view, write, update, patch, revert, delete, image_analyze, image_to_text, annotate, search, search_paths, search_content, open, or session_write.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -121,6 +123,8 @@ export class FileTool implements FileToolInterface {
           return await this.annotateTool.execute(terminalService, normalizedArgs, context);
 
         case 'search':
+        case 'search_paths':
+        case 'search_content':
           return await this.searchTool.execute(terminalService, normalizedArgs, context);
 
         case 'open':
@@ -178,6 +182,8 @@ export class FileTool implements FileToolInterface {
       case 'annotate':
         return getPreview(this.annotateTool);
       case 'search':
+      case 'search_paths':
+      case 'search_content':
         return getPreview(this.searchTool);
       case 'open':
         return getPreview(this.openTool);
@@ -222,6 +228,8 @@ export class FileTool implements FileToolInterface {
       'image_to_text',
       'annotate',
       'search',
+      'search_paths',
+      'search_content',
       'open',
       'patch',
       'session_write',
@@ -270,6 +278,26 @@ export class FileTool implements FileToolInterface {
         typeof normalized.expected_replacements !== 'number'
       ) {
         normalized.expected_replacements = normalized.expectedReplacements;
+      }
+    }
+
+    if (action === 'search_paths') {
+      if (
+        typeof normalized.pattern === 'string' &&
+        normalized.pattern.trim().length > 0 &&
+        typeof normalized.file_pattern !== 'string'
+      ) {
+        normalized.file_pattern = normalized.pattern;
+      }
+    }
+
+    if (action === 'search_content') {
+      if (
+        typeof normalized.query === 'string' &&
+        normalized.query.trim().length > 0 &&
+        typeof normalized.pattern !== 'string'
+      ) {
+        normalized.pattern = normalized.query;
       }
     }
 

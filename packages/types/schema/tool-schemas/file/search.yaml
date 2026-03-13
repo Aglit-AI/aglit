@@ -1,14 +1,38 @@
 $defs:
   P1FileSearchInput:
     type: object
+    description: Legacy combined search action. Prefer `search_paths` for filename/path discovery and `search_content` for content search.
     properties:
       action:
         type: string
         const: search
       pattern:
         type: string
+        description: Content search pattern. Use this for searching within file contents.
       file_pattern:
         type: string
+        description: Filename/path glob pattern. Use this for fast file discovery such as `*linkedin*` or `*.test.ts`.
+      path:
+        type: string
+        description: Root path to search. Defaults to the current working directory.
+      glob:
+        type: string
+        description: Optional additional ripgrep glob filter for content searches.
+      type:
+        type: string
+        description: Optional ripgrep file type filter for content searches.
+      case_sensitive:
+        type: boolean
+        description: Whether matching should be case-sensitive.
+      max_results:
+        type: number
+        description: Maximum number of matches/files to return.
+      context_lines:
+        type: number
+        description: Number of surrounding context lines for content searches.
+      hidden:
+        type: boolean
+        description: Include hidden files. Build, coverage, dist, and dependency directories are still excluded by default.
     required:
       - action
     additionalProperties: true

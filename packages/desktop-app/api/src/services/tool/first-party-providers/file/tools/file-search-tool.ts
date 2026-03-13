@@ -1,14 +1,16 @@
 import type { Dirent } from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { spawn } from 'child_process';
 
 import { CallToolResult } from '@aglit-ai/types';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { cleanForComparison, sanitizeTerminalOutput } from '../../terminal/terminal-output-service';
 import { TypeTool } from '../../terminal/tools/type-tool';
 import {
-  ensureTerminalSessionForFileOps,
   normalizeInputPath,
   resolveAbsoluteFilePath,
 } from '../file-tool-service';
@@ -32,8 +34,36 @@ interface FileSearchArgs {
 const MAX_RESULTS_DEFAULT = 50;
 const MAX_RESULTS_CAP = 200;
 const CONTEXT_LINES_DEFAULT = 2;
-const SEARCH_TIMEOUT_SECONDS = 30;
-const SEARCH_TIMEOUT_EXIT_CODE = 124;
+const DEFAULT_SEARCH_IGNORE_GLOBS = [
+  '!.git/',
+  '!**/coverage-server/**',
+  '!**/test-coverage-reports/**',
+  '!**/dist/**',
+  '!**/dist-dev/**',
+  '!**/node_modules/**',
+  '!**/.next/**',
+  '!**/.turbo/**',
+] as const;
+const DEFAULT_SEARCH_IGNORE_DIR_NAMES = new Set<string>([
+  '.git',
+  'coverage-server',
+  'test-coverage-reports',
+  'dist',
+  'dist-dev',
+  'node_modules',
+  '.next',
+  '.turbo',
+]);
+const DEFAULT_SEARCH_IGNORE_PATH_FRAGMENTS = Array.from(
+  DEFAULT_SEARCH_IGNORE_DIR_NAMES,
+  name => `/${name}/`
+);
+const FILE_SEARCH_PROMPT_LINE_PATTERNS: RegExp[] = [
+  /^[➜❯]\s+.+$/,
+  /^[^/\s]+@[^:\s]+:[^%$#>\s]+(?:\s+[^%$#>]+)?\s*[%$#>]\s*$/,
+  /^[~/.\w\-]+(?:\s+git:\([^)]+\))?(?:\s+[✗✔!?])?\s*[%$#>]\s*$/,
+  /^git:\([^)]+\)(?:\s+[✗✔!?])?$/,
+];
 
 export class FileSearchTool {
   private readonly typeTool = new TypeTool();
@@ -119,12 +149,16 @@ export class FileSearchTool {
 
     try {
       this.validateArgs(args);
-
-      const { sessionId, windowId } = await ensureTerminalSessionForFileOps(
-        terminalService,
-        context,
-        args.windowId
-      );
+      const sessionId =
+        typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
+          ? context.sessionId.trim()
+          : executionId;
+      const windowId =
+        typeof args.windowId === 'string' && args.windowId.trim().length > 0
+          ? args.windowId.trim()
+          : typeof context?.windowId === 'string' && context.windowId.trim().length > 0
+            ? context.windowId.trim()
+            : 'file-search';
 
       const searchPath = this.resolveSearchPath(args, terminalService, windowId);
       const maxResults = Math.min(args.max_results || MAX_RESULTS_DEFAULT, MAX_RESULTS_CAP);
@@ -196,6 +230,18 @@ export class FileSearchTool {
     windowId: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const directResult = await this.executeContentSearchWithRipgrep(
+      args,
+      searchPath,
+      maxResults,
+      sessionId,
+      windowId,
+      context
+    );
+    if (directResult) {
+      return directResult;
+    }
+
     const shellFlavor = this.getShellFlavor(terminalService, windowId);
     const { command, statusMarker } = this.buildContentSearchCommand(
       args,
@@ -230,10 +276,6 @@ export class FileSearchTool {
     const { cleanedOutput, exitCode } = this.extractCommandOutput(typeResult, statusMarker);
 
     if (exitCode !== null && exitCode > 1) {
-      const timeoutHint =
-        exitCode === SEARCH_TIMEOUT_EXIT_CODE
-          ? 'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
-          : undefined;
       return this.buildErrorResult(
         cleanedOutput || `ripgrep exited with status ${exitCode}`,
         sessionId,
@@ -243,7 +285,6 @@ export class FileSearchTool {
           pattern: args.pattern,
           searchPath,
           exitCode,
-          ...(timeoutHint ? { hint: timeoutHint } : {}),
         }
       );
     }
@@ -266,12 +307,6 @@ export class FileSearchTool {
       if (truncated) {
         summaryParts.push(`showing first ${trimmedLines.length} of ${lines.length} results`);
       }
-    }
-
-    if (exitCode === SEARCH_TIMEOUT_EXIT_CODE) {
-      summaryParts.push(
-        'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
-      );
     }
 
     const summary = summaryParts.filter(Boolean).join(' ');
@@ -318,14 +353,16 @@ export class FileSearchTool {
     windowId: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (this.isWindows) {
-      return this.executeFileSearchWithFilesystem(
-        args,
-        searchPath,
-        maxResults,
-        sessionId,
-        windowId
-      );
+    const directResult = await this.executeFileSearchWithRipgrep(
+      args,
+      searchPath,
+      maxResults,
+      sessionId,
+      windowId,
+      context
+    );
+    if (directResult) {
+      return directResult;
     }
 
     const shellFlavor = this.getShellFlavor(terminalService, windowId);
@@ -381,10 +418,6 @@ export class FileSearchTool {
     }
 
     if (exitCode !== null && exitCode > 1) {
-      const timeoutHint =
-        exitCode === SEARCH_TIMEOUT_EXIT_CODE
-          ? 'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
-          : undefined;
       return this.buildErrorResult(
         cleanedOutput || `ripgrep exited with status ${exitCode}`,
         sessionId,
@@ -394,29 +427,62 @@ export class FileSearchTool {
           file_pattern: args.file_pattern,
           searchPath,
           exitCode,
-          ...(timeoutHint ? { hint: timeoutHint } : {}),
         }
       );
     }
 
-    const files = this.stripTerminalCommandArtifacts(cleanedOutput.split('\n'), command).slice(
-      0,
-      maxResults
-    );
+    const files = this.stripTerminalCommandArtifacts(cleanedOutput.split('\n'), command);
 
-    const fileCount = files.length;
+    if (files.length === 0 && cleanedOutput.trim().length > 0 && exitCode !== 1) {
+      console.warn(
+        '[FileSearchTool] Parsed no usable file-search matches from terminal preview; falling back to filesystem search.',
+        {
+          searchPath,
+          pattern: args.file_pattern,
+          exitCode,
+          sample: cleanedOutput.split('\n').slice(0, 3),
+        }
+      );
+      return this.executeFileSearchWithFilesystem(
+        args,
+        searchPath,
+        maxResults,
+        sessionId,
+        windowId
+      );
+    }
+
+    if (exitCode === 1 && files.length > 0) {
+      console.warn(
+        '[FileSearchTool] Ignoring polluted terminal file-search output after ripgrep reported no matches; falling back to filesystem search.',
+        {
+          searchPath,
+          pattern: args.file_pattern,
+          sample: files.slice(0, 3),
+        }
+      );
+      return this.executeFileSearchWithFilesystem(
+        args,
+        searchPath,
+        maxResults,
+        sessionId,
+        windowId
+      );
+    }
+
+    const trimmedFiles = files.slice(0, maxResults);
+
+    const fileCount = trimmedFiles.length;
     const summary = [
       `Found ${fileCount} file${fileCount !== 1 ? 's' : ''} matching "${args.file_pattern}"`,
       args.path ? `in ${searchPath}` : `in working directory`,
       exitCode && exitCode > 0 ? `(exit ${exitCode})` : '',
-      exitCode === SEARCH_TIMEOUT_EXIT_CODE
-        ? 'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
-        : '',
     ]
       .filter(Boolean)
       .join(' ');
 
-    const outputText = files.length > 0 ? `\n\n${files.map(f => `  ${f}`).join('\n')}` : '';
+    const outputText =
+      trimmedFiles.length > 0 ? `\n\n${trimmedFiles.map(f => `  ${f}`).join('\n')}` : '';
 
     return {
       content: [
@@ -434,12 +500,12 @@ export class FileSearchTool {
         file_pattern: args.file_pattern,
         searchPath,
         resultCount: fileCount,
-        files: files.slice(0, 50),
+        files: trimmedFiles.slice(0, 50),
         exitCode,
         command,
       },
       metadata: {
-        matches: files.join('\n'),
+        matches: trimmedFiles.join('\n'),
         matchCount: fileCount,
         searchPath,
         searchMode: 'file',
@@ -447,6 +513,274 @@ export class FileSearchTool {
         command,
       },
     };
+  }
+
+  private async executeContentSearchWithRipgrep(
+    args: FileSearchArgs,
+    searchPath: string,
+    maxResults: number,
+    sessionId: string,
+    windowId: string,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult | null> {
+    try {
+      const rgArgs = this.buildContentSearchArgs(args, searchPath, maxResults);
+      const result = await this.runRipgrep(rgArgs, context);
+      const lines = result.stdout
+        .split('\n')
+        .map(line => line.trimEnd())
+        .filter(Boolean);
+      const trimmedLines = lines.slice(0, maxResults);
+      const matchCount = trimmedLines.filter(line => !line.startsWith('--')).length;
+      const truncated = lines.length > trimmedLines.length;
+
+      const summaryParts = [];
+      if (result.exitCode === 1 || trimmedLines.length === 0) {
+        summaryParts.push(`No matches found for pattern "${args.pattern}" in ${searchPath}`);
+      } else {
+        summaryParts.push(
+          `Found ${matchCount} match${matchCount !== 1 ? 'es' : ''} for "${args.pattern}"`
+        );
+        summaryParts.push(args.path ? `in ${searchPath}` : 'in working directory');
+        if (args.glob) summaryParts.push(`(glob: ${args.glob})`);
+        if (args.type) summaryParts.push(`(type: ${args.type})`);
+        if (truncated) {
+          summaryParts.push(`showing first ${trimmedLines.length} of ${lines.length} results`);
+        }
+      }
+
+      const summary = summaryParts.filter(Boolean).join(' ');
+      const outputText = trimmedLines.length > 0 ? `\n\n${trimmedLines.join('\n')}` : '';
+
+      return {
+        content: [{ type: 'text', text: summary + outputText }],
+        isError: false,
+        _meta: {
+          sessionId,
+          windowId,
+          action: 'file_search',
+          searchMode: 'content',
+          pattern: args.pattern,
+          searchPath,
+          matchCount,
+          glob: args.glob,
+          type: args.type,
+          exitCode: result.exitCode,
+          command: result.command,
+          executionMode: 'subprocess',
+        },
+        metadata: {
+          matches: trimmedLines.join('\n'),
+          matchCount,
+          searchPath,
+          searchMode: 'content',
+          exitCode: result.exitCode,
+          command: result.command,
+          executionMode: 'subprocess',
+        },
+      };
+    } catch (error) {
+      if (this.isRipgrepUnavailable(error)) {
+        console.warn('[FileSearchTool] ripgrep unavailable for content search; falling back.', {
+          searchPath,
+          pattern: args.pattern,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private async executeFileSearchWithRipgrep(
+    args: FileSearchArgs,
+    searchPath: string,
+    maxResults: number,
+    sessionId: string,
+    windowId: string,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult | null> {
+    try {
+      const rgArgs = this.buildFileSearchArgs(args, searchPath);
+      const result = await this.runRipgrep(rgArgs, context);
+      const files = result.stdout
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+        .slice(0, maxResults);
+
+      const summary = [
+        `Found ${files.length} file${files.length !== 1 ? 's' : ''} matching "${args.file_pattern}"`,
+        args.path ? `in ${searchPath}` : 'in working directory',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const outputText = files.length > 0 ? `\n\n${files.map(f => `  ${f}`).join('\n')}` : '';
+
+      return {
+        content: [{ type: 'text', text: summary + outputText }],
+        isError: false,
+        _meta: {
+          sessionId,
+          windowId,
+          action: 'file_search',
+          searchMode: 'file',
+          file_pattern: args.file_pattern,
+          searchPath,
+          resultCount: files.length,
+          files: files.slice(0, 50),
+          exitCode: result.exitCode,
+          command: result.command,
+          executionMode: 'subprocess',
+        },
+        metadata: {
+          matches: files.join('\n'),
+          matchCount: files.length,
+          searchPath,
+          searchMode: 'file',
+          exitCode: result.exitCode,
+          command: result.command,
+          executionMode: 'subprocess',
+        },
+      };
+    } catch (error) {
+      if (this.isRipgrepUnavailable(error)) {
+        console.warn('[FileSearchTool] ripgrep unavailable for file search; falling back.', {
+          searchPath,
+          pattern: args.file_pattern,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private buildContentSearchArgs(
+    args: FileSearchArgs,
+    searchPath: string,
+    maxResults: number
+  ): string[] {
+    const rgArgs: string[] = ['--line-number', '--with-filename', '--color=never'];
+
+    if (args.case_sensitive === false) {
+      rgArgs.push('--ignore-case');
+    }
+
+    rgArgs.push(`--max-count=${maxResults}`);
+
+    const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
+    if (contextLines > 0) {
+      rgArgs.push(`--context=${contextLines}`);
+    }
+
+    if (args.type) {
+      rgArgs.push('--type', args.type);
+    }
+
+    if (args.glob) {
+      rgArgs.push('--glob', args.glob);
+    }
+
+    if (args.hidden) {
+      rgArgs.push('--hidden');
+    }
+
+    for (const glob of DEFAULT_SEARCH_IGNORE_GLOBS) {
+      rgArgs.push('--glob', glob);
+    }
+
+    rgArgs.push('--', args.pattern!, searchPath);
+    return rgArgs;
+  }
+
+  private buildFileSearchArgs(args: FileSearchArgs, searchPath: string): string[] {
+    const rgArgs: string[] = ['--files'];
+
+    if (args.hidden) {
+      rgArgs.push('--hidden');
+    }
+
+    if (args.case_sensitive === true) {
+      rgArgs.push('--glob', args.file_pattern!);
+    } else {
+      rgArgs.push('--iglob', args.file_pattern!);
+    }
+
+    for (const glob of DEFAULT_SEARCH_IGNORE_GLOBS) {
+      rgArgs.push('--glob', glob);
+    }
+
+    rgArgs.push(searchPath);
+    return rgArgs;
+  }
+
+  private async runRipgrep(
+    args: string[],
+    context?: ToolExecutionContext
+  ): Promise<{ stdout: string; stderr: string; exitCode: number; command: string }> {
+    const command = this.formatCommandForDisplay('rg', args);
+
+    return await new Promise((resolve, reject) => {
+      const child = spawn(
+        'rg',
+        args,
+        withWindowsHideSpawn({
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            RIPGREP_CONFIG_PATH: '',
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+          signal: context?.abortSignal,
+        })
+      );
+
+      let stdout = '';
+      let stderr = '';
+
+      child.stdout?.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+      child.stderr?.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+
+      child.on('error', reject);
+      child.on('close', code => {
+        const exitCode = typeof code === 'number' ? code : 0;
+        if (exitCode > 1) {
+          const error = new Error(stderr.trim() || `ripgrep exited with status ${exitCode}`);
+          Object.assign(error, { exitCode, stdout, stderr, command });
+          reject(error);
+          return;
+        }
+        resolve({
+          stdout: stdout.replace(/\r\n/g, '\n').trimEnd(),
+          stderr: stderr.replace(/\r\n/g, '\n').trimEnd(),
+          exitCode,
+          command,
+        });
+      });
+    });
+  }
+
+  private formatCommandForDisplay(command: string, args: string[]): string {
+    const quote = (value: string): string => {
+      if (/^[A-Za-z0-9_./:-]+$/.test(value)) {
+        return value;
+      }
+      return `'${value.replace(/'/g, `'\"'\"'`)}'`;
+    };
+    return [command, ...args.map(quote)].join(' ');
+  }
+
+  private isRipgrepUnavailable(error: unknown): boolean {
+    if (!(error instanceof Error)) {
+      return false;
+    }
+    const candidate = error as Error & { code?: string };
+    return candidate.code === 'ENOENT' || /ripgrep/i.test(error.message);
   }
 
   private async executeFileSearchWithFilesystem(
@@ -511,14 +845,20 @@ export class FileSearchTool {
       const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
       const patternArg = this.escapeArg(args.pattern!, 'powershell');
       const pathArg = this.escapeArg(searchPath, 'powershell');
+      const excludeFragmentsArg = this.buildPowerShellArrayLiteral(DEFAULT_SEARCH_IGNORE_PATH_FRAGMENTS);
       const scriptBlock = [
         `param($path,$pattern,[bool]$caseSensitive,[int]$contextLines,[int]$maxResults,[bool]$force,[string]$statusMarker)`,
+        `  $excludeFragments = ${excludeFragmentsArg}`,
         `  $gciArgs = @{ Path = $path; Recurse = $true; File = $true; ErrorAction = 'SilentlyContinue' }`,
         `  if ($force) { $gciArgs.Force = $true }`,
+        `  $files = Get-ChildItem @gciArgs | Where-Object {`,
+        `    $normalized = $_.FullName.Replace('\\','/')`,
+        `    -not ($excludeFragments | Where-Object { $normalized -like "*$_*" })`,
+        `  }`,
         `  $selectArgs = @{ Pattern = $pattern }`,
         `  if ($caseSensitive) { $selectArgs.CaseSensitive = $true }`,
         `  if ($contextLines -gt 0) { $selectArgs.Context = @($contextLines, $contextLines) }`,
-        `  $all = @(Get-ChildItem @gciArgs | Select-String @selectArgs)`,
+        `  $all = @($files | Select-String @selectArgs)`,
         `  $output = $all | Select-Object -First $maxResults`,
         `  $output | ForEach-Object { $_.ToString() }`,
         `  $rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
@@ -527,15 +867,9 @@ export class FileSearchTool {
       const script = [
         `$ErrorActionPreference = 'Stop'`,
         `$job = Start-Job -ScriptBlock { ${scriptBlock} } -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${contextLines}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
-        `$completed = Wait-Job -Job $job -Timeout ${SEARCH_TIMEOUT_SECONDS}`,
-        `if (-not $completed) {`,
-        `  Stop-Job -Job $job -Force | Out-Null`,
-        `  Remove-Job -Job $job -Force | Out-Null`,
-        `  Write-Output \"\`n${statusMarker}=${SEARCH_TIMEOUT_EXIT_CODE}\`n\"`,
-        `} else {`,
-        `  Receive-Job -Job $job | ForEach-Object { $_ }`,
-        `  Remove-Job -Job $job -Force | Out-Null`,
-        `}`,
+        `Wait-Job -Job $job | Out-Null`,
+        `Receive-Job -Job $job | ForEach-Object { $_ }`,
+        `Remove-Job -Job $job -Force | Out-Null`,
       ].join('; ');
 
       return { command: this.wrapPowerShell(script, shellFlavor), statusMarker };
@@ -565,7 +899,7 @@ export class FileSearchTool {
     if (args.hidden) {
       rgArgs.push('--hidden');
     }
-    rgArgs.push('--glob', this.escapeArg('!.git/', shellFlavor));
+    this.appendDefaultIgnoreGlobs(rgArgs, shellFlavor);
 
     rgArgs.push(
       '--',
@@ -588,8 +922,10 @@ export class FileSearchTool {
     if (shellFlavor === 'powershell' || shellFlavor === 'cmd') {
       const patternArg = this.escapeArg(args.file_pattern!, 'powershell');
       const pathArg = this.escapeArg(searchPath, 'powershell');
+      const excludeFragmentsArg = this.buildPowerShellArrayLiteral(DEFAULT_SEARCH_IGNORE_PATH_FRAGMENTS);
       const scriptBlock = [
         `param($path,$pattern,[bool]$caseSensitive,[int]$maxResults,[bool]$force,[string]$statusMarker)`,
+        `  $excludeFragments = ${excludeFragmentsArg}`,
         `  $gciArgs = @{ Path = $path; Recurse = $true; File = $true; ErrorAction = 'SilentlyContinue' }`,
         `  if ($force) { $gciArgs.Force = $true }`,
         `  $patterns = @()`,
@@ -605,6 +941,8 @@ export class FileSearchTool {
         `    $patterns = @($pattern)`,
         `  }`,
         `  $base = Get-ChildItem @gciArgs | Where-Object {`,
+        `    $normalized = $_.FullName.Replace('\\','/')`,
+        `    if ($excludeFragments | Where-Object { $normalized -like "*$_*" }) { return $false }`,
         `    $matched = $false`,
         `    foreach ($candidatePattern in $patterns) {`,
         `      if ($caseSensitive) {`,
@@ -623,15 +961,9 @@ export class FileSearchTool {
       const script = [
         `$ErrorActionPreference = 'Stop'`,
         `$job = Start-Job -ScriptBlock { ${scriptBlock} } -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
-        `$completed = Wait-Job -Job $job -Timeout ${SEARCH_TIMEOUT_SECONDS}`,
-        `if (-not $completed) {`,
-        `  Stop-Job -Job $job -Force | Out-Null`,
-        `  Remove-Job -Job $job -Force | Out-Null`,
-        `  Write-Output \"\`n${statusMarker}=${SEARCH_TIMEOUT_EXIT_CODE}\`n\"`,
-        `} else {`,
-        `  Receive-Job -Job $job | ForEach-Object { $_ }`,
-        `  Remove-Job -Job $job -Force | Out-Null`,
-        `}`,
+        `Wait-Job -Job $job | Out-Null`,
+        `Receive-Job -Job $job | ForEach-Object { $_ }`,
+        `Remove-Job -Job $job -Force | Out-Null`,
       ].join('; ');
 
       return { command: this.wrapPowerShell(script, shellFlavor), statusMarker };
@@ -643,13 +975,13 @@ export class FileSearchTool {
       rgArgs.push('--hidden');
     }
 
-    if (args.case_sensitive === false) {
-      rgArgs.push('--iglob', this.escapeArg(args.file_pattern!, shellFlavor));
-    } else {
+    if (args.case_sensitive === true) {
       rgArgs.push('--glob', this.escapeArg(args.file_pattern!, shellFlavor));
+    } else {
+      rgArgs.push('--iglob', this.escapeArg(args.file_pattern!, shellFlavor));
     }
 
-    rgArgs.push('--glob', this.escapeArg('!.git/', shellFlavor));
+    this.appendDefaultIgnoreGlobs(rgArgs, shellFlavor);
     rgArgs.push(this.escapeArg(searchPath, shellFlavor));
 
     const command = this.wrapRipgrepCommand(`rg ${rgArgs.join(' ')}`, statusMarker, shellFlavor);
@@ -691,7 +1023,7 @@ export class FileSearchTool {
 
         const fullPath = path.join(currentDir, entry.name);
         if (entry.isDirectory()) {
-          if (entry.name === '.git') {
+          if (this.shouldSkipDirectoryEntry(entry.name, fullPath)) {
             continue;
           }
           queue.push(fullPath);
@@ -702,7 +1034,7 @@ export class FileSearchTool {
           try {
             const targetStats = await fs.stat(fullPath);
             if (targetStats.isDirectory()) {
-              if (entry.name === '.git') {
+              if (this.shouldSkipDirectoryEntry(entry.name, fullPath)) {
                 continue;
               }
               queue.push(fullPath);
@@ -717,6 +1049,10 @@ export class FileSearchTool {
         }
 
         if (!entry.isFile()) {
+          continue;
+        }
+
+        if (this.shouldSkipFilePath(fullPath)) {
           continue;
         }
 
@@ -781,6 +1117,32 @@ export class FileSearchTool {
     return name.startsWith('.');
   }
 
+  private shouldSkipDirectoryEntry(name: string, fullPath: string): boolean {
+    if (DEFAULT_SEARCH_IGNORE_DIR_NAMES.has(name)) {
+      return true;
+    }
+    return this.shouldSkipFilePath(fullPath);
+  }
+
+  private shouldSkipFilePath(fullPath: string): boolean {
+    const normalized = fullPath.replace(/\\/g, '/');
+    return DEFAULT_SEARCH_IGNORE_PATH_FRAGMENTS.some(fragment => normalized.includes(fragment));
+  }
+
+  private appendDefaultIgnoreGlobs(
+    rgArgs: string[],
+    shellFlavor: 'sh' | 'powershell' | 'cmd'
+  ): void {
+    for (const glob of DEFAULT_SEARCH_IGNORE_GLOBS) {
+      rgArgs.push('--glob', this.escapeArg(glob, shellFlavor));
+    }
+  }
+
+  private buildPowerShellArrayLiteral(values: readonly string[]): string {
+    const entries = values.map(value => this.escapeArg(value, 'powershell'));
+    return `@(${entries.join(', ')})`;
+  }
+
   private async runViaTerminalType(
     terminalService: TerminalService,
     command: string,
@@ -819,6 +1181,7 @@ export class FileSearchTool {
   }
 
   private stripTerminalCommandArtifacts(lines: string[], command: string): string[] {
+    const sanitizedOutput = sanitizeTerminalOutput(lines.join('\n'), command);
     const normalizedCommand = this.normalizeWhitespace(command);
     const artifactPrefixes = [
       'RIPGREP_CONFIG_PATH=',
@@ -827,7 +1190,8 @@ export class FileSearchTool {
       'powershell -NoProfile -Command',
     ];
 
-    return lines
+    return sanitizedOutput
+      .split('\n')
       .map(line => line.trim())
       .filter(line => {
         if (!line) {
@@ -842,21 +1206,60 @@ export class FileSearchTool {
           return false;
         }
 
-        if (!normalizedCommand) {
-          return true;
-        }
-
-        const normalizedLine = this.normalizeWhitespace(line);
+        const normalizedLine = cleanForComparison(line);
         if (!normalizedLine) {
           return false;
         }
 
-        if (normalizedLine.includes(normalizedCommand)) {
+        if (
+          FILE_SEARCH_PROMPT_LINE_PATTERNS.some(pattern => pattern.test(normalizedLine)) ||
+          normalizedLine === '>' ||
+          normalizedLine === '%'
+        ) {
           return false;
         }
 
-        return true;
+        if (!normalizedCommand) {
+          return true;
+        }
+
+        const compactLine = this.normalizeWhitespace(normalizedLine);
+
+        if (compactLine.includes(normalizedCommand)) {
+          return false;
+        }
+
+        return this.isLikelyFileMatchLine(normalizedLine);
       });
+  }
+
+  private isLikelyFileMatchLine(line: string): boolean {
+    if (!line) {
+      return false;
+    }
+
+    if (line.includes('git:(')) {
+      return false;
+    }
+
+    if (
+      path.isAbsolute(line) ||
+      /^[A-Za-z]:[\\/]/.test(line) ||
+      line.includes('/') ||
+      line.includes('\\')
+    ) {
+      return true;
+    }
+
+    if (/\s/.test(line)) {
+      return false;
+    }
+
+    if (/[<>:"|?*\u2717\u2714]/u.test(line)) {
+      return false;
+    }
+
+    return /^[^%$#>]+(?:\.[A-Za-z0-9._-]+)?$/.test(line);
   }
 
   private normalizeWhitespace(value: string): string {

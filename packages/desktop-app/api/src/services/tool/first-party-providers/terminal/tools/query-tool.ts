@@ -16,7 +16,11 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-service';
-import { sanitizeTerminalOutput, sanitizeTerminalPreview } from '../terminal-output-service';
+import {
+  cleanForComparison,
+  sanitizeTerminalOutput,
+  sanitizeTerminalPreview,
+} from '../terminal-output-service';
 import {
   annotateTerminalToolResult,
   extractReasonFromArgs,
@@ -182,6 +186,8 @@ const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
 
 const BACKLOG_FALLBACK_MAX_LINES = 180;
 const BACKLOG_FALLBACK_MAX_CHARS = 8000;
+const BACKLOG_FALLBACK_RETRY_ATTEMPTS = 12;
+const BACKLOG_FALLBACK_RETRY_DELAY_MS = 250;
 const MAX_CHAINED_READ_ONLY_COMMANDS = 4;
 const INVALID_CHAINING_REASON =
   'Invalid command chaining syntax. Use non-empty segments: "<read-only> && <read-only>".';
@@ -249,9 +255,38 @@ function sanitizeQueryOutput(rawOutput: string, commandContext: string): string 
 
   const scopedOutput = extractCommandScopedOutput(rawOutput, commandContext);
   const candidateOutput = scopedOutput || rawOutput;
-  return stripTrailingPromptLikeLines(
+  const sanitized = stripTrailingPromptLikeLines(
     stripPagerNoiseLines(sanitizeTerminalOutput(candidateOutput, commandContext).trimEnd())
   );
+  if (!sanitized) {
+    return '';
+  }
+
+  const normalizedSanitized = cleanForComparison(sanitized);
+  if (!normalizedSanitized) {
+    return '';
+  }
+
+  const normalizedCommand = cleanForComparison(commandContext);
+  if (normalizedCommand && normalizedSanitized === normalizedCommand) {
+    return '';
+  }
+
+  const filteredLines = sanitized
+    .split('\n')
+    .map(line => line.trimEnd())
+    .filter(line => {
+      const normalizedLine = cleanForComparison(line);
+      if (!normalizedLine) {
+        return false;
+      }
+      if (!normalizedCommand) {
+        return true;
+      }
+      return normalizedLine !== normalizedCommand;
+    });
+
+  return filteredLines.join('\n').trim();
 }
 
 function getLatestMatchingCommandEntry(
@@ -312,10 +347,23 @@ function stripPagerNoiseLines(output: string): string {
   return cleanedLines.join('\n').trimEnd();
 }
 
-function trimBacklogForFallback(value: string): { output: string; truncated: boolean } {
-  const normalized = stripTrailingPromptLikeLines(
+function trimBacklogForFallback(
+  value: string,
+  commandContext?: string
+): { output: string; truncated: boolean } {
+  const scopedOutput =
+    typeof commandContext === 'string' && commandContext.trim().length > 0
+      ? sanitizeQueryOutput(value, commandContext)
+      : '';
+  const genericOutput = stripTrailingPromptLikeLines(
     stripPagerNoiseLines(sanitizeTerminalPreview(value).replace(/\r\n/g, '\n').trimEnd())
   );
+  const normalized = (
+    scopedOutput ||
+    (typeof commandContext === 'string' && commandContext.trim().length > 0
+      ? sanitizeQueryOutput(genericOutput, commandContext)
+      : genericOutput)
+  ).trimEnd();
   if (!normalized) {
     return { output: '', truncated: false };
   }
@@ -334,6 +382,10 @@ function trimBacklogForFallback(value: string): { output: string; truncated: boo
     output: tail,
     truncated,
   };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 export interface QueryValidationResult {
@@ -871,7 +923,8 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
       // Enforce session-level folder/command restrictions for query mode before PTY input.
       terminalService.assertSessionCommandAllowed(resolvedTerminalId, command);
 
-      // Execute the command (append newline to submit) with a synchronous timeout
+      // Execute the command and rely on the higher-level soft-timeout manager instead of
+      // imposing a separate tool-local deadline here.
       const parsedCommand = parseSafeCdPrefix(command);
       const commandForExecution = buildNonInteractiveReadOnlyCommand(
         parsedCommand.readOnlyCommand,
@@ -879,22 +932,6 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
       );
       const commandWithNewline = `${commandForExecution}\r`;
       const startTime = Date.now();
-      const defaultTimeoutMs = 30000;
-      const requestedTimeout =
-        typeof args.timeout_ms === 'number'
-          ? args.timeout_ms
-          : typeof args.timeoutMs === 'number'
-            ? args.timeoutMs
-            : typeof args.timeout === 'number'
-              ? args.timeout
-              : undefined;
-      const timeoutMs =
-        typeof requestedTimeout === 'number' && Number.isFinite(requestedTimeout)
-          ? Math.max(1000, Math.min(requestedTimeout, 120000))
-          : defaultTimeoutMs;
-
-      let timedOut = false;
-      let timeoutHandle: NodeJS.Timeout | null = null;
       const sendInputPromise = terminalService
         .sendInput(
           resolvedTerminalId,
@@ -903,28 +940,10 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           resolvedSessionId
         )
         .catch(error => {
-          if (!timedOut) {
-            throw error;
-          }
-          console.warn(
-            `⏱️ [QueryTool] Terminal query continued after timeout for ${resolvedTerminalId}:`,
-            error instanceof Error ? error.message : error
-          );
-          return { output: '', duration: Date.now() - startTime };
+          throw error;
         });
 
-      const timeoutPromise = new Promise<null>(resolve => {
-        timeoutHandle = setTimeout(() => {
-          timedOut = true;
-          resolve(null);
-        }, timeoutMs);
-        timeoutHandle.unref?.();
-      });
-
-      const sendResult = await Promise.race([sendInputPromise, timeoutPromise]);
-      if (timeoutHandle) {
-        clearTimeout(timeoutHandle);
-      }
+      const sendResult = await sendInputPromise;
       const duration = Date.now() - startTime;
 
       const outputFromSendResult =
@@ -963,15 +982,26 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
       let backlogFallbackTrimmed = false;
       if (!outputFromSendResult && !historyFallbackOutput) {
         try {
-          const backlogSnapshot = await terminalService.getTerminalBacklogSnapshot(
-            resolvedTerminalId,
-            resolvedSessionId,
-            session.agentId
-          );
-          if (typeof backlogSnapshot === 'string' && backlogSnapshot.trim().length > 0) {
-            const trimmedBacklog = trimBacklogForFallback(backlogSnapshot);
-            backlogFallbackOutput = trimmedBacklog.output;
-            backlogFallbackTrimmed = trimmedBacklog.truncated;
+          for (let attempt = 0; attempt < BACKLOG_FALLBACK_RETRY_ATTEMPTS; attempt += 1) {
+            const backlogSnapshot = await terminalService.getTerminalBacklogSnapshot(
+              resolvedTerminalId,
+              resolvedSessionId,
+              session.agentId
+            );
+            if (typeof backlogSnapshot === 'string' && backlogSnapshot.trim().length > 0) {
+              const trimmedBacklog = trimBacklogForFallback(
+                backlogSnapshot,
+                commandForExecution || command
+              );
+              backlogFallbackOutput = trimmedBacklog.output;
+              backlogFallbackTrimmed = trimmedBacklog.truncated;
+              if (backlogFallbackOutput) {
+                break;
+              }
+            }
+            if (attempt < BACKLOG_FALLBACK_RETRY_ATTEMPTS - 1) {
+              await sleep(BACKLOG_FALLBACK_RETRY_DELAY_MS);
+            }
           }
         } catch (backlogError) {
           console.warn(
@@ -1015,18 +1045,6 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         ].join('\n');
       };
 
-      const buildTimeoutHint = (): string => {
-        if (!timedOut) {
-          return '';
-        }
-        return [
-          '',
-          `**Timeout:** This read-only query exceeded ${Math.round(timeoutMs / 1000)}s, so the response returned early.`,
-          '**Tip:** Check progress with `p1_terminal` action `view` (terminal history shows partial output).',
-          '**Tip:** Consider narrowing the query or running it in a different terminal if it remains slow.',
-        ].join('\n');
-      };
-
       let outputSection = '';
       if (resolvedOutput.length > 0) {
         const heading = outputFromBacklogFallback
@@ -1041,14 +1059,13 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         outputSection = '\n\n_No output captured._';
       }
       const slowQueryHint = buildSlowQueryHint();
-      const timeoutHint = buildTimeoutHint();
 
       const message = `**Query Executed (Read-Only)**
 
 **Command:** \`${command}\`
 **Terminal:** \`${resolvedTerminalId}\`
 **Duration:** ${duration}ms
-**Reason:** ${reason}${outputSection}${slowQueryHint}${timeoutHint}`;
+**Reason:** ${reason}${outputSection}${slowQueryHint}`;
 
       const response: CallToolResult = {
         content: [
@@ -1069,8 +1086,6 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           toolReason: reason,
           toolId: TERMINAL_SESSION_TOOL_ID,
           action: 'query',
-          timedOut,
-          timeoutMs,
           terminalSelectionMode: shouldReuseExistingTerminal ? 'reuse' : 'isolated',
           outputFromCommandHistoryFallback,
           outputFromBacklogFallback,

@@ -153,4 +153,57 @@ describe('FileTool', () => {
     expect(delegatedArgs?.new_string).toBe('new value');
     expect(delegatedArgs?.windowId).toBe('term-123');
   });
+
+  it('routes `search_paths` to file search with file_pattern', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const searchExecute = jest
+      .spyOn((tool as any).searchTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      { action: 'search_paths', file_pattern: '*linkedin*', terminalId: 'term-123' },
+      { provider: 'codex' } as any
+    );
+
+    expect(searchExecute).toHaveBeenCalledTimes(1);
+    const delegatedArgs = searchExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_pattern).toBe('*linkedin*');
+    expect(delegatedArgs?.windowId).toBe('term-123');
+  });
+
+  it('normalizes `pattern` into `file_pattern` for `search_paths`', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const searchExecute = jest
+      .spyOn((tool as any).searchTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      { action: 'search_paths', pattern: '*linkedin*' },
+      { provider: 'codex' } as any
+    );
+
+    const delegatedArgs = searchExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.file_pattern).toBe('*linkedin*');
+  });
+
+  it('normalizes `query` into `pattern` for `search_content`', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const searchExecute = jest
+      .spyOn((tool as any).searchTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      { action: 'search_content', query: 'linkedin oauth' },
+      { provider: 'codex' } as any
+    );
+
+    const delegatedArgs = searchExecute.mock.calls[0]?.[1];
+    expect(delegatedArgs?.pattern).toBe('linkedin oauth');
+  });
 });

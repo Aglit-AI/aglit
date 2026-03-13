@@ -442,6 +442,11 @@ export class DesktopService {
     this.streamLastActivity.set(key, Date.now());
   }
 
+  public isDesktopStreamActive(agentId: string, sessionId: string, streamId: string): boolean {
+    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    return this.activeDesktopStreams.has(key) && this.desktopStreamCaptureTargets.has(key);
+  }
+
   private toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
     if (!hostPath) {
       return undefined;

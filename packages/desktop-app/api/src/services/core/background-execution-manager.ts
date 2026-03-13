@@ -12,7 +12,7 @@ import { BackgroundToolExecution, BackgroundToolOutput, ToolExecutionOptions, Ca
 import * as logger from '../../utils/mcp-logger';
 
 export interface BackgroundExecutionConfig {
-  defaultTimeout: number; // Default timeout in milliseconds
+  defaultTimeout: number; // Default timeout in milliseconds; 0 disables hard timeout
   maxConcurrentExecutions: number; // Max concurrent background processes
   cleanupInterval: number; // How often to cleanup completed processes (ms)
 }
@@ -60,7 +60,7 @@ export class BackgroundExecutionManager extends EventEmitter {
     }
 
     const executionId = options.process_id || this.generateExecutionId(toolName);
-    const timeoutMs = options.timeout_ms || this.config.defaultTimeout;
+    const timeoutMs = options.timeout_ms ?? this.config.defaultTimeout;
 
     const execution: BackgroundToolExecution = {
       id: executionId,

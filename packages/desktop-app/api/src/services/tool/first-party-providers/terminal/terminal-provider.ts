@@ -47,7 +47,7 @@ export class TerminalProvider {
   ) {
     this.terminalService = terminalService;
     this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: 30000, // 30 seconds default for terminal commands
+      defaultTimeout: 0, // Let agent-management soft timeout govern terminal operations
       maxConcurrentExecutions: 10, // Allow multiple terminal operations concurrently
       cleanupInterval: 300000, // 5 minutes cleanup interval
     });
@@ -270,7 +270,7 @@ export class TerminalProvider {
             ...executionOptions,
             sessionId: context?.sessionId,
             agentId: context?.agentId,
-            timeout_ms: executionOptions.timeout_ms || 30000, // 30 seconds default
+            timeout_ms: executionOptions.timeout_ms,
           }
         );
 

@@ -130,6 +130,9 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import type { ToolsProviderService } from '../../tools-provider-service';
+import { filterInputSchemaByAllowedActions } from '../../../../utils/tool-action-allowlist';
+import { filterSchemaActionsForOs } from '../../../../utils/tool-schema-os-filter';
+import { enforceReasonRequirementOnSchema } from '../../../../utils/tool-reason-schema';
 import type { DesktopWindow } from '../desktop/types';
 import { BaseTool } from '../base-tool';
 // Consolidated tools
@@ -609,6 +612,8 @@ export class SystemToolsProvider {
         switch (action) {
           case 'list_tools':
             return this.listToolsTool.execute(args, context);
+          case 'view_action_input_schema':
+            return this.handleViewActionInputSchema(args, context);
           case 'get_system_prompt':
             return this.getSystemPrompt(args, context);
           case 'execute_tools':
@@ -1560,6 +1565,184 @@ export class SystemToolsProvider {
         ...(meta ?? {}),
       },
     };
+  }
+
+  private async handleViewActionInputSchema(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult(
+        'Tool schema lookup is unavailable because ToolsProviderService is not initialized.'
+      );
+    }
+
+    const toolName =
+      typeof args.tool_name === 'string' && args.tool_name.trim().length > 0
+        ? args.tool_name.trim()
+        : typeof args.toolName === 'string' && args.toolName.trim().length > 0
+          ? args.toolName.trim()
+          : '';
+    if (!toolName) {
+      return this.createErrorResult('tool_name is required.');
+    }
+
+    const requestedAction =
+      typeof args.tool_action === 'string' && args.tool_action.trim().length > 0
+        ? args.tool_action.trim()
+        : typeof args.toolAction === 'string' && args.toolAction.trim().length > 0
+          ? args.toolAction.trim()
+          : undefined;
+
+    const allTools = await this.toolsProviderService.getAllProviderTools();
+    const resolvedTool = this.resolveToolByName(allTools, toolName);
+    if (!resolvedTool) {
+      return this.createErrorResult(`Tool not found: ${toolName}`);
+    }
+
+    const osFilteredInputSchema = filterSchemaActionsForOs(resolvedTool.inputSchema, process.platform);
+    const callableInputSchema = enforceReasonRequirementOnSchema(osFilteredInputSchema);
+    const filteredInputSchema = this.compactFilteredActionSchema(
+      requestedAction
+        ? filterInputSchemaByAllowedActions(callableInputSchema, [requestedAction])
+        : callableInputSchema
+    );
+    const availableActions = this.extractSchemaActions(callableInputSchema);
+
+    if (
+      requestedAction &&
+      availableActions.length > 0 &&
+      !availableActions.includes(requestedAction.trim().toLowerCase())
+    ) {
+      return this.createErrorResult(
+        `Action "${requestedAction}" is not available on ${resolvedTool.id}.${availableActions.length > 0 ? ` Available actions: ${availableActions.join(', ')}` : ''}`
+      );
+    }
+
+    const filteredOutputSchema = this.compactFilteredActionSchema(
+      requestedAction
+        ? filterInputSchemaByAllowedActions(
+            filterSchemaActionsForOs(resolvedTool.outputSchema, process.platform),
+            [requestedAction]
+          )
+        : filterSchemaActionsForOs(resolvedTool.outputSchema, process.platform)
+    );
+
+    const result = {
+      action: 'view_action_input_schema',
+      success: true,
+      toolName: resolvedTool.id,
+      ...(requestedAction ? { toolAction: requestedAction } : {}),
+      displayName: resolvedTool.displayName || resolvedTool.name,
+      description: resolvedTool.description,
+      ...(availableActions.length > 0 ? { availableActions } : {}),
+      inputSchema: filteredInputSchema,
+      ...(filteredOutputSchema ? { outputSchema: filteredOutputSchema } : {}),
+    };
+
+    const header = requestedAction
+      ? `Callable schema for ${resolvedTool.id} action="${requestedAction}"`
+      : `Callable schema for ${resolvedTool.id}`;
+    return this.createSuccessResult(
+      result,
+      `${header}:\n\n${JSON.stringify(result, null, 2)}`
+    );
+  }
+
+  private resolveToolByName(tools: ProviderTool[], rawToolName: string): ProviderTool | undefined {
+    const normalizedToolName = rawToolName.trim().toLowerCase();
+    return tools.find(tool => {
+      const candidates = [tool.id, tool.name, tool.displayName];
+      return candidates.some(
+        candidate => typeof candidate === 'string' && candidate.trim().toLowerCase() === normalizedToolName
+      );
+    });
+  }
+
+  private extractSchemaActions(schema: ExtendedJSONSchema | undefined): string[] {
+    if (!schema || typeof schema !== 'object') {
+      return [];
+    }
+
+    const values = new Set<string>();
+    const visit = (node: unknown): void => {
+      if (!node || typeof node !== 'object') {
+        return;
+      }
+
+      const record = node as Record<string, unknown>;
+      const properties =
+        record.properties && typeof record.properties === 'object'
+          ? (record.properties as Record<string, unknown>)
+          : undefined;
+      const actionProperty =
+        properties?.action && typeof properties.action === 'object'
+          ? (properties.action as Record<string, unknown>)
+          : undefined;
+
+      if (typeof actionProperty?.const === 'string') {
+        values.add(actionProperty.const.trim().toLowerCase());
+      }
+      if (Array.isArray(actionProperty?.enum)) {
+        for (const candidate of actionProperty.enum) {
+          if (typeof candidate === 'string' && candidate.trim().length > 0) {
+            values.add(candidate.trim().toLowerCase());
+          }
+        }
+      }
+
+      for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
+        const variants = record[key];
+        if (!Array.isArray(variants)) {
+          continue;
+        }
+        for (const variant of variants) {
+          visit(variant);
+        }
+      }
+    };
+
+    visit(schema);
+    return Array.from(values);
+  }
+
+  private compactFilteredActionSchema(
+    schema: ExtendedJSONSchema | undefined
+  ): ExtendedJSONSchema | undefined {
+    if (!schema || typeof schema !== 'object') {
+      return schema;
+    }
+
+    const clone = JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
+    for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
+      const variants = clone[key];
+      if (!Array.isArray(variants)) {
+        continue;
+      }
+      clone[key] = variants.filter(variant => !this.isEmptyFilteredActionVariant(variant));
+    }
+    return clone as ExtendedJSONSchema;
+  }
+
+  private isEmptyFilteredActionVariant(variant: unknown): boolean {
+    if (!variant || typeof variant !== 'object') {
+      return false;
+    }
+
+    const properties =
+      (variant as { properties?: unknown }).properties &&
+      typeof (variant as { properties?: unknown }).properties === 'object'
+        ? ((variant as { properties: Record<string, unknown> }).properties as Record<
+            string,
+            unknown
+          >)
+        : null;
+    const actionProperty =
+      properties?.action && typeof properties.action === 'object'
+        ? (properties.action as Record<string, unknown>)
+        : null;
+
+    return Array.isArray(actionProperty?.enum) && actionProperty.enum.length === 0;
   }
 
   private toProviderTool(tool: BaseTool): ProviderTool {

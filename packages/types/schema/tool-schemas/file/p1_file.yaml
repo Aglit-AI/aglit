@@ -1,9 +1,11 @@
 p1_file:
   displayName: File
-  description: Unified file operations tool.
+  description: Unified file operations tool. Use action="view" for known files, action="search_paths" for filename/path discovery, action="search_content" for content search, or action="search" for legacy combined search behavior.
   x_aglit_ai_autoexecute:
     - view
     - search
+    - search_paths
+    - search_content
     - annotate
     - image_to_text
     - session_write
@@ -16,6 +18,8 @@ p1_file:
       - $ref: ./image_to_text.yaml#/$defs/P1FileImageToTextInput
       - $ref: ./annotate.yaml#/$defs/P1FileAnnotateInput
       - $ref: ./search.yaml#/$defs/P1FileSearchInput
+      - $ref: ./search_paths.yaml#/$defs/P1FileSearchPathsInput
+      - $ref: ./search_content.yaml#/$defs/P1FileSearchContentInput
       - $ref: ./open.yaml#/$defs/P1FileOpenInput
       - $ref: ./patch.yaml#/$defs/P1FilePatchInput
       - $ref: ./session_write.yaml#/$defs/P1FileSessionWriteInput
@@ -30,6 +34,8 @@ p1_file:
         image_to_text: ./image_to_text.yaml#/$defs/P1FileImageToTextInput
         annotate: ./annotate.yaml#/$defs/P1FileAnnotateInput
         search: ./search.yaml#/$defs/P1FileSearchInput
+        search_paths: ./search_paths.yaml#/$defs/P1FileSearchPathsInput
+        search_content: ./search_content.yaml#/$defs/P1FileSearchContentInput
         open: ./open.yaml#/$defs/P1FileOpenInput
         patch: ./patch.yaml#/$defs/P1FilePatchInput
         session_write: ./session_write.yaml#/$defs/P1FileSessionWriteInput
@@ -43,6 +49,8 @@ p1_file:
       - $ref: ./image_to_text.yaml#/$defs/P1FileImageToTextOutput
       - $ref: ./annotate.yaml#/$defs/P1FileAnnotateOutput
       - $ref: ./search.yaml#/$defs/P1FileSearchOutput
+      - $ref: ./search_paths.yaml#/$defs/P1FileSearchPathsOutput
+      - $ref: ./search_content.yaml#/$defs/P1FileSearchContentOutput
       - $ref: ./open.yaml#/$defs/P1FileOpenOutput
       - $ref: ./patch.yaml#/$defs/P1FilePatchOutput
       - $ref: ./session_write.yaml#/$defs/P1FileSessionWriteOutput
@@ -50,3 +58,18 @@ p1_file:
       - $ref: ./error.yaml#/$defs/P1FileErrorOutput
     discriminator:
       propertyName: action
+      mapping:
+        view: ./view.yaml#/$defs/P1FileViewOutput
+        write: ./write.yaml#/$defs/P1FileWriteOutput
+        update: ./update.yaml#/$defs/P1FileUpdateOutput
+        delete: ./delete.yaml#/$defs/P1FileDeleteOutput
+        image_to_text: ./image_to_text.yaml#/$defs/P1FileImageToTextOutput
+        annotate: ./annotate.yaml#/$defs/P1FileAnnotateOutput
+        search: ./search.yaml#/$defs/P1FileSearchOutput
+        search_paths: ./search_paths.yaml#/$defs/P1FileSearchPathsOutput
+        search_content: ./search_content.yaml#/$defs/P1FileSearchContentOutput
+        open: ./open.yaml#/$defs/P1FileOpenOutput
+        patch: ./patch.yaml#/$defs/P1FilePatchOutput
+        session_write: ./session_write.yaml#/$defs/P1FileSessionWriteOutput
+        revert: ./revert.yaml#/$defs/P1FileRevertOutput
+        error: ./error.yaml#/$defs/P1FileErrorOutput

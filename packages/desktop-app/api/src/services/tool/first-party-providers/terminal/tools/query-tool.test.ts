@@ -162,6 +162,84 @@ describe('QueryTool backlog fallback', () => {
     }
   });
 
+  it('scopes backlog fallback output to the latest command results', async () => {
+    const tool = new QueryTool();
+    const command = 'rg -n "LinkedIn|linkedin|oauth" packages';
+    const commandForExecution =
+      process.platform === 'win32'
+        ? command
+        : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+    const terminalService = makeTerminalService({
+      output: '',
+      backlog: [
+        'older unrelated line',
+        commandForExecution,
+        'packages/web-tools/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
+        'packages/desktop-app/api/src/services/tool/auth/oauth-manager.ts:12:export class OAuthManager {}',
+        '➜ repo %',
+      ].join('\r\n'),
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command,
+        windowId: 'terminal-backlog-scoped',
+      },
+      {
+        sessionId: 'session-backlog-scoped',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('custom_web_linkedin/spec.openapi.json');
+    expect(text).toContain('oauth-manager.ts');
+    expect(text).not.toContain('older unrelated line');
+    expect(text).not.toContain(commandForExecution);
+    expect(result._meta?.outputFromBacklogFallback).toBe(true);
+  });
+
+  it('retries backlog fallback briefly when the first snapshot only contains the echoed command', async () => {
+    const tool = new QueryTool();
+    const command = 'rg -n "LinkedIn|linkedin|oauth" packages';
+    const commandForExecution =
+      process.platform === 'win32'
+        ? command
+        : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+    const terminalService = makeTerminalService({ output: '', backlog: '' });
+    terminalService.getTerminalBacklogSnapshot = jest
+      .fn()
+      .mockResolvedValueOnce(`${commandForExecution}\r\n`)
+      .mockResolvedValueOnce(
+        [
+          commandForExecution,
+          'packages/web-tools/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
+          'packages/desktop-app/api/src/services/tool/auth/oauth-manager.ts:12:export class OAuthManager {}',
+          '➜ repo %',
+        ].join('\r\n')
+      );
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command,
+        windowId: 'terminal-backlog-retry',
+      },
+      {
+        sessionId: 'session-backlog-retry',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('custom_web_linkedin/spec.openapi.json');
+    expect(text).toContain('oauth-manager.ts');
+    expect(text).not.toContain(commandForExecution);
+    expect(terminalService.getTerminalBacklogSnapshot).toHaveBeenCalledTimes(2);
+    expect(result._meta?.outputFromBacklogFallback).toBe(true);
+  });
+
   it('creates an isolated terminal by default when no windowId/context terminal is provided', async () => {
     const tool = new QueryTool();
     const terminalService = makeTerminalService({ output: 'line-1\r\nline-2\r\n', backlog: '' });
@@ -514,6 +592,51 @@ describe('QueryTool backlog fallback', () => {
     expect(text).not.toContain('backlog should not be used');
     expect(text).not.toContain('No next tag');
     expect(text).not.toContain('➜ history %');
+    expect(result._meta?.outputFromCommandHistoryFallback).toBe(true);
+    expect(result._meta?.outputFromBacklogFallback).toBe(false);
+  });
+
+  it('treats echoed command output as empty and falls back to command history', async () => {
+    const tool = new QueryTool();
+    const command = 'rg -n "linkedin|LinkedIn|custom_web_linkedin" packages';
+    const commandForExecution =
+      process.platform === 'win32'
+        ? command
+        : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+    const historyOutput = [
+      commandForExecution,
+      'packages/web-tools/src/tools/custom_web_linkedin/main.ts:1:export const tool = true;',
+      'packages/web-tools/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
+      '➜ repo %',
+      '',
+    ].join('\r\n');
+    const terminalService = makeTerminalService({
+      output: `${commandForExecution}\r\n`,
+      backlog: 'backlog should not be used',
+      history: [
+        {
+          command: `${commandForExecution}\r`,
+          rawOutput: historyOutput,
+          output: historyOutput,
+        },
+      ],
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command,
+        windowId: 'terminal-history-echo-only',
+      },
+      {
+        sessionId: 'session-history-echo-only',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('custom_web_linkedin/main.ts');
+    expect(text).not.toContain('backlog should not be used');
     expect(result._meta?.outputFromCommandHistoryFallback).toBe(true);
     expect(result._meta?.outputFromBacklogFallback).toBe(false);
   });

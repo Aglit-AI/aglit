@@ -23,6 +23,7 @@ p1_system:
     - list_deep_links
     - open_deep_link
     - list_tools
+    - view_action_input_schema
     - get_system_prompt
     - execute_tools
   inputSchema:
@@ -41,6 +42,7 @@ p1_system:
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
       - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsInput
+      - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
       - $ref: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
@@ -86,6 +88,7 @@ p1_system:
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
         open_deep_link: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
         list_tools: ./list_tools.yaml#/$defs/P1SystemListToolsInput
+        view_action_input_schema: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
         get_system_prompt: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
         view_live_streams: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
         set_chat_title: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
@@ -129,6 +132,7 @@ p1_system:
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksOutput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkOutput
       - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsOutput
+      - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaOutput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptOutput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleOutput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveOutput

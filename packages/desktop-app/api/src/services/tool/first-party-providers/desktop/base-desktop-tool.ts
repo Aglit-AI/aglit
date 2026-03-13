@@ -1307,6 +1307,18 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         appId,
         windowId: normalizedWindowId,
       });
+      const streamAlreadyActive = this.desktopService.isDesktopStreamActive(
+        context.agentId,
+        context.sessionId,
+        streamId
+      );
+      if (streamAlreadyActive) {
+        this.desktopService.touchStreamActivity(context.agentId, context.sessionId, streamId);
+        console.log(
+          `[${this.constructor.name}] Skipping forced post-action capture for active stream ${streamId}`
+        );
+        return;
+      }
       const streamLabel = label ?? appName ?? appId;
       await this.desktopService.ensureDesktopStreamStarted({
         agentId: context.agentId,

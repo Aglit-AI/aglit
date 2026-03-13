@@ -1,5 +1,8 @@
 const { ReadableStream } = require('node:stream/web');
 const { MessageChannel, MessagePort } = require('node:worker_threads');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 if (!(global as any).ReadableStream) {
   (global as any).ReadableStream = ReadableStream;
@@ -14,6 +17,10 @@ if (!(global as any).MessageChannel) {
 const { FileSearchTool } = require('./file-search-tool');
 
 describe('FileSearchTool', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('disables escape-sequence interpretation when typing search commands', async () => {
     const tool = new FileSearchTool();
     const executeMock = jest
@@ -63,6 +70,7 @@ describe('FileSearchTool', () => {
 
     expect(built.command).toContain('Start-Job -ScriptBlock { param(');
     expect(built.command).not.toContain('Start-Job -ScriptBlock {; param(');
+    expect(built.command).toContain('/coverage-server/');
   });
 
   it('expands brace patterns for file-name matching', () => {
@@ -99,8 +107,70 @@ describe('FileSearchTool', () => {
     expect(filtered).toEqual([]);
   });
 
+  it('filters shell prompt fragments from file-search output', () => {
+    const tool = new FileSearchTool();
+    const command =
+      "RIPGREP_CONFIG_PATH= rg --files --iglob '*linkedin*' '/Users/allen/Projects/aglit-ai'";
+
+    const lines = [command, 'git:(master) ✗', '__AGLIT_RG_STATUS__=0'];
+    const filtered = (tool as any).stripTerminalCommandArtifacts(lines, command);
+
+    expect(filtered).toEqual([]);
+  });
+
+  it('adds default noisy-directory excludes to sh file-search commands', () => {
+    const tool = new FileSearchTool();
+    const built = (tool as any).buildFileSearchCommand(
+      { file_pattern: '*linkedin*' },
+      '/Users/allen/Projects/aglit-ai',
+      25,
+      'sh'
+    );
+
+    expect(built.command).toContain("--iglob '*linkedin*'");
+    expect(built.command).toContain("--glob '!**/coverage-server/**'");
+    expect(built.command).toContain("--glob '!**/dist/**'");
+    expect(built.command).toContain("--glob '!**/node_modules/**'");
+  });
+
+  it('keeps sh file-search command case-sensitive only when explicitly requested', () => {
+    const tool = new FileSearchTool();
+    const built = (tool as any).buildFileSearchCommand(
+      { file_pattern: '*linkedin*', case_sensitive: true },
+      '/Users/allen/Projects/aglit-ai',
+      25,
+      'sh'
+    );
+
+    expect(built.command).toContain("--glob '*linkedin*'");
+    expect(built.command).not.toContain('--iglob');
+  });
+
+  it('skips noisy generated directories during filesystem file search', async () => {
+    const tool = new FileSearchTool();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-tool-'));
+    const srcDir = path.join(root, 'src');
+    const coverageDir = path.join(root, 'coverage-server');
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.mkdirSync(coverageDir, { recursive: true });
+    const expectedFile = path.join(srcDir, 'linkedin-runtime.ts');
+    const ignoredFile = path.join(coverageDir, 'linkedin-runtime.ts');
+    fs.writeFileSync(expectedFile, 'ok');
+    fs.writeFileSync(ignoredFile, 'ignore');
+
+    try {
+      const matcher = (tool as any).createFileNameMatcher('*linkedin*', false);
+      const files = await (tool as any).walkFiles(root, matcher, 20, false);
+      expect(files).toContain(expectedFile);
+      expect(files).not.toContain(ignoredFile);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('falls back to filesystem file search when terminal preview output is missing', async () => {
     const tool = new FileSearchTool();
+    jest.spyOn(tool as any, 'executeFileSearchWithRipgrep').mockResolvedValue(null);
 
     jest.spyOn(tool as any, 'runViaTerminalType').mockResolvedValue({
       content: [],
@@ -132,5 +202,133 @@ describe('FileSearchTool', () => {
 
     expect(fallbackSpy).toHaveBeenCalledTimes(1);
     expect(result).toBe(filesystemResult);
+  });
+
+  it('falls back to filesystem file search when ripgrep reports no matches but output is polluted', async () => {
+    const tool = new FileSearchTool();
+    jest.spyOn(tool as any, 'executeFileSearchWithRipgrep').mockResolvedValue(null);
+
+    jest.spyOn(tool as any, 'runViaTerminalType').mockResolvedValue({
+      content: [],
+      isError: false,
+      _meta: {
+        terminal: {
+          lastOutputPreview:
+            "➜ repo env PAGER=cat GIT_PAGER=cat LESS=FRX rg --files --iglob '*linkedin*' .\nnot-a-real-path\n__AGLIT_RG_STATUS__=1",
+        },
+      },
+    });
+
+    const filesystemResult = {
+      content: [{ type: 'text', text: 'Found 0 files matching "*linkedin*" in /tmp' }],
+      isError: false,
+      _meta: { action: 'file_search', searchMode: 'file', executionMode: 'filesystem' },
+    };
+    const fallbackSpy = jest
+      .spyOn(tool as any, 'executeFileSearchWithFilesystem')
+      .mockResolvedValue(filesystemResult);
+
+    const result = await (tool as any).executeFileSearch(
+      {} as any,
+      { file_pattern: '*linkedin*' },
+      '/tmp',
+      20,
+      'session-1',
+      'window-1'
+    );
+
+    expect(fallbackSpy).toHaveBeenCalledTimes(1);
+    expect(result).toBe(filesystemResult);
+  });
+
+  it('falls back to filesystem file search when terminal preview only contains prompt pollution', async () => {
+    const tool = new FileSearchTool();
+    jest.spyOn(tool as any, 'executeFileSearchWithRipgrep').mockResolvedValue(null);
+
+    jest.spyOn(tool as any, 'runViaTerminalType').mockResolvedValue({
+      content: [],
+      isError: false,
+      _meta: {
+        terminal: {
+          lastOutputPreview:
+            "RIPGREP_CONFIG_PATH= rg --files --iglob '*linkedin*' '/Users/allen/Projects/aglit-ai'\ngit:(master) ✗",
+        },
+      },
+    });
+
+    const filesystemResult = {
+      content: [{ type: 'text', text: 'Found 1 file matching "*linkedin*" in /tmp\n\n  /tmp/linkedin.ts' }],
+      isError: false,
+      _meta: { action: 'file_search', searchMode: 'file', executionMode: 'filesystem' },
+    };
+    const fallbackSpy = jest
+      .spyOn(tool as any, 'executeFileSearchWithFilesystem')
+      .mockResolvedValue(filesystemResult);
+
+    const result = await (tool as any).executeFileSearch(
+      {} as any,
+      { file_pattern: '*linkedin*' },
+      '/tmp',
+      20,
+      'session-1',
+      'window-1'
+    );
+
+    expect(fallbackSpy).toHaveBeenCalledTimes(1);
+    expect(result).toBe(filesystemResult);
+  });
+
+  it('prefers direct ripgrep file search before terminal fallback', async () => {
+    const tool = new FileSearchTool();
+    const directResult = {
+      content: [{ type: 'text', text: 'Found 1 file matching "*linkedin*" in /tmp\n\n  /tmp/linkedin.ts' }],
+      isError: false,
+      _meta: { action: 'file_search', searchMode: 'file', executionMode: 'subprocess' },
+    };
+
+    const directSpy = jest
+      .spyOn(tool as any, 'executeFileSearchWithRipgrep')
+      .mockResolvedValue(directResult);
+    const terminalSpy = jest.spyOn(tool as any, 'runViaTerminalType');
+
+    const result = await (tool as any).executeFileSearch(
+      {} as any,
+      { file_pattern: '*linkedin*' },
+      '/tmp',
+      20,
+      'session-1',
+      'window-1'
+    );
+
+    expect(directSpy).toHaveBeenCalledTimes(1);
+    expect(terminalSpy).not.toHaveBeenCalled();
+    expect(result).toBe(directResult);
+  });
+
+  it('prefers direct ripgrep content search before terminal fallback', async () => {
+    const tool = new FileSearchTool();
+    const directResult = {
+      content: [{ type: 'text', text: 'Found 1 match for \"linkedin\" in /tmp\n\n/tmp/file.ts:1:linkedin' }],
+      isError: false,
+      _meta: { action: 'file_search', searchMode: 'content', executionMode: 'subprocess' },
+    };
+
+    const directSpy = jest
+      .spyOn(tool as any, 'executeContentSearchWithRipgrep')
+      .mockResolvedValue(directResult);
+    const terminalSpy = jest.spyOn(tool as any, 'runViaTerminalType');
+
+    const result = await (tool as any).executeContentSearch(
+      {} as any,
+      { pattern: 'linkedin' },
+      '/tmp',
+      20,
+      'session-1',
+      'window-1'
+    );
+
+    expect(directSpy).toHaveBeenCalledTimes(1);
+    expect(terminalSpy).not.toHaveBeenCalled();
+    expect(result).toBe(directResult);
   });
 });

@@ -150,6 +150,71 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(result).toEqual(delegatedResult);
   });
 
+  it('returns a narrowed action schema for p1_system action=view_action_input_schema', async () => {
+    const provider = createProviderWithStubs();
+    provider.setToolsProviderService({
+      getAllProviderTools: jest.fn().mockResolvedValue([
+        {
+          id: 'p1_file',
+          name: 'p1_file',
+          displayName: 'File',
+          description: 'Unified file operations',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'view' },
+                  file_path: { type: 'string' },
+                },
+                required: ['action', 'file_path'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'search_paths' },
+                  file_pattern: { type: 'string' },
+                },
+                required: ['action', 'file_pattern'],
+              },
+            ],
+            discriminator: { propertyName: 'action' },
+          },
+          outputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: { action: { type: 'string', const: 'search_paths' } },
+              },
+            ],
+          },
+        },
+      ]),
+    } as any);
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'view_action_input_schema',
+        tool_name: 'p1_file',
+        tool_action: 'search_paths',
+      },
+      { id: 'schema-1', sessionId: 'session-1', agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.result).toMatchObject({
+      action: 'view_action_input_schema',
+      toolName: 'p1_file',
+      toolAction: 'search_paths',
+    });
+    expect(result._meta?.result?.availableActions).toEqual(['view', 'search_paths']);
+    expect(result._meta?.result?.inputSchema?.oneOf).toHaveLength(1);
+    expect(result._meta?.result?.inputSchema?.oneOf?.[0]?.properties?.action?.const).toBe(
+      'search_paths'
+    );
+  });
+
   it('routes p1_system action=get_system_prompt through system-prompt handler', async () => {
     const provider = createProviderWithStubs();
     const delegatedResult = {

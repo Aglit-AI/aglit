@@ -1,0 +1,58 @@
+$defs:
+  P1SystemViewActionInputSchemaInput:
+    type: object
+    description: View the callable input schema for a specific tool and, optionally, a specific action on that tool.
+    properties:
+      action:
+        type: string
+        const: view_action_input_schema
+      tool_name:
+        type: string
+        description: Tool ID or name, for example `p1_file` or `custom_web_google`.
+      tool_action:
+        type: string
+        description: Specific action on that tool, for example `search_paths` or `send_message`.
+    required:
+      - action
+      - tool_name
+    additionalProperties: true
+  P1SystemViewActionInputSchemaOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_action_input_schema
+      success:
+        type: boolean
+        const: true
+      toolName:
+        type: string
+        description: Resolved tool ID.
+      toolAction:
+        type: string
+        description: Resolved action name when provided.
+      displayName:
+        type: string
+        description: Human-readable tool name.
+      description:
+        type: string
+        description: Tool description.
+      availableActions:
+        type: array
+        items:
+          type: string
+        description: Known callable actions on the tool after OS filtering.
+      inputSchema:
+        type: object
+        additionalProperties: true
+        description: The callable input schema for the requested tool/action.
+      outputSchema:
+        type: object
+        additionalProperties: true
+        description: The callable output schema for the requested tool/action when available.
+    required:
+      - action
+      - success
+      - toolName
+      - inputSchema
+    additionalProperties: false
