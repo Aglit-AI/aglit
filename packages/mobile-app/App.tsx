@@ -1138,12 +1138,14 @@ type PendingXOAuthRequest =
       oauthToken: string;
       oauthTokenSecret: string;
       createdAtMs: number;
+      apiBaseUrl?: string;
     }
   | {
       flow: 'pkce';
       state: string;
       codeVerifier: string;
       createdAtMs: number;
+      apiBaseUrl?: string;
     };
 
 const parseGoogleOAuthDeepLink = (url: string): GoogleOAuthDeepLinkPayload | null => {

@@ -133,6 +133,7 @@ export function useMobileDeepLinkNotifications(props: any) {
         state?: string;
         codeVerifier?: string;
         createdAtMs?: number;
+        apiBaseUrl?: string;
       };
       if (parsed.flow === 'pkce') {
         if (typeof parsed.state !== 'string' || typeof parsed.codeVerifier !== 'string') {
@@ -143,6 +144,7 @@ export function useMobileDeepLinkNotifications(props: any) {
           state: parsed.state,
           codeVerifier: parsed.codeVerifier,
           createdAtMs: parsed.createdAtMs,
+          apiBaseUrl: typeof parsed.apiBaseUrl === 'string' ? parsed.apiBaseUrl : undefined,
         };
         if (typeof normalizedRequest.createdAtMs !== 'number') {
           return null;
@@ -162,6 +164,7 @@ export function useMobileDeepLinkNotifications(props: any) {
         oauthToken: parsed.oauthToken,
         oauthTokenSecret: parsed.oauthTokenSecret,
         createdAtMs: parsed.createdAtMs,
+        apiBaseUrl: typeof parsed.apiBaseUrl === 'string' ? parsed.apiBaseUrl : undefined,
       };
       pendingXOAuthRequestRef.current = normalizedRequest;
       return normalizedRequest;
@@ -356,6 +359,7 @@ export function useMobileDeepLinkNotifications(props: any) {
             void finalizePkce({
               authorizationCode: xOAuthPayload.authorizationCode,
               codeVerifier: pendingXOAuthRequest.codeVerifier,
+              apiBaseUrlOverride: pendingXOAuthRequest.apiBaseUrl,
             })
               .catch(async (error: any) => {
                 console.error('[auth] Failed to finalize X PKCE callback', error);
@@ -399,6 +403,7 @@ export function useMobileDeepLinkNotifications(props: any) {
             oauthToken: xOAuthPayload.oauthToken,
             oauthVerifier: xOAuthPayload.oauthVerifier,
             oauthTokenSecret: pendingXOAuthRequest.oauthTokenSecret,
+            apiBaseUrlOverride: pendingXOAuthRequest.apiBaseUrl,
           })
             .catch(async (error: any) => {
               console.error('[auth] Failed to finalize X OAuth callback', error);

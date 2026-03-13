@@ -12,6 +12,29 @@ import {
   createXPkceCodeVerifier,
 } from '../utils/xOauth';
 
+const isLocalApiBaseUrl = (value: string): boolean => {
+  try {
+    const hostname = new URL(value).hostname.toLowerCase();
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  } catch {
+    return false;
+  }
+};
+
+const createXAuthNetworkError = (apiBaseUrl: string): Error => {
+  const message = isLocalApiBaseUrl(apiBaseUrl)
+    ? `X Sign In could not reach the dev API at ${apiBaseUrl}. On a physical device, set EXPO_PUBLIC_API_BASE_URL_IOS and EXPO_PUBLIC_CHAT_HOST_URL_IOS to your Mac's LAN IP instead of localhost.`
+    : `X Sign In could not reach ${apiBaseUrl}.`;
+  return new Error(message);
+};
+
+const isNetworkFetchError = (error: unknown): boolean => {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === 'TypeError' || /network request failed/i.test(error.message);
+};
+
 type GoogleSignInResult = {
   serverAuthCode: string | null;
   email: string | null;
@@ -267,9 +290,15 @@ export function useMobileAuthSignIn(props: any) {
   }, [finalizeWithFacebookAuthorizationCode, finalizeWithFacebookAuthorizationCodeRef]);
 
   const finalizeWithXOAuth1 = useCallback(
-    async (params: { oauthToken: string; oauthVerifier: string; oauthTokenSecret: string }) => {
+    async (params: {
+      oauthToken: string;
+      oauthVerifier: string;
+      oauthTokenSecret: string;
+      apiBaseUrlOverride?: string;
+    }) => {
+      const exchangeApiBaseUrl = params.apiBaseUrlOverride?.trim() || apiBaseUrl;
       const exchangeResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/create-with-oauth`,
+        `${exchangeApiBaseUrl}/users/create-with-oauth`,
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
@@ -342,9 +371,14 @@ export function useMobileAuthSignIn(props: any) {
   }, [finalizeWithXOAuth1, finalizeWithXOAuth1Ref]);
 
   const finalizeWithXAuthorizationCode = useCallback(
-    async (params: { authorizationCode: string; codeVerifier: string }) => {
+    async (params: {
+      authorizationCode: string;
+      codeVerifier: string;
+      apiBaseUrlOverride?: string;
+    }) => {
+      const exchangeApiBaseUrl = params.apiBaseUrlOverride?.trim() || apiBaseUrl;
       const exchangeResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/create-with-oauth`,
+        `${exchangeApiBaseUrl}/users/create-with-oauth`,
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
@@ -877,66 +911,99 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(null);
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'x' });
-
-      const clientConfigResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/oauth/x/client-config`,
-        () => ({
-          method: 'GET',
-          headers: buildAuthHeaders(),
-          credentials: 'include',
-        })
-      );
-
-      if (clientConfigResponse.ok) {
-        const clientConfigPayload = (await clientConfigResponse.json()) as {
-          clientId?: string;
-        };
-        const clientId = clientConfigPayload.clientId?.trim();
-
-        if (!clientId) {
-          throw new Error('X Sign In client configuration was missing a clientId.');
-        }
-
-        const state = createOAuthNonce();
-        const codeVerifier = createXPkceCodeVerifier();
-        const codeChallenge = await createXPkceCodeChallenge(codeVerifier);
-        const authUrl = buildXPkceAuthorizeUrl({
-          clientId,
-          redirectUri: xOauthRedirectUri,
-          state,
-          codeChallenge,
-        });
-
-        pendingXOAuthRequestRef.current = {
-          flow: 'pkce',
-          state,
-          codeVerifier,
-          createdAtMs: Date.now(),
-        };
-        await SecureStore.setItemAsync(
-          xOauthRequestStorageKey,
-          JSON.stringify(pendingXOAuthRequestRef.current)
+      let clientConfigResponse: Response | null = null;
+      let clientConfigError: unknown = null;
+      try {
+        clientConfigResponse = await fetchWithRetry(
+          `${apiBaseUrl}/users/oauth/x/client-config`,
+          () => ({
+            method: 'GET',
+            headers: buildAuthHeaders(),
+            credentials: 'include',
+          })
         );
-
-        await Linking.openURL(authUrl);
-        setIsSigningIn(false);
-        return;
+      } catch (error) {
+        clientConfigError = error;
+        console.warn('[auth] X client-config request failed, falling back to request-token flow', {
+          apiBaseUrl,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
 
-      const requestTokenResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(xOauthRedirectUri)}`,
-        () => ({
-          method: 'GET',
-          headers: buildAuthHeaders(),
-          credentials: 'include',
-        })
-      );
+      if (clientConfigResponse?.ok) {
+        try {
+          const clientConfigPayload = (await clientConfigResponse.json()) as {
+            clientId?: string;
+          };
+          const clientId = clientConfigPayload.clientId?.trim();
+
+          if (!clientId) {
+            throw new Error('X Sign In client configuration was missing a clientId.');
+          }
+
+          const state = createOAuthNonce();
+          const codeVerifier = createXPkceCodeVerifier();
+          const codeChallenge = await createXPkceCodeChallenge(codeVerifier);
+          const authUrl = buildXPkceAuthorizeUrl({
+            clientId,
+            redirectUri: xOauthRedirectUri,
+            state,
+            codeChallenge,
+          });
+
+          pendingXOAuthRequestRef.current = {
+            flow: 'pkce',
+            state,
+            codeVerifier,
+            createdAtMs: Date.now(),
+            apiBaseUrl,
+          };
+          await SecureStore.setItemAsync(
+            xOauthRequestStorageKey,
+            JSON.stringify(pendingXOAuthRequestRef.current)
+          );
+
+          await Linking.openURL(authUrl);
+          setIsSigningIn(false);
+          return;
+        } catch (error) {
+          clientConfigError = error;
+          console.warn('[auth] X PKCE startup failed, falling back to request-token flow', {
+            apiBaseUrl,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          pendingXOAuthRequestRef.current = null;
+          await SecureStore.deleteItemAsync(xOauthRequestStorageKey);
+        }
+      }
+
+      let requestTokenResponse: Response;
+      try {
+        requestTokenResponse = await fetchWithRetry(
+          `${apiBaseUrl}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(xOauthRedirectUri)}`,
+          () => ({
+            method: 'GET',
+            headers: buildAuthHeaders(),
+            credentials: 'include',
+          })
+        );
+      } catch (error) {
+        if (isNetworkFetchError(error)) {
+          throw createXAuthNetworkError(apiBaseUrl);
+        }
+        throw error;
+      }
 
       if (!requestTokenResponse.ok) {
-        const configReason = await readResponseMessage(clientConfigResponse);
+        const configReason = clientConfigResponse
+          ? await readResponseMessage(clientConfigResponse)
+          : clientConfigError instanceof Error
+            ? clientConfigError.message
+            : '';
         const requestTokenReason = await readResponseMessage(requestTokenResponse);
         console.error('[auth] X startup failed', {
-          clientConfigStatus: clientConfigResponse.status,
+          apiBaseUrl,
+          clientConfigStatus: clientConfigResponse?.status ?? null,
           clientConfigReason: configReason,
           requestTokenStatus: requestTokenResponse.status,
           requestTokenReason,
@@ -962,6 +1029,7 @@ export function useMobileAuthSignIn(props: any) {
         oauthToken,
         oauthTokenSecret,
         createdAtMs: Date.now(),
+        apiBaseUrl,
       };
       await SecureStore.setItemAsync(
         xOauthRequestStorageKey,
