@@ -2518,6 +2518,14 @@ const normalizeGrokImaginePrompt = (prompt: string): string => {
   return `/imagine ${trimmed}`;
 };
 
+const resolveGrokImagineUrl = (config: WebSdkToolConfig): string => {
+  try {
+    return new URL('/imagine', config.baseUrl).toString();
+  } catch {
+    return 'https://grok.com/imagine';
+  }
+};
+
 const pickBestGrokMediaUrls = (urls: string[], imagineType: GrokImagineType): string[] => {
   const unique = Array.from(
     new Set(
@@ -2554,14 +2562,24 @@ const ensureGrokImagineTypeSelected = async (
 ): Promise<void> => {
   const script = `(() => {
     const targetLabel = ${JSON.stringify(imagineType)};
+    const hasTargetWord = (text) =>
+      targetLabel === 'video' ? /\\bvideo\\b/.test(text) : /\\bimage\\b/.test(text);
+    const viewportW = Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0);
+    const viewportH = Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0);
     const isVisible = (el) => {
       try {
         if (!(el instanceof HTMLElement)) return false;
         const rect = el.getBoundingClientRect();
         const style = window.getComputedStyle(el);
-        return (
+        const inViewport =
           rect.width > 0 &&
           rect.height > 0 &&
+          rect.bottom > 0 &&
+          rect.right > 0 &&
+          rect.top < viewportH &&
+          rect.left < viewportW;
+        return (
+          inViewport &&
           style.visibility !== 'hidden' &&
           style.display !== 'none'
         );
@@ -2569,8 +2587,16 @@ const ensureGrokImagineTypeSelected = async (
         return false;
       }
     };
+    const composer = document.querySelector(
+      'form textarea, textarea, form div[contenteditable="true"][role="textbox"], div[contenteditable="true"][role="textbox"], div[contenteditable="true"]'
+    );
+    const composerRect =
+      composer instanceof HTMLElement && isVisible(composer) ? composer.getBoundingClientRect() : null;
+    const composerCenterY = composerRect ? composerRect.top + composerRect.height / 2 : null;
     const controls = Array.from(
-      document.querySelectorAll('button,[role="button"],label,[aria-label],[data-testid]')
+      document.querySelectorAll(
+        'button,[role="button"],[role="tab"],[aria-pressed],[aria-selected],[data-state],[data-testid]'
+      )
     )
       .filter(isVisible)
       .map(el => {
@@ -2579,17 +2605,36 @@ const ensureGrokImagineTypeSelected = async (
         const title = String(el.getAttribute?.('title') || '').toLowerCase();
         const testid = String(el.getAttribute?.('data-testid') || '').toLowerCase();
         const combined = [text, aria, title, testid].join(' ').replace(/\\s+/g, ' ').trim();
+        const wordCount = combined ? combined.split(' ').filter(Boolean).length : 0;
+        const rect = el.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        const nearComposerY =
+          composerCenterY !== null ? Math.abs(centerY - composerCenterY) <= 280 : centerY >= viewportH * 0.5;
+        const nearComposerX =
+          composerRect !== null
+            ? centerX >= composerRect.left - 180 && centerX <= composerRect.right + 180
+            : centerX >= viewportW * 0.25;
+        const inPrimaryPanel = !el.closest(
+          'aside, nav, [role="navigation"], [aria-label*="history" i], [data-testid*="history" i]'
+        );
+        const nearComposer = nearComposerY && nearComposerX && inPrimaryPanel;
         const active =
           String(el.getAttribute?.('aria-pressed') || '').toLowerCase() === 'true' ||
+          String(el.getAttribute?.('aria-selected') || '').toLowerCase() === 'true' ||
           String(el.getAttribute?.('data-state') || '').toLowerCase() === 'active' ||
           /\\b(active|selected|current)\\b/.test(String(el.className || '').toLowerCase());
-        return { el, combined, active };
+        return { el, combined, active, wordCount, nearComposer };
       })
       .filter(entry => {
-        if (!entry.combined.includes(targetLabel)) return false;
+        if (!hasTargetWord(entry.combined)) return false;
+        if (!entry.nearComposer) return false;
+        if (entry.combined.length > 36) return false;
+        if (entry.wordCount > 5) return false;
         if (/\\b(share|download|copy|voice|history|settings|help)\\b/.test(entry.combined)) {
           return false;
         }
+        if (/\\b(prompt|image-viewer|edited the image)\\b/.test(entry.combined)) return false;
         return true;
       });
 
@@ -3621,6 +3666,9 @@ export const runWebSdkAction = async (
     target.windowId = undefined;
   }
   const reasonPrefix = `${context.toolId}:${context.action}`;
+  const grokImagineUrl = config.appId === 'grok' ? resolveGrokImagineUrl(config) : undefined;
+  const initialPageUrl =
+    config.appId === 'grok' && action === 'imagine' && grokImagineUrl ? grokImagineUrl : config.baseUrl;
 
   const openUrl = async (url: string): Promise<void> => {
     target = await ensureTab(runtime, target, url, reasonPrefix);
@@ -3690,9 +3738,13 @@ export const runWebSdkAction = async (
   }
 
   if (target.tabId === undefined) {
-    await openUrl(config.baseUrl);
+    await openUrl(initialPageUrl);
   } else {
-    target = await ensureTargetTabAvailable(runtime, target, config.baseUrl, reasonPrefix);
+    if (config.appId === 'grok' && action === 'imagine') {
+      target = await ensureTab(runtime, target, initialPageUrl, reasonPrefix);
+    } else {
+      target = await ensureTargetTabAvailable(runtime, target, initialPageUrl, reasonPrefix);
+    }
   }
 
   if (action === 'check_login') {
@@ -3701,7 +3753,7 @@ export const runWebSdkAction = async (
       target,
       config.composerSelectors,
       reasonPrefix,
-      config.baseUrl
+      initialPageUrl
     );
     const browserFallbackHint = buildBrowserFallbackHint(target);
     return {
@@ -3784,7 +3836,7 @@ export const runWebSdkAction = async (
       target,
       config.composerSelectors,
       reasonPrefix,
-      config.baseUrl
+      grokImagineUrl || config.baseUrl
     );
     const browserJsAllowed = !isExecuteJavascriptNotAllowedError(login.response || '');
     const likelyLoggedOut =

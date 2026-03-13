@@ -30,7 +30,7 @@ describe('web runtime auth CX hints', () => {
   });
 
   it('adds admin_action_required guidance when admin consent is required', () => {
-    process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID = 'custom_web_microsoft';
+    process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID = 'custom_web_microsoft_365';
     const result = finalizeWebToolOutput({
       success: false,
       error: 'Not authorized by your organization. Contact your admin for tenant consent.',
