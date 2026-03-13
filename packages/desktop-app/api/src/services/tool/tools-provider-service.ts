@@ -817,11 +817,27 @@ export class ToolsProviderService {
       return direct;
     }
 
+    // Third-party MCP tools can expose a display/SDK name distinct from the canonical id.
+    // Resolve both `tool.id` and `tool.name` so agent validation/execution can use stable IDs.
+    for (const tool of this.toolCache?.values() || []) {
+      if (tool.id === toolId || tool.name === toolId) {
+        return tool;
+      }
+    }
+
     // Cache can get stale when new custom tools are created/updated via /user/tools.
     // Refresh-on-miss keeps cache behavior correct without requiring routers to poke it.
     if (this.toolCache) {
       await this.refreshToolCache();
-      return this.toolCache?.get(toolId);
+      const refreshedDirect = this.toolCache?.get(toolId);
+      if (refreshedDirect) {
+        return refreshedDirect;
+      }
+      for (const tool of this.toolCache?.values() || []) {
+        if (tool.id === toolId || tool.name === toolId) {
+          return tool;
+        }
+      }
     }
 
     return undefined;
