@@ -593,6 +593,81 @@ describe('SystemToolsProvider voice helpers', () => {
     }
   });
 
+  it('returns structured response payloads from tool _meta results when text is not JSON', async () => {
+    const provider = createProviderWithStubs();
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `tool-result-meta-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-tool-meta';
+    const toolExecutionId = 'exec-meta';
+    const toolUseDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    const toolUseFilePath = path.join(toolUseDir, `2026-02-18T00-00-00Z_${toolExecutionId}.json`);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        toolUseFilePath,
+        JSON.stringify(
+          {
+            request: {
+              toolName: 'p1_code',
+              arguments: { action: 'launch', provider: 'codex' },
+            },
+            response: {
+              content: [
+                {
+                  type: 'text',
+                  text: 'Started codex code session in oneshot mode at /tmp/project. Terminal ID: terminal-123.',
+                },
+              ],
+              isError: false,
+              _meta: {
+                result: {
+                  action: 'launch',
+                  success: true,
+                  provider: 'codex',
+                  projectPath: '/tmp/project',
+                  terminalId: 'terminal-123',
+                  codeSessionId: 'session-tool-meta',
+                  oneshot: true,
+                  mode: 'oneshot',
+                },
+              },
+            },
+            isError: false,
+            metadata: { isExecuting: false },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'view_tool_result', toolExecutionId },
+        { id: 'exec-view-meta', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.action).toBe('view_tool_result');
+      expect(payload.toolName).toBe('p1_code');
+      expect(payload.responsePayload).toEqual(
+        expect.objectContaining({
+          action: 'launch',
+          provider: 'codex',
+          terminalId: 'terminal-123',
+          mode: 'oneshot',
+        })
+      );
+      expect(payload.responsePreview).toContain('Started codex code session');
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('marks stale isExecuting records as orphaned failures with browser fallback guidance', async () => {
     const provider = createProviderWithStubs({
       agentService: {

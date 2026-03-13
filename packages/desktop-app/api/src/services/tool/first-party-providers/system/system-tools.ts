@@ -4443,6 +4443,17 @@ export class SystemToolsProvider {
     const combinedText = textChunks.join('\n').trim();
     let parsedPayload: Record<string, unknown> | null = null;
     let assistantMessage: string | null = null;
+    const metaResultPayload =
+      response &&
+      typeof response === 'object' &&
+      (response as { _meta?: unknown })._meta &&
+      typeof (response as { _meta?: unknown })._meta === 'object' &&
+      (response as { _meta: { result?: unknown } })._meta.result &&
+      typeof (response as { _meta: { result?: unknown } })._meta.result === 'object' &&
+      !Array.isArray((response as { _meta: { result?: unknown } })._meta.result)
+        ? ((response as { _meta: { result: Record<string, unknown> } })._meta
+            .result as Record<string, unknown>)
+        : null;
 
     for (const chunk of textChunks) {
       const trimmed = chunk.trim();
@@ -4476,9 +4487,52 @@ export class SystemToolsProvider {
       }
     }
 
-    const previewTextSource = assistantMessage || combinedText || 'No response text found.';
+    if (!assistantMessage && metaResultPayload) {
+      if (typeof metaResultPayload.responseText === 'string') {
+        assistantMessage = metaResultPayload.responseText.trim();
+      } else if (typeof metaResultPayload.message === 'string') {
+        assistantMessage = metaResultPayload.message.trim();
+      } else if (typeof metaResultPayload.finalMessage === 'string') {
+        assistantMessage = metaResultPayload.finalMessage.trim();
+      }
+    }
+
+    const previewTextSource =
+      assistantMessage ||
+      combinedText ||
+      this.buildToolResultMetaPreview(metaResultPayload) ||
+      'No response text found.';
     const previewText = previewTextSource.slice(0, maxPreviewLength);
-    return { previewText, assistantMessage, parsedPayload };
+    return {
+      previewText,
+      assistantMessage,
+      parsedPayload: parsedPayload ?? metaResultPayload,
+    };
+  }
+
+  private buildToolResultMetaPreview(payload: Record<string, unknown> | null): string | null {
+    if (!payload) {
+      return null;
+    }
+
+    if (
+      payload.action === 'launch' &&
+      typeof payload.provider === 'string' &&
+      typeof payload.projectPath === 'string'
+    ) {
+      const mode = typeof payload.mode === 'string' ? payload.mode : 'unknown';
+      const terminalId =
+        typeof payload.terminalId === 'string' || typeof payload.terminalId === 'number'
+          ? ` Terminal ID: ${payload.terminalId}.`
+          : '';
+      return `Started ${payload.provider} code session in ${mode} mode at ${payload.projectPath}.${terminalId}`;
+    }
+
+    if (typeof payload.message === 'string' && payload.message.trim().length > 0) {
+      return payload.message.trim();
+    }
+
+    return null;
   }
 
   private async handleViewToolResult(

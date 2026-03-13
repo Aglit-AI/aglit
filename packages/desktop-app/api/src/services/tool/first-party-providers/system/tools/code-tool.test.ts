@@ -140,6 +140,42 @@ describe('CodeTool', () => {
     expect(payload?.mode).toBe('oneshot');
   });
 
+  it('defaults to oneshot mode when the caller omits the oneshot flag', async () => {
+    const tool = new CodeTool();
+    let capturedPrompt: string | undefined;
+    const adapter = createMockAdapter(prompt => {
+      capturedPrompt = prompt;
+    });
+
+    const createStandaloneTerminal = jest.fn(() => ({
+      windowId: 'terminal-default',
+      streamId: 'stream-default',
+    }));
+    const sendInput = jest.fn().mockResolvedValue(undefined);
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
+      createStandaloneTerminal,
+      sendInput,
+    });
+
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath,
+        task: 'Implement the requested change and finish autonomously.',
+      },
+      { agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(capturedPrompt).toContain('Autonomous oneshot mode');
+    expect((result as any)._meta?.result?.oneshot).toBe(true);
+    expect((result as any)._meta?.result?.mode).toBe('oneshot');
+  });
+
   it('rejects interactive launch when no task is provided', async () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);

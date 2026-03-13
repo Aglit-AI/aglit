@@ -13,6 +13,51 @@ interface ToolCall {
   tool_execution_id?: string;
 }
 
+const getResultText = (result: any): string => {
+  const content = result?.content;
+  if (Array.isArray(content)) {
+    return content
+      .map((entry: any) => (typeof entry?.text === 'string' ? entry.text : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (typeof result?.text === 'string') {
+    return result.text;
+  }
+  return '';
+};
+
+const detectAgentToolFailure = (result: any): string | null => {
+  if (!result || typeof result !== 'object') {
+    return null;
+  }
+
+  const meta = result?._meta && typeof result._meta === 'object' ? result._meta : {};
+  if ((meta as Record<string, unknown>).agentToolError === true) {
+    return 'agent_tool_error';
+  }
+
+  const exitCode = (meta as Record<string, unknown>).exitCode;
+  const recovered = (meta as Record<string, unknown>).recoveredFromNonZeroExit;
+  if (typeof exitCode === 'number' && exitCode !== 0 && recovered !== true) {
+    return `non_zero_exit_${exitCode}`;
+  }
+
+  const text = getResultText(result);
+  if (
+    /\bCommand failed:/i.test(text) ||
+    /\battachment_upload_failed\b/i.test(text) ||
+    /\bChild tool failure:/i.test(text)
+  ) {
+    return 'tool_output_reported_failure';
+  }
+
+  return null;
+};
+
 /**
  * Tool for executing multiple tools in parallel via the internal tools/execute endpoint.
  * Each tool goes through the full execution pipeline (middleware, events, etc.)
@@ -237,11 +282,12 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
               effectiveReason,
               requestedToolExecutionId
             );
+            const detectedFailure = detectAgentToolFailure(result);
             return {
               toolName: effectiveToolName,
-              success: !result?.isError,
+              success: !result?.isError && !detectedFailure,
               result,
-              error: null,
+              error: detectedFailure,
             };
           } catch (error: any) {
             return {

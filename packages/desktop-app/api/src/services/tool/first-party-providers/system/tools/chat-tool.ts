@@ -248,8 +248,12 @@ export class ChatTool extends ChatInvocationTool {
             entry => entry.sessionId === sessionId && entry.status === 'active'
           );
           const manuallyStopped = wasSessionUserCancelled(sessionId);
+          const allowInactiveResume =
+            (args as { resume_inactive_session?: boolean; resumeInactiveSession?: boolean })
+              .resume_inactive_session === true ||
+            (args as { resumeInactiveSession?: boolean }).resumeInactiveSession === true;
 
-          if (!hasRunningInvocation && !manuallyStopped) {
+          if (allowInactiveResume && !hasRunningInvocation && !manuallyStopped) {
             const agentConfig = await this.agentService.getAgent(agentId);
             const sessionPath = path.join(
               PathManager.getUserDataPath(),
@@ -258,6 +262,7 @@ export class ChatTool extends ChatInvocationTool {
               'sessions',
               sessionId
             );
+            const hasConversationHistory = this.sessionExists(sessionPath);
             const sessionConfig = readSessionConfig(sessionPath);
             const sessionProvider = normalizeProviderInput(
               sessionConfig?.providerSettings?.chatProvider
@@ -276,7 +281,11 @@ export class ChatTool extends ChatInvocationTool {
               agentConfig?.providerSettings?.chatModel ??
               systemDefaults.model ??
               null;
-            if (provider) {
+            if (!hasConversationHistory) {
+              console.log(
+                `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
+              );
+            } else if (provider) {
               resumedInactiveSession = true;
               // Fire-and-forget: if a session is idle, treat queue_message as a follow-up trigger.
               void invokeSession({
@@ -302,6 +311,10 @@ export class ChatTool extends ChatInvocationTool {
                 `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
               );
             }
+          } else if (!allowInactiveResume && !hasRunningInvocation) {
+            console.log(
+              `⏱️ [ChatTool] Session ${sessionId} inactive; keeping message queued (resume_inactive_session not enabled)`
+            );
           } else if (manuallyStopped) {
             console.log(
               `⏸️ [ChatTool] Session ${sessionId} was manually stopped; queue_message will remain queued until an explicit user follow-up`

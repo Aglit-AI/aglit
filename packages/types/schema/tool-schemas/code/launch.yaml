@@ -15,6 +15,10 @@ $defs:
         type: string
       task:
         type: string
+      oneshot:
+        type: boolean
+        default: true
+        description: Launch in autonomous oneshot mode by default. Set false to keep the provider interactive.
     required:
       - provider
       - projectPath

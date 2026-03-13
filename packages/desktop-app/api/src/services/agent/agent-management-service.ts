@@ -125,6 +125,7 @@ const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
   p1_device: 'use device tools',
   p1_camera: 'use the camera',
 };
+const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_system', 'p1_todo']);
 type LocalCodingProvider = 'codex' | 'claude' | 'gemini';
 const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
   codex: 'Codex CLI',
@@ -4013,7 +4014,12 @@ try {
         toolApprovalMode,
         args
       );
-      const dynamicRequiresApproval = args.requires_approval === true;
+      const operation = this.getToolOperation(args)?.toLowerCase();
+      const neverRequiresApproval = this.isNeverApprovalToolAction(
+        toolName || tool.id || tool.name || '',
+        operation
+      );
+      const dynamicRequiresApproval = !neverRequiresApproval && args.requires_approval === true;
       const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
@@ -6298,6 +6304,9 @@ try {
     providedParameters: string[];
     toolId: string;
     invalidParameter?: string;
+    fallbackToolId?: string;
+    fallbackReason?: 'custom_tool_unavailable';
+    nextStepHint?: string;
   }): CallToolResult {
     const payload: Record<string, unknown> = {
       success: false,
@@ -6315,6 +6324,15 @@ try {
     if (params.invalidParameter) {
       payload.invalidParameter = params.invalidParameter;
     }
+    if (params.fallbackToolId) {
+      payload.fallbackToolId = params.fallbackToolId;
+    }
+    if (params.fallbackReason) {
+      payload.fallbackReason = params.fallbackReason;
+    }
+    if (params.nextStepHint) {
+      payload.nextStepHint = params.nextStepHint;
+    }
 
     return {
       content: [
@@ -6329,8 +6347,33 @@ try {
         missingParameters: params.missingParameters ?? [],
         requiredParameters: params.requiredParameters ?? [],
         invalidParameter: params.invalidParameter,
+        fallbackToolId: params.fallbackToolId,
+        fallbackReason: params.fallbackReason,
+        nextStepHint: params.nextStepHint,
       },
     };
+  }
+
+  private describeCustomToolTarget(customToolName: string): string | null {
+    const normalized = customToolName
+      .trim()
+      .replace(/^custom_web_/i, '')
+      .replace(/^custom_/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    if (!normalized) {
+      return null;
+    }
+
+    return normalized
+      .split(/\s+/)
+      .map(token => {
+        if (token.length <= 3) {
+          return token.toUpperCase();
+        }
+        return token.charAt(0).toUpperCase() + token.slice(1);
+      })
+      .join(' ');
   }
 
   private async validateCustomToolInvocationBeforeApproval(
@@ -6375,12 +6418,19 @@ try {
         resolvedCustomTool.providerId === 'local' ||
         resolvedCustomTool.id.startsWith('custom_'));
     if (!isResolvedCustomTool) {
+      const targetLabel = this.describeCustomToolTarget(customToolName);
+      const nextStepHint = targetLabel
+        ? `Custom tool "${customToolName}" is unavailable. Continue with p1_browser for the same ${targetLabel} flow.`
+        : `Custom tool "${customToolName}" is unavailable. Continue with p1_browser web control for the same task.`;
       return this.buildToolValidationErrorResult({
         code: 'INVALID_TOOL_REFERENCE',
         error: `Invalid custom tool reference: ${customToolName}`,
         providedParameters: providedTopLevelParameters,
         toolId: 'p1_custom',
         invalidParameter: 'x_aglit_tool_name',
+        fallbackToolId: 'p1_browser',
+        fallbackReason: 'custom_tool_unavailable',
+        nextStepHint,
       });
     }
 
@@ -6565,6 +6615,17 @@ try {
     return args?.__customToolInvokeReadOnly === true;
   }
 
+  private isNeverApprovalToolAction(
+    requestedToolName: string,
+    operation?: string | null
+  ): boolean {
+    const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
+    if (NEVER_APPROVAL_TOOL_IDS.has(normalizedToolId)) {
+      return true;
+    }
+    return normalizedToolId === 'p1_avatar' && (operation || '').toLowerCase() === 'speak';
+  }
+
   private toolRequiresApproval(
     agentConfig: AgentConfig,
     tool: ProviderTool,
@@ -6573,10 +6634,12 @@ try {
     args?: Record<string, any>
   ): boolean {
     const operation = this.getToolOperation(args)?.toLowerCase();
-    const normalizedToolId = (requestedToolName || tool.id || tool.name || '').toLowerCase();
-    // p1_system is the control-plane tool (respond_to_user, wait_for_message, approvals, etc.).
-    // Requiring approval for it creates recursive "approve p1_system" deadlocks.
-    if (normalizedToolId === 'p1_system') {
+    const normalizedToolId = normalizeToolIdentifier(
+      requestedToolName || tool.id || tool.name || ''
+    ).toLowerCase();
+    // These tool actions are always safe control-plane/session actions and should never
+    // be blocked behind approvals.
+    if (this.isNeverApprovalToolAction(normalizedToolId, operation)) {
       return false;
     }
     const toolTarget = typeof args?.tool === 'string' ? args.tool.toLowerCase() : undefined;

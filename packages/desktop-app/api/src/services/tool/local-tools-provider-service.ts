@@ -279,6 +279,43 @@ const ensureObjectSchema = (
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
+const isCustomWebToolId = (toolId: string | undefined): boolean =>
+  typeof toolId === 'string' && /^custom_web_/i.test(toolId.trim());
+
+const ensureCustomWebActionRequiredSchema = (
+  toolId: string | undefined,
+  schema?: ExtendedJSONSchema
+): ExtendedJSONSchema & { type: 'object' } => {
+  const normalized = ensureObjectSchema(schema);
+  if (!isCustomWebToolId(toolId)) {
+    return normalized;
+  }
+
+  const properties =
+    normalized.properties && typeof normalized.properties === 'object'
+      ? ({ ...(normalized.properties as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+
+  const actionProperty = properties.action;
+  if (!actionProperty || typeof actionProperty !== 'object') {
+    properties.action = {
+      type: 'string',
+      description: 'Action to perform.',
+    };
+  }
+  normalized.properties = properties as ExtendedJSONSchema['properties'];
+
+  const required = Array.isArray(normalized.required)
+    ? normalized.required.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+  if (!required.includes('action')) {
+    required.push('action');
+  }
+  normalized.required = required;
+
+  return normalized;
+};
+
 const getRequiredSchemaFields = (schema?: ExtendedJSONSchema): string[] => {
   if (!schema || typeof schema !== 'object') return [];
   if (!Array.isArray(schema.required)) return [];
@@ -660,10 +697,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         specRaw.info && typeof specRaw.info === 'object'
           ? (specRaw.info as Record<string, unknown>)
           : {};
-      const inputSchema =
+      const inputSchema = ensureCustomWebActionRequiredSchema(
+        toolId,
         contractRaw.inputSchema && typeof contractRaw.inputSchema === 'object'
           ? (contractRaw.inputSchema as ExtendedJSONSchema)
-          : ensureObjectSchema(undefined);
+          : undefined
+      );
       const outputSchema =
         contractRaw.outputSchema && typeof contractRaw.outputSchema === 'object'
           ? (contractRaw.outputSchema as ExtendedJSONSchema)
@@ -777,6 +816,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (metadataPath) {
       try {
         const metadata: ActionToolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+        metadata.inputSchema = ensureCustomWebActionRequiredSchema(toolId, metadata.inputSchema);
         return { metadata, sourcePath: metadataPath };
       } catch (error) {
         console.warn(`[ACTION-TOOLS] Failed to parse metadata for ${toolId}:`, error);
@@ -1321,7 +1361,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           normalizedName: normalizeToolName(metadata.name),
           description: metadata.description,
           categories: metadata.categories || ['Web'],
-          inputSchema: metadata.inputSchema,
+          inputSchema: ensureCustomWebActionRequiredSchema(toolId, metadata.inputSchema),
           outputSchema: metadata.outputSchema,
           type: 'script',
           ...(Array.isArray(metadata.sampleUtterances)
@@ -1389,7 +1429,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         normalizedName: normalizeToolName(metadata.name),
         description: metadata.description,
         categories: metadata.categories || ['Web'],
-        inputSchema: metadata.inputSchema,
+        inputSchema: ensureCustomWebActionRequiredSchema(toolId, metadata.inputSchema),
         outputSchema: metadata.outputSchema,
         type: 'script',
         ...(Array.isArray(metadata.sampleUtterances)
@@ -1719,7 +1759,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
               typeof record.tool.website === 'string' ? record.tool.website : undefined
             ),
       website: typeof record.tool.website === 'string' ? record.tool.website : undefined,
-      inputSchema: ensureObjectSchema(record.tool.inputSchema),
+      inputSchema: ensureCustomWebActionRequiredSchema(record.id, record.tool.inputSchema),
       outputSchema: record.tool.outputSchema
         ? ensureObjectSchema(record.tool.outputSchema)
         : undefined,
@@ -2846,7 +2886,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       normalizedName,
       description: (incomingTool.description || '').trim(),
       categories: normalizedCategories,
-      inputSchema: ensureObjectSchema(rawInputSchema),
+      inputSchema: ensureCustomWebActionRequiredSchema(
+        existing?.id || incomingTool.id,
+        rawInputSchema
+      ),
       outputSchema: ensureObjectSchema(rawOutputSchema),
       type,
       // Preserve desktopAppleBundleId
@@ -2895,6 +2938,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const tool: StoredToolDefinition = {
       ...record.tool,
       categories: normalizedCategories,
+      inputSchema: ensureCustomWebActionRequiredSchema(record.id, record.tool.inputSchema),
     };
 
     const indexEntry = getToolIndexEntry(record.id || record.tool.id || '');
@@ -2947,6 +2991,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!idCandidate) {
       return null;
     }
+    tool.inputSchema = ensureCustomWebActionRequiredSchema(idCandidate, tool.inputSchema);
 
     const createdAt =
       typeof record.createdAt === 'string' && record.createdAt.trim().length > 0

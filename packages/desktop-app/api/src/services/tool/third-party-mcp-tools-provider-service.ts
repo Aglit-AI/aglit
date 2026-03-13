@@ -18,6 +18,7 @@ import {
   normalizeToolName,
   deriveProviderMetadata,
 } from './tool-provider-types';
+import { resolveMcpProviderBrandingCatalogEntry } from './mcp-provider-branding-catalog';
 
 const DEFAULT_EXTERNAL_CATEGORY = 'Desktop';
 
@@ -110,29 +111,6 @@ const PROVIDER_AUTH_CX_POLICIES: Array<{ key: string; policy: ProviderAuthCxPoli
       adminHint: 'A GitHub org admin may need to approve OAuth app access for the organization.',
     },
   },
-];
-
-const MCP_PROVIDER_BRANDING_HINTS: Array<{
-  keys: string[];
-  displayName: string;
-  website: string;
-}> = [
-  { keys: ['notion'], displayName: 'Notion', website: 'https://www.notion.so' },
-  { keys: ['linear'], displayName: 'Linear', website: 'https://linear.app' },
-  { keys: ['github', 'copilot'], displayName: 'GitHub', website: 'https://github.com' },
-  { keys: ['slack'], displayName: 'Slack', website: 'https://slack.com' },
-  { keys: ['jira'], displayName: 'Jira', website: 'https://www.atlassian.com/software/jira' },
-  {
-    keys: ['confluence'],
-    displayName: 'Confluence',
-    website: 'https://www.atlassian.com/software/confluence',
-  },
-  { keys: ['asana'], displayName: 'Asana', website: 'https://asana.com' },
-  { keys: ['hubspot'], displayName: 'HubSpot', website: 'https://www.hubspot.com' },
-  { keys: ['dropbox'], displayName: 'Dropbox', website: 'https://www.dropbox.com' },
-  { keys: ['box'], displayName: 'Box', website: 'https://www.box.com' },
-  { keys: ['clickup'], displayName: 'ClickUp', website: 'https://clickup.com' },
-  { keys: ['trello'], displayName: 'Trello', website: 'https://trello.com' },
 ];
 
 const DISPLAY_NAME_ACRONYMS = new Set([
@@ -320,17 +298,18 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     website?: string;
     appIcon?: string;
   } {
-    const haystack =
-      `${provider.id || ''} ${provider.name || ''} ${provider.url || ''} ${provider.description || ''}`.toLowerCase();
-    for (const branding of MCP_PROVIDER_BRANDING_HINTS) {
-      if (branding.keys.some(key => haystack.includes(key))) {
-        const appIcon = resolveWebsiteFaviconUrl(branding.website) || undefined;
-        return {
-          displayName: branding.displayName,
-          website: branding.website,
-          ...(appIcon ? { appIcon } : {}),
-        };
-      }
+    const catalogEntry = resolveMcpProviderBrandingCatalogEntry({
+      endpoint: provider.url,
+      providerId: provider.id,
+      providerName: provider.name,
+      description: provider.description,
+    });
+    if (catalogEntry) {
+      return {
+        displayName: catalogEntry.displayName,
+        website: catalogEntry.website,
+        appIcon: catalogEntry.iconUrl,
+      };
     }
 
     const inferredName = this.humanizeDisplayNameToken(provider.name || provider.id || 'MCP');

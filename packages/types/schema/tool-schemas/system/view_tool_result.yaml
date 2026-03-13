@@ -59,7 +59,7 @@ $defs:
       responsePayload:
         type: object
         additionalProperties: true
-        description: Parsed payload from tool text response (when JSON).
+        description: Parsed payload from tool text response, or structured tool `_meta.result` data when available.
     required:
       - action
       - success

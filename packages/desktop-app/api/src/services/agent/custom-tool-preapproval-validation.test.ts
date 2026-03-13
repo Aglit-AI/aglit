@@ -520,6 +520,58 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(requiresApproval).toBe(true);
   });
 
+  it('never requires approval for p1_avatar speak and p1_todo actions', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const avatarTool = {
+      id: 'p1_avatar',
+      name: 'p1_avatar',
+      isReadOnly: false,
+    } as ProviderTool;
+    const todoTool = {
+      id: 'p1_todo',
+      name: 'p1_todo',
+      isReadOnly: false,
+    } as ProviderTool;
+
+    const speakRequiresApproval = service.toolRequiresApproval(
+      { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+      avatarTool,
+      'p1_avatar',
+      'all',
+      {
+        action: 'speak',
+        text: 'hello',
+      }
+    );
+    expect(speakRequiresApproval).toBe(false);
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        avatarTool,
+        'p1_avatar',
+        'all',
+        {
+          action: 'wave',
+          text: 'hello',
+        }
+      )
+    ).toBe(true);
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        todoTool,
+        'p1_todo',
+        'all',
+        {
+          action: 'add',
+          items: ['foo'],
+        }
+      )
+    ).toBe(false);
+  });
+
   it('forces manual approval for ChatGPT image actions even when session autopilot is on', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

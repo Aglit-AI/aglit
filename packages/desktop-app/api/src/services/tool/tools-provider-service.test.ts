@@ -526,5 +526,37 @@ describe('ToolsProviderService Integration', () => {
         })
       );
     });
+
+    it('prioritizes Slack custom web tool for Slack-style business queries', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_web_slack',
+          tool: {
+            id: 'custom_web_slack',
+            name: 'Slack',
+            description: 'Open workspaces, channels, and search Slack',
+            categories: ['Web', 'Business', 'Messaging'],
+            sampleUtterances: [{ utterance: 'search slack for incident updates' }],
+          },
+        },
+        {
+          id: 'custom_web_google',
+          tool: {
+            id: 'custom_web_google',
+            name: 'Google',
+            description: 'General web search',
+            categories: ['Web', 'Search'],
+            sampleUtterances: [{ utterance: 'search google for updates' }],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools(
+        'check slack for incident updates',
+        5
+      );
+      expect(recommendations.length).toBeGreaterThan(0);
+      expect(recommendations[0]).toEqual(expect.objectContaining({ id: 'custom_web_slack' }));
+    });
   });
 });

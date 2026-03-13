@@ -551,7 +551,11 @@ function formatRecommendedCustomToolsForSystemPrompt(
       return `${t.id}${actionSuffix}${readOnlySuffix}: ${t.description}`;
     })
     .join('; ');
-  return `Custom Tools: ${toolList}. Use p1_custom invoke.`;
+  return (
+    `Custom Tools: ${toolList}. ` +
+    'Use p1_custom invoke first for matching tasks. ' +
+    'If a referenced custom tool is unavailable, continue with p1_browser web control for the same goal.'
+  );
 }
 
 /**
@@ -822,6 +826,8 @@ export function buildSystemPromptWithAssets(
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
   const appToolDiscoveryGuidance = 'App tools appear only when the app is installed.';
+  const customToolRoutingGuidance =
+    'CUSTOM TOOL ROUTING: For app/site tasks (for example Slack, Notion, Linear), prefer matching custom_web tools first via p1_custom invoke. If no matching custom tool exists, or p1_custom returns INVALID_TOOL_REFERENCE, continue with p1_browser web control for the same target instead of stopping.';
   const rootCodingToolGuidance =
     'CODING TASKS: For debugging, bug fixes, refactors, and repository code changes, use p1_code first. Use p1_terminal and p1_file mainly for lightweight inspection/proof or when p1_code is unavailable/fails. If p1_code fails with one provider, retry via another coding provider (Claude Code, Codex, Gemini CLI) before falling back. Never launch p1_code without a concrete task. If all coding providers fail launch/auth/startup (or exit before accepting the task), switch to direct implementation with p1_file write/update and use p1_terminal for verification instead of stopping at diagnosis. If instruction files exist in the target directory, follow them case-insensitively: always AGENTS.md, plus provider-specific guidance (CODEX.md for Codex, GEMINI.md for Gemini, CLAUDE.md for Claude, QWEN.md for Qwen). If AGENTS.md exists in the target repo, implementation work MUST be delegated via p1_code (not direct implementation through non-coding tools, unless p1_code is unavailable). For delegated coding runs, prefer p1_chat send_message (create-chat delegation) with focus=true so the delegated session opens and stays visible. For requests to create/fix/extend tools or actions, start with a p1_code implementation pass before runtime tool invocation/validation. STRICT ORDER: for tool/action repair or setup tasks, run p1_code first, then build/typecheck/tests, then run p1_custom/p1_browser validation. Do not begin with p1_custom invoke unless the user explicitly asked to only execute without code changes. When launching p1_code, use an absolute projectPath (no ~ shorthand). If the user explicitly asks whether p1_code was used, include a direct yes/no and list the exact tool calls used.';
   const rootTestingAndProofGuidance =
@@ -910,6 +916,7 @@ export function buildSystemPromptWithAssets(
     parts.push(rootTaskSessionPropagationGuidance);
   }
   parts.push(appToolDiscoveryGuidance);
+  parts.push(customToolRoutingGuidance);
   if (isRootAgent) {
     parts.push(AUDIO_CLIP_WORKFLOW_GUIDANCE);
     parts.push(ARTICLE_TO_CREATIVE_GUIDANCE);

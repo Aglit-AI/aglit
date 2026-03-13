@@ -100,7 +100,7 @@ export class CodeTool extends BaseTool {
       );
     }
 
-    const oneshot = parsed.oneshot === true;
+    const oneshot = parsed.oneshot !== false;
     const task = typeof parsed.task === 'string' ? parsed.task.trim() : '';
     if (oneshot && task.length === 0) {
       return this.createErrorResult('task is required when oneshot=true.', { windowId: 'system' });

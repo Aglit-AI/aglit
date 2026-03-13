@@ -56,6 +56,7 @@ const formatRecommendedCustomToolsSnippet = (tools: RecommendedTool[]): string =
   const lines = [
     '[RECOMMENDED_CUSTOM_TOOLS]',
     'Prioritize these custom tools before generic browser steps:',
+    'If a recommended custom tool is unavailable, continue with p1_browser for the same website/app flow.',
   ];
   for (const tool of tools.slice(0, 5)) {
     const id = typeof tool.id === 'string' ? tool.id.trim() : '';

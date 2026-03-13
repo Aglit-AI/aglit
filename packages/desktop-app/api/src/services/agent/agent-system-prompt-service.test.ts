@@ -128,6 +128,19 @@ describe('agent system prompt tool approval guidance', () => {
     );
   });
 
+  it('instructs agents to prefer custom web tools first and fallback to browser control', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('CUSTOM TOOL ROUTING');
+    expect(prompt).toContain('prefer matching custom_web tools first via p1_custom invoke');
+    expect(prompt).toContain('continue with p1_browser web control');
+  });
+
   it('instructs tool-result inspection via p1_system view_tool_result instead of p1_file view on tool-use json', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
