@@ -131,14 +131,26 @@ export const buildExecuteToolsChildren = (
       continue;
     }
 
-    const nestedArgs =
-      nested?.parameters && typeof nested.parameters === 'object'
+    const nestedTopLevelArgs = Object.fromEntries(
+      Object.entries(nested ?? {}).filter(
+        ([key]) =>
+          key !== 'toolName' &&
+          key !== 'parameters' &&
+          key !== 'toolExecutionId' &&
+          key !== 'tool_execution_id'
+      )
+    );
+    const nestedArgs = {
+      ...nestedTopLevelArgs,
+      ...(nested?.parameters && typeof nested.parameters === 'object'
         ? (nested.parameters as Record<string, unknown>)
-        : {};
+        : {}),
+    };
     const nestedExecutionId =
       typeof nested?.toolExecutionId === 'string' && nested.toolExecutionId.trim().length > 0
         ? nested.toolExecutionId.trim()
-        : typeof nested?.tool_execution_id === 'string' && nested.tool_execution_id.trim().length > 0
+        : typeof nested?.tool_execution_id === 'string' &&
+            nested.tool_execution_id.trim().length > 0
           ? nested.tool_execution_id.trim()
           : null;
 

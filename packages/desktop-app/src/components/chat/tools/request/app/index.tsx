@@ -5,10 +5,12 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Bell, Calendar, Image, Mail, StickyNote, Users } from 'lucide-react';
+import { Bell, Calendar, Mail, StickyNote, Users } from 'lucide-react';
 
+import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../../shared/SecureMedia';
 import { BaseRequestPreview } from '../../components/BaseToolPreview';
-import { ToolRequestProps } from '../../shared';
+import { ToolRequestProps, extractTypedOutput } from '../../shared';
 
 const formatDateRange = (start?: string, end?: string, notSet?: string) => {
   if (start && end) return `${start} - ${end}`;
@@ -18,6 +20,48 @@ const formatDateRange = (start?: string, end?: string, notSet?: string) => {
 const formatList = (value?: string[] | string) => {
   if (Array.isArray(value)) return value.filter(Boolean).join(', ');
   return value || '';
+};
+
+const toLocalFilePreviewUrl = (path: string): string | null => {
+  const trimmed = path.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith('/')) {
+    return `file://${trimmed}`;
+  }
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return `file:///${trimmed.replace(/\\/g, '/')}`;
+  }
+  return null;
+};
+
+const resolvePhotoPreviewUrl = (photo: {
+  thumbnailAssetUrl?: string;
+  assetUrl?: string;
+  thumbnailFilePath?: string;
+  filePath?: string;
+  path?: string;
+  photoPath?: string;
+}): string | null => {
+  const resolved = resolveSessionAssetSrc([
+    photo.thumbnailAssetUrl,
+    photo.assetUrl,
+    photo.thumbnailFilePath,
+    photo.filePath,
+    photo.path,
+    photo.photoPath,
+  ]);
+  if (resolved) {
+    return resolved;
+  }
+
+  return (
+    toLocalFilePreviewUrl(photo.thumbnailFilePath ?? '') ??
+    toLocalFilePreviewUrl(photo.filePath ?? '') ??
+    toLocalFilePreviewUrl(photo.path ?? '') ??
+    toLocalFilePreviewUrl(photo.photoPath ?? '')
+  );
 };
 
 const TagList = ({ items }: { items: string[] }) => {
@@ -347,31 +391,38 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
 ContactsRequest.displayName = 'ContactsRequest';
 
 // Office app: photos
-export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
+export const PhotosRequest = memo(({ args, result, _meta }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
-  const action = args.action as string;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  const limit =
-    typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
+  const albumName = typeof args.albumName === 'string' ? args.albumName : undefined;
   const exportPath = args.exportPath as string | undefined;
+  const requestResult = extractTypedOutput<{
+    photos?: Array<{
+      id?: string;
+      filename?: string;
+      name?: string;
+      title?: string;
+      assetUrl?: string;
+      thumbnailAssetUrl?: string;
+      filePath?: string;
+      thumbnailFilePath?: string;
+      path?: string;
+      photoPath?: string;
+      date?: string;
+    }>;
+  }>(result, _meta);
+  const previewPhotos = Array.isArray(requestResult?.photos)
+    ? requestResult.photos.slice(0, 8)
+    : [];
   return (
-    <div className="space-y-1.5">
-      <BaseRequestPreview
-        icon={<Image size={12} className="text-pink-400" />}
-        title={t('toolRequest.photosAction', { action: action || 'View' })}
-        reason={reason}
-      />
-      <div className="rounded border border-pink-500/20 bg-slate-900/70 p-2">
+    <div className="space-y-2">
+      {(albumName || exportPath) && (
         <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-xs font-semibold text-slate-100">
-            {args.albumName ? (args.albumName as string) : t('toolRequest.allPhotos')}
-          </div>
+          {albumName ? (
+            <div className="truncate text-xs font-semibold text-slate-100">{albumName}</div>
+          ) : (
+            <div />
+          )}
           <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-300">
-            {limit && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5">
-                {t('toolRequest.labels.limit')}: {limit}
-              </span>
-            )}
             {exportPath && (
               <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">
                 {t('common.export')}
@@ -379,22 +430,38 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
             )}
           </div>
         </div>
-        <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:grid-cols-4">
-          {['from-pink-500/20', 'from-amber-500/20', 'from-sky-500/20', 'from-emerald-500/20'].map(
-            (tone, index) => (
+      )}
+      {previewPhotos.length > 0 && (
+        <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1">
+          {previewPhotos.map((photo, index) => {
+            const label = photo.filename || photo.name || photo.title || t('toolRequest.photo');
+            const previewUrl = resolvePhotoPreviewUrl(photo);
+            return (
               <div
-                key={`${tone}-${index}`}
-                className={`aspect-[4/3] rounded border border-slate-700/60 bg-gradient-to-br ${tone} via-slate-900/70 to-slate-950/80`}
-              />
-            )
-          )}
+                key={`${photo.id || photo.filename || photo.filePath || index}`}
+                className="w-32 shrink-0"
+              >
+                {previewUrl ? (
+                  <SecureImage
+                    src={previewUrl}
+                    alt={label}
+                    className="h-24 w-full rounded object-cover bg-slate-900"
+                  />
+                ) : null}
+                <div className="space-y-0.5 px-0.5 py-1 text-[11px] text-slate-300">
+                  <div className="truncate font-semibold text-slate-100">{label}</div>
+                  {photo.date ? <div className="truncate text-slate-400">{photo.date}</div> : null}
+                </div>
+              </div>
+            );
+          })}
         </div>
-        {exportPath && (
-          <div className="mt-1.5 rounded border border-pink-400/20 bg-slate-950/70 p-2 text-[10px] text-slate-300">
-            {t('common.exportTo')}: {exportPath}
-          </div>
-        )}
-      </div>
+      )}
+      {exportPath && (
+        <div className="rounded bg-slate-950/70 p-2 text-[10px] text-slate-300">
+          {t('common.exportTo')}: {exportPath}
+        </div>
+      )}
     </div>
   );
 });

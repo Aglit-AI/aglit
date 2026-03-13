@@ -459,6 +459,7 @@ function FormattedToolRequestAndResponseComponent({
       normalizedToolId,
       args: argsRecord,
       metadata: previewMeta,
+      executionId: typeof execution.id === 'string' ? execution.id : null,
       streams: liveStreams,
       resolveStreamById,
     });
@@ -2125,23 +2126,24 @@ function FormattedToolRequestAndResponseComponent({
             ) : (
               <ContactsRequest args={resolvedArgs} />
             );
-          case 'photos':
-            return showResponse ? (
-              <PhotosResponse
-                args={resolvedArgs}
-                result={result}
-                isError={execution.isError}
-                _meta={previewMeta}
-              />
-            ) : (
-              <PhotosRequest args={resolvedArgs} />
-            );
           default:
             return showResponse ? fallbackResponse : fallbackRequest;
         }
       }
       return showResponse ? fallbackResponse : fallbackRequest;
     }
+
+    case 'p1_photos':
+      return showResponse ? (
+        <PhotosResponse
+          args={args}
+          result={result}
+          isError={execution.isError}
+          _meta={previewMeta}
+        />
+      ) : (
+        <PhotosRequest args={args} result={result} _meta={previewMeta} />
+      );
 
     // Custom tool (describe, invoke, get_schema)
     case 'p1_custom': {

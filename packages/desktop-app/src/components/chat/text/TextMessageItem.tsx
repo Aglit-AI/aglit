@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type {
   SessionConversation,
@@ -15,16 +15,14 @@ import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/ses
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
-import { ExecuteToolsChildrenList, ToolExecutionPill } from '../shared/ToolExecutionPill';
+import { ToolExecutionPill } from '../shared/ToolExecutionPill';
 import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
-import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
   buildExecuteToolsChildren,
-  isSystemExecuteToolsTool,
-  resolveExecuteToolsParentId,
   shouldHideToolExecutionPill,
 } from '../shared/toolExecutionPillUtils';
+import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
   doesExecutionMatchPendingApproval,
   resolveToolAppIcon,
@@ -571,43 +569,9 @@ export const MessageItem = memo(function MessageItem({
       return true;
     });
   }, [tools, item.timestamp]);
-  const [expandedExecuteToolsParentId, setExpandedExecuteToolsParentId] = useState<string | null>(
-    null
-  );
-  const expandedExecuteToolsChildren = useMemo(() => {
-    if (!expandedExecuteToolsParentId) {
-      return [] as ToolExecutionRecord[];
-    }
-    const parentIdx = toolDisplayList.findIndex((tool, listIdx) => {
-      if (!tool || !isSystemExecuteToolsTool(tool)) {
-        return false;
-      }
-      const parentId = resolveExecuteToolsParentId(tool, listIdx);
-      return parentId === expandedExecuteToolsParentId;
-    });
-    if (parentIdx < 0) {
-      return [] as ToolExecutionRecord[];
-    }
-    return buildExecuteToolsChildren(toolDisplayList[parentIdx], parentIdx, item.timestamp);
-  }, [expandedExecuteToolsParentId, item.timestamp, toolDisplayList]);
   const previousToolCountRef = useRef<number>(toolDisplayList.length);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
-  useEffect(() => {
-    if (!expandedExecuteToolsParentId) {
-      return;
-    }
-    const stillExists = toolDisplayList.some((tool, listIdx) => {
-      if (!tool || !isSystemExecuteToolsTool(tool)) {
-        return false;
-      }
-      const parentId = resolveExecuteToolsParentId(tool, listIdx);
-      return parentId === expandedExecuteToolsParentId;
-    });
-    if (!stillExists) {
-      setExpandedExecuteToolsParentId(null);
-    }
-  }, [expandedExecuteToolsParentId, toolDisplayList]);
   const handleToolPillWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
     if (event.shiftKey) {
       return;
@@ -831,10 +795,6 @@ export const MessageItem = memo(function MessageItem({
                       toolIdx,
                       item.timestamp
                     );
-                    const isExecuteToolsGroup = executeToolsChildren.length > 0;
-                    const parentExecutionId = resolveExecuteToolsParentId(tool, toolIdx);
-                    const isExecuteToolsExpanded =
-                      isExecuteToolsGroup && expandedExecuteToolsParentId === parentExecutionId;
                     const isApproving = Boolean(
                       approvingToolId &&
                       (tool.toolUseId === approvingToolId || tool.id === approvingToolId)
@@ -847,14 +807,7 @@ export const MessageItem = memo(function MessageItem({
                         pendingToolApproval={pendingToolApproval}
                         isApproving={isApproving}
                         executeToolsChildren={executeToolsChildren}
-                        isExecuteToolsExpanded={isExecuteToolsExpanded}
-                        onToggleExecuteTools={() => {
-                          setExpandedExecuteToolsParentId(current =>
-                            current === parentExecutionId ? null : parentExecutionId
-                          );
-                        }}
                         onToolClick={clickedTool => {
-                          setExpandedExecuteToolsParentId(null);
                           onToolBadgeClick?.(clickedTool);
                         }}
                       />
@@ -913,15 +866,14 @@ export const MessageItem = memo(function MessageItem({
                           </>
                         );
                       })()}
-                      <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
+                      <Loader2
+                        size={12}
+                        className="text-amber-300 animate-spin"
+                        aria-hidden="true"
+                      />
                     </span>
                   )}
                 </div>
-                <ExecuteToolsChildrenList
-                  childTools={expandedExecuteToolsChildren}
-                  allToolsForMatching={toolDisplayList}
-                  onToolClick={onToolBadgeClick}
-                />
               </>
             );
           })()}

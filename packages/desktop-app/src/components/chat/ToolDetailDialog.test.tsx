@@ -55,6 +55,28 @@ jest.mock('./live-stream/ToolLiveStreamPreview', () => ({
   ToolLiveStreamPreview: () => <div>ToolLiveStreamPreview</div>,
 }));
 
+jest.mock('./shared/ToolExecutionPill', () => ({
+  ToolExecutionPill: ({
+    tool,
+    onToolClick,
+  }: {
+    tool: { toolName?: string; displayName?: string };
+    onToolClick?: () => void;
+  }) => (
+    <button type="button" onClick={onToolClick}>
+      {tool.displayName || tool.toolName || 'Tool'}
+    </button>
+  ),
+}));
+
+jest.mock('./shared/ToolPillGlyph', () => ({
+  resolveCoreToolPillGlyph: () => null,
+}));
+
+jest.mock('./shared/ToolPillIcon', () => ({
+  ToolPillIcon: () => <div>ToolPillIcon</div>,
+}));
+
 const renderDialog = async (element: ReactElement) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -112,15 +134,6 @@ describe('ToolDetailDialog', () => {
       />
     );
 
-    const expandButton = Array.from(host.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Expand Details')
-    );
-    expect(expandButton).not.toBeNull();
-
-    await act(async () => {
-      expandButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
     const responseTab = Array.from(host.querySelectorAll('button')).find(button =>
       button.textContent?.includes('Response')
     );
@@ -172,6 +185,77 @@ describe('ToolDetailDialog', () => {
     expect(onClose).toHaveBeenCalled();
     expect(onReject).toHaveBeenCalled();
 
+    await cleanup();
+  });
+
+  it('renders execute_tools batches as child tool details instead of System', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'batch-1',
+            toolName: 'p1_system',
+            displayName: 'System',
+            arguments: {
+              action: 'execute_tools',
+              tools: [
+                {
+                  toolName: 'p1_browser',
+                  action: 'navigate',
+                  url: 'https://example.com',
+                  x_aglit_ai_tool_reason: 'open the source page',
+                },
+                {
+                  toolName: 'p1_terminal',
+                  action: 'type',
+                  text: 'rg approval dialog',
+                  x_aglit_ai_tool_reason: 'inspect approval dialog code',
+                },
+              ],
+            },
+            result: null,
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('2 tools');
+    expect(host.textContent).not.toContain('System: Execute tools');
+    expect(host.textContent).toContain('Browser: open the source page');
+    expect(host.textContent).toContain('Terminal: inspect approval dialog code');
+
+    expect(host.textContent).toContain('Browser: Navigate');
+    expect(host.textContent).toContain('Terminal: Type');
+    expect(host.textContent).toContain('open the source page');
+
+    await cleanup();
+  });
+
+  it('defaults to the live stream preview when a request frame is available', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'tool-with-stream',
+            toolName: 'p1_browser',
+            displayName: 'Browser',
+            arguments: { action: 'click' },
+            result: null,
+          } as any
+        }
+        streamPreview={{
+          frameSrc: 'file:///tmp/request-frame.png',
+          overlay: null,
+          streamLabel: 'Desktop',
+          streamIcon: null,
+          streamId: 'stream-1',
+        }}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('ToolLiveStreamPreview');
     await cleanup();
   });
 });

@@ -4,6 +4,8 @@ import {
   extractReasonFromRecord,
   extractReasonString,
   formatToolReasonText,
+  resolveParallelToolReasonSummariesFromArgs,
+  resolveParallelToolReasonSummaries,
   resolvePendingApprovalRequest,
   resolvePendingToolReason,
   resolveToolReason,
@@ -67,5 +69,73 @@ describe('toolReason utilities', () => {
     expect(resolvePendingApprovalRequest(pending)).toBe(
       'I need to open Chrome to do this. May I proceed?'
     );
+  });
+
+  it('collects child tool reasons for execute_tools approvals', () => {
+    const pending = {
+      tool: {
+        name: 'p1_system',
+        arguments: {
+          action: 'execute_tools',
+          tools: [
+            {
+              toolName: 'p1_browser',
+              x_aglit_ai_tool_reason: 'open the source page',
+              x_aglit_ai_approval_request: 'Can I open the source page?',
+            },
+            {
+              toolName: 'p1_terminal',
+              parameters: {
+                x_aglit_ai_tool_reason: 'run rg over the workspace',
+              },
+            },
+          ],
+        },
+      },
+    } as any;
+
+    expect(resolveParallelToolReasonSummaries(pending)).toEqual([
+      {
+        toolName: 'p1_browser',
+        reason: 'open the source page',
+        approvalRequest: 'Can I open the source page?',
+      },
+      {
+        toolName: 'p1_terminal',
+        reason: 'run rg over the workspace',
+        approvalRequest: null,
+      },
+    ]);
+  });
+
+  it('collects child tool reasons directly from execute_tools args', () => {
+    expect(
+      resolveParallelToolReasonSummariesFromArgs({
+        action: 'execute_tools',
+        tools: [
+          {
+            toolName: 'p1_browser',
+            x_aglit_ai_tool_reason: 'open the source page',
+          },
+          {
+            toolName: 'p1_terminal',
+            parameters: {
+              x_aglit_ai_tool_reason: 'inspect approval dialog code',
+            },
+          },
+        ],
+      })
+    ).toEqual([
+      {
+        toolName: 'p1_browser',
+        reason: 'open the source page',
+        approvalRequest: null,
+      },
+      {
+        toolName: 'p1_terminal',
+        reason: 'inspect approval dialog code',
+        approvalRequest: null,
+      },
+    ]);
   });
 });

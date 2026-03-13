@@ -31,6 +31,21 @@ function formatPath(path: string | undefined): string {
   return path;
 }
 
+function isPreviewableImagePath(path: string | undefined): boolean {
+  if (!path) return false;
+  return /\.(avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(path);
+}
+
+function resolvePreviewImageUrl(path: string | undefined): string | null {
+  if (!path) return null;
+  const resolved = resolveSessionAssetSrc([path]);
+  if (resolved) return resolved;
+  if (path.startsWith('/')) {
+    return `file://${path}`;
+  }
+  return null;
+}
+
 // p1_file_view
 export const FileViewRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
@@ -39,6 +54,9 @@ export const FileViewRequest = memo(({ args }: ToolRequestProps) => {
     typeof args.line_range_start === 'number' ? args.line_range_start : undefined;
   const lineRangeEnd = typeof args.line_range_end === 'number' ? args.line_range_end : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
+  const previewImageUrl = isPreviewableImagePath(filePath)
+    ? resolvePreviewImageUrl(filePath)
+    : null;
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
       <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
@@ -51,6 +69,15 @@ export const FileViewRequest = memo(({ args }: ToolRequestProps) => {
       {filePath && (
         <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
           {filePath}
+        </div>
+      )}
+      {previewImageUrl && (
+        <div className="overflow-hidden rounded border border-slate-800 bg-slate-950/70">
+          <SecureImage
+            src={previewImageUrl}
+            alt={filePath ?? t('toolRequest.viewFile')}
+            className="h-auto max-h-[160px] w-full object-contain bg-slate-900"
+          />
         </div>
       )}
       <KeyValueGrid
@@ -199,12 +226,7 @@ export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const query = typeof args.query === 'string' ? args.query : undefined;
-  // Resolve image URL for preview - try session asset path first, then local file path
-  let imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
-  // For local file paths (absolute paths), create a file:// URL in Electron
-  if (!imageUrl && filePath?.startsWith('/')) {
-    imageUrl = `file://${filePath}`;
-  }
+  const imageUrl = resolvePreviewImageUrl(filePath);
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-1.5">
       <div className="flex flex-wrap items-center gap-1 text-slate-200">
@@ -230,10 +252,7 @@ FileImageAnalyzeRequest.displayName = 'FileImageAnalyzeRequest';
 export const FileImageToTextRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  let imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
-  if (!imageUrl && filePath?.startsWith('/')) {
-    imageUrl = `file://${filePath}`;
-  }
+  const imageUrl = resolvePreviewImageUrl(filePath);
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-1.5">
       <div className="flex flex-wrap items-center gap-1 text-slate-200">

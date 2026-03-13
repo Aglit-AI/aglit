@@ -7,12 +7,56 @@ import { memo } from 'react';
 
 import { Bell, Calendar, Image, Mail, StickyNote, Users } from 'lucide-react';
 
+import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../../shared/SecureMedia';
 import { BaseResponsePreview } from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 const formatDateRange = (start?: string, end?: string) => {
   if (start && end) return `${start} - ${end}`;
   return start || end || '';
+};
+
+const toLocalFilePreviewUrl = (path: string): string | null => {
+  const trimmed = path.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith('/')) {
+    return `file://${trimmed}`;
+  }
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return `file:///${trimmed.replace(/\\/g, '/')}`;
+  }
+  return null;
+};
+
+const resolvePhotoPreviewUrl = (photo: {
+  thumbnailAssetUrl?: string;
+  assetUrl?: string;
+  thumbnailFilePath?: string;
+  filePath?: string;
+  path?: string;
+  photoPath?: string;
+}): string | null => {
+  const resolved = resolveSessionAssetSrc([
+    photo.thumbnailAssetUrl,
+    photo.assetUrl,
+    photo.thumbnailFilePath,
+    photo.filePath,
+    photo.path,
+    photo.photoPath,
+  ]);
+  if (resolved) {
+    return resolved;
+  }
+
+  return (
+    toLocalFilePreviewUrl(photo.thumbnailFilePath ?? '') ??
+    toLocalFilePreviewUrl(photo.filePath ?? '') ??
+    toLocalFilePreviewUrl(photo.path ?? '') ??
+    toLocalFilePreviewUrl(photo.photoPath ?? '')
+  );
 };
 
 // Office app: calendar
@@ -350,9 +394,17 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
     photos?: Array<{
       id?: string;
       filename?: string;
+      name?: string;
+      title?: string;
       date?: string;
       width?: number;
       height?: number;
+      assetUrl?: string;
+      thumbnailAssetUrl?: string;
+      filePath?: string;
+      thumbnailFilePath?: string;
+      path?: string;
+      photoPath?: string;
     }>;
     message?: string;
     success?: boolean;
@@ -407,18 +459,35 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
         </div>
       )}
       {previewPhotos.length > 0 && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {previewPhotos.map((photo, index) => (
-            <div
-              key={`${photo.id || photo.filename || index}`}
-              className="aspect-[4/3] rounded border border-slate-700/60 bg-gradient-to-br from-pink-500/20 via-slate-900/70 to-slate-950/80 p-2 text-[11px] text-slate-300"
-            >
-              <div className="font-semibold text-slate-100">
-                {photo.filename || t('toolResponse.photo')}
-              </div>
-              {photo.date && <div className="text-slate-400">{photo.date}</div>}
-            </div>
-          ))}
+        <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1">
+          {previewPhotos.map((photo, index) =>
+            (() => {
+              const previewUrl = resolvePhotoPreviewUrl(photo);
+              const label = photo.filename || photo.name || photo.title || t('toolResponse.photo');
+              return (
+                <div
+                  key={`${photo.id || photo.filename || photo.filePath || index}`}
+                  className="w-32 shrink-0"
+                >
+                  {previewUrl ? (
+                    <SecureImage
+                      src={previewUrl}
+                      alt={label}
+                      className="h-24 w-full rounded object-cover bg-slate-900"
+                    />
+                  ) : (
+                    <div className="flex h-24 w-full items-end rounded bg-gradient-to-br from-pink-500/20 via-slate-900/70 to-slate-950/80 p-2 text-[11px] text-slate-300">
+                      <div className="font-semibold text-slate-100">{label}</div>
+                    </div>
+                  )}
+                  <div className="space-y-0.5 px-0.5 py-1 text-[11px] text-slate-300">
+                    <div className="truncate font-semibold text-slate-100">{label}</div>
+                    {photo.date && <div className="truncate text-slate-400">{photo.date}</div>}
+                  </div>
+                </div>
+              );
+            })()
+          )}
         </div>
       )}
     </BaseResponsePreview>

@@ -2,10 +2,8 @@ import React from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { deriveToolIcon } from '@aglit-ai/types';
-import { AlertCircle, ChevronDown, ChevronUp, Clock, Loader2 } from 'lucide-react';
+import { AlertCircle, Clock, Loader2 } from 'lucide-react';
 
-import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
-import { ToolPillIcon } from './ToolPillIcon';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import {
   doesExecutionMatchPendingApproval,
@@ -13,6 +11,8 @@ import {
   resolveToolDisplayName,
   resolveToolOperationLabel,
 } from '../utils/toolDisplay';
+import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
+import { ToolPillIcon } from './ToolPillIcon';
 import { findExecuteToolsChildMatch } from './toolExecutionPillUtils';
 
 type ToolExecutionPillVisualState = {
@@ -26,8 +26,6 @@ type ToolExecutionPillProps = {
   pendingToolApproval?: SessionPausedAction | null;
   isApproving?: boolean;
   executeToolsChildren?: ToolExecutionRecord[];
-  isExecuteToolsExpanded?: boolean;
-  onToggleExecuteTools?: () => void;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   visualState?: ToolExecutionPillVisualState;
   maxLabelLength?: number;
@@ -39,8 +37,6 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   pendingToolApproval,
   isApproving = false,
   executeToolsChildren = [],
-  isExecuteToolsExpanded = false,
-  onToggleExecuteTools,
   onToolClick,
   visualState,
   maxLabelLength = 32,
@@ -57,7 +53,9 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
     pendingToolApproval?.status === 'pending';
   const pendingContextForDisplay =
     isPendingApproval || usePendingBrowserContext ? pendingToolApproval : null;
-  const displayName = String(resolveToolDisplayName(tool, pendingContextForDisplay) || normalizedToolId);
+  const displayName = String(
+    resolveToolDisplayName(tool, pendingContextForDisplay) || normalizedToolId
+  );
   const operationLabel = resolveToolOperationLabel(tool);
   const isExecuteToolsGroup = executeToolsChildren.length > 0;
   const toolLabel = isExecuteToolsGroup
@@ -65,13 +63,17 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
     : operationLabel
       ? `${displayName}: ${operationLabel}`
       : displayName;
-  const coreToolGlyph = resolveCoreToolPillGlyph(normalizedToolId, 'h-3.5 w-3.5 shrink-0 text-white');
+  const coreToolGlyph = resolveCoreToolPillGlyph(
+    normalizedToolId,
+    'h-3.5 w-3.5 shrink-0 text-white'
+  );
   const toolIcon = resolveToolAppIcon(tool, pendingContextForDisplay);
 
   const executionStatus = tool.toolExecutionContext?.status;
   const isExecutionPending = executionStatus === 'pending' || executionStatus === 'executing';
   const isApprovalPending = tool.approvalStatus === 'pending';
-  const showLoadingState = isPendingApproval || isApproving || isExecutionPending || isApprovalPending;
+  const showLoadingState =
+    isPendingApproval || isApproving || isExecutionPending || isApprovalPending;
 
   const pillClass = visualState?.isError
     ? 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-red-500/60 bg-red-500/10 px-2.5 py-1 text-xs text-red-200 transition'
@@ -97,21 +99,32 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
         <span className="flex items-center">
           <span className="flex -space-x-1.5">
             {executeToolsChildren.slice(0, 5).map((childTool, childIdx) => {
-              const childToolId = String(childTool.toolId || childTool.toolName || `tool-${childIdx}`);
-              const childGlyph = resolveCoreToolPillGlyph(childToolId, 'h-3 w-3 shrink-0 text-white');
+              const childToolId = String(
+                childTool.toolId || childTool.toolName || `tool-${childIdx}`
+              );
+              const childGlyph = resolveCoreToolPillGlyph(
+                childToolId,
+                'h-3 w-3 shrink-0 text-white'
+              );
               const childIcon = resolveToolAppIcon(childTool, null) || deriveToolIcon(childToolId);
               return (
                 <span
                   key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIndex}-${childToolId}-${childIdx}`}
                   className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-700/70 bg-slate-900/85"
                 >
-                  {childGlyph ? childGlyph : childIcon ? <ToolPillIcon src={childIcon} className="rounded-sm" /> : null}
+                  {childGlyph ? (
+                    childGlyph
+                  ) : childIcon ? (
+                    <ToolPillIcon src={childIcon} className="rounded-sm" />
+                  ) : null}
                 </span>
               );
             })}
           </span>
           {executeToolsChildren.length > 5 && (
-            <span className="ml-1 text-[10px] text-cyan-200">+{executeToolsChildren.length - 5}</span>
+            <span className="ml-1 text-[10px] text-cyan-200">
+              +{executeToolsChildren.length - 5}
+            </span>
           )}
         </span>
       ) : coreToolGlyph ? (
@@ -124,13 +137,11 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
           ? `${toolLabel.slice(0, Math.max(maxLabelLength - 3, 0))}...`
           : toolLabel}
       </span>
-      {isExecuteToolsGroup &&
-        (isExecuteToolsExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
       {statusIcon}
     </>
   );
 
-  const isInteractive = isExecuteToolsGroup || typeof onToolClick === 'function';
+  const isInteractive = typeof onToolClick === 'function';
 
   if (!isInteractive) {
     return <span className={pillClass}>{content}</span>;
@@ -142,10 +153,6 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
       className={pillClass}
       onClick={event => {
         event.stopPropagation();
-        if (isExecuteToolsGroup) {
-          onToggleExecuteTools?.();
-          return;
-        }
         onToolClick?.(tool);
       }}
       onKeyDown={event => {
@@ -176,18 +183,29 @@ export const ExecuteToolsChildrenList: React.FC<ExecuteToolsChildrenListProps> =
 
   return (
     <div className="mt-2 rounded-xl border border-cyan-500/30 bg-slate-950/80 p-2">
-      <div className="mb-1.5 text-[10px] uppercase tracking-wide text-cyan-200/90">Tools in batch</div>
+      <div className="mb-1.5 text-[10px] uppercase tracking-wide text-cyan-200/90">
+        Tools in batch
+      </div>
       <div className="flex flex-wrap gap-1.5">
         {childTools.map((childTool, childIdx) => {
           const childToolId = String(childTool.toolId || childTool.toolName || `tool-${childIdx}`);
           const childDisplayName = String(resolveToolDisplayName(childTool, null) || childToolId);
           const childOperation = resolveToolOperationLabel(childTool);
-          const childLabel = childOperation ? `${childDisplayName}: ${childOperation}` : childDisplayName;
-          const childGlyph = resolveCoreToolPillGlyph(childToolId, 'h-3.5 w-3.5 shrink-0 text-white');
+          const childLabel = childOperation
+            ? `${childDisplayName}: ${childOperation}`
+            : childDisplayName;
+          const childGlyph = resolveCoreToolPillGlyph(
+            childToolId,
+            'h-3.5 w-3.5 shrink-0 text-white'
+          );
           const childIcon = resolveToolAppIcon(childTool, null) || deriveToolIcon(childToolId);
           const childContent = (
             <>
-              {childGlyph ? childGlyph : childIcon ? <ToolPillIcon src={childIcon} className="rounded-sm" /> : null}
+              {childGlyph ? (
+                childGlyph
+              ) : childIcon ? (
+                <ToolPillIcon src={childIcon} className="rounded-sm" />
+              ) : null}
               <span className="font-medium">
                 {childLabel.length > maxLabelLength
                   ? `${childLabel.slice(0, Math.max(maxLabelLength - 3, 0))}...`

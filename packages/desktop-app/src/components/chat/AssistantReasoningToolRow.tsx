@@ -13,10 +13,9 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
-import { ExecuteToolsChildrenList, ToolExecutionPill } from './shared/ToolExecutionPill';
+import { ToolExecutionPill } from './shared/ToolExecutionPill';
 import {
   buildExecuteToolsChildren,
-  resolveExecuteToolsParentId,
   shouldHideToolExecutionPill,
 } from './shared/toolExecutionPillUtils';
 
@@ -90,7 +89,6 @@ type AssistantReasoningToolRowProps = {
   row: ToolSegment;
   timestampLabel: string;
   liveStreams: LiveStream[];
-  allToolsForMatching?: ToolExecutionRecord[];
   resolveStreamById?: (streamId: string) => LiveStream | null;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
@@ -104,7 +102,6 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   row,
   timestampLabel,
   liveStreams,
-  allToolsForMatching,
   resolveStreamById,
   onToolClick,
   onStreamPreviewClick,
@@ -115,21 +112,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     () => buildExecuteToolsChildren(row.tool, 0, row.timestamp),
     [row.tool, row.timestamp]
   );
-  const executeToolsParentId = useMemo(() => resolveExecuteToolsParentId(row.tool, 0), [row.tool]);
-  const [expandedExecuteToolsParentId, setExpandedExecuteToolsParentId] = useState<string | null>(
-    null
-  );
-  const isExecuteToolsExpanded =
-    executeToolsChildren.length > 0 && expandedExecuteToolsParentId === executeToolsParentId;
   const hideToolPill = shouldHideToolExecutionPill(row.tool);
-  useEffect(() => {
-    if (executeToolsChildren.length > 0) {
-      return;
-    }
-    if (expandedExecuteToolsParentId) {
-      setExpandedExecuteToolsParentId(null);
-    }
-  }, [executeToolsChildren.length, expandedExecuteToolsParentId]);
 
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);
@@ -226,23 +209,8 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
               pendingToolApproval={pendingToolApproval}
               isApproving={Boolean(isApproving)}
               executeToolsChildren={executeToolsChildren}
-              isExecuteToolsExpanded={isExecuteToolsExpanded}
-              onToggleExecuteTools={() => {
-                setExpandedExecuteToolsParentId(current =>
-                  current === executeToolsParentId ? null : executeToolsParentId
-                );
-              }}
               onToolClick={onToolClick}
               visualState={{ isError: row.isError, timedOut: row.timedOut }}
-            />
-            <ExecuteToolsChildrenList
-              childTools={isExecuteToolsExpanded ? executeToolsChildren : []}
-              allToolsForMatching={
-                Array.isArray(allToolsForMatching) && allToolsForMatching.length > 0
-                  ? allToolsForMatching
-                  : [row.tool]
-              }
-              onToolClick={onToolClick}
             />
           </div>
         )}

@@ -56,6 +56,7 @@ function getComputerToolCategory(toolName: string): ComputerToolCategory | null 
   if (lowerName.startsWith('p1_browser') || lowerName.includes('browser')) return 'browser';
   if (lowerName.startsWith('p1_desktop') || lowerName.includes('desktop')) return 'desktop';
   if (lowerName.startsWith('p1_file') || lowerName.includes('file')) return 'app';
+  if (lowerName.startsWith('p1_photos')) return 'app';
   if (lowerName.startsWith('p1_office') || lowerName.includes('app_')) return 'app';
   return null;
 }

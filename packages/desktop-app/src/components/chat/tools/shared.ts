@@ -6,6 +6,9 @@
 export interface ToolRequestProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   args: Record<string, any>;
+  result?: unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  _meta?: Record<string, any>;
 }
 
 /** Common props for tool response previews */

@@ -4,7 +4,6 @@ import * as path from 'path';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tool-response-size';
 import { prepareImageAttachment } from '../../common/capture-analysis-helper';
 import {
   createTextAssetEventMetadata,
@@ -221,19 +220,9 @@ export class ViewFileTool {
           };
         }
 
-        const maxContentLength =
-          context?.maxToolResponseSize === null
-            ? Infinity
-            : (context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE);
         const contentLength = extractedText.length;
-        const isTruncated = contentLength > maxContentLength;
-        let finalDisplayContent = isTruncated
-          ? extractedText.substring(0, maxContentLength)
-          : extractedText;
-
-        if (isTruncated) {
-          finalDisplayContent += `\n\n[TRUNCATED: Showing ${finalDisplayContent.length.toLocaleString()} of ${contentLength.toLocaleString()} characters from extracted PDF text.]`;
-        }
+        const isTruncated = false;
+        const finalDisplayContent = extractedText;
 
         return {
           content: [
@@ -268,7 +257,7 @@ export class ViewFileTool {
                 fileSize: stats.size,
                 contentLength,
                 isTruncated,
-                displayLength: finalDisplayContent.length,
+                displayLength: contentLength,
                 sessionReadPath,
                 sessionReadLinkType,
               },
@@ -468,24 +457,9 @@ export class ViewFileTool {
         displayContent = selectedLines.join('\n');
       }
 
-      // Use maxToolResponseSize from context if available, otherwise use default (20KB)
-      // null means no limit
-      const maxContentLength =
-        context?.maxToolResponseSize === null
-          ? Infinity
-          : (context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE);
       const contentLength = displayContent.length;
-      const isTruncated = contentLength > maxContentLength;
-      let finalDisplayContent = isTruncated
-        ? displayContent.substring(0, maxContentLength)
-        : displayContent;
-
-      // Add truncation hint if content was truncated
-      if (isTruncated) {
-        const totalLines = displayContent.split('\n').length;
-        const displayedLines = finalDisplayContent.split('\n').length;
-        finalDisplayContent += `\n\n[TRUNCATED: Showing ${finalDisplayContent.length.toLocaleString()} of ${contentLength.toLocaleString()} characters (~${displayedLines} of ${totalLines} lines). Use line_range_start/line_range_end to read specific sections.]`;
-      }
+      const isTruncated = false;
+      const finalDisplayContent = displayContent;
 
       const formatHint = inferTextFormatFromPath(absolutePath);
 
@@ -524,7 +498,7 @@ export class ViewFileTool {
               suppressLiveStreamRender: true,
               contentLength,
               isTruncated,
-              displayLength: finalDisplayContent.length,
+              displayLength: contentLength,
               fileSize: stats.size,
               sessionReadPath,
               sessionReadLinkType,
@@ -538,7 +512,7 @@ export class ViewFileTool {
       };
 
       console.log(
-        `✅ [ViewFileTool:${executionId}] Viewed ${contentLength} characters from ${absolutePath}${isTruncated ? ' (truncated)' : ''}`
+        `✅ [ViewFileTool:${executionId}] Viewed ${contentLength} characters from ${absolutePath}`
       );
 
       // Open file in IDE if requested
