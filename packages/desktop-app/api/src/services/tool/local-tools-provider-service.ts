@@ -2248,6 +2248,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       if (toolId === 'custom_web_threads') {
         setIfMissing('THREADS_GRAPH_ACCESS_TOKEN', oauth.accessToken);
       }
+      return;
+    }
+
+    if (oauth.providerId === 'linkedin') {
+      // Keep tokens write-only in env and never emit them in tool output.
+      setIfMissing('LINKEDIN_ACCESS_TOKEN', oauth.accessToken);
+      setIfMissing('AGLIT_LINKEDIN_ACCESS_TOKEN', oauth.accessToken);
     }
   }
 

@@ -6,6 +6,7 @@ import {
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
 import { FacebookOAuthProvider } from '../services/tool/auth/facebook-oauth-provider';
+import { LinkedInOAuthProvider } from '../services/tool/auth/linkedin-oauth-provider';
 import { ToolMetricsService } from '../services/tool/tool-metrics-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import {
@@ -24,11 +25,16 @@ export interface UserToolsRouterDependencies {
 export function createUserToolsRouter(deps: UserToolsRouterDependencies, config: BaseRouterConfig) {
   const baseRouter = new BaseRouter(config);
   const TOOL_OAUTH_USER_ID = 'default-user';
-  const ensureFacebookProvider = () => {
+  const ensureToolOAuthProviders = () => {
     if (deps.oauthManager.getProvider('facebook')) {
+      // already registered
+    } else {
+      deps.oauthManager.registerProvider(new FacebookOAuthProvider());
+    }
+    if (deps.oauthManager.getProvider('linkedin')) {
       return;
     }
-    deps.oauthManager.registerProvider(new FacebookOAuthProvider());
+    deps.oauthManager.registerProvider(new LinkedInOAuthProvider());
   };
 
   // Initialize services
@@ -284,7 +290,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
 
   const listOauthProvidersHandler = async (_req: any, res: any) => {
     try {
-      ensureFacebookProvider();
+      ensureToolOAuthProviders();
       const providers = deps.oauthManager.getAllProviders().map(provider => ({
         id: provider.id,
         name: provider.name,
@@ -299,19 +305,33 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   };
 
   const getOauthSetupHint = (providerId: string, message: string) => {
-    if (providerId !== 'facebook') {
+    if (providerId === 'facebook') {
+      if (
+        /missing app id|public-api.*not configured|not configured|provider facebook not found/i.test(
+          message || ''
+        )
+      ) {
+        return {
+          reason: 'facebook_oauth_provider_not_configured',
+          hint:
+            'Set AGLIT_FACEBOOK_APP_ID in desktop API env and FACEBOOK_APP_ID/FACEBOOK_APP_SECRET in public-api env, then retry OAuth.',
+          requiredEnv: ['AGLIT_FACEBOOK_APP_ID', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+        };
+      }
       return undefined;
     }
+
     if (
-      /missing app id|public-api.*not configured|not configured|provider facebook not found/i.test(
+      providerId === 'linkedin' &&
+      /missing client id|missing client secret|not configured|provider linkedin not found/i.test(
         message || ''
       )
     ) {
       return {
-        reason: 'facebook_oauth_provider_not_configured',
+        reason: 'linkedin_oauth_provider_not_configured',
         hint:
-          'Set AGLIT_FACEBOOK_APP_ID in desktop API env and FACEBOOK_APP_ID/FACEBOOK_APP_SECRET in public-api env, then retry OAuth.',
-        requiredEnv: ['AGLIT_FACEBOOK_APP_ID', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+          'Set AGLIT_LINKEDIN_CLIENT_ID and AGLIT_LINKEDIN_CLIENT_SECRET in desktop API env, then retry OAuth.',
+        requiredEnv: ['AGLIT_LINKEDIN_CLIENT_ID', 'AGLIT_LINKEDIN_CLIENT_SECRET'],
       };
     }
     return undefined;
@@ -319,7 +339,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
 
   const startOauthHandler = async (req: any, res: any) => {
     try {
-      ensureFacebookProvider();
+      ensureToolOAuthProviders();
       const providerId = String(req.params?.providerId || '').trim();
       if (!providerId) {
         sendBadRequest(res, 'providerId is required');
@@ -348,7 +368,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
 
   const authorizeOauthHandler = async (req: any, res: any) => {
     try {
-      ensureFacebookProvider();
+      ensureToolOAuthProviders();
       const providerId = String(req.params?.providerId || '').trim();
       if (!providerId) {
         sendBadRequest(res, 'providerId is required');

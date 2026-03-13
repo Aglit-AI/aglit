@@ -118,9 +118,10 @@ async function main() {
   try {
     const result = await invokeTool({ action: 'view_feed', waitMs: 0 });
     const ok =
-      typeof result?.url === 'string' &&
-      typeof result?.tabId === 'string' &&
-      result.tabId.length > 0 &&
+      ((typeof result?.url === 'string' &&
+        typeof result?.tabId === 'string' &&
+        result.tabId.length > 0) ||
+        result?.data?.source === 'linkedin_api') &&
       (result?.success === undefined || result?.success === true) &&
       (result?.data === undefined || Array.isArray(result?.data?.posts));
     results.push({ name: 'view_feed', passed: ok });
@@ -131,6 +132,27 @@ async function main() {
   } catch (error) {
     console.error('❌ view_feed threw:', error);
     results.push({ name: 'view_feed', passed: false });
+  }
+
+  try {
+    const result = await invokeTool({ action: 'view_messages', waitMs: 0 });
+    const ok =
+      ((typeof result?.url === 'string' &&
+        typeof result?.tabId === 'string' &&
+        result.tabId.length > 0) ||
+        result?.data?.source === 'linkedin_api') &&
+      (result?.success === undefined || result?.success === true) &&
+      (result?.data === undefined || Array.isArray(result?.data?.threads) || typeof result?.data?.source === 'string');
+    results.push({ name: 'view_messages', passed: ok });
+    console.log(
+      ok ? `✅ view_messages (${result?.data?.threads?.length ?? 0} threads)` : '❌ view_messages'
+    );
+    if (!ok) {
+      console.log('❌ view_messages result:', result);
+    }
+  } catch (error) {
+    console.error('❌ view_messages threw:', error);
+    results.push({ name: 'view_messages', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;
