@@ -290,6 +290,43 @@ export class LiveStreamControllerService implements LiveStreamController {
     this.registerController(new FileStreamMetadataController(this.streamStateRepository));
   }
 
+  private normalizeStreamIdentifierCandidate(value: unknown): string | null {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(Math.trunc(value));
+    }
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private resolvePublishedStreamId(
+    streamId: unknown,
+    payload: {
+      appId?: string | null;
+      type?: string | null;
+      tabId?: string | number | null;
+    }
+  ): string | null {
+    const normalizedStreamId = this.normalizeStreamIdentifierCandidate(streamId);
+    const normalizedTabId = this.normalizeStreamIdentifierCandidate(payload.tabId);
+    const normalizedType =
+      typeof payload.type === 'string' && payload.type.trim().length > 0
+        ? payload.type.trim().toLowerCase()
+        : null;
+    const inferredType =
+      typeof payload.appId === 'string' && payload.appId.trim().length > 0
+        ? getStreamTypeFromAppId(payload.appId)
+        : null;
+    const isBrowserStream = inferredType === 'browser' || normalizedType === 'browser';
+
+    if (isBrowserStream && normalizedTabId) {
+      return normalizedTabId;
+    }
+    return normalizedStreamId;
+  }
+
   registerController(controller: StreamController): void {
     this.controllers.set(controller.type, controller);
   }
@@ -489,8 +526,22 @@ export class LiveStreamControllerService implements LiveStreamController {
       return;
     }
 
+    const resolvedStreamId = this.resolvePublishedStreamId(
+      normalizedEvent.streamId,
+      normalizedEvent
+    );
+    if (!resolvedStreamId) {
+      console.warn('[LiveStreamControllerService] Missing streamId after normalization', {
+        agentId,
+        sessionId,
+        event: normalizedEvent,
+      });
+      return;
+    }
+    normalizedEvent.streamId = resolvedStreamId;
+
     const existingEntry = this.streamStateRepository.loadState(agentId, sessionId)[
-      normalizedEvent.streamId
+      resolvedStreamId
     ];
     const existingCreatedAt =
       typeof existingEntry?.createdAt === 'number' && Number.isFinite(existingEntry.createdAt)
@@ -503,7 +554,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       normalizedEvent.createdAt = existingCreatedAt ?? normalizedEvent.timestamp ?? Date.now();
     }
 
-    const key = `${agentId}:${sessionId}:${normalizedEvent.streamId}`;
+    const key = `${agentId}:${sessionId}:${resolvedStreamId}`;
     const timestamp =
       typeof normalizedEvent.timestamp === 'number' && Number.isFinite(normalizedEvent.timestamp)
         ? normalizedEvent.timestamp
@@ -788,6 +839,18 @@ export class LiveStreamControllerService implements LiveStreamController {
     normalizedSnapshot.agentId = agentId;
     await this.populateEventIdentity(normalizedSnapshot);
 
+    const resolvedStreamId = this.resolvePublishedStreamId(streamId, normalizedSnapshot);
+    if (!resolvedStreamId) {
+      console.warn('[LiveStreamControllerService] Missing streamId for snapshot persistence', {
+        agentId,
+        sessionId,
+        streamId,
+        snapshot: normalizedSnapshot,
+      });
+      return;
+    }
+    normalizedSnapshot.streamId = resolvedStreamId;
+
     if (
       !normalizedSnapshot.appId ||
       !normalizedSnapshot.appName ||
@@ -827,7 +890,10 @@ export class LiveStreamControllerService implements LiveStreamController {
       return;
     }
 
-    await controller.persistSnapshot({ agentId, sessionId, streamId, streamType }, finalSnapshot);
+    await controller.persistSnapshot(
+      { agentId, sessionId, streamId: resolvedStreamId, streamType },
+      finalSnapshot
+    );
   }
 
   async clearStreamAnnotation(agentId: string, sessionId: string, streamId: string): Promise<void> {
@@ -1984,6 +2050,9 @@ export class LiveStreamControllerService implements LiveStreamController {
     const normalizedAppId = hints.appId?.toLowerCase() ?? null;
     if (normalizedAppId === WELL_KNOWN_APP_IDS.TERMINAL || hints.streamType === 'terminal') {
       return 'p1_terminal_view_application';
+    }
+    if (normalizedAppId === 'com.apple.photos' || normalizedAppId === 'microsoft.windows.photos') {
+      return 'p1_photos';
     }
     // Any bundle ID (including browsers like com.google.Chrome) is an app
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {

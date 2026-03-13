@@ -384,6 +384,31 @@ const parseWindowIdentityFromStreamId = (value: unknown): string | null => {
   return null;
 };
 
+const parseTabIdentity = (value: unknown): string | null => {
+  const trimmed = toIdentifierString(value);
+  if (!trimmed) {
+    return null;
+  }
+
+  const tabMatch = trimmed.match(/tab:(\d+)(?::|$)/i);
+  if (tabMatch?.[1]) {
+    return `tab:${tabMatch[1]}`;
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    return `tab:${trimmed}`;
+  }
+
+  return null;
+};
+
+const getTabIdentityForStream = (stream: LiveStream | null | undefined): string | null => {
+  if (!stream) {
+    return null;
+  }
+  return parseTabIdentity(stream.tabId);
+};
+
 const getWindowIdentityForStream = (stream: LiveStream | null | undefined): string | null => {
   if (!stream) {
     return null;
@@ -394,6 +419,9 @@ const getWindowIdentityForStream = (stream: LiveStream | null | undefined): stri
   }
   return parseWindowIdentityFromStreamId(stream.streamId);
 };
+
+const getAliasIdentityForStream = (stream: LiveStream | null | undefined): string | null =>
+  getTabIdentityForStream(stream) ?? getWindowIdentityForStream(stream);
 
 const getStreamRecencyScore = (stream: LiveStream): number => {
   const frames = Array.isArray(stream.frames) ? stream.frames : [];
@@ -412,11 +440,11 @@ const getStreamRecencyScore = (stream: LiveStream): number => {
   return score;
 };
 
-const pickBestAliasStream = (streams: LiveStream[], windowIdentity: string): LiveStream | null => {
+const pickBestAliasStream = (streams: LiveStream[], aliasIdentity: string): LiveStream | null => {
   let best: LiveStream | null = null;
   let bestScore = -1;
   for (const stream of streams) {
-    if (getWindowIdentityForStream(stream) !== windowIdentity) {
+    if (getAliasIdentityForStream(stream) !== aliasIdentity) {
       continue;
     }
     const score = getStreamRecencyScore(stream);
@@ -434,6 +462,30 @@ export type ToolPreviewResolution = {
   streamId: string | null;
   streamIcon: string | null;
   metadataLabel: string | null;
+};
+
+const findStreamByExecutionId = (
+  streams: LiveStream[],
+  executionId: string | null | undefined
+): LiveStream | null => {
+  const normalizedExecutionId = toIdentifierString(executionId);
+  if (!normalizedExecutionId) {
+    return null;
+  }
+  for (const stream of streams) {
+    const annotations = Array.isArray(stream.annotations) ? stream.annotations : [];
+    if (
+      annotations.some(annotation => {
+        const annotationExecutionId = toIdentifierString(
+          (annotation as (ToolAnnotation & { executionId?: unknown }) | undefined)?.executionId
+        );
+        return annotationExecutionId === normalizedExecutionId;
+      })
+    ) {
+      return stream;
+    }
+  }
+  return null;
 };
 
 const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
@@ -458,12 +510,14 @@ export const resolveToolPreviewFrame = ({
   normalizedToolId,
   args,
   metadata,
+  executionId,
   streams,
   resolveStreamById,
 }: {
   normalizedToolId: string;
   args: Record<string, any>;
   metadata?: Record<string, any>;
+  executionId?: string | null;
   streams: LiveStream[];
   resolveStreamById?: (streamId: string) => LiveStream | null;
 }): ToolPreviewResolution => {
@@ -508,20 +562,33 @@ export const resolveToolPreviewFrame = ({
   }
 
   if (!resolvedStream && streams.length > 0) {
+    const executionMatchedStream = findStreamByExecutionId(streams, executionId);
+    if (executionMatchedStream) {
+      resolvedStream = executionMatchedStream;
+      resolvedStreamId = executionMatchedStream.streamId ?? resolvedStreamId;
+    }
+  }
+
+  if (!resolvedStream && streams.length > 0) {
     resolvedStream = findStreamForToolPreview(normalizedToolId, streams, hints);
     if (resolvedStream) {
       resolvedStreamId = resolvedStream.streamId;
     }
   }
 
-  const resolvedWindowIdentity =
+  const resolvedAliasIdentity =
+    parseTabIdentity(hints.tabId) ??
+    parseTabIdentity((metadata as Record<string, unknown> | undefined)?.tabId) ??
+    parseTabIdentity(args.tabId) ??
+    parseTabIdentity(args.browserTabId) ??
+    getAliasIdentityForStream(resolvedStream) ??
     getWindowIdentityForStream(resolvedStream) ??
     parseWindowIdentityFromStreamId(resolvedStreamId) ??
     parseWindowIdentityFromStreamId(metadataStreamId) ??
     parseWindowIdentityFromStreamId(args.windowId) ??
     parseWindowIdentityFromStreamId(args.streamId);
-  if (resolvedWindowIdentity) {
-    const bestAliasStream = pickBestAliasStream(streams, resolvedWindowIdentity);
+  if (resolvedAliasIdentity) {
+    const bestAliasStream = pickBestAliasStream(streams, resolvedAliasIdentity);
     if (bestAliasStream) {
       resolvedStream = bestAliasStream;
       resolvedStreamId = bestAliasStream.streamId ?? resolvedStreamId;

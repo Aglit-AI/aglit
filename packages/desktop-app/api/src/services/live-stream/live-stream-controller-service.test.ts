@@ -127,10 +127,39 @@ describe('LiveStreamControllerService tabId stream matching', () => {
     const tabMatch = findStreamMatchingHints({ tabId: '401', appId: 'com.google.Chrome' }, streams);
     expect(tabMatch?.streamId).toBe('401');
 
-    const windowMatch = findStreamMatchingHints({ windowId: '402', appId: 'com.google.Chrome' }, streams);
+    const windowMatch = findStreamMatchingHints(
+      { windowId: '402', appId: 'com.google.Chrome' },
+      streams
+    );
     expect(windowMatch?.streamId).toBe('402');
 
     const appMatch = findStreamMatchingHints({ appId: 'com.google.Chrome' }, streams);
     expect(appMatch?.streamId).toBe('401');
+  });
+});
+
+describe('LiveStreamControllerService stream publish normalization', () => {
+  const resolvePublishedStreamId = (
+    streamId: unknown,
+    payload: { appId?: string | null; type?: string | null; tabId?: string | number | null }
+  ): string | null =>
+    (LiveStreamControllerService.prototype as any).resolvePublishedStreamId(streamId, payload);
+
+  it('prefers tabId for browser stream publication when tabId is present', () => {
+    const resolved = resolvePublishedStreamId('window-6449', {
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      tabId: '644907454',
+    });
+    expect(resolved).toBe('644907454');
+  });
+
+  it('keeps provided streamId for non-browser stream publication', () => {
+    const resolved = resolvePublishedStreamId('terminal-1', {
+      appId: 'com.apple.Terminal',
+      type: 'terminal',
+      tabId: '123',
+    });
+    expect(resolved).toBe('terminal-1');
   });
 });

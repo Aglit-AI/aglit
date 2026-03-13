@@ -120,7 +120,7 @@ export class BrowserProvider {
       }
     }
 
-    const targetTabId = this.parseNumericTabId(args.tabId) ?? this.parseNumericTabId(args.windowId);
+    const targetTabId = this.parseNumericTabId(args.tabId);
     if ((!resolvedUrl || !resolvedTitle) && targetTabId !== null) {
       try {
         const tabs = await this.chromeExtensionService.listTabs({ skipAvailabilityCheck: true });
@@ -197,13 +197,17 @@ export class BrowserProvider {
     const sessionIdCandidate =
       typeof params.resolvedSessionId === 'string' && params.resolvedSessionId.trim().length > 0
         ? params.resolvedSessionId.trim()
-        : typeof params.context?.sessionId === 'string' && params.context.sessionId.trim().length > 0
+        : typeof params.context?.sessionId === 'string' &&
+            params.context.sessionId.trim().length > 0
           ? params.context.sessionId.trim()
           : 'unknown-session';
     if (typeof params.resolvedTabId === 'number' && Number.isFinite(params.resolvedTabId)) {
       return `${agentId}:${sessionIdCandidate}:tab:${Math.trunc(params.resolvedTabId)}`;
     }
-    if (typeof params.resolvedBrowserId === 'string' && params.resolvedBrowserId.trim().length > 0) {
+    if (
+      typeof params.resolvedBrowserId === 'string' &&
+      params.resolvedBrowserId.trim().length > 0
+    ) {
       return `${agentId}:${sessionIdCandidate}:window:${params.resolvedBrowserId.trim()}`;
     }
     return `${agentId}:${sessionIdCandidate}:global`;
@@ -890,11 +894,9 @@ export class BrowserProvider {
         toolArgs.appId = resolvedAppId;
       }
 
-      const shouldKeepBrowserWindowId =
-        Boolean(
-          resolvedBrowserId &&
-            (this.isElectronAutomationWindowId(resolvedBrowserId) || suppliedTabId)
-        );
+      const shouldKeepBrowserWindowId = Boolean(
+        resolvedBrowserId && (this.isElectronAutomationWindowId(resolvedBrowserId) || suppliedTabId)
+      );
       if (shouldKeepBrowserWindowId) {
         toolArgs.windowId = resolvedBrowserId;
       } else {
@@ -1021,10 +1023,7 @@ export class BrowserProvider {
           result.metadata = {};
         }
         const resultMetadata = result.metadata as Record<string, unknown>;
-        if (
-          typeof resultMetadata.appId !== 'string' ||
-          resultMetadata.appId.trim().length === 0
-        ) {
+        if (typeof resultMetadata.appId !== 'string' || resultMetadata.appId.trim().length === 0) {
           resultMetadata.appId = resolvedAppId;
         }
       }
@@ -1040,7 +1039,7 @@ export class BrowserProvider {
             currentUrl,
             toolName,
             context.agentId,
-            resolvedBrowserId ?? (resolvedTabId !== undefined ? String(resolvedTabId) : undefined)
+            resolvedBrowserId
           );
         }
 
@@ -1079,9 +1078,7 @@ export class BrowserProvider {
             this.isElectronAutomationWindowId(resolvedBrowserId) &&
             trimmedResolvedResultBrowserId &&
             !this.isElectronAutomationWindowId(trimmedResolvedResultBrowserId);
-          if (resolvedResultTabId !== undefined) {
-            this.defaultBrowserIds.set(conversationKey, String(resolvedResultTabId));
-          } else if (trimmedResolvedResultBrowserId && !shouldPreservePinnedElectronWindow) {
+          if (trimmedResolvedResultBrowserId && !shouldPreservePinnedElectronWindow) {
             this.defaultBrowserIds.set(conversationKey, trimmedResolvedResultBrowserId);
           }
         }
@@ -1090,14 +1087,7 @@ export class BrowserProvider {
         const isNavigationTool = isBrowserSessionTool && isSessionNavigationOperation;
         if (isNavigationTool && browserProfileId && resolvedSessionId) {
           const finalBrowserId =
-            (result._meta as any)?.windowId ??
-            ((result._meta as any)?.tabId !== undefined
-              ? String((result._meta as any)?.tabId)
-              : undefined) ??
-            executionContext.windowId ??
-            (executionContext.tabId !== undefined ? String(executionContext.tabId) : undefined) ??
-            resolvedBrowserId ??
-            (resolvedTabId !== undefined ? String(resolvedTabId) : undefined);
+            (result._meta as any)?.windowId ?? executionContext.windowId ?? resolvedBrowserId;
           if (finalBrowserId) {
             this.browserProfileService.registerResource(browserProfileId, {
               resourceId: finalBrowserId,

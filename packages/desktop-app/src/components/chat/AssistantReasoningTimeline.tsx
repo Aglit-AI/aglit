@@ -358,6 +358,7 @@ export const AssistantReasoningTimeline = memo(
             normalizedToolId,
             args,
             metadata: previewMeta,
+            executionId: typeof tool.id === 'string' ? tool.id : null,
             streams: liveStreams,
             resolveStreamById,
           });
@@ -393,12 +394,15 @@ export const AssistantReasoningTimeline = memo(
           const candidateStream =
             preview.stream ??
             resolveStreamCandidate(preview.streamId) ??
-            resolveStreamCandidate(previewMeta?.streamId ?? previewMeta?.windowId) ??
             resolveStreamCandidate(
-              (tool.metadata as Record<string, unknown> | undefined)?.windowId ??
+              previewMeta?.streamId ?? previewMeta?.tabId ?? previewMeta?.windowId
+            ) ??
+            resolveStreamCandidate(
+              (tool.metadata as Record<string, unknown> | undefined)?.tabId ??
+                (tool.metadata as Record<string, unknown> | undefined)?.windowId ??
                 (tool.metadata as Record<string, unknown> | undefined)?.streamId
             ) ??
-            resolveStreamCandidate(args.streamId ?? args.windowId) ??
+            resolveStreamCandidate(args.streamId ?? args.tabId ?? args.windowId) ??
             findStreamByExecutionId(typeof tool.id === 'string' ? tool.id : null);
           const streamWebsiteContext =
             normalizedExecutionToolId === 'p1_browser'
@@ -427,7 +431,11 @@ export const AssistantReasoningTimeline = memo(
             candidateStream?.streamId ??
             preview.streamId ??
             previewMeta?.streamId ??
+            (previewMeta?.tabId ? String(previewMeta.tabId) : null) ??
             previewMeta?.windowId ??
+            (typeof (tool.metadata as Record<string, unknown> | undefined)?.tabId === 'string'
+              ? ((tool.metadata as Record<string, unknown>).tabId as string)
+              : null) ??
             (typeof (tool.metadata as Record<string, unknown> | undefined)?.streamId === 'string'
               ? ((tool.metadata as Record<string, unknown>).streamId as string)
               : null) ??
@@ -435,6 +443,9 @@ export const AssistantReasoningTimeline = memo(
               ? ((tool.metadata as Record<string, unknown>).windowId as string)
               : null) ??
             (typeof args.streamId === 'string' ? args.streamId : null) ??
+            (typeof args.tabId === 'string' || typeof args.tabId === 'number'
+              ? String(args.tabId)
+              : null) ??
             (typeof args.windowId === 'string' ? args.windowId : null) ??
             null;
           const derivedFrameTimestamp =
@@ -500,11 +511,6 @@ export const AssistantReasoningTimeline = memo(
       resolveStreamCandidate,
       findStreamByExecutionId,
     ]);
-    const allToolExecutions = useMemo(
-      () => rows.filter((row): row is ToolSegment => row.kind === 'tool').map(row => row.tool),
-      [rows]
-    );
-
     const containerClassName = className
       ? `max-h-[70vh] overflow-y-auto pr-1 ${className}`
       : 'max-h-[70vh] overflow-y-auto pr-1';
@@ -604,7 +610,6 @@ export const AssistantReasoningTimeline = memo(
                 row={toolRow}
                 timestampLabel={timestampLabel}
                 liveStreams={liveStreams}
-                allToolsForMatching={allToolExecutions}
                 resolveStreamById={resolveStreamById}
                 onToolClick={onToolClick}
                 onStreamPreviewClick={onStreamPreviewClick}

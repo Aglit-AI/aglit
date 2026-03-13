@@ -800,6 +800,18 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
 
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
+      const tabId =
+        typeof meta?.tabId === 'string'
+          ? meta.tabId.trim() || undefined
+          : typeof meta?.tabId === 'number' && Number.isFinite(meta.tabId)
+            ? String(Math.trunc(meta.tabId))
+            : undefined;
+      const tabName =
+        typeof meta?.tabName === 'string'
+          ? meta.tabName.trim() || undefined
+          : typeof meta?.title === 'string'
+            ? meta.title.trim() || undefined
+            : undefined;
       if (!appId) {
         try {
           const windowInfo = await getWindowById(windowId);
@@ -829,6 +841,8 @@ export abstract class BaseBrowserTool extends BaseTool {
           type: 'app',
           appId,
           windowId,
+          tabId,
+          tabName,
         },
       });
     } catch (error) {
@@ -989,11 +1003,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       const metadataWindowId = extensionStreamWindowId ?? normalizedExtensionWindowId;
       const requestedTabIdString =
         requestedTabId !== undefined ? String(Math.trunc(requestedTabId)) : undefined;
-      const metadataTabId =
-        responseTabId ??
-        requestedTabIdString ??
-        extensionStreamWindowId ??
-        (isExtensionSession ? normalizeIdentifier(normalizedExtensionWindowId) : undefined);
+      const metadataTabId = responseTabId ?? requestedTabIdString;
       const metadataTabName =
         (typeof meta?.tabName === 'string' && meta.tabName.trim().length > 0
           ? meta.tabName.trim()
@@ -1666,6 +1676,13 @@ export abstract class BaseBrowserTool extends BaseTool {
           streamId: windowId,
           appId,
           windowId,
+          tabId,
+          tabName,
+          metadata: {
+            ...(tabId ? { tabId } : {}),
+            ...(tabName ? { tabName } : {}),
+            captureSource: 'browser_tool_preview',
+          },
         });
         return;
       }

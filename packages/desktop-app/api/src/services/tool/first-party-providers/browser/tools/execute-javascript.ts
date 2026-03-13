@@ -294,7 +294,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   private async captureFrameAfterAction(
     windowId: string,
     agentId: string,
-    sessionId?: string
+    sessionId?: string,
+    tabId?: number
   ): Promise<void> {
     if (!sessionId) {
       return;
@@ -326,6 +327,12 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           type: 'app',
           appId,
           windowId,
+          ...(typeof tabId === 'number' && Number.isFinite(tabId)
+            ? { tabId: String(Math.trunc(tabId)) }
+            : {}),
+          ...(typeof windowInfo.title === 'string' && windowInfo.title.trim().length > 0
+            ? { tabName: windowInfo.title.trim() }
+            : {}),
           appName: windowInfo.appName,
           windowName: windowInfo.title,
         },
@@ -338,8 +345,23 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         streamId,
         appId,
         windowId,
+        ...(typeof tabId === 'number' && Number.isFinite(tabId)
+          ? { tabId: String(Math.trunc(tabId)) }
+          : {}),
+        ...(typeof windowInfo.title === 'string' && windowInfo.title.trim().length > 0
+          ? { tabName: windowInfo.title.trim() }
+          : {}),
         appName: windowInfo.appName,
         windowName: windowInfo.title,
+        metadata: {
+          ...(typeof tabId === 'number' && Number.isFinite(tabId)
+            ? { tabId: String(Math.trunc(tabId)) }
+            : {}),
+          ...(typeof windowInfo.title === 'string' && windowInfo.title.trim().length > 0
+            ? { tabName: windowInfo.title.trim() }
+            : {}),
+          captureSource: 'browser_execute_javascript',
+        },
       });
 
       if (captureResult?.hostPath) {
@@ -387,7 +409,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     if (!jsResult.success) {
       // Capture frame even on error - the page state may have changed
       // Await to ensure we get a non-black frame via stream's black frame detection
-      await this.captureFrameAfterAction(windowId, agentId, sessionId);
+      await this.captureFrameAfterAction(windowId, agentId, sessionId, tabId);
 
       const errorText = jsResult.error || 'Unknown error';
       const timeoutHint =
@@ -511,7 +533,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
     // Capture frame after successful JavaScript execution
     // Await to ensure we get a non-black frame via stream's black frame detection
-    await this.captureFrameAfterAction(windowId, agentId, sessionId);
+    await this.captureFrameAfterAction(windowId, agentId, sessionId, tabId);
 
     const result: CallToolResult = {
       content: [

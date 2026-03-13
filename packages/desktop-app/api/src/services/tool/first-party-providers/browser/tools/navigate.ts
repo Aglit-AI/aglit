@@ -414,10 +414,7 @@ export class NavigateTool extends BaseBrowserTool {
       const resolvedBrowserId =
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
-          : windowId ??
-            (typeof resolvedNavigationTabId === 'number'
-              ? String(resolvedNavigationTabId)
-              : undefined);
+          : windowId;
       const resolvedTabId = resolvedNavigationTabId ?? tabId;
 
       // If we reused an existing window, avoid forcing focus/activation

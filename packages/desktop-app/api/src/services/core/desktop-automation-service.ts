@@ -189,6 +189,8 @@ export type DesktopStreamCaptureTarget =
       type: 'app';
       appId: string;
       windowId: number | string;
+      tabId?: string;
+      tabName?: string;
       appName?: string;
       windowName?: string;
       cachedWindowInfo?: {
@@ -250,6 +252,8 @@ const deriveStreamIdentity = async (
   const baseIdentity: WindowIdentitySeed = {
     appId: target.appId,
     windowId: String(target.windowId),
+    ...(target.tabId ? { tabId: target.tabId } : {}),
+    ...(target.tabName ? { tabName: target.tabName } : {}),
   };
 
   if (typeof target.cachedWindowInfo?.appIcon !== 'undefined') {
@@ -270,6 +274,8 @@ const deriveStreamIdentity = async (
         return {
           appId: hydrated.appId || baseIdentity.appId,
           windowId: hydrated.windowId || baseIdentity.windowId,
+          tabId: hydrated.tabId ?? baseIdentity.tabId,
+          tabName: hydrated.tabName ?? baseIdentity.tabName,
           appName: hydrated.appName ?? candidateAppName,
           windowName:
             hydrated.windowName ??
@@ -536,6 +542,8 @@ export class DesktopService {
         streamId: params.streamId,
         appId: identity.appId,
         windowId: identity.windowId,
+        tabId: identity.tabId,
+        tabName: identity.tabName,
         appName: identity.appName,
         windowName: identity.windowName,
         appIcon: identity.appIcon,
@@ -555,6 +563,8 @@ export class DesktopService {
           streamId: params.streamId,
           appId: identity.appId,
           windowId: identity.windowId,
+          tabId: identity.tabId,
+          tabName: identity.tabName,
           appName: identity.appName,
           windowName: identity.windowName,
           appIcon: identity.appIcon,
@@ -759,6 +769,13 @@ export class DesktopService {
             type: 'app',
             appId,
             windowId: metadata.windowId as string | number,
+            tabId:
+              typeof metadata.tabId === 'string'
+                ? metadata.tabId
+                : typeof metadata.tabId === 'number' && Number.isFinite(metadata.tabId)
+                  ? String(Math.trunc(metadata.tabId))
+                  : undefined,
+            tabName: metadata.tabName as string | undefined,
             appName: metadata.appName as string | undefined,
             windowName: metadata.windowTitle as string | undefined,
           };
@@ -1332,6 +1349,8 @@ export class DesktopService {
     streamId: string;
     appId: string;
     windowId: number | string;
+    tabId?: string;
+    tabName?: string;
     label?: string;
     appName?: string;
     windowName?: string;
@@ -1366,6 +1385,8 @@ export class DesktopService {
           type: 'app',
           appId,
           windowId,
+          tabId: params.tabId,
+          tabName: params.tabName,
           appName: params.appName,
           windowName: params.windowName,
         },
@@ -1382,6 +1403,8 @@ export class DesktopService {
           type: 'app',
           appId,
           windowId,
+          tabId: params.tabId,
+          tabName: params.tabName,
           appName: params.appName,
           windowName: params.windowName,
         },
@@ -1389,6 +1412,8 @@ export class DesktopService {
           ...captureMetadata,
           appId,
           windowId,
+          ...(params.tabId ? { tabId: params.tabId } : {}),
+          ...(params.tabName ? { tabName: params.tabName } : {}),
           captureSource: captureMetadata?.captureSource ?? 'app_tool',
         },
       });
@@ -1411,7 +1436,11 @@ export class DesktopService {
     }
 
     if (a.type === 'app' && b.type === 'app') {
-      return a.appId === b.appId && String(a.windowId) === String(b.windowId);
+      return (
+        a.appId === b.appId &&
+        String(a.windowId) === String(b.windowId) &&
+        (a.tabId ?? null) === (b.tabId ?? null)
+      );
     }
 
     return false;
@@ -1430,6 +1459,12 @@ export class DesktopService {
       appId: target.appId,
       windowId: target.windowId,
     };
+    if (target.tabId) {
+      metadata.tabId = target.tabId;
+    }
+    if (target.tabName) {
+      metadata.tabName = target.tabName;
+    }
     if (target.appName) {
       metadata.appName = target.appName;
     }

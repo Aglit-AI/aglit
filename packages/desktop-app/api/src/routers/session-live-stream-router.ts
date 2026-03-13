@@ -509,6 +509,25 @@ const mergeSnapshotEntry = (existing: LiveStream, incoming: LiveStream): LiveStr
   };
 };
 
+const snapshotMergeKey = (snapshot: LiveStream, fallbackStreamId: string): string => {
+  const tabId =
+    typeof snapshot.tabId === 'number'
+      ? String(Math.trunc(snapshot.tabId))
+      : typeof snapshot.tabId === 'string'
+        ? snapshot.tabId.trim()
+        : '';
+  if (tabId) {
+    return `browser-tab:${tabId}`;
+  }
+  if (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0) {
+    return `stream:${snapshot.streamId.trim()}`;
+  }
+  if (typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0) {
+    return `window:${snapshot.windowId.trim()}`;
+  }
+  return `fallback:${fallbackStreamId}`;
+};
+
 const mergeSnapshotsAcrossAgents = (
   liveStreamStateService: StreamStateRepository,
   agentCandidates: string[],
@@ -520,19 +539,25 @@ const mergeSnapshotsAcrossAgents = (
     const snapshots = liveStreamStateService.loadStateWithFrames(candidateAgentId, sessionId);
     for (const [streamId, snapshotValue] of Object.entries(snapshots)) {
       const incoming = snapshotValue as LiveStream;
-      const existing = merged.get(streamId);
+      const mergeKey = snapshotMergeKey(incoming, streamId);
+      const existing = merged.get(mergeKey);
       if (!existing) {
-        merged.set(streamId, incoming);
+        merged.set(mergeKey, incoming);
         continue;
       }
-      merged.set(streamId, mergeSnapshotEntry(existing, incoming));
+      merged.set(mergeKey, mergeSnapshotEntry(existing, incoming));
     }
   }
 
-  const normalizedEntries = Array.from(merged.entries()).map(([streamId, snapshot]) => [
-    streamId,
-    normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId),
-  ]);
+  const normalizedEntries = Array.from(merged.entries()).map(([mergeKey, snapshot]) => {
+    const normalizedSnapshot = normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId);
+    const normalizedStreamId =
+      typeof normalizedSnapshot.streamId === 'string' &&
+      normalizedSnapshot.streamId.trim().length > 0
+        ? normalizedSnapshot.streamId.trim()
+        : mergeKey;
+    return [normalizedStreamId, normalizedSnapshot];
+  });
   return Object.fromEntries(normalizedEntries);
 };
 

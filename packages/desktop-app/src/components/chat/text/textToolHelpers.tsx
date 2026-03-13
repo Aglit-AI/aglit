@@ -283,6 +283,7 @@ export const resolveToolPreview = (
     normalizedToolId,
     args,
     metadata: previewMeta,
+    executionId: typeof tool.id === 'string' ? tool.id : null,
     streams: liveStreams,
     resolveStreamById,
   });
@@ -303,6 +304,13 @@ export const resolveStreamForExecution = (
     preview.stream ??
     (preview.streamId ? resolveStreamById?.(preview.streamId) : null) ??
     (previewMeta?.streamId ? resolveStreamById?.(previewMeta.streamId) : null) ??
+    (previewMeta?.tabId ? resolveStreamById?.(String(previewMeta.tabId)) : null) ??
+    (typeof (execution.metadata as any)?.tabId === 'string'
+      ? resolveStreamById?.((execution.metadata as any).tabId as string)
+      : null) ??
+    (typeof args.tabId === 'string' || typeof args.tabId === 'number'
+      ? resolveStreamById?.(String(args.tabId))
+      : null) ??
     (previewMeta?.windowId ? resolveStreamById?.(previewMeta.windowId) : null) ??
     (typeof (execution.metadata as any)?.windowId === 'string'
       ? resolveStreamById?.((execution.metadata as any).windowId as string)
@@ -315,6 +323,13 @@ export const resolveStreamForExecution = (
     candidateStream?.streamId ??
     preview.streamId ??
     previewMeta?.streamId ??
+    (previewMeta?.tabId ? String(previewMeta.tabId) : null) ??
+    (typeof (execution.metadata as any)?.tabId === 'string'
+      ? ((execution.metadata as any).tabId as string)
+      : null) ??
+    (typeof args.tabId === 'string' || typeof args.tabId === 'number'
+      ? String(args.tabId)
+      : null) ??
     previewMeta?.windowId ??
     (typeof (execution.metadata as any)?.streamId === 'string'
       ? ((execution.metadata as any).streamId as string)

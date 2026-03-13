@@ -330,4 +330,41 @@ describe('NavigateTool electron automation runtime', () => {
       '8c0f5614-3acf-4fea-9a8d-7b5bc2516ea2'
     );
   });
+
+  it('does not synthesize a windowId from a returned tabId when navigation omits a real window id', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: true,
+      sessionId: 'session-1',
+      tabId: 644948116,
+      url: 'https://chatgpt.com',
+      title: 'ChatGPT',
+    } as any);
+    (browserService as any).isExtensionSession = jest.fn(() => true);
+    (browserService as any).getLightweightMetadata = jest.fn().mockResolvedValue({
+      metadata: {
+        sessionStats: { consoleLogs: 0 },
+        pageOverview: { activity: { consoleLogs: [] } },
+        paths: { capture: {}, session: {} },
+      },
+      preview: null,
+    });
+    (browserService as any).toSharedPath = jest.fn((value: string) => value);
+    (browserService as any).normalizeWindowIdForDisplay = jest.fn((value: string) => value);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    const runResult = await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://chatgpt.com',
+    });
+
+    expect(runResult.result.isError).not.toBe(true);
+    expect((runResult.result as any)?._meta?.windowId).toBeUndefined();
+    expect((runResult.result as any)?._meta?.tabId).toBe(644948116);
+  });
 });

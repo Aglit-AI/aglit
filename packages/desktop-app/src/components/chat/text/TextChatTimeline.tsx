@@ -1800,6 +1800,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       normalizedToolId,
       args: previewArgs,
       metadata: previewMeta,
+      executionId: typeof selectedTool.id === 'string' ? selectedTool.id : null,
       streams: liveStreams,
       resolveStreamById,
     });

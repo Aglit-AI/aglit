@@ -1271,7 +1271,11 @@ export const findStreamForToolPreview = (
     }
   }
 
-  const isAppTool = normalizedToolId === 'p1_office' || normalizedToolId.startsWith('p1_office_');
+  const isAppTool =
+    normalizedToolId === 'p1_office' ||
+    normalizedToolId.startsWith('p1_office_') ||
+    normalizedToolId === 'p1_photos' ||
+    normalizedToolId.startsWith('p1_photos_');
   if (isAppTool && normalizedAppId) {
     const appStream = matchAppStream(streams, normalizedAppId, windowId, tabId, windowName);
     if (appStream) {

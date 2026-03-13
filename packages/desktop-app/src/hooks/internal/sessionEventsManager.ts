@@ -361,6 +361,25 @@ class SessionEventsManager {
   }
 
   /**
+   * Force a session stream to reconnect while preserving the buffered event history.
+   */
+  async forceReconnect(sessionId: string, agentId?: string): Promise<void> {
+    const resolvedAgentId = agentId?.trim() || this.sessions.get(sessionId)?.agentId?.trim() || '';
+    if (!resolvedAgentId) {
+      throw new Error(`agentId is required to reconnect session ${sessionId}`);
+    }
+
+    const existingRetryTimer = this.retryTimers.get(sessionId);
+    if (existingRetryTimer) {
+      clearTimeout(existingRetryTimer);
+      this.retryTimers.delete(sessionId);
+    }
+
+    this.unsubscribeFromStream(sessionId);
+    await this.subscribeToSession(sessionId, resolvedAgentId);
+  }
+
+  /**
    * Inject an event from an external source (e.g., global SSE stream).
    * This is used to forward critical events that might
    * arrive via the global active sessions stream before the per-session SSE is ready.

@@ -391,6 +391,7 @@ const RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS = 1200;
 const STREAM_STALE_BASE_MS = 15000;
 const STREAM_STALE_WITH_TEXT_MS = 20000;
 const STREAM_STALE_WHILE_RECONNECTING_MS = 6000;
+const STREAM_RECOVERY_RETRY_MS = 10000;
 const EXECUTING_TOOL_ACTIVE_GRACE_MS = 2 * 60 * 1000;
 const TEXT_CHAT_SLOW_FILLER_VARIATIONS = [
   'Give me a second.',
@@ -451,8 +452,7 @@ export const shouldSuppressSlowTextFillers = ({
 }: {
   approvalStatus: string | null | undefined;
   sessionHasPendingApproval: boolean;
-}): boolean =>
-  sessionHasPendingApproval || shouldQueueTextInputForPendingApproval(approvalStatus);
+}): boolean => sessionHasPendingApproval || shouldQueueTextInputForPendingApproval(approvalStatus);
 
 export const hasAssistantThoughtAfterLastUser = (
   messages:
@@ -485,7 +485,7 @@ export const hasAssistantThoughtAfterLastUser = (
         : null;
     const text =
       typeof (message as { content?: unknown }).content === 'string'
-        ? (message as { content?: string }).content?.trim() ?? ''
+        ? ((message as { content?: string }).content?.trim() ?? '')
         : '';
     const metadataMessageType =
       typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
@@ -1307,18 +1307,18 @@ export const isConversationHistoryFullyHydrated = (
   const totalMessages =
     typeof context.totalMessages === 'number' && Number.isFinite(context.totalMessages)
       ? Math.max(0, Math.trunc(context.totalMessages))
-      : conversation.messages?.length ?? 0;
+      : (conversation.messages?.length ?? 0);
   const loadedMessages =
     typeof context.nextMessageOffset === 'number' && Number.isFinite(context.nextMessageOffset)
       ? Math.max(0, Math.trunc(context.nextMessageOffset))
       : typeof context.loadedMessageCount === 'number' &&
           Number.isFinite(context.loadedMessageCount)
         ? Math.max(0, Math.trunc(context.loadedMessageCount))
-        : conversation.messages?.length ?? 0;
+        : (conversation.messages?.length ?? 0);
   const totalToolExecutions =
     typeof context.totalToolCalls === 'number' && Number.isFinite(context.totalToolCalls)
       ? Math.max(0, Math.trunc(context.totalToolCalls))
-      : conversation.toolExecutions?.length ?? 0;
+      : (conversation.toolExecutions?.length ?? 0);
   const loadedToolExecutions =
     typeof context.nextToolExecutionOffset === 'number' &&
     Number.isFinite(context.nextToolExecutionOffset)
@@ -1326,7 +1326,7 @@ export const isConversationHistoryFullyHydrated = (
       : typeof context.loadedToolExecutionCount === 'number' &&
           Number.isFinite(context.loadedToolExecutionCount)
         ? Math.max(0, Math.trunc(context.loadedToolExecutionCount))
-        : conversation.toolExecutions?.length ?? 0;
+        : (conversation.toolExecutions?.length ?? 0);
 
   const hasOlderMessages =
     typeof context.hasOlderMessages === 'boolean'
@@ -2683,6 +2683,7 @@ export function useChatDialogController({
   >({});
   const activeStreamIdRef = useRef<string | null>(null);
   const activeStreamControllerRef = useRef<AbortController | null>(null);
+  const sessionStreamRecoveryAttemptAtRef = useRef<Record<string, number>>({});
   // Sessions in retry backoff stay active until retry attempts are exhausted.
   const retryBackoffSessionsRef = useRef<Set<string>>(new Set());
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -3423,6 +3424,32 @@ export function useChatDialogController({
     ) {
       return;
     }
+    const lastRecoveryAttemptAt = sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] ?? 0;
+    const recoveryDue = Date.now() - lastRecoveryAttemptAt >= STREAM_RECOVERY_RETRY_MS;
+    const targetAgentId =
+      currentSession?.agentId ??
+      storeActiveSession?.agentId ??
+      agentId ??
+      sessionContextRef.current[storeSessionKey]?.agentId ??
+      null;
+    if (targetAgentId && recoveryDue) {
+      sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] = Date.now();
+      console.warn('[ChatDialogController] Recovering stale session stream', {
+        sessionId: storeSessionKey,
+        staleForMs,
+        staleThresholdMs,
+        streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+        lastActivity: storeActiveSession.lastActivity,
+      });
+      void sessionEventsManager.forceReconnect(storeSessionKey, targetAgentId).catch(error => {
+        console.warn('[ChatDialogController] Failed to reconnect stale session stream', {
+          sessionId: storeSessionKey,
+          targetAgentId,
+          error,
+        });
+      });
+      return;
+    }
     console.warn('[ChatDialogController] Clearing stale streaming session state', {
       sessionId: storeSessionKey,
       staleForMs,
@@ -3439,10 +3466,13 @@ export function useChatDialogController({
       setStreamingOutput('');
     }
   }, [
+    agentId,
+    currentSession?.agentId,
     isConnectionDegraded,
     isSyntheticFillerOutput,
     liveStreamsRunning,
     markSessionActive,
+    storeActiveSession?.agentId,
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.isStreaming,
     storeActiveSession?.lastActivity,
@@ -3451,6 +3481,18 @@ export function useChatDialogController({
     streamHealthTick,
     streamingOutput,
   ]);
+
+  useEffect(() => {
+    if (!storeSessionKey) {
+      return;
+    }
+    const lastActivity =
+      storeActiveSession?.streamingUpdatedAt ?? storeActiveSession?.lastActivity ?? 0;
+    const lastRecoveryAttemptAt = sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] ?? 0;
+    if (lastActivity > lastRecoveryAttemptAt) {
+      delete sessionStreamRecoveryAttemptAtRef.current[storeSessionKey];
+    }
+  }, [storeActiveSession?.lastActivity, storeActiveSession?.streamingUpdatedAt, storeSessionKey]);
 
   useEffect(() => {
     if (
@@ -5472,7 +5514,8 @@ export function useChatDialogController({
       approvalStatus: pendingToolApproval?.status,
       sessionHasPendingApproval: storeActiveSession?.hasPendingApproval === true,
     });
-    const shouldRunSlowFillers = !suppressSlowFillers && (effectiveLoading || slowTextFillerPending);
+    const shouldRunSlowFillers =
+      !suppressSlowFillers && (effectiveLoading || slowTextFillerPending);
 
     const emitNextFiller = () => {
       if (!fillerPhrases.length) {
@@ -10578,12 +10621,24 @@ export function useChatDialogController({
 
   const reconnectSession = useCallback(async () => {
     const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
     if (!targetSessionId) {
       return;
     }
+    if (targetAgentId) {
+      try {
+        await sessionEventsManager.forceReconnect(targetSessionId, targetAgentId);
+      } catch (error) {
+        console.warn('[ChatDialogController] Failed to force reconnect session stream', {
+          targetSessionId,
+          targetAgentId,
+          error,
+        });
+      }
+    }
     await hydrateSession(targetSessionId, { force: true });
     setErrorBanner(null);
-  }, [hydrateSession, storeSessionKey]);
+  }, [agentId, currentSession?.agentId, hydrateSession, resolvedAgent?.id, storeSessionKey]);
 
   // Auto-reconnect when error banner is set (for public/remote chat)
   useEffect(() => {

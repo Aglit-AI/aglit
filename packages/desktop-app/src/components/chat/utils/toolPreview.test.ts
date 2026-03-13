@@ -85,4 +85,82 @@ describe('resolveToolPreviewFrame', () => {
 
     expect(result.streamIcon).toBe('schema-suno-icon');
   });
+
+  it('prefers tabId alias matching over windowId for browser streams', () => {
+    const staleWindowMatch = {
+      streamId: 'browser-stream-old',
+      appId: 'com.google.Chrome',
+      windowId: 'shared-window',
+      tabId: 'tab-a',
+      updatedAt: 100,
+      timestamp: 100,
+      status: 'ended',
+      frames: [{ type: 'visual', path: path.join(os.tmpdir(), 'old.png'), timestamp: 100 }],
+    } as any;
+    const correctTabMatch = {
+      streamId: 'browser-stream-new',
+      appId: 'com.google.Chrome',
+      windowId: 'shared-window',
+      tabId: 'tab-b',
+      updatedAt: 200,
+      timestamp: 200,
+      status: 'running',
+      frames: [{ type: 'visual', path: path.join(os.tmpdir(), 'new.png'), timestamp: 200 }],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_browser_click',
+      args: {
+        streamId: 'browser-stream-old',
+        windowId: 'shared-window',
+        tabId: 'tab-b',
+      },
+      metadata: {
+        windowId: 'shared-window',
+        tabId: 'tab-b',
+      },
+      streams: [staleWindowMatch, correctTabMatch],
+    });
+
+    expect(result.stream?.streamId).toBe('browser-stream-new');
+    expect(result.frame?.path).toBe(path.join(os.tmpdir(), 'new.png'));
+  });
+
+  it('prefers executionId annotation matches before generic browser fallback', () => {
+    const wrongChromeStream = {
+      streamId: 'browser-stream-wrong',
+      appId: 'com.google.Chrome',
+      windowId: 'shared-window',
+      tabId: 'tab-a',
+      updatedAt: 300,
+      timestamp: 300,
+      status: 'running',
+      frames: [{ type: 'visual', path: path.join(os.tmpdir(), 'wrong.png'), timestamp: 300 }],
+    } as any;
+    const annotatedChromeStream = {
+      streamId: 'browser-stream-right',
+      appId: 'com.google.Chrome',
+      windowId: 'other-window',
+      tabId: 'tab-b',
+      updatedAt: 100,
+      timestamp: 100,
+      status: 'running',
+      annotations: [{ timestamp: 100, executionId: 'exec-123' }],
+      frames: [{ type: 'visual', path: path.join(os.tmpdir(), 'right.png'), timestamp: 100 }],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'custom_web_grok',
+      args: {},
+      executionId: 'exec-123',
+      metadata: {
+        appId: 'com.google.Chrome',
+        windowName: 'Google Chrome',
+      },
+      streams: [wrongChromeStream, annotatedChromeStream],
+    });
+
+    expect(result.stream?.streamId).toBe('browser-stream-right');
+    expect(result.frame?.path).toBe(path.join(os.tmpdir(), 'right.png'));
+  });
 });

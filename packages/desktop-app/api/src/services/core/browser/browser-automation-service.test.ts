@@ -53,25 +53,34 @@ describe('BrowserAutomationService browser profile session modes', () => {
     jest.restoreAllMocks();
   });
 
-  it('prefers explicit tabId when resolving extension stream window identity', () => {
+  it('prefers the tracked browser window id when resolving extension stream window identity', () => {
     const service = createService();
     service.extensionSessions.set('session-1', {
       agentId: 'root-agent',
       sessionId: 'session-1',
-      windowId: '2001',
+      windowId: 'ext-session-1',
       browserType: 'chrome',
-      tabId: 2001,
+      tabId: 644907453,
+      browserWindowId: 2001,
     });
 
-    expect(service.resolveExtensionStreamWindowId('session-1', '2001', 644907453)).toBe(
-      '644907453'
-    );
-    expect(service.resolveExtensionStreamWindowId('session-1', '2001', '644907454')).toBe(
-      '644907454'
-    );
+    expect(service.resolveExtensionStreamWindowId('session-1', '2001', 644907453)).toBe('2001');
+    expect(service.resolveExtensionStreamWindowId('session-1', '2001', '644907454')).toBe('2001');
   });
 
-  it('keeps tracked extension tab when ensureSessionForAgent receives a mismatched windowId', async () => {
+  it('does not collapse extension session window identity to tabId when both are known', () => {
+    const service = createService();
+
+    expect(
+      service.resolveExtensionSessionWindowId({
+        preferredWindowId: '644948116',
+        tabId: 644948116,
+        browserWindowId: 644948094,
+      })
+    ).toBe('644948094');
+  });
+
+  it('keeps tracked extension tab while preserving the real browser window id on mismatch', async () => {
     const service = createService();
     service.shouldUseExtensionAutomation = jest.fn().mockResolvedValue(true);
     service.chromeExtensionService = {
@@ -91,7 +100,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     service.getSessionInfo = jest.fn(() => ({
       sessionId: 'session-1',
       agentId: 'agent-1',
-      windowId: '101',
+      windowId: '7',
     }));
 
     const ensured = await service.ensureSessionForAgent({
@@ -102,10 +111,11 @@ describe('BrowserAutomationService browser profile session modes', () => {
     });
 
     expect(ensured.runtime).toBe('extension');
-    expect(ensured.windowId).toBe('101');
+    expect(ensured.windowId).toBe('7');
     const tracked = service.extensionSessions.get('session-1');
-    expect(tracked?.windowId).toBe('101');
+    expect(tracked?.windowId).toBe('7');
     expect(tracked?.tabId).toBe(101);
+    expect(tracked?.browserWindowId).toBe(7);
   });
 
   it('rebinds to an explicitly requested tabId when the tracked extension tab differs', async () => {
@@ -116,7 +126,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     service.getSessionInfo = jest.fn(() => ({
       sessionId: 'session-1',
       agentId: 'agent-1',
-      windowId: '101',
+      windowId: '7',
     }));
     service.chromeExtensionService = {
       listTabs: jest.fn().mockResolvedValue([
@@ -147,22 +157,22 @@ describe('BrowserAutomationService browser profile session modes', () => {
     });
 
     expect(ensured.runtime).toBe('extension');
-    expect(ensured.windowId).toBe('202');
+    expect(ensured.windowId).toBe('8');
     expect(ensured.tabId).toBe(202);
     const tracked = service.extensionSessions.get('session-1');
-    expect(tracked?.windowId).toBe('202');
+    expect(tracked?.windowId).toBe('8');
     expect(tracked?.tabId).toBe(202);
     expect(tracked?.browserWindowId).toBe(8);
   });
 
-  it('keeps extension session identity on the tab id when updating browser window metadata', () => {
+  it('keeps extension session identity on the real browser window id when updating tab metadata', () => {
     const service = createService();
     service.trackExtensionSession('session-1', 'agent-1', '101', 'chrome', undefined, 101, 7);
 
     service.updateExtensionSessionTab('session-1', 202, 8);
 
     const tracked = service.extensionSessions.get('session-1');
-    expect(tracked?.windowId).toBe('202');
+    expect(tracked?.windowId).toBe('8');
     expect(tracked?.tabId).toBe(202);
     expect(tracked?.browserWindowId).toBe(8);
   });
@@ -175,7 +185,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     service.getSessionInfo = jest.fn(() => ({
       sessionId: 'session-1',
       agentId: 'agent-1',
-      windowId: '101',
+      windowId: '7',
     }));
     service.chromeExtensionService = {
       listTabs: jest.fn().mockResolvedValue([
@@ -199,10 +209,10 @@ describe('BrowserAutomationService browser profile session modes', () => {
 
     expect(ensured.runtime).toBe('extension');
     expect(ensured.tabId).toBe(202);
-    expect(ensured.windowId).toBe('202');
+    expect(ensured.windowId).toBe('7');
     const tracked = service.extensionSessions.get('session-1');
     expect(tracked?.tabId).toBe(202);
-    expect(tracked?.windowId).toBe('202');
+    expect(tracked?.windowId).toBe('7');
   });
 
   it('does not rebind to an unrelated active tab when ensureSessionForAgent is given a missing tab id', async () => {
@@ -1156,6 +1166,56 @@ describe('BrowserAutomationService browser profile session modes', () => {
 
     expect(result.success).toBe(true);
     expect(result.returnValue).toBe(2);
+    expect(service.desktopProvider.executeJavaScript).toHaveBeenCalledWith(
+      'window-42',
+      'return 1 + 1'
+    );
+  });
+
+  it('falls back to desktop execution when the Chrome extension loses the tracked tab', async () => {
+    const service = createService();
+    service.shouldUseChromeExtension = jest.fn().mockResolvedValue(true);
+    service.buildExtensionControllerMetadata = jest.fn().mockResolvedValue({});
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: 'window-42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
+    });
+    service.desktopSessionsByWindowId.set('window-42', 'session-42');
+    service.desktopProvider.hasSession.mockReturnValue(true);
+    service.desktopProvider.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: 2,
+    });
+    service.chromeExtensionService = {
+      listTabs: jest
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            id: 42,
+            index: 0,
+            url: 'https://suno.com/create',
+            title: 'Suno | AI Music',
+            active: true,
+            windowId: 7,
+          },
+        ])
+        .mockResolvedValueOnce([]),
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: false,
+        error: 'No tab with id: 42',
+      }),
+    };
+
+    const result = await service.executeJavaScript('window-42', 'return 1 + 1');
+
+    expect(result).toEqual({
+      success: true,
+      returnValue: 2,
+    });
     expect(service.desktopProvider.executeJavaScript).toHaveBeenCalledWith(
       'window-42',
       'return 1 + 1'
