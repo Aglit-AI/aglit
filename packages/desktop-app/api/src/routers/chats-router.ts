@@ -1208,6 +1208,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         warmSessionManager,
         pendingUserMessageService,
         agentLearningService,
+        terminalProfileService,
       }
     );
 

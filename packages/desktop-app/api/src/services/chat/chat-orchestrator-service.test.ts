@@ -1,6 +1,9 @@
 /// <reference types="jest" />
 /** @jest-environment node */
 
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
@@ -195,5 +198,68 @@ describe('chat-orchestrator invokeSession', () => {
       ])
     ).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ChatOrchestratorService terminal profile summary', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('prefers the session terminal profile and working directory over agent defaults', async () => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-orchestrator-session-'));
+    try {
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify(
+          {
+            workingDirectory: '/Users/allen/Projects/aglit-ai',
+            profiles: {
+              terminalProfileId: 'terminal-profile-no-sandbox',
+            },
+          },
+          null,
+          2
+        )
+      );
+
+      const terminalProfileService = {
+        getProfile: jest.fn().mockResolvedValue({
+          id: 'terminal-profile-no-sandbox',
+          settings: {
+            securitySettings: {
+              executionMode: 'unrestricted',
+              allowedCommands: ['*'],
+              allowedReadDirectories: ['*'],
+              allowedWriteDirectories: ['*'],
+              networkAccess: 'proxy',
+            },
+          },
+        }),
+      };
+
+      const service = new orchestrator.ChatOrchestratorService(
+        {} as never,
+        terminalProfileService as never,
+        {} as never
+      ) as any;
+
+      const summary = await service.buildTerminalProfileSummary(
+        {
+          id: 'aglit-agle-agent',
+          name: 'Agle',
+        },
+        sessionPath
+      );
+
+      expect(terminalProfileService.getProfile).toHaveBeenCalledWith('terminal-profile-no-sandbox');
+      expect(summary).toContain('- Working directory: /Users/allen/Projects/aglit-ai');
+      expect(summary).toContain('- Read access: All locations');
+      expect(summary).toContain('- Write access: All locations');
+      expect(summary).toContain('- Allowed commands: All commands allowed');
+      expect(summary).toContain('- Network: Proxy via host networking (uses same VPN/proxy as host)');
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
   });
 });

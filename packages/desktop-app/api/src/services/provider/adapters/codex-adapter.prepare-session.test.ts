@@ -68,4 +68,25 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('tools.view_image=false');
     expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
   });
+
+  it('includes p1_file guardrails only when p1_file is available', () => {
+    const adapter = new CodexAdapter();
+
+    const withFileTool = adapter.getProviderToolGuardrail({
+      agentConfig: { toolIds: ['p1_file'] } as any,
+    });
+    expect(withFileTool).toContain('FILE READS:');
+    expect(withFileTool).toContain('`p1_file` action="view"');
+    expect(withFileTool).toContain('`p1_file` action="search_paths" with `file_pattern`');
+    expect(withFileTool).toContain('`p1_file` action="search_content" with `pattern`');
+    expect(withFileTool).toContain('`p1_system` action="view_action_input_schema"');
+    expect(withFileTool).not.toContain('action="list"');
+
+    const withoutFileTool = adapter.getProviderToolGuardrail({
+      agentConfig: { toolIds: ['p1_browser'] } as any,
+    });
+    expect(withoutFileTool).not.toContain('FILE READS:');
+    expect(withoutFileTool).not.toContain('`p1_file` action="view"');
+    expect(withoutFileTool).toContain('`view_image` tool');
+  });
 });

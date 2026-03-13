@@ -29,6 +29,55 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('phrase it as a direct permission question to the user');
   });
 
+  it('includes p1_file guidance only when the agent has p1_file access', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'file-agent',
+      name: 'File Agent',
+      systemPrompt: '',
+      toolIds: ['p1_file', 'p1_terminal', 'p1_code'],
+    } as any);
+
+    expect(prompt).toContain(
+      'For local/workspace files, use p1_file action="view" when you already know the file path.'
+    );
+    expect(prompt).toContain(
+      'For filename/path discovery, use p1_file action="search_paths" with file_pattern. For content search, use p1_file action="search_content" with pattern. p1_file does not support a directory list action.'
+    );
+    expect(prompt).toContain(
+      'If you are unsure about the exact inputs for any squashed tool action, you may call p1_system action="view_action_input_schema" with tool_name and tool_action for a narrowed schema instead of guessing.'
+    );
+    expect(prompt).toContain(
+      'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query".'
+    );
+    expect(prompt).toContain(
+      'For debugging, repository code changes, bug fixes, setup tasks, and refactors, use p1_code first.'
+    );
+    expect(prompt).toContain(
+      'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path'
+    );
+  });
+
+  it('omits p1_file guidance when the agent lacks p1_file access', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'no-file-agent',
+      name: 'No File Agent',
+      systemPrompt: '',
+      toolIds: ['p1_browser'],
+    } as any);
+
+    expect(prompt).not.toContain(
+      'For local/workspace files, use p1_file action="view" when you already know the file path.'
+    );
+    expect(prompt).not.toContain(
+      'For filename/path discovery, use p1_file action="search_paths" with file_pattern. For content search, use p1_file action="search_content" with pattern. p1_file does not support a directory list action.'
+    );
+    expect(prompt).not.toContain('view_action_input_schema');
+    expect(prompt).not.toContain(
+      'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path'
+    );
+    expect(prompt).not.toContain('Use p1_file action="image_analyze" only as a fallback');
+  });
+
   it('requires root-agent video proof guidance for UI/custom tool fixes', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,

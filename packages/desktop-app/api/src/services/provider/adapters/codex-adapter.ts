@@ -86,21 +86,37 @@ export class CodexAdapter implements ProviderAdapter {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   }
 
-  getProviderToolGuardrail(_params: {
+  getProviderToolGuardrail(params: {
     agentConfig?: AgentConfig | null;
     allowedToolIds?: string[];
     disableTools?: boolean;
   }): string | null {
+    const effectiveToolIds = Array.isArray(params.allowedToolIds)
+      ? params.allowedToolIds
+      : Array.isArray(params.agentConfig?.toolIds)
+        ? params.agentConfig.toolIds
+        : [];
+    const hasP1FileTool = params.disableTools !== true && effectiveToolIds.includes('p1_file');
+
     return [
-      'FILE READS:',
-      '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
-      '- For directories, use `p1_file` action="list". For edits, use `p1_file` write/update tools.',
-      '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
+      ...(hasP1FileTool
+        ? [
+            'FILE READS:',
+            '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
+            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, use `p1_file` write/update tools.',
+            '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
+            '- If you are unsure about the exact inputs for a squashed tool action, you may call `p1_system` action="view_action_input_schema" with `tool_name` and `tool_action` for a narrowed schema instead of guessing.',
+          ]
+        : []),
       'VISION:',
-      '- Codex supports the built-in `view_image` tool. Prefer it over `p1_file` action="image_analyze".',
-      '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',
-      '- Then call `view_image` with the (session read) path and answer directly from what you see.',
-      '- Use `p1_file` action="image_analyze" only as a fallback when `view_image` is unavailable or fails.',
+      ...(hasP1FileTool
+        ? [
+            '- Codex supports the built-in `view_image` tool. Prefer it over `p1_file` action="image_analyze".',
+            '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',
+            '- Then call `view_image` with the (session read) path and answer directly from what you see.',
+            '- Use `p1_file` action="image_analyze" only as a fallback when `view_image` is unavailable or fails.',
+          ]
+        : ['- Codex supports the built-in `view_image` tool. Use it for local image inspection when available.']),
     ].join('\n');
   }
 

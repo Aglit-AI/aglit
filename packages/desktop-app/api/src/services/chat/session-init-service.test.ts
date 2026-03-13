@@ -5,7 +5,7 @@ import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 
 import { initializeAgentSession } from './session-init-service';
 
@@ -61,6 +61,7 @@ describe('initializeAgentSession', () => {
     getAgent?: jest.Mock;
     getSettings?: jest.Mock;
     reserveWarmSession?: jest.Mock;
+    listProfiles?: jest.Mock;
   }) => ({
     agentManagementService: {
       getAgent:
@@ -89,6 +90,14 @@ describe('initializeAgentSession', () => {
     },
     agentLearningService: {
       recordFinalizedSession: jest.fn().mockResolvedValue(undefined),
+    },
+    terminalProfileService: {
+      listProfiles:
+        overrides?.listProfiles ??
+        jest.fn().mockResolvedValue([
+          { id: 'terminal-profile-session-sandboxed', isActive: true },
+          { id: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX, isActive: false },
+        ]),
     },
   });
 
@@ -201,6 +210,127 @@ describe('initializeAgentSession', () => {
     expect(sessionConfig.toolIds).toEqual(
       expect.arrayContaining(['custom_tool_1', 'custom_tool_2', ...ALWAYS_ENABLED_TOOL_IDS])
     );
+  });
+
+  it('persists the resolved agent start directory for repo-root sessions', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-start-dir',
+        version: 7,
+        toolIds: ['custom_tool_1'],
+        startDirectory: '~/Projects/aglit-ai',
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-start-dir',
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+
+    const sessionConfig = await readSessionConfig(root, 'agent-start-dir', result.body.sessionId);
+    expect(sessionConfig.project).toBe(path.join(os.homedir(), 'Projects', 'aglit-ai'));
+    expect(sessionConfig.workingDirectory).toBe(path.join(os.homedir(), 'Projects', 'aglit-ai'));
+  });
+
+  it('persists a Windows-style resolved start directory for Windows agents', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-win-start-dir',
+        version: 5,
+        toolIds: ['custom_tool_1'],
+        startDirectory: 'C:\\Users\\tester\\Projects\\aglit-ai',
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-win-start-dir',
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-win-start-dir',
+      result.body.sessionId
+    );
+    expect(sessionConfig.project).toBe('C:\\Users\\tester\\Projects\\aglit-ai');
+    expect(sessionConfig.workingDirectory).toBe('C:\\Users\\tester\\Projects\\aglit-ai');
+  });
+
+  it('persists explicit agent terminal profiles into session config', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-explicit-terminal',
+        version: 2,
+        toolIds: ['p1_terminal'],
+        securityConfig: {
+          terminalProfileId: 'agent-specific-sandbox',
+        },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-explicit-terminal',
+      },
+      deps as any
+    );
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-explicit-terminal',
+      result.body.sessionId
+    );
+    expect(sessionConfig.profiles).toEqual({
+      terminalProfileId: 'agent-specific-sandbox',
+    });
+  });
+
+  it('persists no-sandbox terminal fallback for agents without explicit terminal security', async () => {
+    const listProfiles = jest.fn().mockResolvedValue([
+      { id: 'imported-sandbox', isActive: true },
+      { id: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX, isActive: false },
+    ]);
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-fallback-terminal',
+        version: 4,
+        toolIds: ['p1_terminal'],
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+      listProfiles,
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-fallback-terminal',
+      },
+      deps as any
+    );
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-fallback-terminal',
+      result.body.sessionId
+    );
+    expect(sessionConfig.profiles).toEqual({
+      terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+    });
+    expect(listProfiles).toHaveBeenCalled();
   });
 
   it('falls back to agent provider/model when request omits both', async () => {

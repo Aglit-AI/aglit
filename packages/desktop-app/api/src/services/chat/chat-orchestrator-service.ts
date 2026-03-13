@@ -4192,11 +4192,33 @@ export class ChatOrchestratorService {
     agentConfig: AgentConfig | null | undefined,
     sessionPath: string
   ): Promise<string | null> {
-    const securitySettings = await this.resolveTerminalSecuritySettings(agentConfig);
+    const sessionConfig = readSessionConfig(sessionPath) as
+      | {
+          workingDirectory?: string;
+          project?: string;
+          profiles?: {
+            terminalProfileId?: string;
+          };
+          securitySnapshot?: {
+            terminalProfile?: {
+              allowedCommands?: string[];
+              allowedReadDirectories?: string[];
+              allowedWriteDirectories?: string[];
+            };
+          };
+        }
+      | null;
+    const securitySettings = await this.resolveTerminalSecuritySettings(agentConfig, sessionConfig);
+    const effectiveWorkingDirectory =
+      sessionConfig?.workingDirectory?.trim() ||
+      sessionConfig?.project?.trim() ||
+      securitySettings?.workingDirectory?.trim() ||
+      `${sessionPath} (session workspace)`;
+
     if (!securitySettings) {
       const defaultSummary = [
         'Environment policies:',
-        `- Working directory: ${sessionPath} (session workspace)`,
+        `- Working directory: ${effectiveWorkingDirectory}`,
         '- Read access: session workspace only',
         '- Write access: session workspace only',
         '- Allowed commands: default safe commands',
@@ -4206,8 +4228,6 @@ export class ChatOrchestratorService {
       return defaultSummary;
     }
 
-    const workingDirectory =
-      securitySettings.workingDirectory?.trim() || `${sessionPath} (session workspace)`;
     const readLabel = this.formatList(
       securitySettings.allowedReadDirectories,
       'Default session directories'
@@ -4222,7 +4242,7 @@ export class ChatOrchestratorService {
 
     return [
       'Environment policies:',
-      `- Working directory: ${workingDirectory}`,
+      `- Working directory: ${effectiveWorkingDirectory}`,
       `- Read access: ${readLabel}`,
       `- Write access: ${writeLabel}`,
       `- Allowed commands: ${commandLabel}`,
@@ -4232,14 +4252,26 @@ export class ChatOrchestratorService {
   }
 
   private async resolveTerminalSecuritySettings(
-    agentConfig?: AgentConfig | null
+    agentConfig?: AgentConfig | null,
+    sessionConfig?: {
+      profiles?: {
+        terminalProfileId?: string;
+      };
+      securitySnapshot?: {
+        terminalProfile?: {
+          allowedCommands?: string[];
+          allowedReadDirectories?: string[];
+          allowedWriteDirectories?: string[];
+        };
+      };
+    } | null
   ): Promise<TerminalSecuritySettings | null> {
-    if (!agentConfig) {
-      return null;
-    }
-
-    const terminalProfileId = agentConfig.securityConfig?.terminalProfileId;
-    if (terminalProfileId) {
+    const resolveProfileSettings = async (
+      terminalProfileId?: string | null
+    ): Promise<TerminalSecuritySettings | null> => {
+      if (!terminalProfileId) {
+        return null;
+      }
       try {
         const profile = await this.terminalProfileService.getProfile(terminalProfileId);
         const profileSettings = profile?.settings?.securitySettings;
@@ -4252,6 +4284,32 @@ export class ChatOrchestratorService {
           error
         );
       }
+      return null;
+    };
+
+    const sessionTerminalProfileId = sessionConfig?.profiles?.terminalProfileId?.trim();
+    const sessionProfileSettings = await resolveProfileSettings(sessionTerminalProfileId);
+    if (sessionProfileSettings) {
+      return sessionProfileSettings;
+    }
+
+    const sessionSnapshot = sessionConfig?.securitySnapshot?.terminalProfile;
+    if (sessionSnapshot) {
+      return {
+        allowedCommands: sessionSnapshot.allowedCommands,
+        allowedReadDirectories: sessionSnapshot.allowedReadDirectories,
+        allowedWriteDirectories: sessionSnapshot.allowedWriteDirectories,
+      };
+    }
+
+    if (!agentConfig) {
+      return null;
+    }
+
+    const terminalProfileId = agentConfig.securityConfig?.terminalProfileId?.trim();
+    const agentProfileSettings = await resolveProfileSettings(terminalProfileId);
+    if (agentProfileSettings) {
+      return agentProfileSettings;
     }
 
     const configWithSettings = agentConfig as AgentConfig & {

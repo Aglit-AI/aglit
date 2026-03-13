@@ -1,13 +1,20 @@
 import * as crypto from 'crypto';
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
-import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID, type Provider } from '@aglit-ai/types';
+import {
+  ALWAYS_ENABLED_TOOL_IDS,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+  ROOT_AGENT_ID,
+  type Provider,
+} from '@aglit-ai/types';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentLearningService } from '../agent/agent-learning-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { WarmSessionManager } from '../core/warm-session-manager';
+import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type { SystemSettingsService } from '../system-settings-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import { writeSessionConfigFile } from './session-config-utils';
@@ -23,6 +30,7 @@ export interface InitSessionDeps {
   systemSettingsService: SystemSettingsService;
   pendingUserMessageService: PendingUserMessageService;
   agentLearningService: AgentLearningService;
+  terminalProfileService?: TerminalProfileService;
 }
 
 export interface InitSessionParams {
@@ -68,6 +76,90 @@ const getDefaultRootAgent = (): any => {
       DefaultAgentService: { getAgentById: (agentId: string) => any };
     };
     return DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+  } catch {
+    return null;
+  }
+};
+
+const splitPathSegments = (value: string): string[] =>
+  value
+    .split(/[\\/]+/)
+    .map(segment => segment.trim())
+    .filter(segment => segment.length > 0);
+
+const expandHomeDirectory = (target: string): string => {
+  const trimmed = target.trim();
+  if (!trimmed.startsWith('~')) {
+    return trimmed;
+  }
+
+  const remainder = trimmed.slice(1).replace(/^[/\\]+/, '');
+  const homeDir = os.homedir();
+  if (!remainder) {
+    return homeDir;
+  }
+
+  const isWindowsHomeDir =
+    /^[A-Za-z]:[\\/]/.test(homeDir) || homeDir.startsWith('\\\\') || homeDir.startsWith('\\');
+  if (isWindowsHomeDir) {
+    return path.win32.join(homeDir, ...splitPathSegments(remainder));
+  }
+
+  return path.join(homeDir, ...splitPathSegments(remainder));
+};
+
+const resolveStartDirectory = (startDirectory: unknown): string | null => {
+  if (typeof startDirectory !== 'string') {
+    return null;
+  }
+
+  const trimmed = startDirectory.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const expanded = expandHomeDirectory(trimmed);
+  const isWindowsAbsolute =
+    /^[A-Za-z]:[\\/]/.test(expanded) || expanded.startsWith('\\\\') || expanded.startsWith('\\');
+  if (isWindowsAbsolute) {
+    return path.win32.normalize(expanded);
+  }
+  if (expanded.startsWith('/')) {
+    return path.posix.normalize(expanded);
+  }
+
+  return path.resolve(expanded);
+};
+
+const resolveAgentTerminalProfileId = async (
+  agentConfig: Record<string, any> | null | undefined,
+  terminalProfileService?: TerminalProfileService
+): Promise<string | null> => {
+  const explicitTerminalProfileId =
+    typeof agentConfig?.securityConfig?.terminalProfileId === 'string' &&
+    agentConfig.securityConfig.terminalProfileId.trim().length > 0
+      ? agentConfig.securityConfig.terminalProfileId.trim()
+      : typeof agentConfig?.security?.terminalProfileId === 'string' &&
+          agentConfig.security.terminalProfileId.trim().length > 0
+        ? agentConfig.security.terminalProfileId.trim()
+        : null;
+
+  if (explicitTerminalProfileId) {
+    return explicitTerminalProfileId;
+  }
+
+  const agentToolIds = Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : [];
+  if (!agentToolIds.includes('p1_terminal') || !terminalProfileService) {
+    return null;
+  }
+
+  try {
+    const profiles = await terminalProfileService.listProfiles();
+    const noSandboxProfile = profiles.find(
+      profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
+    );
+    const activeProfile = profiles.find(profile => profile.isActive);
+    return noSandboxProfile?.id || activeProfile?.id || profiles[0]?.id || null;
   } catch {
     return null;
   }
@@ -195,6 +287,12 @@ export async function initializeAgentSession(
 
     ensureSessionTimeline(sessionPath);
 
+    const resolvedStartDirectory = resolveStartDirectory(resolvedAgentConfig?.startDirectory);
+    const resolvedTerminalProfileId = await resolveAgentTerminalProfileId(
+      resolvedAgentConfig,
+      deps.terminalProfileService
+    );
+
     const toolIdsSnapshot = Array.isArray(resolvedAgentConfig?.toolIds)
       ? Array.from(
           new Set([
@@ -224,6 +322,19 @@ export async function initializeAgentSession(
       userInitiated: userInitiated === true,
       ...(typeof autoApproveTools === 'boolean' ? { autoApproveTools } : {}),
       toolIds: toolIdsSnapshot,
+      ...(resolvedTerminalProfileId
+        ? {
+            profiles: {
+              terminalProfileId: resolvedTerminalProfileId,
+            },
+          }
+        : {}),
+      ...(resolvedStartDirectory
+        ? {
+            project: resolvedStartDirectory,
+            workingDirectory: resolvedStartDirectory,
+          }
+        : {}),
     };
 
     await writeSessionConfigFile(sessionConfigPath, sessionConfig);

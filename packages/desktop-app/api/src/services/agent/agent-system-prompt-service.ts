@@ -752,6 +752,9 @@ export function buildSystemPromptWithAssets(
   const basePromptUsesRecommendedSkillsMacro =
     typeof basePrompt === 'string' && basePrompt.includes('${knowledge:recommendedSkills}');
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
+  const hasP1FileTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_file');
+  const hasP1CodeTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_code');
+  const hasP1TerminalTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_terminal');
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
   const factsSection = formatFactsForSystemPrompt(agent.facts);
@@ -809,18 +812,46 @@ export function buildSystemPromptWithAssets(
   const memoryEnabled = agent.memoryEnabled !== false;
   const isRootAgent = agent.id === ROOT_AGENT_ID;
 
-  const mcpOnlyInstruction =
-    'Use only Aglit MCP tools first. When you need to read a file or image, prefer built-in core file/image reader tools first. ' +
-    'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with p1_file action="view" before answering. ' +
-    'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails. ' +
-    'For visual tasks, if any tool returns screenshot/frame/capture/image paths, your very next tool call must read the latest image/frame file first using built-in core file/image reader tools. ' +
-    'Hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed. ' +
-    'If multiple frames are returned, read the newest frame path first (prefer latestFrameHostPath/localPath/sessionAssetUri). ' +
-    'If your provider supports a built-in image viewer tool (e.g., view_image), use it first and prefer the session read path when one is available. ' +
-    'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case. ' +
-    'Use p1_file action="image_analyze" only as a fallback when built-in image viewing is unavailable or fails. ' +
-    'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required). ' +
-    'Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep) unless absolutely necessary; prefer targeted, bounded searches.';
+  const mcpOnlyInstruction = [
+    'Use only Aglit MCP tools first. When you need to read a file or image, prefer built-in core file/image reader tools first.',
+    hasP1FileTool
+      ? 'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with p1_file action="view" before answering.'
+      : 'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with available built-in core file tools before answering.',
+    ...(hasP1FileTool
+      ? [
+          'For local/workspace files, use p1_file action="view" when you already know the file path.',
+          'For filename/path discovery, use p1_file action="search_paths" with file_pattern. For content search, use p1_file action="search_content" with pattern. p1_file does not support a directory list action.',
+          'For edits, use p1_file write/update tools.',
+          'Prefer paths returned by p1_file (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
+          'If you are unsure about the exact inputs for any squashed tool action, you may call p1_system action="view_action_input_schema" with tool_name and tool_action for a narrowed schema instead of guessing.',
+        ]
+      : []),
+    ...(hasP1TerminalTool
+      ? [
+          'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query". Do not invent unsupported terminal actions such as run_command.',
+        ]
+      : []),
+    ...(hasP1CodeTool
+      ? [
+          'For debugging, repository code changes, bug fixes, setup tasks, and refactors, use p1_code first. Use p1_file and p1_terminal mainly for focused inspection, bounded search, and verification.',
+        ]
+      : []),
+    'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails.',
+    'For visual tasks, if any tool returns screenshot/frame/capture/image paths, your very next tool call must read the latest image/frame file first using built-in core file/image reader tools.',
+    'Hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.',
+    'If multiple frames are returned, read the newest frame path first (prefer latestFrameHostPath/localPath/sessionAssetUri).',
+    'If your provider supports a built-in image viewer tool (e.g., view_image), use it first and prefer the session read path when one is available.',
+    hasP1FileTool
+      ? 'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case.'
+      : 'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer.',
+    ...(hasP1FileTool
+      ? [
+          'Use p1_file action="image_analyze" only as a fallback when built-in image viewing is unavailable or fails.',
+          'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required).',
+        ]
+      : []),
+    'Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep) unless absolutely necessary; prefer targeted, bounded searches.',
+  ].join(' ');
   const toolReasonGuidance =
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase). For approval-gated tools include x_aglit_ai_approval_request, keep it aligned with the tool reason, and phrase it as a direct permission question to the user (e.g., "Can I search Google for OpenClaw feedback?", "Can I open Chrome to check this?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
   const chatTitleGuidance =
