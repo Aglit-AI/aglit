@@ -76,6 +76,17 @@ export const runToolAction = async (
       ],
       responseSelectors: ['main article', 'main [data-test-render-count]', 'main'],
       uploadSelector: 'input[type="file"]',
+      fileInputKeys: ['fileAssetPaths'],
+      uploadCandidateSelectors: [
+        'main form input[type="file"]',
+        'form input[type="file"]',
+        '[data-testid*="upload" i] input[type="file"]',
+      ],
+      uploadActivatorSelectors: [
+        'button[aria-label*="attach" i]',
+        'button[aria-label*="upload" i]',
+        '[data-testid*="upload" i]',
+      ],
       sendActions: ['ask'],
       uploadOnlyActions: [],
       mediaActions: [],

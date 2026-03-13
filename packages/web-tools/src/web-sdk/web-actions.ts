@@ -58,6 +58,9 @@ export type WebSdkToolConfig = {
   composerSelectors: string[];
   responseSelectors: string[];
   uploadSelector?: string;
+  fileInputKeys?: string[];
+  uploadCandidateSelectors?: string[];
+  uploadActivatorSelectors?: string[];
   sendActions: string[];
   uploadOnlyActions: string[];
   mediaActions: string[];
@@ -342,19 +345,19 @@ const normalizeGrokImagineTypeHint = (value: unknown): GrokImagineType | undefin
   return undefined;
 };
 
-const parseFileAssetPathsFromInput = (input: Record<string, unknown>): string[] => {
-  const aliases = [
-    'fileAssetPaths',
-    'fileAssetPath',
-    'filePath',
-    'imagePath',
-    'imageFilePath',
-    'mediaPath',
-    'startImageFilePath',
-  ] as const;
+const parseFileAssetPathsFromInput = (
+  input: Record<string, unknown>,
+  configuredKeys?: string[]
+): string[] => {
+  const aliases =
+    Array.isArray(configuredKeys) && configuredKeys.length > 0
+      ? configuredKeys
+      : ['fileAssetPaths'];
   const deduped = new Set<string>();
   for (const key of aliases) {
-    for (const entry of parseFileAssetPaths(input[key])) {
+    const normalizedKey = toNonEmptyString(key);
+    if (!normalizedKey) continue;
+    for (const entry of parseFileAssetPaths(input[normalizedKey])) {
       deduped.add(entry);
     }
   }
@@ -1194,56 +1197,200 @@ const isRecoverableUploadError = (message: string): boolean =>
     message
   );
 
+type UploadFilesOptions = {
+  composerSelectors?: string[];
+  uploadCandidateSelectors?: string[];
+  uploadActivatorSelectors?: string[];
+};
+
+const inferUploadMediaKindFromFilePath = (filePath: string): ExpectedMediaKind => {
+  const lower = filePath.toLowerCase();
+  if (/\.(png|jpe?g|webp|gif|bmp|svg|heic|heif)(\?|#|$)/i.test(lower)) {
+    return 'image';
+  }
+  if (/\.(mp3|wav|m4a|aac|flac|ogg)(\?|#|$)/i.test(lower)) {
+    return 'audio';
+  }
+  if (/\.(mp4|mov|webm|m4v|avi)(\?|#|$)/i.test(lower)) {
+    return 'video';
+  }
+  return 'any';
+};
+
+const discoverUploadSelectorsFromDom = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string,
+  mediaKind: ExpectedMediaKind,
+  composerSelectors: string[]
+): Promise<string[]> => {
+  const script = `(() => {
+    const mediaKind = ${JSON.stringify(mediaKind)};
+    const composerSelectors = ${JSON.stringify(composerSelectors)};
+    const cssEscape = (value) => {
+      try {
+        if (window.CSS && typeof window.CSS.escape === 'function') {
+          return window.CSS.escape(String(value));
+        }
+      } catch {}
+      return String(value).replace(/[^a-zA-Z0-9_-]/g, '\\\\$&');
+    };
+    const isVisible = (el) => {
+      try {
+        if (!(el instanceof HTMLElement)) return false;
+        if (el.hidden) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.bottom > 0 &&
+          rect.right > 0 &&
+          style.visibility !== 'hidden' &&
+          style.display !== 'none' &&
+          style.opacity !== '0'
+        );
+      } catch {
+        return false;
+      }
+    };
+    const supportsMediaKind = (accept) => {
+      const normalized = String(accept || '').toLowerCase();
+      if (!normalized) return true;
+      if (mediaKind === 'image') return normalized.includes('image');
+      if (mediaKind === 'audio') return normalized.includes('audio') || normalized.includes('video');
+      if (mediaKind === 'video') return normalized.includes('video');
+      return true;
+    };
+    const composer = composerSelectors
+      .map(selector => {
+        try {
+          return document.querySelector(selector);
+        } catch {
+          return null;
+        }
+      })
+      .find(el => el && isVisible(el));
+    const composerRect =
+      composer instanceof HTMLElement ? composer.getBoundingClientRect() : null;
+    const isNearComposer = (el) => {
+      if (!composerRect || !(el instanceof HTMLElement)) return true;
+      const rect = el.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const inX = centerX >= composerRect.left - 260 && centerX <= composerRect.right + 260;
+      const inY = Math.abs(centerY - (composerRect.top + composerRect.height / 2)) <= 420;
+      return inX && inY;
+    };
+    const selectorFromElement = (el) => {
+      if (!(el instanceof Element)) return null;
+      if (el.id) return '#' + cssEscape(el.id);
+      const testId = el.getAttribute('data-testid');
+      if (testId) return 'input[type="file"][data-testid="' + cssEscape(testId) + '"]';
+      const name = el.getAttribute('name');
+      if (name) return 'input[type="file"][name="' + cssEscape(name) + '"]';
+      const parts = [];
+      let current = el;
+      let depth = 0;
+      while (current && current instanceof Element && depth < 8) {
+        let part = current.tagName.toLowerCase();
+        if (current.id) {
+          part += '#' + cssEscape(current.id);
+          parts.unshift(part);
+          break;
+        }
+        const parent = current.parentElement;
+        if (parent) {
+          const siblings = Array.from(parent.children).filter(
+            sibling => sibling.tagName === current.tagName
+          );
+          if (siblings.length > 1) {
+            const index = siblings.indexOf(current) + 1;
+            part += ':nth-of-type(' + index + ')';
+          }
+        }
+        parts.unshift(part);
+        current = parent;
+        depth += 1;
+      }
+      return parts.length > 0 ? parts.join(' > ') : null;
+    };
+    const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+    const ranked = inputs
+      .map(input => {
+        const accept = String(input.getAttribute('accept') || '').toLowerCase();
+        const disabled = input.hasAttribute('disabled');
+        const score =
+          (isVisible(input) ? 4 : 0) +
+          (!disabled ? 2 : -2) +
+          (supportsMediaKind(accept) ? 3 : -8) +
+          (isNearComposer(input) ? 2 : 0) +
+          (accept ? 1 : 0);
+        return {
+          selector: selectorFromElement(input),
+          score,
+          supportsMedia: supportsMediaKind(accept),
+        };
+      })
+      .filter(entry => entry.selector && entry.supportsMedia)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8)
+      .map(entry => String(entry.selector));
+    return { selectors: ranked };
+  })()`;
+
+  const discovered = await browserCall(
+    runtime,
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: script,
+      timeout: 9000,
+    },
+    `${reasonPrefix}: discover upload selectors`,
+    20_000
+  ).catch(() => ({}));
+
+  const payload = discovered?.returnValue ?? discovered?.result ?? discovered;
+  if (!Array.isArray(payload?.selectors)) return [];
+  return payload.selectors
+    .map((entry: unknown) => toNonEmptyString(entry))
+    .filter((entry: string | undefined): entry is string => Boolean(entry));
+};
+
 const uploadFiles = async (
   runtime: RuntimeFns,
   target: Target,
   files: string[],
   selector: string,
-  reasonPrefix: string
+  reasonPrefix: string,
+  options?: UploadFilesOptions
 ): Promise<string[]> => {
-  const uploadActivatorSelectors = [
-    'button[aria-label*="upload" i]',
-    'button[aria-label*="attach" i]',
-    'button[aria-label*="file" i]',
-    'button[aria-label*="image" i]',
-    'button[aria-label*="photo" i]',
-    'button[aria-label*="plus" i]',
-    '[role="button"][aria-label*="upload" i]',
-    '[role="button"][aria-label*="attach" i]',
-    '[role="button"][aria-label*="file" i]',
-    '[role="button"][aria-label*="image" i]',
-    '[role="button"][aria-label*="photo" i]',
-    '[role="button"][aria-label*="plus" i]',
-    'button[title*="upload" i]',
-    'button[title*="attach" i]',
-    'button[title*="file" i]',
-    '[data-testid*="upload" i]',
-    '[data-testid*="attach" i]',
-    'button[data-testid*="upload" i]',
-    'button[data-testid*="attach" i]',
-    'button[data-testid*="file" i]',
-    '[data-testid*="file" i]',
-    '[data-testid*="paperclip" i]',
-    '[data-testid*="composer-plus" i]',
-  ];
   const attached: string[] = [];
   for (const filePath of files) {
+    const mediaKind = inferUploadMediaKindFromFilePath(filePath);
     const expectedFileName = path.basename(filePath);
+    const discoveredSelectors = await discoverUploadSelectorsFromDom(
+      runtime,
+      target,
+      reasonPrefix,
+      mediaKind,
+      options?.composerSelectors || []
+    );
+    const uploadActivatorSelectors = Array.from(
+      new Set(
+        (options?.uploadActivatorSelectors || [])
+          .map(entry => toNonEmptyString(entry))
+          .filter((entry): entry is string => Boolean(entry))
+      )
+    );
     const candidateSelectors = Array.from(
       new Set([
         selector,
-        'input[type="file"]',
-        'input[type="file"][multiple]',
-        'input[type="file"][accept*="image" i]',
-        'input[type="file"][accept*="video" i]',
-        'input[type="file"][accept*="audio" i]',
-        'input[accept*="image" i]',
-        'input[accept*="video" i]',
-        'input[accept*="audio" i]',
-        'form input[type="file"]',
-        '[data-testid*="upload" i] input[type="file"]',
-        '[data-testid*="attach" i] input[type="file"]',
-        '[data-testid*="file" i] input[type="file"]',
+        ...(options?.uploadCandidateSelectors || [])
+          .map(entry => toNonEmptyString(entry))
+          .filter((entry): entry is string => Boolean(entry)),
+        ...discoveredSelectors,
       ])
     );
     let uploaded = false;
@@ -2176,6 +2323,57 @@ const extractReadyMedia = async (
   };
 };
 
+const waitForFilteredReadyMedia = async (
+  runtime: RuntimeFns,
+  extractState: () => Promise<{ response: string; urls: string[] }>,
+  filterUrls: (urls: string[]) => string[],
+  timeoutMs = 120_000,
+  options?: { minStableMs?: number; pollMs?: number }
+): Promise<{ response: string; urls: string[] }> => {
+  const deadline = Date.now() + Math.max(2_000, timeoutMs);
+  const minStableMs = Math.max(1_000, options?.minStableMs ?? 4_000);
+  const pollMs = Math.max(800, options?.pollMs ?? 1_700);
+  let lastResponse = '';
+  let lastUrls: string[] = [];
+  let signature = '';
+  let changedAt = 0;
+
+  while (Date.now() < deadline) {
+    const extracted = await extractState().catch(() => ({
+      response: lastResponse,
+      urls: lastUrls,
+    }));
+    const filtered = filterUrls(extracted.urls);
+    if (extracted.response) {
+      lastResponse = extracted.response;
+    }
+    if (filtered.length > 0) {
+      const nextSignature = filtered.join('|');
+      const now = Date.now();
+      if (nextSignature !== signature) {
+        signature = nextSignature;
+        changedAt = now;
+      }
+      lastUrls = filtered;
+      if (changedAt > 0 && now - changedAt >= minStableMs) {
+        return {
+          response: extracted.response || lastResponse,
+          urls: filtered,
+        };
+      }
+    } else {
+      signature = '';
+      changedAt = 0;
+    }
+    await runtime.sleep(pollMs);
+  }
+
+  return {
+    response: lastResponse,
+    urls: lastUrls,
+  };
+};
+
 type ChatgptImageCandidate = {
   src?: string;
   href?: string;
@@ -2257,7 +2455,7 @@ const extractChatgptMediaState = async (
           if (!entry.src) return false;
           if (!entry.complete || !entry.naturalWidth || !entry.naturalHeight) return false;
           if (entry.src.startsWith('data:') || entry.src.startsWith('blob:')) return false;
-          if (entry.width && entry.height && entry.width < 96 && entry.height < 96) return false;
+          if (entry.width && entry.height && entry.width < 256 && entry.height < 256) return false;
           if (/favicon|logo|avatar|spinner|loading/i.test(entry.src)) return false;
           return true;
         });
@@ -2370,10 +2568,16 @@ const waitForChatgptReadyMedia = async (
   timeoutMs = 120_000
 ): Promise<{ response: string; urls: string[] }> => {
   const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  const settleMs = 8_000;
+  const idleMs = 3_000;
   let candidateSignature = '';
   let candidateChangedAt = 0;
   let urlsSignature = '';
   let urlsChangedAt = 0;
+  let generationBecameIdleAt = 0;
+  let assistantBecameIdleAt = 0;
+  let lastGenerationActive = true;
+  let lastAssistantPending = true;
   let lastResponse = '';
   let lastUrls: string[] = [];
 
@@ -2393,8 +2597,29 @@ const waitForChatgptReadyMedia = async (
         assistantPending: state.assistantPending,
         generationActive: state.generationActive,
       }) || assistantTextLooksInProgress(state.response);
-    const ready = !state.generationActive && !inferredPending;
     const now = Date.now();
+
+    if (state.generationActive) {
+      generationBecameIdleAt = 0;
+    } else if (!generationBecameIdleAt || lastGenerationActive) {
+      generationBecameIdleAt = now;
+    }
+    lastGenerationActive = state.generationActive;
+
+    if (inferredPending) {
+      assistantBecameIdleAt = 0;
+    } else if (!assistantBecameIdleAt || lastAssistantPending) {
+      assistantBecameIdleAt = now;
+    }
+    lastAssistantPending = inferredPending;
+
+    const generationIdle =
+      !state.generationActive &&
+      generationBecameIdleAt > 0 &&
+      now - generationBecameIdleAt >= idleMs;
+    const assistantIdle =
+      !inferredPending && assistantBecameIdleAt > 0 && now - assistantBecameIdleAt >= idleMs;
+    const ready = generationIdle && assistantIdle;
 
     const nextCandidateSignature = filteredCandidate?.src
       ? `${filteredCandidate.src}|${filteredCandidate.href || ''}|${String(filteredCandidate.width || '')}|${String(filteredCandidate.height || '')}`
@@ -2414,8 +2639,8 @@ const waitForChatgptReadyMedia = async (
     lastUrls = resolved.length ? resolved : lastUrls;
 
     const candidateStable =
-      Boolean(candidateSignature) && candidateChangedAt > 0 && now - candidateChangedAt >= 5_000;
-    const urlsStable = Boolean(urlsSignature) && urlsChangedAt > 0 && now - urlsChangedAt >= 5_000;
+      Boolean(candidateSignature) && candidateChangedAt > 0 && now - candidateChangedAt >= settleMs;
+    const urlsStable = Boolean(urlsSignature) && urlsChangedAt > 0 && now - urlsChangedAt >= settleMs;
     if (ready && (candidateStable || urlsStable) && resolved.length > 0) {
       return {
         response: state.response,
@@ -2424,6 +2649,82 @@ const waitForChatgptReadyMedia = async (
     }
 
     await runtime.sleep(1_700);
+  }
+
+  return {
+    response: lastResponse,
+    urls: lastUrls,
+  };
+};
+
+const waitForGeminiReadyMedia = async (
+  runtime: RuntimeFns,
+  target: Target,
+  responseSelectors: string[],
+  reasonPrefix: string,
+  baselineUrls: Set<string>,
+  timeoutMs = 120_000
+): Promise<{ response: string; urls: string[] }> => {
+  const deadline = Date.now() + Math.max(2_000, timeoutMs);
+  const settleMs = 8_000;
+  const idleMs = 3_000;
+  let lastResponse = '';
+  let lastUrls: string[] = [];
+  let urlsSignature = '';
+  let urlsChangedAt = 0;
+  let pendingBecameIdleAt = 0;
+  let lastPending = true;
+
+  while (Date.now() < deadline) {
+    const extracted = await extractResponseAndUrls(runtime, target, responseSelectors, reasonPrefix).catch(
+      () => ({ response: lastResponse, urls: lastUrls })
+    );
+    const now = Date.now();
+    const response = extracted.response || '';
+    const freshUrls = extracted.urls.filter(url => !baselineUrls.has(url));
+    const filteredUrls = filterDownloadCandidateUrls({
+      urls: freshUrls,
+      appId: 'gemini',
+      expectedMediaKind: 'any',
+    });
+
+    const pendingByText =
+      /\b(generating|creating|rendering|processing|working|thinking|drafting|preparing)\b/i.test(
+        response
+      ) && !/\b(done|complete|completed|finished|ready)\b/i.test(response);
+    const pending = assistantTextLooksInProgress(response) || pendingByText;
+
+    if (pending) {
+      pendingBecameIdleAt = 0;
+    } else if (!pendingBecameIdleAt || lastPending) {
+      pendingBecameIdleAt = now;
+    }
+    lastPending = pending;
+
+    const nextSignature = filteredUrls.length ? [...filteredUrls].sort().join('|') : '';
+    if (nextSignature && nextSignature !== urlsSignature) {
+      urlsSignature = nextSignature;
+      urlsChangedAt = now;
+    }
+
+    if (response) {
+      lastResponse = response;
+    }
+    if (filteredUrls.length > 0) {
+      lastUrls = filteredUrls;
+    }
+
+    const pendingIdle = !pending && pendingBecameIdleAt > 0 && now - pendingBecameIdleAt >= idleMs;
+    const urlsStable =
+      Boolean(nextSignature) && urlsChangedAt > 0 && now - urlsChangedAt >= settleMs;
+    if (pendingIdle && urlsStable && filteredUrls.length > 0) {
+      return {
+        response,
+        urls: filteredUrls,
+      };
+    }
+
+    await runtime.sleep(1_800);
   }
 
   return {
@@ -2526,23 +2827,185 @@ const resolveGrokImagineUrl = (config: WebSdkToolConfig): string => {
   }
 };
 
-const pickBestGrokMediaUrls = (urls: string[], imagineType: GrokImagineType): string[] => {
+const TRACKING_HOST_PATTERN =
+  /(^|\.)((bat\.bing\.com)|(google-analytics\.com)|(googletagmanager\.com)|(doubleclick\.net))$/i;
+const SUNO_PLACEHOLDER_AUDIO_PATTERN = /\/sil-100\.mp3(?:[?#]|$)/i;
+const SUNO_PLACEHOLDER_MEDIA_PATTERN = /\/(defaultorange\.webp|saura11\.jpg)(?:[?#]|$)/i;
+
+const isTrackingOrAnalyticsUrl = (url: string): boolean => {
+  try {
+    const parsed = new URL(url);
+    return TRACKING_HOST_PATTERN.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+};
+
+const readTinyPreviewQuerySize = (url: string): number | null => {
+  try {
+    const parsed = new URL(url);
+    for (const key of ['width', 'w', 'size', 'height', 'h']) {
+      const raw = parsed.searchParams.get(key);
+      if (!raw) continue;
+      const value = Number(raw);
+      if (Number.isFinite(value) && value > 0) {
+        return value;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const hasIntermediateMediaMarker = (url: string): boolean => {
+  const lower = String(url || '').toLowerCase();
+  if (!lower) return true;
+  if (/_thumbnail\b|[/?#]thumbnail\b|(?:^|[/?#_-])thumb(?:nail)?(?:[/?#_-]|$)/i.test(lower)) {
+    return true;
+  }
+  if (/(?:^|[/?#_-])preview(?:[/?#_-]|$)|\/preview-image(?:[/?#]|$)/i.test(lower)) {
+    return true;
+  }
+  if (/\b(frame|poster)\b/i.test(lower) && /\.(png|jpe?g|webp)(?:[?#]|$)/i.test(lower)) {
+    return true;
+  }
+  const tinySize = readTinyPreviewQuerySize(url);
+  if (tinySize !== null && tinySize <= 256) {
+    return true;
+  }
+  return false;
+};
+
+const isSunoReadyAudioUrl = (url: string): boolean => {
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (!AUDIO_EXT_PATTERN.test(url)) return false;
+  if (SUNO_PLACEHOLDER_AUDIO_PATTERN.test(url)) return false;
+  if (SUNO_PLACEHOLDER_MEDIA_PATTERN.test(url)) return false;
+  if (isTrackingOrAnalyticsUrl(url)) return false;
+  try {
+    const fileName = path.basename(new URL(url).pathname || '').toLowerCase();
+    if (/^(sil-100|silence|preview|sample)(?:[._-]|$)/i.test(fileName)) {
+      return false;
+    }
+  } catch {
+    // Ignore parse errors and keep regex-based checks above.
+  }
+  return true;
+};
+
+const pickBestSunoAudioUrls = (urls: string[]): string[] => {
   const unique = Array.from(
     new Set(
       urls.map(entry => toNonEmptyString(entry)).filter((entry): entry is string => Boolean(entry))
     )
   );
-  const videoUrls = unique.filter(
+  return unique
+    .filter(isSunoReadyAudioUrl)
+    .sort((a, b) => {
+      const score = (value: string): number => {
+        let total = 0;
+        if (/\.m4a(?:[?#]|$)/i.test(value)) total += 12;
+        if (/\.mp3(?:[?#]|$)/i.test(value)) total += 8;
+        if (/cdn2\.suno\.ai/i.test(value)) total += 4;
+        if (/\?.+/.test(value)) total -= 1;
+        return total;
+      };
+      return score(b) - score(a);
+    });
+};
+
+const filterDownloadCandidateUrls = (options: {
+  urls: string[];
+  appId: string;
+  expectedMediaKind: ExpectedMediaKind;
+  grokImagineType?: GrokImagineType;
+}): string[] => {
+  const unique = Array.from(
+    new Set(
+      options.urls
+        .map(entry => toNonEmptyString(entry))
+        .filter((entry): entry is string => Boolean(entry))
+        .filter(entry => /^https?:\/\//i.test(entry))
+        .filter(entry => !isTrackingOrAnalyticsUrl(entry))
+    )
+  );
+  if (unique.length === 0) {
+    return [];
+  }
+
+  if (options.appId === 'suno') {
+    return pickBestSunoAudioUrls(unique);
+  }
+
+  if (options.appId === 'grok') {
+    const imagineType = options.grokImagineType || 'image';
+    const filtered = unique
+      .filter(url => !hasIntermediateMediaMarker(url))
+      .filter(url => {
+        if (imagineType === 'video') {
+          return /\/share-videos\//i.test(url) || VIDEO_EXT_PATTERN.test(url);
+        }
+        return /\/share-images\//i.test(url) || IMAGE_EXT_PATTERN.test(url);
+      });
+    const inputOrder = new Map(filtered.map((url, index) => [url, index]));
+    return filtered.sort((a, b) => {
+      const score = (value: string): number => {
+        let total = 0;
+        if (imagineType === 'video') {
+          if (/\/share-videos\//i.test(value)) total += 30;
+          if (/\.mp4(?:[?#]|$)/i.test(value)) total += 18;
+          if (/\.mov(?:[?#]|$)/i.test(value)) total += 12;
+          if (/\.webm(?:[?#]|$)/i.test(value)) total += 10;
+        } else {
+          if (/\/share-images\//i.test(value)) total += 30;
+          if (/\.png(?:[?#]|$)/i.test(value)) total += 16;
+          if (/\.jpe?g(?:[?#]|$)/i.test(value)) total += 14;
+          if (/\.webp(?:[?#]|$)/i.test(value)) total += 12;
+        }
+        if (!/\?/.test(value)) total += 2;
+        return total;
+      };
+      const scoreDelta = score(b) - score(a);
+      if (scoreDelta !== 0) return scoreDelta;
+      // Tie-break toward newer URLs discovered later in the same extraction pass.
+      return (inputOrder.get(b) || 0) - (inputOrder.get(a) || 0);
+    });
+  }
+
+  const defaultFiltered = unique.filter(url =>
+    options.appId === 'chatgpt' ? true : !hasIntermediateMediaMarker(url)
+  );
+  if (options.expectedMediaKind === 'audio') {
+    return defaultFiltered.filter(url => AUDIO_EXT_PATTERN.test(url));
+  }
+  if (options.expectedMediaKind === 'video') {
+    return defaultFiltered.filter(url => VIDEO_EXT_PATTERN.test(url));
+  }
+  if (options.expectedMediaKind === 'image') {
+    return defaultFiltered.filter(url => IMAGE_EXT_PATTERN.test(url));
+  }
+  return defaultFiltered;
+};
+
+const pickBestGrokMediaUrls = (urls: string[], imagineType: GrokImagineType): string[] => {
+  const filtered = filterDownloadCandidateUrls({
+    urls,
+    appId: 'grok',
+    expectedMediaKind: imagineType === 'video' ? 'video' : 'image',
+    grokImagineType: imagineType,
+  });
+  const videoUrls = filtered.filter(
     url =>
       /\/share-videos\//i.test(url) ||
       /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(url) ||
       /\/generated\/.+\/video(\?|#|$|\/)/i.test(url)
   );
-  const imageUrls = unique.filter(
+  const imageUrls = filtered.filter(
     url =>
       /\.(png|jpe?g|webp|gif|bmp|svg)(\?|#|$)/i.test(url) ||
       /\/generated\/.+\/image(\?|#|$|\/)/i.test(url) ||
-      /\/preview-image(\?|#|$|\/)/i.test(url)
+      /\/share-images\//i.test(url)
   );
 
   if (imagineType === 'video') {
@@ -2736,6 +3199,7 @@ const waitForGrokImagineResult = async (
   ): boolean => {
     const lowerUrl = rawUrl.toLowerCase();
     if (!rawUrl || lowerUrl.includes('_thumbnail')) return false;
+    if (hasIntermediateMediaMarker(rawUrl)) return false;
     if (type === 'video') {
       if (lowerUrl.includes('/share-videos/')) return true;
       if (tag === 'video') return true;
@@ -2754,8 +3218,13 @@ const waitForGrokImagineResult = async (
   const deadline = Date.now() + Math.max(1_000, timeoutMs);
   const inProgressWindowDeadline = Date.now() + 30_000;
   let generationSeenInProgress = false;
+  let generationCompletedAt = 0;
   let lastDesiredUrl = '';
   let lastStatusText = '';
+  let desiredSignature = '';
+  let desiredChangedAt = 0;
+  const desiredStableMs = imagineType === 'video' ? 5_500 : 4_000;
+  const postCompleteSettleMs = imagineType === 'video' ? 9_000 : 4_500;
 
   const script = `(() => {
     const preferVideo = ${imagineType === 'video' ? 'true' : 'false'};
@@ -2789,12 +3258,13 @@ const waitForGrokImagineResult = async (
     else candidates.push(...images, ...videos, ...links);
     const unique = [];
     const seen = new Set();
-    for (const candidate of candidates) {
+    for (let index = candidates.length - 1; index >= 0; index -= 1) {
+      const candidate = candidates[index];
       const normalized = String(candidate.url || '').trim();
       if (!normalized || seen.has(normalized)) continue;
       seen.add(normalized);
       unique.push({ url: normalized, tag: candidate.tag || '' });
-      if (unique.length >= 8) break;
+      if (unique.length >= 12) break;
     }
     const best = unique[0] || null;
 
@@ -2974,24 +3444,45 @@ const waitForGrokImagineResult = async (
       if (statusText) lastStatusText = statusText;
       if (inProgress) {
         generationSeenInProgress = true;
+        generationCompletedAt = 0;
+      } else if (generationSeenInProgress && generationCompletedAt === 0) {
+        generationCompletedAt = Date.now();
       }
 
       const canAccept = generationSeenInProgress || Date.now() > inProgressWindowDeadline;
 
       if (canAccept && !inProgress) {
         const observerUrls = await readObserverUrls();
-        for (const freshUrl of observerUrls) {
-          if (baselineUrls.has(freshUrl)) continue;
-          if (!isDesiredUrlForImagine(freshUrl, undefined, imagineType)) continue;
-          lastDesiredUrl = freshUrl;
-          return { response: lastStatusText, urls: [freshUrl] };
-        }
-
-        for (const candidate of candidates) {
-          if (baselineUrls.has(candidate.url)) continue;
-          if (!isDesiredUrlForImagine(candidate.url, candidate.tag, imagineType)) continue;
-          lastDesiredUrl = candidate.url;
-          return { response: lastStatusText, urls: [candidate.url] };
+        const desired = Array.from(
+          new Set(
+            [
+              ...observerUrls.map(url => ({ url, tag: undefined as string | undefined })),
+              ...candidates,
+            ]
+              .filter(entry => !baselineUrls.has(entry.url))
+              .filter(entry => isDesiredUrlForImagine(entry.url, entry.tag, imagineType))
+              .map(entry => entry.url)
+          )
+        );
+        const bestDesired = pickBestGrokMediaUrls(desired, imagineType)[0];
+        if (bestDesired) {
+          const now = Date.now();
+          if (bestDesired !== desiredSignature) {
+            desiredSignature = bestDesired;
+            desiredChangedAt = now;
+          }
+          const settledAfterCompletion =
+            !generationSeenInProgress ||
+            generationCompletedAt === 0 ||
+            now - generationCompletedAt >= postCompleteSettleMs;
+          if (
+            settledAfterCompletion &&
+            desiredChangedAt > 0 &&
+            now - desiredChangedAt >= desiredStableMs
+          ) {
+            lastDesiredUrl = bestDesired;
+            return { response: lastStatusText, urls: [bestDesired] };
+          }
         }
       }
 
@@ -3636,15 +4127,35 @@ const normalizeActionAlias = (
   return { normalizedAction: action };
 };
 
+const shouldRouteGrokSendMessageToImagine = (
+  input: Record<string, unknown>,
+  prompt: string,
+  fileAssetPaths: string[]
+): boolean => {
+  if (fileAssetPaths.length > 0) return true;
+  if (/^\/imagine\b/i.test(prompt)) return true;
+  if (Boolean(normalizeGrokImagineTypeHint(input.imagineType))) return true;
+  if (Boolean(normalizeGrokImagineTypeHint(input.mediaType))) return true;
+  if (Boolean(normalizeGrokImagineTypeHint(input.outputType))) return true;
+  return looksLikeMediaPrompt(prompt);
+};
+
 export const runWebSdkAction = async (
   context: WebSdkActionContext,
   runtime: RuntimeFns,
   config: WebSdkToolConfig
 ): Promise<WebSdkActionResult> => {
   const prompt = parsePromptFromInput(context.input);
-  const fileAssetPaths = parseFileAssetPathsFromInput(context.input);
+  const fileAssetPaths = parseFileAssetPathsFromInput(context.input, config.fileInputKeys);
   const actionAlias = normalizeActionAlias(context.action);
-  const action = actionAlias.normalizedAction;
+  let action = actionAlias.normalizedAction;
+  if (
+    config.appId === 'grok' &&
+    action === 'send_message' &&
+    shouldRouteGrokSendMessageToImagine(context.input, prompt, fileAssetPaths)
+  ) {
+    action = 'imagine';
+  }
   const grokImagineType =
     config.appId === 'grok'
       ? resolveGrokImagineType(context.input, prompt, actionAlias.forcedImagineType)
@@ -3811,7 +4322,12 @@ export const runWebSdkAction = async (
       target,
       fileAssetPaths,
       config.uploadSelector || 'input[type="file"]',
-      reasonPrefix
+      reasonPrefix,
+      {
+        composerSelectors: config.composerSelectors,
+        uploadCandidateSelectors: config.uploadCandidateSelectors,
+        uploadActivatorSelectors: config.uploadActivatorSelectors,
+      }
     );
     return {
       response:
@@ -3861,6 +4377,7 @@ export const runWebSdkAction = async (
     const grokDownloadMode = shouldDownload && config.appId === 'grok' && grokMediaIntent;
     const chatgptBaselineUrls = new Set<string>();
     const grokBaselineUrls = new Set<string>();
+    const geminiBaselineUrls = new Set<string>();
     if (chatgptDownloadMode && browserJsAllowed) {
       await ensureChatgptImagesMode(runtime, target, reasonPrefix).catch(() => null);
       const baselineState = await extractChatgptMediaState(runtime, target, reasonPrefix).catch(
@@ -3890,6 +4407,17 @@ export const runWebSdkAction = async (
         grokBaselineUrls.add(url);
       }
     }
+    if (shouldDownload && config.appId === 'gemini' && browserJsAllowed) {
+      const baseline = await extractResponseAndUrls(
+        runtime,
+        target,
+        config.responseSelectors,
+        reasonPrefix
+      ).catch(() => ({ response: '', urls: [] }));
+      for (const url of baseline.urls) {
+        geminiBaselineUrls.add(url);
+      }
+    }
 
     let uploadedFiles: string[] = [];
     if (fileAssetPaths.length > 0) {
@@ -3898,7 +4426,12 @@ export const runWebSdkAction = async (
         target,
         fileAssetPaths,
         config.uploadSelector || 'input[type="file"]',
-        reasonPrefix
+        reasonPrefix,
+        {
+          composerSelectors: config.composerSelectors,
+          uploadCandidateSelectors: config.uploadCandidateSelectors,
+          uploadActivatorSelectors: config.uploadActivatorSelectors,
+        }
       );
       if (uploadedFiles.length === 0) {
         return {
@@ -4012,6 +4545,15 @@ export const runWebSdkAction = async (
         grokBaselineUrls,
         generationTimeoutMs
       );
+    } else if (shouldDownload && config.appId === 'gemini') {
+      extracted = await waitForGeminiReadyMedia(
+        runtime,
+        target,
+        config.responseSelectors,
+        reasonPrefix,
+        geminiBaselineUrls,
+        120_000
+      );
     } else if (shouldDownload) {
       extracted = await extractReadyMedia(
         runtime,
@@ -4029,12 +4571,57 @@ export const runWebSdkAction = async (
         reasonPrefix
       );
     }
+    const expectedMediaKind: ExpectedMediaKind =
+      config.appId === 'grok'
+        ? grokImagineType === 'video'
+          ? 'video'
+          : 'image'
+        : config.appId === 'suno'
+          ? 'audio'
+          : 'any';
+    if (shouldDownload && config.appId === 'suno') {
+      let initialSunoState: { response: string; urls: string[] } | null = extracted;
+      extracted = await waitForFilteredReadyMedia(
+        runtime,
+        async () => {
+          if (initialSunoState) {
+            const seeded = initialSunoState;
+            initialSunoState = null;
+            return seeded;
+          }
+          return browserJsAllowed
+            ? extractResponseAndUrls(runtime, target, config.responseSelectors, reasonPrefix)
+            : extractResponseAndUrlsWithoutBrowserJs(
+                runtime,
+                target,
+                config.responseSelectors,
+                reasonPrefix
+              );
+        },
+        urls =>
+          filterDownloadCandidateUrls({
+            urls,
+            appId: 'suno',
+            expectedMediaKind: 'audio',
+          }),
+        Math.max(downloadResultTimeoutMs, 45_000),
+        { minStableMs: 4_000, pollMs: 2_000 }
+      );
+    }
+    const downloadCandidateUrls = shouldDownload
+      ? filterDownloadCandidateUrls({
+          urls: extracted.urls,
+          appId: config.appId,
+          expectedMediaKind,
+          grokImagineType,
+        })
+      : [];
     let attachments =
       shouldDownload && downloadResultEnabled
         ? await downloadUrls(
           runtime,
           target,
-          extracted.urls,
+          downloadCandidateUrls,
           reasonPrefix,
           config.appId === 'chatgpt' ||
             config.appId === 'gemini' ||
@@ -4043,14 +4630,7 @@ export const runWebSdkAction = async (
             ? 1
             : 3,
           {
-            expectedMediaKind:
-              config.appId === 'grok'
-                ? grokImagineType === 'video'
-                  ? 'video'
-                  : 'image'
-                : config.appId === 'suno'
-                  ? 'audio'
-                : 'any',
+            expectedMediaKind,
             downloadProgressTimeoutMs: downloadResultTimeoutMs,
           }
         )
@@ -4133,7 +4713,12 @@ export const runWebSdkAction = async (
         target,
         fileAssetPaths,
         config.uploadSelector || 'input[type="file"]',
-        reasonPrefix
+        reasonPrefix,
+        {
+          composerSelectors: config.composerSelectors,
+          uploadCandidateSelectors: config.uploadCandidateSelectors,
+          uploadActivatorSelectors: config.uploadActivatorSelectors,
+        }
       );
       if (uploadedFiles.length === 0) {
         return {
@@ -4255,15 +4840,18 @@ export const runWebSdkAction = async (
           reasonPrefix,
           120_000
         );
+    const expectedMediaKind: ExpectedMediaKind =
+      config.appId === 'grok' ? (imagineType === 'video' ? 'video' : 'image') : 'any';
+    const downloadCandidateUrls = filterDownloadCandidateUrls({
+      urls: extracted.urls,
+      appId: config.appId,
+      expectedMediaKind,
+      grokImagineType: config.appId === 'grok' ? imagineType : undefined,
+    });
     let attachments =
       downloadResultEnabled
-        ? await downloadUrls(runtime, target, extracted.urls, reasonPrefix, config.appId === 'grok' ? 1 : 3, {
-            expectedMediaKind:
-              config.appId === 'grok'
-                ? imagineType === 'video'
-                  ? 'video'
-                  : 'image'
-                : 'any',
+        ? await downloadUrls(runtime, target, downloadCandidateUrls, reasonPrefix, config.appId === 'grok' ? 1 : 3, {
+            expectedMediaKind,
             downloadProgressTimeoutMs: downloadResultTimeoutMs,
           })
         : [];
@@ -4310,10 +4898,16 @@ export const runWebSdkAction = async (
       config.responseSelectors,
       reasonPrefix
     );
+    const expectedMediaKind: ExpectedMediaKind = config.appId === 'suno' ? 'audio' : 'any';
+    const downloadCandidateUrls = filterDownloadCandidateUrls({
+      urls: extracted.urls,
+      appId: config.appId,
+      expectedMediaKind,
+    });
     const attachments = await downloadUrls(
       runtime,
       target,
-      extracted.urls,
+      downloadCandidateUrls,
       reasonPrefix,
       config.appId === 'chatgpt' ||
         config.appId === 'gemini' ||
@@ -4322,7 +4916,7 @@ export const runWebSdkAction = async (
         ? 1
         : 3,
       {
-        expectedMediaKind: config.appId === 'suno' ? 'audio' : 'any',
+        expectedMediaKind,
       }
     );
     if (config.appId === 'suno' && attachments.length === 0) {
@@ -4367,7 +4961,10 @@ export const runWebSdkAction = async (
 export const __webActionsTestUtils = {
   inferGrokImagineType,
   resolveGrokImagineType,
+  shouldRouteGrokSendMessageToImagine,
   pickBestGrokMediaUrls,
+  pickBestSunoAudioUrls,
+  filterDownloadCandidateUrls,
   resolveGenerationTimeoutMs,
   resolveDownloadResultTimeoutMs,
 };
