@@ -100,11 +100,11 @@ Goal:
 Execution requirements:
 - Use p1_system action="execute_tools" with waitForResults=true whenever calls are independent (provider readiness checks, parallel image generations, and parallel music generations).
 - Never call a custom_web_* tool without an explicit action argument.
-- For custom_web_grok action="imagine", always attach at least one file via fileAssetPaths; for video, the start frame must be a styled image output created earlier in this run (not the raw source photo).
+- For custom_web_grok action="imagine", always attach at least one file via fileAssetPaths. For video, use either a strong source photo or a styled image from this run, but make the prompt match the actual attached input.
 - For Grok media generation, use action="imagine" (not send_message).
 
 Minimal context only:
-- At most one p1_office photos call (prefer action="get_recent_photos", limit <= 8) to get concrete source file paths.
+- At most one p1_photos call (prefer action="get_recent_photos", limit <= 8) to get concrete source file paths.
 - At most one compact p1_memory search/list read for taste hints.
 - After that, immediately run provider readiness checks in parallel via p1_system execute_tools.
 
@@ -118,17 +118,24 @@ Background contract:
 - Never use hidden/locked/private-album photos unless the user explicitly asks for them in this run.
 - First image-generation wave must use custom_web_chatgpt (image generation/editing) and should produce at least 3 image backgrounds before relying on Grok/Gemini fallbacks.
 - At least 1 saved background must be a true video (mediaType="video") from a downloadable video file.
-- For video generation, pick one of the random styled image outputs from this run as the start frame, then call custom_web_grok action="imagine" with that styled image in fileAssetPaths and require a downloaded local file path before saving.
+- For video generation, call custom_web_grok action="imagine" with a real personal source image or a styled image from this run attached via fileAssetPaths, but never describe the input as "already-styled" unless that is literally true.
+- The Grok video prompt must ask Grok to stylize and animate the attached image in one pass so the result feels materially transformed, not just gently moving.
 - If one provider fails, immediately try the next provider/tool; do not loop on one failing path.
 
 Music contract:
 - Save 3 tracks via p1_system action="update_home_music".
 - Each saved track must include a real local audio filePath, title, and prompt.
 - Prefer custom_web_suno send_message with download enabled; if blocked, use another available music-capable provider.
+- The first saved Suno track must be a sung flash briefing, not an instrumental. It should greet the user by name, say "Hi <name>, this is your briefing for <date>", and reference current top news in the lyrics.
+- The second saved Suno track must be a sung personalized song grounded in the user's tastes/history, not a generic filler prompt.
+- Do not use a throwaway readiness/preflight music prompt. If Suno is used during the music slice, the prompt must already be one of the required final tracks.
 
 Quality + completion:
 - Do not finish until 5 backgrounds + 3 music items are successfully saved.
-- Final response must include concise proof counts and which tools produced each saved asset.`;
+- Final response must include concise proof counts and which tools produced each saved asset.
+
+CRITCIAL: After you finish generating, close the browser tab for each of the tool/actions.
+`;
 
 const normalizeSystemTaskKey = (value: string | undefined): string =>
   value?.trim().toLowerCase() ?? '';
@@ -417,7 +424,7 @@ async function ensureGlintTasks(
       label: REFRESH_TASK_NAME,
       description: REFRESH_TASK_DESCRIPTION,
       openWindowedChat: true,
-      autoApproveTools: true,
+      autoApproveTools: false,
     }),
   };
 

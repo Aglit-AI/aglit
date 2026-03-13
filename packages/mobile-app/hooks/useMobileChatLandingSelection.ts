@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type ExamplePhraseWithTags,
+  buildHomePersonalizationScopeId,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
@@ -354,8 +355,9 @@ export function useMobileChatLandingSelection(props: any) {
 
     let cancelled = false;
     const loadDefaultBackgroundPersonalization = async () => {
+      const personalizationScopeId = buildHomePersonalizationScopeId(null);
       const filePath = `/session-assets/${encodeURIComponent(
-        rootAgentId
+        personalizationScopeId
       )}/${encodeURIComponent(homePersonalizationSessionId)}/home-personalization.json`;
       try {
         const result = await executeFileTool(
@@ -363,7 +365,7 @@ export function useMobileChatLandingSelection(props: any) {
             action: 'view',
             file_path: filePath,
           },
-          `UI: Load default mobile background personalization for ${rootAgentId}`
+          `UI: Load default mobile background personalization for ${personalizationScopeId}`
         );
         if (cancelled) {
           return;
@@ -377,6 +379,9 @@ export function useMobileChatLandingSelection(props: any) {
         const parsed =
           parseHomePersonalizationPayload(result) ??
           (firstText?.text ? parseHomePersonalizationText(firstText.text) : null);
+        if (cancelled) {
+          return;
+        }
         setDefaultChatLandingBackgroundPersonalization(parsed);
       } catch (error) {
         if (!cancelled) {

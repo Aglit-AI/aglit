@@ -1,5 +1,7 @@
 import { useCallback } from 'react';
 
+import { buildHomePersonalizationScopeId } from '@aglit-ai/types';
+
 export function useMobileChatLandingFeed(props: any) {
   const {
     hasSession,
@@ -52,13 +54,10 @@ export function useMobileChatLandingFeed(props: any) {
           normalizedAgentId,
           activeRemoteDeviceIdRef.current
         );
-        const fetchHomePersonalization = async (targetAgentId: string): Promise<any | null> => {
-          const normalizedTargetAgentId = targetAgentId.trim();
-          if (!normalizedTargetAgentId) {
-            return null;
-          }
+        const personalizationScopeId = buildHomePersonalizationScopeId(normalizedReferenceId);
+        const fetchHomePersonalization = async (): Promise<any | null> => {
           const filePath = `/session-assets/${encodeURIComponent(
-            normalizedTargetAgentId
+            personalizationScopeId
           )}/${encodeURIComponent(homePersonalizationSessionId)}/home-personalization.json`;
           try {
             const result = await executeFileTool(
@@ -66,7 +65,7 @@ export function useMobileChatLandingFeed(props: any) {
                 action: 'view',
                 file_path: filePath,
               },
-              `UI: Load mobile chat landing personalization for ${normalizedTargetAgentId}`
+              `UI: Load mobile chat landing personalization for ${personalizationScopeId}`
             );
             const contentArray = Array.isArray(result.content)
               ? (result.content as Array<Record<string, unknown>>)
@@ -74,16 +73,13 @@ export function useMobileChatLandingFeed(props: any) {
             const firstText = contentArray.find(
               item => item?.type === 'text' && typeof item.text === 'string'
             ) as { text?: string } | undefined;
-            if (!firstText?.text) {
-              return null;
-            }
             return (
               parseHomePersonalizationPayload(result) ??
-              parseHomePersonalizationText(firstText.text)
+              (firstText?.text ? parseHomePersonalizationText(firstText.text) : null)
             );
           } catch (error) {
-            console.warn('[mobile chat landing] failed to load personalization via p1_file', {
-              agentId: normalizedTargetAgentId,
+            console.warn('[mobile chat landing] failed to load personalization asset', {
+              scopeId: personalizationScopeId,
               error: error instanceof Error ? error.message : String(error),
             });
             return null;
@@ -99,7 +95,7 @@ export function useMobileChatLandingFeed(props: any) {
           `${remoteAccessApiUrl}/chats/rail-feed?${query.toString()}`,
           resolvedAgent.deviceId
         );
-        const [response, primaryPersonalization, myraPersonalization] = await Promise.all([
+        const [response, primaryPersonalization] = await Promise.all([
           fetchWithRetry(
             feedUrl,
             () => ({
@@ -119,10 +115,7 @@ export function useMobileChatLandingFeed(props: any) {
               onAccountDeleted: handleAccountDeleted,
             }
           ),
-          fetchHomePersonalization(resolvedAgent.baseAgentId),
-          resolvedAgent.baseAgentId === mobileMyraPersonalizationAgentId
-            ? Promise.resolve(null)
-            : fetchHomePersonalization(mobileMyraPersonalizationAgentId),
+          fetchHomePersonalization(),
         ]);
 
         if (!response.ok) {
@@ -140,10 +133,7 @@ export function useMobileChatLandingFeed(props: any) {
           data?.personalization ?? null,
           primaryPersonalization
         );
-        const mergedPersonalization = mergeHomePersonalizations(
-          mergedPrimaryPersonalization,
-          myraPersonalization
-        );
+        const mergedPersonalization = mergedPrimaryPersonalization;
         const isStaleRequest =
           chatLandingFeedRequestIdRef.current !== requestId ||
           selectedChatLandingAgentIdRef.current !== normalizedAgentId ||
@@ -158,11 +148,11 @@ export function useMobileChatLandingFeed(props: any) {
           referenceId: normalizedReferenceId || null,
           railBackgroundCount: data?.personalization?.backgrounds?.length ?? 0,
           toolBackgroundCount: primaryPersonalization?.backgrounds?.length ?? 0,
-          myraBackgroundCount: myraPersonalization?.backgrounds?.length ?? 0,
+          myraBackgroundCount: 0,
           mergedBackgroundCount: mergedPersonalization?.backgrounds?.length ?? 0,
           railMusicCount: data?.personalization?.music?.length ?? 0,
           toolMusicCount: primaryPersonalization?.music?.length ?? 0,
-          myraMusicCount: myraPersonalization?.music?.length ?? 0,
+          myraMusicCount: 0,
           mergedMusicCount: mergedPersonalization?.music?.length ?? 0,
         });
         chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;

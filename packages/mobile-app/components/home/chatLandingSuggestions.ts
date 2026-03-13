@@ -125,9 +125,10 @@ const IMAGE_STYLES: ImageStyleDefinition[] = [
     prompt: 'Paint this photo as a soft watercolor postcard.',
   },
   {
-    id: 'claymation',
-    label: 'Claymation',
-    prompt: 'Rebuild this photo as a stop-motion claymation frame.',
+    id: 'van-gogh',
+    label: 'Van Gogh',
+    prompt:
+      'Transform this photo into a Van Gogh-inspired painting with expressive swirling brushstrokes and luminous color contrast.',
   },
   {
     id: 'anime-poster',

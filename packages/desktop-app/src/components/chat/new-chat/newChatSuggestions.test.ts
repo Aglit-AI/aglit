@@ -21,7 +21,7 @@ describe('newChatSuggestions', () => {
     (executeTool as jest.Mock).mockReset();
   });
 
-  it('samples photo suggestions through p1_office get_random_photos_thumbnails', async () => {
+  it('samples photo suggestions through p1_photos get_random_photos_thumbnails', async () => {
     (executeTool as jest.Mock).mockResolvedValue({
       success: true,
       data: {
@@ -40,14 +40,10 @@ describe('newChatSuggestions', () => {
 
     expect(executeTool).toHaveBeenCalledWith(
       expect.objectContaining({
-        toolName: 'p1_office',
+        toolName: 'p1_photos',
         args: {
-          tool: 'app',
-          app: 'photos',
           action: 'get_random_photos_thumbnails',
-          args: {
-            limit: 3,
-          },
+          limit: 3,
         },
       })
     );

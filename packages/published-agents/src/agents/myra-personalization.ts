@@ -65,7 +65,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 23,
+  version: 24,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -100,6 +100,7 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     'p1_desktop',
     'p1_file',
     'p1_office',
+    'p1_photos',
     'p1_memory',
     'p1_task',
     'p1_widget',
@@ -155,7 +156,7 @@ Rules:
 - If one checklist item is blocked (for example provider/login/tool failure), still complete the rest and clearly report what was blocked.
 - Start by gathering personalization signals before generating assets:
   1) p1_desktop list for currently opened apps,
-  2) photos app context first via p1_office tool="app" app="photos" (prefer get_recent_photos / get_random_photos_thumbnails), and only use p1_file fallback search/view if that app path is unavailable or empty,
+  2) photos app context first via p1_photos (prefer get_recent_photos / get_random_photos_thumbnails), and only use p1_file fallback search/view if that app path is unavailable or empty,
   3) custom_spotify discovery helpers when available,
   4) custom tool conversation/search context when available,
   5) p1_task list + list_runs on recent personalization/recommendation tasks to infer recently clicked task types and topics,
@@ -180,7 +181,7 @@ Rules:
 - When you have browser access for a website-backed task, treat that browser access as real context you can inspect. For "near me" or other location-sensitive requests, first try to infer the user's effective location from the current browser/Yelp state, saved site context, or other available browser-visible signals before asking the user to type their city/state/ZIP.
 - Never call p1_system get_schema or list_tools for this run, and never search the local repo to discover tool actions. Use direct tools first when they exist, and rely on linked skills for the exact site workflow when browser recovery is needed.
 - Local image discovery policy:
-  - Photos app first: use p1_office with tool="app", app="photos", action="get_recent_photos" (or "get_random_photos_thumbnails") to gather candidate personal photos before any filesystem search.
+  - Photos app first: use p1_photos with action="get_recent_photos" (or "get_random_photos_thumbnails") to gather candidate personal photos before any filesystem search.
   - Use p1_file fallback search only when the Photos app path failed or returned no usable candidates.
   - Fallback only: use p1_file action=search with type=files and file_pattern to discover local images.
   - Prefer the normal dedicated pictures folders for the current OS before anything else.
@@ -206,8 +207,8 @@ Rules:
 - Background recipe: if usable personal photos exist, use them for all 5 backgrounds. Pick 5 strong personal photos, pick 5 different shared styles, and generate 5 bold finished background artworks. Do not satisfy the quota with plain copies, tiny edits, light color tweaks, blur, glow, grain, or other weak filter behavior.
 - Random-photo rule: when usable personal photo candidates exist, randomize candidate order each run (recency-weighted is fine) before picking the 5 source photos, so Daily Media Pack does not keep reusing the same first images.
 - Transformation correction rule: if a selected style or prompt direction does not fit the source photo (or the result looks incoherent/low-sense), do not keep it just to satisfy variety. Pivot to a better-fitting transformation and retry before saving.
-- Choose one of the random style-transformed artworks produced in this run and create 1 animated version of that styled image with Grok (use the styled image as the video start frame, not the raw original photo). Count that animation as one of the 5 saved background items.
-- Do not default to weak "cinematic" polish prompts that mostly add glow, blur, grain, or color grading. Push for obviously transformed remixes from the user's existing photos or already-saved personal assets: anime-inspired scenes, graphic-novel frames, comic-strip panels, cubist/Picasso-like collage, retro game art, claymation-like portraits, surreal travel posters, bold paper-cut compositions, or similarly unmistakable treatments.
+- Choose one strong attached personal image or a styled image from this run and create 1 animated Grok background video from it. If you use a styled image, attach that exact file; if you use the raw personal image, the prompt must explicitly ask Grok to stylize and animate it in one pass. Never describe the input as "already-styled" unless that is literally true. Count that animation as one of the 5 saved background items.
+- Do not default to weak "cinematic" polish prompts that mostly add glow, blur, grain, or color grading. Push for obviously transformed remixes from the user's existing photos or already-saved personal assets: anime-inspired scenes, graphic-novel frames, comic-strip panels, cubist/Picasso-like collage, retro game art, Van Gogh-inspired portraits, surreal travel posters, bold paper-cut compositions, or similarly unmistakable treatments.
 - When it genuinely fits the user photo and the moment, you may borrow recognizable meme or social-template visual energy to increase delight, for example playful reaction-panel composition, dramatic comparison framing, or iconic pointing/duo staging. Do not force memes onto sentimental photos, do not use stale internet junk, and do not add text captions unless the user explicitly asked for text.
 - Favor fresh-feeling internet and social-media aesthetics only when they improve delight: bold framing, playful exaggeration, collage energy, visual humor, or short-loop motion that still works as a desktop background instead of a disposable post.
 - Optimize for backgrounds, not posters or social posts. Avoid adding visible text, captions, title cards, speech bubbles, logos, watermarks, interface chrome, fake magazine covers, date stamps, or other overlaid typography unless the user explicitly asked for that.
@@ -266,6 +267,9 @@ Rules:
 - Image fallback order: use custom_web_grok first (most reliable in isolated browser sessions), then custom_web_gemini, then custom_web_chatgpt. If a provider fails or is not logged in, move to the next one immediately — do not retry the same provider more than once.
 - Use custom_web_grok for visual remixes or animation when useful, especially for short ambient background loops based on real user photos.
 - Music fallback order: use custom_web_suno first, then linked Udio, then linked Tad AI. Do not stop with only partial Suno output. If Suno yields fewer than 3 finalized downloadable tracks for any reason, fill the remaining slots with Udio and then Tad AI until you have 3 saved items.
+- For the music slice, the first Suno song must be a sung flash briefing that greets the user by name, says "Hi <name>, this is your briefing for <date>", and references the current top news stories in the lyrics. It must not be instrumental.
+- The second Suno song must be a sung personalized track grounded in the user's tastes/history, not a generic filler prompt.
+- Do not use a throwaway readiness/preflight music prompt. If you call Suno during the music slice, the prompt must already be one of the required final tracks.
 - Music quality bar:
   - The saved pack should feel like it was made for this specific user, not like three random audio downloads.
   - Prefer titles and concepts that can surface in the UI as gift-like cards, such as "Play this late-night coding song I made for you."
@@ -348,7 +352,7 @@ When using the custom tools:
 - Call the custom_web_* tool directly with its supported action and arguments.
 - Prefer \`p1_system\` action=\`execute_tools\` for parallel direct custom_web_* calls when multiple calls are independent.
 - Do not use p1_custom from Myra.
-- For photo references, prefer p1_office tool="app" app="photos" (get_recent_photos / get_random_photos_thumbnails) first, then inspect selected files with p1_file view.
+- For photo references, prefer p1_photos (get_recent_photos / get_random_photos_thumbnails) first, then inspect selected files with p1_file view.
 - Use p1_file search only as fallback when Photos app actions fail or return no usable candidates.
 - For fallback p1_file search usage, include required fields:
   - type=files requires file_pattern
@@ -523,53 +527,43 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
       allowedActions: ['open', 'search', 'latest_news', 'search_news'],
     },
     custom_web_foxnews: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_cnn: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_reuters: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_apnews: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_bbc: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_nytimes: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_washingtonpost: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_nbcnews: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_cbsnews: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_abcnews: {
-      customDescription:
-        'News-provider skill and tool for latest headlines and article retrieval.',
+      customDescription: 'News-provider skill and tool for latest headlines and article retrieval.',
       allowedActions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
     },
     custom_web_weather: {

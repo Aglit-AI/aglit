@@ -24,7 +24,7 @@ const normalizeText = (value?: string | null): string | undefined => {
 };
 
 const BACKGROUND_STYLE_SIGNAL_PATTERN =
-  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
+  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|van[- ]gogh|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
 
 const scoreBackgroundItem = (item: any): number => {
   const provider = normalizeText(item?.provider)?.toLowerCase();
@@ -143,13 +143,23 @@ const buildCachedBackgroundFileUri = (cacheKey: string, contentType: string): st
 const resolvePageBackgroundAssetUrl = (
   item: any,
   firstNonEmptyString: (...values: Array<string | null | undefined>) => string | undefined
-): string | null =>
-  firstNonEmptyString(
-    item?.assetUrl,
-    item?.thumbnailAssetUrl,
-    item?.originalPhotoAssetUrl,
-    item?.assetUrl
-  ) ?? null;
+): string | null => {
+  if (item?.mediaType === 'video') {
+    // Mobile home currently renders backgrounds with Image, so prefer a still asset for videos.
+    return (
+      firstNonEmptyString(item?.thumbnailAssetUrl, item?.originalPhotoAssetUrl, item?.assetUrl) ??
+      null
+    );
+  }
+  return (
+    firstNonEmptyString(
+      item?.assetUrl,
+      item?.thumbnailAssetUrl,
+      item?.originalPhotoAssetUrl,
+      item?.assetUrl
+    ) ?? null
+  );
+};
 
 const buildBackgroundTitle = (item: any): string => {
   const specialEventLabel = normalizeText(item?.specialEventLabel);

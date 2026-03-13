@@ -139,13 +139,13 @@ const VIDEO_STYLES: readonly VideoStyleDefinition[] = [
       'neon lights flickering, rain falling in slow motion, fog drifting through the frame, slow zoom-in',
   },
   {
-    id: 'claymation-video',
-    label: 'Claymation',
-    cardTitle: 'Animate as a claymation clip',
+    id: 'van-gogh-video',
+    label: 'Van Gogh',
+    cardTitle: 'Animate as a Van Gogh sequence',
     imageStylePrompt:
-      'Rebuild this photo as a tactile stop-motion claymation scene with textured clay figures, handcrafted props, and a warm, playful aesthetic.',
+      'Transform this photo into a Van Gogh-inspired painting with expressive swirling brushstrokes, luminous color contrast, and post-impressionist texture.',
     videoMotionHint:
-      'stop-motion jitter, subtle squash-and-stretch movement on the main subject, clay texture shimmer',
+      'swirling brushstroke motion, subtle paint texture flow, and dynamic directional light drift',
   },
   {
     id: 'oil-painting-video',
@@ -614,7 +614,7 @@ const FALLBACK_PERSONALIZED_MUSIC_NAMES = [
 ];
 
 const BACKGROUND_STYLE_SIGNAL_PATTERN =
-  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
+  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|van[- ]gogh|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
 
 const scorePersonalizedBackgroundItem = (
   item: NonNullable<HomePersonalization['backgrounds']>[number]
@@ -961,14 +961,10 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
 
   try {
     const thumbnailResult = await executeTool({
-      toolName: 'p1_office',
+      toolName: 'p1_photos',
       args: {
-        tool: 'app',
-        app: 'photos',
         action: 'get_random_photos_thumbnails',
-        args: {
-          limit: safeCount,
-        },
+        limit: safeCount,
       },
       x_aglit_ai_tool_reason:
         'New chat: sample random user photos for suggestion rails with slight recency preference.',
@@ -986,24 +982,20 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
       thumbnailResult.error.trim().length > 0
     ) {
       console.warn(
-        '[newChatSuggestions] p1_office get_random_photos_thumbnails failed:',
+        '[newChatSuggestions] p1_photos get_random_photos_thumbnails failed:',
         thumbnailResult.error
       );
     }
 
     const result = await executeTool({
-      toolName: 'p1_office',
+      toolName: 'p1_photos',
       args: {
-        tool: 'app',
-        app: 'photos',
         action: 'get_random_photos',
-        args: {
-          limit: safeCount,
-          include_asset_url: true,
-          asset_mode: 'full',
-          discovery_max_directories: 180,
-          discovery_max_candidates: 96,
-        },
+        limit: safeCount,
+        include_asset_url: true,
+        asset_mode: 'full',
+        discovery_max_directories: 180,
+        discovery_max_candidates: 96,
       },
       x_aglit_ai_tool_reason:
         'New chat: sample random user photos for suggestion rails with slight recency preference.',
@@ -1016,10 +1008,10 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     }
 
     if (typeof result.error === 'string' && result.error.trim().length > 0) {
-      console.warn('[newChatSuggestions] p1_office get_random_photos failed:', result.error);
+      console.warn('[newChatSuggestions] p1_photos get_random_photos failed:', result.error);
     }
   } catch (error) {
-    console.warn('[newChatSuggestions] p1_office get_random_photos threw:', error);
+    console.warn('[newChatSuggestions] p1_photos get_random_photos threw:', error);
   }
 
   return [];
@@ -1051,10 +1043,9 @@ export function buildRandomSuggestionRailItems(
       return leftTitle.localeCompare(rightTitle);
     })
     .slice(0, 4);
-  const allPhotos = shuffle(uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl)).slice(
-    0,
-    5
-  );
+  const allPhotos = shuffle(
+    uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl)
+  ).slice(0, 5);
   // Partition photos: first half for image styling, second half for video — no overlap
   const imagePhotoCount = Math.min(3, Math.ceil(allPhotos.length * 0.6));
   const imagePhotos = allPhotos.slice(0, imagePhotoCount);

@@ -31,7 +31,7 @@ const GENERIC_AUDIO_TITLE_PATTERNS = [
 ];
 
 const BACKGROUND_STYLE_SIGNAL_PATTERN =
-  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
+  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|van[- ]gogh|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
 const MAX_WEAK_LOCAL_BACKGROUNDS_WHEN_STRONG_EXISTS = 2;
 const LEGACY_DEFAULT_HOME_SCOPE_IDS = ['root-agent', 'myra-personalization'] as const;
 
@@ -244,7 +244,11 @@ export class PersonalizationService {
           originalPhotoStats && Number.isFinite(originalPhotoStats.mtimeMs)
             ? new Date(originalPhotoStats.mtimeMs).toISOString()
             : undefined;
-        const sourceTypes = mergeSourceTypes(item.sourceTypes, item.imageGenProvider, item.provider);
+        const sourceTypes = mergeSourceTypes(
+          item.sourceTypes,
+          item.imageGenProvider,
+          item.provider
+        );
 
         const nextItem: HomeBackgroundPersonalization = {
           mediaType: item.mediaType,

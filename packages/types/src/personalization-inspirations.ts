@@ -51,7 +51,9 @@ export const SHARED_PERSONALIZATION_IMAGE_STYLES: readonly SharedImageStyleInspi
   {
     id: 'pokemon',
     label: 'Pokemon Card',
-    prompt: withRandomArtStyleRemix('Make this photo look like a vintage Pokemon card illustration.'),
+    prompt: withRandomArtStyleRemix(
+      'Make this photo look like a vintage Pokemon card illustration.'
+    ),
   },
   {
     id: 'caricature',
@@ -66,9 +68,11 @@ export const SHARED_PERSONALIZATION_IMAGE_STYLES: readonly SharedImageStyleInspi
     ),
   },
   {
-    id: 'claymation',
-    label: 'Claymation',
-    prompt: withRandomArtStyleRemix('Rebuild this photo as a stop-motion claymation frame.'),
+    id: 'van-gogh',
+    label: 'Van Gogh',
+    prompt: withRandomArtStyleRemix(
+      'Transform this photo into a Van Gogh-inspired painting with expressive swirling brushstrokes and luminous color contrast.'
+    ),
   },
   {
     id: 'anime-poster',

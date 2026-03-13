@@ -83,7 +83,7 @@ const normalizeText = (value?: string | null): string | undefined => {
 };
 
 const BACKGROUND_STYLE_SIGNAL_PATTERN =
-  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
+  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|van[- ]gogh|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
 
 const scoreBackgroundItem = (
   item: NonNullable<HomePersonalization['backgrounds']>[number]
