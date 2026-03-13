@@ -1,9 +1,4 @@
-import {
-  runWebSdkAction,
-  runTool,
-  sleep,
-  unwrapToolResult,
-} from '../../../../web-sdk';
+import { runWebSdkAction, runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const toTrimmedString = (value: unknown): string | undefined => {
@@ -74,12 +69,16 @@ export const runToolAction = async (
       uploadSelector: 'input[type="file"]',
       fileInputKeys: ['fileAssetPaths'],
       uploadCandidateSelectors: [
+        'input[type="file"][name="files"]',
         'main input[type="file"][accept*="image" i]',
         'main input[type="file"][accept*="video" i]',
+        'main input[type="file"][name="files"]',
         '[data-testid*="composer" i] input[type="file"]',
         '[data-testid*="upload" i] input[type="file"]',
       ],
       uploadActivatorSelectors: [
+        'main button[aria-label*="reference" i]',
+        'main button[aria-label*="upload" i]',
         '[data-testid*="composer" i] button[aria-label*="attach" i]',
         '[data-testid*="composer" i] button[aria-label*="image" i]',
         'main button[aria-label*="attach" i]',

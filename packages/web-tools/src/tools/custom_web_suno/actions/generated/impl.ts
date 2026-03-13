@@ -1,9 +1,4 @@
-import {
-  runWebSdkAction,
-  runTool,
-  sleep,
-  unwrapToolResult,
-} from '../../../../web-sdk';
+import { runWebSdkAction, runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const toTrimmedString = (value: unknown): string | undefined => {
@@ -90,6 +85,19 @@ export const runToolAction = async (
         '[data-testid*="audio" i]',
         '[data-testid*="upload" i]',
       ],
+      submitControlSelectors: [
+        'button[aria-label="Create song"]',
+        'main button[aria-label="Create song"]',
+        'button[aria-label^="Create"]',
+        'main button[aria-label^="Create"]',
+        'main form button[type="submit"]',
+        'main button[type="submit"]',
+        'main button[aria-label*="create" i]',
+        'main button[title*="create" i]',
+        'main button[data-testid*="create" i]',
+      ],
+      submitViaEnter: false,
+      requireSubmitControlClick: true,
       sendActions: ['send_message'],
       uploadOnlyActions: [],
       mediaActions: [],

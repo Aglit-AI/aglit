@@ -4,6 +4,7 @@ type ImageCandidateLike = {
 };
 
 const ESTUARY_CONTENT_PATH = '/backend-api/estuary/content';
+const FILE_DOWNLOAD_PATH = '/backend-api/files/download/';
 const TEMPLATE_HOST = 'persistent.oaistatic.com';
 
 const normalizeUrl = (value: unknown): string | undefined => {
@@ -69,6 +70,14 @@ const normalizeEstuaryUrlForImageDownload = (url: string): string => {
 const normalizeChatgptDownloadUrl = (url: string): string =>
   normalizeEstuaryUrlForImageDownload(url);
 
+const isChatgptFileDownloadUrl = (url: string): boolean => {
+  try {
+    return new URL(url).pathname.includes(FILE_DOWNLOAD_PATH);
+  } catch {
+    return false;
+  }
+};
+
 const isEstuaryUrl = (url: string): boolean => {
   try {
     return new URL(url).pathname.includes(ESTUARY_CONTENT_PATH);
@@ -81,6 +90,7 @@ const isLikelyDirectImageUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url);
     if (isTemplateImageUrl(url)) return false;
+    if (isChatgptFileDownloadUrl(url)) return false;
     if (isEstuaryUrl(url)) return false;
     const pathLower = parsed.pathname.toLowerCase();
     return /\.(png|jpe?g|webp|gif|avif|bmp|tiff?)$/i.test(pathLower);
@@ -91,6 +101,7 @@ const isLikelyDirectImageUrl = (url: string): boolean => {
 
 const isLikelyImageDownloadUrl = (url: string): boolean => {
   if (isTemplateImageUrl(url)) return false;
+  if (isChatgptFileDownloadUrl(url)) return true;
   if (!isEstuaryUrl(url)) return true;
   try {
     const parsed = new URL(url);
@@ -159,14 +170,17 @@ export const resolveChatgptDownloadCandidates = (params: {
   const combined = dedupe([...primary, ...fallbacks]);
   if (!combined.length) return [];
 
-  // Prefer direct image URLs (usually binary image content) before estuary endpoints,
-  // then fall back to any URL that still looks image-downloadable.
+  // Prefer ChatGPT's real download artifact first, then direct image URLs, then
+  // fall back to estuary/display URLs if nothing better is available.
+  const fileDownloads = combined.filter(isChatgptFileDownloadUrl);
   const direct = combined.filter(isLikelyDirectImageUrl);
-  const nonEstuary = combined.filter(url => !isEstuaryUrl(url) && !isTemplateImageUrl(url));
+  const nonEstuary = combined.filter(
+    url => !isEstuaryUrl(url) && !isTemplateImageUrl(url) && !isChatgptFileDownloadUrl(url)
+  );
   const estuary = combined.filter(url => isEstuaryUrl(url));
   const likely = combined.filter(isLikelyImageDownloadUrl);
 
-  return dedupe([...direct, ...nonEstuary, ...estuary, ...likely, ...combined]);
+  return dedupe([...fileDownloads, ...direct, ...nonEstuary, ...estuary, ...likely, ...combined]);
 };
 
 export const resolveChatgptDownloadUrl = (params: {

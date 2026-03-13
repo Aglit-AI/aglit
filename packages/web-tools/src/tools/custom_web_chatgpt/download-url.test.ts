@@ -34,6 +34,21 @@ describe('custom_web_chatgpt download URL selection', () => {
     expect(selected).toBe('https://files.oaiusercontent.com/file-abc123/image.png');
   });
 
+  it('prefers chatgpt file download artifacts over inline estuary images', () => {
+    const selected = resolveChatgptDownloadUrl({
+      candidate: {
+        src: 'https://chatgpt.com/backend-api/estuary/content?id=file_123%23thumbnail&cp=pri',
+      },
+      imageUrls: [
+        'https://chatgpt.com/backend-api/estuary/content?id=file_123%23thumbnail&cp=pri',
+        'https://chatgpt.com/backend-api/files/download/file_123?conversation_id=abc&inline=false',
+      ],
+    });
+    expect(selected).toBe(
+      'https://chatgpt.com/backend-api/files/download/file_123?conversation_id=abc&inline=false'
+    );
+  });
+
   it('falls back to latest non-template URL when candidate is unusable', () => {
     const selected = resolveChatgptDownloadUrl({
       candidate: {
