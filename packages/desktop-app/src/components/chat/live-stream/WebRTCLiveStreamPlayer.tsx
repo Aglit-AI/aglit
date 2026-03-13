@@ -116,8 +116,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   footerText,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
+  const hostFileContext = {
+    agentId: stream.agentId,
+    sessionId: stream.sessionId,
+  };
   const lastVisibleFrameSrc = lastVisibleFramePath
-    ? resolveSessionAssetSrc([lastVisibleFramePath])
+    ? resolveSessionAssetSrc([lastVisibleFramePath], { hostFileContext })
     : null;
 
   return (
@@ -226,7 +230,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         <div className="flex-shrink-0 border-t border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.74),rgba(2,6,23,0.92))] backdrop-blur-xl">
           <div className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
             {visualFrames.map((frame, idx) => {
-              const thumbSrc = resolveSessionAssetSrc([frame.path]);
+              const thumbSrc = resolveSessionAssetSrc([frame.path], { hostFileContext });
               return (
                 <button
                   key={`${frame.path}-${idx}`}

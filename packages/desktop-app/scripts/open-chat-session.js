@@ -5,8 +5,8 @@
  * This avoids relying on macOS URL scheme registration (which can be flaky in local dev).
  *
  * Usage:
- *   node scripts/open-chat-session.js --agentId root-agent --sessionId <uuid> --mode voice
- *   node scripts/open-chat-session.js --deepLink "aglit-ai-dev://chats/<uuid>?mode=voice&agentId=root-agent"
+ *   node scripts/open-chat-session.js --agentId root-agent --sessionId <uuid> --mode text
+ *   node scripts/open-chat-session.js --deepLink "aglit-ai-dev://chats/<uuid>?mode=text&agentId=root-agent"
  *
  * Optional:
  *   --bridgePort 49221
@@ -37,7 +37,7 @@ function parseArgs(argv) {
 function parseDeepLink(deepLink) {
   const parsed = new URL(deepLink);
   const modeParam = (parsed.searchParams.get('mode') || '').trim().toLowerCase();
-  const mode = modeParam === 'text' ? 'text' : 'voice';
+  const mode = modeParam === 'voice' ? 'voice' : 'text';
   const agentId = (parsed.searchParams.get('agentId') || '').trim();
 
   const chatMatch =
@@ -63,7 +63,7 @@ async function main() {
 
   let agentId = typeof args.agentId === 'string' ? args.agentId.trim() : '';
   let sessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
-  let mode = args.mode === 'text' ? 'text' : 'voice';
+  let mode = args.mode === 'voice' ? 'voice' : 'text';
   const skipIntroPhrase = String(args.skipIntroPhrase || '').trim() === '1';
 
   if (typeof args.deepLink === 'string' && args.deepLink.trim()) {

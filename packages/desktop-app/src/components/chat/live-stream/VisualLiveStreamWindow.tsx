@@ -702,8 +702,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!isRenderableFramePath(selectedFrame?.path)) {
       return null;
     }
-    return resolveSessionAssetSrc([selectedFrame.path]) ?? null;
-  }, [selectedFrame?.path]);
+    return (
+      resolveSessionAssetSrc([selectedFrame.path], {
+        hostFileContext: { agentId, sessionId },
+      }) ?? null
+    );
+  }, [agentId, selectedFrame?.path, sessionId]);
 
   // Sign session-asset URLs for remote user chat.
   // We use URL signing instead of per-frame fetch-to-data-url so high-frequency streams
@@ -2215,7 +2219,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
           >
             {filteredFrames.map((frame, idx) => {
-              const thumbSrc = resolveSessionAssetSrc([frame.path]);
+              const thumbSrc = resolveSessionAssetSrc([frame.path], {
+                hostFileContext: { agentId, sessionId },
+              });
               const isActive = idx === currentFrameIndex;
 
               // Get original index in visualFrames for action lookup

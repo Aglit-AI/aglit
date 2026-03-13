@@ -843,11 +843,18 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     if (visualFrames.length === 0) return null;
     const latestPath = visualFrames[visualFrames.length - 1]?.path;
     if (!latestPath) return null;
-    return resolveSessionAssetSrc([latestPath]) ?? null;
-  }, [visualFrames]);
+    return (
+      resolveSessionAssetSrc([latestPath], {
+        hostFileContext: { agentId, sessionId },
+      }) ?? null
+    );
+  }, [agentId, sessionId, visualFrames]);
   const latestFileAssetSrc = useMemo(
-    () => resolveSessionAssetSrc([latestFramePreferredPath, filePath]) ?? null,
-    [latestFramePreferredPath, filePath]
+    () =>
+      resolveSessionAssetSrc([latestFramePreferredPath, filePath], {
+        hostFileContext: { agentId, sessionId },
+      }) ?? null,
+    [agentId, filePath, latestFramePreferredPath, sessionId]
   );
   const latestImageSrc = useMemo(
     () => latestVisualSrc ?? latestFileAssetSrc,

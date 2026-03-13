@@ -385,6 +385,11 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {
     if (!isBootstrapping) {
+      const requestHide = (window as any).__AGLIT_REQUEST_STARTUP_HIDE__;
+      if (typeof requestHide === 'function') {
+        requestHide();
+        return;
+      }
       const splash = document.getElementById('initial-startup-screen');
       if (splash) {
         splash.classList.add('startup-hidden');

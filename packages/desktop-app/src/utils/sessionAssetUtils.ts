@@ -225,26 +225,65 @@ const normalizeCandidate = (candidate: string): string => {
  * Build a session asset URL from a candidate path.
  * Returns undefined if the candidate cannot be resolved to a valid session-assets URL.
  */
-export function buildSessionAssetUrl(candidate: string | null | undefined): string | undefined {
+type SessionAssetHostFileContext = {
+  agentId?: string | null;
+  sessionId?: string | null;
+};
+
+const isLikelyHostFilePath = (value: string): boolean => {
+  if (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')) {
+    return true;
+  }
+  // Restrict unix-style absolute host paths to known local roots so we don't
+  // accidentally rewrite normal app routes.
+  return /^\/(?:Users|home|var|tmp|private|Volumes|mnt|opt|Library)\//.test(value);
+};
+
+const absoluteHostFilePathToSessionAssets = (
+  value: string,
+  hostFileContext?: SessionAssetHostFileContext
+): string | undefined => {
+  if (!isLikelyHostFilePath(value) || isRemoteChatMode()) {
+    return undefined;
+  }
+
+  const agentId = typeof hostFileContext?.agentId === 'string' ? hostFileContext.agentId.trim() : '';
+  const sessionId =
+    typeof hostFileContext?.sessionId === 'string' ? hostFileContext.sessionId.trim() : '';
+  if (!agentId || !sessionId) {
+    return undefined;
+  }
+
+  return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(
+    value
+  )}`;
+};
+
+export function buildSessionAssetUrl(
+  candidate: string | null | undefined,
+  options?: { hostFileContext?: SessionAssetHostFileContext }
+): string | undefined {
   if (!candidate || typeof candidate !== 'string') {
     return undefined;
   }
 
   const normalized = normalizeCandidate(candidate.trim());
+  const hostFilePath = absoluteHostFilePathToSessionAssets(normalized, options?.hostFileContext);
+  const effectiveCandidate = hostFilePath ?? normalized;
 
   // Check if it's now a valid session-assets path
   if (
-    normalized.startsWith('/session-assets/') ||
-    normalized.startsWith('/api/session-assets/') ||
-    normalized.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
-    normalized.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
+    effectiveCandidate.startsWith('/session-assets/') ||
+    effectiveCandidate.startsWith('/api/session-assets/') ||
+    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
-    return appendSessionOwnerTokenIfNeeded(normalized);
+    return appendSessionOwnerTokenIfNeeded(effectiveCandidate);
   }
 
   // If it starts with /, treat it as a relative path
-  if (normalized.startsWith('/')) {
-    return appendSessionOwnerTokenIfNeeded(ensureLeadingSlash(normalized));
+  if (effectiveCandidate.startsWith('/')) {
+    return appendSessionOwnerTokenIfNeeded(ensureLeadingSlash(effectiveCandidate));
   }
 
   return undefined;
@@ -393,7 +432,7 @@ const toAbsolutePath = (path: string): string => {
  */
 export const resolveSessionAssetSrc = (
   candidates: Array<string | null | undefined>,
-  _options?: { cacheBust?: boolean }
+  options?: { cacheBust?: boolean; hostFileContext?: SessionAssetHostFileContext }
 ): string | undefined => {
   for (const candidate of candidates) {
     if (!candidate || typeof candidate !== 'string') {
@@ -413,7 +452,7 @@ export const resolveSessionAssetSrc = (
     if (/^https?:\/\//i.test(trimmed)) {
       resolved = rewriteForBrowserCsp(trimmed);
     } else {
-      const built = buildSessionAssetUrl(trimmed);
+      const built = buildSessionAssetUrl(trimmed, options);
       if (!built) {
         continue;
       }

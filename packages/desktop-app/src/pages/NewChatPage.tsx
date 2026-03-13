@@ -1957,6 +1957,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
         } as React.CSSProperties
       }
     >
+      <style>{`
+        @keyframes new-chat-personalize-glow-sweep {
+          0% {
+            transform: translateX(-165%) skewX(-22deg);
+            opacity: 0;
+          }
+          12% {
+            opacity: 0.08;
+          }
+          42% {
+            opacity: 0.72;
+          }
+          58% {
+            opacity: 0.18;
+          }
+          100% {
+            transform: translateX(165%) skewX(-22deg);
+            opacity: 0;
+          }
+        }
+      `}</style>
       {!useWorkspaceTaskRailOnly ? (
         <HomePersonalizationPanel
           agentId={agentId}
@@ -2046,7 +2067,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         isOpen={personalizeDialogOpen}
                         onClose={() => setPersonalizeDialogOpen(false)}
                         title="Personalized Glint"
-                        description="Generate personalized music and artsy backgrounds based on your browser history, chat history, and opened apps."
+                        description="Generate personalized music and artsy backgrounds based daily"
                         headerExtra={
                           <label className="flex items-start gap-3 text-left">
                             <input
@@ -2059,7 +2080,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                               className="mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 focus:ring-sky-500"
                             />
                             <span className="block text-[12px] font-medium text-slate-100">
-                              Run once a day (Autopilot)
+                              Run once a day on autopilot
                             </span>
                           </label>
                         }
@@ -2094,12 +2115,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     </button>
                     <button
                       type="button"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      className="group relative inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-sky-300/30 bg-slate-950/82 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),0_0_22px_rgba(56,189,248,0.18),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl transition hover:border-sky-200/45 hover:bg-slate-900/88 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => setPersonalizeDialogOpen(open => !open)}
                       title="Personalized Glint"
                       aria-label="Personalized Glint"
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle_at_50%_50%,rgba(125,211,252,0.22),transparent_70%)] opacity-90"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-[-35%] left-[-55%] w-[68%] rounded-full bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.88),rgba(125,211,252,0.58),transparent)] blur-[3px]"
+                        style={{
+                          animation: 'new-chat-personalize-glow-sweep 2.9s ease-in-out infinite',
+                        }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-sky-200/10"
+                      />
+                      <Sparkles className="relative z-10 h-3.5 w-3.5 drop-shadow-[0_0_10px_rgba(125,211,252,0.55)]" />
                     </button>
                   </div>
                 </div>

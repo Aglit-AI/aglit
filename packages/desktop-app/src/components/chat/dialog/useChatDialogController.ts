@@ -385,7 +385,10 @@ const BORDER_DRAWING_TOOLS = new Set([
 const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 30000;
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_TODO_REFRESH_CACHE_MS = 1500;
+const QUEUED_TODO_FORCE_REFRESH_COOLDOWN_MS = 1200;
 const QUEUED_TODO_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+const SESSION_HYDRATION_FORCE_COOLDOWN_MS = 1200;
+const RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS = 1200;
 const STREAM_STALE_BASE_MS = 15000;
 const STREAM_STALE_WITH_TEXT_MS = 20000;
 const STREAM_STALE_WHILE_RECONNECTING_MS = 6000;
@@ -2959,17 +2962,22 @@ export function useChatDialogController({
           queuedTodoRefreshCache.delete(key);
         }
       }
-      if (forceRefresh) {
-        queuedTodoRefreshCache.delete(refreshKey);
+      const cachedSnapshot = queuedTodoRefreshCache.get(refreshKey);
+      if (
+        forceRefresh &&
+        cachedSnapshot &&
+        Date.now() - cachedSnapshot.fetchedAt < QUEUED_TODO_FORCE_REFRESH_COOLDOWN_MS
+      ) {
+        updateFromResult(cachedSnapshot.items, cachedSnapshot.pendingCount);
+        return;
       }
-      const cachedSnapshot = forceRefresh ? null : queuedTodoRefreshCache.get(refreshKey);
       if (cachedSnapshot && Date.now() - cachedSnapshot.fetchedAt < QUEUED_TODO_REFRESH_CACHE_MS) {
         updateFromResult(cachedSnapshot.items, cachedSnapshot.pendingCount);
         return;
       }
 
       try {
-        let inflight = forceRefresh ? undefined : queuedTodoRefreshInflight.get(refreshKey);
+        let inflight = queuedTodoRefreshInflight.get(refreshKey);
         if (!inflight) {
           inflight = (async (): Promise<QueuedTodoSnapshot | null> => {
             const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
@@ -2999,9 +3007,7 @@ export function useChatDialogController({
           })().finally(() => {
             queuedTodoRefreshInflight.delete(refreshKey);
           });
-          if (!forceRefresh) {
-            queuedTodoRefreshInflight.set(refreshKey, inflight);
-          }
+          queuedTodoRefreshInflight.set(refreshKey, inflight);
         }
         const snapshot = await inflight;
         if (snapshot) {
@@ -3679,8 +3685,10 @@ export function useChatDialogController({
 
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const hydrationInflightRef = useRef<Record<string, boolean>>({});
+  const hydrationCompletedAtRef = useRef<Record<string, number>>({});
   const recentToolHydrationInflightRef = useRef<Record<string, boolean>>({});
   const recentToolHydratedSessionsRef = useRef<Set<string>>(new Set());
+  const recentToolHydrationCompletedAtRef = useRef<Record<string, number>>({});
   const pendingApprovalHydrationAttemptAtRef = useRef<Record<string, number>>({});
   const streamHydrationOpenRef = useRef(false);
 
@@ -4800,6 +4808,20 @@ export function useChatDialogController({
       if (!targetSessionId || !targetAgentId) {
         return;
       }
+      const storeState = useSessionConversationStore.getState();
+      const existingConversation = (
+        sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId
+          ? currentSession
+          : storeState.getConversation(targetSessionId)
+      ) as SessionConversation | null;
+      if (
+        force &&
+        existingConversation &&
+        Date.now() - (recentToolHydrationCompletedAtRef.current[targetSessionId] ?? 0) <
+          RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS
+      ) {
+        return;
+      }
       if (!force && recentToolHydratedSessionsRef.current.has(targetSessionId)) {
         return;
       }
@@ -4836,13 +4858,8 @@ export function useChatDialogController({
         }
 
         recentToolHydratedSessionsRef.current.add(targetSessionId);
+        recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
 
-        const storeState = useSessionConversationStore.getState();
-        const existingConversation = (
-          sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId
-            ? currentSession
-            : storeState.getConversation(targetSessionId)
-        ) as SessionConversation | null;
         const baseConversation = existingConversation ?? toolChunk;
 
         const mergedTools = dedupeToolExecutions(
@@ -4918,10 +4935,19 @@ export function useChatDialogController({
       }
       const shouldHydrateToolsInBackground = Boolean(sessionApiConfig);
 
-      // Skip if already hydrated and not forcing, unless the conversation store lost the entry
       const existingConversation = useSessionConversationStore
         .getState()
         .getConversation(targetSessionId);
+      if (
+        force &&
+        existingConversation &&
+        Date.now() - (hydrationCompletedAtRef.current[targetSessionId] ?? 0) <
+          SESSION_HYDRATION_FORCE_COOLDOWN_MS
+      ) {
+        return;
+      }
+
+      // Skip if already hydrated and not forcing, unless the conversation store lost the entry
       if (!force && hydratedSessionsRef.current.has(targetSessionId) && existingConversation) {
         return;
       }
@@ -4977,6 +5003,7 @@ export function useChatDialogController({
           if (conversation) {
             hydratedSessionsRef.current.add(targetSessionId);
             hydrationRetryAttemptsRef.current[targetSessionId] = 0;
+            hydrationCompletedAtRef.current[targetSessionId] = Date.now();
             initializeSessionFromConversation(conversation, { fromServer: true });
             setHistoryPaginationBySession(prev => ({
               ...prev,

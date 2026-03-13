@@ -51,7 +51,7 @@ const isRemoteChatMode =
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
-const MIN_STARTUP_SCREEN_MS = isRemoteAglitMode || isRemoteChatMode || isAvatarTestMode ? 0 : 3500;
+const MIN_STARTUP_SCREEN_MS = isRemoteAglitMode || isRemoteChatMode || isAvatarTestMode ? 0 : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
