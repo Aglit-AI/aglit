@@ -22,12 +22,23 @@ if (!(globalThis as any).MessagePort || !(globalThis as any).MessageChannel) {
 const { SystemToolsProvider } = require('./system-tools') as {
   SystemToolsProvider: typeof SystemToolsProviderType;
 };
+const { BaseRouter } = require('../../../../utils/base-router') as {
+  BaseRouter: {
+    handleApiRequest: (...args: any[]) => Promise<any>;
+  };
+};
 
 function createProviderWithStubs(options?: {
   agentService?: Partial<{
     approvePendingTool: jest.Mock;
     rejectPendingTool: jest.Mock;
     getAgent: jest.Mock;
+    toolRequiresApproval: jest.Mock;
+    getToolOperation: jest.Mock;
+    isNeverApprovalToolAction: jest.Mock;
+    systemSettingsService: {
+      getToolApprovalMode: jest.Mock;
+    };
   }>;
   sessionTodoService?: Partial<{
     checkCanFinalize: jest.Mock;
@@ -46,6 +57,12 @@ function createProviderWithStubs(options?: {
     approvePendingTool: jest.fn().mockResolvedValue({ success: true }),
     rejectPendingTool: jest.fn().mockResolvedValue({ success: true }),
     getAgent: jest.fn().mockResolvedValue(null),
+    toolRequiresApproval: jest.fn().mockReturnValue(false),
+    getToolOperation: jest.fn().mockReturnValue(null),
+    isNeverApprovalToolAction: jest.fn().mockReturnValue(false),
+    systemSettingsService: {
+      getToolApprovalMode: jest.fn().mockResolvedValue('all'),
+    },
     ...(options?.agentService ?? {}),
   };
   const sessionTodoService = {
@@ -127,6 +144,68 @@ describe('SystemToolsProvider voice helpers', () => {
 
     expect(executeToolsSpy).toHaveBeenCalledWith(args, context);
     expect(result).toEqual(delegatedResult);
+  });
+
+  it('returns wrapper-level pending_approval for execute_tools when a child requires approval', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+    const provider = createProviderWithStubs({
+      agentService: {
+        getAgent: jest.fn().mockResolvedValue({
+          id: 'root-agent',
+          toolIdToAgentSpecificToolContext: {},
+        }),
+        toolRequiresApproval: jest
+          .fn()
+          .mockImplementation((_agentConfig: unknown, _tool: unknown, requestedToolName: string) => {
+            return requestedToolName === 'p1_photos';
+          }),
+        getToolOperation: jest.fn().mockImplementation((args?: Record<string, unknown>) => {
+          return typeof args?.action === 'string' ? args.action : null;
+        }),
+        isNeverApprovalToolAction: jest.fn().mockReturnValue(false),
+        systemSettingsService: {
+          getToolApprovalMode: jest.fn().mockResolvedValue('read_only'),
+        },
+      },
+    });
+
+    provider.setToolsProviderService({
+      findTool: jest.fn().mockImplementation(async (toolName: string) => ({
+        id: toolName,
+        name: toolName,
+        displayName: toolName === 'p1_photos' ? 'Photos' : 'Memory',
+        providerId: 'test-provider',
+        providerName: 'Test Provider',
+        providerType: 'test',
+      })),
+    } as any);
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'execute_tools',
+        waitForResults: true,
+        x_aglit_ai_approval_request: 'Can I run these parallel lookups?',
+        tools: [
+          { toolName: 'p1_memory', parameters: { action: 'search', query: 'vacation ideas' } },
+          { toolName: 'p1_photos', parameters: { action: 'get_recent_photos' } },
+        ],
+      },
+      { id: 'exec-tools-approval-1', sessionId: 'session-1', agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.approvalRequired).toBe(true);
+    expect((result as any)._meta?.result?.status).toBe('pending_approval');
+    expect((result as any)._meta?.result?.blockingTools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          toolName: 'p1_photos',
+          displayName: 'Photos',
+        }),
+      ])
+    );
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 
   it('routes p1_system action=list_tools through the list-tools dispatcher', async () => {

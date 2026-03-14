@@ -83,6 +83,7 @@ import { openExternalUrl } from '../../../utils/externalLinks';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 const LIVE_STREAM_HYDRATION_TAIL = 120;
@@ -969,7 +970,81 @@ const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => 
   }
   const metadataStatus =
     typeof execution.metadata?.approvalStatus === 'string' ? execution.metadata.approvalStatus : '';
-  return metadataStatus === 'pending';
+  if (metadataStatus === 'pending') {
+    return true;
+  }
+  if (isPlaceholderResult(execution.result)) {
+    return true;
+  }
+  const resultRecord =
+    execution.result && typeof execution.result === 'object'
+      ? (execution.result as Record<string, unknown>)
+      : null;
+  const resultMeta =
+    resultRecord && resultRecord._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+  const resultMetaApprovalStatus =
+    typeof resultMeta?.approvalStatus === 'string' ? resultMeta.approvalStatus.toLowerCase() : '';
+  if (resultMetaApprovalStatus === 'pending') {
+    return true;
+  }
+  const resultMetaStatus =
+    resultMeta && resultMeta.result && typeof resultMeta.result === 'object'
+      ? (resultMeta.result as Record<string, unknown>).status
+      : null;
+  if (typeof resultMetaStatus === 'string' && resultMetaStatus.toLowerCase() === 'pending_approval') {
+    return true;
+  }
+  const resultStatus = typeof resultRecord?.status === 'string' ? resultRecord.status.toLowerCase() : '';
+  return resultStatus === 'pending_approval' || resultMeta?.approvalRequired === true;
+};
+
+const isExecuteToolsWrapper = (
+  toolNameOrId: string | null | undefined,
+  args: Record<string, unknown> | null | undefined
+): boolean => {
+  const normalizedTool = normalizeToolIdentifier(toolNameOrId ?? '');
+  const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+  const hasNestedTools = Array.isArray(args?.tools);
+  if (normalizedTool === 'system_execute_tools_internal' || normalizedTool === 'p1_system_execute_tools') {
+    return action === 'execute_tools' || hasNestedTools;
+  }
+  if (normalizedTool === 'p1_system' || normalizedTool.startsWith('p1_system_')) {
+    const suffixAction = normalizedTool.startsWith('p1_system_')
+      ? normalizedTool.slice('p1_system_'.length)
+      : '';
+    const effectiveAction = action || suffixAction;
+    return effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools);
+  }
+  return false;
+};
+
+const isExecuteToolsPendingApproval = (
+  pendingApproval: SessionPausedAction | null | undefined
+): boolean => {
+  if (!pendingApproval?.tool) {
+    return false;
+  }
+  const args =
+    pendingApproval.tool.arguments && typeof pendingApproval.tool.arguments === 'object'
+      ? (pendingApproval.tool.arguments as Record<string, unknown>)
+      : null;
+  return isExecuteToolsWrapper(pendingApproval.tool.resolvedId ?? pendingApproval.tool.name, args);
+};
+
+const isExecuteToolsPendingExecution = (execution: ToolExecutionRecord): boolean => {
+  const args =
+    execution.arguments && typeof execution.arguments === 'object'
+      ? (execution.arguments as Record<string, unknown>)
+      : null;
+  const toolNameOrId =
+    typeof execution.toolId === 'string'
+      ? execution.toolId
+      : typeof execution.toolName === 'string'
+        ? execution.toolName
+        : null;
+  return isExecuteToolsWrapper(toolNameOrId, args);
 };
 
 const buildPausedActionFromPendingExecution = ({
@@ -7973,11 +8048,21 @@ export function useChatDialogController({
             if (sessionEndedRef.current) {
               sessionEndedRef.current = false;
             }
-            setPendingToolApproval(prev =>
-              prev && prev.id === pendingApproval.id && prev.status === pendingApproval.status
-                ? prev
-                : pendingApproval
-            );
+            setPendingToolApproval(prev => {
+              if (prev && prev.id === pendingApproval.id && prev.status === pendingApproval.status) {
+                return prev;
+              }
+              const previousIsExecuteToolsWrapper = isExecuteToolsPendingApproval(prev);
+              const nextIsExecuteToolsWrapper = isExecuteToolsPendingApproval(pendingApproval);
+              if (
+                previousIsExecuteToolsWrapper &&
+                !nextIsExecuteToolsWrapper &&
+                prev?.status === 'pending'
+              ) {
+                return prev;
+              }
+              return pendingApproval;
+            });
             markSessionActive(trackedSessionId, {
               lastActivity: Date.now(),
               isStreaming: false,
@@ -10287,7 +10372,9 @@ export function useChatDialogController({
     })();
     const pendingExecutions = pendingExecutionCandidates.filter(isPendingApprovalExecution);
     if (pendingExecutions.length > 0) {
-      const latestPendingExecution = pendingExecutions[pendingExecutions.length - 1];
+      const latestPendingExecution =
+        [...pendingExecutions].reverse().find(isExecuteToolsPendingExecution) ??
+        pendingExecutions[pendingExecutions.length - 1];
       const fallbackApproval = buildPausedActionFromPendingExecution({
         execution: latestPendingExecution,
         agentId: currentSession?.agentId ?? agentId,

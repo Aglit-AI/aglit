@@ -514,6 +514,13 @@ export class SystemToolsProvider {
   public setToolsProviderService(service: ToolsProviderService): void {
     this.toolsProviderService = service;
     this.listToolsTool.setDependencies?.(service, undefined, undefined, undefined, undefined);
+    this.executeToolsTool.setDependencies?.(
+      service,
+      this.agentService,
+      undefined,
+      undefined,
+      this.chatHistoryService
+    );
   }
 
   getTools(): ProviderTool[] {
