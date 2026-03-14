@@ -3,21 +3,8 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  ArrowRight,
-  Code,
-  Download,
-  FileText,
-  Layers,
-  List,
-  Network,
-  PlusCircle,
-  RefreshCw,
-  Upload,
-  XCircle,
-} from 'lucide-react';
-
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 export { BrowserNavigateRequest } from './BrowserNavigateRequest';
@@ -39,11 +26,7 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
   const resolvedUrl = typeof url === 'string' ? url : '';
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Network size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.navigateWithNetworkLogs')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.navigateWithNetworkLogs')} reason={reason} />
       <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
         <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
       </div>
@@ -91,13 +74,7 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
   const script = ((code || (args.script as string)) as string) || '';
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-amber-300">
-        <Code size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.executeJavascript')}</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title={t('toolRequest.executeJavascript')} reason={effectiveReason} />
       <pre className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700/60 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[100px]">
         {script.length > 500 ? script.slice(0, 500) + '...' : script}
       </pre>
@@ -155,13 +132,7 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
   const resolvedWindowId = typeof windowId === 'string' ? windowId : undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Layers size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">{t('toolRequest.listBrowserTabs')}</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title={t('toolRequest.listBrowserTabs')} reason={effectiveReason} />
       {resolvedWindowId && (
         <div className="text-[10px] text-slate-500">
           Browser: <code className="text-amber-300">{resolvedWindowId}</code>
@@ -204,13 +175,7 @@ export const BrowserListWindowsRequest = memo(({ args }: ToolRequestProps) => {
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Layers size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">List Browser Windows</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title="List Browser Windows" reason={effectiveReason} />
       <KeyValueGrid
         rows={[
           { label: 'Browser', value: windowId, mono: true },
@@ -252,13 +217,7 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
   const resolvedSelector = typeof selector === 'string' ? selector : undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Upload size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.uploadFileToInput')}</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title={t('toolRequest.uploadFileToInput')} reason={effectiveReason} />
       {resolvedFilePath && (
         <div className="text-[10px] text-slate-400 break-all">{resolvedFilePath}</div>
       )}
@@ -323,13 +282,7 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <PlusCircle size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.openNewTab')}</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title={t('toolRequest.openNewTab')} reason={effectiveReason} />
       {resolvedUrl && (
         <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
           <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
@@ -388,17 +341,14 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
   const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-rose-300">
-        <XCircle size={12} />
-        <span className="font-medium text-xs">
-          {tabIndex !== undefined
+      <RequestHeader
+        title={
+          tabIndex !== undefined
             ? t('toolRequest.closeTabNumber', { index: tabIndex })
-            : t('toolRequest.closeTab')}
-        </span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+            : t('toolRequest.closeTab')
+        }
+        reason={effectiveReason}
+      />
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -452,17 +402,14 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
   const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <ArrowRight size={12} />
-        <span className="font-medium text-xs">
-          {tabIndex !== undefined
+      <RequestHeader
+        title={
+          tabIndex !== undefined
             ? t('toolRequest.switchToTabNumber', { index: tabIndex })
-            : t('toolRequest.switchTab')}
-        </span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+            : t('toolRequest.switchTab')
+        }
+        reason={effectiveReason}
+      />
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -505,11 +452,7 @@ export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <List size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">{t('toolRequest.listBrowserSessions')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.listBrowserSessions')} reason={reason} />
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -554,13 +497,7 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
   const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <FileText size={12} className="text-amber-400" />
-        <span className="font-medium text-xs">{t('toolRequest.viewConsoleLogs')}</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title={t('toolRequest.viewConsoleLogs')} reason={effectiveReason} />
       {Array.isArray(levels) && levels.length > 0 && (
         <div className="text-[10px] text-slate-500">Levels: {(levels as string[]).join(', ')}</div>
       )}
@@ -619,13 +556,7 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
   const resolvedFileName = typeof file_name === 'string' ? file_name : undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Download size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.downloadFile')}</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title={t('toolRequest.downloadFile')} reason={effectiveReason} />
       {resolvedUrl && (
         <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
           <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
@@ -689,13 +620,7 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
   const resolvedStreamId = typeof streamId === 'string' ? streamId : undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <RefreshCw size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.checkDownloadProgress')}</span>
-      </div>
-      {effectiveReason && (
-        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
-      )}
+      <RequestHeader title={t('toolRequest.checkDownloadProgress')} reason={effectiveReason} />
       {resolvedStreamId && (
         <div className="text-[10px] text-slate-500">
           Stream: <code className="text-amber-300">{resolvedStreamId}</code>

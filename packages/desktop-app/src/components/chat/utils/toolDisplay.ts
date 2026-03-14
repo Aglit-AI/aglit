@@ -31,11 +31,14 @@ export const isTaskToolName = (toolName?: string | null): boolean => {
  */
 const formatOperationLabel = (operation: string): string => {
   const normalizedOperation = operation.trim().toLowerCase();
+  if (normalizedOperation === 'get_recent_photos') {
+    return 'View Recent Photos';
+  }
   if (
     normalizedOperation === 'get_random_photos_thumbnails' ||
     normalizedOperation === 'get_random_photos'
   ) {
-    return 'Get Photos';
+    return 'View Random Photos';
   }
   if (normalizedOperation === 'get_home_background_history') {
     return 'Get Home Backgrounds';
@@ -1264,6 +1267,7 @@ const resolvePendingToolIdForApproval = (pending: SessionPausedAction): string =
       : undefined;
   const candidates = [
     pending.tool?.resolvedId,
+    pending.tool?.name,
     args?.x_aglit_tool_name,
     args?.toolName,
     args?.tool_name,

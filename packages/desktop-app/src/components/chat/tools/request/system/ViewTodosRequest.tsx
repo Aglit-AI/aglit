@@ -2,8 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { ListChecks } from 'lucide-react';
-
+import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_system_view_todos */
@@ -15,11 +14,7 @@ export const ViewTodosRequest = memo(({ args }: ToolRequestProps) => {
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-violet-300">
-        <ListChecks size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.viewTodoList')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.viewTodoList')} reason={reason as string | undefined} />
       {(statusFilter || includeProofs !== undefined) && (
         <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">
           {statusFilter && (

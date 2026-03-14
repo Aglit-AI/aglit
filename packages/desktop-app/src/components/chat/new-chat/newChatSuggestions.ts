@@ -257,7 +257,6 @@ const TERMINAL_UTILITY_TASKS: UtilityTaskDefinition[] = [
 ];
 
 const MYRA_AGENT_ID = 'myra-personalization';
-
 const FOOD_SUGGESTIONS: readonly FoodSuggestionDefinition[] =
   SHARED_PERSONALIZATION_FOOD_SUGGESTIONS;
 

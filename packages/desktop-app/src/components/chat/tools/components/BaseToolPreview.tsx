@@ -15,14 +15,29 @@ interface BaseRequestProps {
   children?: React.ReactNode;
 }
 
-/** Base request preview - shows icon, title, reason */
-export const BaseRequestPreview = memo(({ icon, title, reason, children }: BaseRequestProps) => (
-  <div className="space-y-1.5">
-    <div className="flex items-center gap-1.5 text-slate-300">
-      {icon}
-      <span className="font-medium text-xs">{title}</span>
+interface RequestHeaderProps {
+  title?: string | null;
+  reason?: string | null;
+}
+
+export const RequestHeader = memo(({ title, reason }: RequestHeaderProps) => {
+  if (!title && !reason) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-0.5">
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      {title && <div className="text-[10px] text-slate-400">{title}</div>}
     </div>
-    {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+  );
+});
+RequestHeader.displayName = 'RequestHeader';
+
+/** Base request preview - simplified request content without redundant glyph chrome */
+export const BaseRequestPreview = memo(({ icon: _icon, title, reason, children }: BaseRequestProps) => (
+  <div className="space-y-1.5">
+    <RequestHeader title={title} reason={reason} />
     {children}
   </div>
 ));

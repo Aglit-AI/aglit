@@ -25,17 +25,20 @@ jest.mock('../AnchoredDialog', () => ({
   AnchoredDialog: ({
     title,
     description,
+    headerExtra,
     children,
     footer,
   }: {
-    title?: string;
+    title?: React.ReactNode;
     description?: string;
+    headerExtra?: React.ReactNode;
     children?: React.ReactNode;
     footer?: React.ReactNode;
   }) => (
     <div>
       {title}
       {description}
+      {headerExtra}
       {children}
       {footer}
     </div>
@@ -55,26 +58,69 @@ jest.mock('./live-stream/ToolLiveStreamPreview', () => ({
   ToolLiveStreamPreview: () => <div>ToolLiveStreamPreview</div>,
 }));
 
-jest.mock('./shared/ToolExecutionPill', () => ({
-  ToolExecutionPill: ({
-    tool,
-    onToolClick,
-  }: {
-    tool: { toolName?: string; displayName?: string };
-    onToolClick?: () => void;
-  }) => (
-    <button type="button" onClick={onToolClick}>
-      {tool.displayName || tool.toolName || 'Tool'}
-    </button>
-  ),
-}));
-
 jest.mock('./shared/ToolPillGlyph', () => ({
   resolveCoreToolPillGlyph: () => null,
 }));
 
 jest.mock('./shared/ToolPillIcon', () => ({
   ToolPillIcon: () => <div>ToolPillIcon</div>,
+}));
+
+jest.mock('../../stores/toolPresentationStore', () => ({
+  useToolPresentationStore: (
+    selector: (state: {
+      buildExecutionFromPendingApproval: (pendingApproval: any) => any;
+      resolvePresentation: (params: { execution?: any; pendingApproval?: any }) => any;
+      matchesPendingApproval: () => boolean;
+    }) => unknown
+  ) =>
+    selector({
+      buildExecutionFromPendingApproval: (pendingApproval: any) =>
+        pendingApproval?.tool
+          ? {
+              toolName: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
+              toolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
+              arguments: pendingApproval.tool.arguments ?? {},
+              metadata: pendingApproval.tool.metadata ?? {},
+              result: null,
+            }
+          : null,
+      resolvePresentation: ({
+        execution,
+        pendingApproval,
+      }: {
+        execution?: any;
+        pendingApproval?: any;
+      }) => {
+        const source = execution ?? pendingApproval?.tool ?? {};
+        const args = source.arguments ?? {};
+        const action =
+          typeof args.action === 'string'
+            ? args.action.replace(/_/g, ' ').replace(/\b\w/g, (char: string) => char.toUpperCase())
+            : null;
+        const displayName =
+          source.displayName ??
+          pendingApproval?.tool?.displayName ??
+          (typeof source.toolName === 'string' ? source.toolName : 'Tool');
+        return {
+          execution: execution ?? null,
+          rawToolName: source.toolId ?? source.toolName ?? pendingApproval?.tool?.name ?? 'Tool',
+          displayName,
+          operationLabel: action,
+          actionTitle: action ?? displayName,
+          label: action ?? displayName,
+          icon: null,
+          glyph: null,
+          approvalRequest: pendingApproval?.approvalRequest ?? null,
+          reason:
+            args.x_aglit_ai_tool_reason ??
+            pendingApproval?.message ??
+            pendingApproval?.approvalRequest ??
+            null,
+        };
+      },
+      matchesPendingApproval: () => false,
+    }),
 }));
 
 const renderDialog = async (element: ReactElement) => {
@@ -177,6 +223,7 @@ describe('ToolDetailDialog', () => {
     );
     expect(approveButton).not.toBeNull();
     expect(rejectButton).not.toBeNull();
+    expect(host.textContent).toContain('Wait');
 
     await act(async () => {
       rejectButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -188,7 +235,7 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
-  it('renders execute_tools batches as child tool details instead of System', async () => {
+  it('renders execute_tools child tabs in the shared header instead of inline pills', async () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
         execution={
@@ -222,12 +269,46 @@ describe('ToolDetailDialog', () => {
 
     expect(host.textContent).toContain('2 tools');
     expect(host.textContent).not.toContain('System: Execute tools');
-    expect(host.textContent).toContain('Browser: open the source page');
-    expect(host.textContent).toContain('Terminal: inspect approval dialog code');
+    expect(host.textContent).toContain('Navigate');
+    expect(host.textContent).toContain('Type');
 
-    expect(host.textContent).toContain('Browser: Navigate');
-    expect(host.textContent).toContain('Terminal: Type');
-    expect(host.textContent).toContain('open the source page');
+    await cleanup();
+  });
+
+  it('collapses execute_tools to the single visible child when hidden children are filtered out', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'batch-hidden-1',
+            toolName: 'p1_system',
+            displayName: 'System',
+            arguments: {
+              action: 'execute_tools',
+              tools: [
+                {
+                  toolName: 'p1_system',
+                  action: 'set_chat_title',
+                  x_aglit_ai_tool_reason: 'title the chat',
+                },
+                {
+                  toolName: 'p1_browser',
+                  action: 'navigate',
+                  url: 'https://example.com',
+                  x_aglit_ai_tool_reason: 'open the source page',
+                },
+              ],
+            },
+            result: null,
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('Navigate');
+    expect(host.textContent).not.toContain('1 tool');
+    expect(host.textContent).not.toContain('Set chat title');
 
     await cleanup();
   });

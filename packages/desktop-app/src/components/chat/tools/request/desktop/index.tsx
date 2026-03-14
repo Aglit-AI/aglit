@@ -5,27 +5,8 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  AppWindow,
-  ArrowDownUp,
-  Camera,
-  Crosshair,
-  Focus,
-  Layout,
-  List,
-  Menu,
-  Monitor,
-  MousePointer,
-  Move,
-  Move3D,
-  Square,
-  Type,
-  Video,
-  VideoOff,
-  XCircle,
-} from 'lucide-react';
-
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 // p1_desktop_view
@@ -35,13 +16,10 @@ export const DesktopViewRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Monitor size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">
-          {appId ? t('toolRequest.viewApp', { appId }) : t('toolRequest.viewDesktop')}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={appId ? t('toolRequest.viewApp', { appId }) : t('toolRequest.viewDesktop')}
+        reason={reason}
+      />
     </div>
   );
 });
@@ -57,18 +35,14 @@ export const DesktopClickRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <MousePointer size={12} />
-        <span className="font-medium text-xs">
-          {clickType === 'double'
-            ? t('toolRequest.doubleClick')
-            : clickType === 'right'
-              ? t('toolRequest.rightClick')
-              : t('toolRequest.click')}{' '}
-          {appId ? t('toolRequest.clickInApp', { appId }) : ''}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={`${clickType === 'double'
+          ? t('toolRequest.doubleClick')
+          : clickType === 'right'
+            ? t('toolRequest.rightClick')
+            : t('toolRequest.click')}${appId ? ` ${t('toolRequest.clickInApp', { appId })}` : ''}`}
+        reason={reason}
+      />
       {x !== undefined && y !== undefined && (
         <div className="text-[10px] text-slate-500">
           {t('toolRequest.position')}: ({x}, {y})
@@ -87,13 +61,10 @@ export const DesktopTypeRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-amber-300">
-        <Type size={12} />
-        <span className="font-medium text-xs">
-          {t('toolRequest.typeInApp')} {appId ? t('toolRequest.clickInApp', { appId }) : ''}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={`${t('toolRequest.typeInApp')}${appId ? ` ${t('toolRequest.clickInApp', { appId })}` : ''}`}
+        reason={reason}
+      />
       {text && (
         <pre className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700/60 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[80px]">
           {text.length > 200 ? text.slice(0, 200) + '...' : text}
@@ -113,14 +84,10 @@ export const DesktopScrollRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <ArrowDownUp size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">
-          {t('toolRequest.scroll', { direction })}{' '}
-          {appId ? t('toolRequest.scrollInApp', { appId }) : ''}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={`${t('toolRequest.scroll', { direction })}${appId ? ` ${t('toolRequest.scrollInApp', { appId })}` : ''}`}
+        reason={reason}
+      />
       {amount && (
         <div className="text-[10px] text-slate-500">
           {t('toolRequest.labels.amount')}: {amount}px
@@ -138,13 +105,10 @@ export const DesktopOpenRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-emerald-300">
-        <AppWindow size={12} />
-        <span className="font-medium text-xs">
-          {t('toolRequest.openApp', { appId: appId || t('toolRequest.desktopApp') })}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={t('toolRequest.openApp', { appId: appId || t('toolRequest.desktopApp') })}
+        reason={reason}
+      />
     </div>
   );
 });
@@ -157,13 +121,10 @@ export const DesktopCloseRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-rose-300">
-        <XCircle size={12} />
-        <span className="font-medium text-xs">
-          {t('toolRequest.closeApp', { appId: appId || t('toolRequest.desktopApp') })}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={t('toolRequest.closeApp', { appId: appId || t('toolRequest.desktopApp') })}
+        reason={reason}
+      />
     </div>
   );
 });
@@ -176,13 +137,10 @@ export const DesktopScreenshotRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Camera size={12} />
-        <span className="font-medium text-xs">
-          {appId ? t('toolRequest.screenshotApp', { appId }) : t('toolRequest.screenshotDesktop')}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={appId ? t('toolRequest.screenshotApp', { appId }) : t('toolRequest.screenshotDesktop')}
+        reason={reason}
+      />
     </div>
   );
 });
@@ -198,11 +156,7 @@ export const DesktopDragRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Move size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.drag')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.drag')} reason={reason} />
       {startX !== undefined && startY !== undefined && endX !== undefined && endY !== undefined && (
         <div className="text-[10px] text-slate-500">
           {t('toolRequest.fromTo', { startX, startY, endX, endY })}
@@ -221,15 +175,12 @@ export const DesktopFocusWindowRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Focus size={12} />
-        <span className="font-medium text-xs">
-          {t('toolRequest.focusWindow', {
-            target: appId || windowTitle || t('toolRequest.desktopWindow'),
-          })}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={t('toolRequest.focusWindow', {
+          target: appId || windowTitle || t('toolRequest.desktopWindow'),
+        })}
+        reason={reason}
+      />
     </div>
   );
 });
@@ -241,11 +192,7 @@ export const DesktopGetCursorPositionRequest = memo(({ args }: ToolRequestProps)
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Crosshair size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">{t('toolRequest.getCursorPosition')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.getCursorPosition')} reason={reason} />
     </div>
   );
 });
@@ -259,11 +206,7 @@ export const DesktopMoveCursorRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Move3D size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.moveCursor')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.moveCursor')} reason={reason} />
       {x !== undefined && y !== undefined && (
         <div className="text-[10px] text-slate-500">{t('toolRequest.toPosition', { x, y })}</div>
       )}
@@ -278,11 +221,7 @@ export const DesktopGetDisplaysRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Layout size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">{t('toolRequest.getDisplayInfo')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.getDisplayInfo')} reason={reason} />
     </div>
   );
 });
@@ -294,11 +233,7 @@ export const DesktopListOpenApplicationsRequest = memo(({ args }: ToolRequestPro
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <List size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">{t('toolRequest.listOpenApps')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.listOpenApps')} reason={reason} />
     </div>
   );
 });
@@ -311,14 +246,10 @@ export const DesktopMenuStructureRequest = memo(({ args }: ToolRequestProps) => 
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Menu size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">
-          {t('toolRequest.getMenuStructure')}{' '}
-          {appId ? t('toolRequest.getMenuStructureFor', { appId }) : ''}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={`${t('toolRequest.getMenuStructure')}${appId ? ` ${t('toolRequest.getMenuStructureFor', { appId })}` : ''}`}
+        reason={reason}
+      />
     </div>
   );
 });
@@ -332,11 +263,7 @@ export const DesktopSelectMenuRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Menu size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.selectMenu')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.selectMenu')} reason={reason} />
       {menuPath && menuPath.length > 0 && (
         <div className="text-[10px] text-slate-400">{menuPath.join(' → ')}</div>
       )}
@@ -359,14 +286,10 @@ export const DesktopSetBoundsRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Square size={12} />
-        <span className="font-medium text-xs">
-          {t('toolRequest.setWindowBounds')}{' '}
-          {appId ? t('toolRequest.setWindowBoundsFor', { appId }) : ''}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={`${t('toolRequest.setWindowBounds')}${appId ? ` ${t('toolRequest.setWindowBoundsFor', { appId })}` : ''}`}
+        reason={reason}
+      />
       {width && height && (
         <div className="text-[10px] text-slate-500">
           {t('toolRequest.size')}: {width} x {height}
@@ -384,11 +307,7 @@ export const DesktopStartRecordingRequest = memo(({ args }: ToolRequestProps) =>
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-rose-300">
-        <Video size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.startRecording')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.startRecording')} reason={reason} />
       {display && (
         <div className="text-[10px] text-slate-500">
           {t('toolRequest.labels.display')}: {display}
@@ -405,11 +324,7 @@ export const DesktopStopRecordingRequest = memo(({ args }: ToolRequestProps) => 
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <VideoOff size={12} className="text-rose-400" />
-        <span className="font-medium text-xs">{t('toolRequest.stopRecording')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.stopRecording')} reason={reason} />
     </div>
   );
 });
@@ -438,12 +353,10 @@ export const DesktopAppRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <AppWindow size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">
-          {t('toolRequest.desktopApp')} {action ? `(${action})` : ''} {appId ?? ''}
-        </span>
-      </div>
+      <RequestHeader
+        title={`${t('toolRequest.desktopApp')}${action ? ` (${action})` : ''}${appId ? ` ${appId}` : ''}`}
+        reason={reason}
+      />
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.action'), value: action },
@@ -510,12 +423,9 @@ export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
   const sessionId = args.sessionId as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Layout size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">
-          {t('toolRequest.desktopWindow')} {action ? `(${action})` : ''} {appId ?? ''}
-        </span>
-      </div>
+      <RequestHeader
+        title={`${t('toolRequest.desktopWindow')}${action ? ` (${action})` : ''}${appId ? ` ${appId}` : ''}`}
+      />
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.action'), value: action },
@@ -584,10 +494,7 @@ export const DesktopInputRequest = memo(({ args }: ToolRequestProps) => {
   const duration = args.duration as number | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-slate-300">
-        <Move3D size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">{t('toolRequest.desktopInput')}</span>
-      </div>
+      <RequestHeader title={t('toolRequest.desktopInput')} />
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.action'), value: action },

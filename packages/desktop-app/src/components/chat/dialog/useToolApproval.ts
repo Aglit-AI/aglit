@@ -107,13 +107,9 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
   const hasApprovalRequest =
     resolveApprovalRequestText(payloadRecord, metadataRecord, argumentsRecord) !== null;
   const requiresApproval =
-    payloadRecord.requiresApproval === true ||
-    metadataRecord.requiresApprovalConfigured === true ||
-    metadataRecord.requiresApproval === true;
+    payloadRecord.requiresApproval === true || metadataRecord.requiresApproval === true;
   const isPendingApproval =
-    approvalStatus === 'pending' ||
-    (hasApprovalRequest && !hasResolvedApprovalStatus) ||
-    (requiresApproval && !hasResolvedApprovalStatus);
+    approvalStatus === 'pending' || (requiresApproval && !hasResolvedApprovalStatus);
 
   return {
     toolData: payloadRecord,
@@ -215,6 +211,11 @@ export const buildPendingApprovalFromToolStart = ({
       displayName,
       resolvedId: resolvedToolId,
       arguments: argumentsRecord,
+      metadata: {
+        ...metadata,
+        displayName,
+        ...(resolvedToolId ? { resolvedToolId } : {}),
+      },
     },
     streamId: typeof metadata.streamId === 'string' ? metadata.streamId : undefined,
     appId: typeof metadata.appId === 'string' ? metadata.appId : undefined,

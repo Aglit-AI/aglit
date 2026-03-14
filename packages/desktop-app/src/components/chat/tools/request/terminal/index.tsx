@@ -3,8 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Eye, XCircle } from 'lucide-react';
-
+import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 export { OpenTerminalRequest } from './OpenTerminalRequest';
@@ -14,10 +13,10 @@ export { TerminalTypeRequest } from './TerminalTypeRequest';
 export const CloseTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const windowId = args.windowId as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="flex items-center gap-1.5 text-rose-300">
-      <XCircle size={12} />
-      <span className="font-medium text-[11px]">{t('toolRequest.closeTerminal')}</span>
+    <div className="space-y-1">
+      <RequestHeader title={t('toolRequest.closeTerminal')} reason={reason} />
       {windowId && <code className="text-[10px] text-slate-400 font-mono">{windowId}</code>}
     </div>
   );
@@ -29,12 +28,13 @@ export const ViewTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const windowId = args.windowId as string | undefined;
   const listSessions = !windowId;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="flex items-center gap-1.5 text-emerald-300">
-      <Eye size={12} />
-      <span className="font-medium text-[11px]">
-        {listSessions ? t('toolRequest.listTerminalSessions') : t('toolRequest.viewTerminal')}
-      </span>
+    <div className="space-y-1">
+      <RequestHeader
+        title={listSessions ? t('toolRequest.listTerminalSessions') : t('toolRequest.viewTerminal')}
+        reason={reason}
+      />
       {windowId && <code className="text-[10px] text-slate-400 font-mono">{windowId}</code>}
     </div>
   );

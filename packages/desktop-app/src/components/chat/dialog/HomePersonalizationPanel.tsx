@@ -677,18 +677,15 @@ export function HomePersonalizationPanel({
       setPendingPlayback(true);
       return;
     }
-    if (!isAudioReady) {
-      setPendingPlayback(true);
-      setAudioLoadFailed(false);
-      audio.load();
-      return;
-    }
     if (audioLoadFailed) {
       return;
     }
     if (audio.paused) {
-      setPendingPlayback(false);
       try {
+        setPendingPlayback(false);
+        setAudioLoadFailed(false);
+        audio.muted = false;
+        audio.volume = 1;
         await audio.play();
         setIsPlaying(true);
       } catch {
@@ -1191,6 +1188,10 @@ export function HomePersonalizationPanel({
                     onPlay={() => {
                       setIsPlaying(true);
                       void ensureWaveformAnalyser().then(() => resumeWaveformAudioContext());
+                    }}
+                    onLoadedData={() => {
+                      setIsAudioReady(true);
+                      setAudioLoadFailed(false);
                     }}
                     onLoadedMetadata={() => {
                       setIsAudioReady(true);

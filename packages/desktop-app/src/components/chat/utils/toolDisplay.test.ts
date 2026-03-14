@@ -567,4 +567,24 @@ describe('toolDisplay utilities', () => {
 
     expect(doesExecutionMatchPendingApproval(execution, pending)).toBe(false);
   });
+
+  it('matches pending approvals when pending tool name is specific but resolvedId is absent', () => {
+    const execution = {
+      id: 'exec-browser-click',
+      toolName: 'p1_browser',
+      metadata: { resolvedToolId: 'browser_click' },
+      arguments: { action: 'click' },
+    } as any;
+
+    const pending = {
+      id: 'pending-browser-click',
+      status: 'pending',
+      tool: {
+        name: 'browser_click',
+        arguments: { action: 'click' },
+      },
+    } as any;
+
+    expect(doesExecutionMatchPendingApproval(execution, pending)).toBe(true);
+  });
 });

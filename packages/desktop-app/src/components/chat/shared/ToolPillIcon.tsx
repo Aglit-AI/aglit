@@ -9,6 +9,7 @@ interface ToolPillIconProps {
 }
 
 const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+const EMOJI_ICON_PATTERN = /\p{Extended_Pictographic}/u;
 
 export const sanitizeToolPillIconSrc = (src?: string | null): string | null => {
   if (typeof src !== 'string') {
@@ -45,6 +46,20 @@ export const sanitizeToolPillIconSrc = (src?: string | null): string | null => {
   }
 };
 
+export const isEmojiToolPillIcon = (src?: string | null): boolean => {
+  if (typeof src !== 'string') {
+    return false;
+  }
+  const trimmed = src.trim();
+  if (!trimmed || trimmed.length > 8) {
+    return false;
+  }
+  if (sanitizeToolPillIconSrc(trimmed)) {
+    return false;
+  }
+  return EMOJI_ICON_PATTERN.test(trimmed);
+};
+
 export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
   src,
   sizeClassName = 'h-3.5 w-3.5',
@@ -54,6 +69,24 @@ export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
 }) => {
   const [didFail, setDidFail] = useState(false);
   const safeSrc = sanitizeToolPillIconSrc(src);
+  const emojiIcon = isEmojiToolPillIcon(src) ? src!.trim() : null;
+
+  if (emojiIcon && !didFail) {
+    return (
+      <span
+        aria-hidden="true"
+        className={[
+          sizeClassName,
+          'inline-flex shrink-0 items-center justify-center leading-none',
+          className,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {emojiIcon}
+      </span>
+    );
+  }
 
   if (!safeSrc || didFail) {
     return fallback ? <>{fallback}</> : null;

@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 
 import type { ExtendedJSONSchema, ToolExecutionRecord } from '@aglit-ai/types';
-import { ALWAYS_ENABLED_TOOL_IDS, getToolSchema, resolveToolIcon } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, getToolSchema } from '@aglit-ai/types';
 
 import type { MCPTool } from '../../../types/toolTypes';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
+import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
 
 interface UseToolSummaryArgs {
   executions: ToolExecutionRecord[];
@@ -90,6 +91,25 @@ export function useToolSummary({
   isRemoteMcpChannel,
 }: UseToolSummaryArgs): ToolSummaryItem[] {
   return useMemo(() => {
+    const resolveTodoSummaryLabel = (
+      toolName: string,
+      operation: string | null,
+      fallbackDisplayName: string
+    ): string | null => {
+      const normalizedToolName = toolName.trim().toLowerCase();
+      if (!(normalizedToolName === 'p1_todo' || normalizedToolName.startsWith('p1_todo_'))) {
+        return null;
+      }
+      const normalizedOperation = operation?.trim().toLowerCase() ?? '';
+      if (normalizedOperation === 'add') {
+        return 'Add Todos';
+      }
+      if (normalizedOperation === 'mark_done') {
+        return 'Mark Todo Done';
+      }
+      return fallbackDisplayName;
+    };
+
     const executionStats = new Map<
       string,
       {
@@ -107,6 +127,7 @@ export function useToolSummary({
       const { operation, operationLabel } = buildOperationLabel(result);
 
       const metadata = exec?.metadata as Record<string, unknown> | undefined;
+      const presentation = resolveToolPresentationModel({ execution: exec });
       const metadataDisplayName =
         typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
           ? metadata.displayName.trim()
@@ -115,13 +136,17 @@ export function useToolSummary({
         typeof exec?.displayName === 'string' && exec.displayName.trim().length > 0
           ? exec.displayName.trim()
           : null;
-      let displayName = metadataDisplayName ?? execDisplayName ?? name;
+      let displayName =
+        presentation.displayName ?? metadataDisplayName ?? execDisplayName ?? name;
+      const todoSummaryLabel = resolveTodoSummaryLabel(name, operation, displayName);
 
-      if (operationLabel) {
+      if (todoSummaryLabel) {
+        displayName = todoSummaryLabel;
+      } else if (operationLabel) {
         displayName = `${operationLabel} ${displayName}`;
       }
 
-      const icon = resolveToolIcon(name, metadata, exec?.result);
+      const icon = presentation.icon;
 
       const existing = executionStats.get(name);
       if (existing) {
@@ -134,9 +159,18 @@ export function useToolSummary({
           const existingOperation = existing.operations.get(operation);
           if (existingOperation) {
             existingOperation.count += 1;
+            const todoOperationLabel = resolveTodoSummaryLabel(
+              name,
+              operation,
+              existingOperation.label
+            );
+            if (todoOperationLabel) {
+              existingOperation.label = todoOperationLabel;
+            }
           } else {
+            const fallbackOperationLabel = operationLabel ?? operation;
             existing.operations.set(operation, {
-              label: operationLabel ?? operation,
+              label: resolveTodoSummaryLabel(name, operation, fallbackOperationLabel) ?? fallbackOperationLabel,
               count: 1,
             });
           }
@@ -144,7 +178,11 @@ export function useToolSummary({
       } else {
         const operations = new Map<string, { label: string; count: number }>();
         if (operation) {
-          operations.set(operation, { label: operationLabel ?? operation, count: 1 });
+          const fallbackOperationLabel = operationLabel ?? operation;
+          operations.set(operation, {
+            label: resolveTodoSummaryLabel(name, operation, fallbackOperationLabel) ?? fallbackOperationLabel,
+            count: 1,
+          });
         }
         executionStats.set(name, { name, displayName, icon, count: 1, operations });
       }
@@ -196,7 +234,15 @@ export function useToolSummary({
         executionMeta?.icon ||
         (availableMeta?.appIcon as string | undefined) ||
         (availableMeta?.icon as string | undefined) ||
-        resolveToolIcon(toolId, availableMeta as any);
+        resolveToolPresentationModel({
+          execution: {
+            toolName: toolId,
+            toolId,
+            arguments: {},
+            metadata: availableMeta as any,
+            result: null,
+          } as unknown as ToolExecutionRecord,
+        }).icon;
       const count = executionMeta?.count ?? 0;
 
       const isReadOnlySetting = availableMeta?.isReadOnly;

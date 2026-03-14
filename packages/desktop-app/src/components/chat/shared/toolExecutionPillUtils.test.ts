@@ -19,6 +19,18 @@ describe('shouldHideToolExecutionPill', () => {
     );
   });
 
+  it('hides the custom-tool describe pill', () => {
+    expect(shouldHideToolExecutionPill(makeTool('p1_custom', 'describe'))).toBe(true);
+  });
+
+  it('hides the set chat title system pill', () => {
+    expect(shouldHideToolExecutionPill(makeTool('p1_system', 'set_chat_title'))).toBe(true);
+  });
+
+  it('hides the memory search pill', () => {
+    expect(shouldHideToolExecutionPill(makeTool('p1_memory', 'search'))).toBe(true);
+  });
+
   it('does not hide ordinary visible tool pills', () => {
     expect(shouldHideToolExecutionPill(makeTool('p1_file', 'view'))).toBe(false);
   });

@@ -7,56 +7,14 @@ import { memo } from 'react';
 
 import { Bell, Calendar, Image, Mail, StickyNote, Users } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { BaseResponsePreview } from '../../components/BaseToolPreview';
+import { resolvePhotoPreviewUrl } from '../../photosShared';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 const formatDateRange = (start?: string, end?: string) => {
   if (start && end) return `${start} - ${end}`;
   return start || end || '';
-};
-
-const toLocalFilePreviewUrl = (path: string): string | null => {
-  const trimmed = path.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (trimmed.startsWith('/')) {
-    return `file://${trimmed}`;
-  }
-  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) {
-    return `file:///${trimmed.replace(/\\/g, '/')}`;
-  }
-  return null;
-};
-
-const resolvePhotoPreviewUrl = (photo: {
-  thumbnailAssetUrl?: string;
-  assetUrl?: string;
-  thumbnailFilePath?: string;
-  filePath?: string;
-  path?: string;
-  photoPath?: string;
-}): string | null => {
-  const resolved = resolveSessionAssetSrc([
-    photo.thumbnailAssetUrl,
-    photo.assetUrl,
-    photo.thumbnailFilePath,
-    photo.filePath,
-    photo.path,
-    photo.photoPath,
-  ]);
-  if (resolved) {
-    return resolved;
-  }
-
-  return (
-    toLocalFilePreviewUrl(photo.thumbnailFilePath ?? '') ??
-    toLocalFilePreviewUrl(photo.filePath ?? '') ??
-    toLocalFilePreviewUrl(photo.path ?? '') ??
-    toLocalFilePreviewUrl(photo.photoPath ?? '')
-  );
 };
 
 // Office app: calendar

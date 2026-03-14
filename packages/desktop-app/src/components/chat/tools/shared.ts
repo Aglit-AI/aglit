@@ -9,6 +9,8 @@ export interface ToolRequestProps {
   result?: unknown;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   _meta?: Record<string, any>;
+  agentId?: string | null;
+  sessionId?: string | null;
 }
 
 /** Common props for tool response previews */

@@ -52,4 +52,21 @@ describe('liveStreamStore stream targeting', () => {
     const match = findStreamForToolPreview('p1_browser', streams, hints);
     expect(match?.streamId).toBe('202');
   });
+
+  it('does not match by app id alone when window/tab identity is missing', () => {
+    const streams = [makeBrowserStream('101', '101')];
+    const hints = deriveStreamTargetHints({
+      appId: 'com.google.Chrome',
+    });
+
+    const match = findStreamForToolPreview('p1_browser', streams, hints);
+    expect(match).toBeNull();
+  });
+
+  it('does not fall back to an unrelated visual stream for non-visual tools without hints', () => {
+    const streams = [makeBrowserStream('101', '101')];
+
+    const match = findStreamForToolPreview('p1_memory', streams, {});
+    expect(match).toBeNull();
+  });
 });

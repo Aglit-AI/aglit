@@ -14,9 +14,7 @@ import {
   Layers,
   Link,
   List,
-  MessageSquare,
   Monitor,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -27,12 +25,16 @@ import {
   Trash2,
   Unlink,
   Upload,
-  Volume2,
   Wrench,
   XCircle,
 } from 'lucide-react';
 
-import { BaseRequestPreview, CodeBlock, KeyValueRow } from '../../components/BaseToolPreview';
+import {
+  BaseRequestPreview,
+  CodeBlock,
+  KeyValueRow,
+  RequestHeader,
+} from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 export { AddTodosRequest } from './AddTodosRequest';
@@ -136,11 +138,7 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-emerald-300">
-        <MessageSquare size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.finalizeMessage')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.finalizeMessage')} reason={reason} />
       {displayText && <div className="text-[10px] text-slate-400">{displayText}</div>}
     </div>
   );
@@ -161,14 +159,10 @@ export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-blue-300">
-        <Volume2 size={12} />
-        <span className="font-medium text-xs">
-          {t('toolRequest.speak')}
-          {voice ? ` (${voice})` : ''}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={`${t('toolRequest.speak')}${voice ? ` (${voice})` : ''}`}
+        reason={reason}
+      />
       {text && (
         <div className="text-[10px] text-slate-400">
           "{text.slice(0, 80)}
@@ -202,13 +196,10 @@ export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
   const contextJson = formatJsonBlock(testContext, 900);
   return (
     <div className="space-y-2 rounded border border-blue-900/50 bg-blue-950/20 p-2">
-      <div className="flex items-center gap-1.5 text-blue-200">
-        <Play size={12} />
-        <span className="font-medium text-xs">
-          {t('toolRequest.executeTool', { tool: toolName || t('common.tool') })}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={t('toolRequest.executeTool', { tool: toolName || t('common.tool') })}
+        reason={reason}
+      />
       <KeyValueGrid rows={[{ label: t('common.tool'), value: toolName }]} />
       {paramsJson && (
         <div className="space-y-0.5">
@@ -241,11 +232,7 @@ export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
     : [];
   return (
     <div className="space-y-2 rounded border border-blue-900/50 bg-blue-950/20 p-2">
-      <div className="flex items-center gap-1.5 text-blue-200">
-        <Layers size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.executeTools', { count })}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.executeTools', { count })} reason={reason} />
       {toolNames.length > 0 && (
         <div className="flex flex-wrap gap-1 text-[9px]">
           {toolNames.slice(0, 8).map(name => (
@@ -277,14 +264,10 @@ export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-2 rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      <div className="flex items-center gap-1.5 text-slate-200">
-        <List size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">
-          {t('toolRequest.listTools')}
-          {provider ? ` (${provider})` : ''}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader
+        title={`${t('toolRequest.listTools')}${provider ? ` (${provider})` : ''}`}
+        reason={reason}
+      />
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.provider'), value: provider },
@@ -301,11 +284,7 @@ export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-2 rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      <div className="flex items-center gap-1.5 text-slate-200">
-        <List size={12} className="text-blue-400" />
-        <span className="font-medium text-xs">{t('toolRequest.listToolNames')}</span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <RequestHeader title={t('toolRequest.listToolNames')} reason={reason} />
     </div>
   );
 });

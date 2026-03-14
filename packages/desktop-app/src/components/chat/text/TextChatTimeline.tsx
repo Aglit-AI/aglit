@@ -29,6 +29,7 @@ import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
+import { filterExecuteToolsChildExecutions } from '../shared/toolExecutionPillUtils';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { resolveToolDisplayName, resolveToolOperationLabel } from '../utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from '../utils/toolPreview';
@@ -749,9 +750,11 @@ export function buildTimelineItems(
   };
 
   if (session.toolExecutions?.length) {
-    const visibleTools = includeHiddenMessages
-      ? session.toolExecutions
-      : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool));
+    const visibleTools = filterExecuteToolsChildExecutions(
+      includeHiddenMessages
+        ? session.toolExecutions
+        : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
+    );
     const filteredTools = hidePrewarmGreeting
       ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
       : visibleTools;
@@ -808,9 +811,11 @@ export function buildTimelineItems(
     item => item.type === 'message' && item.data?.role === 'assistant'
   );
   const visibleTools = session.toolExecutions?.length
-    ? includeHiddenMessages
-      ? session.toolExecutions
-      : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
+    ? filterExecuteToolsChildExecutions(
+        includeHiddenMessages
+          ? session.toolExecutions
+          : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
+      )
     : [];
   const filteredTools = hidePrewarmGreeting
     ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
@@ -981,6 +986,7 @@ export function buildTimelineItems(
           timestamp: messageTimestamp,
           messageType: fallbackThought.isReasoning ? 'thought' : undefined,
           metadata: fallbackThought.isReasoning ? { isReasoning: true } : undefined,
+          tools: fallbackTools,
         },
       });
     }
@@ -1244,8 +1250,10 @@ const sanitizeAssistantToolAssignments = (
     }
     const timestamp = toTimestampValue(item.timestamp) ?? Number.NEGATIVE_INFINITY;
     const rawTools = Array.isArray(item.data?.tools)
-      ? (item.data!.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
-          Boolean(tool)
+      ? filterExecuteToolsChildExecutions(
+          (item.data!.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
+            Boolean(tool)
+          )
         )
       : [];
     assistantEntries.push({
@@ -1328,8 +1336,9 @@ const sanitizeAssistantToolAssignments = (
     });
 
     // If no tools were found on messages, use standalone tools from session.toolExecutions
-    const effectiveAggregatedTools =
-      aggregatedTools.length > 0 ? aggregatedTools : toolExecutions || [];
+    const effectiveAggregatedTools = filterExecuteToolsChildExecutions(
+      aggregatedTools.length > 0 ? aggregatedTools : toolExecutions || []
+    );
 
     groupEntries.forEach(entry => {
       const nextEntry = assistantEntries[entry.assistantIndex + 1];

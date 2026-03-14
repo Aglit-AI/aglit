@@ -7,10 +7,14 @@ import { memo } from 'react';
 
 import { Bell, Calendar, Mail, StickyNote, Users } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { BaseRequestPreview } from '../../components/BaseToolPreview';
-import { ToolRequestProps, extractTypedOutput } from '../../shared';
+import {
+  getPhotoRequestPreviewPhotos,
+  hasVisiblePhotosRequestContent,
+  resolvePhotoPreviewUrl,
+} from '../../photosShared';
+import { ToolRequestProps } from '../../shared';
 
 const formatDateRange = (start?: string, end?: string, notSet?: string) => {
   if (start && end) return `${start} - ${end}`;
@@ -20,48 +24,6 @@ const formatDateRange = (start?: string, end?: string, notSet?: string) => {
 const formatList = (value?: string[] | string) => {
   if (Array.isArray(value)) return value.filter(Boolean).join(', ');
   return value || '';
-};
-
-const toLocalFilePreviewUrl = (path: string): string | null => {
-  const trimmed = path.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (trimmed.startsWith('/')) {
-    return `file://${trimmed}`;
-  }
-  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) {
-    return `file:///${trimmed.replace(/\\/g, '/')}`;
-  }
-  return null;
-};
-
-const resolvePhotoPreviewUrl = (photo: {
-  thumbnailAssetUrl?: string;
-  assetUrl?: string;
-  thumbnailFilePath?: string;
-  filePath?: string;
-  path?: string;
-  photoPath?: string;
-}): string | null => {
-  const resolved = resolveSessionAssetSrc([
-    photo.thumbnailAssetUrl,
-    photo.assetUrl,
-    photo.thumbnailFilePath,
-    photo.filePath,
-    photo.path,
-    photo.photoPath,
-  ]);
-  if (resolved) {
-    return resolved;
-  }
-
-  return (
-    toLocalFilePreviewUrl(photo.thumbnailFilePath ?? '') ??
-    toLocalFilePreviewUrl(photo.filePath ?? '') ??
-    toLocalFilePreviewUrl(photo.path ?? '') ??
-    toLocalFilePreviewUrl(photo.photoPath ?? '')
-  );
 };
 
 const TagList = ({ items }: { items: string[] }) => {
@@ -395,24 +357,10 @@ export const PhotosRequest = memo(({ args, result, _meta }: ToolRequestProps) =>
   const { t } = useTypedTranslation();
   const albumName = typeof args.albumName === 'string' ? args.albumName : undefined;
   const exportPath = args.exportPath as string | undefined;
-  const requestResult = extractTypedOutput<{
-    photos?: Array<{
-      id?: string;
-      filename?: string;
-      name?: string;
-      title?: string;
-      assetUrl?: string;
-      thumbnailAssetUrl?: string;
-      filePath?: string;
-      thumbnailFilePath?: string;
-      path?: string;
-      photoPath?: string;
-      date?: string;
-    }>;
-  }>(result, _meta);
-  const previewPhotos = Array.isArray(requestResult?.photos)
-    ? requestResult.photos.slice(0, 8)
-    : [];
+  const previewPhotos = getPhotoRequestPreviewPhotos(result, _meta).slice(0, 8);
+  if (!hasVisiblePhotosRequestContent(args, result, _meta)) {
+    return null;
+  }
   return (
     <div className="space-y-2">
       {(albumName || exportPath) && (
@@ -434,7 +382,7 @@ export const PhotosRequest = memo(({ args, result, _meta }: ToolRequestProps) =>
       {previewPhotos.length > 0 && (
         <div className="-mx-0.5 flex gap-2 overflow-x-auto pb-1">
           {previewPhotos.map((photo, index) => {
-            const label = photo.filename || photo.name || photo.title || t('toolRequest.photo');
+            const label = photo.filename || photo.name || photo.title || 'Photo';
             const previewUrl = resolvePhotoPreviewUrl(photo);
             return (
               <div

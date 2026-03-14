@@ -26,7 +26,12 @@ import {
   ensurePersonalizationRefreshTask,
   runPersonalizationRefresh,
 } from '@/personalization/personalization-tasks';
-import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspace';
+import {
+  createReferencesBySlug,
+  matchesWorkspace,
+  resolveManagedAgentSource,
+  resolveManagedTaskSource,
+} from '@/utils/aglitWorkspace';
 
 import React from 'react';
 
@@ -45,7 +50,15 @@ import {
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
-import { ListTodo, Loader2, RefreshCw, Sparkles, Terminal } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ListTodo,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
@@ -71,7 +84,6 @@ import { type PendingAttachmentState, useAttachmentStore } from '../stores/attac
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
-import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   getChatLaunchError,
   getChatLaunchSessionId,
@@ -122,6 +134,11 @@ const extractTaskPreviewMetadata = (
     imageUrl: readTaskPreviewString(preview, 'imageUrl'),
   };
 };
+
+const isSystemAgent = (agent: { id?: string; categories?: string[] | null | undefined }): boolean =>
+  agent.id === ROOT_AGENT_ID ||
+  agent.id === MYRA_PERSONALIZATION_AGENT_ID ||
+  (agent.categories ?? []).some(category => category === 'System');
 
 const collectExamplePhraseStrings = (
   options?: { tagFilter?: string | string[] | null },
@@ -443,8 +460,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agents = useAgentStore(state => state.agents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
-  const isSessionActive = useSessionStreamingStore(state => state.isActive);
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const forcedReferenceId = React.useMemo(() => {
     const activeReferenceId = activeAglitAccess?.referenceId?.trim();
@@ -464,24 +479,69 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const updateTaskMutation = useUpdateTask();
   const {
     canShowWorkspaceSelector,
+    references,
     refreshing: refreshingWorkspaces,
     refreshWorkspaces,
     workspaces,
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useAglitWorkspace({ forcedReferenceId });
-  const selectedAssistantId = React.useMemo(() => {
+  const referencesBySlug = React.useMemo(() => createReferencesBySlug(references), [references]);
+  const primaryAssistantId = React.useMemo(() => {
     if (selectedWorkspace.kind === 'reference') {
       return selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
     }
     return selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
   }, [selectedWorkspace]);
+  const workspaceAgents = React.useMemo(() => {
+    const scopedAgents = agents.filter(agent =>
+      matchesWorkspace(
+        resolveManagedAgentSource(agent, {
+          referencesBySlug,
+        }),
+        selectedWorkspace
+      )
+    );
+    const sortedAgents = [...scopedAgents].sort((left, right) => {
+      const leftSystemRank = isSystemAgent(left) ? 0 : 1;
+      const rightSystemRank = isSystemAgent(right) ? 0 : 1;
+      if (leftSystemRank !== rightSystemRank) {
+        return leftSystemRank - rightSystemRank;
+      }
+      return (left.name || left.id).localeCompare(right.name || right.id);
+    });
+    const primaryAgent = agents.find(agent => agent.id === primaryAssistantId) || null;
+    const orderedAgents = primaryAgent
+      ? [primaryAgent, ...sortedAgents.filter(agent => agent.id !== primaryAssistantId)]
+      : sortedAgents;
+    const seen = new Set<string>();
+    return orderedAgents.filter(agent => {
+      if (!agent?.id || seen.has(agent.id)) {
+        return false;
+      }
+      seen.add(agent.id);
+      return true;
+    });
+  }, [agents, primaryAssistantId, referencesBySlug, selectedWorkspace]);
+  const [selectedAssistantId, setSelectedAssistantId] = React.useState(primaryAssistantId);
+  React.useEffect(() => {
+    setSelectedAssistantId(primaryAssistantId);
+  }, [primaryAssistantId, selectedWorkspace.id]);
+  React.useEffect(() => {
+    if (workspaceAgents.some(agent => agent.id === selectedAssistantId)) {
+      return;
+    }
+    setSelectedAssistantId(workspaceAgents[0]?.id || primaryAssistantId);
+  }, [primaryAssistantId, selectedAssistantId, workspaceAgents]);
   const selectedAssistant = React.useMemo(
     () => agents.find(agent => agent.id === selectedAssistantId) || null,
     [agents, selectedAssistantId]
   );
   const agentId = selectedAssistant?.id || selectedAssistantId || ROOT_AGENT_ID;
-  const agentDisplayName = selectedWorkspace.primaryAssistantName;
+  const agentDisplayName =
+    selectedAssistant?.name?.trim() || selectedWorkspace.primaryAssistantName || 'Assistant';
+  const fallbackWorkspaceExamplePhrases =
+    agentId === primaryAssistantId ? selectedWorkspace.primaryAssistantExamplePhrases : undefined;
   const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
   const agentExamplePhrases = React.useMemo(
     () =>
@@ -489,20 +549,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ? collectExamplePhraseStrings(
             undefined,
             selectedAssistant?.examplePhrases,
-            selectedWorkspace.primaryAssistantExamplePhrases,
+            fallbackWorkspaceExamplePhrases,
             detectedCliExamplePhrases
           )
         : collectExamplePhraseStrings(
             undefined,
-            selectedWorkspace.primaryAssistantExamplePhrases,
             selectedAssistant?.examplePhrases,
+            fallbackWorkspaceExamplePhrases,
             detectedCliExamplePhrases
           ),
     [
+      fallbackWorkspaceExamplePhrases,
       agentId,
       detectedCliExamplePhrases,
       selectedAssistant?.examplePhrases,
-      selectedWorkspace.primaryAssistantExamplePhrases,
     ]
   );
   const rotatingComposerExamplePhrases = React.useMemo(
@@ -510,15 +570,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId === ROOT_AGENT_ID
         ? collectExamplePhraseStrings(
             { tagFilter: 'hero' },
-            selectedWorkspace.primaryAssistantExamplePhrases,
-            selectedAssistant?.examplePhrases
+            selectedAssistant?.examplePhrases,
+            fallbackWorkspaceExamplePhrases
           )
         : agentExamplePhrases,
     [
       agentExamplePhrases,
       agentId,
+      fallbackWorkspaceExamplePhrases,
       selectedAssistant?.examplePhrases,
-      selectedWorkspace.primaryAssistantExamplePhrases,
     ]
   );
   const rotatingComposerExamplePhrase = useIntervalRotation(
@@ -535,8 +595,31 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return `Message ${agentDisplayName}`;
   }, [agentDisplayName, rotatingComposerExamplePhrase]);
-  const agentDescription = selectedWorkspace.primaryAssistantShortDescription;
+  const agentDescription =
+    selectedAssistant?.shortDescription?.trim() ||
+    selectedAssistant?.description?.trim() ||
+    selectedWorkspace.primaryAssistantShortDescription;
   const chatTitle = `Chat with ${agentDisplayName}`;
+  const selectedAssistantIndex = React.useMemo(
+    () => workspaceAgents.findIndex(agent => agent.id === agentId),
+    [agentId, workspaceAgents]
+  );
+  const canCycleWorkspaceAgents = workspaceAgents.length > 1;
+  const cycleWorkspaceAgent = React.useCallback(
+    (direction: -1 | 1) => {
+      if (workspaceAgents.length <= 1) {
+        return;
+      }
+      const currentIndex = selectedAssistantIndex >= 0 ? selectedAssistantIndex : 0;
+      const nextIndex =
+        (currentIndex + direction + workspaceAgents.length) % workspaceAgents.length;
+      const nextAgentId = workspaceAgents[nextIndex]?.id;
+      if (nextAgentId) {
+        setSelectedAssistantId(nextAgentId);
+      }
+    },
+    [selectedAssistantIndex, workspaceAgents]
+  );
   const scopedTasks = React.useMemo(
     () =>
       tasks.filter(
@@ -682,27 +765,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ...(primaryTheme || fallbackTheme ? { theme: primaryTheme ?? fallbackTheme } : {}),
     };
   }, [agentId, homePersonalization, myraPersonalization, selectedWorkspace.kind]);
-  const activeDailyGlintSessionEntry = React.useMemo(() => {
-    if (agentId !== ROOT_AGENT_ID) {
-      return null;
-    }
-    return (
-      Object.entries(activeSessions).find(([sessionId, session]) => {
-        if (session.agentId !== MYRA_PERSONALIZATION_AGENT_ID) {
-          return false;
-        }
-        return (
-          isSessionActive(sessionId) ||
-          session.status === 'active' ||
-          session.hasPendingApproval === true ||
-          session.isStreaming === true
-        );
-      }) ?? null
-    );
-  }, [activeSessions, agentId, isSessionActive]);
-  const hasActiveDailyGlintRun = React.useMemo(() => {
-    return activeDailyGlintSessionEntry !== null;
-  }, [activeDailyGlintSessionEntry]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
   const suggestionBatchCounterRef = React.useRef(0);
   const suggestionRefreshRequestIdRef = React.useRef(0);
@@ -766,6 +828,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
       textShadow: '0 8px 24px rgba(2, 6, 23, 0.72)',
     };
   }, [theme?.bodyFontFamily]);
+  const agentSwitchButtonClassName =
+    'inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-400/10 bg-slate-900/15 text-slate-400 transition-colors hover:bg-slate-900/30 hover:text-slate-200 disabled:cursor-default disabled:opacity-0';
+  const agentNavigationButton = React.useCallback(
+    (direction: -1 | 1) => (
+      <button
+        type="button"
+        onClick={() => cycleWorkspaceAgent(direction)}
+        disabled={!canCycleWorkspaceAgents}
+        className={agentSwitchButtonClassName}
+        aria-label={direction < 0 ? 'View previous agent' : 'View next agent'}
+        title={direction < 0 ? 'Previous agent' : 'Next agent'}
+      >
+        {direction < 0 ? (
+          <ChevronLeft className="h-[15px] w-[15px]" />
+        ) : (
+          <ChevronRight className="h-[15px] w-[15px]" />
+        )}
+      </button>
+    ),
+    [canCycleWorkspaceAgents, cycleWorkspaceAgent]
+  );
   const pageSurfaceStyle = React.useMemo<React.CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily;
     const workspaceBackgroundLayer = workspaceBranding.backgroundLayer;
@@ -1083,17 +1166,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const handlePersonalizeSuggestions = React.useCallback(async () => {
-    if (refreshingSuggestedTasks) {
-      return;
-    }
-    if (hasActiveDailyGlintRun) {
-      setPersonalizeDialogOpen(false);
-      openChatViewForSession(activeDailyGlintSessionEntry?.[0]);
-      showSuccess('Personalization is already running. Opening chat.');
-      return;
-    }
     setPersonalizeDialogOpen(false);
-    setRefreshingSuggestedTasks(true);
     try {
       const runResult = await runPersonalizationRefresh({
         agentId,
@@ -1109,15 +1182,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       showError(
         error instanceof Error ? error.message : 'Failed to start personalization refresh.'
       );
-    } finally {
-      setRefreshingSuggestedTasks(false);
     }
   }, [
-    activeDailyGlintSessionEntry,
     agentId,
-    hasActiveDailyGlintRun,
     openChatViewForSession,
-    refreshingSuggestedTasks,
     showError,
     showSuccess,
   ]);
@@ -2031,6 +2099,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             useCursiveTitle={useScriptTitle}
             titleStyle={titleStyle}
             descriptionStyle={descriptionStyle}
+            titleLeadingContent={agentNavigationButton(-1)}
+            titleTrailingContent={agentNavigationButton(1)}
           />
 
           <NewChatComposer
@@ -2104,7 +2174,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                           onClick: () => setPersonalizeDialogOpen(false),
                         }}
                         primaryAction={{
-                          label: refreshingSuggestedTasks ? 'Starting...' : 'Personalize',
+                          label: 'Personalize',
                           onClick: () => void handlePersonalizeSuggestions(),
                         }}
                       />

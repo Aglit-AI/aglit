@@ -118,6 +118,7 @@ import {
   FileImageToTextResponse,
   FileOpenRequest,
   FileOpenResponse,
+  FileViewRequest,
   FileSearchRequest,
   FileSearchResponse,
   FinalizeMessageRequest,
@@ -212,6 +213,7 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
+import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 
@@ -404,9 +406,56 @@ const extractTextSummary = (result: unknown): string | undefined => {
 // All first-party tools (p1_*) have formatted views - no need for a manual set
 const FIRST_PARTY_TOOL_PREFIX = 'p1_';
 
+const resolveExecutionToolId = (execution: ToolExecutionRecord): string => {
+  const metadata =
+    execution.metadata && typeof execution.metadata === 'object'
+      ? (execution.metadata as Record<string, unknown>)
+      : null;
+  const resolvedCandidates = [metadata?.resolvedToolId, execution.toolId, execution.toolName];
+  for (const candidate of resolvedCandidates) {
+    const normalized = normalizeToolIdentifier(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return execution.toolName;
+};
+
 export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
-  // All first-party tools have formatted views - check if it's a TypedToolId (p1_ prefix)
-  return execution.toolName.startsWith(FIRST_PARTY_TOOL_PREFIX);
+  return resolveExecutionToolId(execution).startsWith(FIRST_PARTY_TOOL_PREFIX);
+};
+
+const getExecutionPreviewMeta = (execution: ToolExecutionRecord): Record<string, any> | undefined => {
+  const directMeta = (execution as Record<string, unknown>)._meta;
+  if (directMeta && typeof directMeta === 'object') {
+    return directMeta as Record<string, any>;
+  }
+  const fullToolData = (execution as Record<string, unknown>).fullToolData as
+    | Record<string, unknown>
+    | undefined;
+  const responseMeta =
+    fullToolData?.response && typeof fullToolData.response === 'object'
+      ? ((fullToolData.response as Record<string, unknown>)._meta as
+          | Record<string, unknown>
+          | undefined)
+      : undefined;
+  return responseMeta && typeof responseMeta === 'object'
+    ? (responseMeta as Record<string, any>)
+    : undefined;
+};
+
+export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
+  if (!hasFormattedView(execution)) {
+    return false;
+  }
+  if (resolveExecutionToolId(execution) !== 'p1_photos') {
+    return true;
+  }
+  const args =
+    execution.arguments && typeof execution.arguments === 'object'
+      ? (execution.arguments as Record<string, unknown>)
+      : {};
+  return hasVisiblePhotosRequestContent(args, execution.result, getExecutionPreviewMeta(execution));
 };
 
 function FormattedToolRequestAndResponseComponent({
@@ -416,7 +465,7 @@ function FormattedToolRequestAndResponseComponent({
   resolveStreamById,
   hideStreamPreview = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
-  const toolId = execution.toolName as ToolId;
+  const toolId = resolveExecutionToolId(execution) as ToolId;
   const args = execution.arguments || {};
   const result = execution.result;
   const argsRecord = useMemo(() => {
@@ -432,25 +481,12 @@ function FormattedToolRequestAndResponseComponent({
     return normalizeToolIdentifier(rawId);
   }, [execution.metadata, execution.toolName]);
   const previewMeta = useMemo(() => {
-    // Try direct _meta first
-    const directMeta = (execution as Record<string, unknown>)._meta;
-    if (directMeta && typeof directMeta === 'object') {
-      return directMeta as Record<string, any>;
-    }
-    // Fallback to fullToolData.response._meta (the stored JSON file structure)
-    const fullToolData = (execution as Record<string, unknown>).fullToolData as
-      | Record<string, unknown>
-      | undefined;
-    const responseMeta =
-      fullToolData?.response && typeof fullToolData.response === 'object'
-        ? ((fullToolData.response as Record<string, unknown>)._meta as
-            | Record<string, unknown>
-            | undefined)
-        : undefined;
-    return responseMeta && typeof responseMeta === 'object'
-      ? (responseMeta as Record<string, any>)
-      : undefined;
+    return getExecutionPreviewMeta(execution);
   }, [execution]);
+  const executionAgentId =
+    typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : null;
+  const executionSessionId =
+    typeof execution.metadata?.sessionId === 'string' ? execution.metadata.sessionId : null;
   const previewResolution = useMemo(() => {
     if (!normalizedToolId) {
       return null;
@@ -658,6 +694,17 @@ function FormattedToolRequestAndResponseComponent({
         case 'delete':
           return <FileDeletePreview filePath={filePath!} />;
         case 'view':
+          if (!showResponse) {
+            return (
+              <FileViewRequest
+                args={args}
+                result={result}
+                _meta={previewMeta}
+                agentId={executionAgentId}
+                sessionId={executionSessionId}
+              />
+            );
+          }
           return (
             <FileViewPreview
               filePath={filePath!}

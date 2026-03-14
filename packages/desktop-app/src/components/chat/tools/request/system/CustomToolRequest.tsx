@@ -1,7 +1,6 @@
 import { memo } from 'react';
 
-import { Box, Info, Play, Search } from 'lucide-react';
-
+import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 /** Format custom tool name: custom_web_cnn -> CNN, custom_google_news -> Google News */
@@ -55,19 +54,6 @@ export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
   // Infer action from payload (query -> Search, etc.)
   const inferredAction = inferActionFromPayload(payload);
 
-  const getActionIcon = () => {
-    switch (action) {
-      case 'describe':
-        return <Search size={12} />;
-      case 'invoke':
-        return <Play size={12} />;
-      case 'get_schema':
-        return <Info size={12} />;
-      default:
-        return <Box size={12} />;
-    }
-  };
-
   const getActionLabel = () => {
     switch (action) {
       case 'describe':
@@ -100,13 +86,10 @@ export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
 
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${getActionColor()}`}>
-        {getActionIcon()}
-        <span className="font-medium text-xs">{getActionLabel()}</span>
-      </div>
+      <RequestHeader title={getActionLabel()} />
 
       {action === 'describe' && (limit !== undefined || offset !== undefined) && (
-        <div className="text-[10px] text-slate-400">
+        <div className={`text-[10px] ${getActionColor()}`}>
           {offset !== undefined && offset > 0 && <span>offset: {offset}</span>}
           {limit !== undefined && <span className="ml-2">limit: {limit}</span>}
         </div>

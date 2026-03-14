@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 
 import { isTaskToolName, isTodoToolName } from '../utils/toolDisplay';
+import { ToolPillIcon } from './ToolPillIcon';
 
 export interface ToolSummaryItem {
   name: string;
@@ -160,7 +161,14 @@ export const ToolCard = memo(function ToolCard({ item, onClick, onExpandChange }
               </div>
             )
           ) : item.icon ? (
-            <img src={item.icon} alt="" className="h-6 w-6 rounded-md object-cover flex-shrink-0" />
+            <div className="h-6 w-6 rounded-md bg-slate-900/60 flex items-center justify-center flex-shrink-0">
+              <ToolPillIcon
+                src={item.icon}
+                sizeClassName="h-5 w-5"
+                className="rounded-md"
+                fallback={<Wrench className="h-3.5 w-3.5 text-slate-400" />}
+              />
+            </div>
           ) : (
             <div className="h-6 w-6 rounded-md bg-slate-700/60 flex items-center justify-center flex-shrink-0">
               <Wrench className="h-3.5 w-3.5 text-slate-400" />

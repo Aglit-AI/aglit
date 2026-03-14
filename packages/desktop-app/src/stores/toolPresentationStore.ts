@@ -1,0 +1,354 @@
+import type { ReactNode } from 'react';
+
+import { create } from 'zustand';
+
+import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import { getToolSchema } from '@aglit-ai/types';
+
+import { resolveCoreToolPillGlyph } from '../components/chat/shared/ToolPillGlyph';
+import {
+  doesExecutionMatchPendingApproval,
+  resolveToolAppIcon,
+} from '../components/chat/utils/toolDisplay';
+import {
+  resolvePendingApprovalRequest,
+  resolvePendingToolReason,
+  resolveToolReason,
+} from '../components/chat/utils/toolReason';
+
+export interface ToolPresentationModel {
+  execution: ToolExecutionRecord | null;
+  rawToolName: string;
+  displayName: string;
+  operationLabel: string | null;
+  actionTitle: string;
+  label: string;
+  icon: string | null;
+  glyph: ReactNode | null;
+  approvalRequest: string | null;
+  reason: string | null;
+}
+
+interface ToolPresentationStore {
+  buildExecutionFromPendingApproval: (
+    pendingApproval: SessionPausedAction | null | undefined
+  ) => ToolExecutionRecord | null;
+  resolvePresentation: (params: {
+    execution?: ToolExecutionRecord | null;
+    pendingApproval?: SessionPausedAction | null;
+  }) => ToolPresentationModel;
+  matchesPendingApproval: (
+    execution: ToolExecutionRecord,
+    pendingApproval: SessionPausedAction | null | undefined
+  ) => boolean;
+}
+
+const ACTION_PRESENTATION_EXTENSION = 'x_aglit_ai_action_presentation';
+
+type ToolActionPresentation = {
+  displayName?: string;
+  actionLabel?: string;
+  appIcon?: string;
+  resolvedToolId?: string;
+};
+
+const toRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const normalizeOptionalString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const getCaseInsensitiveRecordValue = (
+  record: Record<string, unknown> | null,
+  key: string | null
+): unknown => {
+  if (!record || !key) {
+    return undefined;
+  }
+  const normalizedKey = key.trim().toLowerCase();
+  for (const [entryKey, entryValue] of Object.entries(record)) {
+    if (entryKey.trim().toLowerCase() === normalizedKey) {
+      return entryValue;
+    }
+  }
+  return undefined;
+};
+
+const getClientPlatformKey = (): 'darwin' | 'win32' | 'linux' => {
+  if (typeof navigator !== 'undefined') {
+    const platform = navigator.platform.toLowerCase();
+    if (platform.includes('mac')) {
+      return 'darwin';
+    }
+    if (platform.includes('win')) {
+      return 'win32';
+    }
+  }
+  return 'linux';
+};
+
+const coerceActionPresentation = (value: unknown): ToolActionPresentation | null => {
+  const record = toRecord(value);
+  if (!record) {
+    return null;
+  }
+  const displayName = normalizeOptionalString(record.displayName);
+  const actionLabel = normalizeOptionalString(record.actionLabel);
+  const appIcon = normalizeOptionalString(record.appIcon);
+  const resolvedToolId = normalizeOptionalString(record.resolvedToolId);
+  if (!displayName && !actionLabel && !appIcon && !resolvedToolId) {
+    return null;
+  }
+  return {
+    ...(displayName ? { displayName } : {}),
+    ...(actionLabel ? { actionLabel } : {}),
+    ...(appIcon ? { appIcon } : {}),
+    ...(resolvedToolId ? { resolvedToolId } : {}),
+  };
+};
+
+const resolveSchemaActionPresentation = (
+  toolName: string,
+  args: Record<string, unknown> | null | undefined
+): ToolActionPresentation | null => {
+  const action = normalizeOptionalString(args?.action);
+  if (!action) {
+    return null;
+  }
+  const actionSchema = toRecord(getToolSchema(toolName)?.inputSchema?.properties?.action);
+  const presentationMap = toRecord(actionSchema?.[ACTION_PRESENTATION_EXTENSION]);
+  const actionEntry = getCaseInsensitiveRecordValue(presentationMap, action);
+  const actionRecord = toRecord(actionEntry);
+  if (!actionRecord) {
+    return null;
+  }
+  const platformKey = getClientPlatformKey();
+  const platformEntry =
+    getCaseInsensitiveRecordValue(actionRecord, platformKey) ??
+    getCaseInsensitiveRecordValue(actionRecord, 'default') ??
+    getCaseInsensitiveRecordValue(actionRecord, 'all');
+  return coerceActionPresentation(platformEntry) ?? coerceActionPresentation(actionRecord);
+};
+
+const formatOperationLabel = (operation: string): string => {
+  const normalizedOperation = operation.trim().toLowerCase();
+  if (normalizedOperation === 'get_recent_photos') {
+    return 'View Recent Photos';
+  }
+  if (
+    normalizedOperation === 'get_random_photos_thumbnails' ||
+    normalizedOperation === 'get_random_photos'
+  ) {
+    return 'View Random Photos';
+  }
+  if (normalizedOperation === 'get_home_background_history') {
+    return 'Get Home Backgrounds';
+  }
+  return operation
+    .replace(/_/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(' ')
+    .filter(Boolean)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+};
+
+const resolveTodoActionLabel = (
+  toolName: string,
+  args: Record<string, unknown> | null | undefined
+): string | null => {
+  const normalizedToolName = toolName.trim().toLowerCase();
+  if (!(normalizedToolName === 'p1_todo' || normalizedToolName.startsWith('p1_todo_'))) {
+    return null;
+  }
+  const action = normalizeOptionalString(args?.action)?.toLowerCase();
+  if (action === 'add') {
+    return 'Add Todos';
+  }
+  if (action === 'mark_done') {
+    return 'Mark Todo Done';
+  }
+  return null;
+};
+
+const formatCustomToolName = (toolName: string): string => {
+  const withoutPrefix = toolName.replace(/^custom_/, '');
+  const rawWords = withoutPrefix.split('_').filter(Boolean);
+  const words = rawWords.filter(
+    (word, index) =>
+      !(index === 0 && (word.toLowerCase() === 'web' || word.toLowerCase() === 'app'))
+  );
+  const normalizedWords = words.length > 0 ? words : rawWords;
+  return normalizedWords
+    .map(word => {
+      if (word.length <= 3) {
+        return word.toUpperCase();
+      }
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+};
+
+const getExecutionMetadataSources = (
+  execution: ToolExecutionRecord | null | undefined,
+  pendingApproval?: SessionPausedAction | null
+): Array<Record<string, unknown>> => {
+  const executionRecord = execution as (ToolExecutionRecord & { _meta?: unknown }) | null | undefined;
+  const resultRecord =
+    execution?.result && typeof execution.result === 'object'
+      ? (execution.result as Record<string, unknown>)
+      : null;
+  return [
+    toRecord(execution?.metadata),
+    toRecord(executionRecord?._meta),
+    toRecord(resultRecord?._meta),
+    toRecord(pendingApproval?.tool?.metadata),
+    pendingApproval ? ({ ...(pendingApproval.appIcon ? { appIcon: pendingApproval.appIcon } : {}) } as Record<string, unknown>) : null,
+  ].filter((value): value is Record<string, unknown> => Boolean(value));
+};
+
+const resolveCustomToolDisplayName = (
+  execution: ToolExecutionRecord | null | undefined,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const executionArgs = toRecord(execution?.arguments);
+  if (execution?.toolName === 'p1_custom') {
+    const customToolName = normalizeOptionalString(executionArgs?.x_aglit_tool_name);
+    if (customToolName) {
+      return formatCustomToolName(customToolName);
+    }
+  }
+  const pendingArgs = toRecord(pendingApproval?.tool?.arguments);
+  if (pendingApproval?.tool?.name === 'p1_custom') {
+    const customToolName = normalizeOptionalString(pendingArgs?.x_aglit_tool_name);
+    if (customToolName) {
+      return formatCustomToolName(customToolName);
+    }
+  }
+  return null;
+};
+
+export const buildExecutionFromPendingApprovalModel = (
+  pendingApproval: SessionPausedAction | null | undefined
+): ToolExecutionRecord | null => {
+  if (!pendingApproval?.tool) {
+    return null;
+  }
+
+  const pendingToolRecord = pendingApproval.tool as Record<string, unknown>;
+  const pendingMetadata =
+    pendingToolRecord.metadata && typeof pendingToolRecord.metadata === 'object'
+      ? (pendingToolRecord.metadata as Record<string, unknown>)
+      : undefined;
+
+  return {
+    toolName: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
+    toolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
+    arguments: pendingApproval.tool.arguments ?? {},
+    result: null,
+    metadata: {
+      ...(pendingApproval.tool.metadata ?? {}),
+      ...(pendingMetadata ?? {}),
+      ...(pendingApproval.tool.displayName ? { displayName: pendingApproval.tool.displayName } : {}),
+      ...(pendingApproval.appIcon ? { appIcon: pendingApproval.appIcon } : {}),
+      ...(pendingApproval.tool.resolvedId ? { resolvedToolId: pendingApproval.tool.resolvedId } : {}),
+      agentId: pendingApproval.agentId,
+      sessionId: pendingApproval.sessionId ?? null,
+    },
+    _meta: pendingToolRecord._meta,
+    timestamp: pendingApproval.createdAt,
+  } as unknown as ToolExecutionRecord;
+};
+
+export const resolveToolPresentationModel = ({
+  execution,
+  pendingApproval,
+}: {
+  execution?: ToolExecutionRecord | null;
+  pendingApproval?: SessionPausedAction | null;
+}): ToolPresentationModel => {
+  const normalizedExecution = execution ?? buildExecutionFromPendingApprovalModel(pendingApproval);
+  const executionMetadata = toRecord(normalizedExecution?.metadata);
+  const rawToolName =
+    normalizeOptionalString(executionMetadata?.resolvedToolId) ??
+    normalizeOptionalString(normalizedExecution?.toolId) ??
+    normalizeOptionalString(normalizedExecution?.toolName) ??
+    pendingApproval?.tool?.resolvedId ??
+    pendingApproval?.tool?.name ??
+    'Tool';
+  const executionArgs = toRecord(normalizedExecution?.arguments);
+  const schemaActionPresentation = resolveSchemaActionPresentation(rawToolName, executionArgs);
+  const metadataSources = getExecutionMetadataSources(normalizedExecution, pendingApproval);
+  const todoActionLabel = resolveTodoActionLabel(rawToolName, executionArgs);
+
+  const displayName =
+    todoActionLabel ??
+    resolveCustomToolDisplayName(normalizedExecution, pendingApproval) ??
+    metadataSources
+      .map(source => normalizeOptionalString(source.displayName))
+      .find(Boolean) ??
+    pendingApproval?.tool?.displayName?.trim() ??
+    schemaActionPresentation?.displayName ??
+    getToolSchema(rawToolName)?.displayName?.trim() ??
+    rawToolName;
+
+  const operationLabel =
+    todoActionLabel ??
+    metadataSources
+      .map(source => normalizeOptionalString(source.actionLabel))
+      .find(Boolean) ??
+    schemaActionPresentation?.actionLabel ??
+    (() => {
+      const action = normalizeOptionalString(executionArgs?.action);
+      return action ? formatOperationLabel(action) : null;
+    })();
+  const actionTitle = operationLabel ?? displayName;
+  const label = operationLabel ? actionTitle : displayName;
+  const schemaRecord = toRecord(getToolSchema(rawToolName) as unknown);
+  const icon =
+    normalizedExecution
+      ? resolveToolAppIcon(normalizedExecution, pendingApproval)
+      : normalizeOptionalString(pendingApproval?.appIcon) ??
+        metadataSources
+          .map(source => normalizeOptionalString(source.appIcon))
+          .find(Boolean) ??
+        schemaActionPresentation?.appIcon ??
+        normalizeOptionalString(schemaRecord?.appIcon);
+  const glyph = icon
+    ? null
+    : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-white');
+  const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
+  const reason = pendingApproval
+    ? resolvePendingToolReason(pendingApproval)
+    : normalizedExecution
+      ? resolveToolReason(normalizedExecution)
+      : null;
+
+  return {
+    execution: normalizedExecution,
+    rawToolName,
+    displayName,
+    operationLabel,
+    actionTitle,
+    label,
+    icon,
+    glyph,
+    approvalRequest,
+    reason,
+  };
+};
+
+export const useToolPresentationStore = create<ToolPresentationStore>(() => ({
+  buildExecutionFromPendingApproval: buildExecutionFromPendingApprovalModel,
+  resolvePresentation: resolveToolPresentationModel,
+  matchesPendingApproval: doesExecutionMatchPendingApproval,
+}));

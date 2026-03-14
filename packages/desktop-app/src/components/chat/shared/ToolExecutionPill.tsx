@@ -1,19 +1,18 @@
 import React from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { deriveToolIcon } from '@aglit-ai/types';
 import { AlertCircle, Clock, Loader2 } from 'lucide-react';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { ToolBatchAvatarStack, ToolPresentationIcon } from './ToolPresentationPrimitives';
 import {
-  doesExecutionMatchPendingApproval,
-  resolveToolAppIcon,
-  resolveToolDisplayName,
-  resolveToolOperationLabel,
-} from '../utils/toolDisplay';
-import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
-import { ToolPillIcon } from './ToolPillIcon';
-import { findExecuteToolsChildMatch } from './toolExecutionPillUtils';
+  findExecuteToolsChildMatch,
+  shouldHideToolExecutionPill,
+} from './toolExecutionPillUtils';
+import {
+  type ToolPresentationModel,
+  useToolPresentationStore,
+} from '../../../stores/toolPresentationStore';
 
 type ToolExecutionPillVisualState = {
   isError?: boolean;
@@ -46,28 +45,55 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   const normalizedPendingToolId = normalizeToolIdentifier(
     pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
   );
-  const isPendingApproval = doesExecutionMatchPendingApproval(tool, pendingToolApproval);
+  const matchesPendingApproval = useToolPresentationStore(
+    (state: {
+      matchesPendingApproval: (
+        execution: ToolExecutionRecord,
+        pendingApproval: SessionPausedAction | null | undefined
+      ) => boolean;
+    }) => state.matchesPendingApproval
+  );
+  const isPendingApproval = matchesPendingApproval(tool, pendingToolApproval);
   const usePendingBrowserContext =
     normalizedExecutionToolId === 'p1_browser' &&
     normalizedPendingToolId === 'p1_browser' &&
     pendingToolApproval?.status === 'pending';
   const pendingContextForDisplay =
     isPendingApproval || usePendingBrowserContext ? pendingToolApproval : null;
-  const displayName = String(
-    resolveToolDisplayName(tool, pendingContextForDisplay) || normalizedToolId
+  const visibleExecuteToolsChildren = React.useMemo(
+    () => executeToolsChildren.filter(child => !shouldHideToolExecutionPill(child)),
+    [executeToolsChildren]
   );
-  const operationLabel = resolveToolOperationLabel(tool);
-  const isExecuteToolsGroup = executeToolsChildren.length > 0;
+  const singleVisibleExecuteToolsChild =
+    visibleExecuteToolsChildren.length === 1 ? visibleExecuteToolsChildren[0] : null;
+  const resolvePresentation = useToolPresentationStore(
+    (state: {
+      resolvePresentation: (params: {
+        execution?: ToolExecutionRecord | null;
+        pendingApproval?: SessionPausedAction | null;
+      }) => ToolPresentationModel;
+    }) => state.resolvePresentation
+  );
+  const presentation = React.useMemo(
+    () =>
+      resolvePresentation({
+        execution: singleVisibleExecuteToolsChild ?? tool,
+        pendingApproval: singleVisibleExecuteToolsChild ? null : pendingContextForDisplay,
+      }),
+    [
+      resolvePresentation,
+      singleVisibleExecuteToolsChild,
+      tool,
+      pendingContextForDisplay,
+    ]
+  );
+  const isExecuteToolsGroup = visibleExecuteToolsChildren.length > 1;
+  const singleToolLabel = presentation.operationLabel ? presentation.actionTitle : presentation.label;
   const toolLabel = isExecuteToolsGroup
-    ? `${executeToolsChildren.length} tool${executeToolsChildren.length === 1 ? '' : 's'}`
-    : operationLabel
-      ? `${displayName}: ${operationLabel}`
-      : displayName;
-  const coreToolGlyph = resolveCoreToolPillGlyph(
-    normalizedToolId,
-    'h-3.5 w-3.5 shrink-0 text-white'
-  );
-  const toolIcon = resolveToolAppIcon(tool, pendingContextForDisplay);
+    ? `${visibleExecuteToolsChildren.length} tool${visibleExecuteToolsChildren.length === 1 ? '' : 's'}`
+    : singleToolLabel;
+  const coreToolGlyph = presentation.glyph;
+  const toolIcon = presentation.icon;
 
   const executionStatus = tool.toolExecutionContext?.status;
   const isExecutionPending = executionStatus === 'pending' || executionStatus === 'executing';
@@ -96,41 +122,22 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   const content = (
     <>
       {isExecuteToolsGroup ? (
-        <span className="flex items-center">
-          <span className="flex -space-x-1.5">
-            {executeToolsChildren.slice(0, 5).map((childTool, childIdx) => {
-              const childToolId = String(
-                childTool.toolId || childTool.toolName || `tool-${childIdx}`
-              );
-              const childGlyph = resolveCoreToolPillGlyph(
-                childToolId,
-                'h-3 w-3 shrink-0 text-white'
-              );
-              const childIcon = resolveToolAppIcon(childTool, null) || deriveToolIcon(childToolId);
-              return (
-                <span
-                  key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIndex}-${childToolId}-${childIdx}`}
-                  className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-700/70 bg-slate-900/85"
-                >
-                  {childGlyph ? (
-                    childGlyph
-                  ) : childIcon ? (
-                    <ToolPillIcon src={childIcon} className="rounded-sm" />
-                  ) : null}
-                </span>
-              );
-            })}
-          </span>
-          {executeToolsChildren.length > 5 && (
-            <span className="ml-1 text-[10px] text-cyan-200">
-              +{executeToolsChildren.length - 5}
-            </span>
-          )}
-        </span>
-      ) : coreToolGlyph ? (
-        coreToolGlyph
-      ) : toolIcon ? (
-        <ToolPillIcon src={toolIcon} className="rounded-sm" />
+        <ToolBatchAvatarStack
+          items={visibleExecuteToolsChildren.map((childTool, childIdx) => {
+            const childPresentation = resolvePresentation({ execution: childTool });
+            return {
+              key: `${tool.toolUseId || tool.id || normalizedToolId}-${toolIndex}-${childTool.id || childTool.toolName || childIdx}-${childIdx}`,
+              presentation: childPresentation,
+            };
+          })}
+          totalCount={visibleExecuteToolsChildren.length}
+          overflowClassName="ml-1 text-[10px] text-cyan-200"
+        />
+      ) : coreToolGlyph || toolIcon ? (
+        <ToolPresentationIcon
+          presentation={{ glyph: coreToolGlyph, icon: toolIcon }}
+          iconClassName="rounded-sm"
+        />
       ) : null}
       <span className="font-medium">
         {toolLabel.length > maxLabelLength
@@ -153,7 +160,7 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
       className={pillClass}
       onClick={event => {
         event.stopPropagation();
-        onToolClick?.(tool);
+        onToolClick?.(singleVisibleExecuteToolsChild ?? tool);
       }}
       onKeyDown={event => {
         event.stopPropagation();
@@ -177,7 +184,20 @@ export const ExecuteToolsChildrenList: React.FC<ExecuteToolsChildrenListProps> =
   onToolClick,
   maxLabelLength = 38,
 }) => {
+  const resolvePresentation = useToolPresentationStore(
+    (state: {
+      resolvePresentation: (params: {
+        execution?: ToolExecutionRecord | null;
+        pendingApproval?: SessionPausedAction | null;
+      }) => ToolPresentationModel;
+    }) => state.resolvePresentation
+  );
   if (childTools.length === 0) {
+    return null;
+  }
+
+  const visibleChildTools = childTools.filter(child => !shouldHideToolExecutionPill(child));
+  if (visibleChildTools.length === 0) {
     return null;
   }
 
@@ -187,25 +207,17 @@ export const ExecuteToolsChildrenList: React.FC<ExecuteToolsChildrenListProps> =
         Tools in batch
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {childTools.map((childTool, childIdx) => {
-          const childToolId = String(childTool.toolId || childTool.toolName || `tool-${childIdx}`);
-          const childDisplayName = String(resolveToolDisplayName(childTool, null) || childToolId);
-          const childOperation = resolveToolOperationLabel(childTool);
-          const childLabel = childOperation
-            ? `${childDisplayName}: ${childOperation}`
-            : childDisplayName;
-          const childGlyph = resolveCoreToolPillGlyph(
-            childToolId,
-            'h-3.5 w-3.5 shrink-0 text-white'
-          );
-          const childIcon = resolveToolAppIcon(childTool, null) || deriveToolIcon(childToolId);
+        {visibleChildTools.map((childTool, childIdx) => {
+          const childPresentation = resolvePresentation({ execution: childTool });
+          const childLabel = childPresentation.operationLabel
+            ? childPresentation.actionTitle
+            : childPresentation.label;
           const childContent = (
             <>
-              {childGlyph ? (
-                childGlyph
-              ) : childIcon ? (
-                <ToolPillIcon src={childIcon} className="rounded-sm" />
-              ) : null}
+              <ToolPresentationIcon
+                presentation={childPresentation}
+                iconClassName="rounded-sm"
+              />
               <span className="font-medium">
                 {childLabel.length > maxLabelLength
                   ? `${childLabel.slice(0, Math.max(maxLabelLength - 3, 0))}...`

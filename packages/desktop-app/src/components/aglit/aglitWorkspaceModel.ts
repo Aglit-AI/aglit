@@ -72,9 +72,6 @@ export type AglitWorkspace = {
 
 type PreferredWorkspaceScope = {
   referenceId?: string | null;
-  companyId?: string | null;
-  organizationId?: string | null;
-  teamId?: string | null;
 };
 
 const DEFAULT_ASSISTANT_DESCRIPTION =
@@ -490,46 +487,5 @@ export const getPreferredInitialAglitWorkspaceId = (
       return exactReferenceWorkspace.id;
     }
   }
-
-  const normalizedCompanyId = preferredScope?.companyId?.trim().toLowerCase() || '';
-  const normalizedOrganizationId = preferredScope?.organizationId?.trim().toLowerCase() || '';
-  const normalizedTeamId = preferredScope?.teamId?.trim().toLowerCase() || '';
-
-  const matchingScopedWorkspace = workspaces.find(workspace => {
-    if (workspace.kind !== 'reference') {
-      return false;
-    }
-    if (!normalizedCompanyId) {
-      return false;
-    }
-    const workspaceCompanyId = workspace.companyId?.trim().toLowerCase() || '';
-    if (workspaceCompanyId !== normalizedCompanyId) {
-      return false;
-    }
-    if (normalizedTeamId) {
-      const workspaceTeamId = workspace.teamId?.trim().toLowerCase() || '';
-      if (workspaceTeamId === normalizedTeamId) {
-        return true;
-      }
-    }
-    if (normalizedOrganizationId) {
-      const workspaceOrganizationId = workspace.organizationId?.trim().toLowerCase() || '';
-      if (workspaceOrganizationId === normalizedOrganizationId) {
-        return true;
-      }
-    }
-    return !workspace.organizationId && !workspace.teamId;
-  });
-
-  if (matchingScopedWorkspace) {
-    return matchingScopedWorkspace.id;
-  }
-
-  const preferredTeamWorkspace = workspaces.find(
-    workspace =>
-      workspace.kind === 'reference' &&
-      (workspace.teamName || workspace.teamId || workspace.scopeType === 'team')
-  );
-
-  return preferredTeamWorkspace?.id || workspaces[0]?.id || DEFAULT_AGLIT_WORKSPACE_ID;
+  return workspaces[0]?.id || DEFAULT_AGLIT_WORKSPACE_ID;
 };

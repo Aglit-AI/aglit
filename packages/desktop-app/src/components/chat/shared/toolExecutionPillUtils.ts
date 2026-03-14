@@ -2,6 +2,47 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 
+const EXECUTE_TOOLS_MATCH_IGNORED_ARG_KEYS = new Set([
+  'x_aglit_ai_tool_reason',
+  'x_aglit_ai_approval_request',
+  'x_aglit_approval_request',
+  'browserProfileId',
+  'toolExecutionId',
+  'tool_execution_id',
+  '__executeToolsBatchApproved',
+  '__userInitiated',
+  '__customToolInvokeReadOnly',
+]);
+
+const normalizeExecuteToolsMatchValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(entry => normalizeExecuteToolsMatchValue(entry));
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([key, entryValue]) => {
+        if (EXECUTE_TOOLS_MATCH_IGNORED_ARG_KEYS.has(key)) {
+          return false;
+        }
+        return entryValue !== undefined;
+      })
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entryValue]) => [key, normalizeExecuteToolsMatchValue(entryValue)])
+  );
+};
+
+const buildExecuteToolsFingerprint = (tool: ToolExecutionRecord): string => {
+  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+  const normalizedArgs = normalizeExecuteToolsMatchValue(
+    tool.arguments && typeof tool.arguments === 'object' ? tool.arguments : {}
+  );
+  return `${normalizedToolId}::${JSON.stringify(normalizedArgs)}`;
+};
+
 const toTimestampSeed = (value: Date | string | number | undefined): number => {
   if (value instanceof Date) {
     const ms = value.getTime();
@@ -53,6 +94,14 @@ export const shouldHideToolExecutionPill = (
     return true;
   }
 
+  if (normalizedToolId === 'p1_custom' && action === 'describe') {
+    return true;
+  }
+
+  if (normalizedToolId === 'p1_memory' && action === 'search') {
+    return true;
+  }
+
   if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
     const suffixAction = normalizedToolId.startsWith('p1_system_')
       ? normalizedToolId.slice('p1_system_'.length)
@@ -65,7 +114,8 @@ export const shouldHideToolExecutionPill = (
       effectiveAction === 'wait' ||
       effectiveAction === 'wait_for_message' ||
       effectiveAction === 'view_tool_result' ||
-      effectiveAction === 'view_action_input_schema'
+      effectiveAction === 'view_action_input_schema' ||
+      effectiveAction === 'set_chat_title'
     );
   }
 
@@ -119,6 +169,18 @@ export const buildExecuteToolsChildren = (
   }
 
   const timestampSeed = toTimestampSeed(messageTimestamp);
+  const parentMetadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const parentAgentId =
+    typeof parentMetadata?.agentId === 'string' && parentMetadata.agentId.trim().length > 0
+      ? parentMetadata.agentId.trim()
+      : null;
+  const parentSessionId =
+    typeof parentMetadata?.sessionId === 'string' && parentMetadata.sessionId.trim().length > 0
+      ? parentMetadata.sessionId.trim()
+      : null;
   const synthetic: ToolExecutionRecord[] = [];
 
   for (let nestedIdx = 0; nestedIdx < nestedTools.length; nestedIdx += 1) {
@@ -153,18 +215,40 @@ export const buildExecuteToolsChildren = (
             nested.tool_execution_id.trim().length > 0
           ? nested.tool_execution_id.trim()
           : null;
+    const nestedDisplayName =
+      typeof nested?.displayName === 'string' && nested.displayName.trim().length > 0
+        ? nested.displayName.trim()
+        : nestedToolName;
+    const nestedResolvedToolId =
+      typeof nested?.resolvedToolId === 'string' && nested.resolvedToolId.trim().length > 0
+        ? nested.resolvedToolId.trim()
+        : nestedToolName;
+    const nestedActionLabel =
+      typeof nested?.actionLabel === 'string' && nested.actionLabel.trim().length > 0
+        ? nested.actionLabel.trim()
+        : null;
+    const nestedAppIcon =
+      typeof nested?.appIcon === 'string' && nested.appIcon.trim().length > 0
+        ? nested.appIcon.trim()
+        : null;
 
     synthetic.push({
       id: `synthetic-execute-tools-${timestampSeed}-${toolIdx}-${nestedIdx}-${nestedToolName}`,
       toolName: nestedToolName,
-      toolId: nestedToolName,
-      displayName: nestedToolName,
+      toolId: nestedResolvedToolId,
+      displayName: nestedDisplayName,
       arguments: nestedArgs,
       metadata: {
         isExecuting: true,
         isSyntheticExecuteToolsChild: true,
         parentExecutionId: typeof tool.id === 'string' ? tool.id : null,
         nestedExecutionId,
+        ...(parentAgentId ? { agentId: parentAgentId } : {}),
+        ...(parentSessionId ? { sessionId: parentSessionId } : {}),
+        displayName: nestedDisplayName,
+        resolvedToolId: nestedResolvedToolId,
+        ...(nestedActionLabel ? { actionLabel: nestedActionLabel } : {}),
+        ...(nestedAppIcon ? { appIcon: nestedAppIcon } : {}),
       } as Record<string, unknown>,
       toolExecutionContext: {
         status: 'executing',
@@ -200,10 +284,39 @@ export const findExecuteToolsChildMatch = (
       ) {
         return true;
       }
-      return (
-        normalizeToolIdentifier(String(candidate.toolId || candidate.toolName || '')) ===
-        normalizeToolIdentifier(String(childTool.toolId || childTool.toolName || ''))
-      );
+      return buildExecuteToolsFingerprint(candidate) === buildExecuteToolsFingerprint(childTool);
     }) ?? null
   );
+};
+
+export const filterExecuteToolsChildExecutions = (
+  tools: ToolExecutionRecord[],
+  messageTimestamp?: Date | string | number
+): ToolExecutionRecord[] => {
+  if (tools.length <= 1) {
+    return tools;
+  }
+  const fingerprintsCoveredByBatch = new Set<string>();
+  tools.forEach((tool, toolIdx) => {
+    if (!isSystemExecuteToolsTool(tool)) {
+      return;
+    }
+    const syntheticChildren = buildExecuteToolsChildren(
+      tool,
+      toolIdx,
+      messageTimestamp ?? tool.timestamp ?? Date.now()
+    );
+    syntheticChildren.forEach(child => {
+      fingerprintsCoveredByBatch.add(buildExecuteToolsFingerprint(child));
+    });
+  });
+  if (fingerprintsCoveredByBatch.size === 0) {
+    return tools;
+  }
+  return tools.filter(tool => {
+    if (isSystemExecuteToolsTool(tool)) {
+      return true;
+    }
+    return !fingerprintsCoveredByBatch.has(buildExecuteToolsFingerprint(tool));
+  });
 };

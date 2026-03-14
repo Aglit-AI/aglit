@@ -20,6 +20,8 @@ interface AglitPageHeaderProps {
   compactText?: boolean;
   titleStyle?: React.CSSProperties;
   descriptionStyle?: React.CSSProperties;
+  titleLeadingContent?: React.ReactNode;
+  titleTrailingContent?: React.ReactNode;
 }
 
 export function AglitPageHeader({
@@ -41,6 +43,8 @@ export function AglitPageHeader({
   compactText = false,
   titleStyle,
   descriptionStyle,
+  titleLeadingContent,
+  titleTrailingContent,
 }: AglitPageHeaderProps) {
   const shouldShowWorkspaceSelector =
     showWorkspaceSelector && (canShowWorkspaceSelector ?? workspaces.length > 1);
@@ -101,6 +105,7 @@ export function AglitPageHeader({
         ) : null}
         <div className={textBlockClassName}>
           <div className={titleRowClassName}>
+            {titleLeadingContent ? <div className="shrink-0">{titleLeadingContent}</div> : null}
             <h1
               className={`${titleClassName} ${titleTrackingClassName} ${titleFontClassName} font-semibold leading-tight text-slate-50`}
               style={
@@ -112,6 +117,7 @@ export function AglitPageHeader({
             >
               {title}
             </h1>
+            {titleTrailingContent ? <div className="shrink-0">{titleTrailingContent}</div> : null}
           </div>
           {description ? (
             <p

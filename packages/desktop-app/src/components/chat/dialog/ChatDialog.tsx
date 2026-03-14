@@ -41,10 +41,12 @@ import {
   findStreamForToolPreview,
   getStreamTitle,
   getVisualFrames,
+  hasUniqueStreamTargetTuple,
   isDesktopStream,
   isFileStream,
   isStreamRunning,
   isTerminalStream,
+  streamMatchesTargetTuple,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
@@ -6585,15 +6587,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? ((args.streamId ?? args.streamID) as string)
         : undefined;
     const explicitStreamId = pausedStreamId || streamIdFromArgs || hints.streamId || null;
+    const hasUniqueTuple = hasUniqueStreamTargetTuple(hints);
 
     let stream: LiveStream | null = null;
 
     // First try explicit streamId lookup
     if (explicitStreamId) {
-      stream =
+      const directStream =
         getStreamFromStore(targetSessionId, explicitStreamId) ??
         liveStreams.find(entry => entry.streamId === explicitStreamId) ??
         null;
+      stream =
+        directStream && (!hasUniqueTuple || streamMatchesTargetTuple(directStream, hints))
+          ? directStream
+          : null;
     }
 
     // If no stream found by explicit ID, use findStreamForToolPreview to match by appId/windowId

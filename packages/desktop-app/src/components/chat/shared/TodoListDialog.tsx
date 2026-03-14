@@ -4,6 +4,7 @@
  * Extracted from ChatInputPanel to reduce prop count.
  * Displays the session todo list in a dialog.
  */
+import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import {
@@ -16,6 +17,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import ReactDOM from 'react-dom';
 
 import type {
   LiveStream,
@@ -37,7 +39,11 @@ import {
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { Dialog } from '../../Dialog';
+import {
+  AnchoredDialog,
+  anchoredDialogPrimaryButtonClassName,
+  anchoredDialogSecondaryButtonClassName,
+} from '../../AnchoredDialog';
 import { SecureImage } from '../../shared/SecureMedia';
 import {
   FormattedToolRequestAndResponse,
@@ -45,6 +51,14 @@ import {
 } from '../FormattedToolRequestAndResponse';
 
 const TODOS_PER_PAGE = 12;
+const glassSurfaceClassName =
+  'relative overflow-hidden rounded-[22px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.18))] shadow-[0_24px_60px_-34px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[20px]';
+const glassInsetClassName =
+  'rounded-[18px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.44),rgba(2,6,23,0.42))] shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-[18px]';
+const glassBadgeClassName =
+  'inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px]';
+const glassIconButtonClassName =
+  'inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px] transition';
 
 // Helper functions
 const formatTimestamp = (value: string) => {
@@ -233,111 +247,165 @@ const TodoItemCard = memo(function TodoItemCard({
   const isManualUserCompletionProof =
     item.proof?.toolName === 'user_action' ||
     (typeof item.proof?.id === 'string' && item.proof.id.startsWith('user-completed-'));
+  const cardToneClassName =
+    item.status === 'completed'
+      ? 'border-emerald-300/20 bg-[linear-gradient(135deg,rgba(16,185,129,0.14),rgba(15,23,42,0.24))]'
+      : item.status === 'cancelled'
+        ? 'border-rose-300/20 bg-[linear-gradient(135deg,rgba(244,63,94,0.14),rgba(15,23,42,0.24))]'
+        : item.status === 'in_progress' || item.status === 'processing'
+          ? 'border-sky-300/20 bg-[linear-gradient(135deg,rgba(56,189,248,0.14),rgba(15,23,42,0.24))]'
+          : 'border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))]';
+  const statusBadgeClassName =
+    item.status === 'completed'
+      ? `${glassBadgeClassName} border-emerald-300/20 bg-emerald-300/10 text-emerald-100`
+      : item.status === 'cancelled'
+        ? `${glassBadgeClassName} border-rose-300/20 bg-rose-300/10 text-rose-100`
+        : item.status === 'in_progress' || item.status === 'processing'
+          ? `${glassBadgeClassName} border-sky-300/20 bg-sky-300/10 text-sky-100`
+          : glassBadgeClassName;
 
   return (
-    <div
-      className={`rounded-md border transition-colors ${
-        item.status === 'completed'
-          ? 'border-emerald-500/30 bg-emerald-500/5'
-          : item.status === 'cancelled'
-            ? 'border-rose-500/30 bg-rose-500/5'
-            : item.status === 'in_progress' || item.status === 'processing'
-              ? 'border-sky-500/30 bg-sky-500/5'
-              : 'border-slate-700/50 bg-slate-800/30'
-      }`}
-    >
-      <div
-        className={`${
-          item.status === 'completed' && item.proof
-            ? 'flex flex-col md:flex-row md:items-stretch'
-            : ''
-        }`}
-      >
+    <div className={`${glassSurfaceClassName} ${cardToneClassName}`}>
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.16),transparent_34%),radial-gradient(circle_at_bottom_right,rgba(125,211,252,0.10),transparent_30%)]" />
+      <div className="relative">
         <div
-          className={`flex items-start gap-2 p-2.5 ${
-            item.status === 'completed' && item.proof ? 'md:flex-1 md:min-w-0' : ''
+          className={`${
+            item.status === 'completed' && item.proof
+              ? 'flex flex-col md:flex-row md:items-stretch'
+              : ''
           }`}
         >
-          <div className="flex-shrink-0 pt-0.5">{renderStatusIcon(item.status)}</div>
-          <div className="flex-1 min-w-0">
-            <p
-              className={`text-xs leading-snug break-words ${
-                item.status === 'completed' || item.status === 'cancelled'
-                  ? 'text-slate-300/80'
-                  : 'text-slate-100'
-              }`}
-            >
-              {item.content}
-            </p>
-            {item.status === 'cancelled' && (item.cancelledReason || item.reasonNotPossible) && (
-              <p className="mt-1 text-[11px] text-rose-300/80 italic">
-                {t('chat.reason')} {item.cancelledReason || item.reasonNotPossible}
+          <div
+            className={`flex items-start gap-2 p-2.5 ${
+              item.status === 'completed' && item.proof ? 'md:flex-1 md:min-w-0' : ''
+            }`}
+          >
+            <div className="flex-shrink-0 pt-0.5">{renderStatusIcon(item.status)}</div>
+            <div className="flex-1 min-w-0">
+              <p
+                className={`text-xs leading-snug break-words ${
+                  item.status === 'completed' || item.status === 'cancelled'
+                    ? 'text-slate-300/80'
+                    : 'text-slate-100'
+                }`}
+              >
+                {item.content}
               </p>
+              {item.status === 'cancelled' && (item.cancelledReason || item.reasonNotPossible) && (
+                <p className="mt-1 text-[11px] text-rose-300/80 italic">
+                  {t('chat.reason')} {item.cancelledReason || item.reasonNotPossible}
+                </p>
+              )}
+              <div className="mt-1.5 flex items-center gap-2 text-[10px]">
+                {item.status === 'completed' && item.proof && onViewToolExecution ? (
+                  <button
+                    type="button"
+                    onClick={() => onViewToolExecution(item.proof!.id)}
+                    className={`${statusBadgeClassName} cursor-pointer transition hover:bg-emerald-300/15`}
+                    title={t('chat.viewToolDetails')}
+                  >
+                    {getStatusLabel(item.status, t, item)}
+                  </button>
+                ) : (
+                  <span className={statusBadgeClassName}>
+                    {getStatusLabel(item.status, t, item)}
+                  </span>
+                )}
+                {item.createdAt && (
+                  <span className="text-slate-400/70 font-mono">
+                    {formatTimestamp(item.createdAt)}
+                  </span>
+                )}
+              </div>
+            </div>
+            {item.status !== 'completed' && item.status !== 'cancelled' && (
+              <div className="flex flex-shrink-0 items-center gap-0.5">
+                {onMarkTodoDone && (
+                  <button
+                    type="button"
+                    onClick={() => onMarkTodoDone(item.id)}
+                    className={`${glassIconButtonClassName} hover:border-emerald-300/25 hover:bg-emerald-300/10 hover:text-emerald-100`}
+                    aria-label={t('chat.markTodoDone')}
+                    title={t('chat.markTodoDone')}
+                  >
+                    <Check size={12} />
+                  </button>
+                )}
+                {onCancelTodo && (
+                  <button
+                    type="button"
+                    onClick={() => onCancelTodo(item.id)}
+                    className={`${glassIconButtonClassName} hover:border-rose-300/25 hover:bg-rose-300/10 hover:text-rose-100`}
+                    aria-label={t('chat.cancelTask')}
+                    title={t('chat.cancelTask')}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
             )}
-            <div className="mt-1.5 flex items-center gap-2 text-[10px]">
-              {item.status === 'completed' && item.proof && onViewToolExecution ? (
-                <button
-                  type="button"
-                  onClick={() => onViewToolExecution(item.proof!.id)}
-                  className="inline-flex items-center rounded-full px-1.5 py-0.5 font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 transition-colors cursor-pointer"
-                  title={t('chat.viewToolDetails')}
-                >
-                  {getStatusLabel(item.status, t, item)}
-                </button>
-              ) : (
-                <span
-                  className={`inline-flex items-center rounded-full px-1.5 py-0.5 font-medium ${
-                    item.status === 'completed'
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : item.status === 'cancelled'
-                        ? 'bg-rose-500/20 text-rose-300'
-                        : item.status === 'in_progress' || item.status === 'processing'
-                          ? 'bg-sky-500/20 text-sky-300'
-                          : 'bg-slate-500/20 text-slate-300'
-                  }`}
-                >
-                  {getStatusLabel(item.status, t, item)}
-                </span>
-              )}
-              {item.createdAt && (
-                <span className="text-slate-400/70 font-mono">
-                  {formatTimestamp(item.createdAt)}
-                </span>
-              )}
-            </div>
           </div>
-          {item.status !== 'completed' && item.status !== 'cancelled' && (
-            <div className="flex items-center gap-0.5 flex-shrink-0">
-              {onMarkTodoDone && (
-                <button
-                  type="button"
-                  onClick={() => onMarkTodoDone(item.id)}
-                  className="rounded-full p-1 text-slate-400/60 transition-colors hover:bg-emerald-500/20 hover:text-emerald-300"
-                  aria-label={t('chat.markTodoDone')}
-                  title={t('chat.markTodoDone')}
+          {item.status === 'completed' &&
+            item.proof &&
+            proofExecution &&
+            !isManualUserCompletionProof && (
+              <div className="w-full overflow-hidden border-t border-white/10 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onViewProof?.(item.proof!)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
+                  }}
+                  className="cursor-pointer p-2.5"
                 >
-                  <Check size={12} />
-                </button>
-              )}
-              {onCancelTodo && (
-                <button
-                  type="button"
-                  onClick={() => onCancelTodo(item.id)}
-                  className="rounded-full p-1 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
-                  aria-label={t('chat.cancelTask')}
-                  title={t('chat.cancelTask')}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        {item.status === 'completed' &&
-          item.proof &&
-          proofExecution &&
-          !isManualUserCompletionProof && (
-            <div className="w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 overflow-hidden">
+                  <div className="mb-1.5 text-[10px] uppercase tracking-wide text-slate-400/90">
+                    {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
+                  </div>
+                  {proofFrameSrc ? (
+                    <div className={`${glassInsetClassName} overflow-hidden`}>
+                      <SecureImage
+                        src={proofFrameSrc}
+                        alt={`${proofLabel} screenshot proof`}
+                        className="block w-full max-h-44 object-contain"
+                        loading="lazy"
+                      />
+                    </div>
+                  ) : hasFormattedProof ? (
+                    <FormattedToolRequestAndResponse
+                      execution={proofExecution}
+                      showResponse={false}
+                      hideStreamPreview={true}
+                    />
+                  ) : (
+                    <div className="py-2 text-center text-[11px] text-slate-400">{proofLabel}</div>
+                  )}
+                </div>
+                {streamId && onViewStream && (
+                  <div className="px-2.5 pb-2">
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation();
+                        onViewStream(streamId, proofTimestamp);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[11px] text-sky-200 transition hover:text-white"
+                    >
+                      <ExternalLink size={12} />
+                      {t('chat.viewLiveStream')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          {item.status === 'completed' &&
+            item.proof &&
+            !proofExecution &&
+            (isManualUserCompletionProof ? (
+              <div className="flex w-full items-center justify-center border-t border-white/10 bg-white/[0.04] p-3 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
+                <span className="text-[11px] text-slate-400">Manually completed by user</span>
+              </div>
+            ) : (
               <div
                 role="button"
                 tabIndex={0}
@@ -345,13 +413,10 @@ const TodoItemCard = memo(function TodoItemCard({
                 onKeyDown={e => {
                   if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
                 }}
-                className="cursor-pointer p-2.5"
+                className="flex w-full cursor-pointer items-center justify-center border-t border-white/10 bg-white/[0.05] p-3 transition hover:bg-white/[0.08] md:flex-1 md:min-w-[240px] md:border-l md:border-t-0"
               >
-                <div className="mb-1.5 text-[10px] uppercase tracking-wide text-slate-400/90">
-                  {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
-                </div>
                 {proofFrameSrc ? (
-                  <div className="rounded-md border border-slate-700/60 bg-slate-900/50 overflow-hidden">
+                  <div className={`${glassInsetClassName} w-full overflow-hidden`}>
                     <SecureImage
                       src={proofFrameSrc}
                       alt={`${proofLabel} screenshot proof`}
@@ -359,66 +424,14 @@ const TodoItemCard = memo(function TodoItemCard({
                       loading="lazy"
                     />
                   </div>
-                ) : hasFormattedProof ? (
-                  <FormattedToolRequestAndResponse
-                    execution={proofExecution}
-                    showResponse={false}
-                    hideStreamPreview={true}
-                  />
                 ) : (
-                  <div className="text-[11px] text-slate-400 text-center py-2">{proofLabel}</div>
+                  <span className="text-[11px] text-slate-400">
+                    {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
+                  </span>
                 )}
               </div>
-              {streamId && onViewStream && (
-                <div className="px-2.5 pb-2">
-                  <button
-                    type="button"
-                    onClick={e => {
-                      e.stopPropagation();
-                      onViewStream(streamId, proofTimestamp);
-                    }}
-                    className="flex items-center gap-1.5 text-[11px] text-sky-400 hover:text-sky-300 transition-colors"
-                  >
-                    <ExternalLink size={12} />
-                    {t('chat.viewLiveStream')}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        {item.status === 'completed' &&
-          item.proof &&
-          !proofExecution &&
-          (isManualUserCompletionProof ? (
-            <div className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/20 p-3">
-              <span className="text-[11px] text-slate-400">Manually completed by user</span>
-            </div>
-          ) : (
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => onViewProof?.(item.proof!)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
-              }}
-              className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-3"
-            >
-              {proofFrameSrc ? (
-                <div className="w-full rounded-md border border-slate-700/60 bg-slate-900/50 overflow-hidden">
-                  <SecureImage
-                    src={proofFrameSrc}
-                    alt={`${proofLabel} screenshot proof`}
-                    className="block w-full max-h-44 object-contain"
-                    loading="lazy"
-                  />
-                </div>
-              ) : (
-                <span className="text-[11px] text-slate-400">
-                  {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
-                </span>
-              )}
-            </div>
-          ))}
+            ))}
+        </div>
       </div>
     </div>
   );
@@ -466,6 +479,7 @@ export const TodoListDialog = memo(function TodoListDialog({
   onAddTodo,
 }: TodoListDialogProps) {
   const { t } = useTypedTranslation();
+  useEscapeToClose(isOpen, onClose, 100002);
 
   // Subscribe to live stream store for real-time updates during active sessions
   const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
@@ -481,6 +495,21 @@ export const TodoListDialog = memo(function TodoListDialog({
       return;
     }
     setCurrentPage(0);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    if (!isOpen) {
+      document.body.style.overflow = 'unset';
+      return;
+    }
+
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -696,120 +725,152 @@ export const TodoListDialog = memo(function TodoListDialog({
   const canPageToOlder = pagination.page < pagination.totalPages - 1;
   const canPageToNewer = pagination.page > 0;
 
-  return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={onClose}
-      title={t('chat.sessionTodoList')}
-      maxWidth="xl"
-      zIndex={100002}
-      contentScrollable={false}
-      contentClassName="px-3 sm:px-4 py-2.5 sm:py-3 flex min-h-0 flex-col"
-      footerClassName="border-t border-slate-800/70 bg-slate-950/90 px-3 sm:px-4 py-2.5 sm:py-3"
-      footer={
-        onAddTodo ? (
-          <div className="flex items-center gap-2">
-            <input
-              ref={addTodoInputRef}
-              type="text"
-              value={newTodoContent}
-              onChange={e => setNewTodoContent(e.target.value)}
-              onKeyDown={handleAddTodoKeyDown}
-              placeholder={t('chat.addTodoPlaceholder')}
-              disabled={isAddingTodo}
-              className="flex-1 rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30 disabled:opacity-50"
-            />
-            <button
-              type="button"
-              onClick={() => void handleAddTodo()}
-              disabled={isAddingTodo || !newTodoContent.trim()}
-              className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isAddingTodo ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  {t('chat.adding')}
-                </>
-              ) : (
-                <>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('chat.addTodo')}
-                </>
-              )}
-            </button>
-          </div>
-        ) : null
-      }
-    >
-      <div className="flex min-h-0 flex-col">
-        <p className="text-[11px] text-slate-200/80">{t('chat.todoListDescription')}</p>
-        <div className="mt-3 min-h-0">
-          {hasQueuedMessages ? (
-            <div className="flex min-h-[220px] max-h-[60vh] flex-col overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/60">
-              <div ref={todoListRef} className="min-h-0 grow overflow-y-scroll overscroll-contain">
-                <div className="space-y-1.5 p-2.5">
-                  {visibleTodos.map(item => (
-                    <TodoItemCard
-                      key={item.id}
-                      item={item}
-                      proofStream={proofStreamsMap.get(item.id) ?? null}
-                      proofTimestamp={item.proof ? getProofTimestamp(item.proof) : undefined}
-                      proofExecution={proofExecutionsMap.get(item.id) ?? null}
-                      onViewProof={handleViewProof}
-                      onViewToolExecution={onViewToolExecution}
-                      onCancelTodo={onCancelTodo}
-                      onMarkTodoDone={onMarkTodoDone}
-                      onViewStream={onViewStream}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div className="border-t border-slate-700/50 bg-slate-800/30 px-2.5 py-1.5 text-[10px] text-slate-400">
-                <div className="flex items-center justify-between gap-2">
-                  <span>
-                    {t('chat.todoSummary', {
-                      total: todoSummary.total,
-                      resolved: todoSummary.resolved,
-                      completed: todoSummary.completed,
-                      cancelled: todoSummary.cancelled,
-                      remaining: todoSummary.pending + todoSummary.inProgress,
-                    })}
+  if (!isOpen) {
+    return null;
+  }
+
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-[100002]">
+      <button
+        type="button"
+        className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
+        aria-label={t('dialogs.closeDialog')}
+        onClick={onClose}
+      />
+      <div className="pointer-events-none relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8">
+        <div className="pointer-events-auto w-full max-w-[min(92vw,42rem)]">
+          <AnchoredDialog
+            isOpen={true}
+            onClose={onClose}
+            title={t('chat.sessionTodoList')}
+            description={t('chat.todoListDescription')}
+            widthClassName="w-full"
+            compact={true}
+            headerExtra={
+              hasQueuedMessages ? (
+                <div className="flex flex-wrap gap-1.5">
+                  <span className={glassBadgeClassName}>{todoSummary.total}</span>
+                  <span className={`${glassBadgeClassName} text-emerald-100`}>
+                    {`${todoSummary.completed} ${t('chat.todoStatus.done')}`}
                   </span>
-                  {pagination.totalPages > 1 && (
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCurrentPage(page => Math.min(page + 1, pagination.totalPages - 1))
-                        }
-                        disabled={!canPageToOlder}
-                        className="rounded border border-slate-600/60 px-1.5 py-0.5 text-[10px] text-slate-300 transition-colors hover:border-slate-500/70 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Older
-                      </button>
-                      <span className="text-[10px] text-slate-400">
-                        {pagination.start + 1}-{pagination.end} / {pagination.total}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setCurrentPage(page => Math.max(page - 1, 0))}
-                        disabled={!canPageToNewer}
-                        className="rounded border border-slate-600/60 px-1.5 py-0.5 text-[10px] text-slate-300 transition-colors hover:border-slate-500/70 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Newer
-                      </button>
-                    </div>
-                  )}
+                  <span className={`${glassBadgeClassName} text-sky-100`}>
+                    {`${todoSummary.pending + todoSummary.inProgress} ${t('chat.todoStatus.inProgress')}`}
+                  </span>
                 </div>
-              </div>
+              ) : null
+            }
+            bodyClassName="px-3 py-3 sm:px-4 sm:py-4"
+            footerClassName="px-3 py-3 sm:px-4 sm:py-4"
+            footer={
+              onAddTodo ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={addTodoInputRef}
+                    type="text"
+                    value={newTodoContent}
+                    onChange={e => setNewTodoContent(e.target.value)}
+                    onKeyDown={handleAddTodoKeyDown}
+                    placeholder={t('chat.addTodoPlaceholder')}
+                    disabled={isAddingTodo}
+                    className="min-w-0 flex-1 rounded-full border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.20))] px-3 py-2 text-xs text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] placeholder:text-slate-500 focus:border-sky-300/25 focus:outline-none focus:ring-1 focus:ring-sky-300/20 disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddTodo()}
+                    disabled={isAddingTodo || !newTodoContent.trim()}
+                    className={`inline-flex items-center gap-1.5 ${anchoredDialogPrimaryButtonClassName}`}
+                  >
+                    {isAddingTodo ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        {t('chat.adding')}
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5" />
+                        {t('chat.addTodo')}
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : null
+            }
+          >
+            <div className="flex min-h-0 max-h-[54vh] flex-col">
+              {hasQueuedMessages ? (
+                <div className={`${glassSurfaceClassName} flex min-h-[144px] flex-1 flex-col`}>
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.18),transparent_32%),radial-gradient(circle_at_bottom_right,rgba(125,211,252,0.10),transparent_28%)]" />
+                  <div
+                    ref={todoListRef}
+                    className="relative min-h-0 grow overflow-y-scroll overscroll-contain"
+                  >
+                    <div className="space-y-2 p-2.5">
+                      {visibleTodos.map(item => (
+                        <TodoItemCard
+                          key={item.id}
+                          item={item}
+                          proofStream={proofStreamsMap.get(item.id) ?? null}
+                          proofTimestamp={item.proof ? getProofTimestamp(item.proof) : undefined}
+                          proofExecution={proofExecutionsMap.get(item.id) ?? null}
+                          onViewProof={handleViewProof}
+                          onViewToolExecution={onViewToolExecution}
+                          onCancelTodo={onCancelTodo}
+                          onMarkTodoDone={onMarkTodoDone}
+                          onViewStream={onViewStream}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="relative border-t border-white/10 px-2.5 py-2 text-[10px] text-slate-300/80">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        {t('chat.todoSummary', {
+                          total: todoSummary.total,
+                          resolved: todoSummary.resolved,
+                          completed: todoSummary.completed,
+                          cancelled: todoSummary.cancelled,
+                          remaining: todoSummary.pending + todoSummary.inProgress,
+                        })}
+                      </span>
+                      {pagination.totalPages > 1 && (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCurrentPage(page => Math.min(page + 1, pagination.totalPages - 1))
+                            }
+                            disabled={!canPageToOlder}
+                            className={`${anchoredDialogSecondaryButtonClassName} px-2 py-1 text-[10px]`}
+                          >
+                            Older
+                          </button>
+                          <span className="text-[10px] text-slate-400">
+                            {pagination.start + 1}-{pagination.end} / {pagination.total}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCurrentPage(page => Math.max(page - 1, 0))}
+                            disabled={!canPageToNewer}
+                            className={`${anchoredDialogSecondaryButtonClassName} px-2 py-1 text-[10px]`}
+                          >
+                            Newer
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className={`${glassSurfaceClassName} px-3 py-8 text-center text-[11px] text-slate-300/80`}>
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.16),transparent_34%)]" />
+                  <div className="relative">{t('chat.noTasksYet')}</div>
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-3 text-center text-[11px] text-slate-300/80">
-              {t('chat.noTasksYet')}
-            </div>
-          )}
+          </AnchoredDialog>
         </div>
       </div>
-    </Dialog>
+    </div>,
+    document.body
   );
 });

@@ -316,19 +316,16 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
       setPendingPreviewPlayback(true);
       return;
     }
-    if (!isAudioReady) {
-      setPendingPreviewPlayback(true);
-      setAudioLoadFailed(false);
-      audio.load();
-      return;
-    }
     if (audioLoadFailed) {
       return;
     }
     if (audio.paused) {
       try {
-        await audio.play();
         setPendingPreviewPlayback(false);
+        setAudioLoadFailed(false);
+        audio.muted = false;
+        audio.volume = 1;
+        await audio.play();
         setIsPlaying(true);
       } catch {
         setPendingPreviewPlayback(true);
@@ -449,6 +446,10 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
                       onEnded={() => setIsPlaying(false)}
                       onPause={() => setIsPlaying(false)}
                       onPlay={() => setIsPlaying(true)}
+                      onLoadedData={() => {
+                        setIsAudioReady(true);
+                        setAudioLoadFailed(false);
+                      }}
                       onCanPlay={() => {
                         setIsAudioReady(true);
                         setAudioLoadFailed(false);

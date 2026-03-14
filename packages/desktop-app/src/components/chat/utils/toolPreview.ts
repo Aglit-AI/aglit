@@ -6,7 +6,12 @@ import {
   type VisualFrame,
 } from '@aglit-ai/types';
 
-import { deriveStreamTargetHints, findStreamForToolPreview } from '../../../stores/liveStreamStore';
+import {
+  deriveStreamTargetHints,
+  findStreamForToolPreview,
+  hasUniqueStreamTargetTuple,
+  streamMatchesTargetTuple,
+} from '../../../stores/liveStreamStore';
 
 const toIdentifierString = (value: unknown): string | undefined => {
   if (typeof value === 'string' && value.trim().length > 0) {
@@ -546,11 +551,16 @@ export const resolveToolPreviewFrame = ({
 
   let resolvedStream: LiveStream | null = null;
   let resolvedStreamId: string | null = null;
+  const hasUniqueTuple = hasUniqueStreamTargetTuple(hints);
   for (const candidate of candidateStreamIds) {
-    const stream =
+    const directStream =
       resolveStreamById?.(candidate) ??
       streams.find(existing => existing.streamId === candidate) ??
       null;
+    const stream =
+      directStream && (!hasUniqueTuple || streamMatchesTargetTuple(directStream, hints))
+        ? directStream
+        : null;
     if (stream) {
       resolvedStream = stream;
       resolvedStreamId = stream.streamId ?? candidate;
@@ -563,7 +573,7 @@ export const resolveToolPreviewFrame = ({
 
   if (!resolvedStream && streams.length > 0) {
     const executionMatchedStream = findStreamByExecutionId(streams, executionId);
-    if (executionMatchedStream) {
+    if (executionMatchedStream && (!hasUniqueTuple || streamMatchesTargetTuple(executionMatchedStream, hints))) {
       resolvedStream = executionMatchedStream;
       resolvedStreamId = executionMatchedStream.streamId ?? resolvedStreamId;
     }

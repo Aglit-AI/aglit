@@ -7,27 +7,25 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { deriveToolIcon } from '@aglit-ai/types';
 import { Bot, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 
+import {
+  type ToolPresentationModel,
+  useToolPresentationStore,
+} from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolExecutionPill } from '../shared/ToolExecutionPill';
-import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import {
   buildExecuteToolsChildren,
+  filterExecuteToolsChildExecutions,
   shouldHideToolExecutionPill,
 } from '../shared/toolExecutionPillUtils';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import {
-  doesExecutionMatchPendingApproval,
-  resolveToolAppIcon,
-  resolveToolDisplayName,
-} from '../utils/toolDisplay';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
@@ -549,7 +547,10 @@ export const MessageItem = memo(function MessageItem({
     : truncatedPlainText;
 
   const toolDisplayList = useMemo(() => {
-    const expandedTools: ToolExecutionRecord[] = [...tools];
+    const expandedTools: ToolExecutionRecord[] = filterExecuteToolsChildExecutions(
+      [...tools],
+      item.timestamp
+    );
     const seen = new Set<string>();
     return expandedTools.filter((tool, toolIdx) => {
       if (!tool) {
@@ -569,6 +570,29 @@ export const MessageItem = memo(function MessageItem({
       return true;
     });
   }, [tools, item.timestamp]);
+  const resolvePresentation = useToolPresentationStore(
+    (state: {
+      resolvePresentation: (params: {
+        execution?: ToolExecutionRecord | null;
+        pendingApproval?: SessionPausedAction | null;
+      }) => ToolPresentationModel;
+    }) => state.resolvePresentation
+  );
+  const buildExecutionFromPendingApproval = useToolPresentationStore(
+    (state: {
+      buildExecutionFromPendingApproval: (
+        pendingApproval: SessionPausedAction | null | undefined
+      ) => ToolExecutionRecord | null;
+    }) => state.buildExecutionFromPendingApproval
+  );
+  const matchesPendingApproval = useToolPresentationStore(
+    (state: {
+      matchesPendingApproval: (
+        execution: ToolExecutionRecord,
+        pendingApproval: SessionPausedAction | null | undefined
+      ) => boolean;
+    }) => state.matchesPendingApproval
+  );
   const previousToolCountRef = useRef<number>(toolDisplayList.length);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
@@ -634,11 +658,11 @@ export const MessageItem = memo(function MessageItem({
         executionStatus === 'pending' ||
         executionStatus === 'executing' ||
         tool.approvalStatus === 'pending' ||
-        doesExecutionMatchPendingApproval(tool, pendingToolApproval)
+        matchesPendingApproval(tool, pendingToolApproval)
       );
     });
     return Boolean(hasPendingApproval || hasPendingExecution);
-  }, [pendingToolApproval, toolDisplayList]);
+  }, [matchesPendingApproval, pendingToolApproval, toolDisplayList]);
 
   useLayoutEffect(() => {
     if (!isAssistantMessage) {
@@ -763,9 +787,7 @@ export const MessageItem = memo(function MessageItem({
             );
             const existingToolMatchesPending =
               hasPendingTool &&
-              toolDisplayList.some(tool =>
-                doesExecutionMatchPendingApproval(tool, pendingToolApproval)
-              );
+              toolDisplayList.some(tool => matchesPendingApproval(tool, pendingToolApproval));
             const showSyntheticPill =
               isLatestAssistant && hasPendingTool && !existingToolMatchesPending;
             const showToolsSection = toolDisplayList.length > 0 || showSyntheticPill;
@@ -814,53 +836,38 @@ export const MessageItem = memo(function MessageItem({
                     );
                   })}
                   {showSyntheticPill && pendingToolApproval?.tool && (
-                    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
+                    <button
+                      type="button"
+                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition hover:border-amber-400/70 hover:bg-amber-500/15"
+                      onClick={event => {
+                        event.stopPropagation();
+                        const syntheticExecution =
+                          buildExecutionFromPendingApproval(pendingToolApproval);
+                        if (syntheticExecution) {
+                          onToolBadgeClick?.(syntheticExecution);
+                        }
+                      }}
+                      onKeyDown={event => {
+                        event.stopPropagation();
+                      }}
+                    >
                       {(() => {
-                        const coreToolGlyph = resolveCoreToolPillGlyph(
-                          pendingToolApproval.tool.name,
-                          'h-3.5 w-3.5 shrink-0 text-white'
-                        );
-                        const syntheticExecution = {
-                          toolName: pendingToolApproval.tool.name,
-                          arguments: pendingToolApproval.tool.arguments,
-                        } as ToolExecutionRecord;
-                        const syntheticIcon =
-                          resolveToolAppIcon(syntheticExecution, pendingToolApproval) ||
-                          pendingToolApproval.appIcon ||
-                          deriveToolIcon(pendingToolApproval.tool.name);
-                        const resolvedDisplayName = resolveToolDisplayName(
-                          syntheticExecution,
-                          pendingToolApproval
-                        );
-                        const displayName =
-                          resolvedDisplayName ||
-                          pendingToolApproval.tool.displayName ||
-                          pendingToolApproval.tool.name ||
-                          'Tool';
-                        const args = pendingToolApproval.tool.arguments;
-                        const actionValue =
-                          args?.action ?? args?.operation ?? args?.mode ?? args?.command;
-                        const actionLabel =
-                          typeof actionValue === 'string' && actionValue.trim().length > 0
-                            ? actionValue
-                                .trim()
-                                .replace(/_/g, ' ')
-                                .replace(/([a-z])([A-Z])/g, '$1 $2')
-                                .split(' ')
-                                .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-                                .join(' ')
-                            : null;
-                        const fullLabel = actionLabel
-                          ? `${displayName}: ${actionLabel}`
-                          : displayName;
+                        const syntheticPresentation = resolvePresentation({
+                          pendingApproval: pendingToolApproval,
+                        });
                         const truncatedLabel =
-                          fullLabel.length > 32 ? `${fullLabel.slice(0, 29)}…` : fullLabel;
+                          syntheticPresentation.label.length > 32
+                            ? `${syntheticPresentation.label.slice(0, 29)}…`
+                            : syntheticPresentation.label;
                         return (
                           <>
-                            {coreToolGlyph ? (
-                              coreToolGlyph
-                            ) : syntheticIcon ? (
-                              <ToolPillIcon src={syntheticIcon} className="rounded-sm" />
+                            {syntheticPresentation.glyph ? (
+                              syntheticPresentation.glyph
+                            ) : syntheticPresentation.icon ? (
+                              <ToolPillIcon
+                                src={syntheticPresentation.icon}
+                                className="rounded-sm"
+                              />
                             ) : null}
                             <span className="font-medium">{truncatedLabel}</span>
                           </>
@@ -871,7 +878,7 @@ export const MessageItem = memo(function MessageItem({
                         className="text-amber-300 animate-spin"
                         aria-hidden="true"
                       />
-                    </span>
+                    </button>
                   )}
                 </div>
               </>

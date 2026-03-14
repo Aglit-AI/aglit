@@ -1,5 +1,6 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useTypedTranslation } from '@/i18n';
+import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
@@ -8,28 +9,29 @@ import {
   LiveStream,
   SessionPausedAction,
   ToolExecutionRecord,
-  deriveToolIcon,
-  getToolSchema,
 } from '@aglit-ai/types';
-import { Code2, FileText, Image, X } from 'lucide-react';
+import { Code2, FileText, Image } from 'lucide-react';
 
 import { AnchoredDialog } from '../AnchoredDialog';
 import { SecureImage } from '../shared/SecureMedia';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
+  hasMeaningfulFormattedRequest,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
-import { ToolExecutionPill } from './shared/ToolExecutionPill';
-import { resolveCoreToolPillGlyph } from './shared/ToolPillGlyph';
-import { ToolPillIcon } from './shared/ToolPillIcon';
-import { buildExecuteToolsChildren } from './shared/toolExecutionPillUtils';
-import { resolveToolAppIcon, resolveToolDisplayName } from './utils/toolDisplay';
 import {
-  resolvePendingApprovalRequest,
-  resolvePendingToolReason,
-  resolveToolReason,
-} from './utils/toolReason';
+  ToolBatchAvatarStack,
+  ToolPresentationIcon,
+} from './shared/ToolPresentationPrimitives';
+import {
+  buildExecuteToolsChildren,
+  shouldHideToolExecutionPill,
+} from './shared/toolExecutionPillUtils';
+import {
+  type ToolPresentationModel,
+  useToolPresentationStore,
+} from '../../stores/toolPresentationStore';
 
 interface ToolDetailDialogProps {
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
@@ -70,37 +72,6 @@ interface ToolDetailDialogProps {
 type TabType = 'request' | 'response';
 
 const EMPTY_STREAMS: LiveStream[] = [];
-const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-const sanitizeApprovalIconSrc = (src?: string | null): string | null => {
-  if (typeof src !== 'string') {
-    return null;
-  }
-  const trimmed = src.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (
-    /^data:image\/(png|jpe?g|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[a-z0-9+/=\s]+$/i.test(
-      trimmed
-    )
-  ) {
-    return trimmed;
-  }
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol === 'https:') {
-      return trimmed;
-    }
-    if (url.protocol === 'http:' && LOCALHOST_HOSTNAMES.has(url.hostname.toLowerCase())) {
-      return trimmed;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-};
-
 /**
  * Generate a help text that demonstrates how to invoke tools via IPC
  */
@@ -153,6 +124,7 @@ function ToolDetailDialogComponent({
   resolveStreamById,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const { t } = useTypedTranslation();
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const [activeTab, setActiveTab] = useState<TabType>('request');
   const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
   const [formattedTabsReady, setFormattedTabsReady] = useState<{
@@ -167,75 +139,46 @@ function ToolDetailDialogComponent({
   const isApprovalMode = Boolean(pendingApproval && !execution?.result);
   const isManualApproval = isApprovalMode && pendingApproval?.type === 'manual';
   const manualActions = isManualApproval ? (pendingApproval?.manualActions ?? []) : [];
-  const primaryActionLabel = isManualApproval
-    ? (manualActions[0]?.label ?? 'Done')
-    : t('common.toolDetail.approval.approve');
   const secondaryActionLabel = isManualApproval
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
     : t('common.toolDetail.approval.reject');
 
-  // Get tool info - use display name from execution, approval, or schema
-  const rawToolName = execution?.toolName || pendingApproval?.tool?.name || 'Tool';
-  const toolDisplayName = useMemo(() => {
-    // Try to get display name from execution or pending approval
-    if (execution) {
-      const displayName = resolveToolDisplayName(execution, pendingApproval);
-      if (displayName) return displayName;
-    }
-    if (pendingApproval?.tool) {
-      const pendingExecution = {
-        toolName: pendingApproval.tool.name,
-        arguments: pendingApproval.tool.arguments,
-      } as ToolExecutionRecord;
-      const pendingDisplayName = resolveToolDisplayName(pendingExecution, pendingApproval);
-      if (pendingDisplayName) {
-        return pendingDisplayName;
-      }
-    }
-    // Fall back to pending approval's display name
-    if (pendingApproval?.tool?.displayName) {
-      return pendingApproval.tool.displayName;
-    }
-    // Fall back to schema displayName for the tool
-    const schema = getToolSchema(rawToolName);
-    if (schema?.displayName && typeof schema.displayName === 'string') {
-      return schema.displayName.trim();
-    }
-    // Fall back to raw tool name
-    return rawToolName;
-  }, [execution, pendingApproval, rawToolName]);
-  const isSystemTool = rawToolName.startsWith('p1_system_');
-  const toolIcon = useMemo(() => {
-    if (execution) {
-      return resolveToolAppIcon(execution, pendingApproval);
-    }
-    if (pendingApproval?.tool) {
-      const pendingExecution = {
-        toolName: pendingApproval.tool.name,
-        arguments: pendingApproval.tool.arguments,
-      } as ToolExecutionRecord;
-      return resolveToolAppIcon(pendingExecution, pendingApproval);
-    }
-    return null;
-  }, [execution, pendingApproval]);
-  const safeToolIcon = useMemo(() => sanitizeApprovalIconSrc(toolIcon), [toolIcon]);
+  const buildExecutionFromPendingApproval = useToolPresentationStore(
+    (state: {
+      buildExecutionFromPendingApproval: (
+        pendingApproval: SessionPausedAction | null | undefined
+      ) => ToolExecutionRecord | null;
+    }) => state.buildExecutionFromPendingApproval
+  );
+  const resolvePresentation = useToolPresentationStore(
+    (state: {
+      resolvePresentation: (params: {
+        execution?: ToolExecutionRecord | null;
+        pendingApproval?: SessionPausedAction | null;
+      }) => ToolPresentationModel;
+    }) => state.resolvePresentation
+  );
+  const previewExecution = useMemo(
+    () => execution ?? buildExecutionFromPendingApproval(pendingApproval),
+    [execution, buildExecutionFromPendingApproval, pendingApproval]
+  );
+  const rootPresentation = useMemo(
+    () =>
+      resolvePresentation({
+        execution: previewExecution,
+        pendingApproval,
+      }),
+    [resolvePresentation, previewExecution, pendingApproval]
+  );
   const explicitApprovalRequest =
     typeof approvalRequest === 'string' && approvalRequest.trim().length > 0
       ? approvalRequest.trim()
       : null;
   const proposalReason = useMemo(() => {
     if (explicitApprovalRequest) return explicitApprovalRequest;
-    return resolvePendingApprovalRequest(pendingApproval);
-  }, [explicitApprovalRequest, pendingApproval]);
-  const fallbackToolReason = useMemo(() => {
-    if (pendingApproval) {
-      return resolvePendingToolReason(pendingApproval);
-    }
-    if (execution) {
-      return resolveToolReason(execution);
-    }
-    return null;
-  }, [execution, pendingApproval]);
+    return rootPresentation.approvalRequest;
+  }, [explicitApprovalRequest, rootPresentation.approvalRequest]);
+  const fallbackToolReason = rootPresentation.reason;
   const executeToolsChildren = useMemo(() => {
     if (execution) {
       return buildExecuteToolsChildren(
@@ -250,6 +193,11 @@ function ToolDetailDialogComponent({
           toolName: pendingApproval.tool.name,
           toolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
           arguments: pendingApproval.tool.arguments,
+          metadata: {
+            ...(pendingApproval.tool.metadata ?? {}),
+            agentId: pendingApproval.agentId,
+            sessionId: pendingApproval.sessionId ?? null,
+          },
           timestamp: pendingApproval.createdAt,
         } as unknown as ToolExecutionRecord,
         0,
@@ -258,7 +206,12 @@ function ToolDetailDialogComponent({
     }
     return [] as ToolExecutionRecord[];
   }, [execution, pendingApproval]);
-  const isExecuteToolsBatch = executeToolsChildren.length > 0;
+  const visibleExecuteToolsChildren = useMemo(
+    () => executeToolsChildren.filter(child => !shouldHideToolExecutionPill(child)),
+    [executeToolsChildren]
+  );
+  const hasVisibleExecuteToolsChildren = visibleExecuteToolsChildren.length > 0;
+  const isExecuteToolsBatch = visibleExecuteToolsChildren.length > 1;
   const [selectedExecuteToolsChildId, setSelectedExecuteToolsChildId] = useState<string | null>(
     null
   );
@@ -267,53 +220,59 @@ function ToolDetailDialogComponent({
       setSelectedExecuteToolsChildId(null);
       return;
     }
-    const stillExists = executeToolsChildren.some(
+    const stillExists = visibleExecuteToolsChildren.some(
       child => child.id === selectedExecuteToolsChildId
     );
     if (!stillExists) {
-      setSelectedExecuteToolsChildId(executeToolsChildren[0]?.id ?? null);
+      setSelectedExecuteToolsChildId(visibleExecuteToolsChildren[0]?.id ?? null);
     }
-  }, [executeToolsChildren, isExecuteToolsBatch, selectedExecuteToolsChildId]);
+  }, [visibleExecuteToolsChildren, isExecuteToolsBatch, selectedExecuteToolsChildId]);
   const selectedExecuteToolsChild = useMemo(() => {
-    if (!isExecuteToolsBatch) {
+    if (!hasVisibleExecuteToolsChildren) {
       return null;
     }
     return (
-      executeToolsChildren.find(child => child.id === selectedExecuteToolsChildId) ??
-      executeToolsChildren[0] ??
+      visibleExecuteToolsChildren.find(child => child.id === selectedExecuteToolsChildId) ??
+      visibleExecuteToolsChildren[0] ??
       null
     );
-  }, [executeToolsChildren, isExecuteToolsBatch, selectedExecuteToolsChildId]);
-  const selectedExecuteToolsChildHasFormattedView = selectedExecuteToolsChild
-    ? hasFormattedView(selectedExecuteToolsChild)
-    : false;
-  const selectedExecuteToolsChildCurlCommand = useMemo(() => {
-    if (!selectedExecuteToolsChild) {
-      return null;
-    }
-    return generateCurlCommand(
-      selectedExecuteToolsChild.toolName || 'tool',
-      selectedExecuteToolsChild.arguments || {}
-    );
-  }, [selectedExecuteToolsChild]);
+  }, [visibleExecuteToolsChildren, hasVisibleExecuteToolsChildren, selectedExecuteToolsChildId]);
+  const detailExecution = hasVisibleExecuteToolsChildren
+    ? (selectedExecuteToolsChild ?? previewExecution)
+    : previewExecution;
+  const detailPresentation = useMemo(
+    () =>
+      resolvePresentation({
+        execution: detailExecution,
+      }),
+    [detailExecution, resolvePresentation]
+  );
+  const presentation = isExecuteToolsBatch ? rootPresentation : detailPresentation;
+  const rawToolName = presentation.rawToolName;
+  const isSystemTool = rawToolName.startsWith('p1_system_');
+  const toolIcon = presentation.icon;
+  const headerToolGlyph = presentation.glyph;
+  const primaryActionLabel = isExecuteToolsBatch
+    ? 'Approve All'
+    : isManualApproval
+      ? (manualActions[0]?.label ?? 'Done')
+      : t('common.toolDetail.approval.approve');
   const executeToolsHeaderLabel = isExecuteToolsBatch
-    ? `${executeToolsChildren.length} tool${executeToolsChildren.length === 1 ? '' : 's'}`
+    ? `${visibleExecuteToolsChildren.length} tool${visibleExecuteToolsChildren.length === 1 ? '' : 's'}`
     : null;
   const executeToolsHeaderIcons = useMemo(() => {
     if (!isExecuteToolsBatch) {
       return [];
     }
-    return executeToolsChildren.slice(0, 5).map((childTool, childIdx) => {
-      const childToolId = String(childTool.toolId || childTool.toolName || `tool-${childIdx}`);
-      const glyph = resolveCoreToolPillGlyph(childToolId, 'h-3.5 w-3.5 shrink-0 text-white');
-      const icon = resolveToolAppIcon(childTool, null) || deriveToolIcon(childToolId);
+    return visibleExecuteToolsChildren.slice(0, 5).map((childTool, childIdx) => {
+      const childPresentation = resolvePresentation({ execution: childTool });
       return {
         key: `${childTool.id || childTool.toolName || childIdx}-${childIdx}`,
-        glyph,
-        icon,
+        glyph: childPresentation.glyph,
+        icon: childPresentation.icon,
       };
     });
-  }, [executeToolsChildren, isExecuteToolsBatch]);
+  }, [visibleExecuteToolsChildren, isExecuteToolsBatch, resolvePresentation]);
   const approvalButtonBase =
     'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-full px-4 py-2 text-[11px] font-semibold transition disabled:opacity-60';
   const secondaryFooterButtonClass =
@@ -427,29 +386,23 @@ function ToolDetailDialogComponent({
     return null;
   }, [afterFrame?.path, resolveAssetUrl]);
 
-  // Determine if we have a formatted view available
-  const showFormattedRequest = execution ? hasFormattedView(execution) : false;
-
-  // Extract arguments for curl view
-  const toolArguments = execution?.arguments || pendingApproval?.tool?.arguments || {};
-  const hasArguments = Object.keys(toolArguments).length > 0;
-  const memoizedCurlCommand = useMemo(
-    () => generateCurlCommand(rawToolName, toolArguments),
-    [rawToolName, toolArguments]
+  const showFormattedRequest = previewExecution ? hasFormattedView(previewExecution) : false;
+  const detailHasMeaningfulRequestContent = detailExecution
+    ? hasMeaningfulFormattedRequest(detailExecution)
+    : false;
+  const detailToolArguments = detailExecution?.arguments || {};
+  const detailHasArguments = Object.keys(detailToolArguments).length > 0;
+  const detailCurlCommand = useMemo(
+    () => generateCurlCommand(detailPresentation.rawToolName, detailToolArguments),
+    [detailPresentation.rawToolName, detailToolArguments]
   );
 
-  // Build "Tool: Action" label (e.g., "Browser: Navigate")
   const toolActionLabel = useMemo(() => {
     if (executeToolsHeaderLabel) {
       return executeToolsHeaderLabel;
     }
-    const action = (toolArguments as Record<string, unknown>)?.action;
-    const actionStr = typeof action === 'string' ? action : null;
-    const formattedAction = actionStr
-      ? actionStr.charAt(0).toUpperCase() + actionStr.slice(1).replace(/_/g, ' ')
-      : null;
-    return formattedAction ? `${toolDisplayName}: ${formattedAction}` : toolDisplayName;
-  }, [executeToolsHeaderLabel, toolDisplayName, toolArguments]);
+    return detailPresentation.actionTitle;
+  }, [executeToolsHeaderLabel, detailPresentation.actionTitle]);
 
   // Extract result for JSON view
   const toolResult = useMemo(() => {
@@ -462,6 +415,12 @@ function ToolDetailDialogComponent({
   }, [execution?.result]);
 
   const hasResult = Boolean(toolResult) && !isApprovalMode;
+  const hasRequestTab =
+    isExecuteToolsBatch ||
+    hasStreamPreview ||
+    detailHasMeaningfulRequestContent ||
+    (developerModeEnabled && detailHasArguments);
+  const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
     [toolResult]
@@ -475,7 +434,9 @@ function ToolDetailDialogComponent({
         ? 'The tool reported an error.'
         : 'Review the tool request and response.');
   const headerText = toolActionLabel;
-  const headerDescription = isApprovalMode ? undefined : summaryText;
+  const headerDescription = isApprovalMode
+    ? (proposalReason ?? fallbackToolReason ?? undefined)
+    : summaryText;
   const dialogId = pendingApproval?.id ?? execution?.id ?? null;
 
   useEscapeToClose(true, onClose, 100015);
@@ -501,12 +462,18 @@ function ToolDetailDialogComponent({
       !formattedTabsReady.request &&
       activeTab === 'request' &&
       viewMode === 'formatted' &&
-      showFormattedRequest &&
-      execution
+      detailHasMeaningfulRequestContent &&
+      detailExecution
     ) {
       setFormattedTabsReady(prev => ({ ...prev, request: true }));
     }
-  }, [formattedTabsReady.request, activeTab, viewMode, showFormattedRequest, execution]);
+  }, [
+    formattedTabsReady.request,
+    activeTab,
+    viewMode,
+    detailHasMeaningfulRequestContent,
+    detailExecution,
+  ]);
 
   useEffect(() => {
     if (
@@ -527,25 +494,43 @@ function ToolDetailDialogComponent({
   }, [allowStreamPreview, viewMode]);
 
   useEffect(() => {
+    if (!developerModeEnabled && viewMode === 'curl') {
+      setViewMode(hasStreamPreview ? 'stream' : 'formatted');
+    }
+  }, [developerModeEnabled, hasStreamPreview, viewMode]);
+
+  useEffect(() => {
     setViewMode(hasStreamPreview ? 'stream' : 'formatted');
   }, [dialogId, hasStreamPreview]);
+
+  useEffect(() => {
+    if (!hasRequestTab && activeTab === 'request' && hasResult) {
+      setActiveTab('response');
+      return;
+    }
+    if (!hasResult && activeTab === 'response' && hasRequestTab) {
+      setActiveTab('request');
+    }
+  }, [activeTab, hasRequestTab, hasResult]);
 
   // Tabs for Request/Response with view mode toggle integrated
   const tabBar = (
     <div className="flex items-center justify-between border-b border-slate-700/40 px-3">
       {/* Tabs */}
       <div className="flex">
-        <button
-          type="button"
-          onClick={() => setActiveTab('request')}
-          className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
-            activeTab === 'request'
-              ? 'border-sky-500 text-sky-400'
-              : 'border-transparent text-slate-500 hover:text-slate-300'
-          }`}
-        >
-          {t('common.toolDetail.tabs.request')}
-        </button>
+        {hasRequestTab && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('request')}
+            className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
+              activeTab === 'request'
+                ? 'border-sky-500 text-sky-400'
+                : 'border-transparent text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            {t('common.toolDetail.tabs.request')}
+          </button>
+        )}
         {hasResult && (
           <button
             type="button"
@@ -588,21 +573,73 @@ function ToolDetailDialogComponent({
         >
           <FileText size={12} />
         </button>
-        <button
-          type="button"
-          onClick={() => setViewMode('curl')}
-          title={t('common.toolDetail.viewModes.curl')}
-          className={`p-1 rounded transition-colors ${
-            viewMode === 'curl'
-              ? 'bg-slate-700/50 text-sky-400'
-              : 'text-slate-500 hover:text-slate-300 hover:bg-slate-700/30'
-          }`}
-        >
-          <Code2 size={12} />
-        </button>
+        {developerModeEnabled && (
+          <button
+            type="button"
+            onClick={() => setViewMode('curl')}
+            title={t('common.toolDetail.viewModes.curl')}
+            className={`p-1 rounded transition-colors ${
+              viewMode === 'curl'
+                ? 'bg-slate-700/50 text-sky-400'
+                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-700/30'
+            }`}
+          >
+            <Code2 size={12} />
+          </button>
+        )}
       </div>
     </div>
   );
+  const headerTitle = (
+    <span className="inline-flex items-center gap-2">
+      {isExecuteToolsBatch ? (
+        <ToolBatchAvatarStack
+          items={executeToolsHeaderIcons.map(icon => ({
+            key: icon.key,
+            presentation: { glyph: icon.glyph, icon: icon.icon },
+          }))}
+          totalCount={visibleExecuteToolsChildren.length}
+          avatarClassName="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-700/70 bg-slate-900/90"
+          overflowClassName="ml-2 inline-flex items-center text-[10px] text-slate-400"
+        />
+      ) : headerToolGlyph || toolIcon ? (
+        <ToolPresentationIcon
+          presentation={{ glyph: headerToolGlyph, icon: toolIcon }}
+          iconClassName="rounded-sm"
+        />
+      ) : null}
+      <span>{headerText}</span>
+    </span>
+  );
+  const batchHeaderTabs = isExecuteToolsBatch ? (
+    <div className="-mx-1 overflow-x-auto px-1 pb-1">
+      <div className="flex w-max min-w-full gap-2">
+        {visibleExecuteToolsChildren.map(childTool => {
+          const childPresentation = resolvePresentation({ execution: childTool });
+          const isSelected = childTool.id === selectedExecuteToolsChild?.id;
+          return (
+            <button
+              key={childTool.id ?? childTool.toolName}
+              type="button"
+              onClick={() => setSelectedExecuteToolsChildId(childTool.id ?? null)}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                isSelected
+                  ? 'border-sky-400/70 bg-sky-500/12 text-sky-100'
+                  : 'border-slate-700/70 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
+              }`}
+              title={childPresentation.actionTitle}
+            >
+              <ToolPresentationIcon
+                presentation={childPresentation}
+                iconClassName="rounded-sm"
+              />
+              <span className="whitespace-nowrap">{childPresentation.actionTitle}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
 
   return ReactDOM.createPortal(
     <div className="fixed inset-0 z-[100015]">
@@ -617,11 +654,12 @@ function ToolDetailDialogComponent({
           <AnchoredDialog
             isOpen={true}
             onClose={onClose}
-            title={headerText}
+            title={headerTitle}
             description={headerDescription}
+            headerExtra={batchHeaderTabs}
             widthClassName="w-[min(92vw,40rem)]"
             compact={true}
-            hideHeader={isApprovalMode}
+            uniformSurface={true}
             footer={
               isApprovalMode && onApprove && onReject ? (
                 <div className="flex items-center justify-end gap-2">
@@ -646,227 +684,120 @@ function ToolDetailDialogComponent({
             }
           >
             <div className="flex max-h-[80vh] flex-col">
-              {isApprovalMode ? (
-                <div className="mt-1">
-                  <div className="relative pr-9">
-                    <button
-                      type="button"
-                      className="absolute right-0 top-0 inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white"
-                      onClick={onClose}
-                      aria-label={t('dialogs.closeDialog')}
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                    <div className="dashboard-title text-sm font-semibold text-white">
-                      <span className="inline-flex items-center gap-2">
-                        {isExecuteToolsBatch ? (
-                          <span className="flex -space-x-1.5">
-                            {executeToolsHeaderIcons.map(icon => (
-                              <span
-                                key={icon.key}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-slate-700/70 bg-slate-900/90"
-                              >
-                                {icon.glyph ? (
-                                  icon.glyph
-                                ) : icon.icon ? (
-                                  <ToolPillIcon src={icon.icon} className="rounded-sm" />
-                                ) : null}
-                              </span>
-                            ))}
-                            {executeToolsChildren.length > executeToolsHeaderIcons.length ? (
-                              <span className="ml-2 inline-flex items-center text-[10px] text-slate-400">
-                                +{executeToolsChildren.length - executeToolsHeaderIcons.length}
-                              </span>
-                            ) : null}
-                          </span>
-                        ) : safeToolIcon ? (
-                          <img
-                            src={safeToolIcon}
-                            alt=""
-                            className="h-3.5 w-3.5 shrink-0 rounded-sm object-contain"
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
+              {hasDetailsPanel && (
+                <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-700/50 bg-slate-950/55">
+                  {tabBar}
+                  <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+                    {activeTab === 'request' && (
+                      <div>
+                        {viewMode === 'stream' && hasStreamPreview ? (
+                          <ToolLiveStreamPreview
+                            frameSrc={beforeFrameSrc}
+                            overlay={streamPreview?.overlay ?? null}
+                            streamLabel={
+                              streamPreview?.streamLabel
+                                ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.before')})`
+                                : t('common.toolDetail.stream.before')
+                            }
+                            streamIcon={streamPreview?.streamIcon ?? undefined}
+                            streamId={streamPreview?.streamId}
+                            resolveStreamById={resolveStreamById}
+                            resolveAssetUrl={resolveAssetUrl}
+                            preferLiveStreamFrames
+                            emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
+                            hideHeader
                           />
-                        ) : null}
-                        <span>{headerText}</span>
-                      </span>
-                    </div>
-                  </div>
-                  <div className="whitespace-pre-wrap text-[11px] leading-4 text-slate-300">
-                    {summaryText}
+                        ) : viewMode === 'stream' && beforeFrameSrc ? (
+                          <div className="relative w-full">
+                            <SecureImage
+                              src={beforeFrameSrc}
+                              alt={t('common.toolDetail.stream.before')}
+                              className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
+                              loading="lazy"
+                            />
+                          </div>
+                        ) : developerModeEnabled && viewMode === 'curl' ? (
+                          <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                            {detailCurlCommand}
+                          </pre>
+                        ) : detailHasMeaningfulRequestContent &&
+                          detailExecution &&
+                          formattedTabsReady.request ? (
+                          <FormattedToolRequestAndResponse
+                            execution={detailExecution}
+                            showResponse={false}
+                            liveStreams={liveStreams}
+                            resolveStreamById={resolveStreamById}
+                            hideStreamPreview
+                          />
+                        ) : detailHasMeaningfulRequestContent && detailExecution ? (
+                          <div className="text-[10px] text-slate-500">
+                            {t('common.toolDetail.preparingPreview')}
+                          </div>
+                        ) : developerModeEnabled && detailHasArguments ? (
+                          <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                            {detailCurlCommand}
+                          </pre>
+                        ) : (
+                          <p className="text-[10px] text-slate-500 italic">
+                            {t('common.toolDetail.noArguments')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {activeTab === 'response' && hasResult ? (
+                      <div className={execution?.isError ? 'text-rose-300' : ''}>
+                        {viewMode === 'stream' && hasStreamPreview ? (
+                          <ToolLiveStreamPreview
+                            frameSrc={afterFrameSrc}
+                            overlay={streamPreview?.overlay ?? null}
+                            streamLabel={
+                              streamPreview?.streamLabel
+                                ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.after')})`
+                                : t('common.toolDetail.stream.after')
+                            }
+                            streamIcon={streamPreview?.streamIcon ?? undefined}
+                            streamId={streamPreview?.streamId}
+                            resolveStreamById={resolveStreamById}
+                            resolveAssetUrl={resolveAssetUrl}
+                            preferLiveStreamFrames
+                            emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
+                            hideHeader
+                          />
+                        ) : viewMode === 'stream' && afterFrameSrc ? (
+                          <div className="relative w-full">
+                            <SecureImage
+                              src={afterFrameSrc}
+                              alt={t('common.toolDetail.stream.after')}
+                              className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
+                              loading="lazy"
+                            />
+                          </div>
+                        ) : developerModeEnabled && viewMode === 'curl' ? (
+                          <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                            {memoizedResultJson ?? '{}'}
+                          </pre>
+                        ) : showFormattedRequest && execution && formattedTabsReady.response ? (
+                          <FormattedToolRequestAndResponse
+                            execution={execution}
+                            showResponse={true}
+                            liveStreams={liveStreams}
+                            resolveStreamById={resolveStreamById}
+                            hideStreamPreview
+                          />
+                        ) : showFormattedRequest && execution ? (
+                          <div className="text-[10px] text-slate-500">
+                            {t('common.toolDetail.preparingPreview')}
+                          </div>
+                        ) : (
+                          <ResultContent execution={execution} result={toolResult} />
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-              ) : null}
-
-              <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-700/50 bg-slate-950/40">
-                {tabBar}
-                <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
-                  {activeTab === 'request' && (
-                    <div>
-                      {isExecuteToolsBatch && selectedExecuteToolsChild ? (
-                        <div className="space-y-3">
-                          <div className="-mx-1 overflow-x-auto px-1 pb-1">
-                            <div className="flex w-max min-w-full flex-nowrap gap-2">
-                              {executeToolsChildren.map(childTool => {
-                                const isSelected = childTool.id === selectedExecuteToolsChild.id;
-                                return (
-                                  <div
-                                    key={childTool.id}
-                                    className={
-                                      isSelected
-                                        ? 'rounded-full ring-1 ring-sky-400/70 ring-offset-1 ring-offset-slate-950'
-                                        : ''
-                                    }
-                                  >
-                                    <ToolExecutionPill
-                                      tool={childTool}
-                                      toolIndex={0}
-                                      onToolClick={() =>
-                                        setSelectedExecuteToolsChildId(childTool.id)
-                                      }
-                                      maxLabelLength={40}
-                                    />
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                          <div className="rounded-xl border border-slate-700/50 bg-slate-900/40 p-3">
-                            <div className="mb-2 flex items-center gap-2 text-[11px] text-slate-300">
-                              <span className="font-semibold">
-                                {resolveToolDisplayName(selectedExecuteToolsChild, null) ??
-                                  selectedExecuteToolsChild.toolName}
-                              </span>
-                              {resolveToolReason(selectedExecuteToolsChild) ? (
-                                <span className="text-slate-500">
-                                  {resolveToolReason(selectedExecuteToolsChild)}
-                                </span>
-                              ) : null}
-                            </div>
-                            {viewMode === 'curl' ? (
-                              <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                                {selectedExecuteToolsChildCurlCommand ?? '{}'}
-                              </pre>
-                            ) : selectedExecuteToolsChildHasFormattedView ? (
-                              <FormattedToolRequestAndResponse
-                                execution={selectedExecuteToolsChild}
-                                showResponse={false}
-                                liveStreams={liveStreams}
-                                resolveStreamById={resolveStreamById}
-                                hideStreamPreview
-                              />
-                            ) : (
-                              <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                                {selectedExecuteToolsChildCurlCommand ?? '{}'}
-                              </pre>
-                            )}
-                          </div>
-                        </div>
-                      ) : viewMode === 'stream' && hasStreamPreview ? (
-                        <ToolLiveStreamPreview
-                          frameSrc={beforeFrameSrc}
-                          overlay={streamPreview?.overlay ?? null}
-                          streamLabel={
-                            streamPreview?.streamLabel
-                              ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.before')})`
-                              : t('common.toolDetail.stream.before')
-                          }
-                          streamIcon={streamPreview?.streamIcon ?? undefined}
-                          streamId={streamPreview?.streamId}
-                          resolveStreamById={resolveStreamById}
-                          resolveAssetUrl={resolveAssetUrl}
-                          preferLiveStreamFrames
-                          emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
-                          hideHeader
-                        />
-                      ) : viewMode === 'stream' && beforeFrameSrc ? (
-                        <div className="relative w-full">
-                          <SecureImage
-                            src={beforeFrameSrc}
-                            alt={t('common.toolDetail.stream.before')}
-                            className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
-                            loading="lazy"
-                          />
-                        </div>
-                      ) : viewMode === 'curl' ? (
-                        <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                          {memoizedCurlCommand}
-                        </pre>
-                      ) : showFormattedRequest && execution && formattedTabsReady.request ? (
-                        <FormattedToolRequestAndResponse
-                          execution={execution}
-                          showResponse={false}
-                          liveStreams={liveStreams}
-                          resolveStreamById={resolveStreamById}
-                          hideStreamPreview
-                        />
-                      ) : showFormattedRequest && execution ? (
-                        <div className="text-[10px] text-slate-500">
-                          {t('common.toolDetail.preparingPreview')}
-                        </div>
-                      ) : hasArguments ? (
-                        <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                          {memoizedCurlCommand}
-                        </pre>
-                      ) : (
-                        <p className="text-[10px] text-slate-500 italic">
-                          {t('common.toolDetail.noArguments')}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {activeTab === 'response' && hasResult ? (
-                    <div className={execution?.isError ? 'text-rose-300' : ''}>
-                      {viewMode === 'stream' && hasStreamPreview ? (
-                        <ToolLiveStreamPreview
-                          frameSrc={afterFrameSrc}
-                          overlay={streamPreview?.overlay ?? null}
-                          streamLabel={
-                            streamPreview?.streamLabel
-                              ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.after')})`
-                              : t('common.toolDetail.stream.after')
-                          }
-                          streamIcon={streamPreview?.streamIcon ?? undefined}
-                          streamId={streamPreview?.streamId}
-                          resolveStreamById={resolveStreamById}
-                          resolveAssetUrl={resolveAssetUrl}
-                          preferLiveStreamFrames
-                          emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
-                          hideHeader
-                        />
-                      ) : viewMode === 'stream' && afterFrameSrc ? (
-                        <div className="relative w-full">
-                          <SecureImage
-                            src={afterFrameSrc}
-                            alt={t('common.toolDetail.stream.after')}
-                            className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
-                            loading="lazy"
-                          />
-                        </div>
-                      ) : viewMode === 'curl' ? (
-                        <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                          {memoizedResultJson ?? '{}'}
-                        </pre>
-                      ) : showFormattedRequest && execution && formattedTabsReady.response ? (
-                        <FormattedToolRequestAndResponse
-                          execution={execution}
-                          showResponse={true}
-                          liveStreams={liveStreams}
-                          resolveStreamById={resolveStreamById}
-                          hideStreamPreview
-                        />
-                      ) : showFormattedRequest && execution ? (
-                        <div className="text-[10px] text-slate-500">
-                          {t('common.toolDetail.preparingPreview')}
-                        </div>
-                      ) : (
-                        <ResultContent execution={execution} result={toolResult} />
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
+              )}
             </div>
           </AnchoredDialog>
         </div>

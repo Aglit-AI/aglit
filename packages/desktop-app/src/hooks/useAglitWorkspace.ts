@@ -11,8 +11,6 @@ import { getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
 import { useAglitAccessStore } from '@/stores/aglitAccessStore';
 import { DEFAULT_AGLIT_WORKSPACE_ID, useSelectedAglitStore } from '@/stores/selectedAglitStore';
 import { useAgentStore } from '@/stores/agentStore';
-import { useAuth } from './useAuth';
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
@@ -25,12 +23,6 @@ type AglitReferencesResponse = {
 type AglitReferenceSyncResponse = {
   success?: boolean;
   error?: string;
-};
-
-type AuthCompanyScope = {
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
 };
 
 const toTrimmedString = (value: unknown): string | undefined => {
@@ -105,31 +97,6 @@ const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefi
     ...(sourcePageUrl ? { sourcePageUrl } : {}),
     ...(background ? { background } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
-  };
-};
-
-const getAuthCompanyScope = (user: unknown): AuthCompanyScope | null => {
-  if (!user || typeof user !== 'object') {
-    return null;
-  }
-  const company =
-    'company' in user && user.company && typeof user.company === 'object' ? user.company : null;
-  if (!company) {
-    return null;
-  }
-
-  const companyId = toTrimmedString((company as Record<string, unknown>).companyId);
-  const organizationId = toTrimmedString((company as Record<string, unknown>).organizationId);
-  const teamId = toTrimmedString((company as Record<string, unknown>).teamId);
-
-  if (!companyId && !organizationId && !teamId) {
-    return null;
-  }
-
-  return {
-    ...(companyId ? { companyId } : {}),
-    ...(organizationId ? { organizationId } : {}),
-    ...(teamId ? { teamId } : {}),
   };
 };
 
@@ -398,9 +365,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useAglitAccessStore(state => state.activeAccess);
-  const { user } = useAuth();
   const selectedAglitId = useSelectedAglitStore(state => state.selectedAglitId);
-  const selectionMode = useSelectedAglitStore(state => state.selectionMode);
   const sourceMode = useSelectedAglitStore(state => state.sourceMode);
   const setSelectedAglitId = useSelectedAglitStore(state => state.setSelectedAglitId);
   const [references, setReferences] = useState<AglitReferenceSummary[]>([]);
@@ -538,9 +503,8 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
     () =>
       getPreferredInitialAglitWorkspaceId(workspaces, {
         referenceId: activeAccess?.referenceId,
-        ...getAuthCompanyScope(user),
       }),
-    [activeAccess?.referenceId, user, workspaces]
+    [activeAccess?.referenceId, workspaces]
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
@@ -576,17 +540,9 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
       return;
     }
 
-    if (
-      selectionMode !== 'manual' &&
-      selectedAglitId === DEFAULT_AGLIT_WORKSPACE_ID &&
-      preferredWorkspaceId !== DEFAULT_AGLIT_WORKSPACE_ID
-    ) {
-      setSelectedAglitId(preferredWorkspaceId, { selectionMode: 'auto' });
-    }
   }, [
     forcedReferenceId,
     preferredWorkspaceId,
-    selectionMode,
     selectedAglitId,
     setSelectedAglitId,
     workspaces,

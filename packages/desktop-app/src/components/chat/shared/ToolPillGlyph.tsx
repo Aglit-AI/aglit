@@ -4,7 +4,6 @@ import {
   AppWindow,
   Bug,
   CalendarClock,
-  FileText,
   Image,
   Layers,
   ListChecks,
@@ -57,10 +56,10 @@ export const resolveCoreToolPillGlyph = (
     return <Monitor className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_file_') || normalized === 'p1_file') {
-    return <FileText className={className} aria-hidden="true" />;
+    return null;
   }
   if (normalized.startsWith('p1_photos') || normalized === 'p1_photos') {
-    return <Image className={className} aria-hidden="true" />;
+    return null;
   }
   if (normalized.startsWith('p1_image_') || normalized === 'p1_image') {
     return <Image className={className} aria-hidden="true" />;

@@ -2,8 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { CheckCircle2, XCircle } from 'lucide-react';
-
+import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_system_mark_todo_done */
@@ -20,15 +19,10 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
 
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${isCancelling ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
-        {isCancelling ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-        <span className="font-medium text-xs">
-          {isCancelling ? t('chat.cancelTask') : t('chat.markTodoDone')}
-        </span>
-      </div>
-      {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
+      <RequestHeader
+        title={isCancelling ? t('chat.cancelTask') : t('chat.markTodoDone')}
+        reason={reason as string | undefined}
+      />
       <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">
         <div className="flex items-center gap-1.5 text-[10px]">
           <span className="text-slate-500">{t('toolRequest.labels.todoId')}:</span>

@@ -48,7 +48,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     expect(workspace.label).toBe('Aglit AI');
   });
 
-  it('prefers a matching company workspace for the authenticated user', () => {
+  it('prefers an exact matching reference workspace when one is provided', () => {
     const workspaces = createReferenceWorkspaces(
       [
         {
@@ -64,14 +64,14 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     );
 
     const preferredId = getPreferredInitialAglitWorkspaceId(workspaces, {
-      companyId: 'joinhandshake.com',
+      referenceId: 'company-ref',
     });
 
     expect(preferredId).toBe('company-ref');
     expect(workspaces[0]?.label).toBe('Handshake');
   });
 
-  it('prefers a more specific organization workspace before the company workspace', () => {
+  it('falls back to the first available workspace when no exact reference match exists', () => {
     const workspaces = createReferenceWorkspaces(
       [
         {
@@ -97,13 +97,10 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     );
 
     const preferredId = getPreferredInitialAglitWorkspaceId(workspaces, {
-      companyId: 'joinhandshake.com',
-      organizationId: 'recruiting',
+      referenceId: 'missing-ref',
     });
 
-    expect(preferredId).toBe('org-ref');
-    expect(workspaces.find(workspace => workspace.id === 'org-ref')?.label).toBe(
-      'Handshake > Recruiting'
-    );
+    expect(preferredId).toBe('company-ref');
+    expect(workspaces.find(workspace => workspace.id === 'company-ref')?.label).toBe('Handshake');
   });
 });

@@ -8201,10 +8201,8 @@ export function useChatDialogController({
             ? startMetadata.approvalStatus.trim().toLowerCase()
             : null;
         const normalizedStartApprovalStatus = normalizeApprovalStatus(startApprovalStatus);
-        const requiresApprovalConfigured =
-          !isUserInitiated &&
-          ((startMetadata.requiresApprovalConfigured as boolean) === true ||
-            (startMetadata.requiresApproval as boolean) === true);
+        const requiresApprovalRuntime =
+          !isUserInitiated && (startMetadata.requiresApproval as boolean) === true;
         const resolvedToolName = toolData.toolName || toolData.name || 'tool';
         const resolvedDisplayName =
           typeof toolData.displayName === 'string' && toolData.displayName
@@ -8259,7 +8257,7 @@ export function useChatDialogController({
               hiddenFromConversation || previous?.hiddenFromConversation === true,
             requiresApproval: isUserInitiated
               ? false
-              : requiresApprovalConfigured || previous?.requiresApproval === true,
+              : requiresApprovalRuntime || previous?.requiresApproval === true,
             approvalStatus: isUserInitiated
               ? undefined
               : (normalizedStartApprovalStatus ?? previous?.approvalStatus),
@@ -8348,10 +8346,8 @@ export function useChatDialogController({
           const normalizedCompletionApprovalStatus = normalizeApprovalStatus(
             completionApprovalStatusRaw
           );
-          const requiresApprovalConfigured =
-            !isUserInitiated &&
-            ((mergedMetadata.requiresApprovalConfigured as boolean) === true ||
-              (mergedMetadata.requiresApproval as boolean) === true);
+          const requiresApprovalRuntime =
+            !isUserInitiated && (mergedMetadata.requiresApproval as boolean) === true;
 
           const fallbackToolName = toolData.toolName || toolData.name || 'tool';
           const fallbackDisplayName: string =
@@ -8368,7 +8364,7 @@ export function useChatDialogController({
             timestamp: eventTimestamp,
             filePath: '',
             metadata: mergedMetadata,
-            requiresApproval: requiresApprovalConfigured,
+            requiresApproval: requiresApprovalRuntime,
             approvalStatus: normalizedCompletionApprovalStatus,
           };
 
@@ -8422,7 +8418,7 @@ export function useChatDialogController({
             },
             requiresApproval: isUserInitiated
               ? false
-              : baseRecord.requiresApproval || requiresApprovalConfigured,
+              : baseRecord.requiresApproval || requiresApprovalRuntime,
             approvalStatus: isUserInitiated ? undefined : nextApprovalStatus,
           };
         });

@@ -20,7 +20,7 @@ export interface AnchoredDialogAction {
 interface AnchoredDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  title: string;
+  title: React.ReactNode;
   description?: string;
   headerExtra?: React.ReactNode;
   widthClassName?: string;
