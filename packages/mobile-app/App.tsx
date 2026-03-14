@@ -613,6 +613,7 @@ const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
 const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
 const HOME_RESOURCE_SCOPE_STORAGE_KEY = 'aglit_home_resource_scope';
+const CHAT_LANDING_WORKSPACE_STORAGE_KEY = 'aglit_chat_landing_workspace_id';
 const HOME_RESOURCE_SCOPE_ALL_VALUE = '__all_resources__';
 
 // Native module for storing encryption keys for background notification decryption.
@@ -2098,43 +2099,18 @@ const mergeHomePersonalizations = (
   if (!primary && !fallback) {
     return null;
   }
-
-  const pickRicherList = <T,>(
-    first: readonly T[] | undefined,
-    second: readonly T[] | undefined,
-    score: (item: T) => number
-  ): T[] | undefined => {
-    if (!first?.length) {
-      return second ? [...second] : undefined;
-    }
-    if (!second?.length) {
-      return [...first];
-    }
-    const firstScore = first.reduce((total, item) => total + score(item), 0);
-    const secondScore = second.reduce((total, item) => total + score(item), 0);
-    return firstScore >= secondScore ? [...first] : [...second];
-  };
-
-  const backgroundScore = (item: HomeBackgroundPersonalization): number =>
-    (typeof item.originalPhotoAssetUrl === 'string' && item.originalPhotoAssetUrl.trim().length > 0
-      ? 3
-      : 0) +
-    (typeof item.prompt === 'string' && item.prompt.trim().length > 0 ? 2 : 0) +
-    (typeof item.locationLabel === 'string' && item.locationLabel.trim().length > 0 ? 1 : 0);
-  const musicScore = (item: HomeMusicPersonalization): number =>
-    (typeof item.title === 'string' && item.title.trim().length > 0 ? 3 : 0) +
-    (typeof item.prompt === 'string' && item.prompt.trim().length > 0 ? 2 : 0) +
-    ((typeof item.albumArtAssetUrl === 'string' && item.albumArtAssetUrl.trim().length > 0) ||
-    (typeof item.albumArtUrl === 'string' && item.albumArtUrl.trim().length > 0)
-      ? 1
-      : 0);
-
-  const resolvedBackgrounds = pickRicherList(
-    primary?.backgrounds,
-    fallback?.backgrounds,
-    backgroundScore
-  );
-  const resolvedMusic = pickRicherList(primary?.music, fallback?.music, musicScore);
+  const resolvedBackgrounds =
+    primary?.backgrounds && primary.backgrounds.length > 0
+      ? [...primary.backgrounds]
+      : fallback?.backgrounds
+        ? [...fallback.backgrounds]
+        : undefined;
+  const resolvedMusic =
+    primary?.music && primary.music.length > 0
+      ? [...primary.music]
+      : fallback?.music
+        ? [...fallback.music]
+        : undefined;
   const primaryTheme =
     primary?.theme && Object.keys(primary.theme).length > 0 ? primary.theme : undefined;
   const fallbackTheme =
@@ -2518,6 +2494,7 @@ function AppContent(): React.JSX.Element {
     HOME_RESOURCE_SCOPE_ALL_VALUE
   );
   const hasLoadedHomeScopePreferenceRef = useRef(false);
+  const hasLoadedChatLandingWorkspacePreferenceRef = useRef(false);
 
   const [chats, setChats] = useState<ConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
@@ -5112,6 +5089,29 @@ true;
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    const loadStoredWorkspace = async () => {
+      try {
+        const stored = await SecureStore.getItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY);
+        if (!cancelled && typeof stored === 'string' && stored.trim().length > 0) {
+          setSelectedChatLandingAglitId(stored.trim());
+          hasUserSelectedChatLandingAglitRef.current = true;
+        }
+      } catch {
+        // Ignore preference read failures.
+      } finally {
+        if (!cancelled) {
+          hasLoadedChatLandingWorkspacePreferenceRef.current = true;
+        }
+      }
+    };
+    void loadStoredWorkspace();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!hasLoadedHomeScopePreferenceRef.current) {
       return;
     }
@@ -5121,6 +5121,18 @@ true;
       }
     );
   }, [selectedHomeScopeValue]);
+
+  useEffect(() => {
+    if (!hasLoadedChatLandingWorkspacePreferenceRef.current) {
+      return;
+    }
+    void SecureStore.setItemAsync(
+      CHAT_LANDING_WORKSPACE_STORAGE_KEY,
+      selectedChatLandingAglitId
+    ).catch(() => {
+      // Ignore preference write failures.
+    });
+  }, [selectedChatLandingAglitId]);
 
   const clearSessionData = useCallback(async () => {
     if (!hasSession) {
@@ -5810,6 +5822,8 @@ true;
     chatLandingBadgeTitle,
     chatLandingBadgeSubtitle,
     chatLandingDescription,
+    canCycleWorkspaceAgents,
+    cycleWorkspaceAgent,
   } = useMobileChatLandingSelection({
     agents,
     availableHomeReferences,
@@ -6886,8 +6900,12 @@ true;
   const {
     pageBackgroundSource: chatLandingPageBackgroundSource,
     pageBackgroundKey: chatLandingPageBackgroundKey,
+    pageBackgroundMediaType: chatLandingPageBackgroundMediaType,
+    pageBackgroundVideoUri: chatLandingPageBackgroundVideoUri,
     isPageBackgroundLoading: chatLandingPageBackgroundLoading,
     activeBackgroundDetails: chatLandingActiveBackgroundDetails,
+    primaryMusicPreview: chatLandingPrimaryMusicPreview,
+    musicPreviews: chatLandingMusicPreviews,
     renderableSuggestionItems: renderableChatLandingSuggestionItems,
   } = useMobileChatLandingMediaAssets({
     personalization: resolvedChatLandingBackgroundPersonalization,
@@ -6960,6 +6978,9 @@ true;
     t,
   ]);
   useEffect(() => {
+    if (!hasLoadedChatLandingWorkspacePreferenceRef.current) {
+      return;
+    }
     const hasSelectedOption = chatLandingAglitOptions.some(
       option => option.id === selectedChatLandingAglitId
     );
@@ -6971,15 +6992,6 @@ true;
       if (preferredOption) {
         setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
       }
-      return;
-    }
-    if (
-      !hasUserSelectedChatLandingAglitRef.current &&
-      preferredOption &&
-      selectedChatLandingAglitId !== preferredChatLandingAglitId
-    ) {
-      setSelectedChatLandingAglitId(preferredChatLandingAglitId);
-      setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
     }
   }, [chatLandingAglitOptions, preferredChatLandingAglitId, selectedChatLandingAglitId]);
 
@@ -7394,6 +7406,9 @@ true;
         windowHeight={windowHeight}
         title={chatLandingTitleLabel}
         description={chatLandingDescription}
+        canCycleAgents={canCycleWorkspaceAgents}
+        onSelectPreviousAgent={() => cycleWorkspaceAgent(-1)}
+        onSelectNextAgent={() => cycleWorkspaceAgent(1)}
         themeStyles={chatLandingThemeStyles}
         draft={chatLandingDraft}
         onDraftChange={setChatLandingDraft}
@@ -7407,6 +7422,8 @@ true;
         }}
         VoiceIconComponent={VoiceBarsIcon}
         suggestionItems={chatLandingDisplayedSuggestionItems}
+        musicPreview={chatLandingPrimaryMusicPreview}
+        musicPlaylist={chatLandingMusicPreviews}
         imageRequestHeaders={chatLandingPreviewImageHeaders}
         ignorePressUntilRef={ignoreSuggestionPressUntilRef}
         onRailInteractionStart={() => setMainScrollEnabled(false)}
@@ -7544,6 +7561,8 @@ true;
           styles={styles}
           backgroundSource={chatLandingPageBackgroundSource}
           backgroundKey={chatLandingPageBackgroundKey}
+          backgroundMediaType={chatLandingPageBackgroundMediaType}
+          backgroundVideoUri={chatLandingPageBackgroundVideoUri}
           backgroundLoading={chatLandingPageBackgroundLoading}
           activeBackgroundDetails={chatLandingActiveBackgroundDetails}
           windowWidth={windowWidth}

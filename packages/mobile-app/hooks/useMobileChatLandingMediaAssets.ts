@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import type { HomeMusicPersonalization } from '@aglit-ai/types';
+
+import type { MobileChatLandingMusicPreview } from '../components/home/chatLandingSuggestions';
+
 import {
   buildGenerationPromptLabel,
   collectBackgroundSourceDescriptors,
@@ -9,11 +13,27 @@ type ExpoFileSystemLegacyModule = typeof import('expo-file-system/legacy');
 
 const MOBILE_BACKGROUND_CACHE_DIR = 'mobile-chat-landing-backgrounds';
 const SMALL_DATA_URL_THRESHOLD = 180_000;
-const BACKGROUND_CACHE_EXTENSIONS = ['jpg', 'png', 'webp', 'heic', 'img'] as const;
+const CACHED_ASSET_EXTENSIONS = [
+  'jpg',
+  'png',
+  'webp',
+  'heic',
+  'img',
+  'mp4',
+  'mov',
+  'm4v',
+  'mp3',
+  'm4a',
+  'wav',
+  'aac',
+  'ogg',
+  'bin',
+] as const;
 
 let cachedExpoFileSystem: ExpoFileSystemLegacyModule | null | undefined;
 let memoryProtectedAssetDataUrls: Record<string, string> = {};
-let memoryCachedBackgroundFileUris: Record<string, string> = {};
+let memoryCachedAssetFileUris: Record<string, string> = {};
+let memoryHydratedAssetDiskChecks: Record<string, true> = {};
 
 const normalizeText = (value?: string | null): string | undefined => {
   if (typeof value !== 'string') {
@@ -23,48 +43,41 @@ const normalizeText = (value?: string | null): string | undefined => {
   return normalized || undefined;
 };
 
-const BACKGROUND_STYLE_SIGNAL_PATTERN =
-  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|van[- ]gogh|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
-
-const scoreBackgroundItem = (item: any): number => {
+const isTransformedBackgroundItem = (item: any): boolean => {
+  const assetUrl = normalizeText(item?.assetUrl);
+  const filePath = normalizeText(item?.filePath);
+  const originalAssetUrl = normalizeText(item?.originalPhotoAssetUrl);
+  const originalFilePath = normalizeText(item?.originalPhotoFilePath);
   const provider = normalizeText(item?.provider)?.toLowerCase();
   const toolName = normalizeText(item?.toolName)?.toLowerCase();
   const imageGenProvider = normalizeText(item?.imageGenProvider);
-  const prompt = normalizeText(item?.prompt);
+  const source = normalizeText(item?.source)?.toLowerCase();
 
-  let score = 0;
   if (item?.mediaType === 'video') {
-    score += 14;
+    return true;
   }
-  if (imageGenProvider) {
-    score += 12;
-  }
-  if (provider && provider !== 'local') {
-    score += 10;
-  }
-  if (toolName && toolName !== 'p1_file') {
-    score += 8;
-  }
-  if (item?.source === 'generated') {
-    score += 6;
-  }
-  if (prompt && BACKGROUND_STYLE_SIGNAL_PATTERN.test(prompt)) {
-    score += 5;
-  }
-  if (normalizeText(item?.specialEventLabel)) {
-    score += 2;
-  }
-  if (normalizeText(item?.locationLabel)) {
-    score += 1;
+  if (!assetUrl) {
+    return false;
   }
   if (
-    (!provider || provider === 'local') &&
-    (!toolName || toolName === 'p1_file') &&
-    !imageGenProvider
+    (originalAssetUrl && assetUrl === originalAssetUrl) ||
+    (originalFilePath && filePath && filePath === originalFilePath)
   ) {
-    score -= 8;
+    return false;
   }
-  return score;
+  if (source === 'generated' || source === 'photo_edit') {
+    return true;
+  }
+  if (imageGenProvider) {
+    return true;
+  }
+  if (provider && provider !== 'local' && provider !== 'device-photo-library') {
+    return true;
+  }
+  if (toolName && toolName !== 'p1_file') {
+    return true;
+  }
+  return false;
 };
 
 const createSeededRng = (seedInput: string): (() => number) => {
@@ -121,15 +134,34 @@ const extensionForContentType = (contentType: string): string => {
       return 'webp';
     case 'image/heic':
       return 'heic';
+    case 'video/mp4':
+      return 'mp4';
+    case 'video/quicktime':
+      return 'mov';
+    case 'video/x-m4v':
+      return 'm4v';
+    case 'audio/mpeg':
+    case 'audio/mp3':
+      return 'mp3';
+    case 'audio/mp4':
+    case 'audio/x-m4a':
+      return 'm4a';
+    case 'audio/wav':
+    case 'audio/x-wav':
+      return 'wav';
+    case 'audio/aac':
+      return 'aac';
+    case 'audio/ogg':
+      return 'ogg';
     default:
-      return 'img';
+      return 'bin';
   }
 };
 
 const sanitizeBackgroundCacheKey = (cacheKey: string): string =>
   cacheKey.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 160) || 'background';
 
-const buildCachedBackgroundFileUri = (cacheKey: string, contentType: string): string | null => {
+const buildCachedAssetFileUri = (cacheKey: string, contentType: string): string | null => {
   const fileSystem = getExpoFileSystem();
   const cacheDirectory = fileSystem?.cacheDirectory;
   if (!fileSystem || !cacheDirectory) {
@@ -145,20 +177,60 @@ const resolvePageBackgroundAssetUrl = (
   firstNonEmptyString: (...values: Array<string | null | undefined>) => string | undefined
 ): string | null => {
   if (item?.mediaType === 'video') {
-    // Mobile home currently renders backgrounds with Image, so prefer a still asset for videos.
-    return (
-      firstNonEmptyString(item?.thumbnailAssetUrl, item?.originalPhotoAssetUrl, item?.assetUrl) ??
-      null
-    );
+    return null;
   }
-  return (
-    firstNonEmptyString(
-      item?.assetUrl,
-      item?.thumbnailAssetUrl,
-      item?.originalPhotoAssetUrl,
-      item?.assetUrl
-    ) ?? null
-  );
+  return firstNonEmptyString(item?.assetUrl) ?? null;
+};
+
+const resolvePageBackgroundVideoUrl = (
+  item: any,
+  firstNonEmptyString: (...values: Array<string | null | undefined>) => string | undefined
+): string | null => {
+  if (item?.mediaType !== 'video') {
+    return null;
+  }
+  return firstNonEmptyString(item?.assetUrl, item?.filePath) ?? null;
+};
+
+const buildPrimaryMusicPreview = (
+  tracks: readonly HomeMusicPersonalization[] | null | undefined,
+  firstNonEmptyString: (...values: Array<string | null | undefined>) => string | undefined
+): MobileChatLandingMusicPreview | null => {
+  const normalizedTracks = buildMusicPreviews(tracks, firstNonEmptyString);
+  for (const preview of normalizedTracks) {
+    if (preview.audioUrl) {
+      return preview;
+    }
+  }
+  for (const preview of normalizedTracks) {
+    if (preview.title || preview.albumArtUrl) {
+      return preview;
+    }
+  }
+  return null;
+};
+
+const buildMusicPreviews = (
+  tracks: readonly HomeMusicPersonalization[] | null | undefined,
+  firstNonEmptyString: (...values: Array<string | null | undefined>) => string | undefined
+): MobileChatLandingMusicPreview[] => {
+  return (tracks ?? []).map(track => {
+    const audioUrl = firstNonEmptyString(
+      track.assetUrl,
+      track.filePath,
+      track.originalAudioAssetUrl,
+      track.originalAudioFilePath
+    );
+    const albumArtUrl = firstNonEmptyString(track.albumArtAssetUrl, track.albumArtUrl);
+    const title = firstNonEmptyString(track.title, track.prompt, track.artist, 'Your soundtrack');
+    return {
+      title: title ?? 'Your soundtrack',
+      prompt: firstNonEmptyString(track.prompt),
+      artist: firstNonEmptyString(track.artist),
+      audioUrl,
+      albumArtUrl,
+    };
+  });
 };
 
 const buildBackgroundTitle = (item: any): string => {
@@ -190,53 +262,40 @@ export function useMobileChatLandingMediaAssets(props: any) {
   const [protectedAssetDataUrls, setProtectedAssetDataUrls] = useState<Record<string, string>>(
     memoryProtectedAssetDataUrls
   );
-  const [cachedBackgroundFileUris, setCachedBackgroundFileUris] = useState<Record<string, string>>(
-    memoryCachedBackgroundFileUris
+  const [cachedAssetFileUris, setCachedAssetFileUris] = useState<Record<string, string>>(
+    memoryCachedAssetFileUris
+  );
+  const [hydratedAssetDiskChecks, setHydratedAssetDiskChecks] = useState<Record<string, true>>(
+    memoryHydratedAssetDiskChecks
   );
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
   const [displayedPageBackgroundSource, setDisplayedPageBackgroundSource] = useState<any>(null);
   const [displayedPageBackgroundKey, setDisplayedPageBackgroundKey] = useState<string>('none');
+  const [displayedPageBackgroundAssetKey, setDisplayedPageBackgroundAssetKey] =
+    useState<string>('none');
   const protectedAssetFetchesRef = useRef<Set<string>>(new Set());
-  const protectedBackgroundFileWritesRef = useRef<Set<string>>(new Set());
-  const backgroundDiskCacheChecksRef = useRef<Set<string>>(new Set());
+  const protectedAssetFileWritesRef = useRef<Set<string>>(new Set());
+  const assetDiskCacheChecksRef = useRef<Set<string>>(new Set());
 
   const pageBackgrounds = useMemo(() => {
     const personalizedBackgrounds = (
       (personalization?.backgrounds ?? []).filter((background: any) =>
-        Boolean(
-          firstNonEmptyString(
-            background.assetUrl,
-            background.thumbnailAssetUrl,
-            background.originalPhotoAssetUrl
-          )
-        )
+        Boolean(firstNonEmptyString(background.assetUrl))
       ) as any[]
     )
-      .filter(Boolean)
-      .sort((left: any, right: any) => scoreBackgroundItem(right) - scoreBackgroundItem(left));
+      .filter((background: any) => Boolean(background) && isTransformedBackgroundItem(background));
 
     if (personalizedBackgrounds.length > 0) {
-      const transformed = personalizedBackgrounds.filter(item => scoreBackgroundItem(item) >= 10);
-      const preferred =
-        transformed.length >= 4
-          ? transformed
-          : transformed.length >= 2
-            ? [
-                ...transformed,
-                ...personalizedBackgrounds.filter(item => !transformed.includes(item)).slice(0, 2),
-              ]
-            : personalizedBackgrounds;
-
-      if (preferred.length <= 1) {
-        return preferred;
+      if (personalizedBackgrounds.length <= 1) {
+        return personalizedBackgrounds;
       }
 
       const rng = createSeededRng(
-        `${personalization?.updatedAt ?? 'backgrounds'}:${preferred
+        `${personalization?.updatedAt ?? 'backgrounds'}:${personalizedBackgrounds
           .map(item => `${item?.assetUrl ?? ''}:${item?.filePath ?? ''}`)
           .join('|')}`
       );
-      const shuffled = [...preferred];
+      const shuffled = [...personalizedBackgrounds];
       for (let index = shuffled.length - 1; index > 0; index -= 1) {
         const swapIndex = Math.floor(rng() * (index + 1));
         [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
@@ -249,11 +308,23 @@ export function useMobileChatLandingMediaAssets(props: any) {
 
   const activeBackground = pageBackgrounds[activeBackgroundIndex] ?? null;
   const activeBackgroundUrl = resolvePageBackgroundAssetUrl(activeBackground, firstNonEmptyString);
+  const activeBackgroundVideoUrl = resolvePageBackgroundVideoUrl(
+    activeBackground,
+    firstNonEmptyString
+  );
   const activeBackgroundOriginalUrl =
     firstNonEmptyString(
       activeBackground?.originalPhotoAssetUrl,
       activeBackground?.originalPhotoFilePath
     ) ?? null;
+  const primaryMusicPreview = useMemo(
+    () => buildPrimaryMusicPreview(personalization?.music, firstNonEmptyString),
+    [firstNonEmptyString, personalization?.music]
+  );
+  const musicPreviews = useMemo(
+    () => buildMusicPreviews(personalization?.music, firstNonEmptyString),
+    [firstNonEmptyString, personalization?.music]
+  );
 
   useEffect(() => {
     if (pageBackgrounds.length === 0) {
@@ -273,6 +344,32 @@ export function useMobileChatLandingMediaAssets(props: any) {
     return () => clearInterval(interval);
   }, [hasSession, pageBackgrounds.length, rotateIntervalMs]);
 
+  useEffect(() => {
+    if (!hasSession) {
+      return;
+    }
+    console.log('[mobile chat landing] active background candidate', {
+      activeBackgroundIndex,
+      backgroundCount: pageBackgrounds.length,
+      mediaType: activeBackground?.mediaType ?? null,
+      assetUrl: normalizeText(activeBackground?.assetUrl) ?? null,
+      thumbnailAssetUrl: normalizeText(activeBackground?.thumbnailAssetUrl) ?? null,
+      originalPhotoAssetUrl: normalizeText(activeBackground?.originalPhotoAssetUrl) ?? null,
+      resolvedImageUrl: activeBackgroundUrl,
+      resolvedVideoUrl: activeBackgroundVideoUrl,
+    });
+  }, [
+    activeBackground?.assetUrl,
+    activeBackground?.mediaType,
+    activeBackground?.originalPhotoAssetUrl,
+    activeBackground?.thumbnailAssetUrl,
+    activeBackgroundIndex,
+    activeBackgroundUrl,
+    activeBackgroundVideoUrl,
+    hasSession,
+    pageBackgrounds.length,
+  ]);
+
   const visibleProtectedAssetUrls = useMemo(() => {
     const urls: string[] = [];
     const seen = new Set<string>();
@@ -285,13 +382,18 @@ export function useMobileChatLandingMediaAssets(props: any) {
     };
 
     add(activeBackgroundUrl);
-    add(activeBackgroundOriginalUrl);
+    add(activeBackgroundVideoUrl);
+    for (const preview of musicPreviews.slice(0, 4)) {
+      add(preview.audioUrl);
+      add(preview.albumArtUrl);
+    }
 
     for (const item of suggestionItems.slice(0, 2)) {
       add(item.backgroundImageUrl);
       add(item.thumbUrl);
       add(item.imageUrl);
       add(item.musicPreview?.albumArtUrl);
+      add(item.musicPreview?.audioUrl);
       if (urls.length >= 5) {
         break;
       }
@@ -300,20 +402,26 @@ export function useMobileChatLandingMediaAssets(props: any) {
     return urls.slice(0, 6);
   }, [
     activeBackgroundOriginalUrl,
+    activeBackgroundVideoUrl,
     activeBackgroundUrl,
     isProtectedSessionAssetUrl,
+    musicPreviews,
     suggestionItems,
   ]);
 
   useEffect(() => {
+    const fileSystem = getExpoFileSystem();
     const pendingUrls = visibleProtectedAssetUrls.filter(url => {
       const cacheKey = resolveProtectedAssetCacheKey(url);
       if (!cacheKey) {
         return false;
       }
+      if (fileSystem && !hydratedAssetDiskChecks[cacheKey] && !memoryCachedAssetFileUris[cacheKey]) {
+        return false;
+      }
       return (
         !protectedAssetDataUrls[cacheKey] &&
-        !memoryCachedBackgroundFileUris[cacheKey] &&
+        !memoryCachedAssetFileUris[cacheKey] &&
         !protectedAssetFetchesRef.current.has(cacheKey)
       );
     });
@@ -330,8 +438,18 @@ export function useMobileChatLandingMediaAssets(props: any) {
       void fetchChatPreviewDataUrl(url)
         .then((dataUrl: string | null) => {
           if (!dataUrl) {
+            console.warn('[mobile chat landing] protected asset returned empty preview payload', {
+              cacheKey,
+              url,
+            });
             return;
           }
+          console.log('[mobile chat landing] protected asset decoded', {
+            cacheKey,
+            dataUrlLength: dataUrl.length,
+            isLargePayload: dataUrl.length > SMALL_DATA_URL_THRESHOLD,
+            url,
+          });
           memoryProtectedAssetDataUrls = {
             ...memoryProtectedAssetDataUrls,
             [cacheKey]: dataUrl,
@@ -346,126 +464,169 @@ export function useMobileChatLandingMediaAssets(props: any) {
     }
   }, [
     fetchChatPreviewDataUrl,
+    hydratedAssetDiskChecks,
     protectedAssetDataUrls,
     resolveProtectedAssetCacheKey,
     visibleProtectedAssetUrls,
   ]);
 
   useEffect(() => {
-    if (!activeBackgroundUrl || !isProtectedSessionAssetUrl(activeBackgroundUrl)) {
-      return;
-    }
-    const cacheKey = resolveProtectedAssetCacheKey(activeBackgroundUrl);
-    if (!cacheKey || cachedBackgroundFileUris[cacheKey]) {
-      return;
-    }
-    if (backgroundDiskCacheChecksRef.current.has(cacheKey)) {
-      return;
-    }
-
     const fileSystem = getExpoFileSystem();
     const cacheDirectory = fileSystem?.cacheDirectory;
     if (!fileSystem || !cacheDirectory) {
       return;
     }
 
-    backgroundDiskCacheChecksRef.current.add(cacheKey);
-    const sanitizedKey = sanitizeBackgroundCacheKey(cacheKey);
-    void (async () => {
-      try {
-        for (const extension of BACKGROUND_CACHE_EXTENSIONS) {
-          const candidateUri = `${cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}/${sanitizedKey}.${extension}`;
-          const info = await fileSystem.getInfoAsync(candidateUri);
-          if (info.exists) {
-            memoryCachedBackgroundFileUris = {
-              ...memoryCachedBackgroundFileUris,
-              [cacheKey]: candidateUri,
-            };
-            setCachedBackgroundFileUris(previous =>
-              previous[cacheKey] === candidateUri
-                ? previous
-                : { ...previous, [cacheKey]: candidateUri }
-            );
-            break;
-          }
-        }
-      } catch (error) {
-        console.warn('[mobile chat landing] Failed to hydrate cached background image', {
-          cacheKey,
-          error,
-        });
+    const protectedVisibleUrls = visibleProtectedAssetUrls.filter(url =>
+      isProtectedSessionAssetUrl(url)
+    );
+    if (protectedVisibleUrls.length === 0) {
+      return;
+    }
+
+    for (const url of protectedVisibleUrls) {
+      const cacheKey = resolveProtectedAssetCacheKey(url);
+      if (!cacheKey || cachedAssetFileUris[cacheKey]) {
+        continue;
       }
-    })();
+      if (assetDiskCacheChecksRef.current.has(cacheKey)) {
+        continue;
+      }
+      assetDiskCacheChecksRef.current.add(cacheKey);
+      const sanitizedKey = sanitizeBackgroundCacheKey(cacheKey);
+      void (async () => {
+        try {
+          for (const extension of CACHED_ASSET_EXTENSIONS) {
+            const candidateUri = `${cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}/${sanitizedKey}.${extension}`;
+            const info = await fileSystem.getInfoAsync(candidateUri);
+            if (info.exists) {
+              console.log('[mobile chat landing] hydrated cached session asset from disk', {
+                cacheKey,
+                candidateUri,
+              });
+              memoryCachedAssetFileUris = {
+                ...memoryCachedAssetFileUris,
+                [cacheKey]: candidateUri,
+              };
+              setCachedAssetFileUris(previous =>
+                previous[cacheKey] === candidateUri
+                  ? previous
+                  : { ...previous, [cacheKey]: candidateUri }
+              );
+              break;
+            }
+          }
+          memoryHydratedAssetDiskChecks = {
+            ...memoryHydratedAssetDiskChecks,
+            [cacheKey]: true,
+          };
+          setHydratedAssetDiskChecks(previous =>
+            previous[cacheKey] ? previous : { ...previous, [cacheKey]: true }
+          );
+        } catch (error) {
+          console.warn('[mobile chat landing] Failed to hydrate cached session asset', {
+            cacheKey,
+            error,
+          });
+          memoryHydratedAssetDiskChecks = {
+            ...memoryHydratedAssetDiskChecks,
+            [cacheKey]: true,
+          };
+          setHydratedAssetDiskChecks(previous =>
+            previous[cacheKey] ? previous : { ...previous, [cacheKey]: true }
+          );
+        }
+      })();
+    }
   }, [
-    activeBackgroundUrl,
-    cachedBackgroundFileUris,
+    cachedAssetFileUris,
     isProtectedSessionAssetUrl,
     resolveProtectedAssetCacheKey,
+    visibleProtectedAssetUrls,
   ]);
 
   useEffect(() => {
-    if (!activeBackgroundUrl || !isProtectedSessionAssetUrl(activeBackgroundUrl)) {
-      return;
-    }
-    const cacheKey = resolveProtectedAssetCacheKey(activeBackgroundUrl);
-    if (!cacheKey || cachedBackgroundFileUris[cacheKey]) {
-      return;
-    }
-    const decodedUrl = protectedAssetDataUrls[cacheKey];
-    if (!decodedUrl) {
-      return;
-    }
-    const parsed = parseDataUrl(decodedUrl);
-    if (!parsed) {
-      return;
-    }
-    const nextFileUri = buildCachedBackgroundFileUri(cacheKey, parsed.contentType);
     const fileSystem = getExpoFileSystem();
-    if (!nextFileUri || !fileSystem) {
-      return;
-    }
-    if (protectedBackgroundFileWritesRef.current.has(cacheKey)) {
+    if (!fileSystem) {
       return;
     }
 
-    protectedBackgroundFileWritesRef.current.add(cacheKey);
-    void (async () => {
-      try {
-        await fileSystem.makeDirectoryAsync(
-          `${fileSystem.cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}`,
-          {
-            intermediates: true,
-          }
-        );
-        await fileSystem.writeAsStringAsync(nextFileUri, parsed.base64, {
-          encoding: fileSystem.EncodingType.Base64,
-        });
-        memoryCachedBackgroundFileUris = {
-          ...memoryCachedBackgroundFileUris,
-          [cacheKey]: nextFileUri,
-        };
-        setCachedBackgroundFileUris(previous =>
-          previous[cacheKey] === nextFileUri ? previous : { ...previous, [cacheKey]: nextFileUri }
-        );
-      } catch (error) {
-        console.warn('[mobile chat landing] Failed to cache page background image', {
-          cacheKey,
-          error,
-        });
-      } finally {
-        protectedBackgroundFileWritesRef.current.delete(cacheKey);
+    const pendingFileUrls = visibleProtectedAssetUrls.filter(url => {
+      if (!isProtectedSessionAssetUrl(url)) {
+        return false;
       }
-    })();
+      const cacheKey = resolveProtectedAssetCacheKey(url);
+      if (!cacheKey || cachedAssetFileUris[cacheKey]) {
+        return false;
+      }
+      return Boolean(protectedAssetDataUrls[cacheKey]);
+    });
+    if (pendingFileUrls.length === 0) {
+      return;
+    }
+
+    for (const url of pendingFileUrls) {
+      const cacheKey = resolveProtectedAssetCacheKey(url);
+      if (!cacheKey || protectedAssetFileWritesRef.current.has(cacheKey)) {
+        continue;
+      }
+      const decodedUrl = protectedAssetDataUrls[cacheKey];
+      if (!decodedUrl) {
+        continue;
+      }
+      const parsed = parseDataUrl(decodedUrl);
+      if (!parsed) {
+        continue;
+      }
+      const nextFileUri = buildCachedAssetFileUri(cacheKey, parsed.contentType);
+      if (!nextFileUri) {
+        continue;
+      }
+
+      protectedAssetFileWritesRef.current.add(cacheKey);
+      void (async () => {
+        try {
+          await fileSystem.makeDirectoryAsync(
+            `${fileSystem.cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}`,
+            {
+              intermediates: true,
+            }
+          );
+          await fileSystem.writeAsStringAsync(nextFileUri, parsed.base64, {
+            encoding: fileSystem.EncodingType.Base64,
+          });
+          console.log('[mobile chat landing] cached protected session asset to file', {
+            cacheKey,
+            contentType: parsed.contentType,
+            nextFileUri,
+          });
+          memoryCachedAssetFileUris = {
+            ...memoryCachedAssetFileUris,
+            [cacheKey]: nextFileUri,
+          };
+          setCachedAssetFileUris(previous =>
+            previous[cacheKey] === nextFileUri ? previous : { ...previous, [cacheKey]: nextFileUri }
+          );
+        } catch (error) {
+          console.warn('[mobile chat landing] Failed to cache protected session asset', {
+            cacheKey,
+            error,
+          });
+        } finally {
+          protectedAssetFileWritesRef.current.delete(cacheKey);
+        }
+      })();
+    }
   }, [
-    activeBackgroundUrl,
-    cachedBackgroundFileUris,
+    cachedAssetFileUris,
     isProtectedSessionAssetUrl,
     protectedAssetDataUrls,
     resolveProtectedAssetCacheKey,
+    visibleProtectedAssetUrls,
   ]);
 
   const renderableSuggestionItems = useMemo(() => {
-    const resolveDecodedAssetUrl = (value?: string | null): string | undefined => {
+    const resolveRenderableAssetUrl = (value?: string | null): string | undefined => {
       if (!value) {
         return undefined;
       }
@@ -473,26 +634,27 @@ export function useMobileChatLandingMediaAssets(props: any) {
       if (!cacheKey) {
         return value;
       }
-      return protectedAssetDataUrls[cacheKey];
+      return cachedAssetFileUris[cacheKey] ?? protectedAssetDataUrls[cacheKey];
     };
 
     return suggestionItems.map((item: any) => ({
       ...item,
-      imageUrl: resolveDecodedAssetUrl(item.imageUrl),
-      backgroundImageUrl: resolveDecodedAssetUrl(item.backgroundImageUrl),
-      thumbUrl: resolveDecodedAssetUrl(item.thumbUrl),
+      imageUrl: resolveRenderableAssetUrl(item.imageUrl),
+      backgroundImageUrl: resolveRenderableAssetUrl(item.backgroundImageUrl),
+      thumbUrl: resolveRenderableAssetUrl(item.thumbUrl),
       ...(item.musicPreview
         ? {
             musicPreview: {
               ...item.musicPreview,
-              albumArtUrl: resolveDecodedAssetUrl(item.musicPreview.albumArtUrl),
+              audioUrl: resolveRenderableAssetUrl(item.musicPreview.audioUrl),
+              albumArtUrl: resolveRenderableAssetUrl(item.musicPreview.albumArtUrl),
             },
           }
         : {}),
     }));
-  }, [protectedAssetDataUrls, resolveProtectedAssetCacheKey, suggestionItems]);
+  }, [cachedAssetFileUris, protectedAssetDataUrls, resolveProtectedAssetCacheKey, suggestionItems]);
 
-  const resolveDecodedAssetUrl = (value?: string | null): string | undefined => {
+  const resolveRenderableAssetUrl = (value?: string | null): string | undefined => {
     if (!value) {
       return undefined;
     }
@@ -500,85 +662,147 @@ export function useMobileChatLandingMediaAssets(props: any) {
     if (!cacheKey) {
       return value;
     }
-    return protectedAssetDataUrls[cacheKey];
+    return cachedAssetFileUris[cacheKey] ?? protectedAssetDataUrls[cacheKey];
   };
 
   const resolvedPageBackground = useMemo(() => {
     if (!activeBackgroundUrl) {
-      return { source: null, key: 'none' };
+      return { source: null, key: 'none', assetKey: 'none' };
     }
+    const assetCacheKey = resolveProtectedAssetCacheKey(activeBackgroundUrl);
+    const stableAssetKey = `asset:${assetCacheKey ?? activeBackgroundUrl}`;
     if (isProtectedSessionAssetUrl(activeBackgroundUrl)) {
-      const cacheKey = resolveProtectedAssetCacheKey(activeBackgroundUrl);
-      const cachedFileUri = cacheKey ? cachedBackgroundFileUris[cacheKey] : undefined;
+      const cachedFileUri = assetCacheKey ? cachedAssetFileUris[assetCacheKey] : undefined;
       if (cachedFileUri) {
         return {
           source: { uri: cachedFileUri } as const,
-          key: `file:${cacheKey ?? activeBackgroundUrl}`,
+          key: stableAssetKey,
+          assetKey: stableAssetKey,
         };
       }
-      const decodedUrl = cacheKey ? protectedAssetDataUrls[cacheKey] : undefined;
+      const decodedUrl = assetCacheKey ? protectedAssetDataUrls[assetCacheKey] : undefined;
       if (decodedUrl && decodedUrl.length <= SMALL_DATA_URL_THRESHOLD) {
         return {
           source: { uri: decodedUrl } as const,
-          key: `decoded:${cacheKey ?? activeBackgroundUrl}`,
+          key: stableAssetKey,
+          assetKey: stableAssetKey,
         };
       }
       if (decodedUrl && !getExpoFileSystem()) {
         return {
           source: { uri: decodedUrl } as const,
-          key: `decoded-fallback:${cacheKey ?? activeBackgroundUrl}`,
+          key: stableAssetKey,
+          assetKey: stableAssetKey,
         };
       }
       if (!decodedUrl) {
         return {
           source: null,
-          key: `pending:${cacheKey ?? activeBackgroundUrl}`,
+          key: stableAssetKey,
+          assetKey: stableAssetKey,
         };
       }
       return {
         source: null,
-        key: `caching:${cacheKey ?? activeBackgroundUrl}`,
+        key: stableAssetKey,
+        assetKey: stableAssetKey,
       };
     }
-    const cacheKey = resolveProtectedAssetCacheKey(activeBackgroundUrl);
-    const decodedUrl = cacheKey ? protectedAssetDataUrls[cacheKey] : undefined;
+    const decodedUrl = assetCacheKey ? protectedAssetDataUrls[assetCacheKey] : undefined;
     if (decodedUrl) {
       return {
         source: { uri: decodedUrl } as const,
-        key: `decoded:${cacheKey ?? activeBackgroundUrl}`,
+        key: stableAssetKey,
+        assetKey: stableAssetKey,
       };
     }
     return {
       source: { uri: activeBackgroundUrl } as const,
-      key: `plain:${activeBackgroundUrl}`,
+      key: stableAssetKey,
+      assetKey: stableAssetKey,
     };
   }, [
     activeBackgroundUrl,
-    cachedBackgroundFileUris,
+    cachedAssetFileUris,
     previewImageHeaders,
     isProtectedSessionAssetUrl,
     protectedAssetDataUrls,
     resolveProtectedAssetCacheKey,
   ]);
 
+  const pageBackgroundVideoUri = useMemo(() => {
+    if (!activeBackgroundVideoUrl) {
+      return null;
+    }
+    if (!isProtectedSessionAssetUrl(activeBackgroundVideoUrl)) {
+      return activeBackgroundVideoUrl;
+    }
+    const cacheKey = resolveProtectedAssetCacheKey(activeBackgroundVideoUrl);
+    if (!cacheKey) {
+      return null;
+    }
+    return cachedAssetFileUris[cacheKey] ?? null;
+  }, [
+    activeBackgroundVideoUrl,
+    cachedAssetFileUris,
+    isProtectedSessionAssetUrl,
+    resolveProtectedAssetCacheKey,
+  ]);
+
   useEffect(() => {
-    if (!resolvedPageBackground.source) {
-      if (!activeBackgroundUrl) {
-        setDisplayedPageBackgroundSource(null);
-        setDisplayedPageBackgroundKey('none');
-      }
+    if (!hasSession) {
       return;
     }
-    setDisplayedPageBackgroundSource((current: any) => {
-      const nextUri = resolvedPageBackground.source?.uri ?? null;
-      const currentUri =
-        current && typeof current === 'object' && 'uri' in current ? (current.uri ?? null) : null;
-      return currentUri === nextUri ? current : resolvedPageBackground.source;
+    console.log('[mobile chat landing] resolved background media state', {
+      mediaType: activeBackground?.mediaType ?? null,
+      activeBackgroundUrl,
+      activeBackgroundVideoUrl,
+      pageBackgroundKey: resolvedPageBackground.key,
+      hasResolvedImageSource: Boolean(resolvedPageBackground.source),
+      pageBackgroundVideoUri,
+      isPageBackgroundLoading:
+        hasSession &&
+        pageBackgrounds.length > 0 &&
+        Boolean(activeBackgroundUrl) &&
+        !displayedPageBackgroundSource,
     });
-    setDisplayedPageBackgroundKey(current =>
-      current === resolvedPageBackground.key ? current : resolvedPageBackground.key
-    );
-  }, [activeBackgroundUrl, resolvedPageBackground]);
+  }, [
+    activeBackground?.mediaType,
+    activeBackgroundUrl,
+    activeBackgroundVideoUrl,
+    displayedPageBackgroundSource,
+    hasSession,
+    pageBackgroundVideoUri,
+    pageBackgrounds.length,
+    resolvedPageBackground.key,
+    resolvedPageBackground.source,
+  ]);
+
+  useEffect(() => {
+    if (!activeBackgroundUrl) {
+      setDisplayedPageBackgroundSource(null);
+      setDisplayedPageBackgroundKey('none');
+      setDisplayedPageBackgroundAssetKey('none');
+      return;
+    }
+    if (!resolvedPageBackground.source) {
+      return;
+    }
+    if (
+      displayedPageBackgroundAssetKey === resolvedPageBackground.assetKey &&
+      displayedPageBackgroundSource
+    ) {
+      return;
+    }
+    setDisplayedPageBackgroundSource(resolvedPageBackground.source);
+    setDisplayedPageBackgroundKey(resolvedPageBackground.key);
+    setDisplayedPageBackgroundAssetKey(resolvedPageBackground.assetKey);
+  }, [
+    activeBackgroundUrl,
+    displayedPageBackgroundAssetKey,
+    displayedPageBackgroundSource,
+    resolvedPageBackground,
+  ]);
 
   const isPageBackgroundLoading = Boolean(
     hasSession &&
@@ -602,7 +826,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
       imageGenProvider: normalizeText(activeBackground.imageGenProvider) ?? null,
       sources,
       promptLabel: buildGenerationPromptLabel(primarySource),
-      originalImageUrl: resolveDecodedAssetUrl(activeBackgroundOriginalUrl) ?? null,
+      originalImageUrl: resolveRenderableAssetUrl(activeBackgroundOriginalUrl) ?? null,
       hasDetails: Boolean(
         normalizeText(activeBackground.prompt) ||
         normalizeText(activeBackground.locationLabel) ||
@@ -615,15 +839,41 @@ export function useMobileChatLandingMediaAssets(props: any) {
   }, [
     activeBackground,
     activeBackgroundOriginalUrl,
+    cachedAssetFileUris,
     protectedAssetDataUrls,
     resolveProtectedAssetCacheKey,
   ]);
 
+  const renderablePrimaryMusicPreview = useMemo<MobileChatLandingMusicPreview | null>(() => {
+    if (!primaryMusicPreview) {
+      return null;
+    }
+    return {
+      ...primaryMusicPreview,
+      audioUrl: resolveRenderableAssetUrl(primaryMusicPreview.audioUrl),
+      albumArtUrl: resolveRenderableAssetUrl(primaryMusicPreview.albumArtUrl),
+    };
+  }, [primaryMusicPreview, cachedAssetFileUris, protectedAssetDataUrls]);
+
+  const renderableMusicPreviews = useMemo<MobileChatLandingMusicPreview[]>(
+    () =>
+      musicPreviews.map(preview => ({
+        ...preview,
+        audioUrl: resolveRenderableAssetUrl(preview.audioUrl),
+        albumArtUrl: resolveRenderableAssetUrl(preview.albumArtUrl),
+      })),
+    [musicPreviews, cachedAssetFileUris, protectedAssetDataUrls]
+  );
+
   return {
     pageBackgroundSource: displayedPageBackgroundSource,
     pageBackgroundKey: displayedPageBackgroundKey,
+    pageBackgroundMediaType: activeBackground?.mediaType ?? null,
+    pageBackgroundVideoUri,
     isPageBackgroundLoading,
     activeBackgroundDetails,
+    primaryMusicPreview: renderablePrimaryMusicPreview,
+    musicPreviews: renderableMusicPreviews,
     renderableSuggestionItems,
   };
 }

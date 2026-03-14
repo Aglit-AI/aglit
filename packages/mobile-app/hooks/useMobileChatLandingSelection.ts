@@ -121,23 +121,106 @@ export function useMobileChatLandingSelection(props: any) {
     resolveMobileManagedAgentSource,
   });
 
+  const workspacePrimaryAssistantId =
+    firstNonEmptyString(selectedChatLandingAglit.primaryAssistantAgentId, rootChatLandingAssistant.id) ??
+    rootAgentId;
+  const isSystemChatLandingAgent = useCallback(
+    (agent: any): boolean =>
+      matchesAgentId(agent?.id, rootAgentId) ||
+      matchesAgentId(agent?.id, mobileMyraPersonalizationAgentId) ||
+      (Array.isArray(agent?.categories) &&
+        agent.categories.some((category: unknown) => category === 'System')),
+    [matchesAgentId, mobileMyraPersonalizationAgentId, rootAgentId]
+  );
+  const workspaceAgents = useMemo(() => {
+    const scopedAgents = agents.filter((agent: any) => {
+      const source = resolveMobileManagedAgentSource(agent);
+      if (!source) {
+        return selectedChatLandingAglit.kind === 'default';
+      }
+      if (selectedChatLandingAglit.kind === 'default') {
+        return false;
+      }
+      return referenceMatchesManagedSource(selectedChatLandingAglit, source);
+    });
+    const sortedAgents = [...scopedAgents].sort((left: any, right: any) => {
+      const leftSystemRank = isSystemChatLandingAgent(left) ? 0 : 1;
+      const rightSystemRank = isSystemChatLandingAgent(right) ? 0 : 1;
+      if (leftSystemRank !== rightSystemRank) {
+        return leftSystemRank - rightSystemRank;
+      }
+      return (left.name || left.id || '').localeCompare(right.name || right.id || '');
+    });
+    const primaryAssistant =
+      agents.find((agent: any) => matchesAgentId(workspacePrimaryAssistantId, agent.id)) ?? null;
+    const orderedAgents = primaryAssistant
+      ? [
+          primaryAssistant,
+          ...sortedAgents.filter((agent: any) => !matchesAgentId(primaryAssistant.id, agent.id)),
+        ]
+      : sortedAgents;
+    const seen = new Set<string>();
+    return orderedAgents.filter((agent: any) => {
+      const agentId = firstNonEmptyString(agent?.id);
+      if (!agentId || seen.has(agentId)) {
+        return false;
+      }
+      seen.add(agentId);
+      return true;
+    });
+  }, [
+    agents,
+    firstNonEmptyString,
+    isSystemChatLandingAgent,
+    matchesAgentId,
+    referenceMatchesManagedSource,
+    resolveMobileManagedAgentSource,
+    selectedChatLandingAglit,
+    workspacePrimaryAssistantId,
+  ]);
+  const [selectedWorkspaceAgentId, setSelectedWorkspaceAgentId] = useState(workspacePrimaryAssistantId);
+
+  useEffect(() => {
+    setSelectedWorkspaceAgentId(workspacePrimaryAssistantId);
+  }, [selectedChatLandingAglit.id, workspacePrimaryAssistantId]);
+
+  useEffect(() => {
+    if (
+      workspaceAgents.some((agent: any) => matchesAgentId(selectedWorkspaceAgentId, agent.id))
+    ) {
+      return;
+    }
+    setSelectedWorkspaceAgentId(
+      firstNonEmptyString(workspaceAgents[0]?.id, workspacePrimaryAssistantId) ?? rootAgentId
+    );
+  }, [
+    firstNonEmptyString,
+    matchesAgentId,
+    rootAgentId,
+    selectedWorkspaceAgentId,
+    workspaceAgents,
+    workspacePrimaryAssistantId,
+  ]);
+
   const selectedChatLandingAgentSummary = useMemo(
     () =>
-      agents.find((agent: any) =>
-        matchesAgentId(selectedChatLandingAglit.primaryAssistantAgentId, agent.id)
-      ) ?? rootChatLandingAssistant,
+      agents.find((agent: any) => matchesAgentId(selectedWorkspaceAgentId, agent.id)) ??
+      agents.find((agent: any) => matchesAgentId(workspacePrimaryAssistantId, agent.id)) ??
+      rootChatLandingAssistant,
     [
       agents,
       matchesAgentId,
       rootChatLandingAssistant,
-      selectedChatLandingAglit.primaryAssistantAgentId,
+      selectedWorkspaceAgentId,
+      workspacePrimaryAssistantId,
     ]
   );
 
   const selectedChatLandingAgentId =
     firstNonEmptyString(
-      selectedChatLandingAglit.primaryAssistantAgentId,
       selectedChatLandingAgentSummary.id,
+      selectedWorkspaceAgentId,
+      workspacePrimaryAssistantId,
       rootAgentId
     ) ?? rootAgentId;
 
@@ -209,8 +292,8 @@ export function useMobileChatLandingSelection(props: any) {
   const selectedChatLandingAgentName = useMemo(
     () =>
       firstNonEmptyString(
-        selectedChatLandingAglit.primaryAssistantName,
         selectedChatLandingAgentSummary?.name,
+        selectedChatLandingAglit.primaryAssistantName,
         rootAgentName
       ) ?? rootAgentName,
     [
@@ -220,25 +303,37 @@ export function useMobileChatLandingSelection(props: any) {
       selectedChatLandingAglit.primaryAssistantName,
     ]
   );
+  const fallbackWorkspaceExamplePhrases = useMemo(
+    () =>
+      matchesAgentId(selectedChatLandingAgentId, workspacePrimaryAssistantId)
+        ? selectedChatLandingAglit.primaryAssistantExamplePhrases
+        : undefined,
+    [
+      matchesAgentId,
+      selectedChatLandingAgentId,
+      selectedChatLandingAglit.primaryAssistantExamplePhrases,
+      workspacePrimaryAssistantId,
+    ]
+  );
   const selectedChatLandingAgentExamplePhrases = useMemo(
     () =>
       matchesAgentId(selectedChatLandingAgentId, rootAgentId)
         ? collectExamplePhraseStrings(
             undefined,
             selectedChatLandingAgentSummary?.examplePhrases,
-            selectedChatLandingAglit.primaryAssistantExamplePhrases
+            fallbackWorkspaceExamplePhrases
           )
         : collectExamplePhraseStrings(
             undefined,
-            selectedChatLandingAglit.primaryAssistantExamplePhrases,
-            selectedChatLandingAgentSummary?.examplePhrases
+            selectedChatLandingAgentSummary?.examplePhrases,
+            fallbackWorkspaceExamplePhrases
           ),
     [
+      fallbackWorkspaceExamplePhrases,
       matchesAgentId,
       rootAgentId,
       selectedChatLandingAgentId,
       selectedChatLandingAgentSummary?.examplePhrases,
-      selectedChatLandingAglit.primaryAssistantExamplePhrases,
     ]
   );
   const selectedChatLandingAgentRotationExamplePhrases = useMemo(
@@ -246,17 +341,17 @@ export function useMobileChatLandingSelection(props: any) {
       matchesAgentId(selectedChatLandingAgentId, rootAgentId)
         ? collectExamplePhraseStrings(
             { tagFilter: 'hero' },
-            selectedChatLandingAglit.primaryAssistantExamplePhrases,
-            selectedChatLandingAgentSummary?.examplePhrases
+            selectedChatLandingAgentSummary?.examplePhrases,
+            fallbackWorkspaceExamplePhrases
           )
         : selectedChatLandingAgentExamplePhrases,
     [
+      fallbackWorkspaceExamplePhrases,
       matchesAgentId,
       rootAgentId,
       selectedChatLandingAgentExamplePhrases,
       selectedChatLandingAgentId,
       selectedChatLandingAgentSummary?.examplePhrases,
-      selectedChatLandingAglit.primaryAssistantExamplePhrases,
     ]
   );
 
@@ -314,9 +409,9 @@ export function useMobileChatLandingSelection(props: any) {
   const chatLandingDescription = useMemo(
     () =>
       firstNonEmptyString(
-        selectedChatLandingAglit.primaryAssistantShortDescription,
         selectedChatLandingAgentSummary?.shortDescription,
         selectedChatLandingAgentSummary?.description,
+        selectedChatLandingAglit.primaryAssistantShortDescription,
         rootAgentTagline
       ) ?? rootAgentTagline,
     [
@@ -325,6 +420,26 @@ export function useMobileChatLandingSelection(props: any) {
       selectedChatLandingAgentSummary,
       selectedChatLandingAglit.primaryAssistantShortDescription,
     ]
+  );
+  const selectedWorkspaceAgentIndex = useMemo(
+    () => workspaceAgents.findIndex((agent: any) => matchesAgentId(selectedChatLandingAgentId, agent.id)),
+    [matchesAgentId, selectedChatLandingAgentId, workspaceAgents]
+  );
+  const canCycleWorkspaceAgents = workspaceAgents.length > 1;
+  const cycleWorkspaceAgent = useCallback(
+    (direction: -1 | 1) => {
+      if (workspaceAgents.length <= 1) {
+        return;
+      }
+      const currentIndex = selectedWorkspaceAgentIndex >= 0 ? selectedWorkspaceAgentIndex : 0;
+      const nextIndex =
+        (currentIndex + direction + workspaceAgents.length) % workspaceAgents.length;
+      const nextAgentId = firstNonEmptyString(workspaceAgents[nextIndex]?.id);
+      if (nextAgentId) {
+        setSelectedWorkspaceAgentId(nextAgentId);
+      }
+    },
+    [firstNonEmptyString, selectedWorkspaceAgentIndex, workspaceAgents]
   );
 
   useEffect(() => {
@@ -433,5 +548,7 @@ export function useMobileChatLandingSelection(props: any) {
     chatLandingBadgeTitle,
     chatLandingBadgeSubtitle,
     chatLandingDescription,
+    canCycleWorkspaceAgents,
+    cycleWorkspaceAgent,
   };
 }

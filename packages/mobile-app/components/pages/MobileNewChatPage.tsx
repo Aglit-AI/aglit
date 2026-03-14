@@ -1,13 +1,17 @@
 import type { ComponentType, MutableRefObject } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 
-import { ChevronRight, WifiOff } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, WifiOff } from 'lucide-react-native';
 
 import type { TypedTFunction } from '../../i18n';
 import { ChatLandingSuggestionControls } from '../home/ChatLandingSuggestionControls';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
+import { MobileHomeMusicPlayer } from '../home/MobileHomeMusicPlayer';
 import { MobileChatLandingSuggestionRail } from '../home/MobileChatLandingSuggestionRail';
-import type { MobileChatLandingSuggestionItem } from '../home/chatLandingSuggestions';
+import type {
+  MobileChatLandingMusicPreview,
+  MobileChatLandingSuggestionItem,
+} from '../home/chatLandingSuggestions';
 
 type MobileNewChatPageProps = {
   styles: Record<string, any>;
@@ -15,6 +19,9 @@ type MobileNewChatPageProps = {
   windowHeight: number;
   title: string;
   description: string;
+  canCycleAgents: boolean;
+  onSelectPreviousAgent: () => void;
+  onSelectNextAgent: () => void;
   themeStyles: {
     title: Record<string, unknown>;
     subtitle: Record<string, unknown>;
@@ -31,6 +38,8 @@ type MobileNewChatPageProps = {
   onSubmit: () => void;
   VoiceIconComponent: ComponentType<{ size: number; color: string; strokeWidth: number }>;
   suggestionItems: MobileChatLandingSuggestionItem[];
+  musicPreview: MobileChatLandingMusicPreview | null;
+  musicPlaylist?: MobileChatLandingMusicPreview[];
   imageRequestHeaders?: Record<string, string>;
   ignorePressUntilRef: MutableRefObject<number>;
   onRailInteractionStart: () => void;
@@ -58,6 +67,9 @@ export function MobileNewChatPage({
   windowHeight,
   title,
   description,
+  canCycleAgents,
+  onSelectPreviousAgent,
+  onSelectNextAgent,
   themeStyles,
   draft,
   onDraftChange,
@@ -69,6 +81,8 @@ export function MobileNewChatPage({
   onSubmit,
   VoiceIconComponent,
   suggestionItems,
+  musicPreview,
+  musicPlaylist,
   imageRequestHeaders,
   ignorePressUntilRef,
   onRailInteractionStart,
@@ -130,7 +144,41 @@ export function MobileNewChatPage({
       ) : null}
 
       <View style={styles.chatLandingTopSection}>
-        <Text style={[styles.chatLandingTitle, themeStyles.title]}>{title}</Text>
+        <View style={styles.chatLandingTitleRow}>
+          <TouchableOpacity
+            style={[
+              styles.chatLandingAgentSwitchButton,
+              !canCycleAgents && styles.chatLandingAgentSwitchButtonDisabled,
+            ]}
+            onPress={onSelectPreviousAgent}
+            activeOpacity={0.85}
+            disabled={!canCycleAgents}
+            accessibilityRole="button"
+            accessibilityLabel="View previous agent"
+            hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+          >
+            <ChevronLeft size={15} color="#94a3b8" strokeWidth={2.2} />
+          </TouchableOpacity>
+          <View style={styles.chatLandingTitleTextWrap}>
+            <Text style={[styles.chatLandingTitle, themeStyles.title]} numberOfLines={2}>
+              {title}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[
+              styles.chatLandingAgentSwitchButton,
+              !canCycleAgents && styles.chatLandingAgentSwitchButtonDisabled,
+            ]}
+            onPress={onSelectNextAgent}
+            activeOpacity={0.85}
+            disabled={!canCycleAgents}
+            accessibilityRole="button"
+            accessibilityLabel="View next agent"
+            hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+          >
+            <ChevronRight size={15} color="#94a3b8" strokeWidth={2.2} />
+          </TouchableOpacity>
+        </View>
         <Text style={[styles.chatLandingSubtitle, themeStyles.subtitle]}>{description}</Text>
       </View>
 
@@ -160,15 +208,27 @@ export function MobileNewChatPage({
               onNeedMoreItems={onNeedMoreItems}
             />
             {showSuggestionControls ? (
-              <ChatLandingSuggestionControls
-                refreshing={refreshingSuggestions}
-                personalizationRunning={personalizationRunning}
-                personalizeDialogOpen={personalizeDialogOpen}
-                onOpenPersonalizeDialog={onOpenPersonalizeDialog}
-                onClosePersonalizeDialog={onClosePersonalizeDialog}
-                onShuffle={onShuffleSuggestions}
-                onPersonalize={onPersonalizeSuggestions}
-              />
+              <>
+                <ChatLandingSuggestionControls
+                  refreshing={refreshingSuggestions}
+                  personalizationRunning={personalizationRunning}
+                  personalizeDialogOpen={personalizeDialogOpen}
+                  onOpenPersonalizeDialog={onOpenPersonalizeDialog}
+                  onClosePersonalizeDialog={onClosePersonalizeDialog}
+                  onShuffle={onShuffleSuggestions}
+                  onPersonalize={onPersonalizeSuggestions}
+                />
+                {musicPreview ? (
+                  <View style={styles.chatLandingMusicWidgetWrap}>
+                    <MobileHomeMusicPlayer
+                      preview={musicPreview}
+                      playlist={musicPlaylist}
+                      imageRequestHeaders={imageRequestHeaders}
+                      compact
+                    />
+                  </View>
+                ) : null}
+              </>
             ) : null}
           </>
         ) : null}

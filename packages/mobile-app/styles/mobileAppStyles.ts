@@ -859,9 +859,31 @@ export const mobileAppStyles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  chatLandingTitleRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  chatLandingTitleTextWrap: {
+    minWidth: 0,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   chatLandingBottomSection: {
     width: '100%',
     gap: 10,
+  },
+  chatLandingMusicWidgetWrap: {
+    alignSelf: 'flex-end',
+    width: '100%',
+    maxWidth: 214,
+    marginTop: 6,
+    marginRight: 2,
+    position: 'relative',
+    top: 68,
   },
   chatLandingTitle: {
     color: '#f8fafc',
@@ -871,6 +893,19 @@ export const mobileAppStyles = StyleSheet.create({
     letterSpacing: -0.6,
     textAlign: 'center',
     fontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
+  },
+  chatLandingAgentSwitchButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15,23,42,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.08)',
+  },
+  chatLandingAgentSwitchButtonDisabled: {
+    opacity: 0,
   },
   chatLandingSubtitle: {
     color: '#94a3b8',

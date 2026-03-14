@@ -437,12 +437,21 @@ true;
           remoteSessionIdRef.current = storedRemoteSessionId;
           console.log('[auth] Restored remote session ID from legacy storage');
         }
+        const canRestoreCookieBackedSession =
+          Boolean(storedEmail) &&
+          Boolean(storedCsrfToken) &&
+          (storedProvider === 'facebook' || storedProvider === 'x' || storedProvider === 'apple');
+
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
           setAuthError(null);
           setIsRestoringSession(true);
           await refreshAccessToken();
+        } else if (canRestoreCookieBackedSession) {
+          setHasSession(true);
+          setAuthError(null);
+          setIsRestoringSession(false);
         } else {
           setHasSession(false);
           setIsRestoringSession(false);

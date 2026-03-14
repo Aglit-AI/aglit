@@ -17,7 +17,7 @@ export type MobileChatLandingMusicPreview = {
   title: string;
   prompt?: string;
   artist?: string;
-  audioUrl: string;
+  audioUrl?: string;
   albumArtUrl?: string;
 };
 
@@ -105,7 +105,6 @@ type PersonalizedSuggestionBuilderOptions = {
 
 const PERSONALIZED_TASK_BATCH_LIMIT = 4;
 const PERSONALIZED_BACKGROUND_SAMPLE_POOL_LIMIT = 12;
-
 const IMAGE_STYLES: ImageStyleDefinition[] = [
   { id: 'ghibli', label: 'Studio Ghibli', prompt: 'Turn this photo into a Studio Ghibli scene.' },
   {
@@ -648,9 +647,7 @@ const resolveBackgroundPreviewUrl = (
     'thumbnailAssetUrl' | 'originalPhotoAssetUrl' | 'assetUrl'
   >
 ): string | undefined =>
-  normalizePrompt(item.thumbnailAssetUrl) ||
-  normalizePrompt(item.originalPhotoAssetUrl) ||
-  normalizePrompt(item.assetUrl);
+  normalizePrompt(item.assetUrl) || normalizePrompt(item.thumbnailAssetUrl);
 
 const isStrongPersonalizedMusicItem = (item: HomeMusicPersonalization): boolean =>
   Boolean(
@@ -666,8 +663,8 @@ const isStrongPersonalizedBackgroundItem = (item: HomeBackgroundPersonalization)
     normalizePrompt(item.prompt) ||
     normalizePrompt(item.locationLabel) ||
     normalizePrompt(item.specialEventLabel) ||
-    normalizePrompt(item.originalPhotoAssetUrl) ||
-    normalizePrompt(item.originalPhotoFilePath) ||
+    normalizePrompt(item.thumbnailAssetUrl) ||
+    normalizePrompt(item.assetUrl) ||
     item.source === 'generated' ||
     item.source === 'photo_edit' ||
     (normalizePrompt(item.provider) && normalizePrompt(item.provider)?.toLowerCase() !== 'local')

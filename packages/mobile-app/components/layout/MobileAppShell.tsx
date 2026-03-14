@@ -12,6 +12,8 @@ export function MobileAppShell(props: {
   styles: any;
   backgroundSource: any;
   backgroundKey?: string;
+  backgroundMediaType?: 'image' | 'video' | null;
+  backgroundVideoUri?: string | null;
   backgroundLoading?: boolean;
   activeBackgroundDetails?: any;
   windowWidth: number;
@@ -40,6 +42,8 @@ export function MobileAppShell(props: {
     styles,
     backgroundSource,
     backgroundKey,
+    backgroundMediaType,
+    backgroundVideoUri,
     backgroundLoading,
     activeBackgroundDetails,
     windowWidth,
@@ -73,6 +77,8 @@ export function MobileAppShell(props: {
         hasSession={hasSession}
         backgroundSource={backgroundSource}
         backgroundKey={backgroundKey}
+        backgroundMediaType={backgroundMediaType}
+        backgroundVideoUri={backgroundVideoUri}
         backgroundLoading={backgroundLoading}
         activeBackgroundDetails={activeBackgroundDetails}
         windowWidth={windowWidth}

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ImageSourcePropType } from 'react-native';
 import {
+  Animated,
   Image,
   Modal,
   StyleSheet,
@@ -13,6 +14,7 @@ import Svg, { Defs, Line, Pattern, RadialGradient, Rect, Stop } from 'react-nati
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { MapPin, Sparkles, X } from 'lucide-react-native';
+import { WebView } from 'react-native-webview';
 
 import {
   MobileHomeSourceInline,
@@ -36,36 +38,469 @@ type MobileAppBackgroundProps = {
   hasSession: boolean;
   backgroundSource?: ImageSourcePropType | null;
   backgroundKey?: string;
+  backgroundMediaType?: 'image' | 'video' | null;
+  backgroundVideoUri?: string | null;
   backgroundLoading?: boolean;
   activeBackgroundDetails?: ActiveBackgroundDetails | null;
   windowWidth: number;
   windowHeight: number;
 };
 
+const BACKGROUND_LAYER_FADE_DURATION_MS = 220;
+
+const escapeHtmlAttribute = (value: string): string =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
+const escapeHtmlText = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const extractUriFromImageSource = (source?: ImageSourcePropType | null): string | null => {
+  if (!source || Array.isArray(source) || typeof source !== 'object') {
+    return null;
+  }
+  if (!('uri' in source)) {
+    return null;
+  }
+  const candidate = source.uri;
+  return typeof candidate === 'string' && candidate.length > 0 ? candidate : null;
+};
+
+const buildMediaBaseUrl = (uri?: string | null): string | undefined => {
+  if (!uri?.startsWith('file://')) {
+    return undefined;
+  }
+  const lastSlashIndex = uri.lastIndexOf('/');
+  if (lastSlashIndex < 0) {
+    return undefined;
+  }
+  return uri.slice(0, lastSlashIndex + 1);
+};
+
 export function MobileAppBackground({
   hasSession,
   backgroundSource,
   backgroundKey,
+  backgroundMediaType,
+  backgroundVideoUri,
   activeBackgroundDetails,
   windowWidth,
   windowHeight,
 }: MobileAppBackgroundProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [activeMotionLayer, setActiveMotionLayer] = useState<{
+    key: string;
+    html: string;
+    baseUrl?: string;
+  } | null>(null);
+  const [pendingMotionLayer, setPendingMotionLayer] = useState<{
+    key: string;
+    html: string;
+    baseUrl?: string;
+  } | null>(null);
+  const [transitioningMotionLayerKey, setTransitioningMotionLayerKey] = useState<string | null>(
+    null
+  );
+  const motionLayerFadeAnim = useRef(new Animated.Value(1)).current;
   const primarySource = activeBackgroundDetails?.sources?.[0] ?? null;
   const showCaption = Boolean(activeBackgroundDetails?.prompt);
+  const pendingMotionLayerRef = useRef(pendingMotionLayer);
+  pendingMotionLayerRef.current = pendingMotionLayer;
+  const backgroundImageUri = useMemo(
+    () => extractUriFromImageSource(backgroundSource),
+    [backgroundSource]
+  );
+  const mediaUri = backgroundMediaType === 'video' ? backgroundVideoUri : backgroundImageUri;
+  const mediaBaseUrl = useMemo(() => buildMediaBaseUrl(mediaUri), [mediaUri]);
+  const motionBackgroundHtml = useMemo(() => {
+    const isVideo = backgroundMediaType === 'video' && Boolean(backgroundVideoUri);
+    const isImage = backgroundMediaType !== 'video' && Boolean(backgroundImageUri);
+    if (!isVideo && !isImage) {
+      return null;
+    }
+    const activeUri = isVideo ? backgroundVideoUri : backgroundImageUri;
+    if (!activeUri) {
+      return null;
+    }
+    const escapedUri = escapeHtmlAttribute(activeUri);
+    const mediaMarkup = isVideo
+      ? `<video id="background-media" autoplay muted loop playsinline webkit-playsinline preload="auto">
+      <source src="${escapedUri}" type="video/mp4" />
+    </video>`
+      : `<div id="background-media" style="background-image:url(&quot;${escapedUri}&quot;);"></div>`;
+    const mediaStyle = isVideo
+      ? `
+      #background-media {
+        object-fit: cover;
+        object-position: center center;
+      }
+      `
+      : `
+      #background-media {
+        background-position: center center;
+        background-repeat: no-repeat;
+        background-size: cover;
+      }
+      `;
+    const mediaKindLabel = escapeHtmlText(isVideo ? 'video' : 'image');
+    return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <style>
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #020617;
+      }
+      #media-shell {
+        position: absolute;
+        left: -6%;
+        top: -6%;
+        width: 112%;
+        height: 112%;
+        overflow: hidden;
+      }
+      #background-media {
+        position: absolute;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        filter: saturate(1.03) contrast(1.01) brightness(0.96);
+        transform: translate3d(0px, 0px, 0px) scale(1.04);
+        transform-origin: center center;
+        will-change: transform;
+        opacity: 0;
+        transition: opacity 180ms ease;
+      }
+      ${mediaStyle}
+      #media-shell.ready #background-media {
+        opacity: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="media-shell">${mediaMarkup}</div>
+    <script>
+      (function () {
+        var mediaKind = "${mediaKindLabel}";
+        var post = function (message) {
+          try {
+            window.ReactNativeWebView && window.ReactNativeWebView.postMessage(message);
+          } catch (error) {}
+        };
+        var media = document.getElementById('background-media');
+        if (!media) {
+          post('background-media-missing');
+          return;
+        }
+        var mediaShell = document.getElementById('media-shell');
+        var markReady = function () {
+          if (mediaShell) {
+            mediaShell.classList.add('ready');
+          }
+        };
+
+        var targetX = 0;
+        var targetY = 0;
+        var currentX = 0;
+        var currentY = 0;
+        var maxTiltX = 16;
+        var maxTiltY = 12;
+        var sawSensorEvent = false;
+
+        var applyTransform = function () {
+          currentX += (targetX - currentX) * 0.12;
+          currentY += (targetY - currentY) * 0.12;
+          media.style.transform =
+            'translate3d(' + currentX.toFixed(2) + 'px,' + currentY.toFixed(2) + 'px,0) scale(1.04)';
+          window.requestAnimationFrame(applyTransform);
+        };
+        window.requestAnimationFrame(applyTransform);
+
+        var clamp = function (value, limit) {
+          return Math.max(-limit, Math.min(limit, value));
+        };
+
+        var handleOrientation = function (event) {
+          if (typeof event.gamma !== 'number' && typeof event.beta !== 'number') {
+            return;
+          }
+          sawSensorEvent = true;
+          var gamma = typeof event.gamma === 'number' ? clamp(event.gamma, 25) : 0;
+          var beta = typeof event.beta === 'number' ? clamp(event.beta, 25) : 0;
+          targetX = (-gamma / 25) * maxTiltX;
+          targetY = (-beta / 25) * maxTiltY;
+        };
+
+        if (window.DeviceOrientationEvent) {
+          window.addEventListener('deviceorientation', handleOrientation, true);
+          post('background-motion-listener-attached:' + mediaKind);
+          window.setTimeout(function () {
+            post(
+              sawSensorEvent
+                ? 'background-motion-sensor-active:' + mediaKind
+                : 'background-motion-no-sensor-events:' + mediaKind
+            );
+          }, 1400);
+        } else {
+          post('background-motion-unavailable:' + mediaKind);
+        }
+
+        if (mediaKind === 'video') {
+          media.addEventListener('error', function () {
+            post('background-media-error:' + mediaKind);
+          });
+          media.addEventListener('loadedmetadata', function () {
+            post('background-video-loadedmetadata');
+          });
+          media.addEventListener('canplay', function () {
+            markReady();
+            post('background-video-canplay');
+          });
+          media.addEventListener('playing', function () {
+            markReady();
+            post('background-video-playing');
+          });
+          var playAttempt = media.play && media.play();
+          if (playAttempt && typeof playAttempt.catch === 'function') {
+            playAttempt.catch(function () {
+              post('background-video-play-rejected');
+            });
+          } else {
+            post('background-video-play-invoked');
+          }
+        } else {
+          var preloadImage = new Image();
+          preloadImage.onload = function () {
+            markReady();
+            post('background-image-loaded');
+          };
+          preloadImage.onerror = function () {
+            post('background-media-error:' + mediaKind);
+          };
+          preloadImage.src = "${escapedUri}";
+        }
+      })();
+    </script>
+  </body>
+</html>`;
+  }, [backgroundImageUri, backgroundMediaType, backgroundVideoUri]);
+  const nextMotionLayer = useMemo(() => {
+    if (!motionBackgroundHtml) {
+      return null;
+    }
+    return {
+      key: backgroundKey ?? 'background',
+      html: motionBackgroundHtml,
+      ...(mediaBaseUrl ? { baseUrl: mediaBaseUrl } : {}),
+    };
+  }, [backgroundKey, mediaBaseUrl, motionBackgroundHtml]);
+
+  useEffect(() => {
+    if (!nextMotionLayer) {
+      motionLayerFadeAnim.stopAnimation();
+      motionLayerFadeAnim.setValue(1);
+      setTransitioningMotionLayerKey(null);
+      setActiveMotionLayer(null);
+      setPendingMotionLayer(null);
+      return;
+    }
+    setActiveMotionLayer(current => {
+      if (!current) {
+        return nextMotionLayer;
+      }
+      return current;
+    });
+    setPendingMotionLayer(current => {
+      if (activeMotionLayer?.key === nextMotionLayer.key) {
+        return null;
+      }
+      if (!activeMotionLayer) {
+        return null;
+      }
+      if (current?.key === nextMotionLayer.key) {
+        return current;
+      }
+      return nextMotionLayer;
+    });
+  }, [activeMotionLayer, nextMotionLayer]);
+
+  useEffect(
+    () => () => {
+      motionLayerFadeAnim.stopAnimation();
+    },
+    [motionLayerFadeAnim]
+  );
+
+  const handleMotionLayerReady = (layerKey: string) => {
+    const nextLayer = pendingMotionLayerRef.current;
+    if (!nextLayer || nextLayer.key !== layerKey) {
+      return;
+    }
+    motionLayerFadeAnim.stopAnimation();
+    motionLayerFadeAnim.setValue(0);
+    setTransitioningMotionLayerKey(layerKey);
+    Animated.timing(motionLayerFadeAnim, {
+      toValue: 1,
+      duration: BACKGROUND_LAYER_FADE_DURATION_MS,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (!finished) {
+        return;
+      }
+      setActiveMotionLayer(current => {
+        const pendingLayer = pendingMotionLayerRef.current;
+        if (!pendingLayer || pendingLayer.key !== layerKey) {
+          return current;
+        }
+        return pendingLayer;
+      });
+      setPendingMotionLayer(current => (current?.key === layerKey ? null : current));
+      setTransitioningMotionLayerKey(current => (current === layerKey ? null : current));
+      motionLayerFadeAnim.setValue(1);
+    });
+  };
+
+  const renderMotionWebView = (
+    layer: {
+      key: string;
+      html: string;
+      baseUrl?: string;
+    },
+    visibility: 'visible' | 'hidden'
+  ) => (
+    <Animated.View
+      key={`mobile-app-background:${layer.key}`}
+      pointerEvents="none"
+      style={[
+        styles.personalizedBackgroundVideoLayer,
+        visibility === 'visible'
+          ? styles.visibleBackgroundVideoLayer
+          : transitioningMotionLayerKey === layer.key
+            ? { opacity: motionLayerFadeAnim }
+            : styles.hiddenBackgroundVideoLayer,
+      ]}
+    >
+      <WebView
+        source={{
+          html: layer.html,
+          ...(layer.baseUrl ? { baseUrl: layer.baseUrl } : {}),
+        }}
+        style={styles.personalizedBackgroundVideo}
+        originWhitelist={['*']}
+        scrollEnabled={false}
+        bounces={false}
+        javaScriptEnabled
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        allowsFullscreenVideo={false}
+        overScrollMode="never"
+        pointerEvents="none"
+        onLoadStart={() => {
+          console.log('[mobile background] video webview load start', {
+            backgroundKey: layer.key,
+            backgroundImageUri,
+            backgroundVideoUri,
+            visibility,
+          });
+        }}
+        onLoadEnd={() => {
+          console.log('[mobile background] video webview load end', {
+            backgroundKey: layer.key,
+            backgroundImageUri,
+            backgroundVideoUri,
+            visibility,
+          });
+        }}
+        onError={event => {
+          console.warn('[mobile background] video webview error', {
+            backgroundKey: layer.key,
+            backgroundImageUri,
+            backgroundVideoUri,
+            nativeEvent: event.nativeEvent,
+            visibility,
+          });
+        }}
+        onHttpError={event => {
+          console.warn('[mobile background] video webview http error', {
+            backgroundKey: layer.key,
+            backgroundImageUri,
+            backgroundVideoUri,
+            nativeEvent: event.nativeEvent,
+            visibility,
+          });
+        }}
+        onMessage={event => {
+          const message = event.nativeEvent.data;
+          console.log('[mobile background] video webview message', {
+            backgroundKey: layer.key,
+            backgroundImageUri,
+            backgroundVideoUri,
+            message,
+            visibility,
+          });
+          if (
+            visibility === 'hidden' &&
+            (message === 'background-image-loaded' ||
+              message === 'background-video-canplay' ||
+              message === 'background-video-playing')
+          ) {
+            handleMotionLayerReady(layer.key);
+          }
+        }}
+      />
+    </Animated.View>
+  );
+  const renderedMotionLayers = useMemo(() => {
+    const layers: Array<{
+      layer: { key: string; html: string; baseUrl?: string };
+      visibility: 'visible' | 'hidden';
+    }> = [];
+    if (activeMotionLayer) {
+      layers.push({ layer: activeMotionLayer, visibility: 'visible' });
+    }
+    if (pendingMotionLayer && pendingMotionLayer.key !== activeMotionLayer?.key) {
+      layers.push({ layer: pendingMotionLayer, visibility: 'hidden' });
+    }
+    return layers;
+  }, [activeMotionLayer, pendingMotionLayer]);
+
+  if (__DEV__) {
+    console.log('[mobile background] render state', {
+      backgroundKey: backgroundKey ?? 'mobile-app-background',
+      backgroundMediaType: backgroundMediaType ?? null,
+      hasBackgroundSource: Boolean(backgroundSource),
+      backgroundImageUri,
+      backgroundVideoUri,
+    });
+  }
 
   return (
     <>
       <View style={styles.gradientBackground} />
 
-      {hasSession && backgroundSource ? (
+      {hasSession && (backgroundSource || motionBackgroundHtml) ? (
         <View pointerEvents="none" style={styles.personalizedBackgroundLayer}>
-          <Image
-            key={backgroundKey ?? 'mobile-app-background'}
-            source={backgroundSource}
-            style={styles.personalizedBackgroundImage}
-            resizeMode="cover"
-          />
+          {backgroundSource ? (
+            <Image
+              key={backgroundKey ?? 'mobile-app-background'}
+              source={backgroundSource}
+              style={styles.personalizedBackgroundImage}
+              resizeMode="cover"
+            />
+          ) : null}
+          {renderedMotionLayers.map(({ layer, visibility }) =>
+            renderMotionWebView(layer, visibility)
+          )}
           <LinearGradient
             colors={['rgba(2,6,23,0.02)', 'rgba(2,6,23,0.12)', 'rgba(2,6,23,0.42)']}
             locations={[0, 0.52, 1]}
@@ -218,6 +653,20 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     opacity: 0.72,
   },
+  personalizedBackgroundVideo: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'transparent',
+    opacity: 0.8,
+  },
+  personalizedBackgroundVideoLayer: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  visibleBackgroundVideoLayer: {
+    opacity: 1,
+  },
+  hiddenBackgroundVideoLayer: {
+    opacity: 0,
+  },
   gradientBackground: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#020617',
@@ -234,14 +683,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 18,
     right: 88,
-    bottom: 18,
+    bottom: 24,
   },
   captionButton: {
     alignSelf: 'flex-start',
     maxWidth: '100%',
   },
   captionInline: {
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: 8,
   },
   captionText: {

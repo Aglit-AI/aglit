@@ -176,46 +176,9 @@ const getWorkspaceScopeFallback = (workspace: any): string => {
 
 const getPreferredWorkspaceId = (
   options: readonly any[],
-  firstNonEmptyString: (...values: Array<string | null | undefined>) => string | undefined
+  defaultWorkspaceId: string
 ): string => {
-  const preferredMeridianOrganizationOption = options.find(option => {
-    if (option.kind !== 'reference') {
-      return false;
-    }
-    const companyLabel = firstNonEmptyString(option.companyName, option.companyId)?.toLowerCase();
-    const hasOrganizationScope = Boolean(
-      option.organizationName || option.organizationId || option.scopeType === 'organization'
-    );
-    const hasTeamScope = Boolean(option.teamName || option.teamId || option.scopeType === 'team');
-    return companyLabel === 'meridian ai' && hasOrganizationScope && !hasTeamScope;
-  });
-  const preferredTeamOption = options.find(
-    option =>
-      option.kind === 'reference' &&
-      (option.teamName || option.teamId || option.scopeType === 'team')
-  );
-  const preferredCompanyOption = options.find(
-    option =>
-      option.kind === 'reference' &&
-      !(
-        option.teamName ||
-        option.teamId ||
-        option.scopeType === 'team' ||
-        option.organizationName ||
-        option.organizationId ||
-        option.scopeType === 'organization'
-      )
-  );
-  const preferredReferenceOption = options.find(option => option.kind === 'reference');
-
-  return (
-    preferredMeridianOrganizationOption?.id ||
-    preferredTeamOption?.id ||
-    preferredCompanyOption?.id ||
-    preferredReferenceOption?.id ||
-    options[0]?.id ||
-    'default'
-  );
+  return options.find(option => option.id === defaultWorkspaceId)?.id || options[0]?.id || 'default';
 };
 
 export function useMobileChatLandingWorkspaceSelector(props: any) {
@@ -399,8 +362,8 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
   }, [chatLandingAglitOptions]);
 
   const preferredChatLandingAglitId = useMemo(
-    () => getPreferredWorkspaceId(chatLandingAglitOptions, firstNonEmptyString),
-    [chatLandingAglitOptions, firstNonEmptyString]
+    () => getPreferredWorkspaceId(chatLandingAglitOptions, defaultChatLandingAglitId),
+    [chatLandingAglitOptions, defaultChatLandingAglitId]
   );
 
   const selectedChatLandingAglit = useMemo(
