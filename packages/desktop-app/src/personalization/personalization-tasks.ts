@@ -125,8 +125,8 @@ Music contract:
 - Save 3 tracks via p1_system action="update_home_music".
 - Each saved track must include a real local audio filePath, title, and prompt.
 - Prefer custom_web_suno send_message with download enabled; if blocked, use another available music-capable provider.
-- The first saved Suno track must be a sung flash briefing, not an instrumental. It should greet the user by name, say "Hi <name>, this is your briefing for <date>", and reference current top news in the lyrics.
-- The second saved Suno track must be a sung personalized song grounded in the user's tastes/history, not a generic filler prompt.
+- The first saved Suno track must be a sung flash briefing, not an instrumental. It should greet the user by name, say "Hi <name>, this is your briefing for <date>", and reference current top news in the lyrics. You should look up from popular news sources like CNN, NYT, WSJ, etc.
+- The second saved Suno track must be a sung personalized song grounded in the user's tastes/history, not a generic filler prompt. You should look up from the user's liked songs and Spotify playlists and Youtube history.
 - Do not use a throwaway readiness/preflight music prompt. If Suno is used during the music slice, the prompt must already be one of the required final tracks.
 
 Quality + completion:

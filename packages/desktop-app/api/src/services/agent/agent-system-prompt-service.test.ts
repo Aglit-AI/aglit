@@ -42,6 +42,25 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('x_aglit_ai_tool_reason and x_aglit_ai_approval_request must summarize the whole batch');
   });
 
+  it('includes a concrete execute_tools child-shape example from registered tools when possible', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'custom-agent',
+      name: 'Custom Agent',
+      systemPrompt: '',
+      toolIds: ['p1_file', 'mcp__photos-provider__p1_photos'],
+    } as any);
+
+    expect(prompt).toContain('Example child shape using tools you already have registered');
+    expect(prompt).toContain('"x_aglit_ai_tool_reason":"run independent lookups in parallel"');
+    expect(prompt).toContain('"x_aglit_ai_approval_request":"Can I run these parallel lookups?"');
+    expect(prompt).toContain('"toolName":"p1_file"');
+    expect(prompt).toContain('"toolName":"mcp__photos-provider__p1_photos"');
+    expect(prompt).toContain('Every child must be an object with top-level toolName and parameters');
+    expect(prompt).toContain(
+      'Child approval fields are optional when the wrapper approval already covers the batch.'
+    );
+  });
+
   it('includes p1_file guidance only when the agent has p1_file access', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'file-agent',

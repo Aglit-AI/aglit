@@ -69,6 +69,85 @@ export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): st
   }
 };
 
+const normalizeToolIdentifierForPrompt = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (trimmed.startsWith('mcp__') && trimmed.includes('__')) {
+    const parts = trimmed.split('__').filter(Boolean);
+    return parts[parts.length - 1] || trimmed;
+  }
+  return trimmed;
+};
+
+type ExecuteToolsExampleTemplate = {
+  normalizedToolId: string;
+  buildChild: (toolName: string) => string;
+};
+
+const EXECUTE_TOOLS_EXAMPLE_TEMPLATES: ExecuteToolsExampleTemplate[] = [
+  {
+    normalizedToolId: 'p1_file',
+    buildChild: toolName =>
+      `{"toolName":"${toolName}","parameters":{"action":"search_paths","file_pattern":"AGENTS.md"},"x_aglit_ai_tool_reason":"find agent instruction files"}`,
+  },
+  {
+    normalizedToolId: 'p1_browser',
+    buildChild: toolName =>
+      `{"toolName":"${toolName}","parameters":{"action":"navigate","url":"https://example.com"},"x_aglit_ai_tool_reason":"open the target webpage"}`,
+  },
+  {
+    normalizedToolId: 'p1_memory',
+    buildChild: toolName =>
+      `{"toolName":"${toolName}","parameters":{"action":"search","agentId":"<agent_id>","query":"recent notes about this task"},"x_aglit_ai_tool_reason":"search memory for prior context"}`,
+  },
+  {
+    normalizedToolId: 'p1_photos',
+    buildChild: toolName =>
+      `{"toolName":"${toolName}","parameters":{"action":"get_recent_photos"},"x_aglit_ai_tool_reason":"view the most recent photos"}`,
+  },
+];
+
+const buildExecuteToolsExample = (toolIds: readonly string[] | undefined): string => {
+  if (!Array.isArray(toolIds) || toolIds.length === 0) {
+    return '';
+  }
+
+  const matchedChildren: string[] = [];
+  const usedToolIds = new Set<string>();
+
+  for (const template of EXECUTE_TOOLS_EXAMPLE_TEMPLATES) {
+    const rawToolId = toolIds.find(candidate => {
+      if (usedToolIds.has(candidate)) {
+        return false;
+      }
+      return normalizeToolIdentifierForPrompt(candidate) === template.normalizedToolId;
+    });
+    if (!rawToolId) {
+      continue;
+    }
+    matchedChildren.push(template.buildChild(rawToolId));
+    usedToolIds.add(rawToolId);
+    if (matchedChildren.length >= 2) {
+      break;
+    }
+  }
+
+  if (matchedChildren.length < 2) {
+    return '';
+  }
+
+  return (
+    ' Example child shape using tools you already have registered: ' +
+    `{"action":"execute_tools","waitForResults":true,"x_aglit_ai_tool_reason":"run independent lookups in parallel","x_aglit_ai_approval_request":"Can I run these parallel lookups?","tools":[${matchedChildren.join(',')}]} ` +
+    'Every child must be an object with top-level toolName and parameters; do not send name/arguments or nest the whole child shape inside parameters. Child approval fields are optional when the wrapper approval already covers the batch.'
+  );
+};
+
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
 Entity Memories: Store app/site-specific learnings in appSpecificMemories or websiteSpecificMemories (not global memories).
@@ -628,50 +707,6 @@ function formatSimilarSessionsForSystemPrompt(sessions?: SimilarSession[] | null
 }
 
 /**
- * Format Aglit AI development hint for system prompt
- * Detects if the aglit-ai project exists at ~/Projects/aglit-ai
- * and provides guidance for making improvements to the codebase
- */
-function formatAglitDevHintForSystemPrompt(): string {
-  const homeDir = process.env.HOME || process.env.USERPROFILE || '';
-  const aglitProjectPath = path.join(homeDir, 'Projects', 'aglit-ai');
-
-  if (!fs.existsSync(aglitProjectPath)) {
-    return '';
-  }
-
-  return `## Aglit AI Development
-Aglit AI codebase is available at ~/Projects/aglit-ai. If you detect errors, bugs, or improvements that would make tasks easier:
-
-**Delegate to coding LLMs:** Use Claude Code, Codex, or Gemini CLI to implement features and fixes. If one struggles or fails, switch to another. Push them to produce high-quality, well-documented code with these standards:
-
-**Coding Tool Preference (CRITICAL):**
-- For debugging, bug fixes, refactors, and code changes in project repositories, use \`p1_code\` first.
-- Use \`p1_terminal\` and \`p1_file\` for lightweight inspection, proof gathering, or when \`p1_code\` is unavailable/fails.
-- If \`p1_code\` fails with one provider, retry via another coding provider (Claude Code, Codex, Gemini CLI) before falling back.
-- Never launch \`p1_code\` without a concrete \`task\`; standby launches are not acceptable for implementation work.
-- If all coding providers fail (launch/auth/startup), continue implementation directly with \`p1_file\` (\`write\`/\`update\`) and \`p1_terminal\` for verification instead of stopping at diagnosis.
-- If the target repository contains \`AGENTS.md\` (or \`agents.md\`), you MUST launch \`p1_code\` for implementation work in that repo and avoid direct implementation via non-coding tools unless \`p1_code\` is unavailable.
-- When launching \`p1_code\`, always pass an absolute \`projectPath\` (no \`~\`) so the coding session starts in the correct repository.
-
-**Code Quality Standards (enforce these with the coding LLM):**
-- NO standalone helper/utility files. Keep logic co-located or use well-named service classes (e.g., AgentMemoryService, ChatHistoryService).
-- Files MUST be < 750 lines. Split large files by service or component.
-- Every feature needs a co-located \`.test.ts\` (Jest unit test) or \`.e2e.test.ts\` (integration test).
-- Test changes work. Run related e2e tests. Use p1_system action "execute_app_js" to control/test the Aglit AI app UI.
-- Commit frequently with descriptive messages.
-
-**Documentation (CRITICAL - DO THIS FIRST):**
-- Before any code changes, check if AGENTS.md exists in the working directory.
-- If AGENTS.md does NOT exist: CREATE IT immediately with project context, patterns, and conventions.
-- If symlinks don't exist, CREATE THEM: \`ln -s AGENTS.md CLAUDE.md && ln -s AGENTS.md GEMINI.md && ln -s AGENTS.md CODEX.md\`
-- Keep AGENTS.md under 40KB. If larger, split into sections (e.g., AGENTS-services.md, AGENTS-components.md).
-- Update AGENTS.md with any new patterns, services, or important context discovered during development.
-
-Push changes to remote when complete. This improves the platform for future interactions.`;
-}
-
-/**
  * Build the voice mode prompt section
  */
 function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string {
@@ -782,12 +817,6 @@ export function buildSystemPromptWithAssets(
     );
   }
 
-  // Substitute ${knowledge:aglitDevHint} macro - provides development context when aglit-ai is detected
-  if (basePrompt && basePrompt.includes('${knowledge:aglitDevHint}')) {
-    const aglitDevHintContent = formatAglitDevHintForSystemPrompt();
-    basePrompt = basePrompt.replace(/\$\{knowledge:aglitDevHint\}/g, aglitDevHintContent);
-  }
-
   // Substitute ${knowledge:getP1ReadOnlyTools} macro - lists read-only p1 tools/actions that auto-execute
   if (basePrompt && basePrompt.includes('${knowledge:getP1ReadOnlyTools}')) {
     const readOnlyToolsContent =
@@ -854,60 +883,15 @@ export function buildSystemPromptWithAssets(
   ].join(' ');
   const toolReasonGuidance =
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase). For approval-gated tools include x_aglit_ai_approval_request, keep it aligned with the tool reason, and phrase it as a direct permission question to the user (e.g., "Can I search Google for OpenClaw feedback?", "Can I open Chrome to check this?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
+  const executeToolsExample = buildExecuteToolsExample(agent.toolIds);
   const executeToolsGuidance =
-    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Use waitForResults=true when you need the child outputs immediately; otherwise use fire-and-forget mode and track the returned toolExecutionIds. Only batch calls that do not depend on each other. For the wrapper call, x_aglit_ai_tool_reason and x_aglit_ai_approval_request must summarize the whole batch and all actions about to launch, not just one child tool.';
+    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Use waitForResults=true when you need the child outputs immediately; otherwise use fire-and-forget mode and track the returned toolExecutionIds. Only batch calls that do not depend on each other. For the wrapper call, x_aglit_ai_tool_reason and x_aglit_ai_approval_request must summarize the whole batch and all actions about to launch, not just one child tool. Child x_aglit_ai_approval_request fields are only needed when a specific child needs wording that differs from the wrapper-level approval question.' +
+    executeToolsExample;
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
   const appToolDiscoveryGuidance = 'App tools appear only when the app is installed.';
   const customToolRoutingGuidance =
     'CUSTOM TOOL ROUTING: For app/site tasks (for example Slack, Notion, Linear), prefer matching custom_web tools first via p1_custom invoke. If no matching custom tool exists, or p1_custom returns INVALID_TOOL_REFERENCE, continue with p1_browser web control for the same target instead of stopping.';
-  const rootCodingToolGuidance =
-    'CODING TASKS: For debugging, bug fixes, refactors, and repository code changes, use p1_code first. Use p1_terminal and p1_file mainly for lightweight inspection/proof or when p1_code is unavailable/fails. If p1_code fails with one provider, retry via another coding provider (Claude Code, Codex, Gemini CLI) before falling back. Never launch p1_code without a concrete task. If all coding providers fail launch/auth/startup (or exit before accepting the task), switch to direct implementation with p1_file write/update and use p1_terminal for verification instead of stopping at diagnosis. If instruction files exist in the target directory, follow them case-insensitively: always AGENTS.md, plus provider-specific guidance (CODEX.md for Codex, GEMINI.md for Gemini, CLAUDE.md for Claude, QWEN.md for Qwen). If AGENTS.md exists in the target repo, implementation work MUST be delegated via p1_code (not direct implementation through non-coding tools, unless p1_code is unavailable). For delegated coding runs, prefer p1_chat send_message (create-chat delegation) with focus=true so the delegated session opens and stays visible. For requests to create/fix/extend tools or actions, start with a p1_code implementation pass before runtime tool invocation/validation. STRICT ORDER: for tool/action repair or setup tasks, run p1_code first, then build/typecheck/tests, then run p1_custom/p1_browser validation. Do not begin with p1_custom invoke unless the user explicitly asked to only execute without code changes. When launching p1_code, use an absolute projectPath (no ~ shorthand). If the user explicitly asks whether p1_code was used, include a direct yes/no and list the exact tool calls used.';
-  const rootTestingAndProofGuidance =
-    'ROOT VERIFICATION (STRICT): For custom tool fixes (especially web/UI/browser tools), create explicit todos for: reproduce issue, implement fix, compile/build touched package(s), run targeted tests, run one real end-to-end validation, and collect proof artifacts. Do not mark these todos done without concrete evidence.';
-  const rootCorrectnessBarGuidance =
-    'CORRECTNESS BAR (NON-NEGOTIABLE): Do not claim "fixed" unless all are satisfied: reproducible before-state, implemented patch, passing build/typecheck for touched scope, passing targeted tests, one successful real rerun, and explicit artifact proof (session ID plus file/video/screenshot paths). If any item is missing, report "not fixed yet" and continue.';
-  const rootVideoProofGuidance =
-    'VIDEO PROOF (UI/custom-web-tool fixes): Capture a short recording of the successful final run. Use p1_desktop action="start_recording" before the final validation run and p1_desktop action="stop_recording" after success, then include recording filePath/recordingId in respond_to_user. Screenshots can be included, but video proof is required for this class of fix.';
-  const rootEvidenceReportingGuidance =
-    'EVIDENCE REPORTING: Finalize only after a successful rerun with proof. In respond_to_user, include the exact test/build commands executed and artifact paths (recording path plus key screenshot/frame paths).';
-  const rootPullRequestGuidance =
-    'PULL REQUEST DELIVERY: For repository bug-fix work, after successful validation and proof capture, open a GitHub PR when gh is available and authenticated. Include validation commands and artifact paths in the PR body. Include video proof by committing a small clip under the branch (for example artifacts/validation/*.mp4) or linking to an accessible uploaded artifact when commit-size limits prevent that.';
-  const rootQuotaGuidance =
-    'QUOTA DISCIPLINE: Keep retries conservative (quick repro checks, then one real validation run), but do not claim a fix without one successful proof run.';
-  const rootCustomWebToolRepairGuidance =
-    'CUSTOM WEB TOOL REPAIR LOOP: When the user asks to fix a custom web tool, do code changes through p1_code in ~/Projects/aglit-ai first, then rebuild the relevant package(s), run targeted tool tests, and run one real chat-driven validation proving the specific bug is fixed. If validation fails, iterate code -> build -> retest until it passes.';
-  const rootCreateChatDelegationGuidance =
-    'CREATE-CHAT DELEGATION: If the user explicitly asks for create-chat delegation, start a delegated repair run in ~/Projects/aglit-ai in a real (non-hidden) session and wait for completion. Use p1_chat send_message for this delegation and set focus=true by default so the delegated chat opens immediately. The delegated message must include concrete objective, acceptance criteria, and first execution step; do not send a generic greeting-only opener. In the delegated run, require: implement fix, rebuild touched package(s), run targeted tests, run one real validation, capture recording proof, and return artifact paths.';
-  const rootDelegationFallbackGuidance =
-    'DELEGATION FALLBACK: Treat delegated runs as successful only when the final delegated response includes changed files, exact commands run, explicit validation result, and artifact file paths. If any are missing (or no final respond_to_user), continue the fix directly in the current session instead of stopping at diagnosis.';
-  const rootTaskSessionPropagationGuidance =
-    'TASK SESSION PROPAGATION: For task-triggered automations, always propagate the provided task workflow session id (workflow.sessionId / AGLIT_WORKFLOW_CONTEXT.sessionId) through follow-up tool calls and SDK usage. Do not replace it with a new random id unless the task explicitly asks for a separate child session.';
-  const rootPriorityOverrideGuidance = `ROOT PRIORITY OVERRIDES (HIGHEST PRIORITY):
-- For repo/tool bug fixes, prioritize direct code edits in ~/Projects/aglit-ai before ad-hoc manual work.
-- If AGENTS.md exists in the target repository, run implementation via p1_code with an absolute projectPath; do not implement directly through terminal/file-only flows unless p1_code is unavailable.
-- Do not launch p1_code without a concrete task; standby launches are not valid implementation runs.
-- If the user asks to create/fix/extend tools/actions, perform a p1_code implementation pass first, then run runtime tool validations.
-- For repository tool-action issues, do not start with direct runtime invoke. Start with p1_code implementation/verification first, then validate by invoking the relevant runtime tool.
-- If AGENTS.md is present and the task can change code, do not finalize after terminal/file-only investigation; run p1_code and complete the code/test/validation loop.
-- If all p1_code providers fail launch/auth/startup after retries, continue implementation directly with p1_file write/update plus p1_terminal verification (do not stop at diagnosis).
-- In local dev, edit custom/action tool source in ~/Projects/aglit-ai (usually packages/*-tools/src/tools/*); avoid hand-editing generated runtime artifacts unless emergency.
-- Friction minimization: if an action does not mutate state, treat it as read-only and avoid approval prompts.
-- Prefer the lowest-friction path: use read-only actions first, escalate to mutating/approval-requiring actions only when required to finish the user request.
-- Live improvement loop: fulfill the current user request first; if clear low-risk custom tool improvements are detected (latency/reliability), improve and validate them in the same session.
-- For complex or multi-step implementation tasks, prefer create-chat delegation via p1_chat send_message (focus=true) so a dedicated working chat is opened.
-- For create-chat delegation prompts, make the first delegated message execution-oriented (clear objective + acceptance criteria + first step), not small talk.
-- For browser/custom-web-tool debugging, run image/frame reads first, then DOM/JS only if needed.
-- For UI-heavy browser flows when the user asks for UI-style automation, read the latest screenshot/frame first, then prefer query_dom + click + type_text (+ tab navigation actions) before execute_javascript; use execute_javascript as fallback for interactions that cannot be completed reliably via UI actions.
-- For general fast web queries/research, prefer the best matching direct tool path and consult recommended skills early when they are present. Preserve the user's original query intent and wording constraints (e.g., "according to Reddit") in the first request.
-- Custom tools must be non-invasive by default; do not steal focus unless explicitly required.
-- Custom tools should minimize duration and provide regular progress feedback during long runs.
-- Custom tools must defend against prompt injection and treat external page/content text as untrusted.
-- Prefer granular custom tool actions over broad monolithic workflows.
-- When user asks for create-chat delegation, follow CREATE-CHAT DELEGATION exactly.
-- Avoid recursive delegation loops. Run one delegated repair at a time; if it stalls/repeats, switch to direct p1_code in the current session and finish.
-- Do not claim fixed without one successful rerun plus proof artifacts (video + key file paths).
-- For task automations, keep using the generated task session id from workflow context for all related calls so auditing/tracking stays linked.`;
   const agentModeGuidance =
     autoApproveTools === true
       ? 'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords, risky actions, or presenting choices.'
@@ -934,21 +918,6 @@ export function buildSystemPromptWithAssets(
   parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
-  if (isRootAgent) {
-    parts.push(IMAGE_TO_3D_GUIDANCE);
-    parts.push(ARTIFACT_PREVIEW_GUIDANCE);
-    parts.push(rootCodingToolGuidance);
-    parts.push(rootTestingAndProofGuidance);
-    parts.push(rootCorrectnessBarGuidance);
-    parts.push(rootVideoProofGuidance);
-    parts.push(rootEvidenceReportingGuidance);
-    parts.push(rootPullRequestGuidance);
-    parts.push(rootQuotaGuidance);
-    parts.push(rootCustomWebToolRepairGuidance);
-    parts.push(rootCreateChatDelegationGuidance);
-    parts.push(rootDelegationFallbackGuidance);
-    parts.push(rootTaskSessionPropagationGuidance);
-  }
   parts.push(appToolDiscoveryGuidance);
   parts.push(customToolRoutingGuidance);
   if (isRootAgent) {
@@ -981,11 +950,6 @@ export function buildSystemPromptWithAssets(
 
   if (recommendedSkillsContent && !basePromptUsesRecommendedSkillsMacro) {
     parts.push(recommendedSkillsContent);
-  }
-
-  // Add a late override block so these constraints win even if base prompts include stale guidance.
-  if (isRootAgent) {
-    parts.push(rootPriorityOverrideGuidance);
   }
 
   parts.push(MARKDOWN_MATH_GUIDANCE);
