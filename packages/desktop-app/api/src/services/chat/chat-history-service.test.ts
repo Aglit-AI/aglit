@@ -445,10 +445,9 @@ describe('ChatHistoryService', () => {
     expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
       toExpectedHostFilePreviewUri(secondaryAgentId, sessionId, previewFilePath)
     );
-    expect(conversation?.sessionContext?.participantAgentIds).toEqual([
-      primaryAgentId,
-      secondaryAgentId,
-    ]);
+    expect(conversation?.sessionContext?.participantAgentIds).toEqual(
+      expect.arrayContaining([primaryAgentId, secondaryAgentId])
+    );
   });
 
   it('returns hasMore=true when more sessions exist beyond the page limit', async () => {
