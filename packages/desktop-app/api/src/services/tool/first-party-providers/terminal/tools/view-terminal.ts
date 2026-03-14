@@ -6,7 +6,6 @@ import type {
 } from '../../../../core/terminal/terminal-automation-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tool-response-size';
 import type { TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import { sanitizeTerminalPreview } from '../terminal-output-service';
@@ -26,27 +25,6 @@ interface ExtendedToolContext extends ToolExecutionContext {
   osaTerminalProvider?: DesktopAutomationTerminalProvider;
   isOsaTerminal?: boolean;
 }
-
-/**
- * Get the max terminal output size from context or use default.
- * Returns Infinity if null (no limit).
- */
-const getMaxTerminalOutputChars = (context?: ToolExecutionContext): number => {
-  if (context?.maxToolResponseSize === null) {
-    return Infinity;
-  }
-  return context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE;
-};
-
-/**
- * Format the max output size as a human-readable label.
- */
-const formatMaxOutputLabel = (maxChars: number): string => {
-  if (maxChars === Infinity) {
-    return 'unlimited';
-  }
-  return maxChars >= 1024 ? `${Math.round(maxChars / 1024)}KB` : `${maxChars} chars`;
-};
 
 const formatTerminalEvent = (event: TerminalEvent): string | null => {
   if (!event || !event.text) {
@@ -495,12 +473,7 @@ The headless stream remains the source of truth. Please recreate the session wit
         (sanitizedBacklog.includes('\n') || sanitizedBacklog.length > 120);
 
       if (backlogHasMeaningfulOutput) {
-        const maxChars = getMaxTerminalOutputChars(context);
-        const terminalBuffer =
-          sanitizedBacklog.length > maxChars
-            ? '...\n' + sanitizedBacklog.slice(-maxChars)
-            : sanitizedBacklog;
-        const isTruncated = sanitizedBacklog.length > maxChars;
+        const terminalBuffer = sanitizedBacklog;
 
         session.lastDeliveredEventIndex = events.length;
         session.lastDeliveredCommandIndex = history.length;
@@ -515,9 +488,7 @@ The headless stream remains the source of truth. Please recreate the session wit
 Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
 Working Directory: \`${formatWorkingDirectoryForDisplay(session.workingDirectory)}\`
 
-The live command history was unavailable, so the persisted backlog has been replayed instead${
-                isTruncated ? ` (last ${formatMaxOutputLabel(maxChars)}).` : '.'
-              }
+The live command history was unavailable, so the persisted backlog has been replayed instead.
 
 \`\`\`
 ${terminalBuffer || '(terminal is empty)'}
@@ -536,7 +507,6 @@ _Source: persisted backlog_
             bufferEntries: 0,
             eventCount: events.length,
             bufferSize: sanitizedBacklog.length,
-            truncated: isTruncated,
             bufferSource: 'backlog',
             delta: false,
             newBytes: terminalBuffer.length,
@@ -641,13 +611,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
     session.lastViewTimestamp = viewTimestamp;
 
     const fullTerminalBuffer = newSegments.join('\n').trimEnd();
-    const maxChars = getMaxTerminalOutputChars(context);
-    const terminalBuffer =
-      fullTerminalBuffer.length > maxChars
-        ? '...\n' + fullTerminalBuffer.slice(-maxChars)
-        : fullTerminalBuffer;
-
-    const isTruncated = fullTerminalBuffer.length > maxChars;
+    const terminalBuffer = fullTerminalBuffer;
 
     // Determine if a command is still running (no prompt returned yet)
     const isProcessRunning = !!session.activeCommandEntryId;
@@ -668,7 +632,6 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
       terminalTitle: session.terminalTitle || null,
       // Output info
       output: terminalBuffer || '',
-      outputTruncated: isTruncated,
       outputSource: bufferSource,
       isDelta: !isFirstView,
       bufferEntries: history.length,
@@ -718,7 +681,6 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
         bufferEntries: history.length,
         eventCount: events.length,
         bufferSize: fullTerminalBuffer.length,
-        truncated: isTruncated,
         bufferSource,
         delta: !isFirstView,
         newBytes: terminalBuffer.length,
@@ -852,11 +814,7 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
 
     const content = readResult.content || '';
     const lineCount = readResult.lineCount || content.split('\n').length;
-
-    // Truncate if too long - use configurable limit from context
-    const maxChars = getMaxTerminalOutputChars(context);
-    const isTruncated = content.length > maxChars;
-    const displayContent = isTruncated ? '...\n' + content.slice(-maxChars) : content;
+    const displayContent = content;
 
     const successResult: CallToolResult = {
       content: [
@@ -867,7 +825,7 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
 **App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
 **Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.windowId}\`
 
-**Terminal Content**${isTruncated ? ` (last ${formatMaxOutputLabel(maxChars)})` : ''} _(${lineCount} lines)_:
+**Terminal Content** _(${lineCount} lines)_:
 
 \`\`\`
 ${displayContent || '(terminal is empty)'}
@@ -884,7 +842,6 @@ ${displayContent || '(terminal is empty)'}
         terminalApp: sessionInfo.terminalApp,
         windowTitle: sessionInfo.title,
         lineCount,
-        truncated: isTruncated,
         contentSize: content.length,
         action: 'list',
         reason,

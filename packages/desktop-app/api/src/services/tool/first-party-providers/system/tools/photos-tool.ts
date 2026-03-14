@@ -232,11 +232,11 @@ export class PhotosTool extends BaseTool {
     switch (action) {
       case 'get_recent_photos': {
         const limit = this.parsePositiveInteger(args?.limit);
-        return limit ? `Get recent photos (last ${limit})` : 'Get recent photos';
+        return limit ? `View recent photos (last ${limit})` : 'View recent photos';
       }
       case 'get_random_photos':
       case 'get_random_photos_thumbnails':
-        return 'Get photos';
+        return 'View random photos';
       case 'search':
       case 'search_photos': {
         const query = this.pickNonEmptyString(args?.query);

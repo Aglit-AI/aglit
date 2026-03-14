@@ -452,23 +452,17 @@ export class ChatHistoryService {
       includeHidden = false,
     } = query;
 
-    // Scan all sessions and deduplicate by session ID using latest activity
+    // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
-    const sessionMetadata = await this.scanAllSessions(agentId, includeHidden);
+    const sessionMetadataGroups = await this.collectRecentSessionMetadataGroups(agentId, includeHidden);
     const scanTime = Date.now() - startScan;
 
-    const dedupedMetadata = new Map<string, SessionMetadata>();
-    for (const metadata of sessionMetadata) {
-      const existing = dedupedMetadata.get(metadata.sessionId);
-      if (!existing || metadata.lastActivity > existing.lastActivity) {
-        dedupedMetadata.set(metadata.sessionId, metadata);
-      }
-    }
-
     // Sort metadata by file mtime first (fast), then reconstruct limited set
-    const orderedMetadata = Array.from(dedupedMetadata.values()).sort((a, b) => {
-      const aValue = sortBy === 'startTime' ? a.createdAt : a.lastActivity;
-      const bValue = sortBy === 'startTime' ? b.createdAt : b.lastActivity;
+    const orderedMetadataGroups = sessionMetadataGroups.sort((leftGroup, rightGroup) => {
+      const left = this.pickPrimaryMetadataForRecentGroup(leftGroup, agentId);
+      const right = this.pickPrimaryMetadataForRecentGroup(rightGroup, agentId);
+      const aValue = sortBy === 'startTime' ? left.createdAt : left.lastActivity;
+      const bValue = sortBy === 'startTime' ? right.createdAt : right.lastActivity;
       const comparison = aValue.getTime() - bValue.getTime();
       return sortOrder === 'asc' ? comparison : -comparison;
     });
@@ -483,22 +477,27 @@ export class ChatHistoryService {
 
     for (
       let i = 0;
-      i < orderedMetadata.length &&
+      i < orderedMetadataGroups.length &&
       matchedConversationCount < targetMatchCount;
       i += PARALLEL_BATCH_SIZE
     ) {
-      const batch = orderedMetadata.slice(i, i + PARALLEL_BATCH_SIZE);
+      const batch = orderedMetadataGroups.slice(i, i + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
-        batch.map(async metadata => {
+        batch.map(async metadataGroup => {
+          const preferredAgentId = (
+            agentId ?? this.pickPrimaryMetadataForRecentGroup(metadataGroup, agentId).agentId
+          ).trim();
           try {
-            return await this.reconstructConversation(metadata, {
+            return await this.reconstructConversationGroup(metadataGroup, preferredAgentId, {
               includeMessages,
               includeToolExecutions,
               includeFullToolData: includeToolExecutions,
             });
           } catch (error) {
             console.warn(
-              `⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${metadata.sessionId}:`,
+              `⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${
+                metadataGroup[0]?.sessionId ?? 'unknown'
+              }:`,
               error
             );
             return null;
@@ -548,11 +547,117 @@ export class ChatHistoryService {
 
     return {
       conversations,
-      totalCount: dedupedMetadata.size,
+      totalCount: sessionMetadataGroups.length,
       hasMore,
-      scannedPaths: sessionMetadata.map(s => s.sessionPath),
+      scannedPaths: sessionMetadataGroups.flatMap(group => group.map(metadata => metadata.sessionPath)),
       lastScanTime: this.lastScanTime,
     };
+  }
+
+  private pickPrimaryMetadataForRecentGroup(
+    metadataGroup: SessionMetadata[],
+    requestedAgentId?: string
+  ): SessionMetadata {
+    const normalizedRequestedAgentId = requestedAgentId?.trim();
+    if (normalizedRequestedAgentId) {
+      const requestedMatch = metadataGroup.find(
+        metadata => metadata.agentId === normalizedRequestedAgentId
+      );
+      if (requestedMatch) {
+        return requestedMatch;
+      }
+    }
+
+    return (
+      metadataGroup
+        .slice()
+        .sort((left, right) => right.lastActivity.getTime() - left.lastActivity.getTime())[0] ??
+      metadataGroup[0]
+    );
+  }
+
+  private async collectRecentSessionMetadataGroups(
+    requestedAgentId?: string,
+    includeHidden: boolean = false
+  ): Promise<SessionMetadata[][]> {
+    const baseMetadata = await this.scanAllSessions(requestedAgentId, includeHidden);
+    const metadataGroups = new Map<string, SessionMetadata[]>();
+
+    const addMetadata = (metadata: SessionMetadata) => {
+      const existing = metadataGroups.get(metadata.sessionId) ?? [];
+      const existingIndex = existing.findIndex(item => item.agentId === metadata.agentId);
+      if (existingIndex >= 0) {
+        existing[existingIndex] = metadata;
+      } else {
+        existing.push(metadata);
+      }
+      metadataGroups.set(metadata.sessionId, existing);
+    };
+
+    baseMetadata.forEach(addMetadata);
+
+    if (requestedAgentId) {
+      const agentsPath = this.storageManager.getFullFilePath(['agents']);
+      let discoveredAgentIds: string[] = [];
+      try {
+        const entries = await fsPromises.readdir(agentsPath, { withFileTypes: true });
+        discoveredAgentIds = entries
+          .filter(entry => entry.isDirectory())
+          .filter(entry => includeHidden || !isHiddenAgentId(entry.name))
+          .map(entry => entry.name)
+          .sort((left, right) => left.localeCompare(right));
+      } catch {
+        discoveredAgentIds = [];
+      }
+
+      const orderedCandidateAgentIds = [
+        requestedAgentId,
+        ...(requestedAgentId === ROOT_AGENT_ID ? [] : [ROOT_AGENT_ID]),
+        ...discoveredAgentIds.filter(
+          candidateAgentId =>
+            candidateAgentId !== requestedAgentId && candidateAgentId !== ROOT_AGENT_ID
+        ),
+      ];
+
+      for (const metadata of baseMetadata) {
+        for (const candidateAgentId of orderedCandidateAgentIds) {
+          if (candidateAgentId === metadata.agentId) {
+            continue;
+          }
+          if (
+            metadataGroups
+              .get(metadata.sessionId)
+              ?.some(existing => existing.agentId === candidateAgentId)
+          ) {
+            continue;
+          }
+          const candidateSessionPath = this.storageManager.getFullFilePath([
+            'agents',
+            candidateAgentId,
+            'sessions',
+            metadata.sessionId,
+          ]);
+          if (!fs.existsSync(candidateSessionPath)) {
+            continue;
+          }
+          try {
+            const candidateMetadata = await this.parseSessionMetadataAsync(
+              candidateSessionPath,
+              candidateAgentId,
+              metadata.sessionId
+            );
+            addMetadata(candidateMetadata);
+          } catch (error) {
+            console.warn(
+              `⚠️  [SessionHistoryService] Failed to parse cross-agent metadata for session ${metadata.sessionId}:`,
+              error
+            );
+          }
+        }
+      }
+    }
+
+    return Array.from(metadataGroups.values());
   }
 
   private hasRealUserMessageForRecents(conversation: SessionConversation): boolean {
@@ -739,6 +844,14 @@ export class ChatHistoryService {
       (left, right) => left.timestamp.getTime() - right.timestamp.getTime()
     );
 
+    const mergedSessionContext = this.mergeSessionContextAcrossAgents(
+      primaryConversation,
+      conversations,
+      mergedMessages,
+      mergedToolExecutions,
+      pausedAction
+    );
+
     return {
       ...primaryConversation,
       agentId: primaryConversation.agentId || requestedAgentId,
@@ -746,12 +859,233 @@ export class ChatHistoryService {
       messages: mergedMessages,
       toolExecutions: mergedToolExecutions,
       pausedAction,
+      sessionContext: mergedSessionContext,
       ...(Object.keys(mergedLiveStreamSnapshots).length > 0
         ? { liveStreamSnapshots: mergedLiveStreamSnapshots }
         : {}),
       ...(followUpSuggestions ? { followUpSuggestions } : {}),
       ...(bugs ? { bugs } : {}),
     };
+  }
+
+  private mergeSessionContextAcrossAgents(
+    primaryConversation: SessionConversation,
+    conversations: SessionConversation[],
+    mergedMessages: SessionMessage[],
+    mergedToolExecutions: ToolExecutionRecord[],
+    pausedAction: SessionConversation['pausedAction']
+  ): SessionConversation['sessionContext'] {
+    const primaryContext = {
+      ...(primaryConversation.sessionContext ?? {}),
+    } as SessionConversation['sessionContext'] & Record<string, unknown>;
+
+    const participantAgentIds: string[] = [];
+    const participantAgentNames: string[] = [];
+    const seenAgentIds = new Set<string>();
+    let mergedLastMessageActivity: number | undefined;
+    let aggregatedTotalMessages = 0;
+    let hasAggregatedTotalMessages = false;
+    let aggregatedLoadedMessageCount = 0;
+    let hasAggregatedLoadedMessageCount = false;
+    let aggregatedTotalToolCalls = 0;
+    let hasAggregatedTotalToolCalls = false;
+    let aggregatedLoadedToolExecutionCount = 0;
+    let hasAggregatedLoadedToolExecutionCount = false;
+    let aggregatedHasOlderMessages = false;
+    let aggregatedHasOlderToolExecutions = false;
+    let aggregatedNextMessageOffset = 0;
+    let aggregatedNextToolExecutionOffset = 0;
+    let aggregatedHasError = false;
+    let aggregatedHasPendingApproval = Boolean(pausedAction);
+    let bestPreviewFramePath: string | undefined;
+    let bestPreviewPriority = Number.NEGATIVE_INFINITY;
+    let bestPreviewLatestMessage: string | undefined;
+    let bestPreviewLatestKind: string | undefined;
+    let bestPreviewLatestIsReasoning: boolean | undefined;
+
+    for (const conversation of conversations) {
+      if (conversation.agentId && !seenAgentIds.has(conversation.agentId)) {
+        seenAgentIds.add(conversation.agentId);
+        participantAgentIds.push(conversation.agentId);
+        participantAgentNames.push(conversation.agentName);
+      }
+
+      const context =
+        conversation.sessionContext && typeof conversation.sessionContext === 'object'
+          ? (conversation.sessionContext as Record<string, unknown>)
+          : undefined;
+      const lastMessageActivity =
+        typeof context?.lastMessageActivity === 'number' && Number.isFinite(context.lastMessageActivity)
+          ? context.lastMessageActivity
+          : undefined;
+      if (
+        typeof lastMessageActivity === 'number' &&
+        (mergedLastMessageActivity === undefined || lastMessageActivity > mergedLastMessageActivity)
+      ) {
+        mergedLastMessageActivity = lastMessageActivity;
+      }
+      if (typeof context?.totalMessages === 'number' && Number.isFinite(context.totalMessages)) {
+        aggregatedTotalMessages += context.totalMessages;
+        hasAggregatedTotalMessages = true;
+      }
+      if (
+        typeof context?.loadedMessageCount === 'number' &&
+        Number.isFinite(context.loadedMessageCount)
+      ) {
+        aggregatedLoadedMessageCount += context.loadedMessageCount;
+        hasAggregatedLoadedMessageCount = true;
+      }
+      if (typeof context?.totalToolCalls === 'number' && Number.isFinite(context.totalToolCalls)) {
+        aggregatedTotalToolCalls += context.totalToolCalls;
+        hasAggregatedTotalToolCalls = true;
+      }
+      if (
+        typeof context?.loadedToolExecutionCount === 'number' &&
+        Number.isFinite(context.loadedToolExecutionCount)
+      ) {
+        aggregatedLoadedToolExecutionCount += context.loadedToolExecutionCount;
+        hasAggregatedLoadedToolExecutionCount = true;
+      }
+      if (context?.hasOlderMessages === true) {
+        aggregatedHasOlderMessages = true;
+      }
+      if (context?.hasOlderToolExecutions === true) {
+        aggregatedHasOlderToolExecutions = true;
+      }
+      if (
+        typeof context?.nextMessageOffset === 'number' &&
+        Number.isFinite(context.nextMessageOffset)
+      ) {
+        aggregatedNextMessageOffset = Math.max(aggregatedNextMessageOffset, context.nextMessageOffset);
+      }
+      if (
+        typeof context?.nextToolExecutionOffset === 'number' &&
+        Number.isFinite(context.nextToolExecutionOffset)
+      ) {
+        aggregatedNextToolExecutionOffset = Math.max(
+          aggregatedNextToolExecutionOffset,
+          context.nextToolExecutionOffset
+        );
+      }
+      if (context?.hasError === true) {
+        aggregatedHasError = true;
+      }
+      if (context?.hasPendingApproval === true) {
+        aggregatedHasPendingApproval = true;
+      }
+
+      const previewFramePath =
+        typeof context?.recentPreviewFramePath === 'string' &&
+        context.recentPreviewFramePath.trim().length > 0
+          ? context.recentPreviewFramePath.trim()
+          : undefined;
+      if (previewFramePath) {
+        const previewPriority = lastMessageActivity ?? conversation.lastActivity.getTime();
+        if (previewPriority >= bestPreviewPriority) {
+          bestPreviewPriority = previewPriority;
+          bestPreviewFramePath = previewFramePath;
+          bestPreviewLatestMessage =
+            typeof context?.recentPreviewLatestMessage === 'string' &&
+            context.recentPreviewLatestMessage.trim().length > 0
+              ? context.recentPreviewLatestMessage.trim()
+              : bestPreviewLatestMessage;
+          bestPreviewLatestKind =
+            typeof context?.recentPreviewLatestKind === 'string' &&
+            context.recentPreviewLatestKind.trim().length > 0
+              ? context.recentPreviewLatestKind.trim()
+              : bestPreviewLatestKind;
+          bestPreviewLatestIsReasoning =
+            typeof context?.recentPreviewLatestIsReasoning === 'boolean'
+              ? context.recentPreviewLatestIsReasoning
+              : bestPreviewLatestIsReasoning;
+        }
+      }
+    }
+
+    return {
+      ...primaryContext,
+      totalMessages:
+        mergedMessages.length > 0
+          ? mergedMessages.length
+          : hasAggregatedTotalMessages
+            ? aggregatedTotalMessages
+            : primaryContext.totalMessages,
+      loadedMessageCount:
+        mergedMessages.length > 0
+          ? mergedMessages.length
+          : hasAggregatedLoadedMessageCount
+            ? aggregatedLoadedMessageCount
+            : primaryContext.loadedMessageCount,
+      hasOlderMessages: aggregatedHasOlderMessages || primaryContext.hasOlderMessages === true,
+      nextMessageOffset: Math.max(
+        aggregatedNextMessageOffset,
+        typeof primaryContext.nextMessageOffset === 'number' ? primaryContext.nextMessageOffset : 0
+      ),
+      totalToolCalls:
+        mergedToolExecutions.length > 0
+          ? mergedToolExecutions.length
+          : hasAggregatedTotalToolCalls
+            ? aggregatedTotalToolCalls
+            : primaryContext.totalToolCalls,
+      loadedToolExecutionCount:
+        mergedToolExecutions.length > 0
+          ? mergedToolExecutions.length
+          : hasAggregatedLoadedToolExecutionCount
+            ? aggregatedLoadedToolExecutionCount
+            : primaryContext.loadedToolExecutionCount,
+      hasOlderToolExecutions:
+        aggregatedHasOlderToolExecutions || primaryContext.hasOlderToolExecutions === true,
+      nextToolExecutionOffset: Math.max(
+        aggregatedNextToolExecutionOffset,
+        typeof primaryContext.nextToolExecutionOffset === 'number'
+          ? primaryContext.nextToolExecutionOffset
+          : 0
+      ),
+      hasError:
+        aggregatedHasError ||
+        mergedToolExecutions.some(toolExecution => toolExecution.isError) ||
+        primaryContext.hasError === true,
+      hasPendingApproval: aggregatedHasPendingApproval,
+      ...(mergedLastMessageActivity !== undefined
+        ? { lastMessageActivity: mergedLastMessageActivity }
+        : {}),
+      ...(bestPreviewFramePath ? { recentPreviewFramePath: bestPreviewFramePath } : {}),
+      ...(bestPreviewLatestMessage ? { recentPreviewLatestMessage: bestPreviewLatestMessage } : {}),
+      ...(bestPreviewLatestKind ? { recentPreviewLatestKind: bestPreviewLatestKind } : {}),
+      ...(typeof bestPreviewLatestIsReasoning === 'boolean'
+        ? { recentPreviewLatestIsReasoning: bestPreviewLatestIsReasoning }
+        : {}),
+      ...(participantAgentIds.length > 0 ? { participantAgentIds } : {}),
+      ...(participantAgentNames.length > 0 ? { participantAgentNames } : {}),
+    };
+  }
+
+  private async reconstructConversationGroup(
+    metadataGroup: SessionMetadata[],
+    requestedAgentId: string,
+    options: ConversationHydrationOptions
+  ): Promise<SessionConversation | null> {
+    if (metadataGroup.length === 0) {
+      return null;
+    }
+    if (metadataGroup.length === 1) {
+      return this.reconstructConversation(metadataGroup[0], options);
+    }
+
+    const conversations = await Promise.all(
+      metadataGroup.map(metadata => this.reconstructConversation(metadata, options))
+    );
+    const mergedConversation = this.mergeConversationsAcrossAgents(
+      requestedAgentId,
+      conversations.filter((conversation): conversation is SessionConversation => Boolean(conversation))
+    );
+    if (!mergedConversation) {
+      return null;
+    }
+    return this.projectConversationForOptions(mergedConversation, options, {
+      totalMessages: mergedConversation.messages.length,
+      totalToolExecutions: mergedConversation.toolExecutions.length,
+    });
   }
 
   /**
@@ -1556,13 +1890,30 @@ export class ChatHistoryService {
                   ).trim()
                 : undefined;
             const displayName = resolveDisplayName(execution.displayName, metadata?.displayName);
+            const actionLabel =
+              metadata && typeof metadata.actionLabel === 'string'
+                ? metadata.actionLabel.trim() || undefined
+                : undefined;
+            const appIcon =
+              metadata && typeof metadata.appIcon === 'string'
+                ? metadata.appIcon.trim() || undefined
+                : undefined;
             const pausedTool: SessionPausedAction['tool'] = {
-              name: execution.toolName,
+              name: resolvedId || execution.toolName || 'Tool',
               resolvedId,
               arguments: execution.arguments || {},
             };
             if (displayName) {
               pausedTool.displayName = displayName;
+            }
+            const pausedToolMetadata: Record<string, unknown> = {
+              ...(displayName ? { displayName } : {}),
+              ...(resolvedId ? { resolvedToolId: resolvedId } : {}),
+              ...(actionLabel ? { actionLabel } : {}),
+              ...(appIcon ? { appIcon } : {}),
+            };
+            if (Object.keys(pausedToolMetadata).length > 0) {
+              pausedTool.metadata = pausedToolMetadata;
             }
             pausedAction = {
               id: execution.id,
@@ -1574,6 +1925,7 @@ export class ChatHistoryService {
               tool: pausedTool,
               message,
               approvalRequest: approvalRequest || undefined,
+              ...(appIcon ? { appIcon } : {}),
             };
             break;
           }
@@ -1667,6 +2019,11 @@ ${toolsList}
     const channel =
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
+    const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+    const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
+      liveStreamSnapshots,
+      sessionPath
+    );
     const sessionContext = {
       totalMessages,
       loadedMessageCount: messages.length,
@@ -1693,11 +2050,10 @@ ${toolsList}
       ...(lastDialogKind ? { lastDialogKind } : {}),
       ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
       ...(lastMessageActivityMs !== null ? { lastMessageActivity: lastMessageActivityMs } : {}),
+      ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
       ...(effectiveHiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
       ...(effectiveAwaitingUserMessage ? { awaitingUserMessage: true } : {}),
     };
-
-    const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
     const finalizationMetadata = this.extractFinalizationMetadata(messages);
 
     const conversation: SessionConversation = {

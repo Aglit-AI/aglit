@@ -162,6 +162,7 @@ p1_agent:
       - $ref: ./list_api_keys.yaml#/$defs/P1AgentListApiKeysInput
       - $ref: ./delete_api_key.yaml#/$defs/P1AgentDeleteApiKeyInput
       - $ref: ./get_memories.yaml#/$defs/P1AgentGetMemoriesInput
+      - $ref: ./view_other_agent_memories.yaml#/$defs/P1AgentViewOtherAgentMemoriesInput
       - $ref: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesInput
       - $ref: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesInput
       - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
@@ -203,6 +204,7 @@ p1_agent:
         list_api_keys: ./list_api_keys.yaml#/$defs/P1AgentListApiKeysInput
         delete_api_key: ./delete_api_key.yaml#/$defs/P1AgentDeleteApiKeyInput
         get_memories: ./get_memories.yaml#/$defs/P1AgentGetMemoriesInput
+        view_other_agent_memories: ./view_other_agent_memories.yaml#/$defs/P1AgentViewOtherAgentMemoriesInput
         update_memories: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesInput
         clear_memories: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesInput
         get_skills: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
@@ -1203,6 +1205,7 @@ p1_agent:
       - $ref: ./delete_api_key.yaml#/$defs/P1AgentDeleteApiKeyOutput
       - $ref: ./list_api_keys.yaml#/$defs/P1AgentListApiKeysOutput
       - $ref: ./get_memories.yaml#/$defs/P1AgentGetMemoriesOutput
+      - $ref: ./view_other_agent_memories.yaml#/$defs/P1AgentViewOtherAgentMemoriesOutput
       - $ref: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesOutput
       - $ref: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesOutput
       - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsOutput

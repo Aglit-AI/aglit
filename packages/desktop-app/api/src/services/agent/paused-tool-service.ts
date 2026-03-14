@@ -36,6 +36,7 @@ export interface PendingApprovalEntry {
   tabName?: string;
   windowName?: string;
   appIcon?: string | null;
+  actionLabel?: string | null;
   pausedType?: PausedActionType;
   manualActions?: ManualActionChoice[];
   chosenActionId?: string;

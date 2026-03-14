@@ -29,6 +29,19 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('phrase it as a direct permission question to the user');
   });
 
+  it('instructs agents to use execute_tools for independent parallel work with aggregate wrapper summaries', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'custom-agent',
+      name: 'Custom Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('PARALLEL TOOL BATCHING');
+    expect(prompt).toContain('p1_system action="execute_tools" is available to you');
+    expect(prompt).toContain('x_aglit_ai_tool_reason and x_aglit_ai_approval_request must summarize the whole batch');
+  });
+
   it('includes p1_file guidance only when the agent has p1_file access', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'file-agent',

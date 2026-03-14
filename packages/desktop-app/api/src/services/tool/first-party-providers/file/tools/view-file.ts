@@ -221,7 +221,6 @@ export class ViewFileTool {
         }
 
         const contentLength = extractedText.length;
-        const isTruncated = false;
         const finalDisplayContent = extractedText;
 
         return {
@@ -239,7 +238,6 @@ export class ViewFileTool {
             action: 'file_view',
             isPdf: true,
             pageCount: extraction.pageCount,
-            isTruncated,
             contentLength,
             mimeType,
             sessionReadPath,
@@ -256,7 +254,6 @@ export class ViewFileTool {
                 pageCount: extraction.pageCount,
                 fileSize: stats.size,
                 contentLength,
-                isTruncated,
                 displayLength: contentLength,
                 sessionReadPath,
                 sessionReadLinkType,
@@ -458,7 +455,6 @@ export class ViewFileTool {
       }
 
       const contentLength = displayContent.length;
-      const isTruncated = false;
       const finalDisplayContent = displayContent;
 
       const formatHint = inferTextFormatFromPath(absolutePath);
@@ -476,7 +472,6 @@ export class ViewFileTool {
           windowId,
           filePath: absolutePath,
           action: 'file_view',
-          isTruncated,
           contentLength,
           sessionReadPath,
           sessionReadLinkType,
@@ -497,7 +492,6 @@ export class ViewFileTool {
               operation: 'file_view',
               suppressLiveStreamRender: true,
               contentLength,
-              isTruncated,
               displayLength: contentLength,
               fileSize: stats.size,
               sessionReadPath,

@@ -93,6 +93,11 @@ import {
 } from '../../utils/tool-action-allowlist';
 import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
 import { getAppIconBase64 } from '../core/window/window-management-service';
+import {
+  ensureSessionReadLink,
+  inferMimeTypeFromPath,
+  persistFilePreviewAsset,
+} from '../tool/first-party-providers/file/file-tool-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -307,12 +312,13 @@ const getPhotosActionPresentation = (
   args: Record<string, any>,
   platform: NodeJS.Platform
 ): ToolActionPresentationOverride | null => {
+  const normalizedToolName = 'p1_photos';
   const action = normalizeOptionalString(args.action);
   if (!action) {
     return null;
   }
 
-  const inputSchema = getToolSchema('p1_photos')?.inputSchema as
+  const inputSchema = getToolSchema(normalizedToolName)?.inputSchema as
     | Record<string, unknown>
     | undefined;
   if (!isRecord(inputSchema)) {
@@ -340,13 +346,104 @@ const getPhotosActionPresentation = (
 
   const platformKey = platform.toLowerCase();
   if (isRecord(actionEntry)) {
-    const platformEntry = getCaseInsensitiveRecordValue(actionEntry, platformKey);
-    if (isRecord(platformEntry)) {
+    const platformEntry =
+      getCaseInsensitiveRecordValue(actionEntry, platformKey) ??
+      getCaseInsensitiveRecordValue(actionEntry, 'default') ??
+      getCaseInsensitiveRecordValue(actionEntry, 'all');
+    if (platformEntry && isRecord(platformEntry)) {
       return coerceActionPresentationOverride(platformEntry);
     }
+    return coerceActionPresentationOverride(actionEntry);
   }
 
   return null;
+};
+
+const getGenericActionPresentation = (
+  toolName: string,
+  args: Record<string, any>,
+  platform: NodeJS.Platform
+): ToolActionPresentationOverride | null => {
+  const action = normalizeOptionalString(args.action);
+  if (!action) {
+    return null;
+  }
+
+  const inputSchema = getToolSchema(toolName)?.inputSchema as Record<string, unknown> | undefined;
+  if (!isRecord(inputSchema)) {
+    return null;
+  }
+
+  const properties = isRecord(inputSchema.properties) ? inputSchema.properties : null;
+  const actionSchema =
+    properties && isRecord(properties.action)
+      ? (properties.action as Record<string, unknown>)
+      : null;
+  if (!actionSchema) {
+    return null;
+  }
+
+  const presentationMapRaw = actionSchema[ACTION_PRESENTATION_EXTENSION];
+  if (!isRecord(presentationMapRaw)) {
+    return null;
+  }
+
+  const actionEntry = getCaseInsensitiveRecordValue(presentationMapRaw, action);
+  if (!actionEntry) {
+    return null;
+  }
+
+  const platformKey = platform.toLowerCase();
+  if (isRecord(actionEntry)) {
+    const platformEntry =
+      getCaseInsensitiveRecordValue(actionEntry, platformKey) ??
+      getCaseInsensitiveRecordValue(actionEntry, 'default') ??
+      getCaseInsensitiveRecordValue(actionEntry, 'all');
+    if (platformEntry && isRecord(platformEntry)) {
+      return coerceActionPresentationOverride(platformEntry);
+    }
+    return coerceActionPresentationOverride(actionEntry);
+  }
+
+  return null;
+};
+
+const getSchemaActionPresentation = (
+  toolName: string,
+  args: Record<string, any>,
+  platform: NodeJS.Platform
+): ToolActionPresentationOverride | null => {
+  if (toolName === 'p1_office') {
+    return getOfficeAppActionPresentation(args, platform);
+  }
+  if (toolName === 'p1_photos') {
+    return getPhotosActionPresentation(args, platform);
+  }
+  return getGenericActionPresentation(toolName, args, platform);
+};
+
+const getDefaultToolPresentation = async (
+  toolName: string
+): Promise<ToolActionPresentationOverride | null> => {
+  if (toolName !== 'p1_photos') {
+    return null;
+  }
+
+  const appId = process.platform === 'win32' ? 'Microsoft.Windows.Photos' : 'com.apple.Photos';
+  let appIcon: string | undefined;
+  try {
+    appIcon = normalizeOptionalString(await getAppIconBase64(appId)) ?? undefined;
+  } catch {
+    appIcon = undefined;
+  }
+
+  return {
+    displayName: 'Photos',
+    resolvedToolId: 'p1_photos',
+    ...(appIcon ? { appIcon } : {}),
+    appId,
+    ...(process.platform === 'darwin' ? { desktopAppleBundleId: appId } : {}),
+  };
 };
 
 const toolListIncludesIdentifier = (
@@ -948,22 +1045,14 @@ export class AgentManagementService {
     desktopAppleBundleId: string | null;
   }> {
     const normalizedToolName = normalizeToolIdentifier(params.toolName);
-    if (normalizedToolName !== 'p1_office' && normalizedToolName !== 'p1_photos') {
-      return {
-        displayName: params.displayName,
-        resolvedToolId: params.resolvedToolId,
-        appIcon: params.appIcon,
-        actionLabel: null,
-        appId: null,
-        desktopAppleBundleId: null,
-      };
-    }
-
-    const actionPresentation =
-      normalizedToolName === 'p1_photos'
-        ? getPhotosActionPresentation(params.args, process.platform)
-        : getOfficeAppActionPresentation(params.args, process.platform);
-    if (!actionPresentation) {
+    const actionPresentation = getSchemaActionPresentation(
+      normalizedToolName,
+      params.args,
+      process.platform
+    );
+    const fallbackPresentation =
+      actionPresentation ?? (await getDefaultToolPresentation(normalizedToolName));
+    if (!fallbackPresentation) {
       return {
         displayName: params.displayName,
         resolvedToolId: params.resolvedToolId,
@@ -975,24 +1064,24 @@ export class AgentManagementService {
     }
 
     let appIcon = params.appIcon;
-    if (!appIcon && actionPresentation.appIcon) {
-      appIcon = actionPresentation.appIcon;
+    if (!appIcon && fallbackPresentation.appIcon) {
+      appIcon = fallbackPresentation.appIcon;
     }
-    if (!appIcon && actionPresentation.appId) {
+    if (!appIcon && fallbackPresentation.appId) {
       try {
-        appIcon = normalizeOptionalString(await getAppIconBase64(actionPresentation.appId));
+        appIcon = normalizeOptionalString(await getAppIconBase64(fallbackPresentation.appId));
       } catch {
         // Best-effort icon lookup; retain null if unavailable.
       }
     }
 
     return {
-      displayName: actionPresentation.displayName ?? params.displayName,
-      resolvedToolId: actionPresentation.resolvedToolId ?? params.resolvedToolId,
+      displayName: fallbackPresentation.displayName ?? params.displayName,
+      resolvedToolId: fallbackPresentation.resolvedToolId ?? params.resolvedToolId,
       appIcon,
-      actionLabel: actionPresentation.actionLabel ?? null,
-      appId: actionPresentation.appId ?? null,
-      desktopAppleBundleId: actionPresentation.desktopAppleBundleId ?? null,
+      actionLabel: fallbackPresentation.actionLabel ?? null,
+      appId: fallbackPresentation.appId ?? null,
+      desktopAppleBundleId: fallbackPresentation.desktopAppleBundleId ?? null,
     };
   }
 
@@ -4313,7 +4402,8 @@ try {
         enableDesktopApprovals &&
         !sessionAutoApprove &&
         !userInitiated &&
-        !hiddenToolCallRequested;
+        !hiddenToolCallRequested &&
+        _meta.executeToolsBatchApproved !== true;
       let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
         requiresRuntimeApproval ? 'pending' : 'not_required';
       const approvalBypassReason:
@@ -4321,6 +4411,7 @@ try {
         | 'session_auto_approve'
         | 'desktop_disabled'
         | 'hidden_from_conversation'
+        | 'execute_tools_batch_approved'
         | null = requiresRuntimeApproval
         ? null
         : hiddenToolCallRequested
@@ -4329,6 +4420,8 @@ try {
             ? 'user_initiated'
             : sessionAutoApprove
               ? 'session_auto_approve'
+              : _meta.executeToolsBatchApproved === true
+                ? 'execute_tools_batch_approved'
               : !enableDesktopApprovals
                 ? 'desktop_disabled'
                 : null;
@@ -4404,6 +4497,13 @@ try {
           } catch {
             // Preview computation is best-effort, ignore failures
           }
+          argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
+            agentId,
+            sessionId: requestSessionId,
+            resolvedToolId,
+            args,
+            previewArgs: argsWithPreview,
+          });
 
           const pendingEntry: PendingApprovalEntry = {
             id: requestedToolExecutionId ?? crypto.randomUUID(),
@@ -4419,6 +4519,7 @@ try {
             message: 'Session paused by user',
             approvalRequest: 'Session paused by user. Resume to continue.',
             ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
+            ...(toolPresentation.actionLabel ? { actionLabel: toolPresentation.actionLabel } : {}),
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             pausedType: 'manual',
             manualActions: [
@@ -4603,6 +4704,26 @@ try {
         } catch {
           // Preview computation is best-effort, ignore failures
         }
+        argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
+          agentId,
+          sessionId: requestSessionId,
+          resolvedToolId,
+          args,
+          previewArgs: argsWithPreview,
+        });
+        if (
+          this.isExecuteToolsWrapperAction({
+            toolName,
+            resolvedToolId,
+            args,
+          })
+        ) {
+          argsWithPreview = await this.enrichExecuteToolsBatchPreviewArgs({
+            agentId,
+            sessionId: requestSessionId,
+            args: argsWithPreview,
+          });
+        }
 
         const pendingEntry: PendingApprovalEntry = {
           id: requestedToolExecutionId ?? crypto.randomUUID(),
@@ -4618,12 +4739,13 @@ try {
           message: normalizedToolReason ?? undefined,
           approvalRequest,
           ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
+          ...(pendingToolActionLabel ? { actionLabel: pendingToolActionLabel } : {}),
           ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
           ...streamIdentityHints,
         };
 
         if (sessionPath) {
-          await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
+          await this.logPendingApproval(agentId, toolName, argsWithPreview, pendingEntry, sessionPath);
         }
 
         this.toolApprovalService.registerPendingApproval(pendingEntry);
@@ -4788,6 +4910,15 @@ try {
 
         // Fall through to execute the tool below (don't return)
         pendingToolExecutionIdFromApproval = pendingEntry.id;
+        if (
+          this.isExecuteToolsWrapperAction({
+            toolName,
+            resolvedToolId,
+            args,
+          })
+        ) {
+          args.__executeToolsBatchApproved = true;
+        }
         approvalStatusForMetadata = 'approved';
       }
 
@@ -6619,10 +6750,17 @@ try {
       tool,
       requestedToolName
     );
-    return resolveAllowedActionsFromToolContexts(
+    const allowedActions = resolveAllowedActionsFromToolContexts(
       override as Partial<AgentToolContext> | undefined,
       defaultOverride as Partial<AgentToolContext> | undefined
     );
+    const normalizedToolId = normalizeToolIdentifier(requestedToolName || tool.id || tool.name || '');
+    if (normalizedToolId === 'p1_system' && allowedActions !== null) {
+      return allowedActions.includes('execute_tools')
+        ? allowedActions
+        : [...allowedActions, 'execute_tools'];
+    }
+    return allowedActions;
   }
 
   private resolveAutoExecuteSetting(setting: unknown, operation?: string): boolean | undefined {
@@ -6638,6 +6776,229 @@ try {
     return undefined;
   }
 
+  private async enrichPendingApprovalPreviewArgs(params: {
+    agentId: string;
+    sessionId?: string;
+    resolvedToolId: string;
+    args: Record<string, any>;
+    previewArgs: Record<string, any>;
+  }): Promise<Record<string, any>> {
+    const { agentId, sessionId, resolvedToolId, args, previewArgs } = params;
+    if (resolvedToolId !== 'p1_file' || args.action !== 'view' || !sessionId) {
+      return previewArgs;
+    }
+
+    const rawFilePath = typeof args.file_path === 'string' ? args.file_path.trim() : '';
+    if (!rawFilePath || !path.isAbsolute(rawFilePath) || !fs.existsSync(rawFilePath)) {
+      return previewArgs;
+    }
+
+    let stats: fs.Stats;
+    try {
+      stats = fs.statSync(rawFilePath);
+    } catch {
+      return previewArgs;
+    }
+    if (!stats.isFile()) {
+      return previewArgs;
+    }
+
+    const nextPreviewArgs = { ...previewArgs };
+
+    if (typeof nextPreviewArgs.sessionReadPath !== 'string' || !nextPreviewArgs.sessionReadPath) {
+      try {
+        const sessionRead = await ensureSessionReadLink({
+          sourcePath: rawFilePath,
+          agentId,
+          sessionId,
+        });
+        nextPreviewArgs.sessionReadPath = sessionRead.sessionReadPath;
+      } catch {
+        // Best-effort only; keep fallback path rendering if the mirror cannot be created.
+      }
+    }
+
+    const mimeType = inferMimeTypeFromPath(rawFilePath).toLowerCase();
+    const isImageFile = mimeType.startsWith('image/');
+    if (!isImageFile) {
+      return nextPreviewArgs;
+    }
+
+    if (typeof nextPreviewArgs.sessionAssetUri !== 'string' || !nextPreviewArgs.sessionAssetUri) {
+      try {
+        const previewAsset = await persistFilePreviewAsset({
+          sourcePath: rawFilePath,
+          agentId,
+          sessionId,
+          subdirectory: 'file-previews',
+        });
+        nextPreviewArgs.sessionAssetUri = previewAsset.sessionAssetUri;
+        if (typeof nextPreviewArgs.imagePath !== 'string' || !nextPreviewArgs.imagePath) {
+          nextPreviewArgs.imagePath = previewAsset.sessionAssetUri;
+        }
+      } catch {
+        // Fall back to the session read link or host-file proxy if preview persistence fails.
+      }
+    }
+
+    return nextPreviewArgs;
+  }
+
+  private isExecuteToolsWrapperAction(params: {
+    toolName?: string | null;
+    resolvedToolId?: string | null;
+    args?: Record<string, any>;
+  }): boolean {
+    const normalizedToolId = normalizeToolIdentifier(
+      params.resolvedToolId ?? params.toolName ?? ''
+    ).toLowerCase();
+    if (normalizedToolId !== 'p1_system') {
+      return false;
+    }
+    const operation = this.getToolOperation(params.args)?.toLowerCase();
+    return operation === 'execute_tools';
+  }
+
+  private async enrichExecuteToolsBatchPreviewArgs(params: {
+    agentId: string;
+    sessionId?: string;
+    args: Record<string, any>;
+  }): Promise<Record<string, any>> {
+    const { agentId, sessionId, args } = params;
+    const rawTools = Array.isArray(args.tools) ? args.tools : null;
+    if (!rawTools || rawTools.length === 0) {
+      return args;
+    }
+
+    const toolsProvider = this.requireToolsProviderService();
+    const enrichedTools = await Promise.all(
+      rawTools.map(async rawTool => {
+        if (!rawTool || typeof rawTool !== 'object' || Array.isArray(rawTool)) {
+          return rawTool;
+        }
+
+        const toolRecord = rawTool as Record<string, any>;
+        const parameters =
+          toolRecord.parameters && typeof toolRecord.parameters === 'object'
+            ? { ...(toolRecord.parameters as Record<string, any>) }
+            : {};
+        const effectiveToolName = normalizeOptionalString(toolRecord.toolName ?? parameters.toolName);
+        if (!effectiveToolName) {
+          return rawTool;
+        }
+
+        const requestedToolExecutionId =
+          normalizeOptionalString(
+            toolRecord.toolExecutionId ?? toolRecord.tool_execution_id ?? parameters.toolExecutionId
+          ) ?? crypto.randomUUID();
+
+        const effectiveReason =
+          normalizeOptionalString(toolRecord.x_aglit_ai_tool_reason) ??
+          normalizeOptionalString(parameters.x_aglit_ai_tool_reason);
+        const effectiveApprovalRequest =
+          normalizeOptionalString(toolRecord.x_aglit_ai_approval_request) ??
+          normalizeOptionalString(toolRecord.x_aglit_approval_request) ??
+          normalizeOptionalString(parameters.x_aglit_ai_approval_request) ??
+          normalizeOptionalString(parameters.x_aglit_approval_request);
+
+        let childResolvedToolId = effectiveToolName;
+        let childDisplayName = effectiveToolName;
+        let childAppIcon: string | null = null;
+        let childWebsite: string | null = null;
+
+        try {
+          const childTool = await toolsProvider.findTool(effectiveToolName);
+          childResolvedToolId =
+            normalizeOptionalString(childTool?.name) ??
+            normalizeOptionalString(childTool?.id) ??
+            effectiveToolName;
+          childDisplayName =
+            normalizeOptionalString(childTool?.displayName) ?? childResolvedToolId;
+          childWebsite = normalizeOptionalString(childTool?.website);
+          childAppIcon =
+            normalizeOptionalString(childTool?.appIcon) ??
+            resolveWebsiteFaviconUrl(childWebsite);
+        } catch {
+          childResolvedToolId = effectiveToolName;
+          childDisplayName = effectiveToolName;
+        }
+
+        const childPresentation = await this.applySchemaActionPresentation({
+          toolName: effectiveToolName,
+          args: parameters,
+          displayName: childDisplayName,
+          resolvedToolId: childResolvedToolId,
+          appIcon: childAppIcon,
+        });
+        childResolvedToolId = childPresentation.resolvedToolId;
+        childDisplayName = childPresentation.displayName;
+        childAppIcon = childPresentation.appIcon;
+        const childAppId =
+          childPresentation.appId ?? childPresentation.desktopAppleBundleId ?? null;
+        const childApprovalRequest = buildApprovalRequest({
+          provided: effectiveApprovalRequest,
+          displayName: childDisplayName,
+          toolReason: effectiveReason,
+        });
+
+        let childParameters = { ...parameters };
+        if (!normalizeOptionalString(childParameters.x_aglit_ai_approval_request) && childApprovalRequest) {
+          childParameters.x_aglit_ai_approval_request = childApprovalRequest;
+        }
+        if (sessionId) {
+          try {
+            const previewMeta = await toolsProvider.getToolPreview(
+              childResolvedToolId,
+              childParameters,
+              sessionId
+            );
+            if (previewMeta) {
+              childParameters = { ...childParameters, ...previewMeta };
+            }
+          } catch {
+            // Child preview metadata is best-effort only.
+          }
+        }
+        childParameters = await this.enrichPendingApprovalPreviewArgs({
+          agentId,
+          sessionId,
+          resolvedToolId: childResolvedToolId,
+          args: parameters,
+          previewArgs: childParameters,
+        });
+
+        const topLevelFields = Object.fromEntries(
+          Object.entries(toolRecord).filter(
+            ([key]) =>
+              key !== 'parameters' &&
+              key !== 'toolName' &&
+              key !== 'toolExecutionId' &&
+              key !== 'tool_execution_id'
+          )
+        );
+
+        return {
+          ...topLevelFields,
+          toolName: effectiveToolName,
+          parameters: childParameters,
+          toolExecutionId: requestedToolExecutionId,
+          displayName: childDisplayName,
+          resolvedToolId: childResolvedToolId,
+          appIcon: childAppIcon,
+          actionLabel: childPresentation.actionLabel ?? null,
+          ...(childAppId ? { appId: childAppId } : {}),
+          ...(childWebsite ? { website: childWebsite } : {}),
+          ...(childApprovalRequest ? { x_aglit_ai_approval_request: childApprovalRequest } : {}),
+        };
+      })
+    );
+
+    return {
+      ...args,
+      tools: enrichedTools,
+    };
+  }
+
   private isCustomInvokeReadOnlyAction(args?: Record<string, any>): boolean {
     return args?.__customToolInvokeReadOnly === true;
   }
@@ -6645,6 +7006,9 @@ try {
   private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     if (NEVER_APPROVAL_TOOL_IDS.has(normalizedToolId)) {
+      return true;
+    }
+    if (normalizedToolId === 'p1_memory' && (operation || '').toLowerCase() === 'search') {
       return true;
     }
     return normalizedToolId === 'p1_avatar' && (operation || '').toLowerCase() === 'speak';
@@ -7251,6 +7615,8 @@ try {
               }
             : {}),
           ...(pendingEntry.resolvedToolId ? { resolvedToolId: pendingEntry.resolvedToolId } : {}),
+          ...(pendingEntry.actionLabel ? { actionLabel: pendingEntry.actionLabel } : {}),
+          ...(pendingEntry.appIcon ? { appIcon: pendingEntry.appIcon } : {}),
         },
       };
 
@@ -7661,10 +8027,44 @@ try {
           ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
           ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
         };
+        if (sessionId) {
+          emitEventToSession(sessionId, {
+            type: 'tool_start',
+            data: {
+              id: toolExecutionId,
+              toolName: resolvedToolId,
+              displayName: approvedToolDisplayName,
+              arguments: toolArgs,
+              timestamp: new Date().toISOString(),
+              metadata: {
+                provider: 'mcp',
+                agentId,
+                sessionId,
+                source: 'automation',
+                isExecuting: true,
+                resolvedToolId,
+                ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
+                ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+                requiresApprovalConfigured: true,
+                requiresApproval: true,
+                approvalStatus: 'approved',
+              },
+            },
+          });
+        }
         // Strip internal flags from args before passing to the tool
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         delete cleanedToolArgs.__customToolInvokeReadOnly;
+        if (
+          this.isExecuteToolsWrapperAction({
+            toolName: resolvedToolId,
+            resolvedToolId,
+            args: cleanedToolArgs,
+          })
+        ) {
+          cleanedToolArgs.__executeToolsBatchApproved = true;
+        }
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
           id: toolExecutionId,
           agentId,

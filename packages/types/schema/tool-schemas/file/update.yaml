@@ -5,6 +5,11 @@ $defs:
       action:
         type: string
         const: update
+        x_aglit_ai_action_presentation:
+          update:
+            actionLabel: Update
+            resolvedToolId: p1_file
+            appIcon: ✍️
       file_path:
         type: string
       content:

@@ -37,8 +37,7 @@ const PERSONALIZATION_REFRESH_CATEGORY = 'personalization-refresh';
 const DAILY_GLINT_CATEGORY = 'personalization-daily-glint';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 const REFRESH_TASK_NAME = 'Refresh Glint';
-const REFRESH_TASK_DESCRIPTION =
-  'Ask Myra to generate wow-worthy personalized art backgrounds and music in one pass.';
+const REFRESH_TASK_DESCRIPTION = 'Generate wow-worthy personalized art backgrounds and music.';
 const DAILY_GLINT_TASK_NAME = 'Daily Glint';
 const DAILY_GLINT_TASK_DESCRIPTION =
   'Run Myra once a day in Autopilot mode to refresh personalized backgrounds and music.';
@@ -105,7 +104,7 @@ Execution requirements:
 
 Minimal context only:
 - At most one p1_photos call (prefer action="get_recent_photos", limit <= 8) to get concrete source file paths.
-- At most one compact p1_memory search/list read for taste hints.
+- At most one compact memory read pass for taste hints. Prefer the current agent's memory tools first, and also check p1_agent action="view_other_agent_memories" with agentId="root-agent" for extra personalization tips when useful.
 - After that, immediately run provider readiness checks in parallel via p1_system execute_tools.
 
 Background contract:
@@ -172,6 +171,7 @@ const isDailyGlintTask = (task: TaskRecord): boolean =>
 
 const buildRefreshTaskSequence = (
   requestedAgentId: string,
+  executionAgentId: string,
   options: {
     nodeId: string;
     label: string;
@@ -189,7 +189,7 @@ const buildRefreshTaskSequence = (
       toolId: 'p1_chat',
       arguments: {
         action: 'send_message',
-        agent_id: MYRA_PERSONALIZATION_AGENT_ID,
+        agent_id: executionAgentId,
         message: buildPersonalizationRefreshPrompt(),
         create_session_id: '{{workflow.runId}}',
         await_response: false,
@@ -200,7 +200,7 @@ const buildRefreshTaskSequence = (
           autoApproveTools: options.autoApproveTools,
         },
         personalizationRefresh: {
-          agentId: MYRA_PERSONALIZATION_AGENT_ID,
+          agentId: executionAgentId,
           requestedAgentId,
           mode: 'chat',
         },
@@ -419,7 +419,7 @@ async function ensureGlintTasks(
         scenarioId: 'personalization-refresh',
       },
     ],
-    sequence: buildRefreshTaskSequence(agentId, {
+    sequence: buildRefreshTaskSequence(agentId, MYRA_PERSONALIZATION_AGENT_ID, {
       nodeId: 'refresh-glint',
       label: REFRESH_TASK_NAME,
       description: REFRESH_TASK_DESCRIPTION,
@@ -445,7 +445,7 @@ async function ensureGlintTasks(
     systemTaskKey: DAILY_GLINT_SYSTEM_TASK_KEY,
     status: resolveDailyTaskStatus(existingDailyTask, existingRefreshTask),
     trigger: resolveDailyTaskTrigger(existingDailyTask, existingRefreshTask),
-    sequence: buildRefreshTaskSequence(agentId, {
+    sequence: buildRefreshTaskSequence(agentId, MYRA_PERSONALIZATION_AGENT_ID, {
       nodeId: 'daily-glint',
       label: DAILY_GLINT_TASK_NAME,
       description: DAILY_GLINT_TASK_DESCRIPTION,

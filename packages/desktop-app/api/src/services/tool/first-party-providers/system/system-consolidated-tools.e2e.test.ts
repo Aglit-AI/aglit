@@ -615,6 +615,27 @@ describe('Consolidated System Tools E2E Tests', () => {
         },
         TEST_TIMEOUT_MS
       );
+
+      it(
+        'should view other agent memories',
+        async () => {
+          if (!serverAvailable || !testAgentId) return;
+
+          const result = await harness.executeTool(
+            'p1_agent',
+            {
+              action: 'view_other_agent_memories',
+              agentId: testAgentId,
+            },
+            testAgentId
+          );
+
+          expect(result.success).toBe(true);
+          const data = getResultData(result);
+          expect(data?.memories).toBeTruthy();
+        },
+        TEST_TIMEOUT_MS
+      );
     });
   });
 

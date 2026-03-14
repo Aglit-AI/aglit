@@ -1,6 +1,6 @@
 p1_custom:
   displayName: Custom Tool
-  description: Execute custom tools.
+  description: Discover and execute custom tools. The describe action never requires tool approval for any agent.
   x_aglit_ai_autoexecute:
     - describe
     - get_schema

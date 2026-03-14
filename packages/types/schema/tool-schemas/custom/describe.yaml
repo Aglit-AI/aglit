@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: describe
-        description: Get descriptions of available custom tools.
+        description: Get descriptions of available custom tools. This action never requires tool approval for any agent.
       category:
         type: string
         description: Optional category filter.

@@ -663,6 +663,63 @@ const generateToolSchemas = () => {
   };
 
   const mergePropertySchemas = (schemas, mode) => {
+    const cloneExtensionValue = (value) => {
+      if (Array.isArray(value) || (value && typeof value === 'object')) {
+        return JSON.parse(JSON.stringify(value));
+      }
+      return value;
+    };
+
+    const mergeExtensionValue = (target, source) => {
+      if (source === undefined) {
+        return target;
+      }
+      if (target === undefined) {
+        return cloneExtensionValue(source);
+      }
+      if (Array.isArray(target) && Array.isArray(source)) {
+        const merged = [...target];
+        source.forEach(item => {
+          const serialized = JSON.stringify(item);
+          if (!merged.some(existing => JSON.stringify(existing) === serialized)) {
+            merged.push(cloneExtensionValue(item));
+          }
+        });
+        return merged;
+      }
+      if (
+        target &&
+        typeof target === 'object' &&
+        !Array.isArray(target) &&
+        source &&
+        typeof source === 'object' &&
+        !Array.isArray(source)
+      ) {
+        const merged = { ...target };
+        for (const [key, value] of Object.entries(source)) {
+          merged[key] = mergeExtensionValue(merged[key], value);
+        }
+        return merged;
+      }
+      return cloneExtensionValue(source);
+    };
+
+    const mergeAglitExtensions = (items) => {
+      const merged = {};
+      items.forEach(schema => {
+        if (!schema || typeof schema !== 'object') {
+          return;
+        }
+        for (const [key, value] of Object.entries(schema)) {
+          if (!key.startsWith('x_aglit_ai_')) {
+            continue;
+          }
+          merged[key] = mergeExtensionValue(merged[key], value);
+        }
+      });
+      return merged;
+    };
+
     if (!schemas.length) return {};
     const serialized = schemas.map(schema => JSON.stringify(schema));
     const unique = new Set(serialized);
@@ -675,6 +732,7 @@ const generateToolSchemas = () => {
       if (sharedType === 'string') {
         const mergedEnums = [];
         const descriptions = [];
+        const aglitExtensions = mergeAglitExtensions(schemas);
         schemas.forEach(schema => {
           if (schema.const !== undefined) {
             mergedEnums.push(schema.const);
@@ -687,7 +745,11 @@ const generateToolSchemas = () => {
           }
         });
         if (mergedEnums.length > 0) {
-          const mergedSchema = { type: 'string', enum: [...new Set(mergedEnums)] };
+          const mergedSchema = {
+            type: 'string',
+            enum: [...new Set(mergedEnums)],
+            ...aglitExtensions,
+          };
           if (descriptions.length > 0) {
             mergedSchema.description = descriptions[0];
           }

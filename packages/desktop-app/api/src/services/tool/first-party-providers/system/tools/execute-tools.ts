@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -12,6 +12,197 @@ interface ToolCall {
   toolExecutionId?: string;
   tool_execution_id?: string;
 }
+
+interface ExecuteToolsBatchDispatchOptions {
+  batchApproved?: boolean;
+  parentExecutionId?: string;
+}
+
+type SchemaIssue = {
+  path: string;
+  message: string;
+};
+
+const isRecord = (value: unknown): value is Record<string, any> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const matchesPrimitiveType = (value: unknown, schemaType: string): boolean => {
+  switch (schemaType) {
+    case 'string':
+      return typeof value === 'string';
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'array':
+      return Array.isArray(value);
+    case 'object':
+      return isRecord(value);
+    case 'null':
+      return value === null;
+    default:
+      return true;
+  }
+};
+
+const validateSchemaValue = (
+  schema: Record<string, any> | null | undefined,
+  value: unknown,
+  path: string,
+  issues: SchemaIssue[],
+  depth = 0
+): void => {
+  if (!schema || depth > 8) {
+    return;
+  }
+
+  if (schema.const !== undefined && value !== schema.const) {
+    issues.push({ path, message: `must equal ${JSON.stringify(schema.const)}` });
+    return;
+  }
+
+  if (Array.isArray(schema.enum) && schema.enum.length > 0 && !schema.enum.includes(value)) {
+    issues.push({
+      path,
+      message: `must be one of ${schema.enum.map((entry: unknown) => JSON.stringify(entry)).join(', ')}`,
+    });
+    return;
+  }
+
+  if (Array.isArray(schema.oneOf) || Array.isArray(schema.anyOf)) {
+    const discriminator = isRecord(schema.discriminator) ? schema.discriminator : null;
+    const discriminatorProperty =
+      typeof discriminator?.propertyName === 'string' ? discriminator.propertyName : null;
+    const discriminatorMapping = isRecord(discriminator?.mapping) ? discriminator.mapping : null;
+    if (discriminatorProperty && isRecord(value)) {
+      const discriminatorValue = value[discriminatorProperty];
+      if (typeof discriminatorValue !== 'string' || discriminatorValue.trim().length === 0) {
+        issues.push({
+          path: path === '$' ? discriminatorProperty : `${path}.${discriminatorProperty}`,
+          message: 'is required',
+        });
+        return;
+      }
+      if (discriminatorMapping && discriminatorMapping[discriminatorValue] === undefined) {
+        issues.push({
+          path: path === '$' ? discriminatorProperty : `${path}.${discriminatorProperty}`,
+          message: `must be one of ${Object.keys(discriminatorMapping).join(', ')}`,
+        });
+        return;
+      }
+    }
+    const branches = Array.isArray(schema.oneOf) ? schema.oneOf : schema.anyOf;
+    const branchMatched = branches.some((branch: unknown) => {
+      const branchIssues: SchemaIssue[] = [];
+      validateSchemaValue(isRecord(branch) ? branch : null, value, path, branchIssues, depth + 1);
+      return branchIssues.length === 0;
+    });
+    if (!branchMatched) {
+      issues.push({ path, message: 'does not match any allowed schema variant' });
+    }
+    return;
+  }
+
+  const schemaType = schema.type;
+  if (Array.isArray(schemaType)) {
+    const matched = schemaType.some((entry: unknown) =>
+      typeof entry === 'string' ? matchesPrimitiveType(value, entry) : false
+    );
+    if (!matched) {
+      issues.push({ path, message: `must match one of: ${schemaType.join(', ')}` });
+      return;
+    }
+  } else if (typeof schemaType === 'string' && !matchesPrimitiveType(value, schemaType)) {
+    issues.push({ path, message: `must be ${schemaType}` });
+    return;
+  }
+
+  if (schemaType === 'object' || (schema.properties && isRecord(value))) {
+    if (!isRecord(value)) {
+      issues.push({ path, message: 'must be an object' });
+      return;
+    }
+    const properties = isRecord(schema.properties) ? schema.properties : {};
+    const required = Array.isArray(schema.required)
+      ? schema.required.filter((key: unknown): key is string => typeof key === 'string')
+      : [];
+    for (const requiredKey of required) {
+      if (value[requiredKey] === undefined) {
+        issues.push({
+          path: path === '$' ? requiredKey : `${path}.${requiredKey}`,
+          message: 'is required',
+        });
+      }
+    }
+    for (const [propertyName, propertyValue] of Object.entries(value)) {
+      const propertySchema = isRecord(properties[propertyName]) ? properties[propertyName] : null;
+      if (propertySchema) {
+        validateSchemaValue(
+          propertySchema,
+          propertyValue,
+          path === '$' ? propertyName : `${path}.${propertyName}`,
+          issues,
+          depth + 1
+        );
+        continue;
+      }
+      if (schema.additionalProperties === false) {
+        issues.push({
+          path: path === '$' ? propertyName : `${path}.${propertyName}`,
+          message: 'is not allowed',
+        });
+      }
+    }
+    return;
+  }
+
+  if (schemaType === 'array' || (schema.items && Array.isArray(value))) {
+    if (!Array.isArray(value)) {
+      issues.push({ path, message: 'must be an array' });
+      return;
+    }
+    if (typeof schema.minItems === 'number' && value.length < schema.minItems) {
+      issues.push({ path, message: `must contain at least ${schema.minItems} item(s)` });
+    }
+    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) {
+      issues.push({ path, message: `must contain at most ${schema.maxItems} item(s)` });
+    }
+    const itemSchema = isRecord(schema.items) ? schema.items : null;
+    if (itemSchema) {
+      value.forEach((entry, index) => {
+        validateSchemaValue(itemSchema, entry, `${path}[${index}]`, issues, depth + 1);
+      });
+    }
+  }
+};
+
+const validateToolInputArgs = (
+  toolName: string,
+  args: Record<string, any>
+): { ok: true } | { ok: false; error: string } => {
+  const schema = getToolSchema(toolName)?.inputSchema;
+  const inputSchema = isRecord(schema) ? schema : null;
+  if (!inputSchema) {
+    return { ok: true };
+  }
+
+  const issues: SchemaIssue[] = [];
+  validateSchemaValue(inputSchema, args, '$', issues);
+  if (issues.length === 0) {
+    return { ok: true };
+  }
+
+  const summary = issues
+    .slice(0, 4)
+    .map(issue => `${issue.path} ${issue.message}`)
+    .join('; ');
+  return {
+    ok: false,
+    error: `Input does not match ${toolName} schema: ${summary}`,
+  };
+};
 
 const getResultText = (result: any): string => {
   const content = result?.content;
@@ -77,7 +268,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return `Execute multiple tools in parallel. Pass array of {toolName, parameters} objects. For the wrapper call itself, always set x_aglit_ai_tool_reason and x_aglit_ai_approval_request to a concise aggregate summary of the whole batch, describing what all child tools are doing together rather than repeating a single child tool.`;
+    return `Execute multiple tools in parallel. Pass array of {toolName, parameters} objects. For the wrapper call itself, always set x_aglit_ai_tool_reason and x_aglit_ai_approval_request to a concise aggregate summary of the whole batch, describing what all child tools are doing together and what is about to launch rather than repeating a single child tool. The wrapper validates each child input against that tool's schema before dispatching anything.`;
   }
 
   get shortDescription(): string {
@@ -101,7 +292,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     toolArgs: Record<string, any>,
     sessionId: string,
     toolReason?: string,
-    requestedToolExecutionId?: string
+    requestedToolExecutionId?: string,
+    options?: ExecuteToolsBatchDispatchOptions
   ): Promise<any> {
     const requestBody = {
       jsonrpc: '2.0',
@@ -123,6 +315,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         // Ensure child tools participate in desktop approval flows when required.
         useDesktopApprovals: true,
         ...(requestedToolExecutionId ? { requestedToolExecutionId } : {}),
+        ...(options?.batchApproved ? { executeToolsBatchApproved: true } : {}),
+        ...(options?.parentExecutionId ? { executeToolsParentExecutionId: options.parentExecutionId } : {}),
       },
     };
 
@@ -179,7 +373,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     toolArgs: Record<string, any>,
     sessionId: string,
     toolReason?: string,
-    requestedToolExecutionId?: string
+    requestedToolExecutionId?: string,
+    options?: ExecuteToolsBatchDispatchOptions
   ): void {
     void this.executeViaEndpoint(
       agentId,
@@ -187,7 +382,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       toolArgs,
       sessionId,
       toolReason,
-      requestedToolExecutionId
+      requestedToolExecutionId,
+      options
     ).catch((error: any) => {
       this.logExecution('Fire-and-forget tool dispatch failed', {
         agentId,
@@ -215,6 +411,9 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
 
       const sessionId = context?.sessionId || `execute-tools-${Date.now()}`;
       const agentId = context?.agentId || 'root-agent';
+      const parentExecutionId =
+        typeof context?.id === 'string' && context.id.trim().length > 0 ? context.id.trim() : undefined;
+      const batchApproved = args.__executeToolsBatchApproved === true;
 
       this.logExecution('Executing tools in parallel', {
         toolCount: tools.length,
@@ -222,6 +421,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         agentId,
         sessionId,
         mode: waitForResults ? 'await_results' : 'fire_and_forget',
+        batchApproved,
+        parentExecutionId,
       });
 
       // Execute all tools in parallel (await mode).
@@ -272,6 +473,15 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
               effectiveApprovalRequest
             );
           }
+          const validation = validateToolInputArgs(effectiveToolName, cleanedParameters);
+          if (!validation.ok) {
+            return {
+              toolName: effectiveToolName,
+              success: false,
+              result: null,
+              error: validation.error,
+            };
+          }
 
           try {
             const result = await this.executeViaEndpoint(
@@ -280,7 +490,11 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
               cleanedParameters,
               sessionId,
               effectiveReason,
-              requestedToolExecutionId
+              requestedToolExecutionId,
+              {
+                batchApproved,
+                parentExecutionId,
+              }
             );
             const detectedFailure = detectAgentToolFailure(result);
             return {
@@ -364,6 +578,15 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
             effectiveApprovalRequest
           );
         }
+        const validation = validateToolInputArgs(effectiveToolName, cleanedParameters);
+        if (!validation.ok) {
+          return {
+            toolName: effectiveToolName,
+            dispatched: false,
+            error: validation.error,
+            toolExecutionId: null,
+          };
+        }
 
         this.dispatchViaEndpoint(
           agentId,
@@ -371,7 +594,11 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           cleanedParameters,
           sessionId,
           effectiveReason,
-          requestedToolExecutionId
+          requestedToolExecutionId,
+          {
+            batchApproved,
+            parentExecutionId,
+          }
         );
 
         return {

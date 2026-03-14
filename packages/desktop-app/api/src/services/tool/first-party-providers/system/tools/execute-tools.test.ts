@@ -145,4 +145,59 @@ describe('ExecuteToolsTool', () => {
       'Can I open the account settings?'
     );
   });
+
+  it('fails early when a child call does not match the target tool schema', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        tools: [
+          {
+            toolName: 'p1_file',
+            parameters: { action: 'not_a_real_action' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.errorCount).toBe(1);
+    expect((result as any)._meta?.result?.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          toolName: 'p1_file',
+          dispatched: false,
+          error: expect.stringContaining('Input does not match p1_file schema'),
+        }),
+      ])
+    );
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
+  });
+
+  it('propagates approved batch context to child tool dispatches', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    await tool.execute(
+      {
+        __executeToolsBatchApproved: true,
+        tools: [
+          {
+            toolName: 'custom_web_chatgpt',
+            parameters: { action: 'check_login' },
+            toolExecutionId: 'exec-chatgpt-1',
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1', id: 'wrapper-exec-1' } as any
+    );
+
+    const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(firstCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
+    expect(firstCall?.body?._meta?.executeToolsParentExecutionId).toBe('wrapper-exec-1');
+  });
 });

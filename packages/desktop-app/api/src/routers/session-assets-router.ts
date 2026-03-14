@@ -226,9 +226,9 @@ const PHOTO_STREAM_ICON_FALLBACK = (() => {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 })();
 const PHOTO_ACTION_REASON_MAP: Record<string, string> = {
-  get_recent_photos: 'Get recent photos',
-  get_random_photos: 'Get photos',
-  get_random_photos_thumbnails: 'Get photos',
+  get_recent_photos: 'View recent photos',
+  get_random_photos: 'View random photos',
+  get_random_photos_thumbnails: 'View random photos',
   search: 'Search photos',
   search_photos: 'Search photos',
   list: 'List photos',

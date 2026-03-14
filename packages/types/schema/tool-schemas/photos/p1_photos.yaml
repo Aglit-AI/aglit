@@ -107,37 +107,37 @@ p1_photos:
           get_recent_photos:
             darwin:
               displayName: Photos
-              actionLabel: Recent Photos
+              actionLabel: View Recent Photos
               resolvedToolId: p1_photos
               appId: com.apple.Photos
               desktopAppleBundleId: com.apple.Photos
             win32:
               displayName: Photos
-              actionLabel: Recent Photos
+              actionLabel: View Recent Photos
               resolvedToolId: p1_photos
               appId: Microsoft.Windows.Photos
           get_random_photos:
             darwin:
               displayName: Photos
-              actionLabel: Random Photos
+              actionLabel: View Random Photos
               resolvedToolId: p1_photos
               appId: com.apple.Photos
               desktopAppleBundleId: com.apple.Photos
             win32:
               displayName: Photos
-              actionLabel: Random Photos
+              actionLabel: View Random Photos
               resolvedToolId: p1_photos
               appId: Microsoft.Windows.Photos
           get_random_photos_thumbnails:
             darwin:
               displayName: Photos
-              actionLabel: Random Photo Thumbnails
+              actionLabel: View Random Photos
               resolvedToolId: p1_photos
               appId: com.apple.Photos
               desktopAppleBundleId: com.apple.Photos
             win32:
               displayName: Photos
-              actionLabel: Random Photo Thumbnails
+              actionLabel: View Random Photos
               resolvedToolId: p1_photos
               appId: Microsoft.Windows.Photos
           search:

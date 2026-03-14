@@ -72,6 +72,7 @@ type AgentAction =
   | 'list_api_keys'
   | 'delete_api_key'
   | 'get_memories'
+  | 'view_other_agent_memories'
   | 'update_memories'
   | 'clear_memories'
   | 'get_skills'
@@ -216,7 +217,7 @@ export class AgentTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Unified agent management tool. Actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key.';
+    return 'Unified agent management tool. Actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories.';
   }
 
   get shortDescription(): string {
@@ -240,7 +241,7 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, get_memories, update_memories, clear_memories, get_skills, update_skills, clear_skills'
+        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories, update_memories, clear_memories, get_skills, update_skills, clear_skills'
       );
     }
 
@@ -285,7 +286,9 @@ export class AgentTool extends BaseAgentBuilderTool {
         case 'delete_api_key':
           return await this.deleteApiKey(args);
         case 'get_memories':
-          return await this.getMemories(args);
+          return await this.getMemories(args, 'get_memories');
+        case 'view_other_agent_memories':
+          return await this.getMemories(args, 'view_other_agent_memories');
         case 'update_memories':
           return await this.updateMemories(args);
         case 'clear_memories':
@@ -1472,10 +1475,13 @@ export class AgentTool extends BaseAgentBuilderTool {
     };
   }
 
-  private async getMemories(args: AgentToolInput): Promise<CallToolResult> {
+  private async getMemories(
+    args: AgentToolInput,
+    action: 'get_memories' | 'view_other_agent_memories'
+  ): Promise<CallToolResult> {
     const { agentId } = args;
     if (!agentId) {
-      return this.createErrorResult('agentId is required for get_memories action');
+      return this.createErrorResult(`agentId is required for ${action} action`);
     }
 
     const agent = await this.agentManagementService!.getAgent(agentId);
@@ -1487,6 +1493,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       const data = await readAgentMemoriesWithMetadata(agentId);
       return this.createSuccessResult({
         success: true,
+        action,
         agentId,
         memories: this.formatMemoriesResponse(data, agent.memoryEnabled !== false),
       });

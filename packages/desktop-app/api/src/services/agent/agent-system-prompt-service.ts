@@ -854,6 +854,8 @@ export function buildSystemPromptWithAssets(
   ].join(' ');
   const toolReasonGuidance =
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase). For approval-gated tools include x_aglit_ai_approval_request, keep it aligned with the tool reason, and phrase it as a direct permission question to the user (e.g., "Can I search Google for OpenClaw feedback?", "Can I open Chrome to check this?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
+  const executeToolsGuidance =
+    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Use waitForResults=true when you need the child outputs immediately; otherwise use fire-and-forget mode and track the returned toolExecutionIds. Only batch calls that do not depend on each other. For the wrapper call, x_aglit_ai_tool_reason and x_aglit_ai_approval_request must summarize the whole batch and all actions about to launch, not just one child tool.';
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
   const appToolDiscoveryGuidance = 'App tools appear only when the app is installed.';
@@ -928,6 +930,7 @@ export function buildSystemPromptWithAssets(
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
   parts.push(toolReasonGuidance);
+  parts.push(executeToolsGuidance);
   parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);

@@ -579,6 +579,19 @@ p1_agent:
             description: "Agent ID."
         additionalProperties: false
 
+      ViewOtherAgentMemoriesInput:
+        type: object
+        required: [ action, agentId ]
+        properties:
+          action:
+            type: string
+            const: view_other_agent_memories
+            description: Action to perform.
+          agentId:
+            type: string
+            description: "Agent ID whose memories should be returned."
+        additionalProperties: false
+
       UpdateMemoriesInput:
         type: object
         required: [ action, agentId, memoryText ]
@@ -918,6 +931,7 @@ p1_agent:
       - $ref: '#/$defs/ListApiKeysInput'
       - $ref: '#/$defs/DeleteApiKeyInput'
       - $ref: '#/$defs/GetMemoriesInput'
+      - $ref: '#/$defs/ViewOtherAgentMemoriesInput'
       - $ref: '#/$defs/UpdateMemoriesInput'
       - $ref: '#/$defs/ClearMemoriesInput'
       - $ref: '#/$defs/GetSuggestedPhrasesInput'
@@ -958,6 +972,7 @@ p1_agent:
         list_api_keys: '#/$defs/ListApiKeysInput'
         delete_api_key: '#/$defs/DeleteApiKeyInput'
         get_memories: '#/$defs/GetMemoriesInput'
+        view_other_agent_memories: '#/$defs/ViewOtherAgentMemoriesInput'
         update_memories: '#/$defs/UpdateMemoriesInput'
         clear_memories: '#/$defs/ClearMemoriesInput'
         get_suggested_phrases: '#/$defs/GetSuggestedPhrasesInput'
@@ -2098,6 +2113,23 @@ p1_agent:
             description: Memories.
         additionalProperties: false
 
+      ViewOtherAgentMemoriesOutput:
+        type: object
+        required: [ success, action ]
+        properties:
+          action:
+            type: string
+            const: view_other_agent_memories
+            description: Action to perform.
+          success:
+            type: boolean
+            const: true
+            description: Success.
+          memories:
+            $ref: '#/$defs/AgentMemories'
+            description: Memories.
+        additionalProperties: false
+
       UpdateMemoriesOutput:
         type: object
         required: [ success, action ]
@@ -2745,6 +2777,7 @@ p1_agent:
       - $ref: '#/$defs/DeleteApiKeyOutput'
       - $ref: '#/$defs/ListApiKeysOutput'
       - $ref: '#/$defs/GetMemoriesOutput'
+      - $ref: '#/$defs/ViewOtherAgentMemoriesOutput'
       - $ref: '#/$defs/UpdateMemoriesOutput'
       - $ref: '#/$defs/ClearMemoriesOutput'
       - $ref: '#/$defs/GetSuggestedPhrasesOutput'

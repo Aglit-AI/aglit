@@ -1,0 +1,33 @@
+$defs:
+  P1AgentViewOtherAgentMemoriesInput:
+    type: object
+    required:
+      - action
+      - agentId
+    properties:
+      action:
+        type: string
+        const: view_other_agent_memories
+        description: Action to perform.
+      agentId:
+        type: string
+        description: Agent ID whose memories should be returned.
+    additionalProperties: false
+  P1AgentViewOtherAgentMemoriesOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: view_other_agent_memories
+        description: Action that was performed.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      memories:
+        $ref: ./get_memories.yaml#/$defs/AgentMemories
+        description: Memories.
+    additionalProperties: false

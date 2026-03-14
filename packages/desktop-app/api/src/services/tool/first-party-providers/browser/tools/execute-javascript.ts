@@ -522,14 +522,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       }
     }
 
-    let responseText = JSON.stringify(structuredResponse, null, 2);
-
-    // Truncate if too large
-    const MAX_RESPONSE_LENGTH = 10000;
-    if (responseText.length > MAX_RESPONSE_LENGTH) {
-      const truncated = responseText.slice(0, MAX_RESPONSE_LENGTH);
-      responseText = `${truncated}\n... [Output truncated due to size.]`;
-    }
+    const responseText = JSON.stringify(structuredResponse, null, 2);
 
     // Capture frame after successful JavaScript execution
     // Await to ensure we get a non-black frame via stream's black frame detection
