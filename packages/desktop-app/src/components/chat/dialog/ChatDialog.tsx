@@ -6701,7 +6701,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       timestamp: effectivePendingApproval.createdAt,
       filePath: '',
       metadata: {
+        ...(pendingTool?.metadata && typeof pendingTool.metadata === 'object'
+          ? (pendingTool.metadata as Record<string, unknown>)
+          : {}),
         resolvedToolId: pendingTool?.resolvedId ?? pendingTool?.name ?? toolId,
+        ...(effectivePendingApproval?.appIcon ? { appIcon: effectivePendingApproval.appIcon } : {}),
+        ...(effectivePendingApproval?.appId ? { appId: effectivePendingApproval.appId } : {}),
+        ...(effectivePendingApproval?.appName ? { appName: effectivePendingApproval.appName } : {}),
         ...(approvalPreview?.streamLabel
           ? {
               streamLabel: approvalPreview.streamLabel,
@@ -6712,7 +6718,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           ? { windowName: effectivePendingApproval.windowName }
           : {}),
         ...(effectivePendingApproval?.tabName ? { tabName: effectivePendingApproval.tabName } : {}),
-        ...(effectivePendingApproval?.appName ? { appName: effectivePendingApproval.appName } : {}),
       },
     };
   }, [approvalPreview?.streamLabel, effectivePendingApproval]);

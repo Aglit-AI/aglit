@@ -5,7 +5,7 @@ import { memo } from 'react';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
-/** Request preview for p1_system_view_todos */
+/** Request preview for p1_todo action=view */
 export const ViewTodosRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const statusFilter = args.statusFilter;

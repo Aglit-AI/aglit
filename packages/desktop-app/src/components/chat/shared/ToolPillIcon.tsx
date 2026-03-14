@@ -27,6 +27,13 @@ export const sanitizeToolPillIconSrc = (src?: string | null): string | null => {
   ) {
     return trimmed;
   }
+  if (
+    /^data:image\/svg\+xml;(?:charset=utf-8;)?utf8,[a-z0-9\-._~%!$&'()*+,;=:@/?\[\]]+$/i.test(
+      trimmed
+    )
+  ) {
+    return trimmed;
+  }
 
   if (/^(\/|\.\/|\.\.\/)/.test(trimmed)) {
     return trimmed;

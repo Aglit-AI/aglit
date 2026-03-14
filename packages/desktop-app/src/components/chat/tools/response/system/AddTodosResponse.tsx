@@ -19,7 +19,7 @@ interface AddTodosToolOutput {
   };
 }
 
-/** Response preview for p1_system_add_todos - shows the added todos */
+/** Response preview for p1_todo action=add - shows the added todos */
 export const AddTodosResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)

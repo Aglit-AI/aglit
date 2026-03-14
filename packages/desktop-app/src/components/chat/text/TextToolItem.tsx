@@ -12,7 +12,7 @@ import {
 import { SecureImage } from '../../shared/SecureMedia';
 import { canonicalizeToolIdentifier } from '../toolIdentifiers';
 import { flattenStructuredData } from '../utils/flattenStructuredData';
-import { doesExecutionMatchPendingApproval } from '../utils/toolDisplay';
+import { doesExecutionMatchPendingApproval } from '../shared/toolPresentationModel';
 import type {
   GetToolExpandedPlainText,
   GetToolResultAnnotation,

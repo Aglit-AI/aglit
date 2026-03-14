@@ -29,27 +29,6 @@ const PHOTO_ACTIONS_WITH_FILE_RESULTS = new Set<string>([
 const MAX_PHOTO_STREAMS_PER_CALL = 6;
 const MACOS_PHOTOS_APP_ID = 'com.apple.Photos';
 const WINDOWS_PHOTOS_APP_ID = 'Microsoft.Windows.Photos';
-const PHOTO_APP_ICON_FALLBACK = (() => {
-  const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
-      <defs>
-        <radialGradient id="center" cx="50%" cy="50%" r="55%">
-          <stop offset="0%" stop-color="#f8fafc" />
-          <stop offset="100%" stop-color="#fde68a" />
-        </radialGradient>
-      </defs>
-      <rect width="48" height="48" rx="12" fill="#0f172a" />
-      <g transform="translate(24 24)">
-        <ellipse rx="6" ry="14" fill="#ec4899" />
-        <ellipse rx="6" ry="14" transform="rotate(45)" fill="#f97316" />
-        <ellipse rx="6" ry="14" transform="rotate(90)" fill="#eab308" />
-        <ellipse rx="6" ry="14" transform="rotate(135)" fill="#22c55e" />
-      </g>
-      <circle cx="24" cy="24" r="6" fill="url(#center)" />
-    </svg>
-  `;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-})();
 
 export class PhotosTool extends BaseTool {
   get id(): string {
@@ -275,7 +254,7 @@ export class PhotosTool extends BaseTool {
     return normalized > 0 ? normalized : null;
   }
 
-  private async resolvePhotoAppIcon(result: CallToolResult): Promise<string> {
+  private async resolvePhotoAppIcon(result: CallToolResult): Promise<string | null> {
     const resultMeta =
       result._meta && typeof result._meta === 'object'
         ? (result._meta as Record<string, unknown>)
@@ -295,7 +274,7 @@ export class PhotosTool extends BaseTool {
       // Ignore icon lookup failures and fallback to built-in icon.
     }
 
-    return PHOTO_APP_ICON_FALLBACK;
+    return null;
   }
 
   private extractPhotoCandidates(result: CallToolResult): PhotoCandidate[] {

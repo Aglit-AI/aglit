@@ -7,24 +7,19 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { Bot, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
+import { Bot, MessageCircle, Paperclip, User } from 'lucide-react';
 
-import {
-  type ToolPresentationModel,
-  useToolPresentationStore,
-} from '../../../stores/toolPresentationStore';
+import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
-import { ToolExecutionPill } from '../shared/ToolExecutionPill';
-import { ToolPillIcon } from '../shared/ToolPillIcon';
+import { isToolExecutionHiddenFromPill, ToolExecutionPill } from '../shared/ToolExecutionPill';
 import {
   buildExecuteToolsChildren,
   filterExecuteToolsChildExecutions,
-  shouldHideToolExecutionPill,
-} from '../shared/toolExecutionPillUtils';
+} from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
   decodeCodexMarkersForPlainText,
@@ -556,7 +551,7 @@ export const MessageItem = memo(function MessageItem({
       if (!tool) {
         return false;
       }
-      if (isChatSendMessageTool(tool) || shouldHideToolExecutionPill(tool)) {
+      if (isChatSendMessageTool(tool) || isToolExecutionHiddenFromPill(tool)) {
         return false;
       }
       const key = resolveToolExecutionKey(
@@ -570,14 +565,6 @@ export const MessageItem = memo(function MessageItem({
       return true;
     });
   }, [tools, item.timestamp]);
-  const resolvePresentation = useToolPresentationStore(
-    (state: {
-      resolvePresentation: (params: {
-        execution?: ToolExecutionRecord | null;
-        pendingApproval?: SessionPausedAction | null;
-      }) => ToolPresentationModel;
-    }) => state.resolvePresentation
-  );
   const buildExecutionFromPendingApproval = useToolPresentationStore(
     (state: {
       buildExecutionFromPendingApproval: (
@@ -649,10 +636,22 @@ export const MessageItem = memo(function MessageItem({
       container.removeEventListener('wheel', wheelHandler as EventListener);
     };
   }, [toolDisplayList.length]);
+  const toolPillDisplayTargets = useMemo(
+    () =>
+      toolDisplayList.map((tool, toolIdx) => {
+        const visibleExecuteToolsChildren = buildExecuteToolsChildren(
+          tool,
+          toolIdx,
+          item.timestamp
+        ).filter(child => !isToolExecutionHiddenFromPill(child));
+        return visibleExecuteToolsChildren.length === 1 ? visibleExecuteToolsChildren[0] : tool;
+      }),
+    [item.timestamp, toolDisplayList]
+  );
   const hasPendingToolPill = useMemo(() => {
     const hasPendingApproval =
       pendingToolApproval?.status === 'pending' && pendingToolApproval.type === 'tool';
-    const hasPendingExecution = toolDisplayList.some(tool => {
+    const hasPendingExecution = toolPillDisplayTargets.some(tool => {
       const executionStatus = tool.toolExecutionContext?.status;
       return (
         executionStatus === 'pending' ||
@@ -662,7 +661,7 @@ export const MessageItem = memo(function MessageItem({
       );
     });
     return Boolean(hasPendingApproval || hasPendingExecution);
-  }, [matchesPendingApproval, pendingToolApproval, toolDisplayList]);
+  }, [matchesPendingApproval, pendingToolApproval, toolPillDisplayTargets]);
 
   useLayoutEffect(() => {
     if (!isAssistantMessage) {
@@ -787,7 +786,7 @@ export const MessageItem = memo(function MessageItem({
             );
             const existingToolMatchesPending =
               hasPendingTool &&
-              toolDisplayList.some(tool => matchesPendingApproval(tool, pendingToolApproval));
+              toolPillDisplayTargets.some(tool => matchesPendingApproval(tool, pendingToolApproval));
             const showSyntheticPill =
               isLatestAssistant && hasPendingTool && !existingToolMatchesPending;
             const showToolsSection = toolDisplayList.length > 0 || showSyntheticPill;
@@ -835,51 +834,31 @@ export const MessageItem = memo(function MessageItem({
                       />
                     );
                   })}
-                  {showSyntheticPill && pendingToolApproval?.tool && (
-                    <button
-                      type="button"
-                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition hover:border-amber-400/70 hover:bg-amber-500/15"
-                      onClick={event => {
-                        event.stopPropagation();
+                  {showSyntheticPill && pendingToolApproval?.tool
+                    ? (() => {
                         const syntheticExecution =
                           buildExecutionFromPendingApproval(pendingToolApproval);
-                        if (syntheticExecution) {
-                          onToolBadgeClick?.(syntheticExecution);
+                        if (!syntheticExecution) {
+                          return null;
                         }
-                      }}
-                      onKeyDown={event => {
-                        event.stopPropagation();
-                      }}
-                    >
-                      {(() => {
-                        const syntheticPresentation = resolvePresentation({
-                          pendingApproval: pendingToolApproval,
-                        });
-                        const truncatedLabel =
-                          syntheticPresentation.label.length > 32
-                            ? `${syntheticPresentation.label.slice(0, 29)}…`
-                            : syntheticPresentation.label;
                         return (
-                          <>
-                            {syntheticPresentation.glyph ? (
-                              syntheticPresentation.glyph
-                            ) : syntheticPresentation.icon ? (
-                              <ToolPillIcon
-                                src={syntheticPresentation.icon}
-                                className="rounded-sm"
-                              />
-                            ) : null}
-                            <span className="font-medium">{truncatedLabel}</span>
-                          </>
+                          <ToolExecutionPill
+                            key={`synthetic-${pendingToolApproval.id}`}
+                            tool={syntheticExecution}
+                            toolIndex={toolDisplayList.length}
+                            pendingToolApproval={pendingToolApproval}
+                            executeToolsChildren={buildExecuteToolsChildren(
+                              syntheticExecution,
+                              toolDisplayList.length,
+                              item.timestamp
+                            )}
+                            onToolClick={clickedTool => {
+                              onToolBadgeClick?.(clickedTool);
+                            }}
+                          />
                         );
-                      })()}
-                      <Loader2
-                        size={12}
-                        className="text-amber-300 animate-spin"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  )}
+                      })()
+                    : null}
                 </div>
               </>
             );

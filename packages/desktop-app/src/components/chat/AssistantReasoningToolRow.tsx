@@ -13,11 +13,10 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
-import { ToolExecutionPill } from './shared/ToolExecutionPill';
+import { isToolExecutionHiddenFromPill, ToolExecutionPill } from './shared/ToolExecutionPill';
 import {
   buildExecuteToolsChildren,
-  shouldHideToolExecutionPill,
-} from './shared/toolExecutionPillUtils';
+} from './shared/executeToolsModel';
 
 export type ToolSegment = {
   key: string;
@@ -112,7 +111,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     () => buildExecuteToolsChildren(row.tool, 0, row.timestamp),
     [row.tool, row.timestamp]
   );
-  const hideToolPill = shouldHideToolExecutionPill(row.tool);
+  const hideToolPill = isToolExecutionHiddenFromPill(row.tool);
 
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);

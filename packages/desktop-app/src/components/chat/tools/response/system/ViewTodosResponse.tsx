@@ -32,7 +32,7 @@ interface ViewTodosToolOutput {
   canFinalize: boolean;
 }
 
-/** Response preview for p1_system_view_todos - shows the current todo list snapshot */
+/** Response preview for p1_todo action=view - shows the current todo list snapshot */
 export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)

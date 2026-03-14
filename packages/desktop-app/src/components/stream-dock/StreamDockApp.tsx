@@ -10,7 +10,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { resolveWebsiteDisplayContext } from '../chat/utils/toolDisplay';
+import { resolveWebsiteDisplayContext } from '../chat/shared/toolPresentationModel';
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { LiveStreamWindow } from '../chat/live-stream/LiveStreamWindow';
 

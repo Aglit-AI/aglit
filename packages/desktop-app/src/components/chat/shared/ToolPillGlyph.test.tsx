@@ -9,4 +9,9 @@ describe('resolveCoreToolPillGlyph', () => {
   it('still returns core glyphs for non-browser tools', () => {
     expect(resolveCoreToolPillGlyph('p1_terminal')).not.toBeNull();
   });
+
+  it('returns null for photos tools so app/tool icons render through ToolPillIcon', () => {
+    expect(resolveCoreToolPillGlyph('p1_photos')).toBeNull();
+    expect(resolveCoreToolPillGlyph('mcp__myra__p1_photos')).toBeNull();
+  });
 });

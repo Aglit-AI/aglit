@@ -22,7 +22,7 @@ interface MarkTodoDoneToolOutput {
   cancelledReason?: string;
 }
 
-/** Response preview for p1_system_mark_todo_done - shows success/failure */
+/** Response preview for p1_todo action=mark_done - shows success/failure */
 export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)

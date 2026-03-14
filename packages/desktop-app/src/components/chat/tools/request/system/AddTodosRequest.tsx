@@ -7,7 +7,7 @@ import { Circle } from 'lucide-react';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
-/** Request preview for p1_system_add_todos - shows the items being added */
+/** Request preview for p1_todo action=add - shows the items being added */
 export const AddTodosRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const items: string[] = Array.isArray(args.items) ? args.items : [];

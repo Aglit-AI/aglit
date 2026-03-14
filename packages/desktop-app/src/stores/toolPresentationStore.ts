@@ -9,12 +9,13 @@ import { resolveCoreToolPillGlyph } from '../components/chat/shared/ToolPillGlyp
 import {
   doesExecutionMatchPendingApproval,
   resolveToolAppIcon,
-} from '../components/chat/utils/toolDisplay';
+} from '../components/chat/shared/toolPresentationModel';
 import {
   resolvePendingApprovalRequest,
   resolvePendingToolReason,
   resolveToolReason,
 } from '../components/chat/utils/toolReason';
+import { normalizeToolIdentifier } from '../components/chat/toolIdentifiers';
 
 export interface ToolPresentationModel {
   execution: ToolExecutionRecord | null;
@@ -65,6 +66,14 @@ const normalizeOptionalString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+const normalizePresentationToolName = (value: unknown): string | null => {
+  const normalized = normalizeToolIdentifier(value);
+  if (normalized) {
+    return normalized;
+  }
+  return normalizeOptionalString(value);
 };
 
 const getCaseInsensitiveRecordValue = (
@@ -167,12 +176,24 @@ const resolveTodoActionLabel = (
   args: Record<string, unknown> | null | undefined
 ): string | null => {
   const normalizedToolName = toolName.trim().toLowerCase();
+  if (normalizedToolName === 'p1_system_add_todos') {
+    return 'Add Todos';
+  }
+  if (normalizedToolName === 'p1_system_view_todos') {
+    return 'View Todos';
+  }
+  if (normalizedToolName === 'p1_system_mark_todo_done') {
+    return 'Mark Todo Done';
+  }
   if (!(normalizedToolName === 'p1_todo' || normalizedToolName.startsWith('p1_todo_'))) {
     return null;
   }
   const action = normalizeOptionalString(args?.action)?.toLowerCase();
   if (action === 'add') {
     return 'Add Todos';
+  }
+  if (action === 'view') {
+    return 'View Todos';
   }
   if (action === 'mark_done') {
     return 'Mark Todo Done';
@@ -260,6 +281,7 @@ export const buildExecutionFromPendingApprovalModel = (
       ...(pendingMetadata ?? {}),
       ...(pendingApproval.tool.displayName ? { displayName: pendingApproval.tool.displayName } : {}),
       ...(pendingApproval.appIcon ? { appIcon: pendingApproval.appIcon } : {}),
+      ...(pendingApproval.appId ? { appId: pendingApproval.appId } : {}),
       ...(pendingApproval.tool.resolvedId ? { resolvedToolId: pendingApproval.tool.resolvedId } : {}),
       agentId: pendingApproval.agentId,
       sessionId: pendingApproval.sessionId ?? null,
@@ -279,11 +301,11 @@ export const resolveToolPresentationModel = ({
   const normalizedExecution = execution ?? buildExecutionFromPendingApprovalModel(pendingApproval);
   const executionMetadata = toRecord(normalizedExecution?.metadata);
   const rawToolName =
-    normalizeOptionalString(executionMetadata?.resolvedToolId) ??
-    normalizeOptionalString(normalizedExecution?.toolId) ??
-    normalizeOptionalString(normalizedExecution?.toolName) ??
-    pendingApproval?.tool?.resolvedId ??
-    pendingApproval?.tool?.name ??
+    normalizePresentationToolName(executionMetadata?.resolvedToolId) ??
+    normalizePresentationToolName(normalizedExecution?.toolId) ??
+    normalizePresentationToolName(normalizedExecution?.toolName) ??
+    normalizePresentationToolName(pendingApproval?.tool?.resolvedId) ??
+    normalizePresentationToolName(pendingApproval?.tool?.name) ??
     'Tool';
   const executionArgs = toRecord(normalizedExecution?.arguments);
   const schemaActionPresentation = resolveSchemaActionPresentation(rawToolName, executionArgs);

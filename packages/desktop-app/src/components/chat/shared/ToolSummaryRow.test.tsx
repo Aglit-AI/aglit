@@ -35,15 +35,15 @@ describe('ToolSummaryRow utilities', () => {
   it('filters internal tool IDs from the summary', () => {
     // Ensure internal tools stay hidden from the summary list.
     expect(shouldShowToolInSummary('p1_browser_launch')).toBe(false);
-    expect(shouldShowToolInSummary('p1_system_view_todos')).toBe(true);
+    expect(shouldShowToolInSummary('p1_todo')).toBe(true);
 
     const filtered = filterToolSummary([
       { name: 'p1_browser_launch', displayName: 'Hidden', icon: null, count: 1 },
-      { name: 'p1_system_view_todos', displayName: 'Todos', icon: null, count: 1 },
+      { name: 'p1_todo', displayName: 'Todos', icon: null, count: 1 },
     ]);
 
     expect(filtered).toHaveLength(1);
-    expect(filtered[0].name).toBe('p1_system_view_todos');
+    expect(filtered[0].name).toBe('p1_todo');
   });
 });
 
@@ -107,9 +107,7 @@ describe('ToolSummaryRow', () => {
 
   it('renders todo tools with the plain checklist icon container', async () => {
     const { host, cleanup } = await renderSummary(
-      <ToolSummaryRow
-        item={{ name: 'p1_system_add_todos', displayName: 'Add Todos', icon: null, count: 1 }}
-      />
+      <ToolSummaryRow item={{ name: 'p1_todo', displayName: 'Add Todos', icon: null, count: 1 }} />
     );
 
     const checklistIcon = host.querySelector('svg.lucide-list-checks');

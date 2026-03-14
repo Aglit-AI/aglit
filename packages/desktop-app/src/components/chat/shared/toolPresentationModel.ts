@@ -1,28 +1,45 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { deriveToolIcon, getToolSchema } from '@aglit-ai/types';
 
+import { normalizeToolIdentifier } from '../toolIdentifiers';
+
 export const isTodoToolName = (toolName?: string | null): boolean => {
-  if (typeof toolName !== 'string') {
-    return false;
-  }
-  const normalized = toolName.trim().toLowerCase();
+  const normalized = normalizeToolIdentifier(toolName);
   if (!normalized) {
     return false;
   }
   return (
-    normalized === 'p1_todo' || normalized.startsWith('p1_todo_') || normalized.includes('todo')
+    normalized === 'p1_todo' ||
+    normalized.startsWith('p1_todo_') ||
+    normalized === 'p1_system_add_todos' ||
+    normalized === 'p1_system_view_todos' ||
+    normalized === 'p1_system_mark_todo_done'
   );
 };
 
 export const isTaskToolName = (toolName?: string | null): boolean => {
-  if (typeof toolName !== 'string') {
-    return false;
-  }
-  const normalized = toolName.trim().toLowerCase();
+  const normalized = normalizeToolIdentifier(toolName);
   if (!normalized) {
     return false;
   }
   return normalized === 'p1_task' || normalized.startsWith('p1_task_');
+};
+
+const resolveLegacyTodoActionLabel = (toolName?: string | null): string | null => {
+  const normalized = normalizeToolIdentifier(toolName);
+  if (!normalized) {
+    return null;
+  }
+  if (normalized === 'p1_system_add_todos') {
+    return 'Add Todos';
+  }
+  if (normalized === 'p1_system_view_todos') {
+    return 'View Todos';
+  }
+  if (normalized === 'p1_system_mark_todo_done') {
+    return 'Mark Todo Done';
+  }
+  return null;
 };
 
 /**
@@ -151,6 +168,10 @@ export const resolveToolOperationLabel = (execution: ToolExecutionRecord): strin
   }
 
   const args = execution.arguments as Record<string, unknown> | undefined;
+  const legacyTodoLabel = resolveLegacyTodoActionLabel(execution.toolName);
+  if (legacyTodoLabel) {
+    return legacyTodoLabel;
+  }
   if (!args || typeof args !== 'object') {
     return null;
   }
@@ -181,6 +202,9 @@ export const resolveToolOperationLabel = (execution: ToolExecutionRecord): strin
 
   return null;
 };
+
+const shouldPreferCoreToolGlyph = (toolName?: string | null): boolean =>
+  isTodoToolName(toolName) || isTaskToolName(toolName);
 
 const extractAppIcon = (record?: Record<string, unknown> | null): string | null => {
   if (!record) {
@@ -1017,7 +1041,8 @@ const resolveExecutionToolId = (
   ];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
+      const normalized = normalizeToolIdentifier(candidate);
+      return normalized || candidate.trim();
     }
   }
   return null;
@@ -1027,6 +1052,13 @@ export const resolveToolAppIcon = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
+  const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
+  const preferCoreGlyph =
+    shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName);
+  if (preferCoreGlyph) {
+    return null;
+  }
+
   const websiteContextEnabled = shouldUseWebsiteContextForExecution(execution, pendingApproval);
   const suppressWebsiteFavicons =
     isBrowserGatewayExecution(execution, pendingApproval) && !websiteContextEnabled;
@@ -1131,7 +1163,6 @@ export const resolveToolAppIcon = (
     return sanitizedPendingToolIcon;
   }
 
-  const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
   if (resolvedToolId) {
     const resolvedSchema = getToolSchema(resolvedToolId);
     const resolvedSchemaIcon = extractAppIcon(
@@ -1140,7 +1171,7 @@ export const resolveToolAppIcon = (
     if (resolvedSchemaIcon) {
       return resolvedSchemaIcon;
     }
-    const resolvedDerivedIcon = deriveToolIcon(resolvedToolId);
+    const resolvedDerivedIcon = preferCoreGlyph ? null : deriveToolIcon(resolvedToolId);
     if (resolvedDerivedIcon) {
       return resolvedDerivedIcon;
     }
@@ -1164,6 +1195,9 @@ export const resolveToolAppIcon = (
   const toolNameSchemaIcon = extractAppIcon(toolNameSchema as Record<string, unknown> | undefined);
   if (toolNameSchemaIcon) {
     return toolNameSchemaIcon;
+  }
+  if (preferCoreGlyph) {
+    return null;
   }
 
   return deriveToolIcon(execution.toolName);
@@ -1245,7 +1279,8 @@ export const resolveToolDisplayName = (
   // Fall back to schema displayName if available
   const toolName = execution.toolName;
   if (typeof toolName === 'string' && toolName.trim().length > 0) {
-    const schema = getToolSchema(toolName.trim());
+    const normalizedToolName = normalizeToolIdentifier(toolName);
+    const schema = getToolSchema(normalizedToolName || toolName.trim());
     if (schema?.displayName && typeof schema.displayName === 'string') {
       return schema.displayName.trim();
     }
@@ -1256,7 +1291,7 @@ export const resolveToolDisplayName = (
 
 const resolveToolIdForApproval = (execution: ToolExecutionRecord): string => {
   const resolvedId = resolveExecutionToolId(execution);
-  return typeof resolvedId === 'string' ? resolvedId.trim().toLowerCase() : '';
+  return typeof resolvedId === 'string' ? normalizeToolIdentifier(resolvedId) : '';
 };
 
 const resolvePendingToolIdForApproval = (pending: SessionPausedAction): string => {
@@ -1281,7 +1316,7 @@ const resolvePendingToolIdForApproval = (pending: SessionPausedAction): string =
   ];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim().toLowerCase();
+      return normalizeToolIdentifier(candidate);
     }
   }
   return '';

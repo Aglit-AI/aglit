@@ -5,7 +5,7 @@ import { memo } from 'react';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
-/** Request preview for p1_system_mark_todo_done */
+/** Request preview for p1_todo action=mark_done */
 export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const todoId = args.todoId || '';

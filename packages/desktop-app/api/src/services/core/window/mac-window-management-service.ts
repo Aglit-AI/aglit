@@ -5,7 +5,7 @@
  * Uses CGWindowListCopyWindowInfo for efficient window enumeration.
  */
 
-import { execFile, execSync } from 'child_process';
+import { execFile, execFileSync, execSync } from 'child_process';
 import * as fsSync from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import * as os from 'os';
@@ -428,6 +428,103 @@ export async function preloadWindowEnumeration(): Promise<void> {
 
 // --- App icon lookup helpers ---
 const appIconCache = new Map<string, string | null>();
+const appBundlePathCache = new Map<string, string | null>();
+const APP_BUNDLE_SEARCH_ROOTS = [
+  '/Applications',
+  '/System/Applications',
+  '/Applications/Utilities',
+  '/System/Applications/Utilities',
+] as const;
+const KNOWN_BUNDLE_ID_PATHS: Record<string, readonly string[]> = {
+  'com.apple.Photos': ['/System/Applications/Photos.app', '/Applications/Photos.app'],
+};
+
+const readBundleIdentifierFromAppPath = (appPath: string): string | null => {
+  const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
+  if (!fsSync.existsSync(infoPlistPath)) {
+    return null;
+  }
+  try {
+    const identifier = execFileSync('defaults', ['read', infoPlistPath, 'CFBundleIdentifier'], {
+      encoding: 'utf-8',
+      timeout: 1000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return identifier.length > 0 ? identifier : null;
+  } catch {
+    return null;
+  }
+};
+
+const listAppBundlesInDirectory = (directoryPath: string): string[] => {
+  if (!fsSync.existsSync(directoryPath)) {
+    return [];
+  }
+  try {
+    return fsSync
+      .readdirSync(directoryPath, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.endsWith('.app'))
+      .map(entry => path.join(directoryPath, entry.name));
+  } catch {
+    return [];
+  }
+};
+
+const resolveAppPathFromBundleId = (appId: string): string | null => {
+  if (!appId || process.platform !== 'darwin') {
+    return null;
+  }
+  if (appBundlePathCache.has(appId)) {
+    return appBundlePathCache.get(appId) ?? null;
+  }
+
+  const cachedKnownPaths = KNOWN_BUNDLE_ID_PATHS[appId] ?? [];
+  for (const candidatePath of cachedKnownPaths) {
+    if (!fsSync.existsSync(candidatePath)) {
+      continue;
+    }
+    const bundleIdentifier = readBundleIdentifierFromAppPath(candidatePath);
+    if (bundleIdentifier === appId) {
+      appBundlePathCache.set(appId, candidatePath);
+      return candidatePath;
+    }
+  }
+
+  try {
+    const spotlightPath = execFileSync(
+      'mdfind',
+      [`kMDItemCFBundleIdentifier == "${appId}"`],
+      {
+        encoding: 'utf-8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }
+    )
+      .split('\n')
+      .map(line => line.trim())
+      .find(line => line.length > 0 && line.endsWith('.app'));
+    if (spotlightPath && fsSync.existsSync(spotlightPath)) {
+      appBundlePathCache.set(appId, spotlightPath);
+      return spotlightPath;
+    }
+  } catch {
+    // Ignore Spotlight lookup failures; filesystem scan fallback below.
+  }
+
+  for (const rootPath of APP_BUNDLE_SEARCH_ROOTS) {
+    const appBundles = listAppBundlesInDirectory(rootPath);
+    for (const appBundlePath of appBundles) {
+      const bundleIdentifier = readBundleIdentifierFromAppPath(appBundlePath);
+      if (bundleIdentifier === appId) {
+        appBundlePathCache.set(appId, appBundlePath);
+        return appBundlePath;
+      }
+    }
+  }
+
+  appBundlePathCache.set(appId, null);
+  return null;
+};
 
 export async function getAppIconBase64(appId: string): Promise<string | null> {
   if (!appId || process.platform !== 'darwin') {
@@ -438,10 +535,7 @@ export async function getAppIconBase64(appId: string): Promise<string | null> {
   }
 
   try {
-    const appPath = execSync(`mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`, {
-      encoding: 'utf-8',
-      timeout: 2000,
-    }).trim();
+    const appPath = resolveAppPathFromBundleId(appId);
 
     if (!appPath) {
       appIconCache.set(appId, null);
@@ -525,6 +619,7 @@ export function getCachedAppIcon(appId: string): string | null | undefined {
 
 export function clearAppIconCache(): void {
   appIconCache.clear();
+  appBundlePathCache.clear();
 }
 
 /**

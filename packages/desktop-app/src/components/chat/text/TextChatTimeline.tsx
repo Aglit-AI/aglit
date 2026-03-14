@@ -25,13 +25,13 @@ import { useTypedTranslation } from '../../../i18n';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { filterExecuteToolsChildExecutions } from '../shared/toolExecutionPillUtils';
+import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import { resolveToolDisplayName, resolveToolOperationLabel } from '../utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from '../utils/toolPreview';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
@@ -559,10 +559,9 @@ export function buildTimelineItems(
     }
     // Last resort: use tool display name as fallback
     if (latestTool) {
-      const displayName = resolveToolDisplayName(latestTool) ?? latestTool.displayName ?? null;
-      const operation = resolveToolOperationLabel(latestTool);
-      if (displayName) {
-        const label = operation ? `${displayName}: ${operation}` : displayName;
+      const presentation = resolveToolPresentationModel({ execution: latestTool });
+      if (presentation.label) {
+        const label = presentation.label;
         return { text: formatToolReasonText(label) ?? label, isReasoning: true };
       }
     }
@@ -593,9 +592,8 @@ export function buildTimelineItems(
     if (!primaryTool) {
       return null;
     }
-    const displayName = resolveToolDisplayName(primaryTool) ?? primaryTool.displayName ?? null;
-    const operation = resolveToolOperationLabel(primaryTool);
-    const label = displayName ? (operation ? `${displayName}: ${operation}` : displayName) : 'tool';
+    const presentation = resolveToolPresentationModel({ execution: primaryTool });
+    const label = presentation.label || 'tool';
     return {
       text: formatToolReasonText(`Executing ${label}`) ?? `Executing ${label}`,
       isReasoning: true,
@@ -2733,7 +2731,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       pendingApproval && onOpenApprovalDialog ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
           <div className="chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-white">
                 {pendingApproval.type === 'manual'
                   ? t('chat.timeline.manualActionRequired')
@@ -2953,7 +2951,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const pendingApprovalBannerElement = pendingApproval ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
       <div className="chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-white">
             {pendingApproval.type === 'manual'
               ? t('chat.timeline.manualActionRequired')

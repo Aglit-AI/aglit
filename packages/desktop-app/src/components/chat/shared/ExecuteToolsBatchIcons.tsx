@@ -1,33 +1,15 @@
 import React from 'react';
 
 import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
-import { ToolPillIcon } from './ToolPillIcon';
+import { ToolIcon } from './ToolIcon';
 
-type ToolPresentationIconProps = {
-  presentation: Pick<ToolPresentationModel, 'glyph' | 'icon'>;
-  iconClassName?: string;
-};
-
-export const ToolPresentationIcon: React.FC<ToolPresentationIconProps> = ({
-  presentation,
-  iconClassName = 'rounded-sm',
-}) => {
-  if (presentation.glyph) {
-    return <>{presentation.glyph}</>;
-  }
-  if (presentation.icon) {
-    return <ToolPillIcon src={presentation.icon} className={iconClassName} />;
-  }
-  return null;
-};
-
-type ToolBatchAvatarStackItem = {
+type ExecuteToolsBatchIconItem = {
   key: string;
   presentation: Pick<ToolPresentationModel, 'glyph' | 'icon'>;
 };
 
-type ToolBatchAvatarStackProps = {
-  items: ToolBatchAvatarStackItem[];
+type ExecuteToolsBatchIconsProps = {
+  items: ExecuteToolsBatchIconItem[];
   totalCount: number;
   maxVisible?: number;
   containerClassName?: string;
@@ -36,7 +18,7 @@ type ToolBatchAvatarStackProps = {
   iconClassName?: string;
 };
 
-export const ToolBatchAvatarStack: React.FC<ToolBatchAvatarStackProps> = ({
+export const ExecuteToolsBatchIcons: React.FC<ExecuteToolsBatchIconsProps> = ({
   items,
   totalCount,
   maxVisible = 5,
@@ -53,7 +35,7 @@ export const ToolBatchAvatarStack: React.FC<ToolBatchAvatarStackProps> = ({
       <span className={containerClassName}>
         {visibleItems.map(item => (
           <span key={item.key} className={avatarClassName}>
-            <ToolPresentationIcon presentation={item.presentation} iconClassName={iconClassName} />
+            <ToolIcon presentation={item.presentation} iconClassName={iconClassName} />
           </span>
         ))}
       </span>

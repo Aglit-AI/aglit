@@ -15,7 +15,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import { isTaskToolName, isTodoToolName } from '../utils/toolDisplay';
+import { isTaskToolName, isTodoToolName } from './toolPresentationModel';
 import { ToolPillIcon } from './ToolPillIcon';
 
 export interface ToolSummaryItem {

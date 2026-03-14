@@ -14,7 +14,8 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import { isTaskToolName, isTodoToolName } from '../utils/toolDisplay';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { isTaskToolName, isTodoToolName } from './toolPresentationModel';
 
 export const resolveCoreToolPillGlyph = (
   toolName?: string | null,
@@ -24,7 +25,7 @@ export const resolveCoreToolPillGlyph = (
     return null;
   }
 
-  const normalized = toolName.trim().toLowerCase();
+  const normalized = normalizeToolIdentifier(toolName) || toolName.trim().toLowerCase();
   if (!normalized || !normalized.startsWith('p1_')) {
     return null;
   }

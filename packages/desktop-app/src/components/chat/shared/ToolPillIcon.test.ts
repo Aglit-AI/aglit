@@ -21,6 +21,16 @@ describe('sanitizeToolPillIconSrc', () => {
     );
   });
 
+  it('accepts utf8 svg image data uris', () => {
+    expect(
+      sanitizeToolPillIconSrc(
+        'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E'
+      )
+    ).toBe(
+      'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E'
+    );
+  });
+
   it('rejects non-image data uris and unsafe schemes', () => {
     expect(sanitizeToolPillIconSrc('data:text/html;base64,PGgxPkhlbGxvPC9oMT4=')).toBeNull();
     expect(sanitizeToolPillIconSrc('javascript:alert(1)')).toBeNull();

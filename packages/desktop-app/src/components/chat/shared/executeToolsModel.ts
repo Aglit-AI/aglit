@@ -2,6 +2,7 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 
+// Shared execute_tools pill model and child-deduping logic.
 const EXECUTE_TOOLS_MATCH_IGNORED_ARG_KEYS = new Set([
   'x_aglit_ai_tool_reason',
   'x_aglit_ai_approval_request',
@@ -12,6 +13,21 @@ const EXECUTE_TOOLS_MATCH_IGNORED_ARG_KEYS = new Set([
   '__executeToolsBatchApproved',
   '__userInitiated',
   '__customToolInvokeReadOnly',
+  // Preview/presentation-only fields may be injected on the real child execution
+  // even when the wrapper child shape was correct.
+  'sessionReadPath',
+  'sessionAssetUri',
+  'imagePath',
+  'thumbnailPath',
+  'latestFrameHostPath',
+  'localPath',
+  'appIcon',
+  'appId',
+  'displayName',
+  'resolvedToolId',
+  'actionLabel',
+  'desktopAppleBundleId',
+  'website',
 ]);
 
 const normalizeExecuteToolsMatchValue = (value: unknown): unknown => {
@@ -43,27 +59,6 @@ const buildExecuteToolsFingerprint = (tool: ToolExecutionRecord): string => {
   return `${normalizedToolId}::${JSON.stringify(normalizedArgs)}`;
 };
 
-const toTimestampSeed = (value: Date | string | number | undefined): number => {
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    return Number.isFinite(ms) ? ms : Date.now();
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-    const dateMs = new Date(value).getTime();
-    if (Number.isFinite(dateMs)) {
-      return dateMs;
-    }
-  }
-  return Date.now();
-};
-
 export const resolveToolAction = (tool: ToolExecutionRecord): string => {
   const toolArgs =
     tool.arguments && typeof tool.arguments === 'object'
@@ -80,59 +75,30 @@ export const resolveToolAction = (tool: ToolExecutionRecord): string => {
       : '';
 };
 
-export const shouldHideToolExecutionPill = (
-  tool: ToolExecutionRecord | null | undefined
-): boolean => {
-  if (!tool) {
-    return false;
-  }
-
-  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-  const action = resolveToolAction(tool);
-
-  if (normalizedToolId === 'p1_avatar' && action === 'speak') {
-    return true;
-  }
-
-  if (normalizedToolId === 'p1_custom' && action === 'describe') {
-    return true;
-  }
-
-  if (normalizedToolId === 'p1_memory' && action === 'search') {
-    return true;
-  }
-
-  if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
-    const suffixAction = normalizedToolId.startsWith('p1_system_')
-      ? normalizedToolId.slice('p1_system_'.length)
-      : '';
-    const effectiveAction = action || suffixAction;
-    return (
-      effectiveAction === 'respond_to_user' ||
-      effectiveAction === 'request_clarification' ||
-      effectiveAction === 'speak' ||
-      effectiveAction === 'wait' ||
-      effectiveAction === 'wait_for_message' ||
-      effectiveAction === 'view_tool_result' ||
-      effectiveAction === 'view_action_input_schema' ||
-      effectiveAction === 'set_chat_title'
-    );
-  }
-
-  return false;
-};
-
 export const isSystemExecuteToolsTool = (tool: ToolExecutionRecord): boolean => {
   const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+  const action = resolveToolAction(tool);
+  const argsRecord =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const hasNestedTools = Array.isArray(argsRecord?.tools);
+
+  if (
+    normalizedToolId === 'system_execute_tools_internal' ||
+    normalizedToolId === 'p1_system_execute_tools'
+  ) {
+    return action === 'execute_tools' || hasNestedTools;
+  }
+
   if (!(normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_'))) {
     return false;
   }
-  const action = resolveToolAction(tool);
   const suffixAction = normalizedToolId.startsWith('p1_system_')
     ? normalizedToolId.slice('p1_system_'.length)
     : '';
   const effectiveAction = action || suffixAction;
-  return effectiveAction === 'execute_tools';
+  return effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools);
 };
 
 export const resolveExecuteToolsParentId = (
@@ -168,7 +134,8 @@ export const buildExecuteToolsChildren = (
     return [];
   }
 
-  const timestampSeed = toTimestampSeed(messageTimestamp);
+  void messageTimestamp;
+  const parentSeed = resolveExecuteToolsParentId(tool, toolIdx);
   const parentMetadata =
     tool.metadata && typeof tool.metadata === 'object'
       ? (tool.metadata as Record<string, unknown>)
@@ -185,9 +152,25 @@ export const buildExecuteToolsChildren = (
 
   for (let nestedIdx = 0; nestedIdx < nestedTools.length; nestedIdx += 1) {
     const nested = nestedTools[nestedIdx];
+    const nestedParameters =
+      nested?.parameters && typeof nested.parameters === 'object'
+        ? (nested.parameters as Record<string, unknown>)
+        : null;
+    const nestedArguments =
+      nested?.arguments && typeof nested.arguments === 'object'
+        ? (nested.arguments as Record<string, unknown>)
+        : null;
     const nestedToolName =
       typeof nested?.toolName === 'string' && nested.toolName.trim().length > 0
         ? nested.toolName.trim()
+        : typeof nestedParameters?.toolName === 'string' && nestedParameters.toolName.trim().length > 0
+          ? nestedParameters.toolName.trim()
+          : typeof nested?.name === 'string' && nested.name.trim().length > 0
+            ? nested.name.trim()
+            : typeof nestedArguments?.toolName === 'string' && nestedArguments.toolName.trim().length > 0
+              ? nestedArguments.toolName.trim()
+              : typeof nestedArguments?.name === 'string' && nestedArguments.name.trim().length > 0
+                ? nestedArguments.name.trim()
         : '';
     if (!nestedToolName) {
       continue;
@@ -197,16 +180,17 @@ export const buildExecuteToolsChildren = (
       Object.entries(nested ?? {}).filter(
         ([key]) =>
           key !== 'toolName' &&
+          key !== 'name' &&
           key !== 'parameters' &&
+          key !== 'arguments' &&
           key !== 'toolExecutionId' &&
           key !== 'tool_execution_id'
       )
     );
     const nestedArgs = {
       ...nestedTopLevelArgs,
-      ...(nested?.parameters && typeof nested.parameters === 'object'
-        ? (nested.parameters as Record<string, unknown>)
-        : {}),
+      ...(nestedArguments ?? {}),
+      ...(nestedParameters ?? {}),
     };
     const nestedExecutionId =
       typeof nested?.toolExecutionId === 'string' && nested.toolExecutionId.trim().length > 0
@@ -214,26 +198,43 @@ export const buildExecuteToolsChildren = (
         : typeof nested?.tool_execution_id === 'string' &&
             nested.tool_execution_id.trim().length > 0
           ? nested.tool_execution_id.trim()
+          : typeof nestedParameters?.toolExecutionId === 'string' &&
+              nestedParameters.toolExecutionId.trim().length > 0
+            ? nestedParameters.toolExecutionId.trim()
+            : typeof nestedArguments?.toolExecutionId === 'string' &&
+                nestedArguments.toolExecutionId.trim().length > 0
+              ? nestedArguments.toolExecutionId.trim()
           : null;
     const nestedDisplayName =
       typeof nested?.displayName === 'string' && nested.displayName.trim().length > 0
         ? nested.displayName.trim()
+        : typeof nestedParameters?.displayName === 'string' &&
+            nestedParameters.displayName.trim().length > 0
+          ? nestedParameters.displayName.trim()
         : nestedToolName;
     const nestedResolvedToolId =
       typeof nested?.resolvedToolId === 'string' && nested.resolvedToolId.trim().length > 0
         ? nested.resolvedToolId.trim()
+        : typeof nestedParameters?.resolvedToolId === 'string' &&
+            nestedParameters.resolvedToolId.trim().length > 0
+          ? nestedParameters.resolvedToolId.trim()
         : nestedToolName;
     const nestedActionLabel =
       typeof nested?.actionLabel === 'string' && nested.actionLabel.trim().length > 0
         ? nested.actionLabel.trim()
+        : typeof nestedParameters?.actionLabel === 'string' &&
+            nestedParameters.actionLabel.trim().length > 0
+          ? nestedParameters.actionLabel.trim()
         : null;
     const nestedAppIcon =
       typeof nested?.appIcon === 'string' && nested.appIcon.trim().length > 0
         ? nested.appIcon.trim()
+        : typeof nestedParameters?.appIcon === 'string' && nestedParameters.appIcon.trim().length > 0
+          ? nestedParameters.appIcon.trim()
         : null;
 
     synthetic.push({
-      id: `synthetic-execute-tools-${timestampSeed}-${toolIdx}-${nestedIdx}-${nestedToolName}`,
+      id: `synthetic-execute-tools-${parentSeed}-${nestedIdx}-${nestedToolName}`,
       toolName: nestedToolName,
       toolId: nestedResolvedToolId,
       displayName: nestedDisplayName,

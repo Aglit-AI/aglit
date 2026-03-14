@@ -20,14 +20,9 @@ import {
   hasMeaningfulFormattedRequest,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
-import {
-  ToolBatchAvatarStack,
-  ToolPresentationIcon,
-} from './shared/ToolPresentationPrimitives';
-import {
-  buildExecuteToolsChildren,
-  shouldHideToolExecutionPill,
-} from './shared/toolExecutionPillUtils';
+import { ToolPillDisplay } from './shared/ToolPillDisplay';
+import { buildExecuteToolsChildren } from './shared/executeToolsModel';
+import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import {
   type ToolPresentationModel,
   useToolPresentationStore,
@@ -207,7 +202,7 @@ function ToolDetailDialogComponent({
     return [] as ToolExecutionRecord[];
   }, [execution, pendingApproval]);
   const visibleExecuteToolsChildren = useMemo(
-    () => executeToolsChildren.filter(child => !shouldHideToolExecutionPill(child)),
+    () => executeToolsChildren.filter(child => !isToolExecutionHiddenFromPill(child)),
     [executeToolsChildren]
   );
   const hasVisibleExecuteToolsChildren = visibleExecuteToolsChildren.length > 0;
@@ -215,28 +210,27 @@ function ToolDetailDialogComponent({
   const [selectedExecuteToolsChildId, setSelectedExecuteToolsChildId] = useState<string | null>(
     null
   );
-  useEffect(() => {
-    if (!isExecuteToolsBatch) {
-      setSelectedExecuteToolsChildId(null);
-      return;
-    }
-    const stillExists = visibleExecuteToolsChildren.some(
-      child => child.id === selectedExecuteToolsChildId
-    );
-    if (!stillExists) {
-      setSelectedExecuteToolsChildId(visibleExecuteToolsChildren[0]?.id ?? null);
-    }
-  }, [visibleExecuteToolsChildren, isExecuteToolsBatch, selectedExecuteToolsChildId]);
   const selectedExecuteToolsChild = useMemo(() => {
     if (!hasVisibleExecuteToolsChildren) {
       return null;
+    }
+    if (!isExecuteToolsBatch) {
+      return visibleExecuteToolsChildren[0] ?? null;
+    }
+    if (!selectedExecuteToolsChildId) {
+      return visibleExecuteToolsChildren[0] ?? null;
     }
     return (
       visibleExecuteToolsChildren.find(child => child.id === selectedExecuteToolsChildId) ??
       visibleExecuteToolsChildren[0] ??
       null
     );
-  }, [visibleExecuteToolsChildren, hasVisibleExecuteToolsChildren, selectedExecuteToolsChildId]);
+  }, [
+    visibleExecuteToolsChildren,
+    hasVisibleExecuteToolsChildren,
+    isExecuteToolsBatch,
+    selectedExecuteToolsChildId,
+  ]);
   const detailExecution = hasVisibleExecuteToolsChildren
     ? (selectedExecuteToolsChild ?? previewExecution)
     : previewExecution;
@@ -250,29 +244,11 @@ function ToolDetailDialogComponent({
   const presentation = isExecuteToolsBatch ? rootPresentation : detailPresentation;
   const rawToolName = presentation.rawToolName;
   const isSystemTool = rawToolName.startsWith('p1_system_');
-  const toolIcon = presentation.icon;
-  const headerToolGlyph = presentation.glyph;
   const primaryActionLabel = isExecuteToolsBatch
     ? 'Approve All'
     : isManualApproval
       ? (manualActions[0]?.label ?? 'Done')
       : t('common.toolDetail.approval.approve');
-  const executeToolsHeaderLabel = isExecuteToolsBatch
-    ? `${visibleExecuteToolsChildren.length} tool${visibleExecuteToolsChildren.length === 1 ? '' : 's'}`
-    : null;
-  const executeToolsHeaderIcons = useMemo(() => {
-    if (!isExecuteToolsBatch) {
-      return [];
-    }
-    return visibleExecuteToolsChildren.slice(0, 5).map((childTool, childIdx) => {
-      const childPresentation = resolvePresentation({ execution: childTool });
-      return {
-        key: `${childTool.id || childTool.toolName || childIdx}-${childIdx}`,
-        glyph: childPresentation.glyph,
-        icon: childPresentation.icon,
-      };
-    });
-  }, [visibleExecuteToolsChildren, isExecuteToolsBatch, resolvePresentation]);
   const approvalButtonBase =
     'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-full px-4 py-2 text-[11px] font-semibold transition disabled:opacity-60';
   const secondaryFooterButtonClass =
@@ -397,13 +373,6 @@ function ToolDetailDialogComponent({
     [detailPresentation.rawToolName, detailToolArguments]
   );
 
-  const toolActionLabel = useMemo(() => {
-    if (executeToolsHeaderLabel) {
-      return executeToolsHeaderLabel;
-    }
-    return detailPresentation.actionTitle;
-  }, [executeToolsHeaderLabel, detailPresentation.actionTitle]);
-
   // Extract result for JSON view
   const toolResult = useMemo(() => {
     if (!execution?.result) return null;
@@ -433,7 +402,6 @@ function ToolDetailDialogComponent({
       : execution?.isError
         ? 'The tool reported an error.'
         : 'Review the tool request and response.');
-  const headerText = toolActionLabel;
   const headerDescription = isApprovalMode
     ? (proposalReason ?? fallbackToolReason ?? undefined)
     : summaryText;
@@ -592,30 +560,20 @@ function ToolDetailDialogComponent({
   );
   const headerTitle = (
     <span className="inline-flex items-center gap-2">
-      {isExecuteToolsBatch ? (
-        <ToolBatchAvatarStack
-          items={executeToolsHeaderIcons.map(icon => ({
-            key: icon.key,
-            presentation: { glyph: icon.glyph, icon: icon.icon },
-          }))}
-          totalCount={visibleExecuteToolsChildren.length}
-          avatarClassName="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-700/70 bg-slate-900/90"
-          overflowClassName="ml-2 inline-flex items-center text-[10px] text-slate-400"
-        />
-      ) : headerToolGlyph || toolIcon ? (
-        <ToolPresentationIcon
-          presentation={{ glyph: headerToolGlyph, icon: toolIcon }}
-          iconClassName="rounded-sm"
+      {previewExecution ? (
+        <ToolPillDisplay
+          tool={previewExecution}
+          pendingToolApproval={pendingApproval}
+          executeToolsChildren={visibleExecuteToolsChildren}
+          maxLabelLength={96}
         />
       ) : null}
-      <span>{headerText}</span>
     </span>
   );
   const batchHeaderTabs = isExecuteToolsBatch ? (
     <div className="-mx-1 overflow-x-auto px-1 pb-1">
       <div className="flex w-max min-w-full gap-2">
         {visibleExecuteToolsChildren.map(childTool => {
-          const childPresentation = resolvePresentation({ execution: childTool });
           const isSelected = childTool.id === selectedExecuteToolsChild?.id;
           return (
             <button
@@ -627,13 +585,9 @@ function ToolDetailDialogComponent({
                   ? 'border-sky-400/70 bg-sky-500/12 text-sky-100'
                   : 'border-slate-700/70 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
               }`}
-              title={childPresentation.actionTitle}
+              title={resolvePresentation({ execution: childTool }).actionTitle}
             >
-              <ToolPresentationIcon
-                presentation={childPresentation}
-                iconClassName="rounded-sm"
-              />
-              <span className="whitespace-nowrap">{childPresentation.actionTitle}</span>
+              <ToolPillDisplay tool={childTool} maxLabelLength={56} />
             </button>
           );
         })}

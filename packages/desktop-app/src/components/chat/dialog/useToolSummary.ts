@@ -91,18 +91,42 @@ export function useToolSummary({
   isRemoteMcpChannel,
 }: UseToolSummaryArgs): ToolSummaryItem[] {
   return useMemo(() => {
+    const normalizeTodoSummaryToolName = (toolName: string): string => {
+      const normalizedToolName = toolName.trim().toLowerCase();
+      if (
+        normalizedToolName === 'p1_system_add_todos' ||
+        normalizedToolName === 'p1_system_view_todos' ||
+        normalizedToolName === 'p1_system_mark_todo_done'
+      ) {
+        return 'p1_todo';
+      }
+      return toolName;
+    };
+
     const resolveTodoSummaryLabel = (
       toolName: string,
       operation: string | null,
       fallbackDisplayName: string
     ): string | null => {
       const normalizedToolName = toolName.trim().toLowerCase();
+      if (normalizedToolName === 'p1_system_add_todos') {
+        return 'Add Todos';
+      }
+      if (normalizedToolName === 'p1_system_view_todos') {
+        return 'View Todos';
+      }
+      if (normalizedToolName === 'p1_system_mark_todo_done') {
+        return 'Mark Todo Done';
+      }
       if (!(normalizedToolName === 'p1_todo' || normalizedToolName.startsWith('p1_todo_'))) {
         return null;
       }
       const normalizedOperation = operation?.trim().toLowerCase() ?? '';
       if (normalizedOperation === 'add') {
         return 'Add Todos';
+      }
+      if (normalizedOperation === 'view') {
+        return 'View Todos';
       }
       if (normalizedOperation === 'mark_done') {
         return 'Mark Todo Done';
@@ -122,7 +146,8 @@ export function useToolSummary({
     >();
 
     executions.forEach(exec => {
-      const name = exec?.toolName ?? 'Unknown Tool';
+      const rawName = exec?.toolName ?? 'Unknown Tool';
+      const name = normalizeTodoSummaryToolName(rawName);
       const result = exec?.result as Record<string, unknown> | undefined;
       const { operation, operationLabel } = buildOperationLabel(result);
 
@@ -138,7 +163,7 @@ export function useToolSummary({
           : null;
       let displayName =
         presentation.displayName ?? metadataDisplayName ?? execDisplayName ?? name;
-      const todoSummaryLabel = resolveTodoSummaryLabel(name, operation, displayName);
+      const todoSummaryLabel = resolveTodoSummaryLabel(rawName, operation, displayName);
 
       if (todoSummaryLabel) {
         displayName = todoSummaryLabel;

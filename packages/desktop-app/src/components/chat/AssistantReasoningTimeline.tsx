@@ -8,6 +8,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 
+import { resolveToolPresentationModel } from '../../stores/toolPresentationStore';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
@@ -15,10 +16,8 @@ import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
 import {
   doesExecutionMatchPendingApproval,
-  resolveToolDisplayName,
-  resolveToolOperationLabel,
   resolveWebsiteDisplayContext,
-} from './utils/toolDisplay';
+} from './shared/toolPresentationModel';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 import { resolveToolReason } from './utils/toolReason';
 
@@ -412,16 +411,16 @@ export const AssistantReasoningTimeline = memo(
                   candidateStream?.appName
                 )
               : null;
-          const fallbackToolDisplayName =
-            resolveToolDisplayName(tool, pendingContextForDisplay) ||
-            tool.displayName ||
-            tool.toolName ||
-            'Tool';
+          const presentation = resolveToolPresentationModel({
+            execution: tool,
+            pendingApproval: pendingContextForDisplay,
+          });
+          const fallbackToolDisplayName = presentation.displayName || tool.displayName || tool.toolName || 'Tool';
           const baseToolDisplayName =
             fallbackToolDisplayName.toLowerCase() === 'browser' && streamWebsiteContext?.displayName
               ? streamWebsiteContext.displayName
               : fallbackToolDisplayName;
-          const operationLabel = resolveToolOperationLabel(tool);
+          const operationLabel = presentation.operationLabel;
           const toolDisplayName = operationLabel
             ? `${baseToolDisplayName}: ${operationLabel}`
             : baseToolDisplayName;

@@ -14,9 +14,9 @@ import {
   resolveToolDisplayName,
   resolveToolOperationLabel,
   resolveWebsiteDisplayContext,
-} from './toolDisplay';
+} from './toolPresentationModel';
 
-describe('toolDisplay utilities', () => {
+describe('toolPresentationModel', () => {
   it('formats operation labels from execution args', () => {
     // Actions should convert to title-cased labels.
     const execution = {
@@ -38,7 +38,6 @@ describe('toolDisplay utilities', () => {
 
   it('detects todo tool identifiers used in chat UI', () => {
     expect(isTodoToolName('p1_todo')).toBe(true);
-    expect(isTodoToolName('p1_system_add_todos')).toBe(true);
     expect(isTodoToolName('p1_task')).toBe(false);
     expect(isTaskToolName('p1_task')).toBe(true);
     expect(isTodoToolName('p1_system_wait')).toBe(false);
@@ -169,6 +168,45 @@ describe('toolDisplay utilities', () => {
 
     expect(icon).toContain('google.com/s2/favicons');
     expect(icon).toContain(encodeURIComponent('https://chatgpt.com'));
+  });
+
+  it('prefers metadata app icon for photos actions', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_photos',
+      arguments: { action: 'get_recent_photos' },
+      metadata: { appIcon: 'native-photos-icon' },
+    } as any);
+
+    expect(icon).toBe('native-photos-icon');
+  });
+
+  it('uses metadata app icon for prefixed photos tool ids', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'mcp__aglit-myra-personalization__p1_photos',
+      arguments: { action: 'get_recent_photos' },
+      metadata: { appIcon: 'native-prefixed-photos-icon' },
+    } as any);
+
+    expect(icon).toBe('native-prefixed-photos-icon');
+  });
+
+  it('does not inject a hardcoded photos svg fallback when no app icon is present', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_photos',
+      arguments: { action: 'get_recent_photos' },
+      metadata: {},
+    } as any);
+    expect(icon?.includes('data:image/svg+xml')).toBe(false);
+  });
+
+  it('prefers the shared checklist glyph for todo actions instead of a derived icon', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_todo',
+      arguments: { action: 'add', items: ['Track the regression'] },
+      metadata: {},
+    } as any);
+
+    expect(icon).toBeNull();
   });
 
   it('falls back to known Grok provider icon when only display name is available', () => {
@@ -582,6 +620,25 @@ describe('toolDisplay utilities', () => {
       tool: {
         name: 'browser_click',
         arguments: { action: 'click' },
+      },
+    } as any;
+
+    expect(doesExecutionMatchPendingApproval(execution, pending)).toBe(true);
+  });
+
+  it('matches pending approvals when execution ids are prefixed aliases of the same tool', () => {
+    const execution = {
+      id: 'exec-photos-1',
+      toolName: 'mcp__aglit-myra-personalization__p1_photos',
+      arguments: { action: 'get_recent_photos' },
+    } as any;
+
+    const pending = {
+      id: 'pending-photos-1',
+      status: 'pending',
+      tool: {
+        name: 'p1_photos',
+        arguments: { action: 'get_recent_photos' },
       },
     } as any;
 
