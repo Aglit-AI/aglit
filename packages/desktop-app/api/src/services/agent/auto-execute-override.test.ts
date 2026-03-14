@@ -7,6 +7,8 @@
  * - "read_only" allows schema-marked read-only actions to auto-execute
  */
 
+import { getToolSchema } from '@aglit-ai/types';
+
 describe('Approval mode semantics', () => {
   const tool = {
     id: 'p1_terminal',
@@ -39,5 +41,12 @@ describe('Approval mode semantics', () => {
 
     expect(isSchemaReadOnly).toBe(false);
     expect(mode).toBe('read_only');
+  });
+
+  it('does not auto-execute execute_tools in the system schema', () => {
+    const systemSchema = getToolSchema('p1_system') as { isReadOnly?: string[] } | undefined;
+
+    expect(Array.isArray(systemSchema?.isReadOnly)).toBe(true);
+    expect(systemSchema?.isReadOnly).not.toContain('execute_tools');
   });
 });

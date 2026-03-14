@@ -118,7 +118,7 @@ describe('ExecuteToolsTool', () => {
     );
   });
 
-  it('injects fallback approval requests so approval-gated child tools can pause correctly', async () => {
+  it('forwards child approval fields from child payload parameters when dispatching child tools', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -131,7 +131,11 @@ describe('ExecuteToolsTool', () => {
           {
             toolName: 'p1_browser',
             x_aglit_ai_tool_reason: 'open the account settings',
-            parameters: { action: 'navigate', url: 'https://example.com/account' },
+            parameters: {
+              action: 'navigate',
+              url: 'https://example.com/account',
+              x_aglit_ai_approval_request: 'Can I open the account settings?',
+            },
           },
         ],
       },
@@ -143,6 +147,48 @@ describe('ExecuteToolsTool', () => {
     expect(call?.body?._meta?.useDesktopApprovals).toBe(true);
     expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
       'Can I open the account settings?'
+    );
+    expect(call?.body?.params?.arguments?.x_aglit_approval_request).toBeUndefined();
+  });
+
+  it('forwards wrapper approval field to children that omit child approval fields', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    await tool.execute(
+      {
+        waitForResults: true,
+        x_aglit_ai_approval_request: 'Can I run these parallel lookups?',
+        tools: [
+          {
+            toolName: 'p1_file',
+            parameters: {
+              action: 'search_paths',
+              file_pattern: 'AGENTS.md',
+            },
+          },
+          {
+            toolName: 'p1_browser',
+            parameters: {
+              action: 'navigate',
+              url: 'https://example.com',
+            },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
+    const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
+    expect(firstCall?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
+      'Can I run these parallel lookups?'
+    );
+    expect(secondCall?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
+      'Can I run these parallel lookups?'
     );
   });
 
@@ -157,18 +203,23 @@ describe('ExecuteToolsTool', () => {
             toolName: 'p1_file',
             parameters: { action: 'not_a_real_action' },
           },
+          {
+            toolName: 'p1_memory',
+            parameters: { action: 'search', query: 'release checklist' },
+          },
         ],
       },
       { agentId: 'agent-1', sessionId: 'session-1' } as any
     );
 
     expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.status).toBe('preflight_failed');
     expect((result as any)._meta?.result?.errorCount).toBe(1);
     expect((result as any)._meta?.result?.results).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          index: 0,
           toolName: 'p1_file',
-          dispatched: false,
           error: expect.stringContaining('Input does not match p1_file schema'),
         }),
       ])
@@ -199,5 +250,69 @@ describe('ExecuteToolsTool', () => {
     const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
     expect(firstCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
     expect(firstCall?.body?._meta?.executeToolsParentExecutionId).toBe('wrapper-exec-1');
+  });
+
+  it('returns wrapper-level pending_approval before dispatching any child tool', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+
+    const tool = new ExecuteToolsTool();
+    tool.setDependencies(
+      {
+        findTool: jest.fn().mockImplementation(async (toolName: string) => ({
+          id: toolName,
+          name: toolName,
+          displayName: toolName === 'p1_photos' ? 'Photos' : 'Memory',
+          providerId: 'test-provider',
+          providerName: 'Test Provider',
+          providerType: 'test',
+        })),
+      } as any,
+      {
+        getAgent: jest.fn().mockResolvedValue({ id: 'agent-1', toolIdToAgentSpecificToolContext: {} }),
+        toolRequiresApproval: jest
+          .fn()
+          .mockImplementation((_agentConfig: unknown, _tool: unknown, requestedToolName: string) => {
+            return requestedToolName === 'p1_photos';
+          }),
+        getToolOperation: jest.fn().mockImplementation((args?: Record<string, unknown>) => {
+          return typeof args?.action === 'string' ? args.action : null;
+        }),
+        isNeverApprovalToolAction: jest.fn().mockReturnValue(false),
+        systemSettingsService: {
+          getToolApprovalMode: jest.fn().mockResolvedValue('read_only'),
+        },
+      } as any
+    );
+
+    const result = await tool.execute(
+      {
+        waitForResults: true,
+        tools: [
+          {
+            toolName: 'p1_memory',
+            parameters: { action: 'search', query: 'vacation' },
+          },
+          {
+            toolName: 'p1_photos',
+            parameters: { action: 'get_recent_photos' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.approvalRequired).toBe(true);
+    expect((result as any)._meta?.result?.status).toBe('pending_approval');
+    expect((result as any)._meta?.result?.blockingTools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          index: 1,
+          toolName: 'p1_photos',
+          displayName: 'Photos',
+        }),
+      ])
+    );
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 });

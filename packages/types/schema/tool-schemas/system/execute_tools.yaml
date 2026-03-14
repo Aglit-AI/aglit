@@ -14,23 +14,40 @@ $defs:
       x_aglit_ai_approval_request:
         type: string
         description:
-          User-facing aggregate approval question for the whole batch. Summarize the combined action across all child tools rather than repeating a single child action.
+          User-facing aggregate approval question for the whole batch. Summarize the combined action across all child tools rather than repeating a single child action. When child approval fields are omitted, this wrapper value is forwarded to each child automatically.
       x_aglit_approval_request:
         type: string
         description: Legacy alias for x_aglit_ai_approval_request on the wrapper call.
       tools:
         type: array
         minItems: 1
+        description: >-
+          Child tool calls to execute in parallel. Every child MUST be an object with
+          top-level `toolName` and `parameters`. Valid shape:
+          `{"toolName":"p1_file","parameters":{"action":"search_paths","file_pattern":"AGENTS.md"}}`.
+          Invalid shapes that waste tokens and will fail preflight:
+          `{"name":"p1_file","arguments":{...}}`,
+          `{"parameters":{"toolName":"p1_file","action":"search_paths","file_pattern":"AGENTS.md"}}`,
+          or `{"toolName":"p1_file","parameters":{"toolName":"p1_file","parameters":{...}}}`.
         items:
           type: object
           additionalProperties: true
+          description: >-
+            Single child tool call. Keep the target tool id in `toolName` and the child
+            input object in `parameters`. Do not use `name`/`arguments`, and do not nest
+            the entire child shape inside `parameters`.
           properties:
             toolName:
               type: string
-              description: Tool name/ID to execute.
+              description: >-
+                Tool name/ID to execute. Example: `p1_file`, `p1_memory`,
+                `mcp__server__tool`, `custom_web_chatgpt`.
             parameters:
               type: object
-              description: Arguments for the child tool call.
+              description: >-
+                Arguments for the child tool call only. Example:
+                `{"action":"search_paths","file_pattern":"AGENTS.md"}`.
+                Do not put `toolName`/`name`/`arguments` wrappers here.
               additionalProperties: true
             x_aglit_ai_tool_reason:
               type: string
@@ -38,7 +55,7 @@ $defs:
             x_aglit_ai_approval_request:
               type: string
               description:
-                Optional user-facing approval question for this child call. Required by approval-gated tools.
+                Optional user-facing approval question for this child call. Use this only when a specific child needs a different approval string than the wrapper-level batch approval request.
             x_aglit_approval_request:
               type: string
               description: Legacy alias for x_aglit_ai_approval_request.
@@ -52,10 +69,15 @@ $defs:
             - toolName
       waitForResults:
         type: boolean
-        description: Await all child results and return them in-line.
+        description: Await all child results and return them in-line. Use this when the next reasoning step needs the child outputs immediately.
       wait_for_results:
         type: boolean
         description: Snake-case alias for waitForResults.
+    description: >-
+      Execute multiple independent tool calls in parallel. Wrapper-level guidance:
+      keep the wrapper `x_aglit_ai_tool_reason` and `x_aglit_ai_approval_request`
+      as an aggregate summary of the whole batch; this wrapper approval request is auto-forwarded to children unless a child explicitly overrides it. Example valid wrapper:
+      `{"action":"execute_tools","waitForResults":true,"x_aglit_ai_tool_reason":"find the instruction files and read memory context","x_aglit_ai_approval_request":"Can I inspect the repo files and search saved context?","tools":[{"toolName":"p1_file","parameters":{"action":"search_paths","file_pattern":"AGENTS.md"}},{"toolName":"p1_memory","parameters":{"action":"search","agentId":"root-agent","query":"repo setup notes"}}]}`.
     required:
       - action
       - tools

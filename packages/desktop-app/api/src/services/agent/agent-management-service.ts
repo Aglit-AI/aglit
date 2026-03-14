@@ -7073,6 +7073,10 @@ try {
       return true;
     }
 
+    if (normalizedToolId === 'p1_system' && operation === 'execute_tools') {
+      return true;
+    }
+
     if (this.isCustomInvokeReadOnlyAction(args)) {
       return false;
     }

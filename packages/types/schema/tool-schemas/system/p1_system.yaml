@@ -25,7 +25,6 @@ p1_system:
     - list_tools
     - view_action_input_schema
     - get_system_prompt
-    - execute_tools
   inputSchema:
     oneOf:
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
