@@ -49,6 +49,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => {};
 const MAX_FINALIZE_FOLLOW_UPS = 6;
 const RECENT_PREVIEW_TEXT_LIMIT = 200;
+const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
 const PREVIEW_NON_IMAGE_HINTS = [
   '/terminal-assets/',
@@ -117,10 +118,44 @@ const decodeUriComponentSafe = (value: string): string => {
   }
 };
 
+const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return undefined;
+};
+
 const resolveSessionPathBaseRoot = (sessionPath: string): string | undefined => {
   const normalized = path.resolve(sessionPath).replace(/\\/g, '/');
   const match = normalized.match(/^(.*)\/agents\/[^/]+\/sessions\/[^/]+$/);
   return match?.[1];
+};
+
+const resolveSessionIdentityFromSessionPath = (
+  sessionPath: string
+): { agentId: string; sessionId: string } | null => {
+  const normalized = path.resolve(sessionPath).replace(/\\/g, '/');
+  const match = normalized.match(/\/agents\/([^/]+)\/sessions\/([^/]+)$/);
+  if (!match?.[1] || !match?.[2]) {
+    return null;
+  }
+  return {
+    agentId: decodeUriComponentSafe(match[1]),
+    sessionId: decodeUriComponentSafe(match[2]),
+  };
 };
 
 const resolvePreviewCandidateToLocalPath = (
@@ -514,6 +549,31 @@ export class ChatHistoryService {
           (this.isHiddenSessionConversation(conversation) ||
             !this.hasRealUserMessageForRecents(conversation))
         ) {
+          const sessionContext =
+            conversation.sessionContext && typeof conversation.sessionContext === 'object'
+              ? (conversation.sessionContext as Record<string, unknown>)
+              : undefined;
+          const participantAgentIds = Array.isArray(sessionContext?.participantAgentIds)
+            ? sessionContext.participantAgentIds.filter(
+                value => typeof value === 'string' && value.trim().length > 0
+              )
+            : [];
+          const recentPreviewFramePath =
+            typeof sessionContext?.recentPreviewFramePath === 'string'
+              ? sessionContext.recentPreviewFramePath.trim()
+              : '';
+          if (participantAgentIds.length > 1 || recentPreviewFramePath.length > 0) {
+            logRecentChatHistoryDebug('recent conversation filtered after merge', {
+              sessionId: conversation.id,
+              agentId: conversation.agentId,
+              participantAgentIds,
+              recentPreviewFramePath: recentPreviewFramePath || null,
+              totalMessages:
+                typeof sessionContext?.totalMessages === 'number' ? sessionContext.totalMessages : null,
+              totalToolCalls:
+                typeof sessionContext?.totalToolCalls === 'number' ? sessionContext.totalToolCalls : null,
+            });
+          }
           continue;
         }
         matchedConversationCount += 1;
@@ -899,6 +959,8 @@ export class ChatHistoryService {
     let aggregatedHasPendingApproval = Boolean(pausedAction);
     let bestPreviewFramePath: string | undefined;
     let bestPreviewPriority = Number.NEGATIVE_INFINITY;
+    let mergedFirstUserMessage: string | undefined;
+    let mergedRecentPreviewFirstMessage: string | undefined;
     let bestPreviewLatestMessage: string | undefined;
     let bestPreviewLatestKind: string | undefined;
     let bestPreviewLatestIsReasoning: boolean | undefined;
@@ -973,6 +1035,25 @@ export class ChatHistoryService {
       if (context?.hasPendingApproval === true) {
         aggregatedHasPendingApproval = true;
       }
+      if (!mergedFirstUserMessage) {
+        const firstUserMessage =
+          typeof context?.firstUserMessage === 'string' && context.firstUserMessage.trim().length > 0
+            ? context.firstUserMessage.trim()
+            : undefined;
+        if (firstUserMessage) {
+          mergedFirstUserMessage = firstUserMessage;
+        }
+      }
+      if (!mergedRecentPreviewFirstMessage) {
+        const recentPreviewFirstMessage =
+          typeof context?.recentPreviewFirstMessage === 'string' &&
+          context.recentPreviewFirstMessage.trim().length > 0
+            ? context.recentPreviewFirstMessage.trim()
+            : undefined;
+        if (recentPreviewFirstMessage) {
+          mergedRecentPreviewFirstMessage = recentPreviewFirstMessage;
+        }
+      }
 
       const previewFramePath =
         typeof context?.recentPreviewFramePath === 'string' &&
@@ -1000,6 +1081,37 @@ export class ChatHistoryService {
               : bestPreviewLatestIsReasoning;
         }
       }
+    }
+
+    if (conversations.length > 1) {
+      logRecentChatHistoryDebug('cross-agent recent preview merge', {
+        sessionId: primaryConversation.id,
+        requestedAgentId: primaryConversation.agentId,
+        participants: participantAgentIds,
+        selectedPreviewFramePath: bestPreviewFramePath ?? null,
+        previewCandidates: conversations.map(conversation => {
+          const context =
+            conversation.sessionContext && typeof conversation.sessionContext === 'object'
+              ? (conversation.sessionContext as Record<string, unknown>)
+              : undefined;
+          return {
+            agentId: conversation.agentId,
+            agentName: conversation.agentName,
+            recentPreviewFramePath:
+              typeof context?.recentPreviewFramePath === 'string'
+                ? context.recentPreviewFramePath
+                : null,
+            recentPreviewLatestMessage:
+              typeof context?.recentPreviewLatestMessage === 'string'
+                ? context.recentPreviewLatestMessage
+                : null,
+            totalMessages:
+              typeof context?.totalMessages === 'number' ? context.totalMessages : null,
+            totalToolCalls:
+              typeof context?.totalToolCalls === 'number' ? context.totalToolCalls : null,
+          };
+        }),
+      });
     }
 
     return {
@@ -1048,6 +1160,10 @@ export class ChatHistoryService {
       hasPendingApproval: aggregatedHasPendingApproval,
       ...(mergedLastMessageActivity !== undefined
         ? { lastMessageActivity: mergedLastMessageActivity }
+        : {}),
+      ...(mergedFirstUserMessage ? { firstUserMessage: mergedFirstUserMessage } : {}),
+      ...(mergedRecentPreviewFirstMessage
+        ? { recentPreviewFirstMessage: mergedRecentPreviewFirstMessage }
         : {}),
       ...(bestPreviewFramePath ? { recentPreviewFramePath: bestPreviewFramePath } : {}),
       ...(bestPreviewLatestMessage ? { recentPreviewLatestMessage: bestPreviewLatestMessage } : {}),
@@ -1633,6 +1749,15 @@ export class ChatHistoryService {
         liveStreamSnapshots,
         sessionPath
       );
+      if (Object.keys(liveStreamSnapshots).length > 0 || recentPreviewFramePath) {
+        logRecentChatHistoryDebug('lightweight recent preview resolution', {
+          sessionId,
+          agentId,
+          liveStreamCount: Object.keys(liveStreamSnapshots).length,
+          recentPreviewFramePath: recentPreviewFramePath ?? null,
+          sampleStreamIds: Object.keys(liveStreamSnapshots).slice(0, 4),
+        });
+      }
       const sessionContext = {
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
@@ -2415,39 +2540,51 @@ ${toolsList}
     agentId: string,
     sessionId: string
   ): Record<string, LiveStream> {
-    try {
-      // Use LiveStreamControllerService to get in-memory state
-      // Events are already LiveStream type with required fields
-      const parsed = this.liveStreamController.getStreamState(agentId, sessionId);
-      const result: Record<string, LiveStream> = {};
+    const result: Record<string, LiveStream> = {};
+    const addEntries = (entries: Record<string, unknown> | null | undefined): void => {
+      if (!entries || typeof entries !== 'object') {
+        return;
+      }
 
-      for (const [streamId, entry] of Object.entries(parsed)) {
+      for (const [streamId, entry] of Object.entries(entries)) {
         if (!entry || typeof entry !== 'object') {
           continue;
         }
-
-        // Validate required LiveStream fields
         if (
-          typeof entry.streamId !== 'string' ||
-          typeof entry.appId !== 'string' ||
-          typeof entry.appName !== 'string'
+          typeof (entry as Record<string, unknown>).streamId !== 'string' ||
+          typeof (entry as Record<string, unknown>).appId !== 'string' ||
+          typeof (entry as Record<string, unknown>).appName !== 'string'
         ) {
           continue;
         }
-
-        // Entry is already a LiveStream - pass through with minimal normalization
-        const event = entry as LiveStream;
-        result[streamId] = event;
+        result[streamId] = entry as LiveStream;
       }
+    };
 
-      return result;
+    try {
+      const parsed = this.liveStreamController.getStreamState(agentId, sessionId);
+      addEntries(parsed as Record<string, unknown>);
     } catch (error) {
       console.warn(
         `⚠️  [SessionHistoryService] Failed to load live stream snapshots for session ${sessionId}:`,
         error
       );
-      return {};
     }
+
+    for (const liveStreamsPath of [
+      path.join(sessionPath, 'live-streams', 'state.json'),
+      path.join(sessionPath, 'live-stream', 'state.json'),
+    ]) {
+      try {
+        const raw = fs.readFileSync(liveStreamsPath, 'utf-8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        addEntries(parsed);
+      } catch {
+        continue;
+      }
+    }
+
+    return result;
   }
 
   private async resolveValidatedRecentPreviewFramePath(
@@ -2474,6 +2611,16 @@ ${toolsList}
       if (!stats.isFile()) {
         return undefined;
       }
+      if (path.isAbsolute(trimmed) && !trimmed.startsWith('/session-assets/')) {
+        const sessionIdentity = resolveSessionIdentityFromSessionPath(sessionPath);
+        if (sessionIdentity) {
+          return `/session-assets/${encodeURIComponent(
+            sessionIdentity.agentId
+          )}/${encodeURIComponent(sessionIdentity.sessionId)}/host-file?path=${encodeURIComponent(
+            trimmed
+          )}`;
+        }
+      }
       return trimmed;
     } catch {
       return undefined;
@@ -2493,6 +2640,56 @@ ${toolsList}
       );
       if (validatedFramePath) {
         return validatedFramePath;
+      }
+    }
+    return await this.resolveRecentPreviewFramePathFromToolUse(sessionPath);
+  }
+
+  private async resolveRecentPreviewFramePathFromToolUse(
+    sessionPath: string
+  ): Promise<string | undefined> {
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+    let entries: string[];
+    try {
+      entries = await fsPromises.readdir(toolUsePath);
+    } catch {
+      return undefined;
+    }
+
+    const jsonEntries = entries
+      .filter(entry => entry.endsWith('.json'))
+      .sort()
+      .reverse()
+      .slice(0, TOOL_USE_PREVIEW_SCAN_LIMIT);
+
+    for (const entry of jsonEntries) {
+      const filePath = path.join(toolUsePath, entry);
+      try {
+        const raw = await fsPromises.readFile(filePath, 'utf-8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+
+        const sessionContext = asRecord(parsed.sessionContext);
+        const response = asRecord(parsed.response);
+        const responseMeta = asRecord(response?._meta);
+        const afterFrame = asRecord(responseMeta?.afterFrame);
+        const latestFrame = asRecord(responseMeta?.latestFrame);
+
+        const candidatePath = pickNonEmptyString(
+          sessionContext?.recentPreviewFramePath,
+          afterFrame?.path,
+          latestFrame?.path,
+          responseMeta?.latestFramePath,
+          responseMeta?.framePath
+        );
+        const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
+          candidatePath,
+          sessionPath
+        );
+        if (validatedFramePath) {
+          return validatedFramePath;
+        }
+      } catch {
+        continue;
       }
     }
     return undefined;

@@ -50,6 +50,11 @@ import { initializeAgentSession } from '../services/chat/session-init-service';
 import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { PersonalizationService } from '../services/home/personalization-service';
 import { TaskService } from '../services/task/task-service';
+import {
+  buildActiveSessionStateMap,
+  type RecentConversationSummaryPayload,
+  serializeRecentConversationSummaries,
+} from '../services/chat/recent-conversation-summary';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
@@ -1107,62 +1112,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         includeHidden,
       });
 
-      const activeSessions = getActiveProviderInvocations();
-      const activeSessionMap = new Map<
-        string,
-        { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
-      >();
-      for (const session of activeSessions) {
-        if (session.sessionId) {
-          activeSessionMap.set(session.sessionId, {
-            status: session.status ?? 'active',
-            hasPendingApproval: session.hasPendingApproval ?? false,
-          });
-        }
-      }
-
-      const summaries = result.conversations.map(conversation => {
-        const fullConversation = conversation as unknown as Record<string, unknown>;
-        const activeEntry = activeSessionMap.get(conversation.id);
-        let status: 'active' | 'paused' | 'completed' = 'completed';
-        if (activeEntry?.status === 'active') {
-          status = activeEntry.hasPendingApproval ? 'paused' : 'active';
-        }
-
-        return {
-          id: conversation.id,
-          agentId: conversation.agentId,
-          agentName: conversation.agentName,
-          title: conversation.title,
-          lastActivity:
-            conversation.lastActivity instanceof Date
-              ? conversation.lastActivity.toISOString()
-              : conversation.lastActivity,
-          lastMessageActivity:
-            fullConversation.lastMessageActivity instanceof Date
-              ? fullConversation.lastMessageActivity.toISOString()
-              : fullConversation.lastMessageActivity,
-          startTime:
-            fullConversation.startTime instanceof Date
-              ? fullConversation.startTime.toISOString()
-              : fullConversation.startTime,
-          messageCount:
-            typeof fullConversation.messageCount === 'number' ? fullConversation.messageCount : 0,
-          toolExecutionCount:
-            typeof fullConversation.toolExecutionCount === 'number'
-              ? fullConversation.toolExecutionCount
-              : 0,
-          hasErrors: fullConversation.hasErrors === true,
-          hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
-          preview:
-            typeof fullConversation.preview === 'string' ? fullConversation.preview : undefined,
-          status,
-          sessionContext:
-            typeof fullConversation.sessionContext === 'object'
-              ? fullConversation.sessionContext
-              : undefined,
-        };
-      });
+      const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
+      const summaries: RecentConversationSummaryPayload[] = serializeRecentConversationSummaries(
+        result.conversations,
+        activeSessionMap
+      );
 
       res.json({
         success: true,

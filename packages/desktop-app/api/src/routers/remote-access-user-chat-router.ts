@@ -1,10 +1,8 @@
 import type {
   ActiveSessionSnapshot,
   RemoteClientSession,
-  RemoteConversationSummary,
   RemoteSessionFailureReason,
   RemoteTwoFactorChallenge,
-  SanitizedSessionContext,
   SessionHistoryQuery,
   SigningKeyAlgorithm,
 } from '@aglit-ai/types';
@@ -26,6 +24,11 @@ import {
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
+import {
+  buildActiveSessionStateMap,
+  type RecentConversationSummaryPayload,
+  serializeRecentConversationSummaries,
+} from '../services/chat/recent-conversation-summary.js';
 import { ComputerMetricsService } from '../services/core/computer-metrics-service.js';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service.js';
 import { RemoteAccessService } from '../services/remote/remote-access-service.js';
@@ -228,7 +231,7 @@ const toTimestampMs = (value: unknown): number | null => {
 
 const normalizeSanitizedChannel = (
   value: unknown
-): SanitizedSessionContext['channel'] | undefined => {
+): 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task' | undefined => {
   const channel = pickNonEmptyString(value);
   switch (channel) {
     case 'local':
@@ -442,6 +445,29 @@ const decodeUriComponentSafe = (value: string): string => {
   }
 };
 
+const encodeSessionAssetPathSegment = (value: string): string =>
+  encodeURIComponent(decodeUriComponentSafe(value));
+
+const buildSessionAssetPathForRemote = (
+  agentId: string,
+  sessionId: string,
+  pathSegments: string[],
+  search = ''
+): string => {
+  const encodedAgent = encodeURIComponent(agentId);
+  const encodedSession = encodeURIComponent(sessionId);
+  const encodedRest = pathSegments
+    .filter(segment => segment.length > 0)
+    .map(encodeSessionAssetPathSegment)
+    .join('/');
+
+  if (!encodedRest) {
+    return '';
+  }
+
+  return `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}${search}`;
+};
+
 const normalizePreviewFramePathForRemote = (
   rawFramePath: string | undefined,
   fallbackAgentId?: string,
@@ -456,67 +482,76 @@ const normalizePreviewFramePathForRemote = (
     return undefined;
   }
 
-  let agentId: string | undefined;
-  let sessionId: string | undefined;
-  let restOfPath: string | undefined;
+  const normalizedSessionAssetInput = isAnySessionAssetUri(trimmed)
+    ? (() => {
+        const withoutScheme = stripAnySessionAssetScheme(trimmed);
+        return withoutScheme ? `/session-assets/${withoutScheme}` : trimmed;
+      })()
+    : trimmed;
 
-  if (isAnySessionAssetUri(trimmed)) {
-    const withoutScheme = stripAnySessionAssetScheme(trimmed);
-    if (withoutScheme) {
-      const match = withoutScheme.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+  if (normalizedSessionAssetInput.startsWith('/session-assets/')) {
+    try {
+      const parsed = new URL(normalizedSessionAssetInput, 'http://aglit.local');
+      const match = parsed.pathname.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
       if (match) {
-        agentId = decodeUriComponentSafe(match[1]);
-        sessionId = decodeUriComponentSafe(match[2]);
-        restOfPath = match[3];
+        const agentId = decodeUriComponentSafe(match[1]);
+        const sessionId = decodeUriComponentSafe(match[2]);
+        const restOfPath = match[3];
+
+        if (restOfPath === 'host-file') {
+          const hostFilePath = parsed.searchParams.get('path')?.trim();
+          if (!hostFilePath) {
+            return undefined;
+          }
+          return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+            sessionId
+          )}/host-file?path=${encodeURIComponent(hostFilePath)}`;
+        }
+
+        const search = parsed.search || '';
+        const normalized = buildSessionAssetPathForRemote(
+          agentId,
+          sessionId,
+          restOfPath.split('/'),
+          search
+        );
+        return normalized || undefined;
       }
+    } catch {
+      // Fall through to the legacy path parsing below.
     }
   }
 
-  if (!restOfPath) {
-    const sessionAssetMatch = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
-    if (sessionAssetMatch) {
-      agentId = decodeUriComponentSafe(sessionAssetMatch[1]);
-      sessionId = decodeUriComponentSafe(sessionAssetMatch[2]);
-      restOfPath = sessionAssetMatch[3];
-    }
+  const normalizedAbsolute = trimmed.replace(/\\/g, '/');
+  const absoluteMatch = normalizedAbsolute.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+  if (absoluteMatch) {
+    const agentId = decodeUriComponentSafe(absoluteMatch[1]);
+    const sessionId = decodeUriComponentSafe(absoluteMatch[2]);
+    const normalized = buildSessionAssetPathForRemote(
+      agentId,
+      sessionId,
+      absoluteMatch[3].split('/')
+    );
+    return normalized || undefined;
   }
 
-  if (!restOfPath) {
-    const normalizedAbsolute = trimmed.replace(/\\/g, '/');
-    const absoluteMatch = normalizedAbsolute.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
-    if (absoluteMatch) {
-      agentId = decodeUriComponentSafe(absoluteMatch[1]);
-      sessionId = decodeUriComponentSafe(absoluteMatch[2]);
-      restOfPath = absoluteMatch[3];
-    }
+  if (path.isAbsolute(trimmed) && fallbackAgentId && fallbackSessionId) {
+    return `/session-assets/${encodeURIComponent(fallbackAgentId)}/${encodeURIComponent(
+      fallbackSessionId
+    )}/host-file?path=${encodeURIComponent(trimmed)}`;
   }
 
-  if (!restOfPath && fallbackAgentId && fallbackSessionId && !trimmed.startsWith('/')) {
+  if (fallbackAgentId && fallbackSessionId && !trimmed.startsWith('/')) {
     const fallbackRest = trimmed.replace(/^\.?\/*/, '').replace(/\\/g, '/');
-    if (fallbackRest.length > 0) {
-      agentId = fallbackAgentId;
-      sessionId = fallbackSessionId;
-      restOfPath = fallbackRest;
-    }
+    const normalized = buildSessionAssetPathForRemote(
+      fallbackAgentId,
+      fallbackSessionId,
+      fallbackRest.split('/')
+    );
+    return normalized || undefined;
   }
 
-  if (!agentId || !sessionId || !restOfPath) {
-    return undefined;
-  }
-
-  const encodedAgent = encodeURIComponent(agentId);
-  const encodedSession = encodeURIComponent(sessionId);
-  const encodedRest = restOfPath
-    .split('/')
-    .filter(segment => segment.length > 0)
-    .map(segment => encodeURIComponent(decodeUriComponentSafe(segment)))
-    .join('/');
-
-  if (!encodedRest) {
-    return undefined;
-  }
-
-  return `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`;
+  return undefined;
 };
 
 const parseToolUsePreviewMetadata = (
@@ -2916,18 +2951,18 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const parsedLimit =
           typeof req.query?.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
         const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
-        const historyLimit = Math.min(
-          Math.max(limit * 10, Math.min(limit + 100, 200)),
-          REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT
-        );
+        const parsedOffset =
+          typeof req.query?.offset === 'string' ? parseInt(req.query.offset, 10) : NaN;
+        const offset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
 
         const query: SessionHistoryQuery = {
           ...(agentId ? { agentId } : {}),
-          limit: historyLimit,
+          limit,
+          offset,
           sortBy: 'lastActivity',
           sortOrder: 'desc',
-          includeMessages: true,
-          includeToolExecutions: true,
+          includeMessages: false,
+          includeToolExecutions: false,
         };
 
         const sessionHistoryService = container.resolve(ChatHistoryService);
@@ -2943,308 +2978,35 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
                   typeof conversation.agentId === 'string' &&
                   scopedAgentIds.has(conversation.agentId)
               );
-        const previewDebugStats = {
-          totalConversations: scopedConversations.length,
-          withLatestMessage: 0,
-          withFirstMessage: 0,
-          withPreviewText: 0,
-          withPreviewFramePath: 0,
-          withAssistantMessages: 0,
-        };
-        const previewDebugSamples: Array<Record<string, unknown>> = [];
-
-        // Get active sessions (SSOT for hasPendingApproval)
-        const activeSessions = getActiveProviderInvocations();
-        const activeSessionMap = new Map<string, boolean>();
-        for (const session of activeSessions) {
-          if (session.sessionId) {
-            activeSessionMap.set(session.sessionId, session.hasPendingApproval ?? false);
-          }
-        }
-
-        const summariesUnfiltered = await Promise.all(
-          scopedConversations.map(async conv => {
-            const fullConv = conv as any;
-            const sessionContext =
-              fullConv?.sessionContext && typeof fullConv.sessionContext === 'object'
-                ? (fullConv.sessionContext as Record<string, unknown>)
-                : null;
-            // hasPendingApproval from active sessions (SSOT), not from disk
-            const hasPendingApproval = activeSessionMap.get(conv.id) ?? false;
-            const sessionPath =
-              typeof fullConv?.sessionPath === 'string' && fullConv.sessionPath.trim().length > 0
-                ? fullConv.sessionPath
-                : null;
-            const rawRecentPreviewFramePath = sessionPath
-              ? await resolvePreviewFramePathFromToolUse(sessionPath, conv.agentId, conv.id)
+        const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
+        const summaries: RecentConversationSummaryPayload[] = serializeRecentConversationSummaries(
+          scopedConversations,
+          activeSessionMap
+        ).map(summary => {
+          const sessionContext =
+            typeof summary.sessionContext === 'object' && summary.sessionContext !== null
+              ? ({ ...(summary.sessionContext as Record<string, unknown>) } as Record<string, unknown>)
               : undefined;
-            const recentPreviewFramePath = normalizePreviewFramePathForRemote(
+          const rawRecentPreviewFramePath =
+            typeof sessionContext?.recentPreviewFramePath === 'string' &&
+            sessionContext.recentPreviewFramePath.trim().length > 0
+              ? sessionContext.recentPreviewFramePath.trim()
+              : undefined;
+          if (sessionContext && rawRecentPreviewFramePath) {
+            sessionContext.recentPreviewFramePath = normalizePreviewFramePathForRemote(
               rawRecentPreviewFramePath,
-              conv.agentId,
-              conv.id
+              String(summary.agentId ?? ''),
+              String(summary.id ?? '')
             );
-            const previewData = buildRecentConversationPreview(
-              fullConv.messages,
-              fullConv.toolExecutions,
-              sessionContext
-            );
-            const visibleAssistantMessageCount = Array.isArray(fullConv.messages)
-              ? fullConv.messages.filter(
-                  (message: unknown) =>
-                    asRecord(message)?.role === 'assistant' && asRecord(message)?.hidden !== true
-                ).length
-              : 0;
-            if (visibleAssistantMessageCount > 0) {
-              previewDebugStats.withAssistantMessages += 1;
-            }
-            const sanitizedChannel = normalizeSanitizedChannel(sessionContext?.channel);
-
-            // Strip sensitive data from sessionContext for list view
-            const sanitizedSessionContext: SanitizedSessionContext | undefined =
-              sessionContext ||
-              recentPreviewFramePath ||
-              previewData.firstMessage ||
-              previewData.latestMessage
-                ? {
-                    ...(sessionContext?.providerSettings
-                      ? { providerSettings: sessionContext.providerSettings as any }
-                      : {}),
-                    hasPendingApproval, // Use active sessions value
-                    ...(typeof sessionContext?.hasError === 'boolean'
-                      ? { hasError: sessionContext.hasError }
-                      : {}),
-                    ...(sanitizedChannel ? { channel: sanitizedChannel } : {}),
-                    ...(recentPreviewFramePath
-                      ? { recentPreviewFramePath: recentPreviewFramePath }
-                      : {}),
-                    ...(previewData.firstMessage
-                      ? { recentPreviewFirstMessage: previewData.firstMessage }
-                      : {}),
-                    ...(previewData.latestMessage
-                      ? { recentPreviewLatestMessage: previewData.latestMessage }
-                      : {}),
-                    ...(previewData.latestKind
-                      ? { recentPreviewLatestKind: previewData.latestKind }
-                      : {}),
-                    ...(typeof previewData.latestIsReasoning === 'boolean'
-                      ? { recentPreviewLatestIsReasoning: previewData.latestIsReasoning }
-                      : {}),
-                  }
-                : undefined;
-
-            // Recent-history reconstruction can sometimes return lightweight sessions with
-            // preview/sessionContext metadata but empty hydrated arrays. Preserve those sessions
-            // in the remote/mobile chat list by falling back to persisted counts/context.
-            const messageCountFromMessages = Array.isArray(fullConv.messages)
-              ? fullConv.messages.length
-              : 0;
-            const messageCountFromContext =
-              typeof sessionContext?.totalMessages === 'number' && sessionContext.totalMessages > 0
-                ? sessionContext.totalMessages
-                : 0;
-            const messageCount = Math.max(messageCountFromMessages, messageCountFromContext);
-
-            const toolExecutionCountFromExecutions = Array.isArray(fullConv.toolExecutions)
-              ? fullConv.toolExecutions.length
-              : 0;
-            const toolExecutionCountFromContext =
-              typeof sessionContext?.totalToolCalls === 'number' &&
-              sessionContext.totalToolCalls > 0
-                ? sessionContext.totalToolCalls
-                : 0;
-            const toolExecutionCount = Math.max(
-              toolExecutionCountFromExecutions,
-              toolExecutionCountFromContext
-            );
-
-            const lastMessageActivity = (() => {
-              const fromMessages = Array.isArray(fullConv.messages)
-                ? fullConv.messages.reduce((latest: number | null, message: any) => {
-                    if (
-                      !message ||
-                      (message.role !== 'user' && message.role !== 'assistant') ||
-                      message.hidden === true
-                    ) {
-                      return latest;
-                    }
-                    const timestamp =
-                      typeof message.timestamp === 'number'
-                        ? message.timestamp
-                        : Date.parse(String(message.timestamp ?? ''));
-                    if (!Number.isFinite(timestamp)) {
-                      return latest;
-                    }
-                    if (latest === null || timestamp > latest) {
-                      return timestamp;
-                    }
-                    return latest;
-                  }, null)
-                : null;
-              if (fromMessages !== null) {
-                return new Date(fromMessages);
-              }
-              const raw = sessionContext?.lastMessageActivity;
-              if (typeof raw === 'number') {
-                return new Date(raw);
-              }
-              if (typeof raw === 'string') {
-                const parsed = Date.parse(raw);
-                return Number.isFinite(parsed) ? new Date(parsed) : undefined;
-              }
-              if (raw instanceof Date) {
-                return raw;
-              }
-              return undefined;
-            })();
-
-            const firstVisibleUserMessageContent = previewData.firstMessage;
-
-            // Extract preview from first visible user message
-            const preview = previewData.preview;
-            if (previewData.firstMessage) {
-              previewDebugStats.withFirstMessage += 1;
-            }
-            if (previewData.latestMessage) {
-              previewDebugStats.withLatestMessage += 1;
-            }
-            if (preview) {
-              previewDebugStats.withPreviewText += 1;
-            }
-            if (recentPreviewFramePath) {
-              previewDebugStats.withPreviewFramePath += 1;
-            }
-            if (
-              RECENT_CHAT_PREVIEW_DEBUG &&
-              previewDebugSamples.length < RECENT_CHAT_PREVIEW_DEBUG_SAMPLE_LIMIT &&
-              (!previewData.latestMessage || !recentPreviewFramePath)
-            ) {
-              previewDebugSamples.push({
-                sessionId: conv.id,
-                agentId: conv.agentId,
-                title: truncatePreviewDebugText(conv.title, 72),
-                visibleAssistantMessageCount,
-                visibleUserMessageCount: Array.isArray(fullConv.messages)
-                  ? fullConv.messages.filter(
-                      (message: unknown) =>
-                        asRecord(message)?.role === 'user' && asRecord(message)?.hidden !== true
-                    ).length
-                  : 0,
-                toolExecutionCount: Array.isArray(fullConv.toolExecutions)
-                  ? fullConv.toolExecutions.length
-                  : 0,
-                firstMessage: truncatePreviewDebugText(previewData.firstMessage),
-                latestMessage: truncatePreviewDebugText(previewData.latestMessage),
-                latestKind: previewData.latestKind,
-                latestIsReasoning: previewData.latestIsReasoning === true,
-                previewText: truncatePreviewDebugText(preview),
-                framePath: recentPreviewFramePath,
-                sessionContextLastDialogKind: pickNonEmptyString(sessionContext?.lastDialogKind),
-                sessionContextLastDialogContent: truncatePreviewDebugText(
-                  sessionContext?.lastDialogContent
-                ),
-                sessionContextFirstUserMessage: truncatePreviewDebugText(
-                  sessionContext?.firstUserMessage
-                ),
-              });
-            }
-
-            const resolvedTitle = (() => {
-              const explicitTitle =
-                typeof conv.title === 'string'
-                  ? conv.title.trim()
-                  : String(conv.title ?? '').trim();
-              if (explicitTitle.length > 0) {
-                return explicitTitle;
-              }
-
-              const firstUserMessage =
-                typeof firstVisibleUserMessageContent === 'string'
-                  ? firstVisibleUserMessageContent.trim()
-                  : '';
-              if (firstUserMessage.length > 0) {
-                return firstUserMessage.substring(0, 120);
-              }
-
-              const sessionContextFirstUser =
-                typeof sessionContext?.firstUserMessage === 'string'
-                  ? sessionContext.firstUserMessage.trim()
-                  : '';
-              if (sessionContextFirstUser.length > 0) {
-                return sessionContextFirstUser.substring(0, 120);
-              }
-
-              const sessionSuffix = typeof conv.id === 'string' ? conv.id.split('-').pop() : null;
-              return sessionSuffix && sessionSuffix.length > 0
-                ? `Session ${sessionSuffix}`
-                : 'Session';
-            })();
-
-            // Check if any tool execution has an error
-            const hasErrors = (fullConv.toolExecutions ?? []).some(
-              (te: any) => te.isError === true
-            );
-
-            const hasRealUserMessage =
-              (fullConv.messages ?? []).some((m: any) => m.role === 'user' && m.hidden !== true) ||
-              Boolean(previewData.firstMessage) ||
-              (typeof sessionContext?.firstUserMessage === 'string' &&
-                sessionContext.firstUserMessage.trim().length > 0);
-
-            // Return summary data without the full message/tool arrays to keep response lean
-            const status: 'active' | 'paused' | 'completed' = hasPendingApproval
-              ? 'paused'
-              : 'completed';
-
-            return {
-              id: conv.id,
-              agentId: conv.agentId,
-              agentName: conv.agentName,
-              title: resolvedTitle,
-              lastActivity: conv.lastActivity,
-              ...(lastMessageActivity && !Number.isNaN(lastMessageActivity.getTime())
-                ? { lastMessageActivity }
-                : {}),
-              messageCount,
-              toolExecutionCount,
-              hasErrors,
-              hasPendingApproval,
-              status,
-              sessionContext: sanitizedSessionContext,
-              hasRealUserMessage,
-              ...(preview ? { preview } : {}),
-            };
-          })
-        );
-
-        let summaries: RemoteConversationSummary[] = summariesUnfiltered.filter(
-          summary =>
-            (summary.messageCount > 0 || summary.toolExecutionCount > 0) &&
-            summary.hasRealUserMessage === true
-        );
-        if (summaries.length === 0 && summariesUnfiltered.length > 0) {
-          summaries = summariesUnfiltered.filter(
-            summary => summary.messageCount > 0 || summary.toolExecutionCount > 0
-          );
-        }
-        if (summaries.length > limit) {
-          summaries = summaries.slice(0, limit);
-        }
-        if (RECENT_CHAT_PREVIEW_DEBUG) {
-          console.log('🔎 [UserChatPreviewDebug] /chats diagnostics', {
-            agentId,
-            requestedLimit: limit,
-            queriedHistoryLimit: historyLimit,
-            returnedSummaries: summaries.length,
-            ...previewDebugStats,
-            sampleCount: previewDebugSamples.length,
-            samples: previewDebugSamples,
-          });
-        }
+          }
+          return sessionContext ? { ...summary, sessionContext } : summary;
+        });
 
         res.json({
           success: true,
           summaries,
-          totalCount: scopedConversations.length,
+          totalCount: result.totalCount,
+          hasMore: result.hasMore,
           lastScanTime: result.lastScanTime,
         });
       } catch (error: any) {

@@ -377,6 +377,23 @@ const isRenderablePreviewFramePath = (value?: string | null): boolean => {
   if (PREVIEW_IMAGE_EXTENSION_REGEX.test(normalized)) {
     return true;
   }
+  if (normalized.includes('/session-assets/') && normalized.includes('/host-file')) {
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      const hostFilePath = parsed.searchParams.get('path')?.trim();
+      if (hostFilePath && PREVIEW_IMAGE_EXTENSION_REGEX.test(hostFilePath.toLowerCase())) {
+        return true;
+      }
+    } catch {
+      const hostFileMatch = trimmed.match(/[?&]path=([^&]+)/i);
+      const decodedHostFilePath = hostFileMatch?.[1]
+        ? decodeURIComponent(hostFileMatch[1]).trim()
+        : '';
+      if (decodedHostFilePath && PREVIEW_IMAGE_EXTENSION_REGEX.test(decodedHostFilePath.toLowerCase())) {
+        return true;
+      }
+    }
+  }
   if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
     return false;
   }
@@ -1068,7 +1085,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         continue;
       }
 
-      const resolvedSrc = resolveSessionAssetSrc([previewFramePath]) ?? previewFramePath;
+      const resolvedSrc =
+        resolveSessionAssetSrc([previewFramePath], {
+          hostFileContext: {
+            agentId: activeConversation?.agentId ?? entry.summary.agentId,
+            sessionId: entry.summary.id,
+          },
+        }) ?? previewFramePath;
       result.set(entry.summary.id, resolvedSrc);
     }
 

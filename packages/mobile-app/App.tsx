@@ -2312,13 +2312,36 @@ const isRenderableRecentPreviewFramePath = (value?: string | null): boolean => {
   if (!value || typeof value !== 'string') {
     return false;
   }
-  const normalized = value.trim().toLowerCase();
+  const trimmed = value.trim();
+  const normalized = trimmed.toLowerCase();
   if (!normalized) {
     return false;
   }
-  if (normalized.endsWith('.ansi') || normalized.includes('/live-stream/')) {
+  if (normalized.endsWith('.ansi')) {
     return false;
   }
+  if (normalized.includes('/session-assets/') && normalized.includes('/host-file')) {
+    try {
+      const parsed = new URL(trimmed, CHAT_HOST_URL);
+      const hostFilePath = parsed.searchParams.get('path')?.trim();
+      if (hostFilePath && RECENT_CHAT_PREVIEW_IMAGE_PATH_REGEX.test(hostFilePath.toLowerCase())) {
+        return true;
+      }
+    } catch {
+      const hostFileMatch = trimmed.match(/[?&]path=([^&]+)/i);
+      const decodedHostFilePath = hostFileMatch?.[1]
+        ? decodeURIComponent(hostFileMatch[1]).trim()
+        : '';
+      if (
+        decodedHostFilePath &&
+        RECENT_CHAT_PREVIEW_IMAGE_PATH_REGEX.test(decodedHostFilePath.toLowerCase())
+      ) {
+        return true;
+      }
+    }
+  }
+  // Live-stream preview frames are stored under live-stream directories but are still normal
+  // image files; only reject non-image artifacts like terminal ANSI captures.
   return RECENT_CHAT_PREVIEW_IMAGE_PATH_REGEX.test(normalized);
 };
 
@@ -5022,6 +5045,7 @@ true;
     setAgents,
     setAgentsLoading,
     setAgentsError,
+    chats,
     setChats,
     setTotalChatCount,
     setChatFetchLimit,

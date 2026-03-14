@@ -1,0 +1,121 @@
+import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
+
+type ActiveSessionState = {
+  status?: 'active' | 'stopped' | 'ended';
+  hasPendingApproval?: boolean;
+};
+
+export interface RecentConversationSummaryPayload {
+  id: string;
+  agentId: string;
+  agentName: string;
+  title: string;
+  lastActivity: string | Date;
+  lastMessageActivity?: string;
+  startTime?: string | Date;
+  messageCount: number;
+  toolExecutionCount: number;
+  hasErrors: boolean;
+  hasPendingApproval: boolean;
+  preview?: string;
+  status: 'active' | 'paused' | 'completed';
+  sessionContext?: Record<string, unknown>;
+}
+
+const toIsoIfDate = (value: unknown): string | Date => {
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  return typeof value === 'string' ? value : new Date().toISOString();
+};
+
+export const buildActiveSessionStateMap = (
+  activeSessions: Array<{
+    sessionId?: string | null;
+    status?: 'active' | 'stopped' | 'ended';
+    hasPendingApproval?: boolean;
+  }>
+): Map<string, { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }> => {
+  const activeSessionMap = new Map<
+    string,
+    { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
+  >();
+
+  for (const session of activeSessions) {
+    if (!session.sessionId) {
+      continue;
+    }
+    activeSessionMap.set(session.sessionId, {
+      status: session.status ?? 'active',
+      hasPendingApproval: session.hasPendingApproval ?? false,
+    });
+  }
+
+  return activeSessionMap;
+};
+
+export const serializeRecentConversationSummary = (
+  conversation: SessionConversation | ConversationSummary,
+  activeEntry?: ActiveSessionState
+): RecentConversationSummaryPayload => {
+  const fullConversation = conversation as unknown as Record<string, unknown>;
+  const sessionContext =
+    typeof fullConversation.sessionContext === 'object' && fullConversation.sessionContext !== null
+      ? (fullConversation.sessionContext as Record<string, unknown>)
+      : undefined;
+  const lastMessageActivityRaw =
+    fullConversation.lastMessageActivity ?? sessionContext?.lastMessageActivity;
+  const lastMessageActivity =
+    typeof lastMessageActivityRaw === 'number'
+      ? new Date(lastMessageActivityRaw)
+      : typeof lastMessageActivityRaw === 'string'
+        ? new Date(lastMessageActivityRaw)
+        : lastMessageActivityRaw instanceof Date
+          ? lastMessageActivityRaw
+          : undefined;
+
+  let status: 'active' | 'paused' | 'completed' = 'completed';
+  if (activeEntry?.status === 'active') {
+    status = activeEntry.hasPendingApproval ? 'paused' : 'active';
+  }
+
+  return {
+    id: conversation.id,
+    agentId: conversation.agentId,
+    agentName: conversation.agentName,
+    title: conversation.title,
+    lastActivity: toIsoIfDate(conversation.lastActivity),
+    ...(lastMessageActivity && !Number.isNaN(lastMessageActivity.getTime())
+      ? { lastMessageActivity: lastMessageActivity.toISOString() }
+      : {}),
+    ...(fullConversation.startTime ? { startTime: toIsoIfDate(fullConversation.startTime) } : {}),
+    messageCount:
+      typeof fullConversation.messageCount === 'number'
+        ? fullConversation.messageCount
+        : 'messages' in fullConversation && Array.isArray((conversation as SessionConversation).messages)
+          ? (conversation as SessionConversation).messages.length
+          : 0,
+    toolExecutionCount:
+      typeof fullConversation.toolExecutionCount === 'number'
+        ? fullConversation.toolExecutionCount
+        : 'toolExecutions' in fullConversation &&
+            Array.isArray((conversation as SessionConversation).toolExecutions)
+          ? (conversation as SessionConversation).toolExecutions.length
+          : 0,
+    hasErrors: fullConversation.hasErrors === true,
+    hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
+    ...(typeof fullConversation.preview === 'string'
+      ? { preview: fullConversation.preview }
+      : {}),
+    status,
+    ...(sessionContext ? { sessionContext } : {}),
+  };
+};
+
+export const serializeRecentConversationSummaries = (
+  conversations: Array<SessionConversation | ConversationSummary>,
+  activeSessionMap: Map<string, { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }>
+): RecentConversationSummaryPayload[] =>
+  conversations.map(conversation =>
+    serializeRecentConversationSummary(conversation, activeSessionMap.get(conversation.id))
+  );

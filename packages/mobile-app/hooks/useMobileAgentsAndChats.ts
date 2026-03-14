@@ -40,6 +40,7 @@ export function useMobileAgentsAndChats(props: any) {
     setAgents,
     setAgentsLoading,
     setAgentsError,
+    chats,
     setChats,
     setTotalChatCount,
     setChatFetchLimit,
@@ -262,6 +263,9 @@ export function useMobileAgentsAndChats(props: any) {
       const effectiveLimit = typeof limit === 'number' ? limit : chatFetchLimit;
       const incremental = options.incremental === true;
       const reset = options.reset === true;
+      const existingChatCount = incremental && !reset ? chats.length : 0;
+      const requestOffset = existingChatCount;
+      const requestLimit = incremental && !reset ? Math.max(1, effectiveLimit - existingChatCount) : effectiveLimit;
 
       if (chatFetchInFlightRef.current) {
         return;
@@ -270,6 +274,8 @@ export function useMobileAgentsAndChats(props: any) {
       chatFetchInFlightRef.current = true;
       logAppEvent('chat_list_load_started', {
         fetch_limit: effectiveLimit,
+        request_limit: requestLimit,
+        request_offset: requestOffset,
         incremental,
         reset,
       });
@@ -289,7 +295,7 @@ export function useMobileAgentsAndChats(props: any) {
       try {
         const fetchChatsWithDevice = async (deviceIdOverride?: string | null) => {
           const chatsUrl = appendRemoteAccessDeviceId(
-            `${apiBaseUrl}/users/me/chats?limit=${effectiveLimit}`,
+            `${apiBaseUrl}/users/me/chats?limit=${requestLimit}&offset=${requestOffset}`,
             deviceIdOverride ?? null
           );
           return await fetchWithRetry(
@@ -313,7 +319,7 @@ export function useMobileAgentsAndChats(props: any) {
           );
         };
 
-        const chatsFetchTimeoutMs = 12000;
+        const chatsFetchTimeoutMs = 60000;
         const withTimeout = async (promise: Promise<Response>) => {
           const timeout = new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error('Chats request timeout')), chatsFetchTimeoutMs)
@@ -508,9 +514,29 @@ export function useMobileAgentsAndChats(props: any) {
               : normalized.length;
         setChatsError(null);
         setTotalChatCount(totalCount);
-        setChats(normalized);
+        setChats((previous: any[]) => {
+          if (!incremental || reset) {
+            return normalized;
+          }
+          const merged = [...previous];
+          const seenSessionIds = new Set(previous.map(chat => chat?.id).filter(Boolean));
+          for (const conversation of normalized) {
+            if (conversation?.id && !seenSessionIds.has(conversation.id)) {
+              seenSessionIds.add(conversation.id);
+              merged.push(conversation);
+            }
+          }
+          merged.sort((a: any, b: any) => {
+            const aTime = new Date(a.lastActivity).getTime();
+            const bTime = new Date(b.lastActivity).getTime();
+            return bTime - aTime;
+          });
+          return merged;
+        });
         logAppEvent('chat_list_loaded', {
           fetch_limit: effectiveLimit,
+          request_limit: requestLimit,
+          request_offset: requestOffset,
           incremental,
           result_count: normalized.length,
           total_count: totalCount,
@@ -587,6 +613,7 @@ export function useMobileAgentsAndChats(props: any) {
       chatFetchInFlightRef,
       chatFetchLimit,
       chatFetchLimitDefault,
+      chats.length,
       decryptResponseData,
       desktopUnreachable,
       deviceSetupRequired,

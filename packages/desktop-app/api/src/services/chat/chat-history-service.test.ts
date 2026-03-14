@@ -34,6 +34,11 @@ const createService = async (
 };
 
 describe('ChatHistoryService', () => {
+  const toExpectedHostFilePreviewUri = (agentId: string, sessionId: string, filePath: string) =>
+    `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+      sessionId
+    )}/host-file?path=${encodeURIComponent(filePath)}`;
+
   it('treats PENDING_EXECUTION tool log entries as executing (not completed)', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
@@ -353,11 +358,96 @@ describe('ChatHistoryService', () => {
 
     expect(result.totalCount).toBe(1);
     expect(conversation).toBeTruthy();
-    expect(conversation!.sessionContext?.recentPreviewFramePath).toBe(previewFilePath);
+    expect(conversation!.sessionContext?.recentPreviewFramePath).toBe(
+      toExpectedHostFilePreviewUri('root-agent', sessionId, previewFilePath)
+    );
     expect(conversation!.sessionContext?.participantAgentIds).toEqual([agentId, 'root-agent']);
     expect(conversation!.sessionContext?.participantAgentNames).toEqual([
       'Delegated Agent',
       'Root Agent',
+    ]);
+  });
+
+  it('keeps persisted recent preview frames when merging the same session across agents after restart', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const primaryAgentId = 'root-agent';
+    const secondaryAgentId = 'myra-personalization';
+    const sessionId = 'session-recent-cross-agent-persisted-preview';
+    const primarySessionPath = path.join(tmpRoot, 'agents', primaryAgentId, 'sessions', sessionId);
+    const secondarySessionPath = path.join(
+      tmpRoot,
+      'agents',
+      secondaryAgentId,
+      'sessions',
+      sessionId
+    );
+
+    fs.mkdirSync(primarySessionPath, { recursive: true });
+    fs.mkdirSync(secondarySessionPath, { recursive: true });
+
+    fs.writeFileSync(primarySessionPath + '/agents.md', '- **Agent Name**: Root Agent\n', 'utf-8');
+    fs.writeFileSync(
+      secondarySessionPath + '/agents.md',
+      '- **Agent Name**: Myra\n',
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(primarySessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(secondarySessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    ensureSessionTimeline(primarySessionPath);
+    ensureSessionTimeline(secondarySessionPath);
+
+    appendSessionTimelineEntry(primarySessionPath, {
+      role: 'user',
+      content: 'Refresh my media pack.',
+      timestamp: '2026-03-14T01:00:00.000Z',
+    });
+    appendSessionTimelineEntry(secondarySessionPath, {
+      role: 'assistant',
+      content: 'Inspecting recent photos now.',
+      timestamp: '2026-03-14T01:00:10.000Z',
+    });
+
+    const previewFilePath = path.join(os.tmpdir(), 'aglit-persisted-preview.jpg');
+    fs.writeFileSync(previewFilePath, 'preview', 'utf-8');
+    fs.mkdirSync(path.join(secondarySessionPath, 'live-streams'), { recursive: true });
+    fs.writeFileSync(
+      path.join(secondarySessionPath, 'live-streams', 'state.json'),
+      JSON.stringify(
+        {
+          'photo-preview': {
+            streamId: 'photo-preview',
+            appId: 'file',
+            appName: 'File',
+            frames: [{ type: 'visual', path: previewFilePath, timestamp: Date.now() }],
+          },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const service = await createService(tmpRoot, { getStreamState: () => ({}) });
+    const result = await service.getRecentConversations({ limit: 10 });
+    const conversation = result.conversations.find(item => item.id === sessionId);
+
+    expect(conversation).toBeTruthy();
+    expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
+      toExpectedHostFilePreviewUri(secondaryAgentId, sessionId, previewFilePath)
+    );
+    expect(conversation?.sessionContext?.participantAgentIds).toEqual([
+      primaryAgentId,
+      secondaryAgentId,
     ]);
   });
 
@@ -468,7 +558,9 @@ describe('ChatHistoryService', () => {
     );
     const secondContext =
       (secondConversation?.sessionContext as Record<string, unknown> | undefined) ?? undefined;
-    expect(secondContext?.recentPreviewFramePath).toBe(previewFilePath);
+    expect(secondContext?.recentPreviewFramePath).toBe(
+      toExpectedHostFilePreviewUri(agentId, sessionId, previewFilePath)
+    );
   });
 
   it('hydrates recent preview frame into fully loaded conversations', async () => {
@@ -509,6 +601,53 @@ describe('ChatHistoryService', () => {
 
     const conversation = await service.getConversationById(sessionId, agentId);
 
-    expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(previewFilePath);
+    expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
+      toExpectedHostFilePreviewUri(agentId, sessionId, previewFilePath)
+    );
+  });
+
+  it('normalizes external host-file preview frames into session-assets URLs', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-host-file-preview';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'show latest media',
+      timestamp: '2026-03-11T12:00:00.000Z',
+    });
+
+    const hostFilePreviewPath = path.join(os.tmpdir(), 'aglit-external-preview.jpg');
+    fs.writeFileSync(hostFilePreviewPath, 'preview', 'utf-8');
+
+    const service = await createService(tmpRoot, {
+      getStreamState: () => ({
+        'stream-1': {
+          streamId: 'stream-1',
+          appId: 'file',
+          appName: 'File',
+          frames: [{ type: 'visual', path: hostFilePreviewPath, timestamp: Date.now() }],
+        },
+      }),
+    });
+
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+    const conversation = result.conversations.find(item => item.id === sessionId);
+
+    expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
+      `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+        sessionId
+      )}/host-file?path=${encodeURIComponent(hostFilePreviewPath)}`
+    );
   });
 });
