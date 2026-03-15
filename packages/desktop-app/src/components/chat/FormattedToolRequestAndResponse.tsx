@@ -426,9 +426,16 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
 };
 
 const getExecutionPreviewMeta = (execution: ToolExecutionRecord): Record<string, any> | undefined => {
+  const metadata =
+    execution.metadata && typeof execution.metadata === 'object'
+      ? (execution.metadata as Record<string, any>)
+      : undefined;
   const directMeta = (execution as Record<string, unknown>)._meta;
   if (directMeta && typeof directMeta === 'object') {
-    return directMeta as Record<string, any>;
+    return {
+      ...(metadata ?? {}),
+      ...(directMeta as Record<string, any>),
+    };
   }
   const fullToolData = (execution as Record<string, unknown>).fullToolData as
     | Record<string, unknown>
@@ -439,9 +446,13 @@ const getExecutionPreviewMeta = (execution: ToolExecutionRecord): Record<string,
           | Record<string, unknown>
           | undefined)
       : undefined;
-  return responseMeta && typeof responseMeta === 'object'
-    ? (responseMeta as Record<string, any>)
-    : undefined;
+  if (responseMeta && typeof responseMeta === 'object') {
+    return {
+      ...(metadata ?? {}),
+      ...(responseMeta as Record<string, any>),
+    };
+  }
+  return metadata;
 };
 
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
@@ -674,7 +685,15 @@ function FormattedToolRequestAndResponseComponent({
   switch (typedToolId) {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
-      if (!filePath && fileAction !== 'search' && fileAction !== 'patch') return null;
+      if (
+        !filePath &&
+        fileAction !== 'search' &&
+        fileAction !== 'search_paths' &&
+        fileAction !== 'search_content' &&
+        fileAction !== 'patch'
+      ) {
+        return null;
+      }
       switch (fileAction) {
         case 'write':
           return (
@@ -689,6 +708,7 @@ function FormattedToolRequestAndResponseComponent({
               diff={diff}
               content={content || (typeof args.patch === 'string' ? args.patch : undefined)}
               language={language}
+              action={fileAction}
             />
           );
         case 'delete':
@@ -750,6 +770,8 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <FileAnnotateRequest args={args} />;
         case 'search':
+        case 'search_paths':
+        case 'search_content':
           if (showResponse) {
             return (
               <FileSearchResponse
@@ -2204,7 +2226,7 @@ function FormattedToolRequestAndResponseComponent({
           />
         );
       }
-      return <CustomToolRequest args={args} />;
+      return <CustomToolRequest args={args} _meta={previewMeta} />;
     }
 
     // Avatar tool (speak, etc.)

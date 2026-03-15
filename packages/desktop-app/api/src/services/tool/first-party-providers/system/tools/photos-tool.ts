@@ -62,7 +62,7 @@ export class PhotosTool extends BaseTool {
       return this.maybePublishPhotoFileStreams({
         action: String(args?.action ?? ''),
         args,
-        result,
+        result: this.withPhotoLibraryPermissionHint(result),
         context,
       });
     }
@@ -77,7 +77,7 @@ export class PhotosTool extends BaseTool {
       return this.maybePublishPhotoFileStreams({
         action: String(args?.action ?? ''),
         args,
-        result,
+        result: this.withPhotoLibraryPermissionHint(result),
         context,
       });
     }
@@ -187,6 +187,53 @@ export class PhotosTool extends BaseTool {
         streamId: publishedStreamIds[0],
         photoStreamIds: publishedStreamIds,
       },
+    };
+  }
+
+  private withPhotoLibraryPermissionHint(result: CallToolResult): CallToolResult {
+    if (!result.isError) {
+      return result;
+    }
+    const contentEntries = Array.isArray(result.content)
+      ? (result.content as Array<{ type?: string; text?: string }>)
+      : [];
+    const firstTextContent = contentEntries.find(
+      entry => entry.type === 'text' && typeof entry.text === 'string'
+    );
+    const errorText = firstTextContent?.text?.trim() ?? '';
+    const normalizedError = errorText.toLowerCase();
+    const looksLikePermissionError =
+      normalizedError.includes('photo library') ||
+      normalizedError.includes('photos access') ||
+      normalizedError.includes('not authorized') ||
+      normalizedError.includes('permission denied');
+    if (!looksLikePermissionError) {
+      return result;
+    }
+    const alreadyHasHint =
+      normalizedError.includes('system settings') || normalizedError.includes('privacy');
+    if (alreadyHasHint) {
+      return result;
+    }
+    const hint =
+      process.platform === 'darwin'
+        ? 'Enable access in macOS System Settings > Privacy & Security > Photos for Aglit AI.'
+        : process.platform === 'win32'
+          ? 'Enable Photos/library access for Aglit AI in Windows privacy settings.'
+          : 'Enable Photos/library access in OS privacy settings.';
+    if (firstTextContent && typeof firstTextContent.text === 'string') {
+      return {
+        ...result,
+        content: contentEntries.map(entry =>
+          entry === firstTextContent
+            ? { ...entry, text: `${entry.text}\n\n${hint}` }
+            : entry
+        ),
+      };
+    }
+    return {
+      ...result,
+      content: [...contentEntries, { type: 'text', text: hint }],
     };
   }
 

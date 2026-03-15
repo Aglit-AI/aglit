@@ -1,0 +1,1177 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+import { describe, expect, it, jest } from '@jest/globals';
+import {
+  ToolExecutionRecord,
+  getAllToolIds,
+  getToolSchema,
+} from '@aglit-ai/types';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+const mockRootReactPath = path.resolve(__dirname, '../../../../../../../node_modules/react');
+jest.mock('react', () => jest.requireActual(mockRootReactPath));
+
+jest.mock('../../../../utils/sessionAssetUtils', () => ({
+  resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
+    candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
+}));
+jest.mock('highlight.js/styles/github-dark.css', () => ({}));
+jest.mock('three/addons/controls/OrbitControls.js', () => ({
+  OrbitControls: class OrbitControls {},
+}));
+jest.mock('three/addons/loaders/FBXLoader.js', () => ({
+  FBXLoader: class FBXLoader {},
+}));
+jest.mock('three/addons/loaders/GLTFLoader.js', () => ({
+  GLTFLoader: class GLTFLoader {},
+}));
+jest.mock('three/addons/loaders/STLLoader.js', () => ({
+  STLLoader: class STLLoader {},
+}));
+jest.mock('../../live-stream/ToolLiveStreamPreview', () => ({
+  ToolLiveStreamPreview: () => <div data-testid="mock-tool-live-stream-preview" />,
+}));
+
+import { ToolDetailDialog } from '../../ToolDetailDialog';
+
+const toRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const toOptionalString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const getSchemaType = (schema: Record<string, unknown>): string | null => {
+  const schemaType = schema.type;
+  if (typeof schemaType === 'string') {
+    return schemaType;
+  }
+  if (Array.isArray(schemaType)) {
+    const firstString = schemaType.find((entry): entry is string => typeof entry === 'string');
+    return firstString ?? null;
+  }
+  return null;
+};
+
+const resolveSchemaVariant = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const variants = [schema.oneOf, schema.anyOf, schema.allOf];
+  for (const candidate of variants) {
+    if (!Array.isArray(candidate) || candidate.length === 0) {
+      continue;
+    }
+    const first = toRecord(candidate[0]);
+    if (first) {
+      return first;
+    }
+  }
+  return schema;
+};
+
+const getSampleForFieldName = (fieldName: string): unknown | undefined => {
+  const key = fieldName.trim().toLowerCase();
+  if (!key) {
+    return undefined;
+  }
+  if (key === 'menupath' || key === 'menu_path') {
+    return ['File', 'Open'];
+  }
+  if (key === 'paths') {
+    return [
+      '/Users/allen/Projects/aglit-ai/tmp/dummy-file.txt',
+      '/Users/allen/Projects/aglit-ai/tmp/dummy-file-2.txt',
+    ];
+  }
+  if (
+    key === 'file_path' ||
+    key.endsWith('_file_path') ||
+    key === 'source_path' ||
+    key === 'target_path' ||
+    key === 'output_path' ||
+    key === 'input_path' ||
+    key === 'path'
+  ) {
+    return '/Users/allen/Projects/aglit-ai/tmp/dummy-file.txt';
+  }
+  if (
+    key === 'directory_path' ||
+    key === 'folder_path' ||
+    key === 'dir' ||
+    key.endsWith('_directory') ||
+    key.endsWith('_folder')
+  ) {
+    return '/Users/allen/Projects/aglit-ai/tmp';
+  }
+  if (key.endsWith('_url') || key === 'url' || key === 'website') {
+    return 'https://example.com';
+  }
+  if (key === 'query' || key.endsWith('_query')) {
+    return 'example query';
+  }
+  if (key === 'prompt' || key.endsWith('_prompt')) {
+    return 'Generate a short sample output.';
+  }
+  if (key === 'message' || key === 'message_text') {
+    return 'Hello from the visual preview sample.';
+  }
+  if (key === 'content' || key === 'text') {
+    return 'Sample content for preview.';
+  }
+  if (key === 'agent_id') {
+    return 'root-agent';
+  }
+  if (key === 'session_id') {
+    return 'session-sample';
+  }
+  if (key === 'tool_id') {
+    return 'p1_file';
+  }
+  if (key === 'x_aglit_tool_name' || key === 'tool_name') {
+    return 'custom_web_chatgpt';
+  }
+  if (key === 'line_range_start') {
+    return 1;
+  }
+  if (key === 'line_range_end') {
+    return 40;
+  }
+  if (key === 'limit') {
+    return 10;
+  }
+  if (key === 'offset') {
+    return 0;
+  }
+  if (key === 'payload') {
+    return {
+      action: 'send_message',
+      message: 'Hello from the visual preview sample.',
+    };
+  }
+  return undefined;
+};
+
+const shouldAutofillOptionalField = (fieldName: string): boolean => {
+  const key = fieldName.trim().toLowerCase();
+  if (!key) {
+    return false;
+  }
+  return (
+    key.includes('path') ||
+    key.includes('url') ||
+    key.includes('query') ||
+    key.includes('prompt') ||
+    key.includes('message') ||
+    key.includes('content') ||
+    key.includes('text') ||
+    key.includes('agent') ||
+    key.includes('session') ||
+    key.includes('tool')
+  );
+};
+
+const buildSampleValue = (schemaInput: unknown, depth = 0, fieldName?: string): unknown => {
+  if (depth > 6) {
+    return null;
+  }
+  const schema = toRecord(schemaInput);
+  if (!schema) {
+    return null;
+  }
+  const resolvedSchema = resolveSchemaVariant(schema);
+  if (Object.prototype.hasOwnProperty.call(resolvedSchema, 'const')) {
+    return resolvedSchema.const;
+  }
+  if (Array.isArray(resolvedSchema.enum) && resolvedSchema.enum.length > 0) {
+    return resolvedSchema.enum[0];
+  }
+  if (Array.isArray(resolvedSchema.examples) && resolvedSchema.examples.length > 0) {
+    return resolvedSchema.examples[0];
+  }
+
+  const schemaType = getSchemaType(resolvedSchema);
+  if (schemaType === 'string') {
+    const sampleFromFieldName = fieldName ? getSampleForFieldName(fieldName) : undefined;
+    if (sampleFromFieldName !== undefined) {
+      return sampleFromFieldName;
+    }
+    const format = resolvedSchema.format;
+    if (format === 'uri' || format === 'url' || format === 'uri-reference') {
+      return 'https://example.com';
+    }
+    if (format === 'date-time') {
+      return '2026-03-14T19:00:00.000Z';
+    }
+    if (format === 'date') {
+      return '2026-03-14';
+    }
+    return 'example';
+  }
+  if (schemaType === 'integer') {
+    const minimum = resolvedSchema.minimum;
+    return typeof minimum === 'number' ? Math.ceil(minimum) : 1;
+  }
+  if (schemaType === 'number') {
+    const minimum = resolvedSchema.minimum;
+    return typeof minimum === 'number' ? minimum : 1;
+  }
+  if (schemaType === 'boolean') {
+    return false;
+  }
+  if (schemaType === 'array') {
+    const itemSchema = resolvedSchema.items;
+    const itemValue = buildSampleValue(itemSchema, depth + 1, fieldName);
+    return itemValue === null ? [] : [itemValue];
+  }
+  if (schemaType === 'object' || resolvedSchema.properties) {
+    const properties = toRecord(resolvedSchema.properties) ?? {};
+    const required = Array.isArray(resolvedSchema.required)
+      ? resolvedSchema.required.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+    const output: Record<string, unknown> = {};
+
+    for (const key of required) {
+      const propertySchema = properties[key];
+      const sample = buildSampleValue(propertySchema, depth + 1, key);
+      if (sample !== null) {
+        output[key] = sample;
+      }
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(output, 'action') && properties.action) {
+      const actionValue = buildSampleValue(properties.action, depth + 1);
+      if (typeof actionValue === 'string' && actionValue.trim().length > 0) {
+        output.action = actionValue;
+      }
+    }
+    // Fill selected optional fields so action cards look realistic.
+    for (const [key, propertySchema] of Object.entries(properties)) {
+      if (Object.prototype.hasOwnProperty.call(output, key)) {
+        continue;
+      }
+      if (!shouldAutofillOptionalField(key)) {
+        continue;
+      }
+      const sample = buildSampleValue(propertySchema, depth + 1, key);
+      if (sample !== null) {
+        output[key] = sample;
+      }
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(output, 'x_aglit_ai_tool_reason') &&
+      properties.x_aglit_ai_tool_reason
+    ) {
+      output.x_aglit_ai_tool_reason = 'Visual dialog preview';
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(output, 'x_aglit_tool_name') &&
+      properties.x_aglit_tool_name
+    ) {
+      output.x_aglit_tool_name = 'custom_web_chatgpt';
+    }
+    if (!Object.prototype.hasOwnProperty.call(output, 'payload') && properties.payload) {
+      output.payload = {
+        action: 'send_message',
+        message: 'Show this outgoing message in the preview',
+      };
+    }
+    return output;
+  }
+  return null;
+};
+
+type ActionSchemaEntry = {
+  action: string | null;
+  schema: Record<string, unknown> | null;
+  variantLabel?: string;
+};
+
+const extractActionValuesFromSchema = (schemaInput: unknown): string[] => {
+  const schema = toRecord(schemaInput);
+  if (!schema) {
+    return [];
+  }
+  const actionSchema = toRecord(toRecord(schema.properties)?.action);
+  if (!actionSchema) {
+    return [];
+  }
+  const values = new Set<string>();
+  const constValue = toOptionalString(actionSchema.const);
+  if (constValue) {
+    values.add(constValue);
+  }
+  if (Array.isArray(actionSchema.enum)) {
+    for (const value of actionSchema.enum) {
+      const normalized = toOptionalString(value);
+      if (normalized) {
+        values.add(normalized);
+      }
+    }
+  }
+  return Array.from(values.values());
+};
+
+const extractActionSchemaEntries = (toolId: string): ActionSchemaEntry[] => {
+  const inputSchema = toRecord(getToolSchema(toolId)?.inputSchema);
+  if (!inputSchema) {
+    return [{ action: null, schema: null }];
+  }
+
+  const entries: ActionSchemaEntry[] = [];
+  const rootActions = extractActionValuesFromSchema(inputSchema);
+  const compositeVariants = [
+    ['oneOf', inputSchema.oneOf],
+    ['anyOf', inputSchema.anyOf],
+    ['allOf', inputSchema.allOf],
+  ] as const;
+
+  let foundVariantActions = false;
+  for (const [variantName, candidate] of compositeVariants) {
+    if (!Array.isArray(candidate)) {
+      continue;
+    }
+    candidate.forEach((entry, index) => {
+      const schema = toRecord(entry);
+      if (!schema) {
+        return;
+      }
+      const actions = extractActionValuesFromSchema(schema);
+      if (actions.length > 0) {
+        foundVariantActions = true;
+        for (const action of actions) {
+          entries.push({
+            action,
+            schema,
+            variantLabel: `${variantName}[${index}]`,
+          });
+        }
+      }
+    });
+  }
+
+  if (!foundVariantActions) {
+    if (rootActions.length > 0) {
+      for (const action of rootActions) {
+        entries.push({
+          action,
+          schema: inputSchema,
+          variantLabel: 'root',
+        });
+      }
+    } else {
+      entries.push({
+        action: null,
+        schema: inputSchema,
+        variantLabel: 'root',
+      });
+    }
+  }
+
+  const deduped = new Map<string, ActionSchemaEntry>();
+  for (const entry of entries) {
+    const schemaProperties = toRecord(entry.schema?.properties);
+    const toolDiscriminatorField = toRecord(schemaProperties?.tool);
+    const discriminator = toOptionalString(toolDiscriminatorField?.const) ?? '';
+    const key = `${entry.action ?? '__none__'}|${discriminator}`;
+    if (!deduped.has(key)) {
+      deduped.set(key, entry);
+    }
+  }
+  return Array.from(deduped.values());
+};
+
+const applyTopLevelFieldSamples = (args: Record<string, unknown>): void => {
+  for (const key of Object.keys(args)) {
+    const override = getSampleForFieldName(key);
+    if (override === undefined) {
+      continue;
+    }
+    args[key] = override;
+  }
+};
+
+const buildSampleArguments = (
+  toolId: string,
+  actionEntry: ActionSchemaEntry
+): Record<string, unknown> => {
+  const normalizedAction = actionEntry.action?.trim().toLowerCase() ?? null;
+  if (toolId === 'p1_custom') {
+    if (normalizedAction === 'describe') {
+      return {
+        action: 'describe',
+        limit: 10,
+        offset: 0,
+        x_aglit_ai_tool_reason: 'Visual dialog preview',
+      };
+    }
+    if (normalizedAction === 'get_schema') {
+      return {
+        action: 'get_schema',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        x_aglit_ai_tool_reason: 'Visual dialog preview',
+      };
+    }
+    return {
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_chatgpt',
+      payload: {
+        action: 'send_message',
+        message: 'Show this outgoing message in the preview',
+      },
+      x_aglit_ai_tool_reason: 'Visual dialog preview',
+    };
+  }
+
+  const schema = actionEntry.schema ?? toRecord(getToolSchema(toolId)?.inputSchema);
+  const sample = buildSampleValue(schema, 0);
+  const args = toRecord(sample) ?? {};
+  if (actionEntry.action) {
+    args.action = actionEntry.action;
+  }
+  applyTopLevelFieldSamples(args);
+  if (args.action === 'execute_tools' && !Array.isArray(args.tools)) {
+    args.tools = [
+      {
+        toolName: 'p1_browser',
+        parameters: {
+          action: 'navigate',
+          url: 'https://example.com',
+        },
+      },
+      {
+        toolName: 'p1_file',
+        parameters: {
+          action: 'view',
+          file_path: '/Users/allen/Projects/aglit-ai/tmp/dummy-file.txt',
+        },
+      },
+    ];
+  }
+  if (!args.x_aglit_ai_tool_reason) {
+    args.x_aglit_ai_tool_reason = 'Visual dialog preview';
+  }
+  return args;
+};
+
+const buildSampleResult = (
+  toolId: string,
+  actionEntry: ActionSchemaEntry
+): Record<string, unknown> => {
+  if (toolId === 'p1_custom') {
+    const customAction = actionEntry.action?.trim().toLowerCase();
+    if (customAction === 'describe') {
+      return {
+        action: 'describe',
+        success: true,
+        tools: [
+          {
+            id: 'custom_web_chatgpt',
+            name: 'custom_web_chatgpt',
+            description: 'Sample custom tool entry',
+            actions: ['send_message', 'get_history', 'get_schema'],
+          },
+        ],
+        totalCount: 1,
+        limit: 10,
+        offset: 0,
+        hasMore: false,
+      };
+    }
+    if (customAction === 'get_schema') {
+      return {
+        action: 'get_schema',
+        success: true,
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        schema: {
+          type: 'object',
+          properties: {
+            action: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+      };
+    }
+    return {
+      action: 'invoke',
+      success: true,
+      x_aglit_tool_name: 'custom_web_chatgpt',
+      result: {
+        status: 'ok',
+        message: 'Sample invoke result payload',
+      },
+    };
+  }
+
+  const schema = getToolSchema(toolId);
+  const output = buildSampleValue(schema?.outputSchema ?? null);
+  const outputRecord = toRecord(output);
+  if (outputRecord) {
+    if (actionEntry.action && !outputRecord.action) {
+      outputRecord.action = actionEntry.action;
+    }
+    if (typeof outputRecord.success === 'boolean') {
+      outputRecord.success = true;
+    }
+    return outputRecord;
+  }
+  return {
+    ...(actionEntry.action ? { action: actionEntry.action } : {}),
+    success: true,
+    content: [
+      {
+        type: 'text',
+        text: `Example response for ${toolId}`,
+      },
+    ],
+  };
+};
+
+const buildExecution = (
+  toolId: string,
+  index: number,
+  actionEntry: ActionSchemaEntry
+): ToolExecutionRecord => {
+  const now = new Date(`2026-03-14T19:${String(index).padStart(2, '0')}:00.000Z`);
+  const args = buildSampleArguments(toolId, actionEntry) as Record<string, any>;
+  const metadata: Record<string, unknown> = {
+    resolvedToolId: toolId,
+    displayName:
+      getToolSchema(toolId)?.displayName ?? toolId.replace(/^p1_/, '').replace(/_/g, ' ').toUpperCase(),
+  };
+
+  if (toolId === 'p1_custom' && args.action === 'invoke') {
+    const payload = toRecord(args.payload);
+    const payloadAction = toOptionalString(payload?.action)?.toLowerCase() ?? 'send_message';
+    metadata.preview = {
+      kind: 'custom_tool',
+      toolName: 'custom_web_chatgpt',
+      toolDisplayName: 'ChatGPT',
+      action: payloadAction,
+      actionLabel: payloadAction.replace(/_/g, ' '),
+      previewMode: payloadAction === 'get_history' ? 'none' : 'message',
+      ...(payloadAction === 'get_history'
+        ? {}
+        : { message: 'Hello from the visual preview sample.' }),
+    };
+  }
+
+  return {
+    id: `visual-${toolId}-${actionEntry.action ?? 'default'}-${index}`,
+    toolName: toolId,
+    displayName: metadata.displayName as string,
+    arguments: args,
+    result: buildSampleResult(toolId, actionEntry),
+    timestamp: now,
+    filePath: `/tmp/visual-${toolId}-${actionEntry.action ?? 'default'}-${index}.json`,
+    isError: false,
+    metadata,
+  };
+};
+
+const buildExecuteToolsBatchExecution = (): ToolExecutionRecord => {
+  return {
+    id: 'visual-p1-system-execute-tools-batch',
+    toolName: 'p1_system',
+    displayName: 'System',
+    arguments: {
+      action: 'execute_tools',
+      x_aglit_ai_tool_reason: 'Batch preview for tool pills',
+      tools: [
+        {
+          toolName: 'p1_browser',
+          parameters: {
+            action: 'navigate',
+            url: 'https://example.com',
+            x_aglit_ai_tool_reason: 'Open sample page',
+          },
+        },
+        {
+          toolName: 'p1_file',
+          parameters: {
+            action: 'view',
+            file_path: '/Users/allen/Projects/aglit-ai/README.md',
+            line_range_start: 1,
+            line_range_end: 20,
+          },
+        },
+        {
+          toolName: 'p1_terminal',
+          parameters: {
+            action: 'open',
+            x_aglit_ai_tool_reason: 'Open terminal for batch preview',
+          },
+        },
+      ],
+    },
+    result: {
+      action: 'execute_tools',
+      mode: 'fire_and_forget',
+      toolExecutionIds: ['child-browser', 'child-file', 'child-terminal'],
+      dispatchedCount: 3,
+      errorCount: 0,
+    },
+    timestamp: new Date('2026-03-14T19:59:00.000Z'),
+    filePath: '/tmp/visual-p1-system-execute-tools-batch.json',
+    isError: false,
+    metadata: {
+      resolvedToolId: 'p1_system',
+      displayName: 'System',
+    },
+  };
+};
+
+const getRepoCustomToolIds = (): string[] => {
+  const toolRoots = [
+    path.resolve(process.cwd(), '../web-tools/src/tools'),
+    path.resolve(process.cwd(), '../app-tools/src/tools'),
+  ];
+  const customToolIds = new Set<string>();
+  for (const rootDir of toolRoots) {
+    if (!fs.existsSync(rootDir)) {
+      continue;
+    }
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(rootDir);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.startsWith('custom_')) {
+        continue;
+      }
+      const fullPath = path.join(rootDir, entry);
+      let stats: fs.Stats | null = null;
+      try {
+        stats = fs.statSync(fullPath);
+      } catch {
+        stats = null;
+      }
+      if (!stats?.isDirectory()) {
+        continue;
+      }
+      customToolIds.add(entry);
+    }
+  }
+  return Array.from(customToolIds.values()).sort((a, b) => a.localeCompare(b));
+};
+
+const buildCustomToolExecution = (
+  customToolName: string,
+  mode: 'send_message' | 'get_history' | 'get_schema',
+  index: number
+): ToolExecutionRecord => {
+  const timestamp = new Date(`2026-03-14T20:${String(index % 60).padStart(2, '0')}:00.000Z`);
+  if (mode === 'get_schema') {
+    return {
+      id: `visual-${customToolName}-get_schema-${index}`,
+      toolName: 'p1_custom',
+      displayName: 'Custom',
+      arguments: {
+        action: 'get_schema',
+        x_aglit_tool_name: customToolName,
+        x_aglit_ai_tool_reason: 'Visual dialog preview',
+      },
+      result: {
+        action: 'get_schema',
+        success: true,
+        x_aglit_tool_name: customToolName,
+        schema: {
+          type: 'object',
+          properties: {
+            action: { type: 'string' },
+            message: { type: 'string' },
+          },
+        },
+      },
+      timestamp,
+      filePath: `/tmp/visual-${customToolName}-get_schema-${index}.json`,
+      isError: false,
+      metadata: {
+        resolvedToolId: 'p1_custom',
+        displayName: 'Custom',
+      },
+    };
+  }
+
+  const payload =
+    mode === 'send_message'
+      ? {
+          action: 'send_message',
+          message: `Sample message for ${customToolName}`,
+        }
+      : {
+          action: 'get_history',
+          conversationId: 'sample-conversation-1',
+        };
+
+  return {
+    id: `visual-${customToolName}-${mode}-${index}`,
+    toolName: 'p1_custom',
+    displayName: 'Custom',
+    arguments: {
+      action: 'invoke',
+      x_aglit_tool_name: customToolName,
+      payload,
+      x_aglit_ai_tool_reason: 'Visual dialog preview',
+    },
+    result: {
+      action: 'invoke',
+      success: true,
+      x_aglit_tool_name: customToolName,
+      result: {
+        status: 'ok',
+        message: `Sample ${mode} result`,
+      },
+    },
+    timestamp,
+    filePath: `/tmp/visual-${customToolName}-${mode}-${index}.json`,
+    isError: false,
+    metadata: {
+      resolvedToolId: 'p1_custom',
+      displayName: 'Custom',
+      preview: {
+        kind: 'custom_tool',
+        toolName: customToolName,
+        toolDisplayName: customToolName,
+        action: mode,
+        actionLabel: mode.replace(/_/g, ' '),
+        previewMode: mode === 'get_history' ? 'none' : 'message',
+        ...(mode === 'get_history' ? {} : { message: `Sample message for ${customToolName}` }),
+      },
+    },
+  };
+};
+
+const loadDesktopAppDistCss = (): string => {
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+  if (!fs.existsSync(distIndexPath)) {
+    return '';
+  }
+  const indexHtml = fs.readFileSync(distIndexPath, 'utf-8');
+  const cssMatches = Array.from(indexHtml.matchAll(/href=["']\.\/(assets\/[^"']+\.css)["']/g));
+  if (cssMatches.length === 0) {
+    return '';
+  }
+  const chunks: string[] = [];
+  for (const match of cssMatches) {
+    const relativeCssPath = match[1];
+    const cssPath = path.join(distDir, relativeCssPath);
+    if (!fs.existsSync(cssPath)) {
+      continue;
+    }
+    try {
+      chunks.push(fs.readFileSync(cssPath, 'utf-8'));
+    } catch {
+      // Best-effort CSS hydration for previews.
+    }
+  }
+  return chunks.join('\n');
+};
+
+describe('Native request preview visual gallery', () => {
+  it('renders the existing native request preview components', async () => {
+    const outputDir = path.resolve(process.cwd(), 'test-results/jest');
+    const screenshotPath = path.join(outputDir, 'native-request-previews.png');
+    const htmlPath = path.join(outputDir, 'native-request-previews.html');
+    const runnerPath = path.join(outputDir, 'native-request-previews.runner.cjs');
+    await fs.promises.mkdir(outputDir, { recursive: true });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let executionIndex = 0;
+    const schemaToolIds = getAllToolIds();
+    const customToolIds = getRepoCustomToolIds();
+    const executionsByTool = new Map<
+      string,
+      Array<{ key: string; title: string; execution: ToolExecutionRecord }>
+    >();
+    for (const toolId of schemaToolIds) {
+      const entries = extractActionSchemaEntries(toolId).map(actionEntry => {
+        executionIndex += 1;
+        const execution = buildExecution(toolId, executionIndex, actionEntry);
+        const actionLabel =
+          toOptionalString((execution.arguments as Record<string, unknown>)?.action) ?? 'default';
+        return {
+          key: `${toolId}-${actionLabel}-${executionIndex}`,
+          title: `${toolId} / ${actionLabel}`,
+          execution,
+        };
+      });
+      executionsByTool.set(toolId, entries);
+    }
+    for (const customToolId of customToolIds) {
+      const entries: Array<{ key: string; title: string; execution: ToolExecutionRecord }> = [];
+      executionIndex += 1;
+      const sendExecution = buildCustomToolExecution(customToolId, 'send_message', executionIndex);
+      entries.push({
+        key: `${customToolId}-send_message-${executionIndex}`,
+        title: `${customToolId} / send_message`,
+        execution: sendExecution,
+      });
+      executionIndex += 1;
+      const historyExecution = buildCustomToolExecution(customToolId, 'get_history', executionIndex);
+      entries.push({
+        key: `${customToolId}-get_history-${executionIndex}`,
+        title: `${customToolId} / get_history`,
+        execution: historyExecution,
+      });
+      executionIndex += 1;
+      const schemaExecution = buildCustomToolExecution(customToolId, 'get_schema', executionIndex);
+      entries.push({
+        key: `${customToolId}-get_schema-${executionIndex}`,
+        title: `${customToolId} / get_schema`,
+        execution: schemaExecution,
+      });
+      executionsByTool.set(customToolId, entries);
+    }
+    const orderedToolIds = [...schemaToolIds, ...customToolIds].filter(
+      toolId => (executionsByTool.get(toolId)?.length ?? 0) > 0
+    );
+
+    await act(async () => {
+      root.render(
+        <div className="page">
+          <h1>Verbatim ToolDetailDialog Audit (All Tools + Custom Tools)</h1>
+          <div className="toolTabs" role="tablist" aria-label="Tool audit tabs">
+            {orderedToolIds.map((toolId, index) => {
+              const actionCount = executionsByTool.get(toolId)?.length ?? 0;
+              return (
+                <button
+                  key={`tab-${toolId}`}
+                  type="button"
+                  data-tool-tab={toolId}
+                  className={`toolTabButton${index === 0 ? ' is-active' : ''}`}
+                  role="tab"
+                  aria-selected={index === 0 ? 'true' : 'false'}
+                >
+                  {toolId} ({actionCount})
+                </button>
+              );
+            })}
+          </div>
+          <div className="toolPanels">
+            {orderedToolIds.map((toolId, toolIndex) => {
+              const entries = executionsByTool.get(toolId) ?? [];
+              return (
+                <section
+                  key={`panel-${toolId}`}
+                  className={`toolPanel${toolIndex === 0 ? ' is-active' : ''}`}
+                  data-tool-panel={toolId}
+                >
+                  <div className="dialogGallery">
+                    {toolId === 'p1_system' && (
+                      <section className="dialogCard" key="p1-system-execute-tools-batch">
+                        <h2>p1_system / execute_tools (batch pill preview)</h2>
+                        <div className="dialogRow">
+                          <div className="dialogColumn toolDialogStatic" data-view="request">
+                            <h3>Request Tab</h3>
+                            <ToolDetailDialog
+                              execution={buildExecuteToolsBatchExecution()}
+                              onClose={() => undefined}
+                              initialTab="request"
+                              forceFormattedTabsReady
+                              renderInline
+                            />
+                          </div>
+                          <div className="dialogColumn toolDialogStatic" data-view="response">
+                            <h3>Response Tab</h3>
+                            <ToolDetailDialog
+                              execution={buildExecuteToolsBatchExecution()}
+                              onClose={() => undefined}
+                              initialTab="response"
+                              forceFormattedTabsReady
+                              renderInline
+                            />
+                          </div>
+                        </div>
+                      </section>
+                    )}
+                    {entries.map(item => (
+                      <section className="dialogCard" key={item.key}>
+                        <h2>{item.title}</h2>
+                        <div className="dialogRow">
+                          <div className="dialogColumn toolDialogStatic" data-view="request">
+                            <h3>Request Tab</h3>
+                            <ToolDetailDialog
+                              execution={item.execution}
+                              onClose={() => undefined}
+                              initialTab="request"
+                              forceFormattedTabsReady
+                              renderInline
+                            />
+                          </div>
+                          <div className="dialogColumn toolDialogStatic" data-view="response">
+                            <h3>Response Tab</h3>
+                            <ToolDetailDialog
+                              execution={item.execution}
+                              onClose={() => undefined}
+                              initialTab="response"
+                              forceFormattedTabsReady
+                              renderInline
+                            />
+                          </div>
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      );
+    });
+
+    await act(async () => {});
+    const markup = host.innerHTML;
+    root.unmount();
+    host.remove();
+    const desktopAppCss = loadDesktopAppDistCss();
+
+    const html = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    ${desktopAppCss ? `<style>${desktopAppCss}</style>` : ''}
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #0f172a;
+        color: #e2e8f0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        overflow: auto !important;
+      }
+      html {
+        overflow: auto !important;
+      }
+      .page {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      h1 {
+        margin: 8px 0 0;
+        font-size: 16px;
+        font-weight: 700;
+        color: #38bdf8;
+      }
+      .gallery {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .toolTabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 4px;
+      }
+      .toolTabButton {
+        border: 1px solid rgba(100, 116, 139, 0.7);
+        background: rgba(15, 23, 42, 0.8);
+        color: #cbd5e1;
+        border-radius: 999px;
+        font-size: 11px;
+        line-height: 1;
+        padding: 7px 11px;
+        cursor: pointer;
+      }
+      .toolTabButton.is-active {
+        border-color: rgba(56, 189, 248, 0.9);
+        background: rgba(14, 116, 144, 0.38);
+        color: #e0f2fe;
+      }
+      .toolPanels {
+        margin-top: 6px;
+      }
+      .toolPanel {
+        display: none;
+      }
+      .toolPanel.is-active {
+        display: block;
+      }
+      .card {
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        border-radius: 12px;
+        padding: 12px;
+        background: rgba(15, 23, 42, 0.8);
+      }
+      h2 {
+        margin: 0 0 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #7dd3fc;
+      }
+      .dialogGallery {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        align-items: start;
+      }
+      .dialogCard {
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        border-radius: 12px;
+        padding: 12px;
+        background: rgba(2, 6, 23, 0.78);
+        min-width: 0;
+        overflow: hidden;
+      }
+      .dialogColumn {
+        margin-top: 8px;
+        border: 1px solid rgba(71, 85, 105, 0.6);
+        border-radius: 8px;
+        padding: 8px;
+        background: rgba(15, 23, 42, 0.92);
+        min-width: 0;
+        overflow: hidden;
+      }
+      .dialogRow {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        align-items: start;
+      }
+      .dialogColumn h3 {
+        margin: 0 0 8px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #cbd5e1;
+      }
+      .toolDialogStatic > .fixed {
+        position: static !important;
+        inset: auto !important;
+        z-index: auto !important;
+      }
+      .toolDialogStatic > .fixed > button[aria-label] {
+        display: none !important;
+      }
+      .toolDialogStatic > .fixed .relative.flex.h-full {
+        height: auto !important;
+        padding: 0 !important;
+        display: block !important;
+      }
+      .toolDialogStatic > .fixed .pointer-events-none {
+        pointer-events: auto !important;
+      }
+      .toolDialogStatic > .fixed .pointer-events-auto {
+        width: 100% !important;
+      }
+      .toolDialogStatic > .fixed .pointer-events-auto > div {
+        width: 100% !important;
+        max-width: 100% !important;
+      }
+      .toolDialogStatic > .fixed [class*="max-h-[80vh]"] {
+        max-height: none !important;
+      }
+      .toolDialogStatic > .fixed [class*="overflow-hidden"] {
+        overflow: visible !important;
+      }
+      @media (max-width: 1320px) {
+        .dialogGallery {
+          grid-template-columns: 1fr;
+        }
+        .dialogRow {
+          grid-template-columns: 1fr;
+        }
+      }
+      pre {
+        margin: 0;
+      }
+      code {
+        font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      }
+    </style>
+  </head>
+  <body>
+    ${markup}
+    <script>
+      (function() {
+        const tabs = Array.from(document.querySelectorAll('[data-tool-tab]'));
+        const panels = Array.from(document.querySelectorAll('[data-tool-panel]'));
+        if (tabs.length === 0 || panels.length === 0) {
+          return;
+        }
+        const activate = function(toolId) {
+          tabs.forEach(tab => {
+            const isActive = tab.getAttribute('data-tool-tab') === toolId;
+            tab.classList.toggle('is-active', isActive);
+            tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+          });
+          panels.forEach(panel => {
+            const isActive = panel.getAttribute('data-tool-panel') === toolId;
+            panel.classList.toggle('is-active', isActive);
+          });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        };
+        tabs.forEach(tab => {
+          tab.addEventListener('click', function() {
+            const toolId = tab.getAttribute('data-tool-tab');
+            if (!toolId) return;
+            activate(toolId);
+          });
+        });
+        const firstTool = tabs[0].getAttribute('data-tool-tab');
+        if (firstTool) {
+          activate(firstTool);
+        }
+      })();
+    </script>
+  </body>
+</html>`;
+    await fs.promises.writeFile(htmlPath, html, 'utf-8');
+
+    const runner = `const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const htmlPath = process.argv[2];
+const screenshotPath = process.argv[3];
+
+(async () => {
+  const executablePath = chromium.executablePath();
+  if (!executablePath || !fs.existsSync(executablePath)) {
+    process.exit(0);
+    return;
+  }
+  const html = fs.readFileSync(htmlPath, 'utf-8');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1640, height: 1800 } });
+    await page.setContent(html, { waitUntil: 'networkidle' });
+    await page.screenshot({ path: screenshotPath, fullPage: false });
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error && error.stack ? error.stack : String(error));
+  process.exit(1);
+});`;
+    await fs.promises.writeFile(runnerPath, runner, 'utf-8');
+
+    const child = spawnSync(process.execPath, [runnerPath, htmlPath, screenshotPath], {
+      cwd: process.cwd(),
+      encoding: 'utf-8',
+    });
+    if (child.status !== 0) {
+      throw new Error(
+        `Visual runner failed with code ${child.status}\nstdout:\n${child.stdout}\nstderr:\n${child.stderr}`
+      );
+    }
+
+    if (!fs.existsSync(screenshotPath)) {
+      return;
+    }
+    const stats = await fs.promises.stat(screenshotPath);
+    expect(stats.size).toBeGreaterThan(0);
+  }, 180000);
+});

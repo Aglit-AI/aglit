@@ -8,6 +8,7 @@ import { memo } from 'react';
 import { ShieldAlert } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { RequestHeader } from '../../components/BaseToolPreview';
@@ -22,25 +23,96 @@ function formatPath(path: string | undefined): string {
   return `${path.slice(0, keep)}...${path.slice(-keep)}`;
 }
 
-function isPreviewableImagePath(path: string | undefined): boolean {
+function isLikelyLocalAbsolutePath(path: string | undefined): boolean {
   if (!path) return false;
-  return /\.(avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(path);
+  const trimmed = path.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/')) return true;
+  return /^[A-Za-z]:[\\/]/.test(trimmed);
 }
 
-function resolvePreviewImageUrl(candidates: Array<string | undefined>): string | null {
-  return resolvePreviewImageUrlWithContext(candidates);
+function toLocalFilePreviewUrl(path: string | undefined): string | null {
+  if (!path) return null;
+  const trimmed = path.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) {
+    return `file://${trimmed}`;
+  }
+  if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
+    return `file:///${trimmed.replace(/\\/g, '/')}`;
+  }
+  return null;
 }
 
-function resolvePreviewImageUrlWithContext(
+function isRawHostPathUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url, 'http://aglit.local');
+    const pathname = parsed.pathname || '';
+    return /^\/(?:Users|home|var|tmp|private|Volumes|mnt|opt|Library)\//.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+function resolveFilePreviewUrlWithContext(
   candidates: Array<string | undefined>,
   hostFileContext?: { agentId?: string | null; sessionId?: string | null }
 ): string | null {
   for (const candidate of candidates) {
     if (!candidate) continue;
+    if (candidate.trim().startsWith('file://')) {
+      return candidate.trim();
+    }
+    // When no session context is available, prefer direct local file preview for host paths.
+    if (isLikelyLocalAbsolutePath(candidate) && !hostFileContext) {
+      const localPreviewUrl = toLocalFilePreviewUrl(candidate);
+      if (localPreviewUrl) return localPreviewUrl;
+    }
     const resolved = resolveSessionAssetSrc([candidate], { hostFileContext });
-    if (resolved) return resolved;
+    if (!resolved) continue;
+    // Reject fallback URLs like http://localhost:xxxx/Users/... that are not session-assets.
+    if (
+      isLikelyLocalAbsolutePath(candidate) &&
+      !resolved.includes('/session-assets/') &&
+      !resolved.startsWith('file://')
+    ) {
+      continue;
+    }
+    if (isRawHostPathUrl(resolved) && !resolved.includes('/session-assets/')) {
+      continue;
+    }
+    return resolved;
+  }
+  for (const candidate of candidates) {
+    if (!isLikelyLocalAbsolutePath(candidate)) continue;
+    const localPreviewUrl = toLocalFilePreviewUrl(candidate);
+    if (localPreviewUrl) return localPreviewUrl;
   }
   return null;
+}
+
+function resolvePreviewImageUrl(candidates: Array<string | undefined>): string | null {
+  return resolveFilePreviewUrlWithContext(candidates);
+}
+
+function resolveSearchPathsIcon(): string {
+  if (typeof navigator !== 'undefined') {
+    const runtimeNavigator = navigator as Navigator & {
+      userAgentData?: {
+        platform?: string;
+      };
+    };
+    const browserPlatform = (
+      runtimeNavigator.userAgentData?.platform || runtimeNavigator.platform || ''
+    ).toLowerCase();
+    if (browserPlatform.includes('win')) {
+      return '/icons/file-explorer-windows.svg';
+    }
+  }
+  if (typeof process !== 'undefined' && process.platform === 'win32') {
+    return '/icons/file-explorer-windows.svg';
+  }
+  return '/icons/finder-app-macos.png';
 }
 
 // p1_file_view
@@ -64,6 +136,7 @@ export const FileViewRequest = memo(({ args, result, _meta, agentId, sessionId }
       : undefined;
   const previewCandidates = [
     typeof args.imagePath === 'string' ? args.imagePath : undefined,
+    typeof args.filePath === 'string' ? args.filePath : undefined,
     typeof args.sessionAssetUri === 'string' ? args.sessionAssetUri : undefined,
     typeof args.sessionReadPath === 'string' ? args.sessionReadPath : undefined,
     typeof args.latestFramePath === 'string' ? args.latestFramePath : undefined,
@@ -77,18 +150,34 @@ export const FileViewRequest = memo(({ args, result, _meta, agentId, sessionId }
     typeof resultMeta?.sessionReadPath === 'string' ? resultMeta.sessionReadPath : undefined,
     filePath,
   ];
-  const previewSourcePath =
-    previewCandidates.find(candidate => isPreviewableImagePath(candidate)) ?? filePath;
+  const previewMimeType =
+    (typeof args.mimeType === 'string' ? args.mimeType : undefined) ??
+    (typeof _meta?.mimeType === 'string' ? _meta.mimeType : undefined) ??
+    (typeof resultMeta?.mimeType === 'string' ? resultMeta.mimeType : undefined);
+  const hostContextAgentId =
+    (typeof agentId === 'string' && agentId.trim().length > 0
+      ? agentId.trim()
+      : typeof _meta?.agentId === 'string' && _meta.agentId.trim().length > 0
+        ? _meta.agentId.trim()
+        : typeof args.agentId === 'string' && args.agentId.trim().length > 0
+          ? args.agentId.trim()
+          : null) ?? null;
+  const hostContextSessionId =
+    (typeof sessionId === 'string' && sessionId.trim().length > 0
+      ? sessionId.trim()
+      : typeof _meta?.sessionId === 'string' && _meta.sessionId.trim().length > 0
+        ? _meta.sessionId.trim()
+        : typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
+          ? args.sessionId.trim()
+          : null) ?? null;
   const hostFileContext =
-    agentId && sessionId
+    hostContextAgentId && hostContextSessionId
       ? {
-          agentId,
-          sessionId,
+          agentId: hostContextAgentId,
+          sessionId: hostContextSessionId,
         }
       : undefined;
-  const previewImageUrl = isPreviewableImagePath(previewSourcePath)
-    ? resolvePreviewImageUrlWithContext(previewCandidates, hostFileContext)
-    : null;
+  const previewUrl = resolveFilePreviewUrlWithContext(previewCandidates, hostFileContext);
   const metadataRows = [
     { label: 'Start', value: lineRangeStart },
     { label: 'End', value: lineRangeEnd },
@@ -96,15 +185,7 @@ export const FileViewRequest = memo(({ args, result, _meta, agentId, sessionId }
   ].filter(row => row.value !== undefined && row.value !== null);
   return (
     <div className="space-y-2">
-      {previewImageUrl && (
-        <div className="overflow-hidden rounded-lg border border-slate-800/70 bg-slate-950/70">
-          <SecureImage
-            src={previewImageUrl}
-            alt=""
-            className="h-auto max-h-[180px] w-full object-contain bg-slate-900"
-          />
-        </div>
-      )}
+      <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
       {filePath && (
         <div
           className="overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-slate-300 font-mono"
@@ -181,6 +262,16 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
       : undefined;
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      {mode === 'patch' && (
+        <div className="flex items-center gap-1 text-[10px] text-sky-300">
+          <img
+            src="/icons/textedit-app-macos.png"
+            alt=""
+            className="h-3 w-3 rounded-[2px] object-contain"
+          />
+          <span className="font-medium">TextEdit</span>
+        </div>
+      )}
       <RequestHeader
         title={`${t('toolRequest.updateFile')}${mode ? ` (${mode})` : ''}${filePath ? ` ${formatPath(filePath)}` : ''}`}
         reason={reason}
@@ -336,6 +427,9 @@ FileAnnotateRequest.displayName = 'FileAnnotateRequest';
 // p1_file_search
 export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
+  const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
+  const isSearchPaths = action === 'search_paths';
+  const searchPathsIcon = isSearchPaths ? resolveSearchPathsIcon() : null;
   const pattern = typeof args.pattern === 'string' ? args.pattern : undefined;
   const filePattern = typeof args.file_pattern === 'string' ? args.file_pattern : undefined;
   const path = typeof args.path === 'string' ? args.path : undefined;
@@ -349,6 +443,18 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
+      {isSearchPaths && (
+        <div className="flex items-center gap-1 text-[10px] text-sky-300">
+          <img
+            src={searchPathsIcon!}
+            alt=""
+            className="h-3 w-3 rounded-[2px] object-contain"
+          />
+          <span className="font-medium">
+            {searchPathsIcon?.includes('windows') ? 'File Explorer' : 'Finder'}
+          </span>
+        </div>
+      )}
       <RequestHeader
         title={`${t('toolRequest.searchFiles')}${path ? ` ${path}` : ''}`}
         reason={reason}

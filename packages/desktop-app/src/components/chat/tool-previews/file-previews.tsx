@@ -45,17 +45,28 @@ interface FileUpdatePreviewProps {
   diff?: string;
   content?: string;
   language: string | null;
+  action?: string;
 }
 
 // Edit file: show diff after execution, or content before execution
 export const FileUpdatePreview = memo(
-  ({ filePath, diff, content, language }: FileUpdatePreviewProps) => {
+  ({ filePath, diff, content, language, action }: FileUpdatePreviewProps) => {
     const { t } = useTypedTranslation();
+    const isPatch = typeof action === 'string' && action.trim().toLowerCase() === 'patch';
+    const leadingIcon = isPatch ? (
+      <img
+        src="/icons/textedit-app-macos.png"
+        alt=""
+        className="h-3 w-3 rounded-[2px] object-contain"
+      />
+    ) : (
+      <FileEdit size={12} />
+    );
     if (diff) {
       return (
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-amber-300">
-            <FileEdit size={12} />
+            {leadingIcon}
             <span className="font-medium text-[11px]">{t('toolPreviews.file.edit')}</span>
             <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
               {shortenPath(filePath)}
@@ -70,7 +81,7 @@ export const FileUpdatePreview = memo(
       return (
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-amber-300">
-            <FileEdit size={12} />
+            {leadingIcon}
             <span className="font-medium text-[11px]">{t('toolPreviews.file.edit')}</span>
             <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
               {shortenPath(filePath)}

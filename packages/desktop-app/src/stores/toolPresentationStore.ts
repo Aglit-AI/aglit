@@ -8,6 +8,8 @@ import { getToolSchema } from '@aglit-ai/types';
 import { resolveCoreToolPillGlyph } from '../components/chat/shared/ToolPillGlyph';
 import {
   doesExecutionMatchPendingApproval,
+  isTaskToolName,
+  isTodoToolName,
   resolveToolAppIcon,
 } from '../components/chat/shared/toolPresentationModel';
 import {
@@ -201,6 +203,38 @@ const resolveTodoActionLabel = (
   return null;
 };
 
+const isWaitSystemAction = (
+  toolName: string,
+  args: Record<string, unknown> | null | undefined
+): boolean => {
+  const normalizedToolName = toolName.trim().toLowerCase();
+  const action = normalizeOptionalString(args?.action)?.toLowerCase();
+  if (
+    normalizedToolName === 'p1_system_wait' ||
+    normalizedToolName === 'p1_system_wait_for_message'
+  ) {
+    return true;
+  }
+  if (normalizedToolName === 'p1_system') {
+    return action === 'wait' || action === 'wait_for_message';
+  }
+  return false;
+};
+
+const isViewAction = (
+  toolName: string,
+  args: Record<string, unknown> | null | undefined
+): boolean => {
+  const action = normalizeOptionalString(args?.action)?.toLowerCase();
+  if (action !== 'view') {
+    return false;
+  }
+  if (isTodoToolName(toolName) || isTaskToolName(toolName)) {
+    return false;
+  }
+  return true;
+};
+
 const formatCustomToolName = (toolName: string): string => {
   const withoutPrefix = toolName.replace(/^custom_/, '');
   const rawWords = withoutPrefix.split('_').filter(Boolean);
@@ -270,6 +304,9 @@ export const buildExecutionFromPendingApprovalModel = (
     pendingToolRecord.metadata && typeof pendingToolRecord.metadata === 'object'
       ? (pendingToolRecord.metadata as Record<string, unknown>)
       : undefined;
+  const pendingSessionId =
+    normalizeOptionalString(pendingApproval.sessionId) ??
+    normalizeOptionalString(pendingMetadata?.sessionId);
 
   return {
     toolName: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
@@ -284,7 +321,7 @@ export const buildExecutionFromPendingApprovalModel = (
       ...(pendingApproval.appId ? { appId: pendingApproval.appId } : {}),
       ...(pendingApproval.tool.resolvedId ? { resolvedToolId: pendingApproval.tool.resolvedId } : {}),
       agentId: pendingApproval.agentId,
-      sessionId: pendingApproval.sessionId ?? null,
+      ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
     },
     _meta: pendingToolRecord._meta,
     timestamp: pendingApproval.createdAt,
@@ -345,9 +382,13 @@ export const resolveToolPresentationModel = ({
           .find(Boolean) ??
         schemaActionPresentation?.appIcon ??
         normalizeOptionalString(schemaRecord?.appIcon);
-  const glyph = icon
-    ? null
-    : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-white');
+  const actionGlyph = isWaitSystemAction(rawToolName, executionArgs)
+    ? '⏳'
+    : isViewAction(rawToolName, executionArgs)
+      ? '👀'
+      : null;
+  const glyph =
+    actionGlyph ?? (icon ? null : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-white'));
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)

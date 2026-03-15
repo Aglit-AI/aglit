@@ -1,0 +1,121 @@
+import { describe, expect, it, jest } from '@jest/globals';
+
+jest.mock('@aglit-ai/types', () => ({
+  getToolSchema: () => undefined,
+}));
+
+jest.mock('../components/chat/shared/toolPresentationModel', () => ({
+  doesExecutionMatchPendingApproval: () => false,
+  isTaskToolName: (name?: string | null) => Boolean(name && name.toLowerCase().startsWith('p1_task')),
+  isTodoToolName: (name?: string | null) => Boolean(name && name.toLowerCase().startsWith('p1_todo')),
+  resolveToolAppIcon: jest.fn(() => null),
+}));
+
+jest.mock('../components/chat/shared/ToolPillGlyph', () => ({
+  resolveCoreToolPillGlyph: () => 'GEAR_GLYPH',
+}));
+
+jest.mock('../components/chat/utils/toolReason', () => ({
+  resolvePendingApprovalRequest: () => null,
+  resolvePendingToolReason: () => null,
+  resolveToolReason: () => null,
+}));
+
+import { buildExecutionFromPendingApprovalModel, resolveToolPresentationModel } from './toolPresentationStore';
+import { resolveToolAppIcon } from '../components/chat/shared/toolPresentationModel';
+
+const mockedResolveToolAppIcon = jest.mocked(resolveToolAppIcon);
+
+describe('resolveToolPresentationModel wait glyph', () => {
+  it('preserves tool metadata sessionId when pending approval sessionId is missing', () => {
+    const execution = buildExecutionFromPendingApprovalModel({
+      id: 'pending-approval-session-preserve',
+      status: 'pending',
+      agentId: 'root-agent',
+      sessionId: null,
+      tool: {
+        name: 'p1_file',
+        arguments: { action: 'view', file_path: '/tmp/image.jpg' },
+        metadata: {
+          sessionId: 'session-from-tool-metadata',
+        },
+      },
+    } as any);
+
+    expect(execution?.metadata?.sessionId).toBe('session-from-tool-metadata');
+  });
+
+  it('prefers action glyph for view even when an icon is available', () => {
+    mockedResolveToolAppIcon.mockReturnValueOnce('file-icon');
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_file',
+        toolId: 'p1_file',
+        arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
+      } as any,
+    });
+
+    expect(presentation.icon).toBe('file-icon');
+    expect(presentation.glyph).toBe('👀');
+  });
+
+  it('uses hourglass glyph for p1_system wait action', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_system',
+        toolId: 'p1_system',
+        arguments: { action: 'wait' },
+      } as any,
+    });
+
+    expect(presentation.glyph).toBe('⏳');
+  });
+
+  it('uses hourglass glyph for p1_system wait_for_message action', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_system',
+        toolId: 'p1_system',
+        arguments: { action: 'wait_for_message' },
+      } as any,
+    });
+
+    expect(presentation.glyph).toBe('⏳');
+  });
+
+  it('keeps non-wait p1_system actions on the default glyph', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_system',
+        toolId: 'p1_system',
+        arguments: { action: 'view_tool_result' },
+      } as any,
+    });
+
+    expect(presentation.glyph).toBe('GEAR_GLYPH');
+  });
+
+  it('uses eye glyph for view actions', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_file',
+        toolId: 'p1_file',
+        arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
+      } as any,
+    });
+
+    expect(presentation.glyph).toBe('👀');
+  });
+
+  it('keeps todo view actions on the core tool glyph', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_todo',
+        toolId: 'p1_todo',
+        arguments: { action: 'view' },
+      } as any,
+    });
+
+    expect(presentation.glyph).toBe('GEAR_GLYPH');
+  });
+});

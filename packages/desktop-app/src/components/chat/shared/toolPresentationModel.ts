@@ -1048,15 +1048,132 @@ const resolveExecutionToolId = (
   return null;
 };
 
+const resolveRuntimePlatform = (): 'win32' | 'darwin' | 'linux' => {
+  if (typeof navigator !== 'undefined') {
+    const runtimeNavigator = navigator as Navigator & {
+      userAgentData?: {
+        platform?: string;
+      };
+    };
+    const browserPlatform = (
+      runtimeNavigator.userAgentData?.platform || runtimeNavigator.platform || ''
+    ).toLowerCase();
+    if (browserPlatform.includes('win')) {
+      return 'win32';
+    }
+    if (browserPlatform.includes('mac')) {
+      return 'darwin';
+    }
+  }
+  if (typeof process !== 'undefined' && process.platform === 'win32') {
+    return 'win32';
+  }
+  if (typeof process !== 'undefined' && process.platform === 'darwin') {
+    return 'darwin';
+  }
+  return 'linux';
+};
+
+const FINDER_APP_ICON = '/icons/finder-app-macos.png';
+const FILE_EXPLORER_WINDOWS_ICON = '/icons/file-explorer-windows.svg';
+const TEXTEDIT_APP_ICON = '/icons/textedit-app-macos.png';
+const ITERM_APP_ICON = '/icons/iterm-app-macos.png';
+const COMMAND_PROMPT_WINDOWS_ICON = '/icons/command-prompt-windows.svg';
+
+const resolvePhotosPlatformIcon = (): string => {
+  return resolveRuntimePlatform() === 'win32'
+    ? '/icons/photos-app-windows.png'
+    : '/icons/photos-app-macos.png';
+};
+
+const resolveSearchPathsPlatformIcon = (): string => {
+  return resolveRuntimePlatform() === 'win32' ? FILE_EXPLORER_WINDOWS_ICON : FINDER_APP_ICON;
+};
+
+const resolveTerminalPlatformIcon = (): string => {
+  return resolveRuntimePlatform() === 'win32' ? COMMAND_PROMPT_WINDOWS_ICON : ITERM_APP_ICON;
+};
+
+const isTerminalLikeTool = (value: unknown): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized === 'p1_terminal' ||
+    normalized.startsWith('p1_terminal_') ||
+    normalized.includes('terminal_profile') ||
+    normalized.includes('container_profile')
+  );
+};
+
+const resolveFileActionIcon = (
+  normalizedResolvedToolId: string | null,
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  if (normalizedResolvedToolId !== 'p1_file') {
+    return null;
+  }
+
+  const executionArgs = execution.arguments as Record<string, unknown> | undefined;
+  const pendingArgs = pendingApproval?.tool?.arguments as Record<string, unknown> | undefined;
+  const actionCandidates = [executionArgs?.action, pendingArgs?.action];
+
+  for (const candidate of actionCandidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const normalizedAction = candidate.trim().toLowerCase();
+    if (normalizedAction === 'search_paths') {
+      return resolveSearchPathsPlatformIcon();
+    }
+    if (normalizedAction === 'patch') {
+      return TEXTEDIT_APP_ICON;
+    }
+  }
+
+  return null;
+};
+
 export const resolveToolAppIcon = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
   const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
+  const normalizedResolvedToolId = normalizeToolIdentifier(
+    resolvedToolId || execution.toolName || ''
+  );
+  const photosFallbackIcon =
+    normalizedResolvedToolId === 'p1_photos' ? resolvePhotosPlatformIcon() : null;
+  const genericPhotosIcon = photosFallbackIcon ? deriveToolIcon('p1_photos') : null;
   const preferCoreGlyph =
     shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName);
   if (preferCoreGlyph) {
     return null;
+  }
+  const fileActionIcon = resolveFileActionIcon(
+    normalizedResolvedToolId,
+    execution,
+    pendingApproval
+  );
+  if (fileActionIcon) {
+    return fileActionIcon;
+  }
+  if (photosFallbackIcon) {
+    return photosFallbackIcon;
+  }
+  if (
+    isTerminalLikeTool(normalizedResolvedToolId) ||
+    isTerminalLikeTool(execution.toolName) ||
+    isTerminalLikeTool(execution.toolId) ||
+    isTerminalLikeTool(pendingApproval?.tool?.resolvedId) ||
+    isTerminalLikeTool(pendingApproval?.tool?.name)
+  ) {
+    return resolveTerminalPlatformIcon();
   }
 
   const websiteContextEnabled = shouldUseWebsiteContextForExecution(execution, pendingApproval);
@@ -1065,6 +1182,9 @@ export const resolveToolAppIcon = (
   const sanitizeCandidateIcon = (icon: string | null): string | null => {
     if (!icon) {
       return null;
+    }
+    if (photosFallbackIcon && genericPhotosIcon && icon === genericPhotosIcon) {
+      return photosFallbackIcon;
     }
     if (!suppressWebsiteFavicons) {
       return icon;

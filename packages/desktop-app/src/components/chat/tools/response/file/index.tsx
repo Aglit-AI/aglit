@@ -44,6 +44,26 @@ function extractContentText(content: unknown): string | null {
   return textChunks.join('\n');
 }
 
+function resolveSearchPathsIcon(): string {
+  if (typeof navigator !== 'undefined') {
+    const runtimeNavigator = navigator as Navigator & {
+      userAgentData?: {
+        platform?: string;
+      };
+    };
+    const browserPlatform = (
+      runtimeNavigator.userAgentData?.platform || runtimeNavigator.platform || ''
+    ).toLowerCase();
+    if (browserPlatform.includes('win')) {
+      return '/icons/file-explorer-windows.svg';
+    }
+  }
+  if (typeof process !== 'undefined' && process.platform === 'win32') {
+    return '/icons/file-explorer-windows.svg';
+  }
+  return '/icons/finder-app-macos.png';
+}
+
 // p1_file_view
 export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
@@ -163,6 +183,7 @@ FileWriteResponse.displayName = 'FileWriteResponse';
 // p1_file_update
 export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
+  const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -181,12 +202,23 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
   const linesModified = output?.linesModified;
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
+  const isPatchAction = action === 'patch';
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
       <div
         className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
       >
-        {hasError ? <XCircle size={12} /> : <FileEdit size={12} />}
+        {hasError ? (
+          <XCircle size={12} />
+        ) : isPatchAction ? (
+          <img
+            src="/icons/textedit-app-macos.png"
+            alt=""
+            className="h-3 w-3 rounded-[2px] object-contain"
+          />
+        ) : (
+          <FileEdit size={12} />
+        )}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
         </span>
@@ -453,6 +485,8 @@ FileAnnotateResponse.displayName = 'FileAnnotateResponse';
 // p1_file_search
 export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
+  const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
+  const searchPathsIcon = action === 'search_paths' ? resolveSearchPathsIcon() : null;
   const argsPath = typeof args.path === 'string' ? args.path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -473,11 +507,22 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
   const rawIsError = (output as { isError?: boolean } | null)?.isError;
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
+  const isPathSearch = action === 'search_paths' || searchMode === 'file';
   const displayMatches = matches || contentText;
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
       <div className={`flex items-center gap-1.5 ${success ? 'text-slate-200' : 'text-rose-300'}`}>
-        {hasError ? <XCircle size={12} /> : <File size={12} />}
+        {hasError ? (
+          <XCircle size={12} />
+        ) : isPathSearch ? (
+          <img
+            src={searchPathsIcon || resolveSearchPathsIcon()}
+            alt=""
+            className="h-3 w-3 rounded-[2px] object-contain"
+          />
+        ) : (
+          <File size={12} />
+        )}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.searchResults') : t('toolResponse.searchFailed')}
         </span>

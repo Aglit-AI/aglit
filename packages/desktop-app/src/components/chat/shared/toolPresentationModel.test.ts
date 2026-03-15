@@ -17,6 +17,15 @@ import {
 } from './toolPresentationModel';
 
 describe('toolPresentationModel', () => {
+  const expectedSearchPathsIcon =
+    process.platform === 'win32'
+      ? '/icons/file-explorer-windows.svg'
+      : '/icons/finder-app-macos.png';
+  const expectedTerminalIcon =
+    process.platform === 'win32'
+      ? '/icons/command-prompt-windows.svg'
+      : '/icons/iterm-app-macos.png';
+
   it('formats operation labels from execution args', () => {
     // Actions should convert to title-cased labels.
     const execution = {
@@ -170,24 +179,58 @@ describe('toolPresentationModel', () => {
     expect(icon).toContain(encodeURIComponent('https://chatgpt.com'));
   });
 
-  it('prefers metadata app icon for photos actions', () => {
+  it('uses OS Photos app icon for photos actions', () => {
     const icon = resolveToolAppIcon({
       toolName: 'p1_photos',
       arguments: { action: 'get_recent_photos' },
       metadata: { appIcon: 'native-photos-icon' },
     } as any);
 
-    expect(icon).toBe('native-photos-icon');
+    expect(icon).toBe(
+      process.platform === 'win32' ? '/icons/photos-app-windows.png' : '/icons/photos-app-macos.png'
+    );
   });
 
-  it('uses metadata app icon for prefixed photos tool ids', () => {
+  it('uses OS Photos app icon for prefixed photos tool ids', () => {
     const icon = resolveToolAppIcon({
       toolName: 'mcp__aglit-myra-personalization__p1_photos',
       arguments: { action: 'get_recent_photos' },
       metadata: { appIcon: 'native-prefixed-photos-icon' },
     } as any);
 
-    expect(icon).toBe('native-prefixed-photos-icon');
+    expect(icon).toBe(
+      process.platform === 'win32' ? '/icons/photos-app-windows.png' : '/icons/photos-app-macos.png'
+    );
+  });
+
+  it('uses Finder icon for p1_file search_paths actions', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_file',
+      arguments: { action: 'search_paths', file_pattern: '*.ts' },
+      metadata: {},
+    } as any);
+
+    expect(icon).toBe(expectedSearchPathsIcon);
+  });
+
+  it('uses TextEdit icon for p1_file patch actions', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_file',
+      arguments: { action: 'patch', file_path: '/tmp/demo.txt', patch: '*** Begin Patch' },
+      metadata: {},
+    } as any);
+
+    expect(icon).toBe('/icons/textedit-app-macos.png');
+  });
+
+  it('uses platform terminal icon for p1_terminal', () => {
+    const icon = resolveToolAppIcon({
+      toolName: 'p1_terminal',
+      arguments: { action: 'open' },
+      metadata: {},
+    } as any);
+
+    expect(icon).toBe(expectedTerminalIcon);
   });
 
   it('does not inject a hardcoded photos svg fallback when no app icon is present', () => {

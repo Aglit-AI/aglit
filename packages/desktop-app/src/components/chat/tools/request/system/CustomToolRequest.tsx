@@ -3,6 +3,35 @@ import { memo } from 'react';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
+const NO_PARAMETER_PREVIEW_ACTIONS = new Set([
+  'get_history',
+  'view_history',
+  'list_history',
+  'history',
+  'get_messages',
+  'view_messages',
+  'list_messages',
+  'get_chats',
+  'list_chats',
+  'get_threads',
+  'list_threads',
+  'get_conversation',
+  'list_conversations',
+  'describe',
+  'get_schema',
+]);
+
+const MESSAGE_PREVIEW_ACTIONS = new Set([
+  'send_message',
+  'queue_message',
+  'submit_prompt',
+  'ask',
+  'reply',
+  'imagine',
+  'generate_image',
+  'generate_video',
+]);
+
 /** Format custom tool name: custom_web_cnn -> CNN, custom_google_news -> Google News */
 const formatCustomToolName = (toolName: string): string => {
   // Remove 'custom_' prefix
@@ -41,18 +70,75 @@ const inferActionFromPayload = (payload: Record<string, unknown> | undefined): s
   return null;
 };
 
+const toRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const toOptionalString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const extractMessagePreview = (
+  payload: Record<string, unknown> | undefined,
+  args: Record<string, unknown>
+): string | null => {
+  const candidates: unknown[] = [
+    payload?.message,
+    payload?.messageText,
+    payload?.prompt,
+    payload?.text,
+    payload?.content,
+    payload?.query,
+    args.message,
+    args.messageText,
+    args.prompt,
+    args.text,
+    args.content,
+    args.query,
+  ];
+  for (const candidate of candidates) {
+    const text = toOptionalString(candidate);
+    if (text) {
+      return text;
+    }
+  }
+  return null;
+};
+
 /** Request preview for p1_custom - shows the action and target tool */
-export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
+export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
   const action = args.action as string | undefined;
   const toolName = args.x_aglit_tool_name as string | undefined;
   const payload = args.payload as Record<string, unknown> | undefined;
   const limit = args.limit as number | undefined;
   const offset = args.offset as number | undefined;
+  const preview = toRecord(_meta?.preview) ?? toRecord((args as Record<string, unknown>).preview);
+  const previewAction = toOptionalString(preview?.action)?.toLowerCase() ?? null;
+  const previewMode = toOptionalString(preview?.previewMode)?.toLowerCase() ?? null;
+  const previewMessage = toOptionalString(preview?.message);
 
   // Format the tool name nicely (CNN instead of custom_web_cnn)
-  const formattedToolName = toolName ? formatCustomToolName(toolName) : null;
+  const formattedToolName =
+    toOptionalString(preview?.toolDisplayName) ??
+    (toolName ? formatCustomToolName(toolName) : null);
   // Infer action from payload (query -> Search, etc.)
   const inferredAction = inferActionFromPayload(payload);
+  const payloadAction = toOptionalString(payload?.action)?.toLowerCase() ?? null;
+  const effectiveAction = previewAction ?? payloadAction ?? toOptionalString(action)?.toLowerCase();
+  const shouldSuppressParameters =
+    previewMode === 'none' ||
+    (effectiveAction ? NO_PARAMETER_PREVIEW_ACTIONS.has(effectiveAction) : false);
+  const shouldShowMessagePreview =
+    previewMode === 'message' ||
+    (effectiveAction ? MESSAGE_PREVIEW_ACTIONS.has(effectiveAction) : false);
+  const messagePreview = previewMessage ?? extractMessagePreview(payload, args);
 
   const getActionLabel = () => {
     switch (action) {
@@ -60,8 +146,8 @@ export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
         return 'List Custom Tools';
       case 'invoke':
         // Show "CNN: Search" format if we have both tool name and inferred action
-        if (formattedToolName && inferredAction) {
-          return `${formattedToolName}: ${inferredAction}`;
+        if (formattedToolName && (toOptionalString(preview?.actionLabel) ?? inferredAction)) {
+          return `${formattedToolName}: ${toOptionalString(preview?.actionLabel) ?? inferredAction}`;
         }
         return formattedToolName || 'Custom Tool';
       case 'get_schema':
@@ -97,31 +183,52 @@ export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
 
       {action === 'invoke' && payload && Object.keys(payload).length > 0 && (
         <div className="mt-1 p-1.5 bg-slate-800/50 rounded text-[10px]">
-          <div className="text-slate-500 mb-0.5">Parameters:</div>
-          <div className="space-y-0.5">
-            {Object.entries(payload)
-              .filter(([key]) => !key.startsWith('x_aglit_'))
-              .slice(0, 5)
-              .map(([key, value]) => (
-                <div key={key} className="flex gap-2">
-                  <span className="text-slate-400 font-mono">{key}:</span>
-                  <span className="text-slate-300 truncate max-w-[200px]">
-                    {typeof value === 'string'
-                      ? value.length > 50
-                        ? `${value.slice(0, 50)}...`
-                        : value
-                      : JSON.stringify(value)}
-                  </span>
+          {shouldShowMessagePreview && messagePreview ? (
+            <div className="space-y-0.5">
+              <div className="text-slate-500 mb-0.5">Message:</div>
+              <pre className="max-h-[120px] overflow-auto whitespace-pre-wrap break-words text-slate-200 font-sans">
+                {messagePreview}
+              </pre>
+            </div>
+          ) : !shouldSuppressParameters ? (
+            <div className="space-y-0.5">
+              <div className="text-slate-500 mb-0.5">Parameters:</div>
+              {Object.entries(payload)
+                .filter(([key]) => !key.startsWith('x_aglit_'))
+                .slice(0, 5)
+                .map(([key, value]) => (
+                  <div key={key} className="flex gap-2">
+                    <span className="text-slate-400 font-mono">{key}:</span>
+                    <span className="text-slate-300 truncate max-w-[200px]">
+                      {typeof value === 'string'
+                        ? value.length > 50
+                          ? `${value.slice(0, 50)}...`
+                          : value
+                        : JSON.stringify(value)}
+                    </span>
+                  </div>
+                ))}
+              {Object.keys(payload).filter(k => !k.startsWith('x_aglit_')).length > 5 && (
+                <div className="text-slate-500 italic">
+                  +{Object.keys(payload).filter(k => !k.startsWith('x_aglit_')).length - 5} more
                 </div>
-              ))}
-            {Object.keys(payload).filter(k => !k.startsWith('x_aglit_')).length > 5 && (
-              <div className="text-slate-500 italic">
-                +{Object.keys(payload).filter(k => !k.startsWith('x_aglit_')).length - 5} more
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          ) : null}
         </div>
       )}
+
+      {action === 'invoke' &&
+        (!payload || Object.keys(payload).length === 0) &&
+        shouldShowMessagePreview &&
+        messagePreview && (
+          <div className="mt-1 p-1.5 bg-slate-800/50 rounded text-[10px]">
+            <div className="text-slate-500 mb-0.5">Message:</div>
+            <pre className="max-h-[120px] overflow-auto whitespace-pre-wrap break-words text-slate-200 font-sans">
+              {messagePreview}
+            </pre>
+          </div>
+        )}
     </div>
   );
 });
