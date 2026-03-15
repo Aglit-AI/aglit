@@ -109,7 +109,17 @@ const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
 const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_system', 'p1_todo']);
+const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
+const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
+  'wait',
+  'wait_for_message',
+  'request_clarification',
+  'respond_to_user',
+  'request_user_input',
+  'view_tool_result',
+  'list_tools',
+  'list_tool_names',
+]);
 type LocalCodingProvider = 'codex' | 'claude' | 'gemini';
 const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
   codex: 'Codex CLI',
@@ -4117,8 +4127,17 @@ try {
         args.x_aglit_ai_tool_reason = normalizedToolReason;
       }
 
-      // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API)
-      const enableDesktopApprovals = this.useDesktopApprovals(_meta);
+      // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API).
+      // Special-case execute_tools wrappers: when a chat session has an active provider,
+      // enforce desktop approvals even if upstream metadata omitted the opt-in bit.
+      const forceDesktopApprovalsForExecuteTools =
+        this.isExecuteToolsWrapperAction({
+          toolName,
+          resolvedToolId: tool.id || tool.name || toolName,
+          args,
+        });
+      const enableDesktopApprovals =
+        this.useDesktopApprovals(_meta) || forceDesktopApprovalsForExecuteTools;
       const toolApprovalMode = this.systemSettingsService
         ? await this.systemSettingsService.getToolApprovalMode()
         : 'all';
@@ -4282,7 +4301,12 @@ try {
 
       // Hard gate automation tool calls while an approval is already pending for the session.
       // This keeps the run loop paused until the user resolves the pending approval.
-      if (requestSessionId && !userInitiated && !isApprovalResolverTool) {
+      if (
+        requestSessionId &&
+        !userInitiated &&
+        !isApprovalResolverTool &&
+        _meta.executeToolsBatchApproved !== true
+      ) {
         const sessionPendingApprovals =
           this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
         if (sessionPendingApprovals.length > 0) {
@@ -4331,40 +4355,44 @@ try {
                   ? 'rejected'
                   : 'aborted';
             const rejectionReason = resolution.entry?.message?.trim();
-            const resolutionText =
-              resolution.status === 'approved'
-                ? `PENDING_APPROVAL_RESOLVED: approval ${pendingApprovalId} is resolved. Retry the requested tool call now.`
-                : resolution.status === 'rejected'
+            if (resolution.status === 'approved') {
+              verboseLog(
+                '✅ [AgentManagementService] Pending approval resolved; continuing blocked tool call',
+                {
+                  sessionId: requestSessionId,
+                  toolName,
+                  pendingApprovalId,
+                }
+              );
+            } else {
+              const resolutionText =
+                resolution.status === 'rejected'
                   ? rejectionReason
                     ? `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected (${rejectionReason}).`
                     : `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected.`
                   : `PENDING_APPROVAL_ABORTED: approval ${pendingApprovalId} was aborted.`;
-            const resolutionResult: CallToolResult = {
-              content: [{ type: 'text', text: resolutionText }],
-              isError: resolution.status !== 'approved',
-              _meta: {
-                approvalRequired: resolution.status !== 'approved',
-                approvalStatus: resolutionStatus,
-                pendingApprovalId,
-                pendingApprovalCount: 1,
-                result: {
-                  status:
-                    resolution.status === 'approved'
-                      ? 'approved'
-                      : resolution.status === 'rejected'
-                        ? 'rejected'
-                        : 'aborted',
+              const resolutionResult: CallToolResult = {
+                content: [{ type: 'text', text: resolutionText }],
+                isError: true,
+                _meta: {
+                  approvalRequired: true,
+                  approvalStatus: resolutionStatus,
                   pendingApprovalId,
+                  pendingApprovalCount: 1,
+                  result: {
+                    status: resolutionStatus,
+                    pendingApprovalId,
+                  },
                 },
-              },
-            };
-            const resolutionResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: resolutionResult,
-            };
-            res.status(200).json(resolutionResponse);
-            return;
+              };
+              const resolutionResponse: JSONRPCResponse = {
+                jsonrpc: '2.0',
+                id: req.body.id || null,
+                result: resolutionResult,
+              };
+              res.status(200).json(resolutionResponse);
+              return;
+            }
           }
           const pendingResult: CallToolResult = {
             content: [
@@ -4659,27 +4687,21 @@ try {
           (typeof args.x_aglit_approval_request === 'string'
             ? args.x_aglit_approval_request.trim() || null
             : null);
-        if (!providedApprovalRequest) {
-          const errorResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: {
-              code: -32602,
-              message: 'x_aglit_ai_approval_request is required for approval-gated tools',
-              data: {
-                instructions:
-                  'Include `x_aglit_ai_approval_request` for every approval-gated tool. Keep it short, user-facing, and aligned with `x_aglit_ai_tool_reason`.',
-              },
-            },
-          };
-          res.status(400).json(errorResponse);
-          return;
-        }
-        const approvalRequest = buildApprovalRequest({
-          provided: providedApprovalRequest,
-          displayName: toolDisplayName,
-          toolReason: normalizedToolReason,
-        });
+        const autoGeneratedApprovalRequest = this.isExecuteToolsWrapperAction({
+          toolName,
+          resolvedToolId,
+          args,
+        })
+          ? 'Can I run this batch of tools?'
+          : 'Can I run this action?';
+        const approvalRequest =
+          buildApprovalRequest({
+            provided: providedApprovalRequest,
+            displayName: toolDisplayName,
+            toolReason: normalizedToolReason,
+          }) || normalizeApprovalPrompt(autoGeneratedApprovalRequest);
+        const approvalPromptFromModel = Boolean(providedApprovalRequest);
+        const approvalPromptAutoGenerated = !approvalPromptFromModel;
         args.x_aglit_ai_approval_request = approvalRequest;
         const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
           agentId,
@@ -4687,6 +4709,14 @@ try {
           toolName,
           resolvedToolId,
           args,
+        });
+        verboseLog('🔐 [AgentManagementService] Tool approval prompt prepared', {
+          toolName,
+          resolvedToolId,
+          agentId,
+          sessionId: requestSessionId,
+          approvalPromptFromModel,
+          approvalPromptAutoGenerated,
         });
 
         // Compute preview metadata (e.g., diff for file updates) before approval
@@ -4962,6 +4992,11 @@ try {
       let toolWebsite = normalizeOptionalString(tool.website);
       let toolAppIcon =
         normalizeOptionalString(tool.appIcon) ?? resolveWebsiteFaviconUrl(toolWebsite);
+      const executeToolsParentExecutionId =
+        typeof _meta.executeToolsParentExecutionId === 'string' &&
+        _meta.executeToolsParentExecutionId.trim().length > 0
+          ? _meta.executeToolsParentExecutionId.trim()
+          : null;
       let toolActionLabel: string | null = null;
       let toolAppId: string | null = null;
       let toolDesktopAppleBundleId: string | null = null;
@@ -5015,6 +5050,12 @@ try {
         ...(toolDesktopAppleBundleId ? { desktopAppleBundleId: toolDesktopAppleBundleId } : {}),
         ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
         ...(toolWebsite ? { website: toolWebsite } : {}),
+        ...(executeToolsParentExecutionId
+          ? {
+              executeToolsParentExecutionId,
+              parentExecutionId: executeToolsParentExecutionId,
+            }
+          : {}),
         requiresApprovalConfigured: requiresApproval,
         requiresApproval: requiresRuntimeApproval,
         approvalStatus: approvalStatusForMetadata,
@@ -5027,6 +5068,12 @@ try {
         ...(toolDesktopAppleBundleId ? { desktopAppleBundleId: toolDesktopAppleBundleId } : {}),
         ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
         ...(toolWebsite ? { website: toolWebsite } : {}),
+        ...(executeToolsParentExecutionId
+          ? {
+              executeToolsParentExecutionId,
+              parentExecutionId: executeToolsParentExecutionId,
+            }
+          : {}),
       };
       baseMetadataForNonStreaming = baseMetadata;
 
@@ -6865,41 +6912,39 @@ try {
     args: Record<string, any>;
   }): Promise<Record<string, any>> {
     const { agentId, sessionId, args } = params;
-    const rawTools = Array.isArray(args.tools) ? args.tools : null;
-    if (!rawTools || rawTools.length === 0) {
+    const rawCalls = Array.isArray(args.calls) ? args.calls : null;
+    if (!rawCalls || rawCalls.length === 0) {
       return args;
     }
 
     const toolsProvider = this.requireToolsProviderService();
-    const enrichedTools = await Promise.all(
-      rawTools.map(async rawTool => {
-        if (!rawTool || typeof rawTool !== 'object' || Array.isArray(rawTool)) {
-          return rawTool;
+    const enrichedCalls = await Promise.all(
+      rawCalls.map(async rawCall => {
+        if (!rawCall || typeof rawCall !== 'object' || Array.isArray(rawCall)) {
+          return rawCall;
         }
 
-        const toolRecord = rawTool as Record<string, any>;
-        const parameters =
-          toolRecord.parameters && typeof toolRecord.parameters === 'object'
-            ? { ...(toolRecord.parameters as Record<string, any>) }
+        const toolRecord = rawCall as Record<string, any>;
+        const argumentsRecord =
+          toolRecord.arguments && typeof toolRecord.arguments === 'object'
+            ? { ...(toolRecord.arguments as Record<string, any>) }
             : {};
-        const effectiveToolName = normalizeOptionalString(toolRecord.toolName ?? parameters.toolName);
+        const effectiveToolName = normalizeOptionalString(toolRecord.name);
         if (!effectiveToolName) {
-          return rawTool;
+          return rawCall;
         }
 
         const requestedToolExecutionId =
-          normalizeOptionalString(
-            toolRecord.toolExecutionId ?? toolRecord.tool_execution_id ?? parameters.toolExecutionId
-          ) ?? crypto.randomUUID();
+          normalizeOptionalString(toolRecord.callId) ?? crypto.randomUUID();
 
         const effectiveReason =
           normalizeOptionalString(toolRecord.x_aglit_ai_tool_reason) ??
-          normalizeOptionalString(parameters.x_aglit_ai_tool_reason);
+          normalizeOptionalString(argumentsRecord.x_aglit_ai_tool_reason);
         const effectiveApprovalRequest =
           normalizeOptionalString(toolRecord.x_aglit_ai_approval_request) ??
           normalizeOptionalString(toolRecord.x_aglit_approval_request) ??
-          normalizeOptionalString(parameters.x_aglit_ai_approval_request) ??
-          normalizeOptionalString(parameters.x_aglit_approval_request);
+          normalizeOptionalString(argumentsRecord.x_aglit_ai_approval_request) ??
+          normalizeOptionalString(argumentsRecord.x_aglit_approval_request);
 
         let childResolvedToolId = effectiveToolName;
         let childDisplayName = effectiveToolName;
@@ -6925,7 +6970,7 @@ try {
 
         const childPresentation = await this.applySchemaActionPresentation({
           toolName: effectiveToolName,
-          args: parameters,
+          args: argumentsRecord,
           displayName: childDisplayName,
           resolvedToolId: childResolvedToolId,
           appIcon: childAppIcon,
@@ -6941,37 +6986,40 @@ try {
           toolReason: effectiveReason,
         });
 
-        let childParameters = { ...parameters };
-        if (!normalizeOptionalString(childParameters.x_aglit_ai_approval_request) && childApprovalRequest) {
-          childParameters.x_aglit_ai_approval_request = childApprovalRequest;
+        let childArguments = { ...argumentsRecord };
+        if (!normalizeOptionalString(childArguments.x_aglit_ai_approval_request) && childApprovalRequest) {
+          childArguments.x_aglit_ai_approval_request = childApprovalRequest;
         }
         if (sessionId) {
           try {
             const previewMeta = await toolsProvider.getToolPreview(
               childResolvedToolId,
-              childParameters,
+              childArguments,
               sessionId
             );
             if (previewMeta) {
-              childParameters = { ...childParameters, ...previewMeta };
+              childArguments = { ...childArguments, ...previewMeta };
             }
           } catch {
             // Child preview metadata is best-effort only.
           }
         }
-        childParameters = await this.enrichPendingApprovalPreviewArgs({
+        childArguments = await this.enrichPendingApprovalPreviewArgs({
           agentId,
           sessionId,
           resolvedToolId: childResolvedToolId,
-          args: parameters,
-          previewArgs: childParameters,
+          args: argumentsRecord,
+          previewArgs: childArguments,
         });
 
         const topLevelFields = Object.fromEntries(
           Object.entries(toolRecord).filter(
             ([key]) =>
-              key !== 'parameters' &&
+              key !== 'arguments' &&
+              key !== 'name' &&
+              key !== 'callId' &&
               key !== 'toolName' &&
+              key !== 'parameters' &&
               key !== 'toolExecutionId' &&
               key !== 'tool_execution_id'
           )
@@ -6979,9 +7027,9 @@ try {
 
         return {
           ...topLevelFields,
-          toolName: effectiveToolName,
-          parameters: childParameters,
-          toolExecutionId: requestedToolExecutionId,
+          name: effectiveToolName,
+          arguments: childArguments,
+          callId: requestedToolExecutionId,
           displayName: childDisplayName,
           resolvedToolId: childResolvedToolId,
           appIcon: childAppIcon,
@@ -6995,7 +7043,7 @@ try {
 
     return {
       ...args,
-      tools: enrichedTools,
+      calls: enrichedCalls,
     };
   }
 
@@ -7005,13 +7053,152 @@ try {
 
   private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
+    const normalizedOperation = (operation || '').toLowerCase();
+    if (normalizedToolId === 'p1_system' && normalizedOperation === 'execute_tools') {
+      return false;
+    }
+    if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
+      const suffixOperation = normalizedToolId.startsWith('p1_system_')
+        ? normalizedToolId.slice('p1_system_'.length)
+        : '';
+      const effectiveOperation = normalizedOperation || suffixOperation;
+      if (NEVER_APPROVAL_SYSTEM_ACTIONS.has(effectiveOperation)) {
+        return true;
+      }
+    }
     if (NEVER_APPROVAL_TOOL_IDS.has(normalizedToolId)) {
       return true;
     }
-    if (normalizedToolId === 'p1_memory' && (operation || '').toLowerCase() === 'search') {
+    if (normalizedToolId === 'p1_memory' && normalizedOperation === 'search') {
       return true;
     }
-    return normalizedToolId === 'p1_avatar' && (operation || '').toLowerCase() === 'speak';
+    return normalizedToolId === 'p1_avatar' && normalizedOperation === 'speak';
+  }
+
+  private getExecuteToolsChildCalls(
+    args?: Record<string, any>
+  ): Array<{ toolName: string; parameters: Record<string, any> }> {
+    const rawCalls = Array.isArray(args?.calls) ? args.calls : [];
+    const childCalls: Array<{ toolName: string; parameters: Record<string, any> }> = [];
+
+    for (const rawCall of rawCalls) {
+      if (!rawCall || typeof rawCall !== 'object' || Array.isArray(rawCall)) {
+        continue;
+      }
+      const rawRecord = rawCall as Record<string, unknown>;
+      const toolName = normalizeOptionalString(rawRecord.name);
+      if (!toolName) {
+        continue;
+      }
+      const rawArguments = rawRecord.arguments;
+      if (!rawArguments || typeof rawArguments !== 'object' || Array.isArray(rawArguments)) {
+        continue;
+      }
+      const parameters = { ...rawArguments } as Record<string, any>;
+      childCalls.push({ toolName, parameters });
+    }
+
+    return childCalls;
+  }
+
+  private resolveSchemaReadOnlyActions(toolName: string): boolean | string[] | undefined {
+    const schema = getToolSchema(toolName) as Record<string, unknown> | undefined;
+    if (!schema || typeof schema !== 'object') {
+      return undefined;
+    }
+    const schemaReadOnly = schema.isReadOnly;
+    if (typeof schemaReadOnly === 'boolean') {
+      return schemaReadOnly;
+    }
+    if (Array.isArray(schemaReadOnly)) {
+      const normalized = schemaReadOnly.filter(
+        (value): value is string => typeof value === 'string' && value.trim().length > 0
+      );
+      if (normalized.length > 0) {
+        return normalized;
+      }
+    }
+    const schemaAutoExecute = (schema as any).x_aglit_ai_autoexecute;
+    if (Array.isArray(schemaAutoExecute)) {
+      const normalized = schemaAutoExecute.filter(
+        (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
+      );
+      if (normalized.length > 0) {
+        return normalized;
+      }
+    }
+    return undefined;
+  }
+
+  private executeToolsChildrenRequireApproval(params: {
+    agentConfig: AgentConfig;
+    toolApprovalMode: 'all' | 'read_only' | 'none';
+    args?: Record<string, any>;
+  }): boolean {
+    const childCalls = this.getExecuteToolsChildCalls(params.args);
+    if (childCalls.length === 0) {
+      return false;
+    }
+
+    for (const child of childCalls) {
+      const childReadOnly = this.resolveSchemaReadOnlyActions(child.toolName);
+      const childTool = {
+        id: child.toolName,
+        name: child.toolName,
+        ...(childReadOnly !== undefined ? { isReadOnly: childReadOnly } : {}),
+      } as ProviderTool;
+      if (
+        this.toolRequiresApproval(
+          params.agentConfig,
+          childTool,
+          child.toolName,
+          params.toolApprovalMode,
+          child.parameters
+        )
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  public async executeToolsChildRequiresApproval(params: {
+    agentId: string;
+    sessionId?: string;
+    toolName: string;
+    args?: Record<string, any>;
+  }): Promise<boolean> {
+    const { agentId, toolName } = params;
+    const childArgs = params.args && typeof params.args === 'object' ? params.args : {};
+
+    const agentConfig = await this.getAgent(agentId);
+    if (!agentConfig) {
+      return true;
+    }
+
+    const toolApprovalMode = this.systemSettingsService
+      ? await this.systemSettingsService.getToolApprovalMode()
+      : 'all';
+
+    let tool: ProviderTool | null = null;
+    try {
+      const toolsProvider = this.requireToolsProviderService();
+      tool = (await toolsProvider.findTool(toolName)) ?? null;
+    } catch {
+      tool = null;
+    }
+
+    if (!tool) {
+      const schemaReadOnly = this.resolveSchemaReadOnlyActions(toolName);
+      tool = {
+        id: toolName,
+        name: toolName,
+        ...(schemaReadOnly !== undefined ? { isReadOnly: schemaReadOnly } : {}),
+      } as ProviderTool;
+    }
+
+    return this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, childArgs);
   }
 
   private toolRequiresApproval(
@@ -7063,6 +7250,14 @@ try {
       return false;
     }
 
+    if (normalizedToolId === 'p1_system' && operation === 'execute_tools') {
+      return this.executeToolsChildrenRequireApproval({
+        agentConfig,
+        toolApprovalMode,
+        args,
+      });
+    }
+
     // Apply global approval mode next:
     // - "none" bypasses all approvals
     // - "all" forces approval for all tools (except explicit hardcoded and per-agent overrides above)
@@ -7070,10 +7265,6 @@ try {
       return false;
     }
     if (toolApprovalMode === 'all') {
-      return true;
-    }
-
-    if (normalizedToolId === 'p1_system' && operation === 'execute_tools') {
       return true;
     }
 
@@ -7621,6 +7812,7 @@ try {
           ...(pendingEntry.resolvedToolId ? { resolvedToolId: pendingEntry.resolvedToolId } : {}),
           ...(pendingEntry.actionLabel ? { actionLabel: pendingEntry.actionLabel } : {}),
           ...(pendingEntry.appIcon ? { appIcon: pendingEntry.appIcon } : {}),
+          ...(pendingEntry.preview ? { preview: pendingEntry.preview } : {}),
         },
       };
 
@@ -8009,10 +8201,12 @@ try {
       let approvedToolDisplayName = normalizeOptionalString(entry.displayName) ?? resolvedToolId;
       let approvedToolAppIcon = normalizeOptionalString(entry.appIcon);
       let approvedToolAppId = normalizeOptionalString(entry.appId);
+      const approvedToolPresentation = isRecord(entry.preview) ? entry.preview : null;
       let approvedToolMetadata: Record<string, unknown> = {
         resolvedToolId,
         ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
         ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+        ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
       };
       try {
         this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
@@ -8030,6 +8224,7 @@ try {
           resolvedToolId,
           ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
           ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+          ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
         };
         if (sessionId) {
           emitEventToSession(sessionId, {
@@ -8049,6 +8244,7 @@ try {
                 resolvedToolId,
                 ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
                 ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+                ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
                 requiresApprovalConfigured: true,
                 requiresApproval: true,
                 approvalStatus: 'approved',
@@ -8128,6 +8324,7 @@ try {
               resolvedToolId,
               ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
               ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+              ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
               requiresApprovalConfigured: true,
               requiresApproval: true,
               approvalStatus: 'approved',
@@ -8396,6 +8593,28 @@ try {
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         delete cleanedToolArgs.__customToolInvokeReadOnly;
+        if (
+          this.isExecuteToolsWrapperAction({
+            toolName,
+            resolvedToolId: fallbackResolvedToolId,
+            args: cleanedToolArgs,
+          })
+        ) {
+          cleanedToolArgs.__executeToolsBatchApproved = true;
+          if (
+            typeof cleanedToolArgs.x_aglit_ai_approval_request !== 'string' ||
+            cleanedToolArgs.x_aglit_ai_approval_request.trim().length === 0
+          ) {
+            const fallbackReason =
+              typeof cleanedToolArgs.x_aglit_ai_tool_reason === 'string'
+                ? cleanedToolArgs.x_aglit_ai_tool_reason.trim()
+                : '';
+            cleanedToolArgs.x_aglit_ai_approval_request =
+              fallbackReason.length > 0
+                ? `Can I ${fallbackReason.replace(/[?.!]+$/g, '').trim()}?`
+                : 'Can I run this tool batch now?';
+          }
+        }
 
         const executionPromise = toolsProviderService.executeTool(toolName, cleanedToolArgs, {
           id: toolExecutionId,
@@ -8674,6 +8893,7 @@ try {
           source: 'automation',
           isExecuting: false,
           resolvedToolId,
+          ...(isRecord(entry.preview) ? { preview: entry.preview } : {}),
           requiresApprovalConfigured: true,
           requiresApproval: true,
           approvalStatus: 'rejected',

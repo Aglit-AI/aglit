@@ -10,77 +10,83 @@ $defs:
       x_aglit_ai_tool_reason:
         type: string
         description:
-          Concise aggregate summary for the whole batch. Describe what all child tools are doing together and what is about to launch, not just one child tool.
+          Optional aggregate summary for the whole batch.
       x_aglit_ai_approval_request:
         type: string
         description:
-          User-facing aggregate approval question for the whole batch. Summarize the combined action across all child tools rather than repeating a single child action. When child approval fields are omitted, this wrapper value is forwarded to each child automatically.
+          Optional wrapper-level approval text. Child executions run as batch-approved and do not require per-child approval fields. If omitted, the runtime auto-generates a short wrapper approval prompt.
       x_aglit_approval_request:
         type: string
-        description: Legacy alias for x_aglit_ai_approval_request on the wrapper call.
-      tools:
+        description: Legacy alias for x_aglit_ai_approval_request on the wrapper call (also optional).
+      calls:
         type: array
         minItems: 1
         description: >-
           Child tool calls to execute in parallel. Every child MUST be an object with
-          top-level `toolName` and `parameters`. Valid shape:
-          `{"toolName":"p1_file","parameters":{"action":"search_paths","file_pattern":"AGENTS.md"}}`.
+          top-level `name` and `arguments`. Valid shape:
+          `{"name":"p1_file","arguments":{"action":"search_paths","file_pattern":"AGENTS.md"}}`.
           Invalid shapes that waste tokens and will fail preflight:
-          `{"name":"p1_file","arguments":{...}}`,
-          `{"parameters":{"toolName":"p1_file","action":"search_paths","file_pattern":"AGENTS.md"}}`,
-          or `{"toolName":"p1_file","parameters":{"toolName":"p1_file","parameters":{...}}}`.
+          `{"toolName":"p1_file","parameters":{...}}`,
+          `{"arguments":{"name":"p1_file","action":"search_paths","file_pattern":"AGENTS.md"}}`,
+          or `{"name":"p1_file","arguments":{"name":"p1_file","arguments":{...}}}`.
         items:
           type: object
           additionalProperties: true
           description: >-
-            Single child tool call. Keep the target tool id in `toolName` and the child
-            input object in `parameters`. Do not use `name`/`arguments`, and do not nest
-            the entire child shape inside `parameters`.
+            Single child tool call. Keep the target tool id in `name` and the child
+            input object in `arguments`. Do not use legacy `toolName`/`parameters`,
+            and do not nest the entire child shape inside `arguments`.
           properties:
-            toolName:
+            name:
               type: string
               description: >-
                 Tool name/ID to execute. Example: `p1_file`, `p1_memory`,
                 `mcp__server__tool`, `custom_web_chatgpt`.
-            parameters:
+            arguments:
               type: object
               description: >-
                 Arguments for the child tool call only. Example:
                 `{"action":"search_paths","file_pattern":"AGENTS.md"}`.
-                Do not put `toolName`/`name`/`arguments` wrappers here.
+                This object must match the exact direct MCP arguments for the target tool/action.
+                Do not put `name`/`toolName`/`arguments` wrappers here.
+                If the child action itself requires `toolExecutionId` (for example
+                `p1_system` action `view_tool_result`), include that required field inside
+                `arguments` exactly as in the singleton call.
               additionalProperties: true
             x_aglit_ai_tool_reason:
               type: string
-              description: Optional reason override for this child call.
+              description: Optional child reason field (ignored by execute_tools dispatch).
             x_aglit_ai_approval_request:
               type: string
               description:
-                Optional user-facing approval question for this child call. Use this only when a specific child needs a different approval string than the wrapper-level batch approval request.
+                Optional child approval field (ignored by execute_tools dispatch; child calls are batch-approved).
             x_aglit_approval_request:
               type: string
-              description: Legacy alias for x_aglit_ai_approval_request.
-            toolExecutionId:
+              description: Legacy alias for x_aglit_ai_approval_request (ignored by execute_tools dispatch).
+            callId:
               type: string
-              description: Optional deterministic toolExecutionId for child execution.
-            tool_execution_id:
-              type: string
-              description: Snake-case alias for toolExecutionId.
+              description: >-
+                Optional deterministic dispatched child execution id (wrapper metadata).
+                This is top-level on the child object, not inside `arguments`.
+                If omitted, execute_tools assigns a random id.
           required:
-            - toolName
+            - name
       waitForResults:
         type: boolean
-        description: Await all child results and return them in-line. Use this when the next reasoning step needs the child outputs immediately.
+        description: Deprecated and ignored. execute_tools always returns immediately with ordered toolExecutionIds.
       wait_for_results:
         type: boolean
-        description: Snake-case alias for waitForResults.
+        description: Snake-case alias for waitForResults (deprecated and ignored).
     description: >-
-      Execute multiple independent tool calls in parallel. Wrapper-level guidance:
-      keep the wrapper `x_aglit_ai_tool_reason` and `x_aglit_ai_approval_request`
-      as an aggregate summary of the whole batch; this wrapper approval request is auto-forwarded to children unless a child explicitly overrides it. Example valid wrapper:
-      `{"action":"execute_tools","waitForResults":true,"x_aglit_ai_tool_reason":"find the instruction files and read memory context","x_aglit_ai_approval_request":"Can I inspect the repo files and search saved context?","tools":[{"toolName":"p1_file","parameters":{"action":"search_paths","file_pattern":"AGENTS.md"}},{"toolName":"p1_memory","parameters":{"action":"search","agentId":"root-agent","query":"repo setup notes"}}]}`.
+      Execute multiple independent tool calls in parallel.
+      execute_tools validates each child before dispatch; if any child is malformed, the whole wrapper fails preflight and no child is launched.
+      On success, children are launched in parallel with batch approval bypass and execute_tools returns only ordered `toolExecutionIds` (no inlined child outputs).
+      Child `arguments` are the same argument shape used for direct singleton MCP tool calls.
+      Example valid wrapper:
+      `{"action":"execute_tools","calls":[{"name":"p1_file","arguments":{"action":"search_paths","file_pattern":"AGENTS.md"}},{"name":"p1_memory","arguments":{"action":"search","agentId":"root-agent","query":"repo setup notes"}}]}`.
     required:
       - action
-      - tools
+      - calls
 
   P1SystemExecuteToolsOutput:
     type: object
@@ -92,14 +98,13 @@ $defs:
       mode:
         type: string
         enum:
-          - await_results
           - fire_and_forget
-      successCount:
+      toolExecutionIds:
+        type: array
+        description: Ordered list of dispatched child tool execution IDs, aligned with the input calls array order.
+        items:
+          type: string
+      dispatchedCount:
         type: number
       errorCount:
         type: number
-      results:
-        type: array
-        items:
-          type: object
-          additionalProperties: true

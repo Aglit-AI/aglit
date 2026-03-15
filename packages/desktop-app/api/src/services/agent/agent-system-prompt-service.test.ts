@@ -39,7 +39,7 @@ describe('agent system prompt tool approval guidance', () => {
 
     expect(prompt).toContain('PARALLEL TOOL BATCHING');
     expect(prompt).toContain('p1_system action="execute_tools" is available to you');
-    expect(prompt).toContain('x_aglit_ai_tool_reason and x_aglit_ai_approval_request must summarize the whole batch');
+    expect(prompt).toContain('returns only ordered toolExecutionIds');
   });
 
   it('includes a concrete execute_tools child-shape example from registered tools when possible', () => {
@@ -51,14 +51,12 @@ describe('agent system prompt tool approval guidance', () => {
     } as any);
 
     expect(prompt).toContain('Example child shape using tools you already have registered');
-    expect(prompt).toContain('"x_aglit_ai_tool_reason":"run independent lookups in parallel"');
-    expect(prompt).toContain('"x_aglit_ai_approval_request":"Can I run these parallel lookups?"');
-    expect(prompt).toContain('"toolName":"p1_file"');
-    expect(prompt).toContain('"toolName":"mcp__photos-provider__p1_photos"');
-    expect(prompt).toContain('Every child must be an object with top-level toolName and parameters');
-    expect(prompt).toContain(
-      'Child approval fields are optional when the wrapper approval already covers the batch.'
-    );
+    expect(prompt).toContain('"action":"execute_tools","calls":[');
+    expect(prompt).toContain('"name":"p1_file"');
+    expect(prompt).toContain('"name":"mcp__photos-provider__p1_photos"');
+    expect(prompt).toContain('Every child must be an object with top-level name and arguments');
+    expect(prompt).toContain('same direct argument object you would send when calling that tool through MCP');
+    expect(prompt).toContain('execute_tools returns ordered toolExecutionIds only');
   });
 
   it('includes p1_file guidance only when the agent has p1_file access', () => {

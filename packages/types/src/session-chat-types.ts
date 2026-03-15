@@ -172,7 +172,7 @@ export interface SessionPausedAction extends AttachmentIdentity {
     displayName?: string; // Human-friendly display name for the tool
     resolvedId?: string | null; // Canonical tool identifier once resolved
     arguments: Record<string, any>; // Tool arguments payload captured when paused
-    metadata?: Record<string, any>; // Normalized presentation metadata for paused tool rendering
+    metadata?: Record<string, any>; // Normalized preview metadata for paused tool rendering
   };
   streamId?: string; // Optional stream identifier associated with the pending action
   manualActions?: Array<{ id: string; label: string; payload?: Record<string, any> }>; // Manual action choices

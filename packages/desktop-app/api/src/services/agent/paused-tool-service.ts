@@ -20,6 +20,7 @@ export interface PendingApprovalEntry {
   displayName?: string;
   resolvedToolId: string;
   arguments: Record<string, any>;
+  preview?: Record<string, unknown>;
   sessionId?: string;
   sessionPath?: string;
   requestedAt: string;

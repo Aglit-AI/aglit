@@ -19,7 +19,7 @@ import path from 'node:path';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { ProviderTool } from '../tool/tool-provider-types';
-import { PausedToolService } from './paused-tool-service';
+import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
 
 jest.setTimeout(20000);
 
@@ -572,6 +572,169 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('never requires approval for safe p1_system actions (including squashed tool ids)', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const systemTool = {
+      id: 'p1_system',
+      name: 'p1_system',
+      isReadOnly: false,
+    } as ProviderTool;
+    const agentConfig = { id: 'root-agent', toolIdToAgentSpecificToolContext: {} };
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'wait_for_message',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'view_tool_result',
+        toolExecutionId: 'tool-123',
+        sessionId: 'different-session-123',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(
+        agentConfig,
+        {
+          id: 'p1_system_view_tool_result',
+          name: 'p1_system_view_tool_result',
+          isReadOnly: false,
+        } as ProviderTool,
+        'p1_system_view_tool_result',
+        'all',
+        {
+          toolExecutionId: 'tool-456',
+          sessionId: 'different-session-456',
+        }
+      )
+    ).toBe(false);
+  });
+
+  it('requires approval for non-safe p1_system actions in all mode', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const systemTool = {
+      id: 'p1_system',
+      name: 'p1_system',
+      isReadOnly: false,
+    } as ProviderTool;
+    const agentConfig = { id: 'root-agent', toolIdToAgentSpecificToolContext: {} };
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'stop_session',
+      })
+    ).toBe(true);
+  });
+
+  it('does not require wrapper approval for execute_tools when all children are approval-free', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const systemTool = {
+      id: 'p1_system',
+      name: 'p1_system',
+      isReadOnly: false,
+    } as ProviderTool;
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        systemTool,
+        'p1_system',
+        'read_only',
+        {
+          action: 'execute_tools',
+          calls: [
+            { name: 'p1_memory', arguments: { action: 'search', query: 'hello' } },
+            { name: 'p1_avatar', arguments: { action: 'speak', text: 'hello' } },
+          ],
+        }
+      )
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        systemTool,
+        'p1_system',
+        'all',
+        {
+          action: 'execute_tools',
+          calls: [
+            { name: 'p1_memory', arguments: { action: 'search', query: 'hello' } },
+            { name: 'p1_avatar', arguments: { action: 'speak', text: 'hello' } },
+          ],
+        }
+      )
+    ).toBe(false);
+  });
+
+  it('requires wrapper approval for execute_tools when any child requires approval', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const systemTool = {
+      id: 'p1_system',
+      name: 'p1_system',
+      isReadOnly: false,
+    } as ProviderTool;
+    const agentConfig = {
+      id: 'root-agent',
+      toolIdToAgentSpecificToolContext: {
+        p1_file: { requires_approval: true },
+      },
+    };
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'read_only', {
+        action: 'execute_tools',
+        calls: [
+          { name: 'p1_memory', arguments: { action: 'search', query: 'hello' } },
+          { name: 'p1_file', arguments: { action: 'search_paths', file_pattern: 'README.md' } },
+        ],
+      })
+    ).toBe(true);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'execute_tools',
+        calls: [
+          { name: 'p1_memory', arguments: { action: 'search', query: 'hello' } },
+          { name: 'p1_file', arguments: { action: 'search_paths', file_pattern: 'README.md' } },
+        ],
+      })
+    ).toBe(true);
+  });
+
+  it('does not infer legacy execute_tools child shape with top-level child args', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const systemTool = {
+      id: 'p1_system',
+      name: 'p1_system',
+      isReadOnly: false,
+    } as ProviderTool;
+    const agentConfig = {
+      id: 'root-agent',
+      toolIdToAgentSpecificToolContext: {
+        p1_file: { requires_approval: true },
+      },
+    };
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'read_only', {
+        action: 'execute_tools',
+        calls: [
+          { name: 'p1_memory', action: 'search', query: 'hello' },
+          { name: 'p1_file', action: 'search_paths', file_pattern: 'README.md' },
+        ],
+      })
+    ).toBe(false);
+  });
+
   it('forces manual approval for ChatGPT image actions even when session autopilot is on', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -656,5 +819,139 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     expect(requiresApproval).toBe(true);
     expect(analyticsArgs.__customToolInvokeReadOnly).toBeUndefined();
+  });
+
+  it('stores custom tool preview metadata for send_message and get_history approvals', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const pausedToolService = (harness.agentManagementService as any)
+      .toolApprovalService as PausedToolService;
+    const registerPendingApprovalSpy = jest.spyOn(pausedToolService, 'registerPendingApproval');
+    jest
+      .spyOn(pausedToolService, 'waitForApprovalResolution')
+      .mockResolvedValue({ status: 'rejected' });
+
+    const agent = (harness.agentManagementService as any).registerEphemeralAgent({
+      id: 'custom-tool-preview-agent',
+      name: 'Custom Tool Preview Agent',
+      shortDescription: 'Agent for pending preview assertions',
+      systemPrompt: 'You are a test agent.',
+      toolIds: ['p1_custom', 'custom_web_chatgpt'],
+      categories: ['Test'],
+      toolIdToAgentSpecificToolContext: {
+        custom_web_chatgpt: {
+          allowedActions: ['send_message', 'get_history'],
+        },
+      },
+    } as any);
+
+    const p1CustomTool: ProviderTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      providerId: 'p1',
+      providerName: 'custom',
+      providerType: 'first-party',
+      description: 'Custom tool router',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+          x_aglit_tool_name: { type: 'string' },
+          payload: { type: 'object' },
+        },
+        required: ['action'],
+      },
+    } as ProviderTool;
+    const customChatGptTool: ProviderTool = {
+      id: 'custom_web_chatgpt',
+      name: 'custom_web_chatgpt',
+      displayName: 'ChatGPT',
+      providerId: 'local',
+      providerName: 'browser',
+      providerType: 'local',
+      description: 'ChatGPT web tool',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+          message: { type: 'string' },
+        },
+        required: ['action'],
+      },
+    } as ProviderTool;
+
+    jest.spyOn(harness.toolsProviderService, 'findTool').mockImplementation(async identifier => {
+      if (identifier === 'p1_custom') {
+        return p1CustomTool;
+      }
+      if (identifier === 'custom_web_chatgpt') {
+        return customChatGptTool;
+      }
+      return undefined;
+    });
+
+    const runRequest = async (payload: Record<string, unknown>, id: string) => {
+      const req: any = {
+        params: { agentId: agent.id },
+        body: {
+          id,
+          params: {
+            name: 'p1_custom',
+            arguments: {
+              action: 'invoke',
+              x_aglit_tool_name: 'custom_web_chatgpt',
+              payload,
+              requires_approval: true,
+              x_aglit_ai_tool_reason: 'Needs explicit approval in tests',
+              x_aglit_ai_approval_request: 'Approve custom tool request for tests.',
+            },
+          },
+          _meta: {
+            useDesktopApprovals: true,
+          },
+        },
+        get: jest.fn().mockReturnValue(undefined),
+      };
+      const { res, state } = buildMockResponse();
+      await harness.agentManagementService.executeAgentTool(req, res);
+      expect(state.statusCode).toBe(200);
+    };
+
+    await runRequest(
+      {
+        action: 'send_message',
+        message: 'Send this exact preview text',
+      },
+      'rpc-custom-preview-send'
+    );
+
+    const sendEntry = registerPendingApprovalSpy.mock.calls[0]?.[0] as
+      | PendingApprovalEntry
+      | undefined;
+    expect(sendEntry?.preview).toMatchObject({
+      kind: 'custom_tool',
+      action: 'send_message',
+      previewMode: 'message',
+      message: 'Send this exact preview text',
+    });
+
+    await runRequest(
+      {
+        action: 'get_history',
+        conversationId: 'thread-abc',
+      },
+      'rpc-custom-preview-history'
+    );
+
+    const historyEntry = registerPendingApprovalSpy.mock.calls[1]?.[0] as
+      | PendingApprovalEntry
+      | undefined;
+    expect(historyEntry?.preview).toMatchObject({
+      kind: 'custom_tool',
+      action: 'get_history',
+      previewMode: 'none',
+    });
+    expect((historyEntry?.preview as Record<string, unknown> | undefined)?.message).toBe(
+      undefined
+    );
   });
 });

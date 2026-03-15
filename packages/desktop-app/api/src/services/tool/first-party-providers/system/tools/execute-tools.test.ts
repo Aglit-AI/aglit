@@ -22,7 +22,7 @@ describe('ExecuteToolsTool', () => {
     jest.restoreAllMocks();
   });
 
-  it('dispatches tools in fire-and-forget mode by default and returns toolExecutionIds', async () => {
+  it('dispatches tools in parallel and returns only ordered toolExecutionIds', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -30,16 +30,16 @@ describe('ExecuteToolsTool', () => {
     const tool = new ExecuteToolsTool();
     const result = await tool.execute(
       {
-        tools: [
+        calls: [
           {
-            toolName: 'custom_web_chatgpt',
-            parameters: { action: 'check_login' },
-            toolExecutionId: 'exec-chatgpt-1',
+            name: 'custom_web_chatgpt',
+            arguments: { action: 'check_login' },
+            callId: 'exec-chatgpt-1',
           },
           {
-            toolName: 'custom_web_grok',
-            parameters: { action: 'check_login' },
-            toolExecutionId: 'exec-grok-1',
+            name: 'custom_web_grok',
+            arguments: { action: 'check_login' },
+            callId: 'exec-grok-1',
           },
         ],
       },
@@ -48,77 +48,43 @@ describe('ExecuteToolsTool', () => {
 
     expect(result.isError).toBe(false);
     expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
-    expect((result as any)._meta?.result?.dispatchedCount).toBe(2);
-    expect((result as any)._meta?.result?.results).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          toolName: 'custom_web_chatgpt',
-          dispatched: true,
-          toolExecutionId: 'exec-chatgpt-1',
-        }),
-        expect.objectContaining({
-          toolName: 'custom_web_grok',
-          dispatched: true,
-          toolExecutionId: 'exec-grok-1',
-        }),
-      ])
-    );
+    expect((result as any)._meta?.result?.toolExecutionIds).toEqual([
+      'exec-chatgpt-1',
+      'exec-grok-1',
+    ]);
+    expect((result as any)._meta?.result?.results).toBeUndefined();
 
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
     const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
     const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
     expect(firstCall?.body?._meta?.requestedToolExecutionId).toBe('exec-chatgpt-1');
     expect(secondCall?.body?._meta?.requestedToolExecutionId).toBe('exec-grok-1');
-    expect(firstCall?.body?._meta?.useDesktopApprovals).toBe(true);
-    expect(secondCall?.body?._meta?.useDesktopApprovals).toBe(true);
+    expect(firstCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
+    expect(secondCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
   });
 
-  it('supports waitForResults mode for synchronous result collection', async () => {
-    jest
+  it('always dispatches fire-and-forget even if waitForResults=true', async () => {
+    const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
-      .mockResolvedValueOnce({
-        statusCode: 200,
-        body: {
-          result: {
-            isError: false,
-            _meta: { executionId: 'exec-ok-1' },
-          },
-        },
-      } as any)
-      .mockResolvedValueOnce({
-        statusCode: 403,
-        body: { error: { message: 'not allowed' } },
-      } as any);
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
 
     const tool = new ExecuteToolsTool();
     const result = await tool.execute(
       {
         waitForResults: true,
-        tools: [
-          { toolName: 'custom_web_chatgpt', parameters: { action: 'check_login' } },
-          { toolName: 'custom_web_grok', parameters: { action: 'check_login' } },
-        ],
+        calls: [{ name: 'custom_web_chatgpt', arguments: { action: 'check_login' } }],
       },
       { agentId: 'agent-1', sessionId: 'session-1' } as any
     );
 
     expect(result.isError).toBe(false);
-    expect((result as any)._meta?.result?.mode).toBe('await_results');
-    expect((result as any)._meta?.result?.successCount).toBe(1);
-    expect((result as any)._meta?.result?.errorCount).toBe(1);
-    expect((result as any)._meta?.result?.results).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ toolName: 'custom_web_chatgpt', success: true }),
-        expect.objectContaining({
-          toolName: 'custom_web_grok',
-          success: false,
-          error: 'not allowed',
-        }),
-      ])
-    );
+    expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
+    expect((result as any)._meta?.result?.toolExecutionIds).toHaveLength(1);
+    expect((result as any)._meta?.result?.successCount).toBeUndefined();
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('forwards child approval fields from child payload parameters when dispatching child tools', async () => {
+  it('strips child wrapper-only fields before dispatching child arguments', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -126,15 +92,15 @@ describe('ExecuteToolsTool', () => {
     const tool = new ExecuteToolsTool();
     await tool.execute(
       {
-        waitForResults: true,
-        tools: [
+        calls: [
           {
-            toolName: 'p1_browser',
-            x_aglit_ai_tool_reason: 'open the account settings',
-            parameters: {
+            name: 'p1_browser',
+            arguments: {
               action: 'navigate',
               url: 'https://example.com/account',
-              x_aglit_ai_approval_request: 'Can I open the account settings?',
+              x_aglit_ai_tool_reason: 'open settings',
+              x_aglit_ai_approval_request: 'Can I open settings?',
+              name: 'p1_browser',
             },
           },
         ],
@@ -144,14 +110,15 @@ describe('ExecuteToolsTool', () => {
 
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
     const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
-    expect(call?.body?._meta?.useDesktopApprovals).toBe(true);
-    expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
-      'Can I open the account settings?'
-    );
-    expect(call?.body?.params?.arguments?.x_aglit_approval_request).toBeUndefined();
+    expect(call?.body?.params?.arguments?.action).toBe('navigate');
+    expect(call?.body?.params?.arguments?.url).toBe('https://example.com/account');
+    expect(call?.body?.params?.arguments?.x_aglit_ai_tool_reason).toBeUndefined();
+    expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBeUndefined();
+    expect(call?.body?.params?.arguments?.name).toBeUndefined();
+    expect(call?.body?.params?.arguments?.toolName).toBeUndefined();
   });
 
-  it('forwards wrapper approval field to children that omit child approval fields', async () => {
+  it('preserves child action arguments named toolExecutionId', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -159,21 +126,13 @@ describe('ExecuteToolsTool', () => {
     const tool = new ExecuteToolsTool();
     await tool.execute(
       {
-        waitForResults: true,
-        x_aglit_ai_approval_request: 'Can I run these parallel lookups?',
-        tools: [
+        calls: [
           {
-            toolName: 'p1_file',
-            parameters: {
-              action: 'search_paths',
-              file_pattern: 'AGENTS.md',
-            },
-          },
-          {
-            toolName: 'p1_browser',
-            parameters: {
-              action: 'navigate',
-              url: 'https://example.com',
+            name: 'p1_system',
+            callId: 'dispatch-id-1',
+            arguments: {
+              action: 'view_tool_result',
+              toolExecutionId: 'target-id-1',
             },
           },
         ],
@@ -181,15 +140,11 @@ describe('ExecuteToolsTool', () => {
       { agentId: 'agent-1', sessionId: 'session-1' } as any
     );
 
-    expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
-    const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
-    const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
-    expect(firstCall?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
-      'Can I run these parallel lookups?'
-    );
-    expect(secondCall?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
-      'Can I run these parallel lookups?'
-    );
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+    const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(call?.body?._meta?.requestedToolExecutionId).toBe('dispatch-id-1');
+    expect(call?.body?.params?.arguments?.action).toBe('view_tool_result');
+    expect(call?.body?.params?.arguments?.toolExecutionId).toBe('target-id-1');
   });
 
   it('fails early when a child call does not match the target tool schema', async () => {
@@ -198,14 +153,14 @@ describe('ExecuteToolsTool', () => {
     const tool = new ExecuteToolsTool();
     const result = await tool.execute(
       {
-        tools: [
+        calls: [
           {
-            toolName: 'p1_file',
-            parameters: { action: 'not_a_real_action' },
+            name: 'p1_file',
+            arguments: { action: 'not_a_real_action' },
           },
           {
-            toolName: 'p1_memory',
-            parameters: { action: 'search', query: 'release checklist' },
+            name: 'p1_memory',
+            arguments: { action: 'search', query: 'release checklist' },
           },
         ],
       },
@@ -227,7 +182,67 @@ describe('ExecuteToolsTool', () => {
     expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 
-  it('propagates approved batch context to child tool dispatches', async () => {
+  it('returns wrapper-level pending_approval when a child needs approval and wrapper is not approved', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+    const tool = new ExecuteToolsTool();
+    tool.setDependencies(
+      undefined,
+      {
+        executeToolsChildRequiresApproval: jest.fn().mockResolvedValue(true),
+      } as any
+    );
+
+    const result = await tool.execute(
+      {
+        calls: [
+          {
+            name: 'p1_file',
+            arguments: { action: 'view', file_path: 'AGENTS.md' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.approvalRequired).toBe(true);
+    expect((result as any)._meta?.result?.status).toBe('pending_approval');
+    expect((result as any)._meta?.result?.pendingApprovalCount).toBe(1);
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
+  });
+
+  it('dispatches when wrapper is already batch-approved even if children are approval-gated', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+    const tool = new ExecuteToolsTool();
+    tool.setDependencies(
+      undefined,
+      {
+        executeToolsChildRequiresApproval: jest.fn().mockResolvedValue(true),
+      } as any
+    );
+
+    const result = await tool.execute(
+      {
+        __executeToolsBatchApproved: true,
+        calls: [
+          {
+            name: 'p1_file',
+            arguments: { action: 'view', file_path: 'AGENTS.md' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.status).toBeUndefined();
+    expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates wrapper execution id to child dispatch metadata', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -235,12 +250,11 @@ describe('ExecuteToolsTool', () => {
     const tool = new ExecuteToolsTool();
     await tool.execute(
       {
-        __executeToolsBatchApproved: true,
-        tools: [
+        calls: [
           {
-            toolName: 'custom_web_chatgpt',
-            parameters: { action: 'check_login' },
-            toolExecutionId: 'exec-chatgpt-1',
+            name: 'custom_web_chatgpt',
+            arguments: { action: 'check_login' },
+            callId: 'exec-chatgpt-1',
           },
         ],
       },
@@ -252,49 +266,56 @@ describe('ExecuteToolsTool', () => {
     expect(firstCall?.body?._meta?.executeToolsParentExecutionId).toBe('wrapper-exec-1');
   });
 
-  it('returns wrapper-level pending_approval before dispatching any child tool', async () => {
-    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+  it('generates random child execution ids when omitted and preserves order', async () => {
+    jest.spyOn(BaseRouter, 'handleApiRequest').mockResolvedValue({
+      statusCode: 200,
+      body: { result: { isError: false } },
+    } as any);
 
     const tool = new ExecuteToolsTool();
-    tool.setDependencies(
+    const result = await tool.execute(
       {
-        findTool: jest.fn().mockImplementation(async (toolName: string) => ({
-          id: toolName,
-          name: toolName,
-          displayName: toolName === 'p1_photos' ? 'Photos' : 'Memory',
-          providerId: 'test-provider',
-          providerName: 'Test Provider',
-          providerType: 'test',
-        })),
-      } as any,
-      {
-        getAgent: jest.fn().mockResolvedValue({ id: 'agent-1', toolIdToAgentSpecificToolContext: {} }),
-        toolRequiresApproval: jest
-          .fn()
-          .mockImplementation((_agentConfig: unknown, _tool: unknown, requestedToolName: string) => {
-            return requestedToolName === 'p1_photos';
-          }),
-        getToolOperation: jest.fn().mockImplementation((args?: Record<string, unknown>) => {
-          return typeof args?.action === 'string' ? args.action : null;
-        }),
-        isNeverApprovalToolAction: jest.fn().mockReturnValue(false),
-        systemSettingsService: {
-          getToolApprovalMode: jest.fn().mockResolvedValue('read_only'),
-        },
-      } as any
+        calls: [
+          { name: 'custom_web_chatgpt', arguments: { action: 'check_login' } },
+          { name: 'custom_web_grok', arguments: { action: 'check_login' } },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
     );
+
+    const toolExecutionIds = (result as any)._meta?.result?.toolExecutionIds as string[];
+    expect(Array.isArray(toolExecutionIds)).toBe(true);
+    expect(toolExecutionIds).toHaveLength(2);
+    expect(toolExecutionIds[0]).toEqual(expect.any(String));
+    expect(toolExecutionIds[1]).toEqual(expect.any(String));
+    expect(toolExecutionIds[0]).not.toBe(toolExecutionIds[1]);
+  });
+
+  it('resolves MCP-prefixed child tool names to registered tool ids during preflight', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    const findToolSpy = jest.spyOn(tool as any, 'findTool').mockImplementation(async (identifier: string) => {
+      if (identifier === 'mcp__test-provider__p1_memory' || identifier === 'p1_memory') {
+        return {
+          id: 'p1_memory',
+          name: 'p1_memory',
+          providerId: 'test',
+          providerName: 'Test',
+          providerType: 'test',
+        };
+      }
+      return undefined;
+    });
 
     const result = await tool.execute(
       {
-        waitForResults: true,
-        tools: [
+        calls: [
           {
-            toolName: 'p1_memory',
-            parameters: { action: 'search', query: 'vacation' },
-          },
-          {
-            toolName: 'p1_photos',
-            parameters: { action: 'get_recent_photos' },
+            name: 'mcp__test-provider__p1_memory',
+            arguments: { action: 'search', query: 'release checklist' },
           },
         ],
       },
@@ -302,17 +323,25 @@ describe('ExecuteToolsTool', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect((result as any)._meta?.approvalRequired).toBe(true);
-    expect((result as any)._meta?.result?.status).toBe('pending_approval');
-    expect((result as any)._meta?.result?.blockingTools).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          index: 1,
-          toolName: 'p1_photos',
-          displayName: 'Photos',
-        }),
-      ])
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+    const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(call?.body?.params?.name).toBe('p1_memory');
+    expect(findToolSpy).toHaveBeenCalledWith('mcp__test-provider__p1_memory');
+  });
+
+  it('rejects legacy execute_tools child shape that uses tools/toolName/parameters', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        tools: [{ toolName: 'custom_web_chatgpt', parameters: { action: 'check_login' } }],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
     );
+
+    expect(result.isError).toBe(true);
+    expect(String(result.content?.[0]?.text)).toContain('Legacy execute_tools child array `tools`');
     expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 });

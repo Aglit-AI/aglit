@@ -137,7 +137,7 @@ describe('SystemToolsProvider voice helpers', () => {
     const args = {
       action: 'execute_tools',
       waitForResults: true,
-      tools: [{ toolName: 'custom_web_chatgpt', parameters: { action: 'send_message' } }],
+      calls: [{ name: 'custom_web_chatgpt', arguments: { action: 'send_message' } }],
     };
     const context = { id: 'exec-tools-1', sessionId: 'session-1', agentId: 'root-agent' } as any;
     const result = await provider.executeTool('p1_system', args, context);
@@ -146,8 +146,10 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(result).toEqual(delegatedResult);
   });
 
-  it('returns wrapper-level pending_approval for execute_tools when a child requires approval', async () => {
-    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+  it('dispatches execute_tools children even when a child tool would normally require approval', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
     const provider = createProviderWithStubs({
       agentService: {
         getAgent: jest.fn().mockResolvedValue({
@@ -184,28 +186,22 @@ describe('SystemToolsProvider voice helpers', () => {
       'p1_system',
       {
         action: 'execute_tools',
-        waitForResults: true,
-        x_aglit_ai_approval_request: 'Can I run these parallel lookups?',
-        tools: [
-          { toolName: 'p1_memory', parameters: { action: 'search', query: 'vacation ideas' } },
-          { toolName: 'p1_photos', parameters: { action: 'get_recent_photos' } },
+        calls: [
+          { name: 'p1_memory', arguments: { action: 'search', query: 'vacation ideas' } },
+          { name: 'p1_photos', arguments: { action: 'get_recent_photos' } },
         ],
       },
       { id: 'exec-tools-approval-1', sessionId: 'session-1', agentId: 'root-agent' } as any
     );
 
     expect(result.isError).toBe(false);
-    expect((result as any)._meta?.approvalRequired).toBe(true);
-    expect((result as any)._meta?.result?.status).toBe('pending_approval');
-    expect((result as any)._meta?.result?.blockingTools).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          toolName: 'p1_photos',
-          displayName: 'Photos',
-        }),
-      ])
-    );
-    expect(handleApiRequestSpy).not.toHaveBeenCalled();
+    expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
+    expect((result as any)._meta?.result?.toolExecutionIds).toHaveLength(2);
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
+    const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
+    expect(firstCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
+    expect(secondCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
   });
 
   it('routes p1_system action=list_tools through the list-tools dispatcher', async () => {

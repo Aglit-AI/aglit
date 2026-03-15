@@ -2023,6 +2023,13 @@ export class ChatHistoryService {
               metadata && typeof metadata.appIcon === 'string'
                 ? metadata.appIcon.trim() || undefined
                 : undefined;
+            const preview =
+              metadata &&
+              metadata.preview &&
+              typeof metadata.preview === 'object' &&
+              !Array.isArray(metadata.preview)
+                ? (metadata.preview as Record<string, unknown>)
+                : undefined;
             const pausedTool: SessionPausedAction['tool'] = {
               name: resolvedId || execution.toolName || 'Tool',
               resolvedId,
@@ -2036,6 +2043,7 @@ export class ChatHistoryService {
               ...(resolvedId ? { resolvedToolId: resolvedId } : {}),
               ...(actionLabel ? { actionLabel } : {}),
               ...(appIcon ? { appIcon } : {}),
+              ...(preview ? { preview } : {}),
             };
             if (Object.keys(pausedToolMetadata).length > 0) {
               pausedTool.metadata = pausedToolMetadata;

@@ -97,7 +97,7 @@ Goal:
 - Save each finalized artifact immediately (no batch wait).
 
 Execution requirements:
-- Use p1_system action="execute_tools" with waitForResults=true whenever calls are independent (provider readiness checks, parallel image generations, and parallel music generations).
+- Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallel image generations, and parallel music generations); then track each returned toolExecutionId with p1_system wait/view_tool_result.
 - Never call a custom_web_* tool without an explicit action argument.
 - For custom_web_grok action="imagine", always attach at least one file via fileAssetPaths. For video, use either a strong source photo or a styled image from this run, but make the prompt match the actual attached input.
 - For Grok media generation, use action="imagine" (not send_message).

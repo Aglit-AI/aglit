@@ -93,22 +93,22 @@ const EXECUTE_TOOLS_EXAMPLE_TEMPLATES: ExecuteToolsExampleTemplate[] = [
   {
     normalizedToolId: 'p1_file',
     buildChild: toolName =>
-      `{"toolName":"${toolName}","parameters":{"action":"search_paths","file_pattern":"AGENTS.md"},"x_aglit_ai_tool_reason":"find agent instruction files"}`,
+      `{"name":"${toolName}","arguments":{"action":"search_paths","file_pattern":"AGENTS.md"}}`,
   },
   {
     normalizedToolId: 'p1_browser',
     buildChild: toolName =>
-      `{"toolName":"${toolName}","parameters":{"action":"navigate","url":"https://example.com"},"x_aglit_ai_tool_reason":"open the target webpage"}`,
+      `{"name":"${toolName}","arguments":{"action":"navigate","url":"https://example.com"}}`,
   },
   {
     normalizedToolId: 'p1_memory',
     buildChild: toolName =>
-      `{"toolName":"${toolName}","parameters":{"action":"search","agentId":"<agent_id>","query":"recent notes about this task"},"x_aglit_ai_tool_reason":"search memory for prior context"}`,
+      `{"name":"${toolName}","arguments":{"action":"search","agentId":"<agent_id>","query":"recent notes about this task"}}`,
   },
   {
     normalizedToolId: 'p1_photos',
     buildChild: toolName =>
-      `{"toolName":"${toolName}","parameters":{"action":"get_recent_photos"},"x_aglit_ai_tool_reason":"view the most recent photos"}`,
+      `{"name":"${toolName}","arguments":{"action":"get_recent_photos"}}`,
   },
 ];
 
@@ -143,8 +143,8 @@ const buildExecuteToolsExample = (toolIds: readonly string[] | undefined): strin
 
   return (
     ' Example child shape using tools you already have registered: ' +
-    `{"action":"execute_tools","waitForResults":true,"x_aglit_ai_tool_reason":"run independent lookups in parallel","x_aglit_ai_approval_request":"Can I run these parallel lookups?","tools":[${matchedChildren.join(',')}]} ` +
-    'Every child must be an object with top-level toolName and parameters; do not send name/arguments or nest the whole child shape inside parameters. Child approval fields are optional when the wrapper approval already covers the batch.'
+    `{"action":"execute_tools","calls":[${matchedChildren.join(',')}]} ` +
+    'Every child must be an object with top-level name and arguments. `arguments` must be the same direct argument object you would send when calling that tool through MCP as a singleton. Optional top-level child callId is allowed and controls the dispatched child execution id. If the child action itself needs a field named toolExecutionId (for example p1_system action="view_tool_result"), keep that inside arguments. execute_tools returns ordered toolExecutionIds only; it does not inline child outputs.'
   );
 };
 
@@ -885,7 +885,7 @@ export function buildSystemPromptWithAssets(
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase). For approval-gated tools include x_aglit_ai_approval_request, keep it aligned with the tool reason, and phrase it as a direct permission question to the user (e.g., "Can I search Google for OpenClaw feedback?", "Can I open Chrome to check this?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
   const executeToolsExample = buildExecuteToolsExample(agent.toolIds);
   const executeToolsGuidance =
-    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Use waitForResults=true when you need the child outputs immediately; otherwise use fire-and-forget mode and track the returned toolExecutionIds. Only batch calls that do not depend on each other. For the wrapper call, x_aglit_ai_tool_reason and x_aglit_ai_approval_request must summarize the whole batch and all actions about to launch, not just one child tool. Child x_aglit_ai_approval_request fields are only needed when a specific child needs wording that differs from the wrapper-level approval question.' +
+    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Child schema is strict: each child must be exactly { name, arguments, optional top-level callId }. The `arguments` object is identical to the direct MCP call arguments for that child tool (same keys, same values, no extra wrapper). Do not use legacy {toolName, parameters} child shape and do not wrap the whole child shape inside arguments. Top-level child callId sets the dispatched child execution id; if a child action itself requires toolExecutionId (for example p1_system view_tool_result), keep that required field inside arguments. execute_tools dispatches children in parallel, bypasses child-level approval gating as a single batch, and returns only ordered toolExecutionIds (no inlined child outputs). After dispatch, track each id with p1_system action="wait" and p1_system action="view_tool_result". Only batch calls that do not depend on each other.' +
     executeToolsExample;
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';

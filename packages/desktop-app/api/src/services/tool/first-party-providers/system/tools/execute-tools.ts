@@ -5,16 +5,12 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 import { BaseRouter } from '../../../../../utils/base-router';
 
 interface ToolCall {
-  toolName: string;
-  parameters: Record<string, any>;
-  x_aglit_ai_tool_reason?: string;
-  x_aglit_ai_approval_request?: string;
-  toolExecutionId?: string;
-  tool_execution_id?: string;
+  name: string;
+  arguments?: Record<string, any>;
+  callId?: string;
 }
 
 interface ExecuteToolsBatchDispatchOptions {
-  batchApproved?: boolean;
   parentExecutionId?: string;
 }
 
@@ -26,17 +22,22 @@ type SchemaIssue = {
 type PreflightedToolCall = {
   index: number;
   toolName: string;
+  requestedToolName: string;
   parameters: Record<string, any>;
-  toolReason?: string;
-  approvalRequest?: string;
-  requestedToolExecutionId?: string;
-  tool: ProviderTool;
-  requiresApproval: boolean;
+  requestedToolExecutionId: string;
+};
+
+type ApprovalRequiredChild = {
+  index: number;
+  toolName: string;
+  requestedToolName: string;
+  reason: string;
 };
 
 type PreflightFailure = {
   index: number;
   toolName: string;
+  requestedToolName?: string;
   error: string;
   hint?: string;
 };
@@ -45,20 +46,11 @@ type ExecuteToolsPreflightResult =
   | {
       ok: true;
       calls: PreflightedToolCall[];
+      approvalRequiredChildren: ApprovalRequiredChild[];
     }
   | {
       ok: false;
-      kind: 'invalid';
       failures: PreflightFailure[];
-    }
-  | {
-      ok: false;
-      kind: 'pending_approval';
-      blockers: Array<{
-        index: number;
-        toolName: string;
-        displayName: string;
-      }>;
     };
 
 const isRecord = (value: unknown): value is Record<string, any> =>
@@ -250,55 +242,10 @@ const validateToolInputArgs = (
   };
 };
 
-const getResultText = (result: any): string => {
-  const content = result?.content;
-  if (Array.isArray(content)) {
-    return content
-      .map((entry: any) => (typeof entry?.text === 'string' ? entry.text : ''))
-      .filter(Boolean)
-      .join('\n');
-  }
-  if (typeof content === 'string') {
-    return content;
-  }
-  if (typeof result?.text === 'string') {
-    return result.text;
-  }
-  return '';
-};
-
-const detectAgentToolFailure = (result: any): string | null => {
-  if (!result || typeof result !== 'object') {
-    return null;
-  }
-
-  const meta = result?._meta && typeof result._meta === 'object' ? result._meta : {};
-  if ((meta as Record<string, unknown>).agentToolError === true) {
-    return 'agent_tool_error';
-  }
-
-  const exitCode = (meta as Record<string, unknown>).exitCode;
-  const recovered = (meta as Record<string, unknown>).recoveredFromNonZeroExit;
-  if (typeof exitCode === 'number' && exitCode !== 0 && recovered !== true) {
-    return `non_zero_exit_${exitCode}`;
-  }
-
-  const text = getResultText(result);
-  if (
-    /\bCommand failed:/i.test(text) ||
-    /\battachment_upload_failed\b/i.test(text) ||
-    /\bChild tool failure:/i.test(text)
-  ) {
-    return 'tool_output_reported_failure';
-  }
-
-  return null;
-};
-
 /**
  * Tool for executing multiple tools in parallel via the internal tools/execute endpoint.
- * Each tool goes through the full execution pipeline (middleware, events, etc.)
- * so the UI shows the actual tools being executed, not this wrapper.
+ * Child tools always execute as batch-approved, so this wrapper only returns ordered
+ * tool execution ids and never returns child result payloads inline.
  */
 export class ExecuteToolsTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -314,11 +261,11 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return `Execute multiple tools in parallel. Pass array of {toolName, parameters} objects. For the wrapper call itself, always set x_aglit_ai_tool_reason and x_aglit_ai_approval_request to a concise aggregate summary of the whole batch, describing what all child tools are doing together and what is about to launch rather than repeating a single child tool. The wrapper validates each child input against that tool's schema before dispatching anything, and auto-forwards wrapper approval text to children that omit child approval fields.`;
+    return 'Launch multiple tools in parallel and return ordered child toolExecutionIds only. Child tools run as batch-approved and are tracked via p1_system wait/view_tool_result.';
   }
 
   get shortDescription(): string {
-    return 'Execute multiple tools in parallel with one aggregate batch summary';
+    return 'Launch multiple tools in parallel and return execution IDs';
   }
 
   get categories(): string[] {
@@ -337,9 +284,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     toolName: string,
     toolArgs: Record<string, any>,
     sessionId: string,
-    toolReason?: string,
-    approvalRequest?: string,
-    requestedToolExecutionId?: string,
+    requestedToolExecutionId: string,
     options?: ExecuteToolsBatchDispatchOptions
   ): Promise<any> {
     const requestBody = {
@@ -347,11 +292,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       id: 1,
       params: {
         name: toolName,
-        arguments: {
-          ...toolArgs,
-          ...(toolReason ? { x_aglit_ai_tool_reason: toolReason } : {}),
-          ...(approvalRequest ? { x_aglit_ai_approval_request: approvalRequest } : {}),
-        },
+        arguments: { ...toolArgs },
       },
       context: {
         sessionId,
@@ -360,10 +301,9 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       _meta: {
         sessionId,
         conversationSessionId: sessionId,
-        // Ensure child tools participate in desktop approval flows when required.
         useDesktopApprovals: true,
-        ...(requestedToolExecutionId ? { requestedToolExecutionId } : {}),
-        ...(options?.batchApproved ? { executeToolsBatchApproved: true } : {}),
+        executeToolsBatchApproved: true,
+        requestedToolExecutionId,
         ...(options?.parentExecutionId ? { executeToolsParentExecutionId: options.parentExecutionId } : {}),
       },
     };
@@ -397,9 +337,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     toolName: string,
     toolArgs: Record<string, any>,
     sessionId: string,
-    toolReason?: string,
-    approvalRequest?: string,
-    requestedToolExecutionId?: string,
+    requestedToolExecutionId: string,
     options?: ExecuteToolsBatchDispatchOptions
   ): void {
     void this.executeViaEndpoint(
@@ -407,8 +345,6 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       toolName,
       toolArgs,
       sessionId,
-      toolReason,
-      approvalRequest,
       requestedToolExecutionId,
       options
     ).catch((error: any) => {
@@ -424,17 +360,14 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
 
   private normalizeToolCall(
     rawToolCall: ToolCall,
-    index: number,
-    defaultToolExecutionId?: string
+    index: number
   ):
     | {
         ok: true;
         value: {
           toolName: string;
           parameters: Record<string, any>;
-          toolReason?: string;
-          approvalRequest?: string;
-          requestedToolExecutionId?: string;
+          requestedToolExecutionId: string;
         };
       }
     | {
@@ -448,14 +381,13 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           index,
           toolName: 'unknown',
           error: 'Child call must be an object.',
-          hint: 'Each child must look like { toolName, parameters }.',
+          hint: 'Each child must look like { name, arguments, optional callId }.',
         },
       };
     }
 
     const rawToolRecord = rawToolCall as unknown as Record<string, unknown>;
-
-    const parametersValue = rawToolCall.parameters;
+    const parametersValue = rawToolCall.arguments;
     const parameters =
       parametersValue === undefined
         ? {}
@@ -468,127 +400,92 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         ok: false,
         failure: {
           index,
-          toolName: normalizeOptionalString(rawToolRecord.toolName) ?? 'unknown',
-          error: 'parameters must be an object.',
+          toolName: normalizeOptionalString(rawToolRecord.name) ?? 'unknown',
+          error: 'arguments must be an object.',
           hint:
-            'Use the child shape { toolName: "p1_memory", parameters: { action: "search", query: "..." } }.',
+            'Use the child shape { name: "p1_memory", arguments: { action: "search", query: "..." } }, where arguments is the same object you would send to p1_memory directly.',
         },
       };
     }
 
-    const toolName =
-      normalizeOptionalString(rawToolRecord.toolName) ?? normalizeOptionalString(parameters.toolName);
+    const toolName = normalizeOptionalString(rawToolRecord.name);
     if (!toolName) {
       return {
         ok: false,
         failure: {
           index,
           toolName: 'unknown',
-          error: 'toolName is required.',
+          error: 'name is required.',
           hint:
-            'Put the target tool id on each child, for example { toolName: "p1_memory", parameters: { action: "search", query: "..." } }.',
+            'Put the target tool id on each child, for example { name: "p1_memory", arguments: { action: "search", query: "..." } }.',
         },
       };
     }
 
-    const toolReason =
-      normalizeOptionalString(rawToolRecord.x_aglit_ai_tool_reason) ??
-      normalizeOptionalString(parameters.x_aglit_ai_tool_reason);
-    const approvalRequest =
-      normalizeOptionalString(rawToolRecord.x_aglit_ai_approval_request) ??
-      normalizeOptionalString(rawToolRecord.x_aglit_approval_request) ??
-      normalizeOptionalString(parameters.x_aglit_ai_approval_request) ??
-      normalizeOptionalString(parameters.x_aglit_approval_request);
     const requestedToolExecutionId =
-      normalizeOptionalString(rawToolRecord.toolExecutionId) ??
-      normalizeOptionalString(rawToolRecord.tool_execution_id) ??
-      normalizeOptionalString(parameters.toolExecutionId) ??
-      defaultToolExecutionId;
+      normalizeOptionalString(rawToolRecord.callId) ?? randomUUID();
 
+    // Strip wrapper-only or child-wrapper metadata from dispatched payload.
     delete parameters.x_aglit_ai_tool_reason;
     delete parameters.x_aglit_ai_approval_request;
     delete parameters.x_aglit_approval_request;
+    delete parameters.name;
     delete parameters.toolName;
-    delete parameters.toolExecutionId;
-    delete parameters.tool_execution_id;
+    delete parameters.arguments;
+    delete parameters.parameters;
 
     return {
       ok: true,
       value: {
         toolName,
         parameters,
-        ...(toolReason ? { toolReason } : {}),
-        ...(approvalRequest ? { approvalRequest } : {}),
-        ...(requestedToolExecutionId ? { requestedToolExecutionId } : {}),
+        requestedToolExecutionId,
       },
     };
   }
 
-  private async resolveChildApprovalRequirement(
-    agentId: string,
-    tool: ProviderTool,
-    requestedToolName: string,
-    args: Record<string, any>
-  ): Promise<boolean> {
-    const agentManagementService = this.agentManagementService as
-      | {
-          getAgent?: (agentId: string, options?: { skipReload?: boolean }) => Promise<any>;
-          toolRequiresApproval?: (
-            agentConfig: any,
-            tool: ProviderTool,
-            requestedToolName: string,
-            toolApprovalMode: 'all' | 'read_only' | 'none',
-            args?: Record<string, any>
-          ) => boolean;
-          getToolOperation?: (args?: Record<string, any>) => string | null | undefined;
-          isNeverApprovalToolAction?: (
-            requestedToolName: string,
-            operation?: string | null
-          ) => boolean;
-          systemSettingsService?: {
-            getToolApprovalMode?: () => Promise<'all' | 'read_only' | 'none'>;
-          };
+  private async resolveToolIdentifier(
+    requestedToolName: string
+  ): Promise<{ resolvedToolName: string } | null> {
+    const attemptResolve = async (candidate: string): Promise<ProviderTool | undefined> => {
+      try {
+        return await this.findTool(candidate);
+      } catch {
+        return undefined;
+      }
+    };
+
+    const direct = await attemptResolve(requestedToolName);
+    if (direct) {
+      const resolvedToolName =
+        normalizeOptionalString(direct.name) ?? normalizeOptionalString(direct.id) ?? requestedToolName;
+      return { resolvedToolName };
+    }
+
+    if (requestedToolName.includes('__')) {
+      const suffix = requestedToolName
+        .split('__')
+        .map(segment => segment.trim())
+        .filter(Boolean)
+        .pop();
+      if (suffix && suffix !== requestedToolName) {
+        const suffixTool = await attemptResolve(suffix);
+        if (suffixTool) {
+          const resolvedToolName =
+            normalizeOptionalString(suffixTool.name) ?? normalizeOptionalString(suffixTool.id) ?? suffix;
+          return { resolvedToolName };
         }
-      | undefined;
-
-    if (
-      !agentManagementService ||
-      typeof agentManagementService.getAgent !== 'function' ||
-      typeof agentManagementService.toolRequiresApproval !== 'function'
-    ) {
-      return false;
+      }
     }
 
-    const agentConfig =
-      (await agentManagementService.getAgent(agentId, { skipReload: true })) ??
-      (await agentManagementService.getAgent(agentId));
-    if (!agentConfig) {
-      return false;
-    }
-
-    const toolApprovalMode =
-      (await agentManagementService.systemSettingsService?.getToolApprovalMode?.()) ?? 'all';
-    const staticRequiresApproval = agentManagementService.toolRequiresApproval(
-      agentConfig,
-      tool,
-      requestedToolName,
-      toolApprovalMode,
-      args
-    );
-    const operation = agentManagementService.getToolOperation?.(args)?.toLowerCase();
-    const neverRequiresApproval = agentManagementService.isNeverApprovalToolAction?.(
-      requestedToolName || tool.id || tool.name || '',
-      operation
-    );
-    const dynamicRequiresApproval = neverRequiresApproval ? false : args.requires_approval === true;
-
-    return staticRequiresApproval || dynamicRequiresApproval;
+    return null;
   }
 
   private createPreflightFailureResult(failures: PreflightFailure[]): CallToolResult {
     const details = failures.map(failure => ({
       index: failure.index,
       toolName: failure.toolName,
+      ...(failure.requestedToolName ? { requestedToolName: failure.requestedToolName } : {}),
       error: failure.error,
       ...(failure.hint ? { hint: failure.hint } : {}),
     }));
@@ -605,7 +502,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           type: 'text',
           text:
             `EXECUTE_TOOLS_PREFLIGHT_FAILED: Fix the invalid child tool calls before retrying.\n${summary}` +
-            '\nUse p1_system action="view_action_input_schema" if you need the exact child schema.',
+            '\nChild contract is strict: calls[] with { name, arguments, optional callId }. Use p1_system action="view_action_input_schema" if you need the exact child schema.',
         },
       ],
       isError: false,
@@ -620,101 +517,127 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     };
   }
 
-  private createPendingApprovalResult(
-    blockers: Array<{
-      index: number;
-      toolName: string;
-      displayName: string;
-    }>
-  ): CallToolResult {
-    const summary = blockers
-      .map(blocker => `child ${blocker.index + 1}: ${blocker.displayName}`)
-      .join(', ');
+  private createPendingApprovalResult(children: ApprovalRequiredChild[]): CallToolResult {
+    const details = children.map(child => ({
+      index: child.index,
+      toolName: child.toolName,
+      requestedToolName: child.requestedToolName,
+      reason: child.reason,
+    }));
+    const summary = children
+      .map(
+        child =>
+          `child ${child.index + 1} (${child.requestedToolName}) requires approval${child.reason ? `: ${child.reason}` : '.'}`
+      )
+      .join('\n');
 
     return {
       content: [
         {
           type: 'text',
           text:
-            'PENDING_APPROVAL: This execute_tools batch includes approval-gated child tools and must be approved at the wrapper level before any child runs.' +
-            (summary ? ` Blocking children: ${summary}.` : ''),
+            `EXECUTE_TOOLS_PENDING_APPROVAL: This batch includes approval-gated child calls.\n${summary}` +
+            '\nApprove the execute_tools wrapper and retry the same batch.',
         },
       ],
       isError: false,
       _meta: {
-        approvalRequired: true,
-        approvalStatus: 'pending',
         toolName: this.name,
+        approvalRequired: true,
         result: {
           status: 'pending_approval',
-          approvalRequired: true,
-          pendingApprovalCount: blockers.length,
-          blockingTools: blockers,
+          pendingApprovalCount: children.length,
+          results: details,
         },
       },
     };
   }
 
-  private async preflightToolCalls(params: {
-    tools: ToolCall[];
+  private async resolveChildRequiresApproval(params: {
     agentId: string;
-    batchApproved: boolean;
-    waitForResults: boolean;
-    wrapperApprovalRequest?: string;
-  }): Promise<ExecuteToolsPreflightResult> {
-    const { tools, agentId, batchApproved, waitForResults, wrapperApprovalRequest } = params;
-    const calls: PreflightedToolCall[] = [];
-    const failures: PreflightFailure[] = [];
-    const blockers: Array<{
-      index: number;
-      toolName: string;
-      displayName: string;
-    }> = [];
+    sessionId: string;
+    toolName: string;
+    parameters: Record<string, any>;
+  }): Promise<{ requiresApproval: boolean; reason: string | null }> {
+    const agentService = this.agentManagementService as
+      | {
+          executeToolsChildRequiresApproval?: (params: {
+            agentId: string;
+            sessionId: string;
+            toolName: string;
+            args: Record<string, any>;
+          }) => Promise<boolean> | boolean;
+        }
+      | undefined;
+    if (!agentService || typeof agentService.executeToolsChildRequiresApproval !== 'function') {
+      return { requiresApproval: false, reason: null };
+    }
 
-    for (const [index, rawToolCall] of tools.entries()) {
-      const normalized = this.normalizeToolCall(
-        rawToolCall,
-        index,
-        waitForResults ? undefined : randomUUID()
-      );
+    try {
+      const requiresApproval = await agentService.executeToolsChildRequiresApproval({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        toolName: params.toolName,
+        args: params.parameters,
+      });
+      return {
+        requiresApproval: Boolean(requiresApproval),
+        reason: requiresApproval ? 'approval policy marks this child action as gated' : null,
+      };
+    } catch (error) {
+      this.logExecution('execute_tools approval preflight fallback', {
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        toolName: params.toolName,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { requiresApproval: false, reason: null };
+    }
+  }
+
+  private async preflightToolCalls(params: {
+    agentId: string;
+    sessionId: string;
+    wrapperApproved: boolean;
+    calls: ToolCall[];
+  }): Promise<ExecuteToolsPreflightResult> {
+    const { agentId, sessionId, wrapperApproved } = params;
+    const normalizedCalls: PreflightedToolCall[] = [];
+    const approvalRequiredChildren: ApprovalRequiredChild[] = [];
+    const failures: PreflightFailure[] = [];
+
+    for (const [index, rawToolCall] of params.calls.entries()) {
+      const normalized = this.normalizeToolCall(rawToolCall, index);
       if (!normalized.ok) {
         failures.push(normalized.failure);
         continue;
       }
 
-      const { toolName, parameters, toolReason, approvalRequest, requestedToolExecutionId } =
-        normalized.value;
-      let tool: ProviderTool | undefined;
-      try {
-        tool = await this.findTool(toolName);
-      } catch {
-        tool = undefined;
-      }
-      if (!tool && this.toolsProviderService) {
+      const {
+        toolName: requestedToolName,
+        parameters,
+        requestedToolExecutionId,
+      } = normalized.value;
+      const resolvedTool = await this.resolveToolIdentifier(requestedToolName);
+      if (!resolvedTool && this.toolsProviderService) {
         failures.push({
           index,
-          toolName,
-          error: `Tool not found: ${toolName}.`,
-          hint: 'Call p1_system action="list_tools" and use one of the registered tool ids exactly.',
+          toolName: requestedToolName,
+          requestedToolName,
+          error: `Tool not found: ${requestedToolName}.`,
+          hint:
+            'Call p1_system action="list_tools" and use one of the registered tool ids exactly. For MCP-style ids (mcp__...__tool), keep the full name in child.name.',
         });
         continue;
       }
-      const effectiveTool: ProviderTool =
-        tool ??
-        ({
-          id: toolName,
-          name: toolName,
-          displayName: toolName,
-          providerId: 'unknown',
-          providerName: 'Unknown',
-          providerType: 'unknown',
-        } as ProviderTool);
+      const resolvedToolName = resolvedTool?.resolvedToolName ?? requestedToolName;
 
-      const validation = validateToolInputArgs(toolName, parameters);
+      const validation = validateToolInputArgs(resolvedToolName, parameters);
       if (!validation.ok) {
         failures.push({
           index,
-          toolName,
+          toolName: resolvedToolName,
+          requestedToolName,
           error: validation.error,
           hint:
             'Check the child action name and required fields. If needed, call p1_system action="view_action_input_schema" for that tool/action before retrying.',
@@ -722,44 +645,37 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         continue;
       }
 
-      const requiresApproval = await this.resolveChildApprovalRequirement(
-        agentId,
-        effectiveTool,
-        toolName,
-        parameters
-      );
-      if (requiresApproval && !batchApproved) {
-        blockers.push({
-          index,
-          toolName,
-          displayName:
-            effectiveTool.displayName?.trim() || effectiveTool.name || effectiveTool.id || toolName,
-        });
-      }
-
-      calls.push({
+      normalizedCalls.push({
         index,
-        toolName,
+        toolName: resolvedToolName,
+        requestedToolName,
         parameters,
-        ...(toolReason ? { toolReason } : {}),
-        ...(approvalRequest || wrapperApprovalRequest
-          ? { approvalRequest: approvalRequest ?? wrapperApprovalRequest }
-          : {}),
-        ...(requestedToolExecutionId ? { requestedToolExecutionId } : {}),
-        tool: effectiveTool,
-        requiresApproval,
+        requestedToolExecutionId,
       });
+
+      if (!wrapperApproved) {
+        const approvalResult = await this.resolveChildRequiresApproval({
+          agentId,
+          sessionId,
+          toolName: resolvedToolName,
+          parameters,
+        });
+        if (approvalResult.requiresApproval) {
+          approvalRequiredChildren.push({
+            index,
+            toolName: resolvedToolName,
+            requestedToolName,
+            reason: approvalResult.reason ?? 'approval required',
+          });
+        }
+      }
     }
 
     if (failures.length > 0) {
-      return { ok: false, kind: 'invalid', failures };
+      return { ok: false, failures };
     }
 
-    if (blockers.length > 0) {
-      return { ok: false, kind: 'pending_approval', blockers };
-    }
-
-    return { ok: true, calls };
+    return { ok: true, calls: normalizedCalls, approvalRequiredChildren };
   }
 
   async execute(
@@ -767,11 +683,18 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { tools } = args;
-      const waitForResults = args.waitForResults === true || args.wait_for_results === true;
+      const calls = Array.isArray(args?.calls) ? (args.calls as ToolCall[]) : null;
 
-      if (!Array.isArray(tools) || tools.length === 0) {
-        return this.createErrorResult('tools array is required and must not be empty', {
+      if (!calls || calls.length === 0) {
+        if (Array.isArray(args?.tools)) {
+          return this.createErrorResult(
+            'Legacy execute_tools child array `tools` is no longer supported. Use `calls` with items shaped as { name, arguments, optional callId }.',
+            {
+              windowId: 'system',
+            }
+          );
+        }
+        return this.createErrorResult('calls array is required and must not be empty', {
           windowId: 'system',
         });
       }
@@ -780,133 +703,59 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       const agentId = context?.agentId || 'root-agent';
       const parentExecutionId =
         typeof context?.id === 'string' && context.id.trim().length > 0 ? context.id.trim() : undefined;
-      const batchApproved = args.__executeToolsBatchApproved === true;
-      const wrapperApprovalRequest =
-        normalizeOptionalString(args.x_aglit_ai_approval_request) ??
-        normalizeOptionalString(args.x_aglit_approval_request);
+      const wrapperApproved = args.__executeToolsBatchApproved === true;
 
-      this.logExecution('Executing tools in parallel', {
-        toolCount: tools.length,
-        toolNames: tools.map((t: ToolCall) => t.toolName),
+      this.logExecution('Dispatching tools in parallel', {
+        toolCount: calls.length,
+        toolNames: calls.map((t: ToolCall) => normalizeOptionalString((t as any)?.name) ?? 'unknown'),
         agentId,
         sessionId,
-        mode: waitForResults ? 'await_results' : 'fire_and_forget',
-        batchApproved,
         parentExecutionId,
+        wrapperApproved,
       });
 
       const preflight = await this.preflightToolCalls({
-        tools,
         agentId,
-        batchApproved,
-        waitForResults,
-        wrapperApprovalRequest,
+        sessionId,
+        wrapperApproved,
+        calls,
       });
       if (!preflight.ok) {
-        return preflight.kind === 'pending_approval'
-          ? this.createPendingApprovalResult(preflight.blockers)
-          : this.createPreflightFailureResult(preflight.failures);
+        return this.createPreflightFailureResult(preflight.failures);
+      }
+      if (!wrapperApproved && preflight.approvalRequiredChildren.length > 0) {
+        return this.createPendingApprovalResult(preflight.approvalRequiredChildren);
       }
 
-      // Execute all tools in parallel (await mode).
-      if (waitForResults) {
-        const promises = preflight.calls.map(async toolCall => {
-          try {
-            const result = await this.executeViaEndpoint(
-              agentId,
-              toolCall.toolName,
-              toolCall.parameters,
-              sessionId,
-              toolCall.toolReason,
-              toolCall.approvalRequest,
-              toolCall.requestedToolExecutionId,
-              {
-                batchApproved,
-                parentExecutionId,
-              }
-            );
-            const detectedFailure = detectAgentToolFailure(result);
-            return {
-              toolName: toolCall.toolName,
-              success: !result?.isError && !detectedFailure,
-              result,
-              error: detectedFailure,
-            };
-          } catch (error: any) {
-            return {
-              toolName: toolCall.toolName,
-              success: false,
-              result: null,
-              error: error.message || String(error),
-            };
-          }
-        });
-
-        const results = await Promise.all(promises);
-        const successCount = results.filter(r => r.success).length;
-        const errorCount = results.filter(r => !r.success).length;
-
-        this.logExecution('Parallel tool execution completed', {
-          total: results.length,
-          successCount,
-          errorCount,
-          mode: 'await_results',
-        });
-
-        return this.createSuccessResult(
-          { mode: 'await_results', results, successCount, errorCount },
-          'system',
-          `Executed ${results.length} tools: ${successCount} succeeded, ${errorCount} failed`
-        );
-      }
-
-      // Fire-and-forget mode: dispatch all tools and return execution IDs immediately.
-      const dispatchResults = preflight.calls.map(toolCall => {
+      const toolExecutionIds: string[] = [];
+      for (const toolCall of preflight.calls) {
         this.dispatchViaEndpoint(
           agentId,
           toolCall.toolName,
           toolCall.parameters,
           sessionId,
-          toolCall.toolReason,
-          toolCall.approvalRequest,
           toolCall.requestedToolExecutionId,
-          {
-            batchApproved,
-            parentExecutionId,
-          }
+          { parentExecutionId }
         );
+        toolExecutionIds.push(toolCall.requestedToolExecutionId);
+      }
 
-        return {
-          toolName: toolCall.toolName,
-          dispatched: true,
-          toolExecutionId: toolCall.requestedToolExecutionId,
-          sessionId,
-          agentId,
-          error: null,
-        };
-      });
-
-      const dispatchedCount = dispatchResults.filter(r => r.dispatched).length;
-      const errorCount = dispatchResults.filter(r => !r.dispatched).length;
-
-      this.logExecution('Parallel tool execution completed', {
-        total: dispatchResults.length,
-        dispatchedCount,
-        errorCount,
+      this.logExecution('Parallel tool dispatch completed', {
+        dispatchedCount: toolExecutionIds.length,
         mode: 'fire_and_forget',
       });
 
       return this.createSuccessResult(
         {
           mode: 'fire_and_forget',
-          results: dispatchResults,
-          dispatchedCount,
-          errorCount,
+          toolExecutionIds,
+          dispatchedCount: toolExecutionIds.length,
+          errorCount: 0,
           nextStep:
             'Use p1_system action="wait" with tool_execution_id, then p1_system action="view_tool_result" with toolExecutionId to read final output.',
         },
         'system',
-        `Dispatched ${dispatchResults.length} tools: ${dispatchedCount} queued, ${errorCount} invalid`
+        `Dispatched ${toolExecutionIds.length} tools in parallel`
       );
     } catch (error: any) {
       return this.createErrorResult(`Failed to execute tools: ${error.message || error}`, {
