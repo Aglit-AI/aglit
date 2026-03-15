@@ -219,17 +219,32 @@ export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
 ExecuteToolRequest.displayName = 'ExecuteToolRequest';
 
 // p1_system action: execute_tools
-export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
+export const ExecuteToolsRequest = memo(({ args, _meta }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
-  const calls = Array.isArray(args.calls)
+  const rawCalls = Array.isArray(args.calls)
     ? (args.calls as unknown[])
     : Array.isArray(args.tools)
       ? (args.tools as unknown[])
       : [];
-  const count = calls.length;
+  const callRecords = rawCalls
+    .map(call => (call && typeof call === 'object' ? (call as Record<string, unknown>) : null))
+    .filter((call): call is Record<string, unknown> => Boolean(call));
+  const approvalStatus =
+    typeof _meta?.approvalStatus === 'string'
+      ? _meta.approvalStatus.trim().toLowerCase()
+      : typeof (args as Record<string, unknown>).approvalStatus === 'string'
+        ? ((args as Record<string, unknown>).approvalStatus as string).trim().toLowerCase()
+      : '';
+  const pendingApprovalOnlyCalls = callRecords.filter(
+    call => call.requiresApproval === true || call.requires_approval === true
+  );
+  const displayCalls =
+    approvalStatus === 'pending' && pendingApprovalOnlyCalls.length > 0
+      ? pendingApprovalOnlyCalls
+      : callRecords;
+  const count = displayCalls.length;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  const toolNames = calls
-    .map(tool => (tool && typeof tool === 'object' ? (tool as Record<string, unknown>) : null))
+  const toolNames = displayCalls
     .map(tool => {
       if (!tool) {
         return null;

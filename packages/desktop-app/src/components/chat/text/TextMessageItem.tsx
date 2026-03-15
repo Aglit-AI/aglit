@@ -880,6 +880,7 @@ export const MessageItem = memo(function MessageItem({
                         toolIndex={entry.sourceToolIndex}
                         pendingToolApproval={pendingToolApproval}
                         isApproving={isApproving}
+                        executeToolsChildren={entry.executeToolsChildren}
                         onToolClick={clickedTool => {
                           onToolBadgeClick?.(clickedTool);
                         }}

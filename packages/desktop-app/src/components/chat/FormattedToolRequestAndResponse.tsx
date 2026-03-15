@@ -12,6 +12,8 @@ import {
   deriveStreamTitle,
 } from '@aglit-ai/types';
 
+import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import {
   AppClickPreview,
@@ -35,6 +37,8 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { normalizeToolIdentifier } from './toolIdentifiers';
+import { resolveTodoAction } from './shared/todoActions';
+import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 // New tool components - organized by provider and request/response
 import {
   // System (todos + wait)
@@ -411,6 +415,16 @@ const resolveExecutionToolId = (execution: ToolExecutionRecord): string => {
     execution.metadata && typeof execution.metadata === 'object'
       ? (execution.metadata as Record<string, unknown>)
       : null;
+  const normalizedToolName = normalizeToolIdentifier(execution.toolName);
+  // Keep p1_custom executions on the custom renderer path even when metadata.resolvedToolId
+  // points to a concrete custom tool id (e.g. custom_web_chatgpt).
+  if (normalizedToolName === 'p1_custom') {
+    return 'p1_custom';
+  }
+  // Route direct custom tool executions (custom_web_*, custom_app_*) to the custom renderer.
+  if (normalizedToolName.startsWith('custom_')) {
+    return 'p1_custom';
+  }
   const resolvedCandidates = [metadata?.resolvedToolId, execution.toolId, execution.toolName];
   for (const candidate of resolvedCandidates) {
     const normalized = normalizeToolIdentifier(candidate);
@@ -425,7 +439,7 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
   return resolveExecutionToolId(execution).startsWith(FIRST_PARTY_TOOL_PREFIX);
 };
 
-const getExecutionPreviewMeta = (execution: ToolExecutionRecord): Record<string, any> | undefined => {
+function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string, any> | undefined {
   const metadata =
     execution.metadata && typeof execution.metadata === 'object'
       ? (execution.metadata as Record<string, any>)
@@ -453,20 +467,28 @@ const getExecutionPreviewMeta = (execution: ToolExecutionRecord): Record<string,
     };
   }
   return metadata;
-};
+}
 
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
   if (!hasFormattedView(execution)) {
     return false;
   }
-  if (resolveExecutionToolId(execution) !== 'p1_photos') {
-    return true;
+  const executionToolId = resolveExecutionToolId(execution);
+  if (executionToolId === 'p1_custom') {
+    const args =
+      execution.arguments && typeof execution.arguments === 'object'
+        ? (execution.arguments as Record<string, unknown>)
+        : {};
+    return hasRenderableCustomToolRequest(args, getExecutionPreviewMeta(execution));
   }
-  const args =
-    execution.arguments && typeof execution.arguments === 'object'
-      ? (execution.arguments as Record<string, unknown>)
-      : {};
-  return hasVisiblePhotosRequestContent(args, execution.result, getExecutionPreviewMeta(execution));
+  if (executionToolId === 'p1_photos') {
+    const args =
+      execution.arguments && typeof execution.arguments === 'object'
+        ? (execution.arguments as Record<string, unknown>)
+        : {};
+    return hasVisiblePhotosRequestContent(args, execution.result, getExecutionPreviewMeta(execution));
+  }
+  return true;
 };
 
 function FormattedToolRequestAndResponseComponent({
@@ -476,7 +498,12 @@ function FormattedToolRequestAndResponseComponent({
   resolveStreamById,
   hideStreamPreview = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
-  const toolId = resolveExecutionToolId(execution) as ToolId;
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
+  const resolvedToolId = resolveExecutionToolId(execution);
+  const toolId =
+    (resolvedToolId === 'p1_todo' || resolvedToolId.startsWith('p1_todo_')
+      ? 'p1_todo'
+      : resolvedToolId) as ToolId;
   const args = execution.arguments || {};
   const result = execution.result;
   const argsRecord = useMemo(() => {
@@ -485,11 +512,21 @@ function FormattedToolRequestAndResponseComponent({
     }
     return {};
   }, [execution.arguments]);
-  const normalizedToolId = useMemo(() => {
+  const rawNormalizedToolId = useMemo(() => {
     const resolved = (execution.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
     const rawId =
       typeof resolved === 'string' && resolved.trim().length > 0 ? resolved : execution.toolName;
     return normalizeToolIdentifier(rawId);
+  }, [execution.metadata, execution.toolName]);
+  const normalizedToolId = useMemo(() => {
+    const resolved = (execution.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
+    const rawId =
+      typeof resolved === 'string' && resolved.trim().length > 0 ? resolved : execution.toolName;
+    const normalized = normalizeToolIdentifier(rawId);
+    if (normalized === 'p1_todo' || normalized.startsWith('p1_todo_')) {
+      return 'p1_todo';
+    }
+    return normalized;
   }, [execution.metadata, execution.toolName]);
   const previewMeta = useMemo(() => {
     return getExecutionPreviewMeta(execution);
@@ -569,16 +606,16 @@ function FormattedToolRequestAndResponseComponent({
     return null;
   }, [result]);
 
-  const fallbackRequest = renderFallbackGrid(
-    `${normalizedToolId || toolId} Request`,
-    argsRecord,
-    execution.isError
-  );
-  const fallbackResponse = renderFallbackGrid(
-    `${normalizedToolId || toolId} Response`,
-    previewMeta?.result ?? result ?? {},
-    execution.isError
-  );
+  const fallbackRequest = developerModeEnabled
+    ? renderFallbackGrid(`${normalizedToolId || toolId} Request`, argsRecord, execution.isError)
+    : null;
+  const fallbackResponse = developerModeEnabled
+    ? renderFallbackGrid(
+        `${normalizedToolId || toolId} Response`,
+        previewMeta?.result ?? result ?? {},
+        execution.isError
+      )
+    : null;
 
   // Extract action for consolidated file tool
   const fileAction = args.action as string | undefined;
@@ -1301,48 +1338,48 @@ function FormattedToolRequestAndResponseComponent({
 
     // Todo Tools (unified) - route by action
     case 'p1_todo': {
-      const todoAction = (args as P1TodoInput).action;
-      if (todoAction === 'add') {
-        if (showResponse) {
-          return (
-            <AddTodosResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          );
-        }
-        return <AddTodosRequest args={args} />;
+      const todoAction = resolveTodoAction(args as P1TodoInput, rawNormalizedToolId);
+      if (!todoAction) {
+        return showResponse ? fallbackResponse : fallbackRequest;
       }
-      if (todoAction === 'view') {
-        if (showResponse) {
-          return (
-            <ViewTodosResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          );
-        }
-        return <ViewTodosRequest args={args} />;
+      switch (todoAction) {
+        case 'add':
+          if (showResponse) {
+            return (
+              <AddTodosResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <AddTodosRequest args={args} />;
+        case 'view':
+          if (showResponse) {
+            return (
+              <ViewTodosResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <ViewTodosRequest args={args} />;
+        case 'mark_done':
+          if (showResponse) {
+            return (
+              <MarkTodoDoneResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <MarkTodoDoneRequest args={args} />;
       }
-      if (todoAction === 'mark_done') {
-        if (showResponse) {
-          return (
-            <MarkTodoDoneResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          );
-        }
-        return <MarkTodoDoneRequest args={args} />;
-      }
-      // Fallback for unknown action
-      return showResponse ? fallbackResponse : fallbackRequest;
     }
 
     // System Core (unified: wait, speak, update, respond_to_user, etc.)

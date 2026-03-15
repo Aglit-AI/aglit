@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 
 import type { SessionPausedAction } from '@aglit-ai/types';
-import { isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
+import { createToolPresentation, isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
 
 type ToolStartPayload = {
   id?: string;
@@ -208,8 +208,15 @@ export const buildPendingApprovalFromToolStart = ({
     sessionId,
     tool: {
       name: toolName,
-      displayName,
-      resolvedId: resolvedToolId,
+      presentation: createToolPresentation({
+        toolName,
+        resolvedToolId: resolvedToolId ?? toolName,
+        displayName,
+        actionLabel:
+          typeof metadata.actionLabel === 'string' ? (metadata.actionLabel as string) : undefined,
+        appIcon: typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined,
+        appId: typeof metadata.appId === 'string' ? metadata.appId : undefined,
+      }),
       arguments: argumentsRecord,
       metadata: {
         ...metadata,

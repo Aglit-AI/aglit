@@ -282,21 +282,20 @@ export async function executeTool<
     const actualData =
       meta && typeof meta === 'object' && 'result' in meta ? (meta as any).result : meta;
 
-    if (toolName === 'p1_chat') {
+    const shouldLogChatPayloadDebug =
+      toolName === 'p1_chat' &&
+      typeof window !== 'undefined' &&
+      (window as any).__AGLIT_DEBUG_CHAT_PAYLOAD__ === true;
+    if (shouldLogChatPayloadDebug) {
       const debugPayload = {
         hasToolResult: !!toolResult,
         toolResultKeys: toolResult ? Object.keys(toolResult) : [],
         hasMeta: !!meta,
         metaKeys: meta ? Object.keys(meta) : [],
         hasMetaResult: meta && 'result' in meta,
-        actualDataKeys: actualData ? Object.keys(actualData) : [],
-        actualData,
+        actualDataKeys: actualData && typeof actualData === 'object' ? Object.keys(actualData) : [],
       };
-      try {
-        console.log(`🔧 [executeTool] Data extraction for ${toolName}: ${JSON.stringify(debugPayload)}`);
-      } catch (error) {
-        console.log(`🔧 [executeTool] Data extraction for ${toolName}:`, debugPayload, error);
-      }
+      console.debug(`🔧 [executeTool] Data extraction for ${toolName}:`, debugPayload);
     }
 
     if (isError) {

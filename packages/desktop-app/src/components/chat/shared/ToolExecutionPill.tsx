@@ -88,6 +88,23 @@ export const isToolExecutionHiddenFromPill = (
   ) {
     return true;
   }
+  if (
+    (normalizedToolId === 'p1_system' && action === 'respond_to_user') ||
+    normalizedToolId === 'p1_system_respond_to_user'
+  ) {
+    return true;
+  }
+  if (
+    (normalizedToolId === 'p1_system' &&
+      (action === 'get_home_background_history' ||
+        action === 'get_current_home_background' ||
+        action === 'get_home_backgrounds')) ||
+    normalizedToolId === 'p1_system_get_home_background_history' ||
+    normalizedToolId === 'p1_system_get_current_home_background' ||
+    normalizedToolId === 'p1_system_get_home_backgrounds'
+  ) {
+    return true;
+  }
   return false;
 };
 

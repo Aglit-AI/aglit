@@ -2,10 +2,18 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 jest.mock('@aglit-ai/types', () => ({
   getToolSchema: () => undefined,
+  createToolPresentation: ({ toolName, resolvedToolId, displayName, actionLabel, appIcon, appId }: any) => ({
+    resolvedToolId: resolvedToolId ?? toolName ?? 'tool',
+    displayName: displayName ?? resolvedToolId ?? toolName ?? 'tool',
+    actionLabel: actionLabel ?? null,
+    appIcon: appIcon ?? null,
+    appId: appId ?? null,
+  }),
 }));
 
 jest.mock('../components/chat/shared/toolPresentationModel', () => ({
   doesExecutionMatchPendingApproval: () => false,
+  ensureToolExecutionPresentation: (execution: any) => execution.presentation,
   isTaskToolName: (name?: string | null) => Boolean(name && name.toLowerCase().startsWith('p1_task')),
   isTodoToolName: (name?: string | null) => Boolean(name && name.toLowerCase().startsWith('p1_todo')),
   resolveToolAppIcon: jest.fn(() => null),
@@ -35,6 +43,13 @@ describe('resolveToolPresentationModel wait glyph', () => {
       sessionId: null,
       tool: {
         name: 'p1_file',
+        presentation: {
+          resolvedToolId: 'p1_file',
+          displayName: 'File',
+          actionLabel: 'View',
+          appIcon: null,
+          appId: null,
+        },
         arguments: { action: 'view', file_path: '/tmp/image.jpg' },
         metadata: {
           sessionId: 'session-from-tool-metadata',

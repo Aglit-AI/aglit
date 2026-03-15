@@ -12,7 +12,7 @@ const resolveToolDisplayLabel = (
   if (schemaDisplayName) {
     return schemaDisplayName;
   }
-  const fallbackDisplay = pendingToolApproval?.tool?.displayName?.trim();
+  const fallbackDisplay = pendingToolApproval?.tool?.presentation?.displayName?.trim();
   return fallbackDisplay || null;
 };
 

@@ -22,7 +22,12 @@ import type {
   ToolId,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { isValidToolId, sanitizeBugReports, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import {
+  createToolPresentation,
+  isValidToolId,
+  sanitizeBugReports,
+  WELL_KNOWN_APP_IDS,
+} from '@aglit-ai/types';
 import type {
   ChatAgentSummary,
   ChatAttachmentPayload,
@@ -1026,11 +1031,19 @@ const isExecuteToolsPendingApproval = (
   if (!pendingApproval?.tool) {
     return false;
   }
+  const presentationResolvedToolId =
+    typeof pendingApproval.tool.presentation?.resolvedToolId === 'string' &&
+    pendingApproval.tool.presentation.resolvedToolId.trim().length > 0
+      ? pendingApproval.tool.presentation.resolvedToolId.trim()
+      : null;
   const args =
     pendingApproval.tool.arguments && typeof pendingApproval.tool.arguments === 'object'
       ? (pendingApproval.tool.arguments as Record<string, unknown>)
       : null;
-  return isExecuteToolsWrapper(pendingApproval.tool.resolvedId ?? pendingApproval.tool.name, args);
+  return isExecuteToolsWrapper(
+    presentationResolvedToolId ?? pendingApproval.tool.name,
+    args
+  );
 };
 
 const isExecuteToolsPendingExecution = (execution: ToolExecutionRecord): boolean => {
@@ -1246,14 +1259,60 @@ const buildPausedActionFromPendingExecution = ({
   }
 
   const metadata = (execution.metadata ?? {}) as Record<string, unknown>;
+  const rawPresentation = execution.presentation;
+  const resolvedToolId =
+    (typeof rawPresentation?.resolvedToolId === 'string' &&
+    rawPresentation.resolvedToolId.trim().length > 0
+      ? rawPresentation.resolvedToolId.trim()
+      : null) ??
+    (typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
+      ? metadata.resolvedToolId.trim()
+      : null) ??
+    (typeof execution.toolId === 'string' && execution.toolId.trim().length > 0
+      ? execution.toolId.trim()
+      : null) ??
+    (typeof execution.toolName === 'string' && execution.toolName.trim().length > 0
+      ? execution.toolName.trim()
+      : null) ??
+    'tool';
+  const displayName =
+    (typeof rawPresentation?.displayName === 'string' && rawPresentation.displayName.trim().length > 0
+      ? rawPresentation.displayName.trim()
+      : null) ??
+    (typeof metadata.displayName === 'string' && metadata.displayName.trim().length > 0
+      ? metadata.displayName.trim()
+      : null) ??
+    (typeof execution.displayName === 'string' && execution.displayName.trim().length > 0
+      ? execution.displayName.trim()
+      : null) ??
+    resolvedToolId;
+  const executionPresentation = createToolPresentation({
+    toolName: execution.toolName,
+    resolvedToolId,
+    displayName,
+    actionLabel:
+      typeof rawPresentation?.actionLabel === 'string'
+        ? rawPresentation.actionLabel
+        : typeof metadata.actionLabel === 'string'
+          ? metadata.actionLabel
+          : undefined,
+    appIcon:
+      typeof rawPresentation?.appIcon === 'string'
+        ? rawPresentation.appIcon
+        : typeof metadata.appIcon === 'string'
+          ? metadata.appIcon
+          : undefined,
+    appId:
+      typeof rawPresentation?.appId === 'string'
+        ? rawPresentation.appId
+        : typeof metadata.appId === 'string'
+          ? metadata.appId
+          : undefined,
+  });
   const message =
     typeof execution.result === 'string' && execution.result.trim().length > 0
       ? execution.result.trim()
       : undefined;
-  const resolvedToolId =
-    typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
-      ? metadata.resolvedToolId.trim()
-      : null;
   const toolName =
     typeof execution.toolName === 'string' && execution.toolName.trim().length > 0
       ? execution.toolName.trim()
@@ -1273,18 +1332,20 @@ const buildPausedActionFromPendingExecution = ({
     sessionId,
     tool: {
       name: toolName,
-      displayName:
-        typeof execution.displayName === 'string' && execution.displayName.trim().length > 0
-          ? execution.displayName.trim()
-          : toolName,
-      resolvedId: resolvedToolId,
+      presentation: executionPresentation,
       arguments: pendingArguments,
+      metadata: {
+        ...metadata,
+        resolvedToolId,
+      },
     },
     streamId:
       typeof metadata.streamId === 'string' && metadata.streamId.trim().length > 0
         ? metadata.streamId.trim()
         : undefined,
-    appId: typeof metadata.appId === 'string' ? metadata.appId : undefined,
+    appId:
+      executionPresentation.appId ??
+      (typeof metadata.appId === 'string' ? metadata.appId : undefined),
     appName: typeof metadata.appName === 'string' ? metadata.appName : undefined,
     windowId: typeof metadata.windowId === 'string' ? metadata.windowId : undefined,
     tabId:
@@ -1295,7 +1356,9 @@ const buildPausedActionFromPendingExecution = ({
           : undefined,
     tabName: typeof metadata.tabName === 'string' ? metadata.tabName : undefined,
     windowName: typeof metadata.windowName === 'string' ? metadata.windowName : undefined,
-    appIcon: typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined,
+    appIcon:
+      executionPresentation.appIcon ??
+      (typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined),
     message,
     approvalRequest,
   };
@@ -1312,8 +1375,8 @@ const sanitizeBugReportPayload = (value: unknown): SessionBugReport[] | undefine
 
 const extractCanonicalToolName = (execution: ToolExecutionRecord): string => {
   const resolvedId =
-    typeof execution.metadata?.resolvedToolId === 'string'
-      ? execution.metadata.resolvedToolId.trim()
+    typeof execution.presentation?.resolvedToolId === 'string'
+      ? execution.presentation.resolvedToolId.trim()
       : '';
   const rawName = typeof execution.toolName === 'string' ? execution.toolName.trim() : '';
   const source = resolvedId || rawName;
@@ -2040,19 +2103,57 @@ const buildConversationFromEvents = (
 
         const toolName =
           (event.payload?.toolName as string) || (event.payload?.name as string) || 'tool';
+        const payloadMetadata = (event.payload?.metadata as Record<string, any>) ?? {};
+        const resultMetadata =
+          resultRecord &&
+          typeof resultRecord.metadata === 'object' &&
+          !Array.isArray(resultRecord.metadata)
+            ? (resultRecord.metadata as Record<string, unknown>)
+            : null;
+        const resultMeta =
+          resultRecord &&
+          typeof resultRecord._meta === 'object' &&
+          !Array.isArray(resultRecord._meta)
+            ? (resultRecord._meta as Record<string, unknown>)
+            : null;
+        const presentation = createToolPresentation({
+          toolName,
+          resolvedToolId:
+            payloadMetadata.resolvedToolId ??
+            payloadMetadata.toolId ??
+            resultMetadata?.resolvedToolId ??
+            resultMeta?.resolvedToolId ??
+            toolName,
+          displayName:
+            (event.payload?.displayName as string) ??
+            (payloadMetadata.displayName as string) ??
+            (resultMetadata?.displayName as string) ??
+            (resultMeta?.displayName as string) ??
+            toolName,
+          actionLabel:
+            (payloadMetadata.actionLabel as string) ??
+            (resultMetadata?.actionLabel as string) ??
+            (resultMeta?.actionLabel as string),
+          appIcon:
+            (payloadMetadata.appIcon as string) ??
+            (resultMetadata?.appIcon as string) ??
+            (resultMeta?.appIcon as string),
+          appId:
+            (payloadMetadata.appId as string) ??
+            (resultMetadata?.appId as string) ??
+            (resultMeta?.appId as string),
+        });
         const baseRecord: ToolExecutionRecord = {
           id: executionId,
           toolName,
-          displayName:
-            (event.payload?.displayName as string) ||
-            (event.payload?.metadata?.displayName as string) ||
-            toolName,
+          displayName: presentation.displayName,
+          presentation,
           arguments: (event.payload?.arguments as Record<string, any>) ?? {},
           result: event.result ?? null,
           isError: isResultError,
           timestamp: event.timestamp,
           filePath: '',
-          metadata: (event.payload?.metadata as Record<string, any>) ?? {},
+          metadata: payloadMetadata,
           requiresApproval:
             event.payload?.requiresApproval === true ||
             (event.payload?.metadata?.requiresApproval as boolean) === true,
@@ -2164,6 +2265,20 @@ const buildConversationFromEvents = (
       toolName,
       displayName:
         (payload.displayName as string) || (payload.metadata?.displayName as string) || toolName,
+      presentation: createToolPresentation({
+        toolName,
+        resolvedToolId:
+          (payload.metadata?.resolvedToolId as string) ||
+          (payload.metadata?.toolId as string) ||
+          toolName,
+        displayName:
+          (payload.displayName as string) ||
+          (payload.metadata?.displayName as string) ||
+          toolName,
+        actionLabel: payload.metadata?.actionLabel,
+        appIcon: payload.metadata?.appIcon,
+        appId: payload.metadata?.appId,
+      }),
       arguments: (payload.arguments as Record<string, any>) ?? {},
       result: null,
       isError: false,
@@ -8478,7 +8593,6 @@ export function useChatDialogController({
             : typeof startMetadata.displayName === 'string'
               ? (startMetadata.displayName as string)
               : resolvedToolName;
-
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
         updateToolExecutionRecord(trackedSessionId, executionId, previous => {
           const metadata =
@@ -8494,6 +8608,7 @@ export function useChatDialogController({
             metadata.hiddenFromConversation === true || metadata.hidden_from_conversation === true;
           const toolNameWithFallback = resolvedToolName || previous?.toolName || 'tool';
           const displayNameWithFallback = previous?.displayName || resolvedDisplayName;
+          const priorPresentation = previous?.presentation;
           const resolvedToolId =
             typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
               ? metadata.resolvedToolId.trim()
@@ -8501,10 +8616,25 @@ export function useChatDialogController({
                   eventExecutionContext.resolvedToolId.trim().length > 0
                 ? eventExecutionContext.resolvedToolId.trim()
                 : toolNameWithFallback;
+          const nextPresentation = createToolPresentation({
+            toolName: toolNameWithFallback,
+            resolvedToolId: resolvedToolId || priorPresentation?.resolvedToolId,
+            displayName: displayNameWithFallback || priorPresentation?.displayName || toolNameWithFallback,
+            actionLabel:
+              (typeof metadata.actionLabel === 'string' ? metadata.actionLabel : undefined) ??
+              priorPresentation?.actionLabel,
+            appIcon:
+              (typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined) ??
+              priorPresentation?.appIcon,
+            appId:
+              (typeof metadata.appId === 'string' ? metadata.appId : undefined) ??
+              priorPresentation?.appId,
+          });
           return {
             id: executionId,
             toolName: toolNameWithFallback,
-            displayName: displayNameWithFallback,
+            displayName: nextPresentation.displayName,
+            presentation: nextPresentation,
             arguments: (toolData.arguments as Record<string, any>) ?? previous?.arguments ?? {},
             result: previous?.result ?? null,
             isError: previous?.isError ?? false,
@@ -8622,18 +8752,59 @@ export function useChatDialogController({
             typeof toolData.displayName === 'string' && toolData.displayName
               ? toolData.displayName
               : fallbackToolName;
-          const baseRecord: ToolExecutionRecord = previous ?? {
-            id: executionId,
-            toolName: fallbackToolName,
-            displayName: fallbackDisplayName,
-            arguments: (toolData.arguments as Record<string, any>) ?? {},
-            result: null,
-            isError: false,
-            timestamp: eventTimestamp,
-            filePath: '',
-            metadata: mergedMetadata,
-            requiresApproval: requiresApprovalRuntime,
-            approvalStatus: normalizedCompletionApprovalStatus,
+          const baseRecordSeed: ToolExecutionRecord =
+            previous ??
+            ({
+              id: executionId,
+              toolName: fallbackToolName,
+              arguments: (toolData.arguments as Record<string, any>) ?? {},
+              result: null,
+              isError: false,
+              timestamp: eventTimestamp,
+              filePath: '',
+              metadata: mergedMetadata,
+              requiresApproval: requiresApprovalRuntime,
+              approvalStatus: normalizedCompletionApprovalStatus,
+            } as ToolExecutionRecord);
+          const basePresentation = createToolPresentation({
+            toolName: baseRecordSeed.toolName || fallbackToolName,
+            resolvedToolId:
+              (typeof baseRecordSeed.presentation?.resolvedToolId === 'string' &&
+              baseRecordSeed.presentation.resolvedToolId.trim().length > 0
+                ? baseRecordSeed.presentation.resolvedToolId
+                : undefined) ??
+              (typeof mergedMetadata.resolvedToolId === 'string'
+                ? mergedMetadata.resolvedToolId
+                : fallbackToolName),
+            displayName:
+              (typeof baseRecordSeed.presentation?.displayName === 'string' &&
+              baseRecordSeed.presentation.displayName.trim().length > 0
+                ? baseRecordSeed.presentation.displayName
+                : undefined) ??
+              (typeof baseRecordSeed.displayName === 'string' && baseRecordSeed.displayName
+                ? baseRecordSeed.displayName
+                : fallbackDisplayName),
+            actionLabel:
+              (typeof baseRecordSeed.presentation?.actionLabel === 'string'
+                ? baseRecordSeed.presentation.actionLabel
+                : undefined) ??
+              (typeof mergedMetadata.actionLabel === 'string'
+                ? mergedMetadata.actionLabel
+                : undefined),
+            appIcon:
+              (typeof baseRecordSeed.presentation?.appIcon === 'string'
+                ? baseRecordSeed.presentation.appIcon
+                : undefined) ??
+              (typeof mergedMetadata.appIcon === 'string' ? mergedMetadata.appIcon : undefined),
+            appId:
+              (typeof baseRecordSeed.presentation?.appId === 'string'
+                ? baseRecordSeed.presentation.appId
+                : undefined) ??
+              (typeof mergedMetadata.appId === 'string' ? mergedMetadata.appId : undefined),
+          });
+          const baseRecord: ToolExecutionRecord = {
+            ...baseRecordSeed,
+            presentation: basePresentation,
           };
 
           const resultText = extractToolOutputText(toolData.result ?? baseRecord.result);
@@ -8648,15 +8819,7 @@ export function useChatDialogController({
           const resolvedDisplayName: string =
             typeof toolData.displayName === 'string' && toolData.displayName
               ? toolData.displayName
-              : baseRecord.displayName;
-
-          const nextApprovalStatus = resolveCompletionApprovalStatus({
-            completionApprovalStatus: normalizedCompletionApprovalStatus,
-            previousApprovalStatus: baseRecord.approvalStatus ?? null,
-            isError: nextIsError,
-          });
-          const nextToolStatus =
-            nextApprovalStatus === 'pending' && !nextIsError ? ('pending' as const) : undefined;
+              : baseRecord.presentation.displayName;
           const resolvedToolId =
             typeof mergedMetadata.resolvedToolId === 'string' &&
             mergedMetadata.resolvedToolId.trim().length > 0
@@ -8665,11 +8828,34 @@ export function useChatDialogController({
                   eventExecutionContext.resolvedToolId.trim().length > 0
                 ? eventExecutionContext.resolvedToolId.trim()
                 : baseRecord.toolName;
+          const nextPresentation = createToolPresentation({
+            toolName: toolData.toolName || toolData.name || baseRecord.toolName,
+            resolvedToolId: resolvedToolId || baseRecord.presentation.resolvedToolId,
+            displayName: resolvedDisplayName || baseRecord.presentation.displayName,
+            actionLabel:
+              (typeof mergedMetadata.actionLabel === 'string' ? mergedMetadata.actionLabel : undefined) ??
+              baseRecord.presentation.actionLabel,
+            appIcon:
+              (typeof mergedMetadata.appIcon === 'string' ? mergedMetadata.appIcon : undefined) ??
+              baseRecord.presentation.appIcon,
+            appId:
+              (typeof mergedMetadata.appId === 'string' ? mergedMetadata.appId : undefined) ??
+              baseRecord.presentation.appId,
+          });
+
+          const nextApprovalStatus = resolveCompletionApprovalStatus({
+            completionApprovalStatus: normalizedCompletionApprovalStatus,
+            previousApprovalStatus: baseRecord.approvalStatus ?? null,
+            isError: nextIsError,
+          });
+          const nextToolStatus =
+            nextApprovalStatus === 'pending' && !nextIsError ? ('pending' as const) : undefined;
 
           return {
             ...baseRecord,
             toolName: toolData.toolName || toolData.name || baseRecord.toolName,
-            displayName: resolvedDisplayName,
+            displayName: nextPresentation.displayName,
+            presentation: nextPresentation,
             arguments: (toolData.arguments as Record<string, any>) ?? baseRecord.arguments,
             result: toolData.result ?? baseRecord.result ?? resultText,
             isError: nextIsError,
@@ -9397,7 +9583,8 @@ export function useChatDialogController({
         console.log('[ChatDialogController] Queueing follow-up while approval is pending', {
           sessionId: activeSessionId,
           approvalId: pendingApproval.id,
-          approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
+          approvalTool:
+            pendingApproval.tool?.presentation?.resolvedToolId ?? pendingApproval.tool?.name,
           messagePreview: trimmed.slice(0, 120),
           voiceMode,
         });
@@ -10881,7 +11068,9 @@ export function useChatDialogController({
     activeHistoryPaging.hasOlderMessages || activeHistoryPaging.hasOlderToolExecutions;
   const loadingOlderHistory = activeHistoryPaging.loadingOlder;
   const approvalToolName =
-    pendingToolApproval?.tool?.name ?? pendingToolApproval?.tool?.resolvedId ?? 'Tool Request';
+    pendingToolApproval?.tool?.presentation?.resolvedToolId ??
+    pendingToolApproval?.tool?.name ??
+    'Tool Request';
 
   const clearErrorBanner = useCallback(() => setErrorBanner(null), []);
 

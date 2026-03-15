@@ -1690,9 +1690,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return false;
     }
     const toolId =
-      (typeof pendingToolApproval.tool.resolvedId === 'string' &&
-      pendingToolApproval.tool.resolvedId.trim().length > 0
-        ? pendingToolApproval.tool.resolvedId
+      (typeof pendingToolApproval.tool.presentation?.resolvedToolId === 'string' &&
+      pendingToolApproval.tool.presentation.resolvedToolId.trim().length > 0
+        ? pendingToolApproval.tool.presentation.resolvedToolId
         : pendingToolApproval.tool.name) ?? '';
     const args =
       pendingToolApproval.tool.arguments && typeof pendingToolApproval.tool.arguments === 'object'
@@ -2249,9 +2249,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         tool_id: tool.toolId ?? tool.toolName ?? undefined,
         tool_name: tool.toolName ?? undefined,
       });
+      const hasActivePendingApproval = pendingApproval?.status === 'pending';
+      const isClickedPendingTool =
+        tool.approvalStatus === 'pending' ||
+        (typeof tool.id === 'string' &&
+          typeof pendingApproval?.id === 'string' &&
+          tool.id === pendingApproval.id);
+      if (hasActivePendingApproval && isClickedPendingTool) {
+        setSelectedTool(null);
+        onOpenApprovalDialog?.();
+        return;
+      }
       setSelectedTool(tool);
     },
-    [trackTimelineEvent]
+    [onOpenApprovalDialog, pendingApproval?.id, pendingApproval?.status, trackTimelineEvent]
   );
 
   useEffect(() => {
@@ -3064,7 +3075,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           onStreamPreviewClick={(streamId, frameTimestamp) =>
             onLiveStreamPreviewOpen?.(streamId, frameTimestamp)
           }
-          onToolClick={setSelectedTool}
+          onToolClick={handleToolBadgeClick}
           onOpenTodoDialog={onOpenTodoDialog}
           compact={compactSizing || !isDialogOpen}
           scrollRef={assistantDialogScrollRef}

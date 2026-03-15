@@ -112,10 +112,10 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         })()
       : null;
   const isSystemRespondToUser = Boolean(respondToUserText);
-  const rawToolName =
+  const rawToolName: string =
     isAvatarSpeak && speakText
       ? `"${speakText.trim()}"`
-      : execution.displayName || execution.toolName || 'Unnamed tool';
+      : execution.presentation?.displayName || execution.toolName || 'Unnamed tool';
   const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
   const hasDetailedArgs = useMemo(() => {
     if (isAvatarSpeak) return false;

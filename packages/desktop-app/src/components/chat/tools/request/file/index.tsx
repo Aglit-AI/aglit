@@ -95,26 +95,6 @@ function resolvePreviewImageUrl(candidates: Array<string | undefined>): string |
   return resolveFilePreviewUrlWithContext(candidates);
 }
 
-function resolveSearchPathsIcon(): string {
-  if (typeof navigator !== 'undefined') {
-    const runtimeNavigator = navigator as Navigator & {
-      userAgentData?: {
-        platform?: string;
-      };
-    };
-    const browserPlatform = (
-      runtimeNavigator.userAgentData?.platform || runtimeNavigator.platform || ''
-    ).toLowerCase();
-    if (browserPlatform.includes('win')) {
-      return '/icons/file-explorer-windows.svg';
-    }
-  }
-  if (typeof process !== 'undefined' && process.platform === 'win32') {
-    return '/icons/file-explorer-windows.svg';
-  }
-  return '/icons/finder-app-macos.png';
-}
-
 // p1_file_view
 export const FileViewRequest = memo(({ args, result, _meta, agentId, sessionId }: ToolRequestProps) => {
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
@@ -426,57 +406,21 @@ FileAnnotateRequest.displayName = 'FileAnnotateRequest';
 
 // p1_file_search
 export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
-  const isSearchPaths = action === 'search_paths';
-  const searchPathsIcon = isSearchPaths ? resolveSearchPathsIcon() : null;
-  const pattern = typeof args.pattern === 'string' ? args.pattern : undefined;
-  const filePattern = typeof args.file_pattern === 'string' ? args.file_pattern : undefined;
-  const path = typeof args.path === 'string' ? args.path : undefined;
-  const glob = typeof args.glob === 'string' ? args.glob : undefined;
-  const type = typeof args.type === 'string' ? args.type : undefined;
-  const caseSensitive = typeof args.case_sensitive === 'boolean' ? args.case_sensitive : undefined;
-  const maxResults = typeof args.max_results === 'number' ? args.max_results : undefined;
-  const contextLines = typeof args.context_lines === 'number' ? args.context_lines : undefined;
-  const hidden = typeof args.hidden === 'boolean' ? args.hidden : undefined;
-  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const queryCandidates = [
+    args.pattern,
+    args.query,
+    args.file_pattern,
+    args.glob,
+    args.path,
+  ];
+  const query = queryCandidates.find(
+    candidate => typeof candidate === 'string' && candidate.trim().length > 0
+  ) as string | undefined;
   return (
-    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      {isSearchPaths && (
-        <div className="flex items-center gap-1 text-[10px] text-sky-300">
-          <img
-            src={searchPathsIcon!}
-            alt=""
-            className="h-3 w-3 rounded-[2px] object-contain"
-          />
-          <span className="font-medium">
-            {searchPathsIcon?.includes('windows') ? 'File Explorer' : 'Finder'}
-          </span>
-        </div>
-      )}
-      <RequestHeader
-        title={`${t('toolRequest.searchFiles')}${path ? ` ${path}` : ''}`}
-        reason={reason}
-      />
-      {pattern && (
-        <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {pattern}
-        </div>
-      )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.path'), value: path, mono: true },
-          { label: t('toolRequest.labels.file'), value: filePattern, mono: true },
-          { label: t('toolRequest.labels.glob'), value: glob, mono: true },
-          { label: t('toolRequest.labels.type'), value: type },
-          { label: t('toolRequest.labels.case'), value: caseSensitive },
-          { label: t('toolRequest.labels.max'), value: maxResults },
-          { label: t('toolRequest.labels.context'), value: contextLines },
-          { label: t('toolRequest.labels.hidden'), value: hidden },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-        ]}
-      />
+    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-2">
+      <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
+        {query ?? '(empty query)'}
+      </div>
     </div>
   );
 });

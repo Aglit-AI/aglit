@@ -2114,11 +2114,13 @@ function ApprovalDialog({
                       </td>
                       <td className="px-3 py-2 align-top">
                         <div className="font-semibold text-slate-100">
-                          {row.pausedAction.tool?.name ?? 'Unknown tool'}
+                          {row.pausedAction.tool?.presentation?.displayName ??
+                            row.pausedAction.tool?.name ??
+                            'Unknown tool'}
                         </div>
-                        {row.pausedAction.tool?.resolvedId && (
+                        {row.pausedAction.tool?.presentation?.resolvedToolId && (
                           <div className="text-[10px] text-slate-400">
-                            {row.pausedAction.tool.resolvedId}
+                            {row.pausedAction.tool.presentation.resolvedToolId}
                           </div>
                         )}
                       </td>

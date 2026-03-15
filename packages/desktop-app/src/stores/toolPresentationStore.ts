@@ -3,15 +3,21 @@ import type { ReactNode } from 'react';
 import { create } from 'zustand';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { getToolSchema } from '@aglit-ai/types';
+import { createToolPresentation, getToolSchema } from '@aglit-ai/types';
 
 import { resolveCoreToolPillGlyph } from '../components/chat/shared/ToolPillGlyph';
 import {
   doesExecutionMatchPendingApproval,
+  ensureToolExecutionPresentation,
   isTaskToolName,
   isTodoToolName,
   resolveToolAppIcon,
 } from '../components/chat/shared/toolPresentationModel';
+import {
+  getTodoActionFromToolIdentifier,
+  normalizeTodoAction,
+  todoActionLabel as formatTodoActionLabel,
+} from '../components/chat/shared/todoActions';
 import {
   resolvePendingApprovalRequest,
   resolvePendingToolReason,
@@ -190,15 +196,9 @@ const resolveTodoActionLabel = (
   if (!(normalizedToolName === 'p1_todo' || normalizedToolName.startsWith('p1_todo_'))) {
     return null;
   }
-  const action = normalizeOptionalString(args?.action)?.toLowerCase();
-  if (action === 'add') {
-    return 'Add Todos';
-  }
-  if (action === 'view') {
-    return 'View Todos';
-  }
-  if (action === 'mark_done') {
-    return 'Mark Todo Done';
+  const todoAction = normalizeTodoAction(args?.action) ?? getTodoActionFromToolIdentifier(toolName);
+  if (todoAction) {
+    return formatTodoActionLabel(todoAction);
   }
   return null;
 };
@@ -253,24 +253,6 @@ const formatCustomToolName = (toolName: string): string => {
     .join(' ');
 };
 
-const getExecutionMetadataSources = (
-  execution: ToolExecutionRecord | null | undefined,
-  pendingApproval?: SessionPausedAction | null
-): Array<Record<string, unknown>> => {
-  const executionRecord = execution as (ToolExecutionRecord & { _meta?: unknown }) | null | undefined;
-  const resultRecord =
-    execution?.result && typeof execution.result === 'object'
-      ? (execution.result as Record<string, unknown>)
-      : null;
-  return [
-    toRecord(execution?.metadata),
-    toRecord(executionRecord?._meta),
-    toRecord(resultRecord?._meta),
-    toRecord(pendingApproval?.tool?.metadata),
-    pendingApproval ? ({ ...(pendingApproval.appIcon ? { appIcon: pendingApproval.appIcon } : {}) } as Record<string, unknown>) : null,
-  ].filter((value): value is Record<string, unknown> => Boolean(value));
-};
-
 const resolveCustomToolDisplayName = (
   execution: ToolExecutionRecord | null | undefined,
   pendingApproval?: SessionPausedAction | null
@@ -304,27 +286,36 @@ export const buildExecutionFromPendingApprovalModel = (
     pendingToolRecord.metadata && typeof pendingToolRecord.metadata === 'object'
       ? (pendingToolRecord.metadata as Record<string, unknown>)
       : undefined;
+  const pendingTool = pendingApproval.tool;
   const pendingSessionId =
     normalizeOptionalString(pendingApproval.sessionId) ??
     normalizeOptionalString(pendingMetadata?.sessionId);
+  const resolvedId = normalizeOptionalString(pendingTool.presentation?.resolvedToolId);
+  const displayName = normalizeOptionalString(pendingTool.presentation?.displayName);
+  if (!resolvedId || !displayName) {
+    return null;
+  }
+  const presentation = pendingTool.presentation;
 
   return {
-    toolName: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
-    toolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
-    arguments: pendingApproval.tool.arguments ?? {},
+    id: pendingApproval.id,
+    toolName: pendingTool.name,
+    toolId: resolvedId,
+    presentation,
+    arguments: pendingTool.arguments ?? {},
     result: null,
+    isError: false,
+    filePath: pendingSessionId ?? '',
     metadata: {
       ...(pendingApproval.tool.metadata ?? {}),
       ...(pendingMetadata ?? {}),
-      ...(pendingApproval.tool.displayName ? { displayName: pendingApproval.tool.displayName } : {}),
-      ...(pendingApproval.appIcon ? { appIcon: pendingApproval.appIcon } : {}),
-      ...(pendingApproval.appId ? { appId: pendingApproval.appId } : {}),
-      ...(pendingApproval.tool.resolvedId ? { resolvedToolId: pendingApproval.tool.resolvedId } : {}),
-      agentId: pendingApproval.agentId,
       ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
+      agentId: pendingApproval.agentId,
     },
     _meta: pendingToolRecord._meta,
     timestamp: pendingApproval.createdAt,
+    approvalStatus: pendingApproval.status,
+    requiresApproval: true,
   } as unknown as ToolExecutionRecord;
 };
 
@@ -336,52 +327,65 @@ export const resolveToolPresentationModel = ({
   pendingApproval?: SessionPausedAction | null;
 }): ToolPresentationModel => {
   const normalizedExecution = execution ?? buildExecutionFromPendingApprovalModel(pendingApproval);
-  const executionMetadata = toRecord(normalizedExecution?.metadata);
+  const executionArgs = toRecord(normalizedExecution?.arguments);
+
   const rawToolName =
-    normalizePresentationToolName(executionMetadata?.resolvedToolId) ??
+    normalizePresentationToolName(normalizedExecution?.presentation?.resolvedToolId) ??
     normalizePresentationToolName(normalizedExecution?.toolId) ??
     normalizePresentationToolName(normalizedExecution?.toolName) ??
-    normalizePresentationToolName(pendingApproval?.tool?.resolvedId) ??
+    normalizePresentationToolName(pendingApproval?.tool?.presentation?.resolvedToolId) ??
     normalizePresentationToolName(pendingApproval?.tool?.name) ??
     'Tool';
-  const executionArgs = toRecord(normalizedExecution?.arguments);
-  const schemaActionPresentation = resolveSchemaActionPresentation(rawToolName, executionArgs);
-  const metadataSources = getExecutionMetadataSources(normalizedExecution, pendingApproval);
-  const todoActionLabel = resolveTodoActionLabel(rawToolName, executionArgs);
 
+  const schemaActionPresentation = resolveSchemaActionPresentation(rawToolName, executionArgs);
+  const todoActionLabel = resolveTodoActionLabel(rawToolName, executionArgs);
+  const customToolName = resolveCustomToolDisplayName(normalizedExecution, pendingApproval);
+  const basePresentation =
+    normalizedExecution?.presentation ??
+    pendingApproval?.tool?.presentation ??
+    createToolPresentation({
+      toolName: rawToolName,
+      resolvedToolId: rawToolName,
+      displayName: customToolName ?? rawToolName,
+      actionLabel: schemaActionPresentation?.actionLabel,
+      appIcon: schemaActionPresentation?.appIcon,
+    });
+
+  const ensuredExecution = normalizedExecution
+    ? {
+        ...normalizedExecution,
+        presentation: ensureToolExecutionPresentation(normalizedExecution, basePresentation),
+      }
+    : null;
+
+  const presentation = ensuredExecution?.presentation ?? basePresentation;
   const displayName =
     todoActionLabel ??
-    resolveCustomToolDisplayName(normalizedExecution, pendingApproval) ??
-    metadataSources
-      .map(source => normalizeOptionalString(source.displayName))
-      .find(Boolean) ??
-    pendingApproval?.tool?.displayName?.trim() ??
+    customToolName ??
+    presentation.displayName ??
     schemaActionPresentation?.displayName ??
     getToolSchema(rawToolName)?.displayName?.trim() ??
     rawToolName;
 
   const operationLabel =
     todoActionLabel ??
-    metadataSources
-      .map(source => normalizeOptionalString(source.actionLabel))
-      .find(Boolean) ??
+    presentation.actionLabel ??
     schemaActionPresentation?.actionLabel ??
     (() => {
       const action = normalizeOptionalString(executionArgs?.action);
       return action ? formatOperationLabel(action) : null;
     })();
+
   const actionTitle = operationLabel ?? displayName;
   const label = operationLabel ? actionTitle : displayName;
   const schemaRecord = toRecord(getToolSchema(rawToolName) as unknown);
   const icon =
-    normalizedExecution
-      ? resolveToolAppIcon(normalizedExecution, pendingApproval)
-      : normalizeOptionalString(pendingApproval?.appIcon) ??
-        metadataSources
-          .map(source => normalizeOptionalString(source.appIcon))
-          .find(Boolean) ??
+    ensuredExecution
+      ? resolveToolAppIcon(ensuredExecution, pendingApproval)
+      : presentation.appIcon ??
         schemaActionPresentation?.appIcon ??
         normalizeOptionalString(schemaRecord?.appIcon);
+
   const actionGlyph = isWaitSystemAction(rawToolName, executionArgs)
     ? '⏳'
     : isViewAction(rawToolName, executionArgs)
@@ -392,12 +396,12 @@ export const resolveToolPresentationModel = ({
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)
-    : normalizedExecution
-      ? resolveToolReason(normalizedExecution)
+    : ensuredExecution
+      ? resolveToolReason(ensuredExecution)
       : null;
 
   return {
-    execution: normalizedExecution,
+    execution: ensuredExecution,
     rawToolName,
     displayName,
     operationLabel,

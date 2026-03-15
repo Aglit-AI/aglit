@@ -21,7 +21,7 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { ToolPillDisplay } from './shared/ToolPillDisplay';
-import { buildExecuteToolsChildren } from './shared/executeToolsModel';
+import { buildExecuteToolsChildren, executeToolsChildRequiresApproval } from './shared/executeToolsModel';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import {
   type ToolPresentationModel,
@@ -73,6 +73,50 @@ interface ToolDetailDialogProps {
 type TabType = 'request' | 'response';
 
 const EMPTY_STREAMS: LiveStream[] = [];
+
+const hasNonDevRenderableResultContent = (
+  result: unknown,
+  isError: boolean
+): boolean => {
+  if (typeof result === 'string') {
+    return result.trim().length > 0;
+  }
+  if (!result || typeof result !== 'object') {
+    return false;
+  }
+  const record = result as Record<string, unknown>;
+  const content = record.content;
+  if (Array.isArray(content)) {
+    const hasText = content.some(
+      item =>
+        item &&
+        typeof item === 'object' &&
+        (item as Record<string, unknown>).type === 'text' &&
+        typeof (item as Record<string, unknown>).text === 'string' &&
+        ((item as Record<string, unknown>).text as string).trim().length > 0
+    );
+    if (hasText) {
+      return true;
+    }
+  }
+  if (!isError && record.isError !== true) {
+    return false;
+  }
+  if (typeof record.error === 'string' && record.error.trim().length > 0) {
+    return true;
+  }
+  if (Array.isArray(content)) {
+    return content.some(
+      item =>
+        item &&
+        typeof item === 'object' &&
+        (item as Record<string, unknown>).type === 'text' &&
+        typeof (item as Record<string, unknown>).text === 'string' &&
+        ((item as Record<string, unknown>).text as string).trim().length > 0
+    );
+  }
+  return false;
+};
 /**
  * Generate a help text that demonstrates how to invoke tools via IPC
  */
@@ -203,10 +247,16 @@ function ToolDetailDialogComponent({
               metadataRecord.sessionId.trim().length > 0
             ? metadataRecord.sessionId.trim()
             : null;
+      const pendingResolvedToolId =
+        typeof pendingApproval.tool.presentation?.resolvedToolId === 'string' &&
+        pendingApproval.tool.presentation.resolvedToolId.trim().length > 0
+          ? pendingApproval.tool.presentation.resolvedToolId.trim()
+          : pendingApproval.tool.name;
       return buildExecuteToolsChildren(
         {
           toolName: pendingApproval.tool.name,
-          toolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
+          toolId: pendingResolvedToolId,
+          presentation: pendingApproval.tool.presentation,
           arguments: pendingApproval.tool.arguments,
           metadata: {
             ...(pendingApproval.tool.metadata ?? {}),
@@ -221,10 +271,14 @@ function ToolDetailDialogComponent({
     }
     return [] as ToolExecutionRecord[];
   }, [execution, pendingApproval]);
-  const visibleExecuteToolsChildren = useMemo(
-    () => executeToolsChildren.filter(child => !isToolExecutionHiddenFromPill(child)),
-    [executeToolsChildren]
-  );
+  const visibleExecuteToolsChildren = useMemo(() => {
+    const nonHiddenChildren = executeToolsChildren.filter(child => !isToolExecutionHiddenFromPill(child));
+    if (!isApprovalMode) {
+      return nonHiddenChildren;
+    }
+    const approvalRequiredChildren = nonHiddenChildren.filter(executeToolsChildRequiresApproval);
+    return approvalRequiredChildren.length > 0 ? approvalRequiredChildren : nonHiddenChildren;
+  }, [executeToolsChildren, isApprovalMode]);
   const hasVisibleExecuteToolsChildren = visibleExecuteToolsChildren.length > 0;
   const isExecuteToolsBatch = visibleExecuteToolsChildren.length > 1;
   const [selectedExecuteToolsChildId, setSelectedExecuteToolsChildId] = useState<string | null>(
@@ -382,7 +436,6 @@ function ToolDetailDialogComponent({
     return null;
   }, [afterFrame?.path, resolveAssetUrl]);
 
-  const showFormattedRequest = previewExecution ? hasFormattedView(previewExecution) : false;
   const detailHasMeaningfulRequestContent = detailExecution
     ? hasMeaningfulFormattedRequest(detailExecution)
     : false;
@@ -402,22 +455,40 @@ function ToolDetailDialogComponent({
     () => generateCurlCommand(detailPresentation.rawToolName, detailToolArguments),
     [detailPresentation.rawToolName, detailToolArguments]
   );
+  const memoizedRequestArgsJson = useMemo(
+    () => (detailHasArguments ? JSON.stringify(detailToolArguments, null, 2) : null),
+    [detailHasArguments, detailToolArguments]
+  );
+  const responseExecution = useMemo(() => {
+    if (!hasVisibleExecuteToolsChildren) {
+      return execution;
+    }
+    if (selectedExecuteToolsChild?.result) {
+      return selectedExecuteToolsChild;
+    }
+    return execution;
+  }, [execution, hasVisibleExecuteToolsChildren, selectedExecuteToolsChild]);
+  const showFormattedResponse = responseExecution ? hasFormattedView(responseExecution) : false;
 
   // Extract result for JSON view
   const toolResult = useMemo(() => {
-    if (!execution?.result) return null;
-    const result = execution.result;
+    if (!responseExecution?.result) return null;
+    const result = responseExecution.result;
     if (typeof result === 'object' && result !== null) {
       return result;
     }
     return { value: result };
-  }, [execution?.result]);
+  }, [responseExecution?.result]);
 
-  const hasResult = Boolean(toolResult) && !isApprovalMode;
+  const responseIsError = Boolean(responseExecution?.isError ?? execution?.isError);
+  const hasResult =
+    !isApprovalMode &&
+    Boolean(toolResult) &&
+    (showFormattedResponse ||
+      developerModeEnabled ||
+      hasNonDevRenderableResultContent(responseExecution?.result, responseIsError));
   const hasRequestTab =
-    hasStreamPreview ||
-    detailHasRenderableRequestContent ||
-    (developerModeEnabled && detailHasArguments);
+    hasStreamPreview || detailHasRenderableRequestContent || (developerModeEnabled && detailHasArguments);
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
@@ -428,7 +499,7 @@ function ToolDetailDialogComponent({
     fallbackToolReason ??
     (!hasResult && !isApprovalMode
       ? 'Tool execution is in progress.'
-      : execution?.isError
+      : responseExecution?.isError
         ? 'The tool reported an error.'
         : 'Review the tool request and response.');
   const headerDescription = isApprovalMode
@@ -477,12 +548,18 @@ function ToolDetailDialogComponent({
       !formattedTabsReady.response &&
       activeTab === 'response' &&
       viewMode === 'formatted' &&
-      showFormattedRequest &&
-      execution
+      showFormattedResponse &&
+      responseExecution
     ) {
       setFormattedTabsReady(prev => ({ ...prev, response: true }));
     }
-  }, [formattedTabsReady.response, activeTab, viewMode, showFormattedRequest, execution]);
+  }, [
+    formattedTabsReady.response,
+    activeTab,
+    viewMode,
+    showFormattedResponse,
+    responseExecution,
+  ]);
 
   useEffect(() => {
     if (!allowStreamPreview && viewMode === 'stream') {
@@ -642,6 +719,8 @@ function ToolDetailDialogComponent({
             description={headerDescription}
             headerExtra={batchHeaderTabs}
             widthClassName="w-[min(92vw,40rem)]"
+            className="flex max-h-[82vh] flex-col"
+            bodyClassName="flex-1 min-h-0 overflow-hidden px-3 pb-3 pt-2"
             compact={true}
             uniformSurface={true}
             footer={
@@ -667,13 +746,13 @@ function ToolDetailDialogComponent({
               ) : null
             }
           >
-            <div className="flex max-h-[80vh] flex-col">
+            <div className="flex h-full min-h-0 flex-col">
               {hasDetailsPanel && (
-                <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-700/50 bg-slate-950/55">
+                <div className="mt-2 flex min-h-0 max-h-[50vh] flex-col overflow-hidden rounded-xl border border-slate-700/50 bg-slate-950/55">
                   {tabBar}
-                  <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+                  <div className="flex-1 min-h-0 overflow-hidden px-3 py-3">
                     {activeTab === 'request' && (
-                      <div>
+                      <div className="h-full min-h-0 overflow-y-auto pr-1">
                         {viewMode === 'stream' && hasStreamPreview ? (
                           <ToolLiveStreamPreview
                             frameSrc={beforeFrameSrc}
@@ -718,10 +797,12 @@ function ToolDetailDialogComponent({
                           <div className="text-[10px] text-slate-500">
                             {t('common.toolDetail.preparingPreview')}
                           </div>
-                        ) : developerModeEnabled && detailHasArguments ? (
-                          <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                            {detailCurlCommand}
-                          </pre>
+                        ) : detailHasArguments ? (
+                          developerModeEnabled ? (
+                            <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                              {memoizedRequestArgsJson ?? '{}'}
+                            </pre>
+                          ) : null
                         ) : (
                           <p className="text-[10px] text-slate-500 italic">
                             {t('common.toolDetail.noArguments')}
@@ -731,7 +812,11 @@ function ToolDetailDialogComponent({
                     )}
 
                     {activeTab === 'response' && hasResult ? (
-                      <div className={execution?.isError ? 'text-rose-300' : ''}>
+                      <div
+                        className={`h-full min-h-0 overflow-y-auto pr-1 ${
+                          execution?.isError ? 'text-rose-300' : ''
+                        }`}
+                      >
                         {viewMode === 'stream' && hasStreamPreview ? (
                           <ToolLiveStreamPreview
                             frameSrc={afterFrameSrc}
@@ -762,20 +847,26 @@ function ToolDetailDialogComponent({
                           <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
                             {memoizedResultJson ?? '{}'}
                           </pre>
-                        ) : showFormattedRequest && execution && formattedTabsReady.response ? (
+                        ) : showFormattedResponse &&
+                          responseExecution &&
+                          formattedTabsReady.response ? (
                           <FormattedToolRequestAndResponse
-                            execution={execution}
+                            execution={responseExecution}
                             showResponse={true}
                             liveStreams={liveStreams}
                             resolveStreamById={resolveStreamById}
                             hideStreamPreview
                           />
-                        ) : showFormattedRequest && execution ? (
+                        ) : showFormattedResponse && responseExecution ? (
                           <div className="text-[10px] text-slate-500">
                             {t('common.toolDetail.preparingPreview')}
                           </div>
                         ) : (
-                          <ResultContent execution={execution} result={toolResult} />
+                          <ResultContent
+                            execution={responseExecution ?? execution}
+                            result={toolResult}
+                            showRawJson={developerModeEnabled}
+                          />
                         )}
                       </div>
                     ) : null}
@@ -802,10 +893,12 @@ function ToolDetailDialogComponent({
 const ResultContent = memo(function ResultContent({
   execution,
   result,
+  showRawJson,
 }: {
   execution: ToolExecutionRecord | null;
   result: any;
-}): React.ReactElement {
+  showRawJson: boolean;
+}): React.ReactElement | null {
   const { t } = useTypedTranslation();
 
   // Try to extract text content from MCP-style result
@@ -841,18 +934,31 @@ const ResultContent = memo(function ResultContent({
         t('common.toolDetail.errorOccurred');
       return (
         <pre className="whitespace-pre-wrap text-[10px] font-mono text-rose-300 max-h-[35vh] overflow-auto leading-relaxed">
-          {typeof errorText === 'string' ? errorText : JSON.stringify(errorText, null, 2)}
+          {typeof errorText === 'string'
+            ? errorText
+            : showRawJson
+              ? JSON.stringify(errorText, null, 2)
+              : t('common.toolDetail.errorOccurred')}
         </pre>
       );
     }
   }
 
-  // Fallback to stringified result
-  const displayText = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+  // Fallback to stringified result in developer mode only.
+  if (typeof result === 'string') {
+    return (
+      <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+        {result}
+      </pre>
+    );
+  }
+  if (!showRawJson) {
+    return null;
+  }
 
   return (
     <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-      {displayText}
+      {JSON.stringify(result, null, 2)}
     </pre>
   );
 });

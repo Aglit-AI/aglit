@@ -38,7 +38,9 @@ export const useToolPillStoreModel = ({
       String(tool.toolId || tool.toolName || '')
     );
     const normalizedPendingToolId = normalizeToolIdentifier(
-      pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
+      pendingToolApproval?.tool?.presentation?.resolvedToolId ??
+        pendingToolApproval?.tool?.name ??
+        ''
     );
     const isPendingApproval = matchesPendingApproval(tool, pendingToolApproval);
     const usePendingBrowserContext =

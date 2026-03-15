@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { createToolPresentation } from '@aglit-ai/types';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import type {
   AvatarActionEvent,
@@ -662,12 +663,40 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           }
           // Fall back to tool_reason for other tools
           if (!reason) {
+            const toolMetadata =
+              detail.data?.metadata && typeof detail.data.metadata === 'object'
+                ? (detail.data.metadata as Record<string, unknown>)
+                : undefined;
             const toolExecution = {
+              id:
+                typeof detail.data?.id === 'string' && detail.data.id.trim().length > 0
+                  ? detail.data.id
+                  : `avatar-tool-${Date.now()}`,
               toolName,
-              displayName: detail.data?.displayName,
+              presentation: createToolPresentation({
+                toolName,
+                resolvedToolId:
+                  typeof toolMetadata?.resolvedToolId === 'string'
+                    ? toolMetadata.resolvedToolId
+                    : toolName,
+                displayName:
+                  typeof detail.data?.displayName === 'string'
+                    ? detail.data.displayName
+                    : toolName,
+                actionLabel:
+                  typeof toolMetadata?.actionLabel === 'string'
+                    ? toolMetadata.actionLabel
+                    : undefined,
+                appIcon:
+                  typeof toolMetadata?.appIcon === 'string' ? toolMetadata.appIcon : undefined,
+                appId: typeof toolMetadata?.appId === 'string' ? toolMetadata.appId : undefined,
+              }),
               arguments: args,
-              metadata: detail.data?.metadata,
+              metadata: toolMetadata,
               result: detail.data?.result,
+              isError: false,
+              timestamp: new Date(),
+              filePath: '',
             } as ToolExecutionRecord;
             reason =
               resolveToolReason(toolExecution) ||

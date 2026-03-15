@@ -14,10 +14,7 @@ import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
-import {
-  doesExecutionMatchPendingApproval,
-  resolveWebsiteDisplayContext,
-} from './shared/toolPresentationModel';
+import { doesExecutionMatchPendingApproval } from './shared/toolPresentationModel';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 import { resolveToolReason } from './utils/toolReason';
 
@@ -380,7 +377,9 @@ export const AssistantReasoningTimeline = memo(
           );
           const normalizedExecutionToolId = normalizeToolIdentifier(tool.toolName ?? '');
           const normalizedPendingToolId = normalizeToolIdentifier(
-            pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
+            pendingToolApproval?.tool?.presentation?.resolvedToolId ??
+              pendingToolApproval?.tool?.name ??
+              ''
           );
           const usePendingBrowserContext =
             normalizedExecutionToolId === 'p1_browser' &&
@@ -403,23 +402,13 @@ export const AssistantReasoningTimeline = memo(
             ) ??
             resolveStreamCandidate(args.streamId ?? args.tabId ?? args.windowId) ??
             findStreamByExecutionId(typeof tool.id === 'string' ? tool.id : null);
-          const streamWebsiteContext =
-            normalizedExecutionToolId === 'p1_browser'
-              ? resolveWebsiteDisplayContext(
-                  candidateStream?.tabName,
-                  candidateStream?.windowName,
-                  candidateStream?.appName
-                )
-              : null;
           const presentation = resolveToolPresentationModel({
             execution: tool,
             pendingApproval: pendingContextForDisplay,
           });
-          const fallbackToolDisplayName = presentation.displayName || tool.displayName || tool.toolName || 'Tool';
-          const baseToolDisplayName =
-            fallbackToolDisplayName.toLowerCase() === 'browser' && streamWebsiteContext?.displayName
-              ? streamWebsiteContext.displayName
-              : fallbackToolDisplayName;
+          const fallbackToolDisplayName =
+            presentation.displayName || tool.presentation?.displayName || tool.toolName || 'Tool';
+          const baseToolDisplayName = fallbackToolDisplayName;
           const operationLabel = presentation.operationLabel;
           const toolDisplayName = operationLabel
             ? `${baseToolDisplayName}: ${operationLabel}`
@@ -481,14 +470,10 @@ export const AssistantReasoningTimeline = memo(
             streamLabel:
               candidateStream?.windowName ??
               candidateStream?.appName ??
-              preview.metadataLabel ??
+              (typeof preview.metadataLabel === 'string' ? preview.metadataLabel : null) ??
               resolvedStreamId ??
               null,
-            streamIcon:
-              streamWebsiteContext?.faviconUrl ??
-              preview.streamIcon ??
-              candidateStream?.appIcon ??
-              null,
+            streamIcon: preview.streamIcon ?? candidateStream?.appIcon ?? null,
             annotation: matchedAnnotation,
             isError,
             timedOut,

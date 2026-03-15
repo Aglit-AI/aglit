@@ -4,6 +4,11 @@ import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it } from '@jest/globals';
 
+jest.mock('../../../../../utils/sessionAssetUtils', () => ({
+  resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
+    candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
+}));
+
 import { AddTodosRequest } from './AddTodosRequest';
 
 const renderRequest = async (element: ReactElement) => {
@@ -27,8 +32,7 @@ const renderRequest = async (element: ReactElement) => {
 };
 
 describe('AddTodosRequest', () => {
-  it('shows the reason and requested items', async () => {
-    // The request preview should surface the reason and item count.
+  it('shows the requested items and count', async () => {
     const { host, cleanup } = await renderRequest(
       <AddTodosRequest
         args={{
@@ -38,8 +42,8 @@ describe('AddTodosRequest', () => {
       />
     );
 
-    expect(host.textContent).toContain('Add Todos');
-    expect(host.textContent).toContain('UI: Add tasks');
+    expect(host.textContent).not.toContain('Add Todos');
+    expect(host.textContent).not.toContain('UI: Add tasks');
     expect(host.textContent).toContain('Count: 2');
     expect(host.textContent).toContain('Ship build');
     expect(host.textContent).toContain('Verify tests');
@@ -52,6 +56,22 @@ describe('AddTodosRequest', () => {
     const { host, cleanup } = await renderRequest(<AddTodosRequest args={{}} />);
 
     expect(host.textContent).toContain('Count: 0');
+
+    await cleanup();
+  });
+
+  it('falls back to single-item payloads', async () => {
+    const { host, cleanup } = await renderRequest(
+      <AddTodosRequest
+        args={{
+          action: 'add',
+          content: 'Follow up with design team',
+        }}
+      />
+    );
+
+    expect(host.textContent).toContain('Count: 1');
+    expect(host.textContent).toContain('Follow up with design team');
 
     await cleanup();
   });

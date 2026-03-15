@@ -6,6 +6,7 @@ import { ALWAYS_ENABLED_TOOL_IDS, getToolSchema } from '@aglit-ai/types';
 import type { MCPTool } from '../../../types/toolTypes';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { normalizeTodoAction } from '../shared/todoActions';
 
 interface UseToolSummaryArgs {
   executions: ToolExecutionRecord[];
@@ -121,14 +122,14 @@ export function useToolSummary({
       if (!(normalizedToolName === 'p1_todo' || normalizedToolName.startsWith('p1_todo_'))) {
         return null;
       }
-      const normalizedOperation = operation?.trim().toLowerCase() ?? '';
-      if (normalizedOperation === 'add') {
+      const todoAction = normalizeTodoAction(operation);
+      if (todoAction === 'add') {
         return 'Add Todos';
       }
-      if (normalizedOperation === 'view') {
+      if (todoAction === 'view') {
         return 'View Todos';
       }
-      if (normalizedOperation === 'mark_done') {
+      if (todoAction === 'mark_done') {
         return 'Mark Todo Done';
       }
       return fallbackDisplayName;

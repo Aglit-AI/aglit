@@ -15,6 +15,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   AVATAR_MODELS,
+  createToolPresentation,
   deriveStreamTitle,
   getAvatarModel,
   getToolSchema,
@@ -4602,7 +4603,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       console.log('[ChatDialog] Treating typed message as tool rejection', {
         sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
         approvalId: pendingApproval.id,
-        approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
+        approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.presentation?.resolvedToolId,
       });
       const followUpText = trimmedMessage;
       setMessage('');
@@ -6531,8 +6532,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null;
     const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
     const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
+    const resolvedToolId =
+      typeof effectivePendingApproval.tool.presentation?.resolvedToolId === 'string' &&
+      effectivePendingApproval.tool.presentation.resolvedToolId.trim().length > 0
+        ? effectivePendingApproval.tool.presentation.resolvedToolId.trim()
+        : null;
     const normalizedToolId = normalizeToolIdentifier(
-      effectivePendingApproval.tool.resolvedId ?? effectivePendingApproval.tool.name ?? ''
+      resolvedToolId ?? effectivePendingApproval.tool.name ?? ''
     );
     if (
       normalizedToolId === 'system_execute_tools_internal' ||
@@ -6574,7 +6580,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       approval_id: approvalId,
       tool_name:
         effectivePendingApproval?.tool?.name ??
-        effectivePendingApproval?.tool?.resolvedId ??
+        effectivePendingApproval?.tool?.presentation?.resolvedToolId ??
         undefined,
     });
   }, [effectivePendingApproval, shouldShowApprovalDialog, trackChatInteraction]);
@@ -6595,7 +6601,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? (approvalSource.tool.arguments as Record<string, any>)
         : {};
     const normalizedToolId = normalizeToolIdentifier(
-      approvalSource.tool?.resolvedId ?? approvalSource.tool?.name
+      approvalSource.tool?.presentation?.resolvedToolId ?? approvalSource.tool?.name
     );
     if (!normalizedToolId) {
       return null;
@@ -6696,7 +6702,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         approval_id: effectivePendingApproval.id,
         tool_name:
           effectivePendingApproval.tool?.name ??
-          effectivePendingApproval.tool?.resolvedId ??
+          effectivePendingApproval.tool?.presentation?.resolvedToolId ??
           undefined,
       });
     }
@@ -6716,7 +6722,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? (pendingTool.arguments as Record<string, any>)
         : null;
     if (!pendingArguments) return null;
-    const toolId = pendingTool?.resolvedId ?? pendingTool?.name ?? 'pending_tool';
+    const toolId = pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? 'pending_tool';
     const schema = typeof toolId === 'string' ? getToolSchema(toolId) : null;
     const schemaDisplayName =
       schema?.displayName && typeof schema.displayName === 'string'
@@ -6734,10 +6740,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           ? pendingMetadata.sessionId.trim()
           : null;
     const toolName = toolId;
+    const presentation =
+      pendingTool?.presentation ??
+      createToolPresentation({
+        toolName,
+        resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
+        displayName: schemaDisplayName ?? 'Tool',
+        actionLabel:
+          typeof pendingMetadata?.actionLabel === 'string' ? pendingMetadata.actionLabel : undefined,
+        appIcon: effectivePendingApproval?.appIcon,
+        appId: effectivePendingApproval?.appId,
+      });
     return {
       id: effectivePendingApproval.id,
       toolName,
-      displayName: pendingTool?.displayName ?? schemaDisplayName ?? 'Tool',
+      presentation,
       arguments: pendingArguments,
       result: null,
       isError: false,
@@ -6747,7 +6764,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ...(pendingMetadata ?? {}),
         ...(effectivePendingApproval?.agentId ? { agentId: effectivePendingApproval.agentId } : {}),
         ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
-        resolvedToolId: pendingTool?.resolvedId ?? pendingTool?.name ?? toolId,
+        resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
         ...(effectivePendingApproval?.appIcon ? { appIcon: effectivePendingApproval.appIcon } : {}),
         ...(effectivePendingApproval?.appId ? { appId: effectivePendingApproval.appId } : {}),
         ...(effectivePendingApproval?.appName ? { appName: effectivePendingApproval.appName } : {}),
@@ -6792,7 +6809,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             const approvalData = effectivePendingApproval;
             trackChatInteraction('chat_tool_approved', {
               approval_id: approvalId,
-              tool_name: approvalData.tool?.name ?? approvalData.tool?.resolvedId ?? undefined,
+              tool_name: approvalData.tool?.name ?? approvalData.tool?.presentation?.resolvedToolId ?? undefined,
             });
             // Close dialog immediately to prevent race conditions when new approvals arrive
             handleCloseApprovalDialog();
@@ -6808,7 +6825,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             const approvalData = effectivePendingApproval;
             trackChatInteraction('chat_tool_rejected', {
               approval_id: approvalData.id,
-              tool_name: approvalData.tool?.name ?? approvalData.tool?.resolvedId ?? undefined,
+              tool_name: approvalData.tool?.name ?? approvalData.tool?.presentation?.resolvedToolId ?? undefined,
             });
             handleCloseApprovalDialog();
             void requestToolRejection(approvalData.id, {

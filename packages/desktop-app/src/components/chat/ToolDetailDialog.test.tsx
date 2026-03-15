@@ -81,8 +81,11 @@ jest.mock('../../stores/toolPresentationStore', () => ({
       buildExecutionFromPendingApproval: (pendingApproval: any) =>
         pendingApproval?.tool
           ? {
-              toolName: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
-              toolId: pendingApproval.tool.resolvedId ?? pendingApproval.tool.name,
+              toolName:
+                pendingApproval.tool.presentation?.resolvedToolId ?? pendingApproval.tool.name,
+              toolId:
+                pendingApproval.tool.presentation?.resolvedToolId ?? pendingApproval.tool.name,
+              presentation: pendingApproval.tool.presentation,
               arguments: pendingApproval.tool.arguments ?? {},
               metadata: pendingApproval.tool.metadata ?? {},
               result: null,
@@ -407,6 +410,52 @@ describe('ToolDetailDialog', () => {
     );
 
     expect(host.textContent).toContain('ToolLiveStreamPreview');
+    await cleanup();
+  });
+
+  it('omits request tab when only raw request JSON is available and developer mode is disabled', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'tool-no-preview',
+            toolName: 'p1_unknown_tool',
+            displayName: 'Unknown Tool',
+            arguments: { foo: 'bar' },
+            result: null,
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    const requestTab = Array.from(host.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('Request')
+    );
+    expect(requestTab).toBeUndefined();
+    await cleanup();
+  });
+
+  it('omits response tab when only raw response JSON is available and developer mode is disabled', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'tool-no-response-preview',
+            toolName: 'p1_unknown_tool',
+            displayName: 'Unknown Tool',
+            arguments: {},
+            result: { foo: 'bar' },
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    const responseTab = Array.from(host.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('Response')
+    );
+    expect(responseTab).toBeUndefined();
     await cleanup();
   });
 });

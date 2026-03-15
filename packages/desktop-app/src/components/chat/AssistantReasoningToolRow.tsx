@@ -224,6 +224,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
                   toolIndex={entry.sourceToolIndex}
                   pendingToolApproval={pendingToolApproval}
                   isApproving={isChildApproving}
+                  executeToolsChildren={entry.executeToolsChildren}
                   onToolClick={onToolClick}
                   visualState={{ isError: row.isError, timedOut: row.timedOut }}
                 />
