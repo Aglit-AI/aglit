@@ -6,6 +6,19 @@ $defs:
       action:
         type: string
         const: search_paths
+        x_aglit_ai_action_presentation:
+          search_paths:
+            darwin:
+              actionLabel: Search Paths
+              resolvedToolId: p1_file
+              appIcon: /icons/finder-app-macos.png
+            win32:
+              actionLabel: Search Paths
+              resolvedToolId: p1_file
+              appIcon: /icons/file-explorer-windows.svg
+            default:
+              actionLabel: Search Paths
+              resolvedToolId: p1_file
       file_pattern:
         type: string
         description: Filename/path glob pattern such as `*linkedin*` or `*.test.ts`.

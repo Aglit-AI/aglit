@@ -157,6 +157,23 @@ type AttachmentIdentity = Partial<
 >;
 
 /**
+ * Canonical, strongly-typed presentation payload for tool UI rendering.
+ * Backend should populate this shape; UI should render from this shape directly.
+ */
+export interface ToolPresentation {
+  /** Canonical tool identifier (for example: p1_browser, custom_web_google) */
+  resolvedToolId: string;
+  /** Human-friendly display label for the tool (for example: Google, Photos) */
+  displayName: string;
+  /** Optional action label (for example: Type in Google, View Recent Photos) */
+  actionLabel?: string | null;
+  /** Optional icon source (data URI, asset path, or URL) */
+  appIcon?: string | null;
+  /** Optional application identifier (bundle id/app id) */
+  appId?: string | null;
+}
+
+/**
  * Represents a pending or recently resolved action that paused the session flow
  */
 export interface SessionPausedAction extends AttachmentIdentity {
@@ -169,8 +186,7 @@ export interface SessionPausedAction extends AttachmentIdentity {
   sessionId?: string; // Session that contains the paused action (may be absent for detached flows)
   tool?: {
     name: string; // Requested tool name (as emitted by the provider)
-    displayName?: string; // Human-friendly display name for the tool
-    resolvedId?: string | null; // Canonical tool identifier once resolved
+    presentation: ToolPresentation; // Canonical UI presentation payload
     arguments: Record<string, any>; // Tool arguments payload captured when paused
     metadata?: Record<string, any>; // Normalized preview metadata for paused tool rendering
   };
@@ -541,7 +557,7 @@ export interface ToolExecutionRecord {
   filePath: string; // Path to the JSON file
   duration?: number; // Execution time in milliseconds (if available)
   toolExecutionContext?: ToolExecutionContext; // Execution state context
-  displayName: string; // Human-friendly tool name for UI display
+  presentation: ToolPresentation; // Canonical UI presentation payload
   metadata?: Record<string, any>; // Additional metadata captured during execution
   fullToolData?: any; // Original tool-use payload for debugging/JSON view
   requiresApproval?: boolean; // Whether this tool requires user approval before execution

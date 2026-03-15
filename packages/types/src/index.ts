@@ -312,6 +312,7 @@ export type {
 
 // Session-based chat history types (includes todo types)
 export * from './session-chat-types';
+export * from './tool-presentation-types';
 
 // Live stream + interaction types
 export * from './stream-interaction-types';

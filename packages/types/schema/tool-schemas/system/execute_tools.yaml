@@ -73,14 +73,18 @@ $defs:
             - name
       waitForResults:
         type: boolean
-        description: Deprecated and ignored. execute_tools always returns immediately with ordered toolExecutionIds.
+        description: >-
+          Whether to wait for child completion before returning.
+          Defaults to true. Set to false for explicit fire-and-forget behavior.
       wait_for_results:
         type: boolean
-        description: Snake-case alias for waitForResults (deprecated and ignored).
+        description: Snake-case alias for waitForResults.
     description: >-
       Execute multiple independent tool calls in parallel.
       execute_tools validates each child before dispatch; if any child is malformed, the whole wrapper fails preflight and no child is launched.
-      On success, children are launched in parallel with batch approval bypass and execute_tools returns only ordered `toolExecutionIds` (no inlined child outputs).
+      On success, children are launched in parallel with batch approval bypass.
+      By default, execute_tools waits for child completion and returns ordered child results plus ordered `toolExecutionIds`.
+      If `waitForResults=false`, execute_tools returns immediately in fire-and-forget mode with ordered `toolExecutionIds`.
       Child `arguments` are the same argument shape used for direct singleton MCP tool calls.
       Example valid wrapper:
       `{"action":"execute_tools","calls":[{"name":"p1_file","arguments":{"action":"search_paths","file_pattern":"AGENTS.md"}},{"name":"p1_memory","arguments":{"action":"search","agentId":"root-agent","query":"repo setup notes"}}]}`.
@@ -98,6 +102,7 @@ $defs:
       mode:
         type: string
         enum:
+          - await_results
           - fire_and_forget
       toolExecutionIds:
         type: array
@@ -108,3 +113,36 @@ $defs:
         type: number
       errorCount:
         type: number
+      successCount:
+        type: number
+      failureCount:
+        type: number
+      results:
+        type: array
+        description: Ordered child execution results, aligned with the input calls array order.
+        items:
+          type: object
+          additionalProperties: true
+          properties:
+            index:
+              type: number
+            toolName:
+              type: string
+            requestedToolName:
+              type: string
+            toolExecutionId:
+              type: string
+            status:
+              type: string
+              enum:
+                - completed
+                - failed
+            isError:
+              type: boolean
+            error:
+              type: string
+            result:
+              type: object
+              additionalProperties: true
+      nextStep:
+        type: string

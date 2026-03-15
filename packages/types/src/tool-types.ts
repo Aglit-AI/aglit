@@ -29,6 +29,10 @@ export interface AglitToolRequestMeta extends RequestMeta {
   toolContext?: AgentToolContext;
   /** Parent custom tool ID for internal child-tool calls emitted by a running custom tool */
   internalCustomToolId?: string;
+  /** Internal marker for child calls dispatched by p1_system action=execute_tools */
+  executeToolsChildCall?: boolean;
+  /** Parent wrapper tool execution ID for execute_tools child calls */
+  executeToolsParentExecutionId?: string;
   /** Optional caller-supplied execution ID for deterministic tool-use tracking */
   requestedToolExecutionId?: string;
   /**
@@ -416,10 +420,6 @@ export function deriveToolIcon(toolName?: string | null): string | null {
   // File tools
   if (normalized.startsWith('p1_file_') || normalized.includes('file')) {
     return TOOL_ICON_FILE;
-  }
-
-  if (normalized === 'p1_photos' || normalized.startsWith('p1_photos_')) {
-    return TOOL_ICON_IMAGE;
   }
 
   // App tools (macOS native apps)
