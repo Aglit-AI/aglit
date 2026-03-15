@@ -2,61 +2,75 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 
-// Shared execute_tools pill model and child-deduping logic.
-const EXECUTE_TOOLS_MATCH_IGNORED_ARG_KEYS = new Set([
-  'x_aglit_ai_tool_reason',
-  'x_aglit_ai_approval_request',
-  'x_aglit_approval_request',
-  'browserProfileId',
-  'toolExecutionId',
-  'tool_execution_id',
-  '__executeToolsBatchApproved',
-  '__userInitiated',
-  '__customToolInvokeReadOnly',
-  // Preview/presentation-only fields may be injected on the real child execution
-  // even when the wrapper child shape was correct.
-  'sessionReadPath',
-  'sessionAssetUri',
-  'imagePath',
-  'thumbnailPath',
-  'latestFrameHostPath',
-  'localPath',
-  'appIcon',
-  'appId',
-  'displayName',
-  'resolvedToolId',
-  'actionLabel',
-  'desktopAppleBundleId',
-  'website',
-]);
-
-const normalizeExecuteToolsMatchValue = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(entry => normalizeExecuteToolsMatchValue(entry));
+const getNormalizedString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
   }
-  if (!value || typeof value !== 'object') {
-    return value;
-  }
-  const record = value as Record<string, unknown>;
-  return Object.fromEntries(
-    Object.entries(record)
-      .filter(([key, entryValue]) => {
-        if (EXECUTE_TOOLS_MATCH_IGNORED_ARG_KEYS.has(key)) {
-          return false;
-        }
-        return entryValue !== undefined;
-      })
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, entryValue]) => [key, normalizeExecuteToolsMatchValue(entryValue)])
-  );
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 };
 
-const buildExecuteToolsFingerprint = (tool: ToolExecutionRecord): string => {
-  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-  const normalizedArgs = normalizeExecuteToolsMatchValue(
-    tool.arguments && typeof tool.arguments === 'object' ? tool.arguments : {}
-  );
-  return `${normalizedToolId}::${JSON.stringify(normalizedArgs)}`;
+const getExecutionIdentifier = (
+  execution: ToolExecutionRecord | null | undefined
+): string | null => {
+  const id = getNormalizedString(execution?.id);
+  if (id) {
+    return id;
+  }
+  return getNormalizedString(execution?.toolUseId);
+};
+
+const getToolExecutionIdFromRecord = (record: Record<string, unknown> | null): string | null => {
+  if (!record) {
+    return null;
+  }
+  const callId = getNormalizedString(record.callId);
+  if (callId) {
+    return callId;
+  }
+  const camel = getNormalizedString(record.toolExecutionId);
+  if (camel) {
+    return camel;
+  }
+  return getNormalizedString(record.tool_execution_id);
+};
+
+const getWrapperResultChildrenByIndex = (
+  tool: ToolExecutionRecord
+): Map<number, Record<string, unknown>> => {
+  const resultRecord =
+    tool.result && typeof tool.result === 'object'
+      ? (tool.result as Record<string, unknown>)
+      : null;
+  if (!resultRecord) {
+    return new Map();
+  }
+  const resultMeta =
+    resultRecord._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+  const resultMetaResult =
+    resultMeta?.result && typeof resultMeta.result === 'object'
+      ? (resultMeta.result as Record<string, unknown>)
+      : null;
+  const childToolsSource = Array.isArray(resultMetaResult?.childTools)
+    ? resultMetaResult.childTools
+    : Array.isArray(resultRecord.childTools)
+      ? resultRecord.childTools
+      : [];
+  const byIndex = new Map<number, Record<string, unknown>>();
+  childToolsSource.forEach((entry, fallbackIndex) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return;
+    }
+    const record = entry as Record<string, unknown>;
+    const index =
+      typeof record.index === 'number' && Number.isInteger(record.index) && record.index >= 0
+        ? record.index
+        : fallbackIndex;
+    byIndex.set(index, record);
+  });
+  return byIndex;
 };
 
 export const resolveToolAction = (tool: ToolExecutionRecord): string => {
@@ -82,7 +96,7 @@ export const isSystemExecuteToolsTool = (tool: ToolExecutionRecord): boolean => 
     tool.arguments && typeof tool.arguments === 'object'
       ? (tool.arguments as Record<string, unknown>)
       : null;
-  const hasNestedTools = Array.isArray(argsRecord?.tools);
+  const hasNestedTools = Array.isArray(argsRecord?.calls) || Array.isArray(argsRecord?.tools);
 
   if (
     normalizedToolId === 'system_execute_tools_internal' ||
@@ -127,9 +141,28 @@ export const buildExecuteToolsChildren = (
     tool.arguments && typeof tool.arguments === 'object'
       ? (tool.arguments as Record<string, unknown>)
       : null;
-  const nestedTools = Array.isArray(toolArgs?.tools)
-    ? (toolArgs.tools as Array<Record<string, unknown>>)
+  const resultChildByIndex = getWrapperResultChildrenByIndex(tool);
+  const nestedToolsFromArgs = Array.isArray(toolArgs?.calls)
+    ? (toolArgs.calls as Array<Record<string, unknown>>)
+    : Array.isArray(toolArgs?.tools)
+      ? (toolArgs.tools as Array<Record<string, unknown>>)
     : [];
+  const nestedTools: Array<Record<string, unknown>> =
+    nestedToolsFromArgs.length > 0
+      ? nestedToolsFromArgs
+      : Array.from(resultChildByIndex.values()).map(entry => ({
+          ...(entry as Record<string, unknown>),
+          arguments:
+            entry.arguments && typeof entry.arguments === 'object'
+              ? (entry.arguments as Record<string, unknown>)
+              : entry.parameters && typeof entry.parameters === 'object'
+                ? (entry.parameters as Record<string, unknown>)
+                : {},
+          parameters:
+            entry.parameters && typeof entry.parameters === 'object'
+              ? (entry.parameters as Record<string, unknown>)
+              : {},
+        }));
   if (nestedTools.length === 0) {
     return [];
   }
@@ -148,10 +181,12 @@ export const buildExecuteToolsChildren = (
     typeof parentMetadata?.sessionId === 'string' && parentMetadata.sessionId.trim().length > 0
       ? parentMetadata.sessionId.trim()
       : null;
+  const parentExecutionId = getExecutionIdentifier(tool);
   const synthetic: ToolExecutionRecord[] = [];
 
   for (let nestedIdx = 0; nestedIdx < nestedTools.length; nestedIdx += 1) {
     const nested = nestedTools[nestedIdx];
+    const resultChild = resultChildByIndex.get(nestedIdx) ?? null;
     const nestedParameters =
       nested?.parameters && typeof nested.parameters === 'object'
         ? (nested.parameters as Record<string, unknown>)
@@ -161,17 +196,14 @@ export const buildExecuteToolsChildren = (
         ? (nested.arguments as Record<string, unknown>)
         : null;
     const nestedToolName =
-      typeof nested?.toolName === 'string' && nested.toolName.trim().length > 0
-        ? nested.toolName.trim()
-        : typeof nestedParameters?.toolName === 'string' && nestedParameters.toolName.trim().length > 0
-          ? nestedParameters.toolName.trim()
-          : typeof nested?.name === 'string' && nested.name.trim().length > 0
-            ? nested.name.trim()
-            : typeof nestedArguments?.toolName === 'string' && nestedArguments.toolName.trim().length > 0
-              ? nestedArguments.toolName.trim()
-              : typeof nestedArguments?.name === 'string' && nestedArguments.name.trim().length > 0
-                ? nestedArguments.name.trim()
-        : '';
+      getNormalizedString(nested?.name) ??
+      getNormalizedString(nested?.toolName) ??
+      getNormalizedString(nestedParameters?.toolName) ??
+      getNormalizedString(nestedArguments?.name) ??
+      getNormalizedString(nestedArguments?.toolName) ??
+      getNormalizedString(resultChild?.toolName) ??
+      getNormalizedString(resultChild?.name) ??
+      '';
     if (!nestedToolName) {
       continue;
     }
@@ -184,7 +216,8 @@ export const buildExecuteToolsChildren = (
           key !== 'parameters' &&
           key !== 'arguments' &&
           key !== 'toolExecutionId' &&
-          key !== 'tool_execution_id'
+          key !== 'tool_execution_id' &&
+          key !== 'callId'
       )
     );
     const nestedArgs = {
@@ -193,45 +226,57 @@ export const buildExecuteToolsChildren = (
       ...(nestedParameters ?? {}),
     };
     const nestedExecutionId =
-      typeof nested?.toolExecutionId === 'string' && nested.toolExecutionId.trim().length > 0
-        ? nested.toolExecutionId.trim()
+      typeof nested?.callId === 'string' && nested.callId.trim().length > 0
+        ? nested.callId.trim()
+        : typeof nested?.toolExecutionId === 'string' && nested.toolExecutionId.trim().length > 0
+          ? nested.toolExecutionId.trim()
         : typeof nested?.tool_execution_id === 'string' &&
             nested.tool_execution_id.trim().length > 0
           ? nested.tool_execution_id.trim()
+          : typeof nestedArguments?.callId === 'string' && nestedArguments.callId.trim().length > 0
+            ? nestedArguments.callId.trim()
+            : typeof nestedParameters?.callId === 'string' && nestedParameters.callId.trim().length > 0
+              ? nestedParameters.callId.trim()
           : typeof nestedParameters?.toolExecutionId === 'string' &&
               nestedParameters.toolExecutionId.trim().length > 0
             ? nestedParameters.toolExecutionId.trim()
             : typeof nestedArguments?.toolExecutionId === 'string' &&
                 nestedArguments.toolExecutionId.trim().length > 0
               ? nestedArguments.toolExecutionId.trim()
-          : null;
+              : getToolExecutionIdFromRecord(resultChild);
     const nestedDisplayName =
       typeof nested?.displayName === 'string' && nested.displayName.trim().length > 0
         ? nested.displayName.trim()
         : typeof nestedParameters?.displayName === 'string' &&
             nestedParameters.displayName.trim().length > 0
           ? nestedParameters.displayName.trim()
-        : nestedToolName;
+          : getNormalizedString(resultChild?.displayName) ?? nestedToolName;
     const nestedResolvedToolId =
       typeof nested?.resolvedToolId === 'string' && nested.resolvedToolId.trim().length > 0
         ? nested.resolvedToolId.trim()
         : typeof nestedParameters?.resolvedToolId === 'string' &&
             nestedParameters.resolvedToolId.trim().length > 0
           ? nestedParameters.resolvedToolId.trim()
-        : nestedToolName;
+          : getNormalizedString(resultChild?.resolvedToolId) ?? nestedToolName;
     const nestedActionLabel =
       typeof nested?.actionLabel === 'string' && nested.actionLabel.trim().length > 0
         ? nested.actionLabel.trim()
         : typeof nestedParameters?.actionLabel === 'string' &&
             nestedParameters.actionLabel.trim().length > 0
           ? nestedParameters.actionLabel.trim()
-        : null;
+          : getNormalizedString(resultChild?.actionLabel);
     const nestedAppIcon =
       typeof nested?.appIcon === 'string' && nested.appIcon.trim().length > 0
         ? nested.appIcon.trim()
         : typeof nestedParameters?.appIcon === 'string' && nestedParameters.appIcon.trim().length > 0
           ? nestedParameters.appIcon.trim()
-        : null;
+          : getNormalizedString(resultChild?.appIcon);
+    const nestedAppId =
+      typeof nested?.appId === 'string' && nested.appId.trim().length > 0
+        ? nested.appId.trim()
+        : typeof nestedParameters?.appId === 'string' && nestedParameters.appId.trim().length > 0
+          ? nestedParameters.appId.trim()
+          : getNormalizedString(resultChild?.appId);
 
     synthetic.push({
       id: `synthetic-execute-tools-${parentSeed}-${nestedIdx}-${nestedToolName}`,
@@ -242,7 +287,8 @@ export const buildExecuteToolsChildren = (
       metadata: {
         isExecuting: true,
         isSyntheticExecuteToolsChild: true,
-        parentExecutionId: typeof tool.id === 'string' ? tool.id : null,
+        parentExecutionId,
+        executeToolsParentExecutionId: parentExecutionId,
         nestedExecutionId,
         ...(parentAgentId ? { agentId: parentAgentId } : {}),
         ...(parentSessionId ? { sessionId: parentSessionId } : {}),
@@ -250,6 +296,7 @@ export const buildExecuteToolsChildren = (
         resolvedToolId: nestedResolvedToolId,
         ...(nestedActionLabel ? { actionLabel: nestedActionLabel } : {}),
         ...(nestedAppIcon ? { appIcon: nestedAppIcon } : {}),
+        ...(nestedAppId ? { appId: nestedAppId } : {}),
       } as Record<string, unknown>,
       toolExecutionContext: {
         status: 'executing',
@@ -273,19 +320,16 @@ export const findExecuteToolsChildMatch = (
     typeof metadata?.nestedExecutionId === 'string' && metadata.nestedExecutionId.trim().length > 0
       ? metadata.nestedExecutionId.trim()
       : null;
+  if (!nestedExecutionId) {
+    return null;
+  }
 
   return (
     allToolsForMatching.find(candidate => {
       if (!candidate || isSystemExecuteToolsTool(candidate)) {
         return false;
       }
-      if (
-        nestedExecutionId &&
-        (candidate.id === nestedExecutionId || candidate.toolUseId === nestedExecutionId)
-      ) {
-        return true;
-      }
-      return buildExecuteToolsFingerprint(candidate) === buildExecuteToolsFingerprint(childTool);
+      return candidate.id === nestedExecutionId || candidate.toolUseId === nestedExecutionId;
     }) ?? null
   );
 };
@@ -297,10 +341,15 @@ export const filterExecuteToolsChildExecutions = (
   if (tools.length <= 1) {
     return tools;
   }
-  const fingerprintsCoveredByBatch = new Set<string>();
+  const wrappedChildExecutionIds = new Set<string>();
+  const wrapperExecutionIds = new Set<string>();
   tools.forEach((tool, toolIdx) => {
     if (!isSystemExecuteToolsTool(tool)) {
       return;
+    }
+    const wrapperExecutionId = getExecutionIdentifier(tool);
+    if (wrapperExecutionId) {
+      wrapperExecutionIds.add(wrapperExecutionId);
     }
     const syntheticChildren = buildExecuteToolsChildren(
       tool,
@@ -308,16 +357,87 @@ export const filterExecuteToolsChildExecutions = (
       messageTimestamp ?? tool.timestamp ?? Date.now()
     );
     syntheticChildren.forEach(child => {
-      fingerprintsCoveredByBatch.add(buildExecuteToolsFingerprint(child));
+      const childMetadata =
+        child.metadata && typeof child.metadata === 'object'
+          ? (child.metadata as Record<string, unknown>)
+          : null;
+      const nestedExecutionId = getNormalizedString(childMetadata?.nestedExecutionId);
+      if (nestedExecutionId) {
+        wrappedChildExecutionIds.add(nestedExecutionId);
+      }
     });
   });
-  if (fingerprintsCoveredByBatch.size === 0) {
+  if (wrappedChildExecutionIds.size === 0 && wrapperExecutionIds.size === 0) {
     return tools;
   }
   return tools.filter(tool => {
     if (isSystemExecuteToolsTool(tool)) {
       return true;
     }
-    return !fingerprintsCoveredByBatch.has(buildExecuteToolsFingerprint(tool));
+    const executionId = getExecutionIdentifier(tool);
+    if (executionId && wrappedChildExecutionIds.has(executionId)) {
+      return false;
+    }
+    const metadata =
+      tool.metadata && typeof tool.metadata === 'object'
+        ? (tool.metadata as Record<string, unknown>)
+        : null;
+    const parentExecutionId =
+      getNormalizedString(metadata?.executeToolsParentExecutionId) ??
+      getNormalizedString(metadata?.parentExecutionId);
+    if (parentExecutionId && wrapperExecutionIds.has(parentExecutionId)) {
+      return false;
+    }
+    return true;
   });
+};
+
+export type ToolPillExecutionEntry = {
+  pillTool: ToolExecutionRecord;
+  sourceTool: ToolExecutionRecord;
+  sourceToolIndex: number;
+};
+
+type BuildToolPillExecutionsOptions = {
+  hideFromPill?: (tool: ToolExecutionRecord) => boolean;
+};
+
+export const buildToolPillExecutions = (
+  tools: ToolExecutionRecord[],
+  messageTimestamp: Date | string | number,
+  options?: BuildToolPillExecutionsOptions
+): ToolPillExecutionEntry[] => {
+  const entries: ToolPillExecutionEntry[] = [];
+
+  tools.forEach((tool, toolIdx) => {
+    if (!tool) {
+      return;
+    }
+
+    if (isSystemExecuteToolsTool(tool)) {
+      const visibleChildren = buildExecuteToolsChildren(tool, toolIdx, messageTimestamp).filter(
+        child => !options?.hideFromPill?.(child)
+      );
+      visibleChildren.forEach(child => {
+        entries.push({
+          pillTool: child,
+          sourceTool: tool,
+          sourceToolIndex: toolIdx,
+        });
+      });
+      return;
+    }
+
+    if (options?.hideFromPill?.(tool)) {
+      return;
+    }
+
+    entries.push({
+      pillTool: tool,
+      sourceTool: tool,
+      sourceToolIndex: toolIdx,
+    });
+  });
+
+  return entries;
 };

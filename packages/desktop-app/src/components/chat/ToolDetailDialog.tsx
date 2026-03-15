@@ -62,6 +62,12 @@ interface ToolDetailDialogProps {
   resolveStreamById?: (streamId: string) => LiveStream | null;
   /** Callback when "View live stream" is clicked - receives streamId and optional frameTimestamp */
   onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
+  /** Optional initial tab override for visual previews/tests */
+  initialTab?: TabType;
+  /** Optional flag to skip deferred formatted tab mounting for static renders */
+  forceFormattedTabsReady?: boolean;
+  /** Optional: render inline instead of using a portal (useful for visual previews/tests) */
+  renderInline?: boolean;
 }
 
 type TabType = 'request' | 'response';
@@ -117,17 +123,20 @@ function ToolDetailDialogComponent({
   resolveAssetUrl,
   liveStreams = EMPTY_STREAMS,
   resolveStreamById,
+  initialTab = 'request',
+  forceFormattedTabsReady = false,
+  renderInline = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const { t } = useTypedTranslation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
-  const [activeTab, setActiveTab] = useState<TabType>('request');
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
   const [formattedTabsReady, setFormattedTabsReady] = useState<{
     request: boolean;
     response: boolean;
   }>({
-    request: false,
-    response: false,
+    request: forceFormattedTabsReady,
+    response: forceFormattedTabsReady,
   });
 
   // Determine if we're showing an approval or a completed execution
@@ -183,6 +192,17 @@ function ToolDetailDialogComponent({
       );
     }
     if (pendingApproval?.tool) {
+      const metadataRecord =
+        pendingApproval.tool.metadata && typeof pendingApproval.tool.metadata === 'object'
+          ? (pendingApproval.tool.metadata as Record<string, unknown>)
+          : null;
+      const pendingSessionId =
+        typeof pendingApproval.sessionId === 'string' && pendingApproval.sessionId.trim().length > 0
+          ? pendingApproval.sessionId.trim()
+          : typeof metadataRecord?.sessionId === 'string' &&
+              metadataRecord.sessionId.trim().length > 0
+            ? metadataRecord.sessionId.trim()
+            : null;
       return buildExecuteToolsChildren(
         {
           toolName: pendingApproval.tool.name,
@@ -191,7 +211,7 @@ function ToolDetailDialogComponent({
           metadata: {
             ...(pendingApproval.tool.metadata ?? {}),
             agentId: pendingApproval.agentId,
-            sessionId: pendingApproval.sessionId ?? null,
+            ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
           },
           timestamp: pendingApproval.createdAt,
         } as unknown as ToolExecutionRecord,
@@ -368,6 +388,16 @@ function ToolDetailDialogComponent({
     : false;
   const detailToolArguments = detailExecution?.arguments || {};
   const detailHasArguments = Object.keys(detailToolArguments).length > 0;
+  const previewExecutionArgs =
+    previewExecution?.arguments && typeof previewExecution.arguments === 'object'
+      ? (previewExecution.arguments as Record<string, unknown>)
+      : null;
+  const isExecuteToolsDialog =
+    (typeof previewExecutionArgs?.action === 'string' &&
+      previewExecutionArgs.action.trim().toLowerCase() === 'execute_tools') ||
+    hasVisibleExecuteToolsChildren;
+  const detailHasRenderableRequestContent =
+    isExecuteToolsDialog && !detailHasArguments ? false : detailHasMeaningfulRequestContent;
   const detailCurlCommand = useMemo(
     () => generateCurlCommand(detailPresentation.rawToolName, detailToolArguments),
     [detailPresentation.rawToolName, detailToolArguments]
@@ -385,9 +415,8 @@ function ToolDetailDialogComponent({
 
   const hasResult = Boolean(toolResult) && !isApprovalMode;
   const hasRequestTab =
-    isExecuteToolsBatch ||
     hasStreamPreview ||
-    detailHasMeaningfulRequestContent ||
+    detailHasRenderableRequestContent ||
     (developerModeEnabled && detailHasArguments);
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
@@ -430,7 +459,7 @@ function ToolDetailDialogComponent({
       !formattedTabsReady.request &&
       activeTab === 'request' &&
       viewMode === 'formatted' &&
-      detailHasMeaningfulRequestContent &&
+      detailHasRenderableRequestContent &&
       detailExecution
     ) {
       setFormattedTabsReady(prev => ({ ...prev, request: true }));
@@ -439,7 +468,7 @@ function ToolDetailDialogComponent({
     formattedTabsReady.request,
     activeTab,
     viewMode,
-    detailHasMeaningfulRequestContent,
+    detailHasRenderableRequestContent,
     detailExecution,
   ]);
 
@@ -558,12 +587,13 @@ function ToolDetailDialogComponent({
       </div>
     </div>
   );
+  const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
   const headerTitle = (
     <span className="inline-flex items-center gap-2">
-      {previewExecution ? (
+      {headerToolExecution ? (
         <ToolPillDisplay
-          tool={previewExecution}
-          pendingToolApproval={pendingApproval}
+          tool={headerToolExecution}
+          pendingToolApproval={isExecuteToolsBatch ? null : pendingApproval}
           executeToolsChildren={visibleExecuteToolsChildren}
           maxLabelLength={96}
         />
@@ -595,7 +625,7 @@ function ToolDetailDialogComponent({
     </div>
   ) : null;
 
-  return ReactDOM.createPortal(
+  const dialogContent = (
     <div className="fixed inset-0 z-[100015]">
       <button
         type="button"
@@ -674,7 +704,7 @@ function ToolDetailDialogComponent({
                           <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
                             {detailCurlCommand}
                           </pre>
-                        ) : detailHasMeaningfulRequestContent &&
+                        ) : detailHasRenderableRequestContent &&
                           detailExecution &&
                           formattedTabsReady.request ? (
                           <FormattedToolRequestAndResponse
@@ -684,7 +714,7 @@ function ToolDetailDialogComponent({
                             resolveStreamById={resolveStreamById}
                             hideStreamPreview
                           />
-                        ) : detailHasMeaningfulRequestContent && detailExecution ? (
+                        ) : detailHasRenderableRequestContent && detailExecution ? (
                           <div className="text-[10px] text-slate-500">
                             {t('common.toolDetail.preparingPreview')}
                           </div>
@@ -756,9 +786,13 @@ function ToolDetailDialogComponent({
           </AnchoredDialog>
         </div>
       </div>
-    </div>,
-    document.body
+    </div>
   );
+
+  if (renderInline) {
+    return dialogContent;
+  }
+  return ReactDOM.createPortal(dialogContent, document.body);
 }
 
 /**

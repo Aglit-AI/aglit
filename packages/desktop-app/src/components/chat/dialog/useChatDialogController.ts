@@ -1006,7 +1006,7 @@ const isExecuteToolsWrapper = (
 ): boolean => {
   const normalizedTool = normalizeToolIdentifier(toolNameOrId ?? '');
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
-  const hasNestedTools = Array.isArray(args?.tools);
+  const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
   if (normalizedTool === 'system_execute_tools_internal' || normalizedTool === 'p1_system_execute_tools') {
     return action === 'execute_tools' || hasNestedTools;
   }
@@ -1047,6 +1047,191 @@ const isExecuteToolsPendingExecution = (execution: ToolExecutionRecord): boolean
   return isExecuteToolsWrapper(toolNameOrId, args);
 };
 
+const buildExecuteToolsPendingArguments = (
+  execution: ToolExecutionRecord,
+  toolName: string | null | undefined
+): Record<string, any> => {
+  const baseArgs =
+    execution.arguments && typeof execution.arguments === 'object'
+      ? ({ ...(execution.arguments as Record<string, any>) } as Record<string, any>)
+      : {};
+  if (!isExecuteToolsWrapper(toolName, baseArgs)) {
+    return baseArgs;
+  }
+
+  const resultRecord =
+    execution.result && typeof execution.result === 'object'
+      ? (execution.result as Record<string, unknown>)
+      : null;
+  const resultMeta =
+    resultRecord?._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+  const resultMetaResult =
+    resultMeta?.result && typeof resultMeta.result === 'object'
+      ? (resultMeta.result as Record<string, unknown>)
+      : null;
+  const childToolsSource = Array.isArray(resultMetaResult?.childTools)
+    ? resultMetaResult.childTools
+    : Array.isArray(resultRecord?.childTools)
+      ? resultRecord.childTools
+      : [];
+  if (childToolsSource.length === 0) {
+    return baseArgs;
+  }
+
+  const resultChildren = childToolsSource
+    .map(entry => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        return null;
+      }
+      const record = entry as Record<string, unknown>;
+      const childToolName =
+        typeof record.toolName === 'string' && record.toolName.trim().length > 0
+          ? record.toolName.trim()
+          : typeof record.name === 'string' && record.name.trim().length > 0
+            ? record.name.trim()
+          : null;
+      if (!childToolName) {
+        return null;
+      }
+      const childToolExecutionId =
+        typeof record.toolExecutionId === 'string' && record.toolExecutionId.trim().length > 0
+          ? record.toolExecutionId.trim()
+          : typeof record.callId === 'string' && record.callId.trim().length > 0
+            ? record.callId.trim()
+          : null;
+      return {
+        toolName: childToolName,
+        toolExecutionId: childToolExecutionId,
+        displayName:
+          typeof record.displayName === 'string' && record.displayName.trim().length > 0
+            ? record.displayName.trim()
+            : null,
+        resolvedToolId:
+          typeof record.resolvedToolId === 'string' && record.resolvedToolId.trim().length > 0
+            ? record.resolvedToolId.trim()
+            : null,
+        actionLabel:
+          typeof record.actionLabel === 'string' && record.actionLabel.trim().length > 0
+            ? record.actionLabel.trim()
+            : null,
+        appIcon:
+          typeof record.appIcon === 'string' && record.appIcon.trim().length > 0
+            ? record.appIcon.trim()
+            : null,
+        appId:
+          typeof record.appId === 'string' && record.appId.trim().length > 0
+            ? record.appId.trim()
+            : null,
+        approvalRequest:
+          typeof record.x_aglit_ai_approval_request === 'string' &&
+          record.x_aglit_ai_approval_request.trim().length > 0
+            ? record.x_aglit_ai_approval_request.trim()
+            : null,
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  if (resultChildren.length === 0) {
+    return baseArgs;
+  }
+
+  const existingCalls = Array.isArray(baseArgs.calls)
+    ? [...(baseArgs.calls as Array<Record<string, unknown>>)]
+    : Array.isArray(baseArgs.tools)
+      ? [...(baseArgs.tools as Array<Record<string, unknown>>)]
+    : [];
+  const mergedCount = Math.max(existingCalls.length, resultChildren.length);
+  const mergedCalls = Array.from({ length: mergedCount }, (_, index) => {
+    const child = resultChildren[index] ?? null;
+    const existing =
+      existingCalls[index] && typeof existingCalls[index] === 'object'
+        ? { ...(existingCalls[index] as Record<string, unknown>) }
+        : {};
+    const existingArgs =
+      existing.arguments && typeof existing.arguments === 'object'
+        ? { ...(existing.arguments as Record<string, unknown>) }
+        : existing.parameters && typeof existing.parameters === 'object'
+          ? { ...(existing.parameters as Record<string, unknown>) }
+        : {};
+
+    const hasTopLevelApproval =
+      typeof existing.x_aglit_ai_approval_request === 'string' &&
+      existing.x_aglit_ai_approval_request.trim().length > 0;
+    const hasArgumentsApproval =
+      typeof existingArgs.x_aglit_ai_approval_request === 'string' &&
+      existingArgs.x_aglit_ai_approval_request.trim().length > 0;
+
+    if (!child) {
+      return {
+        ...existing,
+        arguments: existingArgs,
+      };
+    }
+
+    return {
+      ...existing,
+      name:
+        (typeof existing.name === 'string' && existing.name.trim().length > 0
+          ? existing.name.trim()
+          : typeof existing.toolName === 'string' && existing.toolName.trim().length > 0
+            ? existing.toolName.trim()
+          : child.toolName) ?? child.toolName,
+      ...(child.toolExecutionId &&
+      !(
+        typeof existing.callId === 'string' && existing.callId.trim().length > 0
+      )
+        ? { callId: child.toolExecutionId }
+        : {}),
+      ...(child.displayName &&
+      !(
+        typeof existing.displayName === 'string' && existing.displayName.trim().length > 0
+      )
+        ? { displayName: child.displayName }
+        : {}),
+      ...(child.resolvedToolId &&
+      !(
+        typeof existing.resolvedToolId === 'string' && existing.resolvedToolId.trim().length > 0
+      )
+        ? { resolvedToolId: child.resolvedToolId }
+        : {}),
+      ...(child.actionLabel &&
+      !(
+        typeof existing.actionLabel === 'string' && existing.actionLabel.trim().length > 0
+      )
+        ? { actionLabel: child.actionLabel }
+        : {}),
+      ...(child.appIcon &&
+      !(
+        typeof existing.appIcon === 'string' && existing.appIcon.trim().length > 0
+      )
+        ? { appIcon: child.appIcon }
+        : {}),
+      ...(child.appId &&
+      !(
+        typeof existing.appId === 'string' && existing.appId.trim().length > 0
+      )
+        ? { appId: child.appId }
+        : {}),
+      ...(child.approvalRequest && !hasTopLevelApproval && !hasArgumentsApproval
+        ? { x_aglit_ai_approval_request: child.approvalRequest }
+        : {}),
+      arguments: existingArgs,
+    };
+  });
+
+  const nextArgs: Record<string, any> = {
+    ...baseArgs,
+    action:
+      typeof baseArgs.action === 'string' && baseArgs.action.trim().length > 0
+        ? baseArgs.action
+        : 'execute_tools',
+    calls: mergedCalls,
+  };
+  delete nextArgs.tools;
+  return nextArgs;
+};
+
 const buildPausedActionFromPendingExecution = ({
   execution,
   agentId,
@@ -1065,10 +1250,6 @@ const buildPausedActionFromPendingExecution = ({
     typeof execution.result === 'string' && execution.result.trim().length > 0
       ? execution.result.trim()
       : undefined;
-  const approvalRequest =
-    typeof execution.arguments?.x_aglit_ai_approval_request === 'string'
-      ? execution.arguments.x_aglit_ai_approval_request
-      : undefined;
   const resolvedToolId =
     typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
       ? metadata.resolvedToolId.trim()
@@ -1077,6 +1258,11 @@ const buildPausedActionFromPendingExecution = ({
     typeof execution.toolName === 'string' && execution.toolName.trim().length > 0
       ? execution.toolName.trim()
       : resolvedToolId || 'tool';
+  const pendingArguments = buildExecuteToolsPendingArguments(execution, toolName);
+  const approvalRequest =
+    typeof pendingArguments?.x_aglit_ai_approval_request === 'string'
+      ? pendingArguments.x_aglit_ai_approval_request
+      : undefined;
 
   return {
     id: execution.id,
@@ -1092,10 +1278,7 @@ const buildPausedActionFromPendingExecution = ({
           ? execution.displayName.trim()
           : toolName,
       resolvedId: resolvedToolId,
-      arguments:
-        execution.arguments && typeof execution.arguments === 'object'
-          ? (execution.arguments as Record<string, any>)
-          : {},
+      arguments: pendingArguments,
     },
     streamId:
       typeof metadata.streamId === 'string' && metadata.streamId.trim().length > 0

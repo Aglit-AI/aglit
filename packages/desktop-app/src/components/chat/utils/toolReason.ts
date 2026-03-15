@@ -225,7 +225,11 @@ export const resolveParallelToolReasonSummariesFromArgs = (
     return [];
   }
 
-  const childTools = Array.isArray(toolArguments.tools) ? toolArguments.tools : [];
+  const childTools = Array.isArray(toolArguments.calls)
+    ? toolArguments.calls
+    : Array.isArray(toolArguments.tools)
+      ? toolArguments.tools
+      : [];
   return childTools
     .map(tool => {
       const toolRecord = toRecord(tool);
@@ -233,9 +237,13 @@ export const resolveParallelToolReasonSummariesFromArgs = (
         return null;
       }
 
-      const parameters = toRecord(toolRecord.parameters) ?? {};
+      const parameters = toRecord(toolRecord.arguments) ?? toRecord(toolRecord.parameters) ?? {};
       const childToolName =
-        toNonEmptyString(toolRecord.toolName) ?? toNonEmptyString(parameters.toolName) ?? 'tool';
+        toNonEmptyString(toolRecord.name) ??
+        toNonEmptyString(toolRecord.toolName) ??
+        toNonEmptyString(parameters.name) ??
+        toNonEmptyString(parameters.toolName) ??
+        'tool';
       const reason =
         extractReasonFromRecord(toolRecord) ??
         extractReasonFromRecord(parameters) ??

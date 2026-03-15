@@ -6520,9 +6520,41 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   );
 
+  const pendingApprovalIsExecuteToolsBatch = (() => {
+    if (!effectivePendingApproval?.tool) {
+      return false;
+    }
+    const args =
+      effectivePendingApproval.tool.arguments &&
+      typeof effectivePendingApproval.tool.arguments === 'object'
+        ? (effectivePendingApproval.tool.arguments as Record<string, unknown>)
+        : null;
+    const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+    const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
+    const normalizedToolId = normalizeToolIdentifier(
+      effectivePendingApproval.tool.resolvedId ?? effectivePendingApproval.tool.name ?? ''
+    );
+    if (
+      normalizedToolId === 'system_execute_tools_internal' ||
+      normalizedToolId === 'p1_system_execute_tools'
+    ) {
+      return action === 'execute_tools' || hasNestedTools;
+    }
+    if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
+      const suffixAction = normalizedToolId.startsWith('p1_system_')
+        ? normalizedToolId.slice('p1_system_'.length)
+        : '';
+      const effectiveAction = action || suffixAction;
+      return effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools);
+    }
+    return false;
+  })();
+
   const shouldShowApprovalDialog = Boolean(
     effectivePendingApproval &&
-    (effectivePendingApproval.type === 'permission' || !autoApproveTools) &&
+    (effectivePendingApproval.type === 'permission' ||
+      pendingApprovalIsExecuteToolsBatch ||
+      !autoApproveTools) &&
     dismissedApprovalId !== effectivePendingApprovalId &&
     (!isVoiceMode || showAvatarApprovalDialog) &&
     // Don't show in main app when overlay is active - overlay handles approvals
@@ -6690,6 +6722,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       schema?.displayName && typeof schema.displayName === 'string'
         ? schema.displayName.trim()
         : null;
+    const pendingMetadata =
+      pendingTool?.metadata && typeof pendingTool.metadata === 'object'
+        ? (pendingTool.metadata as Record<string, unknown>)
+        : null;
+    const pendingSessionId =
+      typeof effectivePendingApproval.sessionId === 'string' &&
+      effectivePendingApproval.sessionId.trim().length > 0
+        ? effectivePendingApproval.sessionId.trim()
+        : typeof pendingMetadata?.sessionId === 'string' && pendingMetadata.sessionId.trim().length > 0
+          ? pendingMetadata.sessionId.trim()
+          : null;
     const toolName = toolId;
     return {
       id: effectivePendingApproval.id,
@@ -6701,9 +6744,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       timestamp: effectivePendingApproval.createdAt,
       filePath: '',
       metadata: {
-        ...(pendingTool?.metadata && typeof pendingTool.metadata === 'object'
-          ? (pendingTool.metadata as Record<string, unknown>)
-          : {}),
+        ...(pendingMetadata ?? {}),
+        ...(effectivePendingApproval?.agentId ? { agentId: effectivePendingApproval.agentId } : {}),
+        ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
         resolvedToolId: pendingTool?.resolvedId ?? pendingTool?.name ?? toolId,
         ...(effectivePendingApproval?.appIcon ? { appIcon: effectivePendingApproval.appIcon } : {}),
         ...(effectivePendingApproval?.appId ? { appId: effectivePendingApproval.appId } : {}),

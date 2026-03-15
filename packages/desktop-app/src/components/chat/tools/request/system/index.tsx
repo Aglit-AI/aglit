@@ -221,15 +221,28 @@ ExecuteToolRequest.displayName = 'ExecuteToolRequest';
 // p1_system action: execute_tools
 export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
-  const tools = args.tools as unknown[] | undefined;
-  const count = Array.isArray(tools) ? tools.length : 0;
+  const calls = Array.isArray(args.calls)
+    ? (args.calls as unknown[])
+    : Array.isArray(args.tools)
+      ? (args.tools as unknown[])
+      : [];
+  const count = calls.length;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
-  const toolNames = Array.isArray(tools)
-    ? tools
-        .map(tool => (tool && typeof tool === 'object' ? (tool as Record<string, unknown>) : null))
-        .map(tool => (tool && typeof tool.toolName === 'string' ? tool.toolName : null))
-        .filter((name): name is string => Boolean(name))
-    : [];
+  const toolNames = calls
+    .map(tool => (tool && typeof tool === 'object' ? (tool as Record<string, unknown>) : null))
+    .map(tool => {
+      if (!tool) {
+        return null;
+      }
+      if (typeof tool.name === 'string' && tool.name.trim().length > 0) {
+        return tool.name.trim();
+      }
+      if (typeof tool.toolName === 'string' && tool.toolName.trim().length > 0) {
+        return tool.toolName.trim();
+      }
+      return null;
+    })
+    .filter((name): name is string => Boolean(name));
   return (
     <div className="space-y-2 rounded border border-blue-900/50 bg-blue-950/20 p-2">
       <RequestHeader title={t('toolRequest.executeTools', { count })} reason={reason} />

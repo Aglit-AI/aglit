@@ -1,0 +1,75 @@
+import React from 'react';
+
+import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+
+import { useToolPresentationStore, type ToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
+
+export type UseToolPillStoreModelParams = {
+  tool: ToolExecutionRecord;
+  pendingToolApproval?: SessionPausedAction | null;
+  executeToolsChildren?: ToolExecutionRecord[];
+};
+
+export type ToolPillBatchIconItem = {
+  key: string;
+  presentation: Pick<ToolPresentationModel, 'glyph' | 'icon'>;
+};
+
+export type ToolPillStoreModel = {
+  primaryTool: ToolExecutionRecord;
+  presentation: ToolPresentationModel;
+  executeToolsChildren: ToolExecutionRecord[];
+  isExecuteToolsGroup: boolean;
+  isPendingApproval: boolean;
+  batchIconItems: ToolPillBatchIconItem[];
+};
+
+export const useToolPillStoreModel = ({
+  tool,
+  pendingToolApproval,
+  executeToolsChildren = [],
+}: UseToolPillStoreModelParams): ToolPillStoreModel => {
+  const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
+  const matchesPendingApproval = useToolPresentationStore(state => state.matchesPendingApproval);
+
+  return React.useMemo(() => {
+    const normalizedExecutionToolId = normalizeToolIdentifier(
+      String(tool.toolId || tool.toolName || '')
+    );
+    const normalizedPendingToolId = normalizeToolIdentifier(
+      pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
+    );
+    const isPendingApproval = matchesPendingApproval(tool, pendingToolApproval);
+    const usePendingBrowserContext =
+      normalizedExecutionToolId === 'p1_browser' &&
+      normalizedPendingToolId === 'p1_browser' &&
+      pendingToolApproval?.status === 'pending';
+    const pendingContextForDisplay =
+      isPendingApproval || usePendingBrowserContext ? (pendingToolApproval ?? null) : null;
+
+    const singleVisibleExecuteToolsChild =
+      executeToolsChildren.length === 1 ? executeToolsChildren[0] : null;
+    const primaryTool = singleVisibleExecuteToolsChild ?? tool;
+    const presentation = resolvePresentation({
+      execution: primaryTool,
+      pendingApproval: singleVisibleExecuteToolsChild ? null : pendingContextForDisplay,
+    });
+    const isExecuteToolsGroup = executeToolsChildren.length > 1;
+    const batchIconItems = isExecuteToolsGroup
+      ? executeToolsChildren.map((childTool, childIdx) => ({
+          key: `${tool.toolUseId || tool.id || tool.toolName || 'tool'}-${childTool.id || childTool.toolName || childIdx}-${childIdx}`,
+          presentation: resolvePresentation({ execution: childTool }),
+        }))
+      : [];
+
+    return {
+      primaryTool,
+      presentation,
+      executeToolsChildren,
+      isExecuteToolsGroup,
+      isPendingApproval,
+      batchIconItems,
+    };
+  }, [executeToolsChildren, matchesPendingApproval, pendingToolApproval, resolvePresentation, tool]);
+};

@@ -4,8 +4,6 @@ import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { ToolDetailDialog } from './ToolDetailDialog';
-
 jest.mock('../Dialog', () => ({
   Dialog: ({
     headerContent,
@@ -66,6 +64,11 @@ jest.mock('./shared/ToolPillIcon', () => ({
   ToolPillIcon: () => <div>ToolPillIcon</div>,
 }));
 
+jest.mock('@/stores/providerSettingsStore', () => ({
+  useProviderSettingsStore: (selector: (state: { developerModeEnabled: boolean }) => unknown) =>
+    selector({ developerModeEnabled: false }),
+}));
+
 jest.mock('../../stores/toolPresentationStore', () => ({
   useToolPresentationStore: (
     selector: (state: {
@@ -122,6 +125,8 @@ jest.mock('../../stores/toolPresentationStore', () => ({
       matchesPendingApproval: () => false,
     }),
 }));
+
+const { ToolDetailDialog } = require('./ToolDetailDialog') as typeof import('./ToolDetailDialog');
 
 const renderDialog = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -309,6 +314,71 @@ describe('ToolDetailDialog', () => {
     expect(host.textContent).toContain('Navigate');
     expect(host.textContent).not.toContain('1 tool');
     expect(host.textContent).not.toContain('Set chat title');
+
+    await cleanup();
+  });
+
+  it('does not render a request tab for execute_tools when selected child has no arguments', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'batch-no-args-1',
+            toolName: 'p1_system',
+            displayName: 'System',
+            arguments: {
+              action: 'execute_tools',
+              tools: [{ toolName: 'p1_browser' }, { toolName: 'p1_terminal' }],
+            },
+            result: null,
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    const requestTab = Array.from(host.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('Request')
+    );
+    expect(requestTab).toBeUndefined();
+    expect(host.textContent).not.toContain('No arguments provided');
+
+    await cleanup();
+  });
+
+  it('hides memory search child pills in execute_tools dialog header', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            id: 'batch-memory-hidden-1',
+            toolName: 'p1_system',
+            displayName: 'System',
+            arguments: {
+              action: 'execute_tools',
+              tools: [
+                {
+                  toolName: 'p1_memory',
+                  action: 'search',
+                  query: 'release notes',
+                },
+                {
+                  toolName: 'p1_browser',
+                  action: 'navigate',
+                  url: 'https://example.com',
+                },
+              ],
+            },
+            result: null,
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('Navigate');
+    expect(host.textContent).not.toContain('Search');
+    expect(host.textContent).not.toContain('2 tools');
 
     await cleanup();
   });

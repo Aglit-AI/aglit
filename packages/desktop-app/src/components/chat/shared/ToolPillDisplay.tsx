@@ -1,111 +1,73 @@
 import React from 'react';
 
-import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-
-import { useToolPresentationStore, type ToolPresentationModel } from '../../../stores/toolPresentationStore';
-import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ExecuteToolsBatchIcons } from './ExecuteToolsBatchIcons';
+import {
+  useToolPillStoreModel,
+  type ToolPillStoreModel,
+  type UseToolPillStoreModelParams,
+} from './toolPillStoreSelectors';
 import { ToolIcon } from './ToolIcon';
 import { ToolTitle } from './ToolTitle';
 
-type UseToolPillDisplayModelParams = {
-  tool: ToolExecutionRecord;
-  pendingToolApproval?: SessionPausedAction | null;
-  executeToolsChildren?: ToolExecutionRecord[];
-};
-
-export type ToolPillDisplayModel = {
-  primaryTool: ToolExecutionRecord;
-  presentation: ToolPresentationModel;
-  executeToolsChildren: ToolExecutionRecord[];
-  isExecuteToolsGroup: boolean;
-};
-
-export const useToolPillDisplayModel = ({
-  tool,
-  pendingToolApproval,
-  executeToolsChildren = [],
-}: UseToolPillDisplayModelParams): ToolPillDisplayModel => {
-  const normalizedExecutionToolId = normalizeToolIdentifier(String(tool.toolId || tool.toolName || ''));
-  const normalizedPendingToolId = normalizeToolIdentifier(
-    pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
-  );
-  const matchesPendingApproval = useToolPresentationStore(
-    state => state.matchesPendingApproval
-  );
-  const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
-
-  const isPendingApproval = matchesPendingApproval(tool, pendingToolApproval);
-  const usePendingBrowserContext =
-    normalizedExecutionToolId === 'p1_browser' &&
-    normalizedPendingToolId === 'p1_browser' &&
-    pendingToolApproval?.status === 'pending';
-  const pendingContextForDisplay =
-    isPendingApproval || usePendingBrowserContext ? pendingToolApproval : null;
-
-  const singleVisibleExecuteToolsChild =
-    executeToolsChildren.length === 1 ? executeToolsChildren[0] : null;
-
-  const presentation = React.useMemo(
-    () =>
-      resolvePresentation({
-        execution: singleVisibleExecuteToolsChild ?? tool,
-        pendingApproval: singleVisibleExecuteToolsChild ? null : pendingContextForDisplay,
-      }),
-    [pendingContextForDisplay, resolvePresentation, singleVisibleExecuteToolsChild, tool]
-  );
-  const isExecuteToolsGroup = executeToolsChildren.length > 1;
-
-  return {
-    primaryTool: singleVisibleExecuteToolsChild ?? tool,
-    presentation,
-    executeToolsChildren,
-    isExecuteToolsGroup,
-  };
-};
-
-type ToolPillDisplayProps = UseToolPillDisplayModelParams & {
+type ToolPillDisplayBaseProps = {
+  model: ToolPillStoreModel;
   maxLabelLength?: number;
 };
 
-export const ToolPillDisplay: React.FC<ToolPillDisplayProps> = ({
+const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({ model, maxLabelLength = 32 }) => {
+  return (
+    <>
+      {model.isExecuteToolsGroup ? (
+        <ExecuteToolsBatchIcons
+          items={model.batchIconItems}
+          totalCount={model.batchIconItems.length}
+          overflowClassName="ml-1 text-[10px] text-cyan-200"
+        />
+      ) : (
+        <ToolIcon presentation={model.presentation} iconClassName="rounded-sm" />
+      )}
+      {model.isExecuteToolsGroup ? (
+        <span className="font-medium">
+          {model.executeToolsChildren.length} tool
+          {model.executeToolsChildren.length === 1 ? '' : 's'}
+        </span>
+      ) : (
+        <ToolTitle presentation={model.presentation} maxLength={maxLabelLength} />
+      )}
+    </>
+  );
+};
+
+type ConnectedToolPillDisplayProps = UseToolPillStoreModelParams & {
+  maxLabelLength?: number;
+};
+
+const ConnectedToolPillDisplay: React.FC<ConnectedToolPillDisplayProps> = ({
   tool,
   pendingToolApproval,
   executeToolsChildren = [],
   maxLabelLength = 32,
 }) => {
-  const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
-  const { presentation, executeToolsChildren: groupedChildren, isExecuteToolsGroup } =
-    useToolPillDisplayModel({
-      tool,
-      pendingToolApproval,
-      executeToolsChildren,
+  const model = useToolPillStoreModel({
+    tool,
+    pendingToolApproval,
+    executeToolsChildren,
+  });
+
+  return <ToolPillDisplayBase model={model} maxLabelLength={maxLabelLength} />;
+};
+
+type ToolPillDisplayProps =
+  | (ConnectedToolPillDisplayProps & { model?: never })
+  | (ToolPillDisplayBaseProps & {
+      tool?: never;
+      pendingToolApproval?: never;
+      executeToolsChildren?: never;
     });
 
-  return (
-    <>
-      {isExecuteToolsGroup ? (
-        <ExecuteToolsBatchIcons
-          items={groupedChildren.map((childTool, childIdx) => {
-            const childPresentation = resolvePresentation({ execution: childTool });
-            return {
-              key: `${tool.toolUseId || tool.id || tool.toolName || 'tool'}-${childTool.id || childTool.toolName || childIdx}-${childIdx}`,
-              presentation: childPresentation,
-            };
-          })}
-          totalCount={groupedChildren.length}
-          overflowClassName="ml-1 text-[10px] text-cyan-200"
-        />
-      ) : (
-        <ToolIcon presentation={presentation} iconClassName="rounded-sm" />
-      )}
-      {isExecuteToolsGroup ? (
-        <span className="font-medium">
-          {groupedChildren.length} tool{groupedChildren.length === 1 ? '' : 's'}
-        </span>
-      ) : (
-        <ToolTitle presentation={presentation} maxLength={maxLabelLength} />
-      )}
-    </>
-  );
+export const ToolPillDisplay: React.FC<ToolPillDisplayProps> = props => {
+  if ('model' in props && props.model) {
+    return <ToolPillDisplayBase model={props.model} maxLabelLength={props.maxLabelLength} />;
+  }
+  return <ConnectedToolPillDisplay {...props} />;
 };

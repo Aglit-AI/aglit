@@ -15,7 +15,7 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { isToolExecutionHiddenFromPill, ToolExecutionPill } from './shared/ToolExecutionPill';
 import {
-  buildExecuteToolsChildren,
+  buildToolPillExecutions,
 } from './shared/executeToolsModel';
 
 export type ToolSegment = {
@@ -107,11 +107,13 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   pendingToolApproval,
   isApproving,
 }) => {
-  const executeToolsChildren = useMemo(
-    () => buildExecuteToolsChildren(row.tool, 0, row.timestamp),
-    [row.tool, row.timestamp]
+  const toolPillEntries = useMemo(
+    () =>
+      buildToolPillExecutions([row.tool], row.timestamp, {
+        hideFromPill: isToolExecutionHiddenFromPill,
+      }),
+    [row.timestamp, row.tool]
   );
-  const hideToolPill = isToolExecutionHiddenFromPill(row.tool);
 
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);
@@ -200,17 +202,33 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             })()}
           </span>
         </div>
-        {!hideToolPill && (
+        {toolPillEntries.length > 0 && (
           <div className="flex flex-col items-start gap-0">
-            <ToolExecutionPill
-              tool={row.tool}
-              toolIndex={0}
-              pendingToolApproval={pendingToolApproval}
-              isApproving={Boolean(isApproving)}
-              executeToolsChildren={executeToolsChildren}
-              onToolClick={onToolClick}
-              visualState={{ isError: row.isError, timedOut: row.timedOut }}
-            />
+            {toolPillEntries.map((entry, index) => {
+              const metadata =
+                entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
+                  ? (entry.pillTool.metadata as Record<string, unknown>)
+                  : null;
+              const isChildApproving =
+                Boolean(isApproving) ||
+                (typeof metadata?.executeToolsParentExecutionId === 'string' &&
+                  row.tool.id === metadata.executeToolsParentExecutionId) ||
+                (typeof metadata?.parentExecutionId === 'string' &&
+                  row.tool.id === metadata.parentExecutionId);
+              const nestedExecutionId =
+                typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : '';
+              return (
+                <ToolExecutionPill
+                  key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
+                  tool={entry.pillTool}
+                  toolIndex={entry.sourceToolIndex}
+                  pendingToolApproval={pendingToolApproval}
+                  isApproving={isChildApproving}
+                  onToolClick={onToolClick}
+                  visualState={{ isError: row.isError, timedOut: row.timedOut }}
+                />
+              );
+            })}
           </div>
         )}
         {previewNode}

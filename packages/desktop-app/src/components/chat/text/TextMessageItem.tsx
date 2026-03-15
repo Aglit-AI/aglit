@@ -17,8 +17,9 @@ import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
 import { isToolExecutionHiddenFromPill, ToolExecutionPill } from '../shared/ToolExecutionPill';
 import {
-  buildExecuteToolsChildren,
+  buildToolPillExecutions,
   filterExecuteToolsChildExecutions,
+  isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
@@ -580,7 +581,7 @@ export const MessageItem = memo(function MessageItem({
       ) => boolean;
     }) => state.matchesPendingApproval
   );
-  const previousToolCountRef = useRef<number>(toolDisplayList.length);
+  const previousToolCountRef = useRef<number>(0);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
   const handleToolPillWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
@@ -605,6 +606,17 @@ export const MessageItem = memo(function MessageItem({
     wasToolScrollAtEndRef.current = maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
     lastToolScrollLeftRef.current = container.scrollLeft;
   }, []);
+  const toolPillEntries = useMemo(
+    () =>
+      buildToolPillExecutions(toolDisplayList, item.timestamp, {
+        hideFromPill: isToolExecutionHiddenFromPill,
+      }),
+    [item.timestamp, toolDisplayList]
+  );
+  const toolPillDisplayTargets = useMemo(
+    () => toolPillEntries.map(entry => entry.pillTool),
+    [toolPillEntries]
+  );
 
   useEffect(() => {
     const container = toolScrollContainerRef.current;
@@ -635,19 +647,7 @@ export const MessageItem = memo(function MessageItem({
     return () => {
       container.removeEventListener('wheel', wheelHandler as EventListener);
     };
-  }, [toolDisplayList.length]);
-  const toolPillDisplayTargets = useMemo(
-    () =>
-      toolDisplayList.map((tool, toolIdx) => {
-        const visibleExecuteToolsChildren = buildExecuteToolsChildren(
-          tool,
-          toolIdx,
-          item.timestamp
-        ).filter(child => !isToolExecutionHiddenFromPill(child));
-        return visibleExecuteToolsChildren.length === 1 ? visibleExecuteToolsChildren[0] : tool;
-      }),
-    [item.timestamp, toolDisplayList]
-  );
+  }, [toolPillEntries.length]);
   const hasPendingToolPill = useMemo(() => {
     const hasPendingApproval =
       pendingToolApproval?.status === 'pending' && pendingToolApproval.type === 'tool';
@@ -665,22 +665,22 @@ export const MessageItem = memo(function MessageItem({
 
   useLayoutEffect(() => {
     if (!isAssistantMessage) {
-      previousToolCountRef.current = toolDisplayList.length;
+      previousToolCountRef.current = toolPillEntries.length;
       return;
     }
     const container = toolScrollContainerRef.current;
     if (!container) {
-      previousToolCountRef.current = toolDisplayList.length;
+      previousToolCountRef.current = toolPillEntries.length;
       return;
     }
-    const hasNewTool = toolDisplayList.length > previousToolCountRef.current;
+    const hasNewTool = toolPillEntries.length > previousToolCountRef.current;
     if (hasNewTool && wasToolScrollAtEndRef.current) {
       requestAnimationFrame(() => {
         container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
       });
     }
-    previousToolCountRef.current = toolDisplayList.length;
-  }, [isAssistantMessage, toolDisplayList.length]);
+    previousToolCountRef.current = toolPillEntries.length;
+  }, [isAssistantMessage, toolPillEntries.length]);
 
   useLayoutEffect(() => {
     if (!isAssistantMessage) {
@@ -698,7 +698,7 @@ export const MessageItem = memo(function MessageItem({
     if (lastToolScrollLeftRef.current > 0 && container.scrollLeft === 0) {
       container.scrollLeft = Math.min(lastToolScrollLeftRef.current, container.scrollWidth);
     }
-  }, [hasPendingToolPill, isAssistantMessage, toolDisplayList.length]);
+  }, [hasPendingToolPill, isAssistantMessage, toolPillEntries.length]);
 
   useEffect(() => {
     if (!isAssistantMessage || !hasPendingToolPill) {
@@ -714,6 +714,30 @@ export const MessageItem = memo(function MessageItem({
   }, [hasPendingToolPill, isAssistantMessage]);
 
   const toolScrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isToolPillApproving = useCallback(
+    (pillTool: ToolExecutionRecord, sourceTool: ToolExecutionRecord): boolean => {
+      if (!approvingToolId) {
+        return false;
+      }
+      const metadata =
+        pillTool.metadata && typeof pillTool.metadata === 'object'
+          ? (pillTool.metadata as Record<string, unknown>)
+          : null;
+      const candidateIds = [
+        pillTool.toolUseId,
+        pillTool.id,
+        sourceTool.toolUseId,
+        sourceTool.id,
+        typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : null,
+        typeof metadata?.executeToolsParentExecutionId === 'string'
+          ? metadata.executeToolsParentExecutionId
+          : null,
+        typeof metadata?.parentExecutionId === 'string' ? metadata.parentExecutionId : null,
+      ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+      return candidateIds.includes(approvingToolId);
+    },
+    [approvingToolId]
+  );
 
   return (
     <div className={containerClass}>
@@ -786,10 +810,39 @@ export const MessageItem = memo(function MessageItem({
             );
             const existingToolMatchesPending =
               hasPendingTool &&
-              toolPillDisplayTargets.some(tool => matchesPendingApproval(tool, pendingToolApproval));
+              (toolDisplayList.some(tool => matchesPendingApproval(tool, pendingToolApproval)) ||
+                toolPillDisplayTargets.some(tool =>
+                  matchesPendingApproval(tool, pendingToolApproval)
+                ));
             const showSyntheticPill =
               isLatestAssistant && hasPendingTool && !existingToolMatchesPending;
-            const showToolsSection = toolDisplayList.length > 0 || showSyntheticPill;
+            const syntheticToolPillEntries =
+              showSyntheticPill && pendingToolApproval?.tool
+                ? (() => {
+                    const syntheticExecution =
+                      buildExecutionFromPendingApproval(pendingToolApproval);
+                    if (!syntheticExecution) {
+                      return [];
+                    }
+                    if (isSystemExecuteToolsTool(syntheticExecution)) {
+                      return buildToolPillExecutions([syntheticExecution], item.timestamp, {
+                        hideFromPill: isToolExecutionHiddenFromPill,
+                      });
+                    }
+                    if (isToolExecutionHiddenFromPill(syntheticExecution)) {
+                      return [];
+                    }
+                    return [
+                      {
+                        pillTool: syntheticExecution,
+                        sourceTool: syntheticExecution,
+                        sourceToolIndex: toolPillEntries.length,
+                      },
+                    ];
+                  })()
+                : [];
+            const renderedPillEntries = [...toolPillEntries, ...syntheticToolPillEntries];
+            const showToolsSection = renderedPillEntries.length > 0;
 
             if (!showToolsSection) {
               return null;
@@ -810,55 +863,29 @@ export const MessageItem = memo(function MessageItem({
                   onWheel={handleToolPillWheel}
                   onWheelCapture={handleToolPillWheel}
                 >
-                  {toolDisplayList.map((tool, toolIdx) => {
-                    const executeToolsChildren = buildExecuteToolsChildren(
-                      tool,
-                      toolIdx,
-                      item.timestamp
-                    );
-                    const isApproving = Boolean(
-                      approvingToolId &&
-                      (tool.toolUseId === approvingToolId || tool.id === approvingToolId)
-                    );
+                  {renderedPillEntries.map((entry, pillIdx) => {
+                    const isApproving = isToolPillApproving(entry.pillTool, entry.sourceTool);
+                    const entryMetadata =
+                      entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
+                        ? (entry.pillTool.metadata as Record<string, unknown>)
+                        : null;
+                    const nestedExecutionId =
+                      typeof entryMetadata?.nestedExecutionId === 'string'
+                        ? entryMetadata.nestedExecutionId
+                        : '';
                     return (
                       <ToolExecutionPill
-                        key={`${tool.toolUseId || tool.id || tool.toolId || tool.toolName || 'unknown_tool'}-${toolIdx}`}
-                        tool={tool}
-                        toolIndex={toolIdx}
+                        key={`${entry.sourceTool.toolUseId || entry.sourceTool.id || entry.sourceTool.toolId || entry.sourceTool.toolName || 'source_tool'}-${nestedExecutionId || entry.pillTool.toolUseId || entry.pillTool.id || entry.pillTool.toolId || entry.pillTool.toolName || 'pill_tool'}-${pillIdx}`}
+                        tool={entry.pillTool}
+                        toolIndex={entry.sourceToolIndex}
                         pendingToolApproval={pendingToolApproval}
                         isApproving={isApproving}
-                        executeToolsChildren={executeToolsChildren}
                         onToolClick={clickedTool => {
                           onToolBadgeClick?.(clickedTool);
                         }}
                       />
                     );
                   })}
-                  {showSyntheticPill && pendingToolApproval?.tool
-                    ? (() => {
-                        const syntheticExecution =
-                          buildExecutionFromPendingApproval(pendingToolApproval);
-                        if (!syntheticExecution) {
-                          return null;
-                        }
-                        return (
-                          <ToolExecutionPill
-                            key={`synthetic-${pendingToolApproval.id}`}
-                            tool={syntheticExecution}
-                            toolIndex={toolDisplayList.length}
-                            pendingToolApproval={pendingToolApproval}
-                            executeToolsChildren={buildExecuteToolsChildren(
-                              syntheticExecution,
-                              toolDisplayList.length,
-                              item.timestamp
-                            )}
-                            onToolClick={clickedTool => {
-                              onToolBadgeClick?.(clickedTool);
-                            }}
-                          />
-                        );
-                      })()
-                    : null}
                 </div>
               </>
             );

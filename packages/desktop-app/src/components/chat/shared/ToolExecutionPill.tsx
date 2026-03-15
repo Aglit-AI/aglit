@@ -4,8 +4,8 @@ import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertCircle, Clock, Loader2 } from 'lucide-react';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
-import { ToolPillDisplay, useToolPillDisplayModel } from './ToolPillDisplay';
-import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
+import { ToolPillDisplay } from './ToolPillDisplay';
+import { useToolPillStoreModel } from './toolPillStoreSelectors';
 
 type ToolExecutionPillVisualState = {
   isError?: boolean;
@@ -23,6 +23,29 @@ type ToolExecutionPillProps = {
   maxLabelLength?: number;
 };
 
+const resolveToolExecutionPillClassName = ({
+  isError = false,
+  timedOut = false,
+  showLoadingState = false,
+  isExecuteToolsGroup = false,
+}: {
+  isError?: boolean;
+  timedOut?: boolean;
+  showLoadingState?: boolean;
+  isExecuteToolsGroup?: boolean;
+}): string => {
+  if (isError) {
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-red-500/60 bg-red-500/10 px-2.5 py-1 text-xs text-red-200 transition';
+  }
+  if (timedOut || showLoadingState) {
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition';
+  }
+  if (isExecuteToolsGroup) {
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-100 transition hover:border-cyan-400/70 hover:bg-cyan-500/15';
+  }
+  return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100';
+};
+
 export const isToolExecutionHiddenFromPill = (
   tool: ToolExecutionRecord | null | undefined
 ): boolean => {
@@ -36,7 +59,36 @@ export const isToolExecutionHiddenFromPill = (
     tool.metadata && typeof tool.metadata === 'object'
       ? (tool.metadata as Record<string, unknown>)
       : null;
-  return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
+  if (metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true) {
+    return true;
+  }
+  const normalizedToolId = normalizeToolIdentifier(
+    tool.toolId ||
+      tool.toolName ||
+      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '')
+  );
+  const args =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const action =
+    args && typeof args.action === 'string' ? args.action.trim().toLowerCase() : undefined;
+  if (normalizedToolId === 'p1_memory' && action === 'search') {
+    return true;
+  }
+  if (
+    (normalizedToolId === 'p1_system' && action === 'view_tool_result') ||
+    normalizedToolId === 'p1_system_view_tool_result'
+  ) {
+    return true;
+  }
+  if (
+    (normalizedToolId === 'p1_system' && action === 'view_action_input_schema') ||
+    normalizedToolId === 'p1_system_view_action_input_schema'
+  ) {
+    return true;
+  }
+  return false;
 };
 
 export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
@@ -48,33 +100,13 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   visualState,
   maxLabelLength = 32,
 }) => {
-  const normalizedToolId = String(tool.toolId || tool.toolName || 'unknown_tool');
-  const normalizedExecutionToolId = normalizeToolIdentifier(normalizedToolId);
-  const normalizedPendingToolId = normalizeToolIdentifier(
-    pendingToolApproval?.tool?.resolvedId ?? pendingToolApproval?.tool?.name ?? ''
-  );
-  const matchesPendingApproval = useToolPresentationStore(
-    (state: {
-      matchesPendingApproval: (
-        execution: ToolExecutionRecord,
-        pendingApproval: SessionPausedAction | null | undefined
-      ) => boolean;
-    }) => state.matchesPendingApproval
-  );
-  const isPendingApproval = matchesPendingApproval(tool, pendingToolApproval);
-  const usePendingBrowserContext =
-    normalizedExecutionToolId === 'p1_browser' &&
-    normalizedPendingToolId === 'p1_browser' &&
-    pendingToolApproval?.status === 'pending';
-  const pendingContextForDisplay =
-    isPendingApproval || usePendingBrowserContext ? pendingToolApproval : null;
   const visibleExecuteToolsChildren = React.useMemo(
     () => executeToolsChildren.filter(child => !isToolExecutionHiddenFromPill(child)),
     [executeToolsChildren]
   );
-  const { primaryTool, isExecuteToolsGroup } = useToolPillDisplayModel({
+  const pillModel = useToolPillStoreModel({
     tool,
-    pendingToolApproval: pendingContextForDisplay,
+    pendingToolApproval,
     executeToolsChildren: visibleExecuteToolsChildren,
   });
 
@@ -82,35 +114,27 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   const isExecutionPending = executionStatus === 'pending' || executionStatus === 'executing';
   const isApprovalPending = tool.approvalStatus === 'pending';
   const showLoadingState =
-    isPendingApproval || isApproving || isExecutionPending || isApprovalPending;
-
-  const pillClass = visualState?.isError
-    ? 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-red-500/60 bg-red-500/10 px-2.5 py-1 text-xs text-red-200 transition'
-    : visualState?.timedOut
-      ? 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition'
-      : showLoadingState
-        ? 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition'
-        : isExecuteToolsGroup
-          ? 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-100 transition hover:border-cyan-400/70 hover:bg-cyan-500/15'
-          : 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100';
-
-  const statusIcon = visualState?.isError ? (
-    <AlertCircle size={12} className="text-red-300" aria-hidden="true" />
-  ) : visualState?.timedOut ? (
-    <Clock size={12} className="text-amber-300" aria-hidden="true" />
-  ) : showLoadingState ? (
-    <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
-  ) : null;
+    pillModel.isPendingApproval || isApproving || isExecutionPending || isApprovalPending;
+  const pillClass = resolveToolExecutionPillClassName({
+    isError: visualState?.isError,
+    timedOut: visualState?.timedOut,
+    showLoadingState,
+    isExecuteToolsGroup: pillModel.isExecuteToolsGroup,
+  });
 
   const content = (
     <>
       <ToolPillDisplay
-        tool={tool}
-        pendingToolApproval={pendingContextForDisplay}
-        executeToolsChildren={visibleExecuteToolsChildren}
+        model={pillModel}
         maxLabelLength={maxLabelLength}
       />
-      {statusIcon}
+      {visualState?.isError ? (
+        <AlertCircle size={12} className="text-red-300" aria-hidden="true" />
+      ) : visualState?.timedOut ? (
+        <Clock size={12} className="text-amber-300" aria-hidden="true" />
+      ) : showLoadingState ? (
+        <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
+      ) : null}
     </>
   );
 
@@ -126,7 +150,7 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
       className={pillClass}
       onClick={event => {
         event.stopPropagation();
-        onToolClick?.(primaryTool);
+        onToolClick?.(pillModel.primaryTool);
       }}
       onKeyDown={event => {
         event.stopPropagation();
