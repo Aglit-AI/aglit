@@ -124,7 +124,7 @@ export class ApprovalsTool extends BaseTool {
       const summaries = pendingApprovals.map(entry => ({
         id: entry.id,
         toolName: entry.toolName,
-        displayName: entry.displayName || entry.toolName,
+        displayName: entry.presentation.displayName || entry.toolName,
         requestedAt: entry.requestedAt,
         agentId: entry.agentId,
       }));
@@ -188,7 +188,7 @@ export class ApprovalsTool extends BaseTool {
 
       const authResult = await requireBiometricToolApproval({
         cacheKey: sessionId,
-        reason: `Approve ${targetApproval.displayName || targetApproval.toolName}`,
+        reason: `Approve ${targetApproval.presentation.displayName || targetApproval.toolName}`,
         systemSettingsService: this.systemSettingsService,
         cacheTtlMs: 0,
       });
@@ -206,7 +206,7 @@ export class ApprovalsTool extends BaseTool {
         targetApproval.agentId,
         targetApproval.id,
         {
-          toolName: targetApproval.resolvedToolId || targetApproval.toolName,
+          toolName: targetApproval.presentation.resolvedToolId || targetApproval.toolName,
           arguments: targetApproval.arguments,
           sessionId,
         }
@@ -214,7 +214,7 @@ export class ApprovalsTool extends BaseTool {
 
       this.logExecution('approve', {
         toolExecutionId: targetApproval.id,
-        toolName: targetApproval.displayName || targetApproval.toolName,
+        toolName: targetApproval.presentation.displayName || targetApproval.toolName,
         reason,
       });
 
@@ -223,11 +223,11 @@ export class ApprovalsTool extends BaseTool {
           action: 'approve',
           success: true,
           toolExecutionId: targetApproval.id,
-          toolName: targetApproval.displayName || targetApproval.toolName,
-          message: `Approved tool: ${targetApproval.displayName || targetApproval.toolName}`,
+          toolName: targetApproval.presentation.displayName || targetApproval.toolName,
+          message: `Approved tool: ${targetApproval.presentation.displayName || targetApproval.toolName}`,
         },
         'system',
-        `Approved tool: ${targetApproval.displayName || targetApproval.toolName}${reason ? ` (Reason: ${reason})` : ''}`
+        `Approved tool: ${targetApproval.presentation.displayName || targetApproval.toolName}${reason ? ` (Reason: ${reason})` : ''}`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -280,7 +280,7 @@ export class ApprovalsTool extends BaseTool {
         reason,
         {
           fallbackToolInfo: {
-            toolName: targetApproval.resolvedToolId || targetApproval.toolName,
+            toolName: targetApproval.presentation.resolvedToolId || targetApproval.toolName,
             arguments: targetApproval.arguments,
             sessionId,
           },
@@ -289,7 +289,7 @@ export class ApprovalsTool extends BaseTool {
 
       this.logExecution('reject', {
         toolExecutionId: targetApproval.id,
-        toolName: targetApproval.displayName || targetApproval.toolName,
+        toolName: targetApproval.presentation.displayName || targetApproval.toolName,
         reason,
       });
 
@@ -298,7 +298,7 @@ export class ApprovalsTool extends BaseTool {
           action: 'reject',
           success: true,
           toolExecutionId: targetApproval.id,
-          toolName: targetApproval.displayName || targetApproval.toolName,
+          toolName: targetApproval.presentation.displayName || targetApproval.toolName,
           reason,
         },
         'system',
@@ -306,7 +306,7 @@ export class ApprovalsTool extends BaseTool {
           action: 'reject',
           success: true,
           toolExecutionId: targetApproval.id,
-          toolName: targetApproval.displayName || targetApproval.toolName,
+          toolName: targetApproval.presentation.displayName || targetApproval.toolName,
           reason,
         })
       );
@@ -430,14 +430,14 @@ export class ApprovalsTool extends BaseTool {
       for (const approval of pendingApprovals) {
         try {
           await this.agentManagementService.approvePendingTool(approval.agentId, approval.id, {
-            toolName: approval.resolvedToolId || approval.toolName,
+            toolName: approval.presentation.resolvedToolId || approval.toolName,
             arguments: approval.arguments,
             sessionId,
           });
-          approvedTools.push(approval.displayName || approval.toolName);
+          approvedTools.push(approval.presentation.displayName || approval.toolName);
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);
-          errors.push(`${approval.displayName || approval.toolName}: ${errMsg}`);
+          errors.push(`${approval.presentation.displayName || approval.toolName}: ${errMsg}`);
         }
       }
 

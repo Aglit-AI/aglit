@@ -113,7 +113,7 @@ export class VoiceApprovalHandler {
     const intentClassifierId = `${INTENT_CLASSIFIER_AGENT_PREFIX}-${voiceSessionId}`;
 
     const pendingToolsList = pendingApprovals
-      .map((p, i) => `${i + 1}. ${p.displayName || p.toolName} (ID: ${p.id})`)
+      .map((p, i) => `${i + 1}. ${p.presentation.displayName || p.toolName} (ID: ${p.id})`)
       .join('\n');
 
     const intentClassifierConfig: AgentConfig = {
@@ -297,7 +297,7 @@ IMPORTANT:
         resultText.match(/toolName["\s:]+([^"]+)/i);
       const toolName = toolMatch
         ? toolMatch[1].trim()
-        : pendingApprovals[0]?.displayName || 'the tool';
+        : pendingApprovals[0]?.presentation.displayName || 'the tool';
       spokenResponse = `Approved ${toolName}.`;
     } else if (lowerText.includes('rejected') || lowerText.includes('"action":"reject"')) {
       action = 'reject';
@@ -306,7 +306,7 @@ IMPORTANT:
         resultText.match(/toolName["\s:]+([^"]+)/i);
       const toolName = toolMatch
         ? toolMatch[1].trim()
-        : pendingApprovals[0]?.displayName || 'the tool';
+        : pendingApprovals[0]?.presentation.displayName || 'the tool';
       const reasonMatch = resultText.match(/reason[:\s]+([^.]+)/i);
       const reason = reasonMatch ? reasonMatch[1].trim() : '';
       spokenResponse = `Rejected ${toolName}.${reason ? ` Reason: ${reason}` : ''}`;
@@ -316,9 +316,9 @@ IMPORTANT:
       if (count === 0) {
         spokenResponse = 'No pending tool approvals.';
       } else if (count === 1) {
-        spokenResponse = `\${action:typing} One pending approval: ${pendingApprovals[0].displayName || pendingApprovals[0].toolName}. Say approve or reject.`;
+        spokenResponse = `\${action:typing} One pending approval: ${pendingApprovals[0].presentation.displayName || pendingApprovals[0].toolName}. Say approve or reject.`;
       } else {
-        spokenResponse = `\${action:typing} ${count} pending approvals. ${pendingApprovals.map(p => p.displayName || p.toolName).join(', ')}. Say approve or reject.`;
+        spokenResponse = `\${action:typing} ${count} pending approvals. ${pendingApprovals.map(p => p.presentation.displayName || p.toolName).join(', ')}. Say approve or reject.`;
       }
     } else {
       // Couldn't determine the action

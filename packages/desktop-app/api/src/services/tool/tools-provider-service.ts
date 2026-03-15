@@ -628,10 +628,62 @@ export class ToolsProviderService {
     args: Record<string, any>,
     sessionId?: string
   ): Promise<Record<string, any> | null> {
+    const normalizedToolId = typeof toolId === 'string' ? toolId.trim() : '';
+    if (!normalizedToolId) {
+      return null;
+    }
+
+    const candidateToolIds: string[] = [];
+    const addCandidate = (value: unknown): void => {
+      if (typeof value !== 'string') {
+        return;
+      }
+      const trimmed = value.trim();
+      if (!trimmed || candidateToolIds.includes(trimmed)) {
+        return;
+      }
+      candidateToolIds.push(trimmed);
+    };
+
+    const addMcpSuffixCandidate = (value: string): void => {
+      if (!value.includes('__')) {
+        return;
+      }
+      const suffix = value
+        .split('__')
+        .map(segment => segment.trim())
+        .filter(Boolean)
+        .pop();
+      if (suffix) {
+        addCandidate(suffix);
+      }
+    };
+
+    addCandidate(normalizedToolId);
+    addMcpSuffixCandidate(normalizedToolId);
+
+    try {
+      const resolvedTool = await this.findTool(normalizedToolId);
+      addCandidate(resolvedTool?.name);
+      addCandidate(resolvedTool?.id);
+      if (typeof resolvedTool?.name === 'string') {
+        addMcpSuffixCandidate(resolvedTool.name);
+      }
+      if (typeof resolvedTool?.id === 'string') {
+        addMcpSuffixCandidate(resolvedTool.id);
+      }
+    } catch {
+      // Best-effort preview resolution; fallback to direct candidate list.
+    }
+
     for (const { adapter } of this.adapters) {
       const getToolPreviewFn = adapter.getToolPreview;
-      if (typeof getToolPreviewFn === 'function') {
-        const preview = await getToolPreviewFn.call(adapter, toolId, args, sessionId);
+      if (typeof getToolPreviewFn !== 'function') {
+        continue;
+      }
+
+      for (const candidateToolId of candidateToolIds) {
+        const preview = await getToolPreviewFn.call(adapter, candidateToolId, args, sessionId);
         if (preview) {
           return preview;
         }

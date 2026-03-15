@@ -15,6 +15,7 @@ if (!(globalThis as any).MessageChannel) {
 }
 
 import 'reflect-metadata';
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
@@ -590,6 +591,25 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     expect(
       service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'set_chat_title',
+        title: 'Refresh Glint Pack',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'get_home_background_history',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'get_current_home_background',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
         action: 'view_tool_result',
         toolExecutionId: 'tool-123',
         sessionId: 'different-session-123',
@@ -611,6 +631,164 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
           sessionId: 'different-session-456',
         }
       )
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(
+        agentConfig,
+        {
+          id: 'p1_system_set_chat_title',
+          name: 'p1_system_set_chat_title',
+          isReadOnly: false,
+        } as ProviderTool,
+        'p1_system_set_chat_title',
+        'all',
+        {
+          title: 'Refresh Glint Pack',
+        }
+      )
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
+        action: 'view_action_input_schema',
+        tool_name: 'custom_web_chatgpt',
+        tool_action: 'send_message',
+      })
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(
+        agentConfig,
+        {
+          id: 'p1_system_view_action_input_schema',
+          name: 'p1_system_view_action_input_schema',
+          isReadOnly: false,
+        } as ProviderTool,
+        'p1_system_view_action_input_schema',
+        'all',
+        {
+          tool_name: 'custom_web_chatgpt',
+          tool_action: 'send_message',
+        }
+      )
+    ).toBe(false);
+  });
+
+  it('auto-approves session-scoped p1_file read/search actions inside the same session folder', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sessionId = `session-autoapprove-${Date.now().toString(36)}`;
+    const sessionPath = fs.mkdtempSync(path.join('/tmp', 'aglit-session-autoapprove-'));
+    const originalStorageManager = service.storageManager;
+    service.storageManager = {
+      ...(originalStorageManager || {}),
+      getFullFilePath: () => sessionPath,
+    };
+    const inSessionFilePath = path.join(sessionPath, 'notes', 'draft.txt');
+    fs.mkdirSync(path.dirname(inSessionFilePath), { recursive: true });
+    fs.writeFileSync(inSessionFilePath, 'hello session file', 'utf8');
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'view', file_path: inSessionFilePath },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(true);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'search_content', pattern: 'hello', path: sessionPath },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(true);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'search_paths', file_pattern: '*.txt', path: sessionPath },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(true);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file_search',
+        args: { pattern: 'hello', path: sessionPath },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(true);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'write', file_path: inSessionFilePath, content: 'updated' },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(false);
+  });
+
+  it('does not auto-approve p1_file read/search actions outside the current session folder', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sessionId = `session-autoapprove-scope-${Date.now().toString(36)}`;
+    const sessionPath = fs.mkdtempSync(path.join('/tmp', 'aglit-session-autoapprove-scope-'));
+    const originalStorageManager = service.storageManager;
+    service.storageManager = {
+      ...(originalStorageManager || {}),
+      getFullFilePath: () => sessionPath,
+    };
+    const outsideFilePath = path.join(path.dirname(sessionPath), `outside-${Date.now()}.txt`);
+    fs.writeFileSync(outsideFilePath, 'outside session', 'utf8');
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'view', file_path: outsideFilePath },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(false);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: {
+          action: 'search_content',
+          pattern: 'outside',
+          path: path.dirname(sessionPath),
+        },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(false);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file_search',
+        args: {
+          pattern: 'outside',
+          path: path.dirname(sessionPath),
+        },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(false);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'write', file_path: outsideFilePath, content: 'updated' },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
     ).toBe(false);
   });
 
@@ -733,6 +911,258 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         ],
       })
     ).toBe(false);
+  });
+
+  it('normalizes MCP execute_tools child ids for schema action presentation', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const presentation = await service.applySchemaActionPresentation({
+      toolName: 'mcp__aglit-myra-personalization__p1_photos',
+      args: {
+        action: 'get_recent_photos',
+      },
+      displayName: 'mcp__aglit-myra-personalization__p1_photos',
+      resolvedToolId: 'mcp__aglit-myra-personalization__p1_photos',
+      appIcon: null,
+    });
+
+    expect(presentation.resolvedToolId).toBe('p1_photos');
+    expect(presentation.displayName).toBe('Photos');
+    expect(presentation.actionLabel).toBe('View Recent Photos');
+    expect(presentation.appId).toBe(
+      process.platform === 'win32' ? 'Microsoft.Windows.Photos' : 'com.apple.Photos'
+    );
+  });
+
+  it('enriches execute_tools MCP child calls with canonical presentation fields', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const enriched = await service.enrichExecuteToolsBatchPreviewArgs({
+      agentId: 'root-agent',
+      sessionId: 'test-session',
+      agentConfig: {
+        id: 'root-agent',
+        toolIdToAgentSpecificToolContext: {},
+      },
+      toolApprovalMode: 'read_only',
+      args: {
+        action: 'execute_tools',
+        calls: [
+          {
+            name: 'mcp__aglit-myra-personalization__p1_photos',
+            arguments: {
+              action: 'get_recent_photos',
+            },
+          },
+        ],
+      },
+      includePreview: false,
+    });
+
+    const call = Array.isArray(enriched.calls) ? enriched.calls[0] : null;
+    expect(call).toBeTruthy();
+    expect(call.name).toBe('mcp__aglit-myra-personalization__p1_photos');
+    expect(call.displayName).toBe('Photos');
+    expect(call.resolvedToolId).toBe('p1_photos');
+    expect(call.actionLabel).toBe('View Recent Photos');
+    expect(typeof call.requiresApproval).toBe('boolean');
+    expect(call.appId).toBe(
+      process.platform === 'win32' ? 'Microsoft.Windows.Photos' : 'com.apple.Photos'
+    );
+  });
+
+  it('enriches execute_tools MCP custom-web child calls with canonical preview metadata', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const mcpChatgptTool = {
+      id: 'mcp__aglit-myra-personalization__custom_web_chatgpt',
+      name: 'mcp__aglit-myra-personalization__custom_web_chatgpt',
+      providerId: 'mcp-3p:aglit-myra-personalization',
+      providerName: 'mcp',
+      providerType: 'third-party',
+      displayName: 'mcp__aglit-myra-personalization__custom_web_chatgpt',
+      inputSchema: { type: 'object', properties: { action: { type: 'string' } } },
+    } as unknown as ProviderTool;
+    const canonicalChatgptTool = {
+      id: 'custom_web_chatgpt',
+      name: 'custom_web_chatgpt',
+      providerId: 'local',
+      providerName: 'browser',
+      providerType: 'local',
+      displayName: 'ChatGPT',
+      website: 'chatgpt.com',
+      appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
+      inputSchema: { type: 'object', properties: { action: { type: 'string' } } },
+    } as unknown as ProviderTool;
+
+    const findToolSpy = jest
+      .spyOn(harness.toolsProviderService, 'findTool')
+      .mockImplementation(async (identifier: string) => {
+        if (identifier === 'mcp__aglit-myra-personalization__custom_web_chatgpt') {
+          return mcpChatgptTool;
+        }
+        if (identifier === 'custom_web_chatgpt') {
+          return canonicalChatgptTool;
+        }
+        return undefined;
+      });
+
+    const getToolPreviewSpy = jest
+      .spyOn(harness.toolsProviderService, 'getToolPreview')
+      .mockImplementation(async (toolId: string) => {
+        if (toolId !== 'custom_web_chatgpt') {
+          return null;
+        }
+        return {
+          preview: {
+            kind: 'custom_tool',
+            previewMode: 'message',
+            toolName: 'custom_web_chatgpt',
+            toolDisplayName: 'ChatGPT',
+            action: 'send_message',
+            text: 'hello from preview',
+          },
+        };
+      });
+
+    const enriched = await service.enrichExecuteToolsBatchPreviewArgs({
+      agentId: 'root-agent',
+      sessionId: 'test-session',
+      agentConfig: {
+        id: 'root-agent',
+        toolIdToAgentSpecificToolContext: {},
+      },
+      toolApprovalMode: 'all',
+      args: {
+        action: 'execute_tools',
+        calls: [
+          {
+            name: 'mcp__aglit-myra-personalization__custom_web_chatgpt',
+            arguments: {
+              action: 'send_message',
+              prompt: 'Hello world',
+            },
+          },
+        ],
+      },
+      includePreview: true,
+    });
+
+    const call = Array.isArray(enriched.calls) ? enriched.calls[0] : null;
+    expect(call).toBeTruthy();
+    expect(call.name).toBe('mcp__aglit-myra-personalization__custom_web_chatgpt');
+    expect(call.displayName).toBe('ChatGPT');
+    expect(call.resolvedToolId).toBe('custom_web_chatgpt');
+    expect(call.preview).toBeTruthy();
+    expect((call.preview as Record<string, unknown>).toolName).toBe('custom_web_chatgpt');
+    expect(getToolPreviewSpy).toHaveBeenCalledWith(
+      'custom_web_chatgpt',
+      expect.objectContaining({
+        action: 'send_message',
+        prompt: 'Hello world',
+      }),
+      'test-session'
+    );
+    expect(findToolSpy).toHaveBeenCalledWith('custom_web_chatgpt');
+  });
+
+  it('hydrates missing execute_tools child previews for MCP-wrapped ChatGPT send_message calls', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const getToolPreviewSpy = jest
+      .spyOn(harness.toolsProviderService, 'getToolPreview')
+      .mockImplementation(async (toolId: string, args: Record<string, any>) => {
+        if (toolId !== 'custom_web_chatgpt') {
+          return null;
+        }
+        return {
+          preview: {
+            kind: 'custom_tool',
+            toolName: 'custom_web_chatgpt',
+            action: 'send_message',
+            previewMode: 'message',
+            message: `Preview for: ${args.prompt}`,
+          },
+        };
+      });
+
+    const hydrated = await service.hydrateMissingExecuteToolsChildPreviews({
+      args: {
+        action: 'execute_tools',
+        calls: [
+          {
+            name: 'mcp__aglit-myra-personalization__custom_web_chatgpt',
+            resolvedToolId: 'custom_web_chatgpt',
+            arguments: {
+              action: 'send_message',
+              prompt: 'Generate a wallpaper from the attached image',
+              imageFilePaths: ['/tmp/sample-photo.jpeg'],
+            },
+          },
+        ],
+      },
+      sessionId: 'test-session',
+      toolsProvider: harness.toolsProviderService,
+    });
+
+    const call = Array.isArray(hydrated.calls) ? hydrated.calls[0] : null;
+    expect(call).toBeTruthy();
+    expect(call.preview).toMatchObject({
+      action: 'send_message',
+      previewMode: 'message',
+      message: 'Preview for: Generate a wallpaper from the attached image',
+    });
+    expect(getToolPreviewSpy).toHaveBeenCalledWith(
+      'custom_web_chatgpt',
+      expect.objectContaining({
+        action: 'send_message',
+        prompt: 'Generate a wallpaper from the attached image',
+        imageFilePaths: ['/tmp/sample-photo.jpeg'],
+      }),
+      'test-session'
+    );
+  });
+
+  it('does not overwrite existing execute_tools child previews when already present', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const getToolPreviewSpy = jest.spyOn(harness.toolsProviderService, 'getToolPreview');
+    const existingPreview = {
+      kind: 'custom_tool',
+      toolName: 'custom_web_chatgpt',
+      action: 'send_message',
+      previewMode: 'message',
+      message: 'Existing preview payload',
+    };
+
+    const hydrated = await service.hydrateMissingExecuteToolsChildPreviews({
+      args: {
+        action: 'execute_tools',
+        calls: [
+          {
+            name: 'mcp__aglit-myra-personalization__custom_web_chatgpt',
+            resolvedToolId: 'custom_web_chatgpt',
+            arguments: {
+              action: 'send_message',
+              prompt: 'Do not overwrite',
+            },
+            preview: existingPreview,
+          },
+        ],
+      },
+      sessionId: 'test-session',
+      toolsProvider: harness.toolsProviderService,
+    });
+
+    const call = Array.isArray(hydrated.calls) ? hydrated.calls[0] : null;
+    expect(call).toBeTruthy();
+    expect(call.preview).toEqual(existingPreview);
+    expect(getToolPreviewSpy).not.toHaveBeenCalled();
   });
 
   it('forces manual approval for ChatGPT image actions even when session autopilot is on', async () => {
@@ -887,6 +1317,38 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         return customChatGptTool;
       }
       return undefined;
+    });
+    jest.spyOn(harness.toolsProviderService, 'getToolPreview').mockImplementation(async (_id, args) => {
+      const payload =
+        args && typeof args.payload === 'object' && args.payload !== null
+          ? (args.payload as Record<string, unknown>)
+          : {};
+      const action = typeof payload.action === 'string' ? payload.action : undefined;
+      if (!action) {
+        return null;
+      }
+      if (action === 'send_message') {
+        return {
+          preview: {
+            kind: 'custom_tool',
+            action: 'send_message',
+            previewMode: 'message',
+            message: typeof payload.message === 'string' ? payload.message : '',
+            toolDisplayName: 'ChatGPT',
+          },
+        };
+      }
+      if (action === 'get_history') {
+        return {
+          preview: {
+            kind: 'custom_tool',
+            action: 'get_history',
+            previewMode: 'none',
+            toolDisplayName: 'ChatGPT',
+          },
+        };
+      }
+      return null;
     });
 
     const runRequest = async (payload: Record<string, unknown>, id: string) => {

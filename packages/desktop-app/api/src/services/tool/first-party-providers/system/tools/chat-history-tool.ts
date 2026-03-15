@@ -69,7 +69,7 @@ const normalizePausedAction = (action?: SessionPausedAction | null) => {
       ? {
           tool: {
             name: action.tool.name,
-            ...(action.tool.resolvedId ? { resolvedId: action.tool.resolvedId } : {}),
+            presentation: action.tool.presentation,
             arguments: action.tool.arguments ?? {},
           },
         }

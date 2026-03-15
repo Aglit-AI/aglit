@@ -2581,14 +2581,21 @@ export class SystemToolsProvider {
         );
 
         if (!todoCheck.canFinalize) {
+          const unresolvedUserInputTodos = extractUserInputTodoContents(todoCheck.summary);
+          const clarificationHint =
+            unresolvedUserInputTodos.length > 0
+              ? 'Hint: unresolved todos require user input. Call p1_system action="request_clarification" with a concise summary/details of what you need from the user.'
+              : 'Hint: complete or cancel the remaining todos first. If blocked on user input, call p1_system action="request_clarification" instead of respond_to_user.';
           return {
             content: [
               {
                 type: 'text',
-                text:
+                text: [
                   todoCheck.unresolvedMessage ||
-                  todoCheck.error ||
-                  'Cannot respond: unresolved todos remain.',
+                    todoCheck.error ||
+                    'Cannot respond: unresolved todos remain.',
+                  clarificationHint,
+                ].join('\n\n'),
               },
             ],
             isError: true,
@@ -6143,8 +6150,9 @@ export class SystemToolsProvider {
         // remote/mobile approvals on a local biometric prompt.
         if (context?.isRemoteSession !== true) {
           const approvalLabel =
-            (typeof tool?.displayName === 'string' && tool.displayName.trim().length > 0
-              ? tool.displayName.trim()
+            (typeof tool?.presentation?.displayName === 'string' &&
+            tool.presentation.displayName.trim().length > 0
+              ? tool.presentation.displayName.trim()
               : typeof tool?.name === 'string' && tool.name.trim().length > 0
                 ? tool.name.trim()
                 : 'tool execution') || 'tool execution';
@@ -6174,7 +6182,7 @@ export class SystemToolsProvider {
         const fallbackToolInfo =
           tool && sessionId
             ? {
-                toolName: tool.resolvedId || tool.name || '',
+                toolName: tool.presentation?.resolvedToolId || tool.name || '',
                 arguments: tool.arguments || {},
                 sessionId,
               }
@@ -6195,8 +6203,9 @@ export class SystemToolsProvider {
               ? tool.arguments.x_aglit_ai_tool_reason.trim()
               : null;
           const displayName =
-            typeof tool?.displayName === 'string' && tool.displayName.trim().length > 0
-              ? tool.displayName.trim()
+            typeof tool?.presentation?.displayName === 'string' &&
+            tool.presentation.displayName.trim().length > 0
+              ? tool.presentation.displayName.trim()
               : null;
           const speech =
             toolReason ?? (displayName ? `Running ${displayName}.` : 'Running it now.');

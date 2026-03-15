@@ -195,13 +195,14 @@ describe('SystemToolsProvider voice helpers', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
+    expect((result as any)._meta?.result?.mode).toBe('await_results');
     expect((result as any)._meta?.result?.toolExecutionIds).toHaveLength(2);
+    expect((result as any)._meta?.result?.results).toHaveLength(2);
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
     const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
     const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
-    expect(firstCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
-    expect(secondCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
+    expect(firstCall?.body?._meta?.executeToolsChildCall).toBe(true);
+    expect(secondCall?.body?._meta?.executeToolsChildCall).toBe(true);
   });
 
   it('routes p1_system action=list_tools through the list-tools dispatcher', async () => {
@@ -935,6 +936,55 @@ describe('SystemToolsProvider approval gating', () => {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('blocks respond_to_user when unresolved todos are still active and hints request_clarification', async () => {
+    const checkCanFinalize = jest.fn().mockResolvedValue({
+      canFinalize: false,
+      error: 'Cannot finalize with active todos.',
+      unresolvedMessage: 'The following todos are still active.',
+      summary: {
+        total: 1,
+        pending: 1,
+        inProgress: 0,
+        processing: 0,
+        completed: 0,
+        cancelled: 0,
+        allResolved: false,
+        unresolvedIds: ['todo-1'],
+        unresolvedItems: [
+          {
+            id: 'todo-1',
+            content: 'Confirm the destination folder with the user',
+            status: 'pending',
+            type: 'todo',
+          },
+        ],
+      },
+    });
+    const provider = createProviderWithStubs({
+      sessionTodoService: { checkCanFinalize },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'respond_to_user',
+        finalMessage: 'All done.',
+        followUpSuggestions: ['Anything else?'],
+      },
+      {
+        id: 'exec-respond-blocked-1',
+        sessionId: 'session-blocked-1',
+        agentId: 'agent-blocked-1',
+      } as any
+    );
+
+    expect(result.isError).toBe(true);
+    const message = String(result.content?.[0]?.text ?? '');
+    expect(message).toContain('The following todos are still active.');
+    expect(message).toContain('request_clarification');
+    expect(checkCanFinalize).toHaveBeenCalledWith('agent-blocked-1', 'session-blocked-1');
   });
 
   it('requires biometric approval for local tool approvals', async () => {

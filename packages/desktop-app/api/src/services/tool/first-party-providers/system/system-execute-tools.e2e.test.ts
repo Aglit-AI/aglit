@@ -20,7 +20,12 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 
 const resolvePendingApprovals = (
   result: ToolExecutionResult
-): Array<{ id: string; toolName?: string; resolvedToolId?: string; arguments?: Record<string, any> }> => {
+): Array<{
+  id: string;
+  toolName?: string;
+  presentation?: { resolvedToolId?: string; displayName?: string };
+  arguments?: Record<string, any>;
+}> => {
   const meta = result.rawResult?._meta?.result ?? result.rawResult?.result ?? result.rawResult;
   const pendingApprovals = meta?.pendingApprovals ?? meta?.pending ?? [];
   return Array.isArray(pendingApprovals) ? pendingApprovals : [];
@@ -194,7 +199,11 @@ describe('System execute_tools (e2e)', () => {
 
       const executeToolsApproval =
         pendingApprovals.find(entry => {
-          const normalizedToolName = (entry?.resolvedToolId ?? entry?.toolName ?? '').toLowerCase();
+          const normalizedToolName = (
+            entry?.presentation?.resolvedToolId ??
+            entry?.toolName ??
+            ''
+          ).toLowerCase();
           const normalizedAction = String(entry?.arguments?.action ?? '').toLowerCase();
           return normalizedToolName === 'p1_system' && normalizedAction === 'execute_tools';
         }) ?? pendingApprovals[0];

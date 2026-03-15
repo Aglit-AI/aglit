@@ -59,10 +59,15 @@ export class PhotosTool extends BaseTool {
       const { AppleProvider } = await import('../../app/apple/apple-provider');
       const provider = container.resolve(AppleProvider);
       const result = await provider.callTool('office_app_photos', args, context);
-      return this.maybePublishPhotoFileStreams({
+      const resultWithPresentation = await this.withPhotoPresentationMetadata({
         action: String(args?.action ?? ''),
         args,
         result: this.withPhotoLibraryPermissionHint(result),
+      });
+      return this.maybePublishPhotoFileStreams({
+        action: String(args?.action ?? ''),
+        args,
+        result: resultWithPresentation,
         context,
       });
     }
@@ -74,10 +79,15 @@ export class PhotosTool extends BaseTool {
         return this.createErrorResult('Photos tools are not available on Windows.');
       }
       const result = await provider.callTool('office_app_photos', args, context);
-      return this.maybePublishPhotoFileStreams({
+      const resultWithPresentation = await this.withPhotoPresentationMetadata({
         action: String(args?.action ?? ''),
         args,
         result: this.withPhotoLibraryPermissionHint(result),
+      });
+      return this.maybePublishPhotoFileStreams({
+        action: String(args?.action ?? ''),
+        args,
+        result: resultWithPresentation,
         context,
       });
     }
@@ -237,6 +247,70 @@ export class PhotosTool extends BaseTool {
     };
   }
 
+  private async withPhotoPresentationMetadata(params: {
+    action: string;
+    args: Record<string, any>;
+    result: CallToolResult;
+  }): Promise<CallToolResult> {
+    const { action, args, result } = params;
+    const appIcon = await this.resolvePhotoAppIcon(result);
+    const actionLabel = this.resolvePhotoActionLabel(action, args);
+
+    const existingMeta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : {};
+    const existingMetadata =
+      result.metadata && typeof result.metadata === 'object'
+        ? (result.metadata as Record<string, unknown>)
+        : {};
+
+    return {
+      ...result,
+      metadata: {
+        ...existingMetadata,
+        displayName: this.displayName,
+        actionLabel,
+        ...(appIcon ? { appIcon } : {}),
+      },
+      _meta: {
+        ...existingMeta,
+        displayName: this.displayName,
+        actionLabel,
+        ...(appIcon ? { appIcon } : {}),
+      },
+    };
+  }
+
+  private resolvePhotoActionLabel(action: string, args: Record<string, any>): string {
+    switch (action) {
+      case 'get_recent_photos': {
+        const limit = this.parsePositiveInteger(args?.limit);
+        return limit ? `View Recent Photos (${limit})` : 'View Recent Photos';
+      }
+      case 'get_random_photos':
+      case 'get_random_photos_thumbnails':
+        return 'View Random Photos';
+      case 'search':
+      case 'search_photos':
+        return 'Search Photos';
+      case 'list':
+        return 'List Photos';
+      case 'list_albums':
+        return 'List Albums';
+      case 'create_album':
+        return 'Create Album';
+      case 'add_to_album':
+        return 'Add To Album';
+      case 'get_photo_info':
+        return 'Get Photo Info';
+      case 'export_photo':
+        return 'Export Photo';
+      default:
+        return 'Photos Action';
+    }
+  }
+
   private resolvePhotoAnnotationReason(
     action: string,
     args: Record<string, any>,
@@ -321,7 +395,9 @@ export class PhotosTool extends BaseTool {
       // Ignore icon lookup failures and fallback to built-in icon.
     }
 
-    return null;
+    return process.platform === 'win32'
+      ? '/icons/photos-app-windows.png'
+      : '/icons/photos-app-macos.png';
   }
 
   private extractPhotoCandidates(result: CallToolResult): PhotoCandidate[] {

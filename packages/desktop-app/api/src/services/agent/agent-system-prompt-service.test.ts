@@ -39,7 +39,7 @@ describe('agent system prompt tool approval guidance', () => {
 
     expect(prompt).toContain('PARALLEL TOOL BATCHING');
     expect(prompt).toContain('p1_system action="execute_tools" is available to you');
-    expect(prompt).toContain('returns only ordered toolExecutionIds');
+    expect(prompt).toContain('returns ordered child results plus toolExecutionIds');
   });
 
   it('includes a concrete execute_tools child-shape example from registered tools when possible', () => {
@@ -56,7 +56,7 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('"name":"mcp__photos-provider__p1_photos"');
     expect(prompt).toContain('Every child must be an object with top-level name and arguments');
     expect(prompt).toContain('same direct argument object you would send when calling that tool through MCP');
-    expect(prompt).toContain('execute_tools returns ordered toolExecutionIds only');
+    expect(prompt).toContain('execute_tools waits for child completion by default');
   });
 
   it('includes p1_file guidance only when the agent has p1_file access', () => {

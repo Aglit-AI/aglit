@@ -15,7 +15,9 @@ import {
   SessionSceneState,
   SessionSecuritySnapshot,
   ToolExecutionRecord,
+  createToolPresentation,
   getToolSchema,
+  mergeToolPresentation,
   normalizeProviderInput,
   sanitizeBugReports,
 } from '@aglit-ai/types';
@@ -400,6 +402,43 @@ const resolveDisplayName = (...candidates: Array<unknown>): string | null => {
     }
   }
   return null;
+};
+
+const resolvePresentationFromExecutionRecords = (params: {
+  toolName: string;
+  displayName?: unknown;
+  metadata?: Record<string, unknown> | null;
+  meta?: Record<string, unknown> | null;
+  resultMetadata?: Record<string, unknown> | null;
+}): ToolExecutionRecord['presentation'] => {
+  const { toolName, displayName, metadata, meta, resultMetadata } = params;
+  return createToolPresentation({
+    toolName,
+    resolvedToolId:
+      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : null) ??
+      (typeof meta?.resolvedToolId === 'string' ? meta.resolvedToolId : null) ??
+      (typeof resultMetadata?.resolvedToolId === 'string' ? resultMetadata.resolvedToolId : null) ??
+      toolName,
+    displayName:
+      resolveDisplayName(
+        displayName,
+        metadata?.displayName,
+        meta?.displayName,
+        resultMetadata?.displayName
+      ) ?? toolName,
+    actionLabel:
+      (typeof metadata?.actionLabel === 'string' ? metadata.actionLabel : null) ??
+      (typeof meta?.actionLabel === 'string' ? meta.actionLabel : null) ??
+      (typeof resultMetadata?.actionLabel === 'string' ? resultMetadata.actionLabel : null),
+    appIcon:
+      (typeof metadata?.appIcon === 'string' ? metadata.appIcon : null) ??
+      (typeof meta?.appIcon === 'string' ? meta.appIcon : null) ??
+      (typeof resultMetadata?.appIcon === 'string' ? resultMetadata.appIcon : null),
+    appId:
+      (typeof metadata?.appId === 'string' ? metadata.appId : null) ??
+      (typeof meta?.appId === 'string' ? meta.appId : null) ??
+      (typeof resultMetadata?.appId === 'string' ? resultMetadata.appId : null),
+  });
 };
 
 /**
@@ -1998,10 +2037,6 @@ export class ChatHistoryService {
           const executionResult = typeof execution.result === 'string' ? execution.result : '';
           if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
             const metadata = execution.metadata as Record<string, any> | undefined;
-            const resolvedId =
-              metadata && typeof metadata.resolvedToolId === 'string'
-                ? metadata.resolvedToolId
-                : undefined;
             const message =
               metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
             const approvalRequest =
@@ -2014,15 +2049,8 @@ export class ChatHistoryService {
                       .x_aglit_ai_approval_request as string
                   ).trim()
                 : undefined;
-            const displayName = resolveDisplayName(execution.displayName, metadata?.displayName);
-            const actionLabel =
-              metadata && typeof metadata.actionLabel === 'string'
-                ? metadata.actionLabel.trim() || undefined
-                : undefined;
-            const appIcon =
-              metadata && typeof metadata.appIcon === 'string'
-                ? metadata.appIcon.trim() || undefined
-                : undefined;
+            const presentation = execution.presentation;
+            const appIcon = presentation.appIcon ?? undefined;
             const preview =
               metadata &&
               metadata.preview &&
@@ -2030,18 +2058,15 @@ export class ChatHistoryService {
               !Array.isArray(metadata.preview)
                 ? (metadata.preview as Record<string, unknown>)
                 : undefined;
-            const pausedTool: SessionPausedAction['tool'] = {
-              name: resolvedId || execution.toolName || 'Tool',
-              resolvedId,
+            const pausedTool: NonNullable<SessionPausedAction['tool']> = {
+              name: presentation.resolvedToolId || execution.toolName || 'Tool',
+              presentation,
               arguments: execution.arguments || {},
             };
-            if (displayName) {
-              pausedTool.displayName = displayName;
-            }
             const pausedToolMetadata: Record<string, unknown> = {
-              ...(displayName ? { displayName } : {}),
-              ...(resolvedId ? { resolvedToolId: resolvedId } : {}),
-              ...(actionLabel ? { actionLabel } : {}),
+              displayName: presentation.displayName,
+              resolvedToolId: presentation.resolvedToolId,
+              ...(presentation.actionLabel ? { actionLabel: presentation.actionLabel } : {}),
               ...(appIcon ? { appIcon } : {}),
               ...(preview ? { preview } : {}),
             };
@@ -2400,10 +2425,17 @@ ${toolsList}
           const toolRecord: ToolExecutionRecord = {
             id: entry.tool_use_id || entry.toolUseId || `tool-${Date.now()}`,
             toolName: entryToolName,
-            displayName:
-              (entryMetadata?.displayName as string) ||
-              getToolSchema(entryToolName)?.displayName ||
-              entryToolName,
+            presentation: createToolPresentation({
+              toolName: entryToolName,
+              resolvedToolId: entryMetadata?.resolvedToolId,
+              displayName:
+                (entryMetadata?.displayName as string) ||
+                getToolSchema(entryToolName)?.displayName ||
+                entryToolName,
+              actionLabel: entryMetadata?.actionLabel,
+              appIcon: entryMetadata?.appIcon,
+              appId: entryMetadata?.appId,
+            }),
             arguments: entry.arguments || {},
             result: entry.content || '',
             isError: entry.is_error || entry.isError || false,
@@ -2503,12 +2535,31 @@ ${toolsList}
             toolMeta?.displayName
           );
           if (resolvedDisplayName) {
-            toolRecord.displayName = resolvedDisplayName;
             toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata({
               ...(metadataRecord ?? {}),
               displayName: resolvedDisplayName,
             }) as Record<string, any>;
           }
+          const normalizedMetadata =
+            toolRecord.metadata && typeof toolRecord.metadata === 'object'
+              ? (toolRecord.metadata as Record<string, unknown>)
+              : null;
+          toolRecord.presentation = resolvePresentationFromExecutionRecords({
+            toolName: toolRecord.toolName,
+            displayName: resolvedDisplayName ?? toolRecord.presentation.displayName,
+            metadata: normalizedMetadata,
+            meta: toolMeta ?? null,
+            resultMetadata:
+              toolRecord.result &&
+              typeof toolRecord.result === 'object' &&
+              (toolRecord.result as Record<string, unknown>).metadata &&
+              typeof (toolRecord.result as Record<string, unknown>).metadata === 'object'
+                ? ((toolRecord.result as Record<string, unknown>).metadata as Record<
+                    string,
+                    unknown
+                  >)
+                : null,
+          });
 
           const executionId = toolRecord.id;
           const existingIndex = executionId ? indexById.get(executionId) : undefined;
@@ -2518,6 +2569,7 @@ ${toolsList}
             executions[existingIndex] = {
               ...existing,
               ...toolRecord,
+              presentation: mergeToolPresentation(existing.presentation, toolRecord.presentation ?? {}),
               metadata: {
                 ...(existing.metadata as Record<string, any> | undefined),
                 ...(toolRecord.metadata as Record<string, any> | undefined),

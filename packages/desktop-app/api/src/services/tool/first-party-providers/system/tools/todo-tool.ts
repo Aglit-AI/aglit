@@ -650,7 +650,7 @@ export class TodoTool extends BaseTool {
           id: executionId,
           toolName: execution.toolName || fallbackToolName || 'unknown_tool',
           displayName:
-            execution.displayName ||
+            execution.presentation.displayName ||
             (metadata.displayName as string | undefined) ||
             fallbackDisplayName,
           timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),

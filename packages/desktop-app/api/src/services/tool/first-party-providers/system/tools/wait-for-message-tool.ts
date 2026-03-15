@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@aglit-ai/types';
+import { createToolPresentation, type CallToolResult } from '@aglit-ai/types';
 import { container, inject } from 'tsyringe';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -525,8 +525,12 @@ export class WaitForMessageTool extends BaseTool {
           : randomUUID(),
       agentId: agentId || 'root-agent',
       toolName: 'p1_system',
-      displayName: 'Wait for message',
-      resolvedToolId: 'p1_system',
+      presentation: createToolPresentation({
+        toolName: 'p1_system',
+        resolvedToolId: 'p1_system',
+        displayName: 'Wait for message',
+        actionLabel: 'Wait for message',
+      }),
       arguments: {
         ...args,
         action: 'wait_for_message',
@@ -535,6 +539,13 @@ export class WaitForMessageTool extends BaseTool {
         x_aglit_ai_tool_reason: summary,
       },
       sessionId,
+      sessionPath: path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId || 'root-agent',
+        'sessions',
+        sessionId
+      ),
       requestedAt: nowIso,
       status: 'pending',
       message: details || summary,

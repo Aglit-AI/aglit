@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import type { ToolPresentation } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -17,8 +18,7 @@ export interface PendingApprovalEntry {
   id: string;
   agentId: string;
   toolName: string;
-  displayName?: string;
-  resolvedToolId: string;
+  presentation: ToolPresentation;
   arguments: Record<string, any>;
   preview?: Record<string, unknown>;
   sessionId?: string;
@@ -36,8 +36,6 @@ export interface PendingApprovalEntry {
   tabId?: string;
   tabName?: string;
   windowName?: string;
-  appIcon?: string | null;
-  actionLabel?: string | null;
   pausedType?: PausedActionType;
   manualActions?: ManualActionChoice[];
   chosenActionId?: string;
@@ -50,6 +48,8 @@ interface ApprovalResolver {
   resolve: (value: PendingApprovalEntry) => void;
   reject: (reason?: any) => void;
 }
+
+type ApprovalPollerKind = 'execution_owner' | 'dependency_waiter';
 
 @singleton()
 /**
@@ -65,15 +65,82 @@ interface ApprovalResolver {
 export class PausedToolService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
   private approvalResolvers = new Map<string, ApprovalResolver>();
-  // Track tool execution IDs that have active pollers waiting for resolution
-  // When an active poller exists, approvePendingTool should NOT execute the tool
-  // because the poller's caller (executeAgentTool) will handle execution
-  private activePollers = new Set<string>();
+  // Track active waiters by approval id. Multiple waiters may exist for the same id.
+  private activePollerCounts = new Map<string, number>();
+  // Track only pollers that own execution of the originally-paused tool call.
+  private executionOwnerPollerCounts = new Map<string, number>();
   // Promise that resolves when storage loading is complete
   private storageLoadedPromise: Promise<void>;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.storageLoadedPromise = this.loadFromStorage();
+  }
+
+  private normalizeNonEmptyString(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private isValidPresentation(value: unknown): value is ToolPresentation {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return false;
+    }
+    const record = value as Record<string, unknown>;
+    const resolvedToolId = this.normalizeNonEmptyString(record.resolvedToolId);
+    const displayName = this.normalizeNonEmptyString(record.displayName);
+    if (!resolvedToolId || !displayName) {
+      return false;
+    }
+    if (
+      record.actionLabel !== undefined &&
+      record.actionLabel !== null &&
+      typeof record.actionLabel !== 'string'
+    ) {
+      return false;
+    }
+    if (record.appIcon !== undefined && record.appIcon !== null && typeof record.appIcon !== 'string') {
+      return false;
+    }
+    if (record.appId !== undefined && record.appId !== null && typeof record.appId !== 'string') {
+      return false;
+    }
+    return true;
+  }
+
+  private isValidPendingApprovalEntry(value: unknown): value is PendingApprovalEntry {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return false;
+    }
+    const record = value as Record<string, unknown>;
+    if (!this.normalizeNonEmptyString(record.id)) {
+      return false;
+    }
+    if (!this.normalizeNonEmptyString(record.agentId)) {
+      return false;
+    }
+    if (!this.normalizeNonEmptyString(record.toolName)) {
+      return false;
+    }
+    if (!this.normalizeNonEmptyString(record.requestedAt)) {
+      return false;
+    }
+    if (
+      record.status !== 'pending' &&
+      record.status !== 'approved' &&
+      record.status !== 'rejected'
+    ) {
+      return false;
+    }
+    if (!this.isValidPresentation(record.presentation)) {
+      return false;
+    }
+    if (!record.arguments || typeof record.arguments !== 'object' || Array.isArray(record.arguments)) {
+      return false;
+    }
+    return true;
   }
 
   private syncSessionPendingApproval(sessionId?: string): void {
@@ -99,7 +166,15 @@ export class PausedToolService {
    * Used by approvePendingTool to avoid duplicate execution
    */
   hasActivePoller(toolExecutionId: string): boolean {
-    return this.activePollers.has(toolExecutionId);
+    return (this.activePollerCounts.get(toolExecutionId) ?? 0) > 0;
+  }
+
+  /**
+   * Check if an active execution-owner poller exists for this tool execution.
+   * If true, the approval requester will resume and execute the tool itself.
+   */
+  hasExecutionOwnerPoller(toolExecutionId: string): boolean {
+    return (this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0) > 0;
   }
 
   public resolvePendingApproval(
@@ -154,10 +229,16 @@ export class PausedToolService {
         const restoredSessions = new Set<string>();
         for (const key of keys) {
           try {
-            const entry = await this.storageManager.get<PendingApprovalEntry>(
+            const entry = await this.storageManager.get<unknown>(
               STORAGE_NAMESPACE,
               key
             );
+            if (!this.isValidPendingApprovalEntry(entry)) {
+              console.warn(`⚠️ [PausedToolService] Dropping invalid approval payload: ${key}`);
+              await this.storageManager.delete(STORAGE_NAMESPACE, key);
+              clearedCount++;
+              continue;
+            }
             if (entry && entry.status === 'pending' && this.shouldRestorePendingApproval(entry)) {
               // Restore pending approvals so they can be approved after restart
               this.pendingApprovals.set(key, entry);
@@ -208,8 +289,7 @@ export class PausedToolService {
 
     const sessionPath = this.resolveSessionPath(entry);
     if (!sessionPath) {
-      // Keep backward compatibility for older entries that did not include sessionPath.
-      return true;
+      return false;
     }
     if (!fs.existsSync(sessionPath)) {
       return false;
@@ -353,6 +433,13 @@ export class PausedToolService {
       ...entry,
       status: entry.status ?? 'pending',
     };
+    if (!this.isValidPendingApprovalEntry(approvalEntry as unknown)) {
+      console.error('❌ [PausedToolService] Refusing to register invalid pending approval payload', {
+        id: approvalEntry.id,
+        toolName: approvalEntry.toolName,
+      });
+      return;
+    }
     this.pendingApprovals.set(entry.id, approvalEntry);
     this.saveToStorage(approvalEntry);
     console.log(`📝 [PausedToolService] Registered pending approval:`, {
@@ -475,10 +562,14 @@ export class PausedToolService {
     options: {
       pollIntervalMs?: number;
       abortSignal?: AbortSignal;
+      pollerKind?: ApprovalPollerKind;
     } = {}
   ): Promise<{ status: 'approved' | 'rejected' | 'aborted'; entry?: PendingApprovalEntry }> {
-    // Register as active poller so approvePendingTool knows not to execute
-    this.activePollers.add(toolExecutionId);
+    const pollerKind = options.pollerKind ?? 'execution_owner';
+    this.incrementPollerCount(this.activePollerCounts, toolExecutionId);
+    if (pollerKind === 'execution_owner') {
+      this.incrementPollerCount(this.executionOwnerPollerCounts, toolExecutionId);
+    }
 
     try {
       // Check if already resolved (entry consumed before we started waiting)
@@ -529,9 +620,26 @@ export class PausedToolService {
       }
     } finally {
       // Always unregister when done
-      this.activePollers.delete(toolExecutionId);
+      this.decrementPollerCount(this.activePollerCounts, toolExecutionId);
+      if (pollerKind === 'execution_owner') {
+        this.decrementPollerCount(this.executionOwnerPollerCounts, toolExecutionId);
+      }
       // Clean up resolver if still registered (e.g., on abort)
       this.approvalResolvers.delete(toolExecutionId);
     }
+  }
+
+  private incrementPollerCount(map: Map<string, number>, toolExecutionId: string): void {
+    const current = map.get(toolExecutionId) ?? 0;
+    map.set(toolExecutionId, current + 1);
+  }
+
+  private decrementPollerCount(map: Map<string, number>, toolExecutionId: string): void {
+    const current = map.get(toolExecutionId) ?? 0;
+    if (current <= 1) {
+      map.delete(toolExecutionId);
+      return;
+    }
+    map.set(toolExecutionId, current - 1);
   }
 }

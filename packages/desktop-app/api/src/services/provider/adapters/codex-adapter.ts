@@ -1,10 +1,11 @@
+import type { AgentConfig } from '@aglit-ai/types';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
-import type { AgentConfig } from '@aglit-ai/types';
 
+import { resolveProviderPlanInfo } from '../provider-plan-status';
 import type { ProviderIdentifier } from '../provider-process-manager-service';
 import { stripAnsi } from '../support/ansi-service';
 import type {
@@ -23,7 +24,6 @@ import type {
   StreamEventResult,
 } from './base-adapter';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
-import { resolveProviderPlanInfo } from '../provider-plan-status';
 
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -105,7 +105,6 @@ export class CodexAdapter implements ProviderAdapter {
             '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
             '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, use `p1_file` write/update tools.',
             '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
-            '- If you are unsure about the exact inputs for a squashed tool action, you may call `p1_system` action="view_action_input_schema" with `tool_name` and `tool_action` for a narrowed schema instead of guessing.',
           ]
         : []),
       'VISION:',

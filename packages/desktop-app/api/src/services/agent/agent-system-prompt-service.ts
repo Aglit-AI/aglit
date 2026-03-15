@@ -144,7 +144,7 @@ const buildExecuteToolsExample = (toolIds: readonly string[] | undefined): strin
   return (
     ' Example child shape using tools you already have registered: ' +
     `{"action":"execute_tools","calls":[${matchedChildren.join(',')}]} ` +
-    'Every child must be an object with top-level name and arguments. `arguments` must be the same direct argument object you would send when calling that tool through MCP as a singleton. Optional top-level child callId is allowed and controls the dispatched child execution id. If the child action itself needs a field named toolExecutionId (for example p1_system action="view_tool_result"), keep that inside arguments. execute_tools returns ordered toolExecutionIds only; it does not inline child outputs.'
+    'Every child must be an object with top-level name and arguments. `arguments` must be the same direct argument object you would send when calling that tool through MCP as a singleton. Optional top-level child callId is allowed and controls the dispatched child execution id. If the child action itself needs a field named toolExecutionId (for example p1_system action="view_tool_result"), keep that inside arguments. execute_tools waits for child completion by default and returns ordered child results plus toolExecutionIds.'
   );
 };
 
@@ -885,7 +885,7 @@ export function buildSystemPromptWithAssets(
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase). For approval-gated tools include x_aglit_ai_approval_request, keep it aligned with the tool reason, and phrase it as a direct permission question to the user (e.g., "Can I search Google for OpenClaw feedback?", "Can I open Chrome to check this?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
   const executeToolsExample = buildExecuteToolsExample(agent.toolIds);
   const executeToolsGuidance =
-    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Child schema is strict: each child must be exactly { name, arguments, optional top-level callId }. The `arguments` object is identical to the direct MCP call arguments for that child tool (same keys, same values, no extra wrapper). Do not use legacy {toolName, parameters} child shape and do not wrap the whole child shape inside arguments. Top-level child callId sets the dispatched child execution id; if a child action itself requires toolExecutionId (for example p1_system view_tool_result), keep that required field inside arguments. execute_tools dispatches children in parallel, bypasses child-level approval gating as a single batch, and returns only ordered toolExecutionIds (no inlined child outputs). After dispatch, track each id with p1_system action="wait" and p1_system action="view_tool_result". Only batch calls that do not depend on each other.' +
+    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Child schema is strict: each child must be exactly { name, arguments, optional top-level callId }. The `arguments` object is identical to the direct MCP call arguments for that child tool (same keys, same values, no extra wrapper). Do not use legacy {toolName, parameters} child shape and do not wrap the whole child shape inside arguments. Top-level child callId sets the dispatched child execution id; if a child action itself requires toolExecutionId (for example p1_system view_tool_result), keep that required field inside arguments. execute_tools dispatches children in parallel, bypasses child-level approval gating as a single batch, waits for child completion by default, and returns ordered child results plus toolExecutionIds. Use per-child p1_system wait/view_tool_result only when you explicitly run execute_tools with waitForResults=false (or if a returned child result is still executing).' +
     executeToolsExample;
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
@@ -909,12 +909,14 @@ export function buildSystemPromptWithAssets(
   const recommendedSkillsGuidance =
     'RECOMMENDED SKILLS: If recommended skills are present in the prompt or returned by wait_for_message, read them early. Use direct tools first when available, but use the recommended skills to choose the right workflow, website, selectors, and recovery steps instead of improvising brand-specific instructions from memory.';
 
+  const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallee data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`
   const parts: string[] = [];
 
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
   parts.push(toolReasonGuidance);
   parts.push(executeToolsGuidance);
+  parts.push(parallelToolBatchingGuidance);
   parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);

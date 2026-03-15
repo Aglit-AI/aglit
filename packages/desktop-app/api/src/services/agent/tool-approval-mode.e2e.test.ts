@@ -13,7 +13,11 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 
 const resolvePendingApprovals = (
   result: ToolExecutionResult
-): Array<{ id: string; toolName?: string; resolvedToolId?: string }> => {
+): Array<{
+  id: string;
+  toolName?: string;
+  presentation?: { resolvedToolId?: string; displayName?: string };
+}> => {
   const meta = result.rawResult?._meta?.result ?? result.rawResult?.result ?? result.rawResult;
   const pendingApprovals = meta?.pendingApprovals ?? meta?.pending ?? [];
   return Array.isArray(pendingApprovals) ? pendingApprovals : [];
@@ -125,7 +129,11 @@ describe('Tool approval mode (e2e)', () => {
       expect(pendingApprovals.length).toBeGreaterThan(0);
 
       const pendingFileApproval = pendingApprovals.find(entry => {
-        const resolvedToolId = (entry?.resolvedToolId ?? entry?.toolName ?? '').toLowerCase();
+        const resolvedToolId = (
+          entry?.presentation?.resolvedToolId ??
+          entry?.toolName ??
+          ''
+        ).toLowerCase();
         return resolvedToolId.includes('p1_file');
       });
 

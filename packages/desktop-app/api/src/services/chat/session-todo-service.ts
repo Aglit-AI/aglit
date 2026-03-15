@@ -427,7 +427,7 @@ export class SessionTodoService {
     const items = await this.list(agentId, sessionId);
     const todoItems = items.filter(i => i.type === 'todo');
     const unresolvedTodos = todoItems.filter(
-      i => i.status === 'pending' || i.status === 'in_progress'
+      i => i.status === 'pending' || i.status === 'in_progress' || i.status === 'processing'
     );
 
     if (unresolvedTodos.length === 0) {
@@ -445,7 +445,10 @@ export class SessionTodoService {
       canFinalize: false,
       summary,
       error: `Cannot finalize: ${unresolvedTodos.length} todo(s) are not resolved.`,
-      unresolvedMessage: `The following todos must be completed or marked as not possible before finalizing:\n\n${unresolvedList}\n\nUse p1_todo with action: "mark_done" to mark each todo as completed (with proof via tool execution) or provide a reason why it cannot be done.`,
+      unresolvedMessage:
+        `The following todos must be completed or marked as not possible before finalizing:\n\n${unresolvedList}\n\n` +
+        `Use p1_todo with action: "mark_done" to mark each todo as completed (with proof via tool execution) or provide a reason why it cannot be done.\n` +
+        `If you are blocked on user input, call p1_system with action: "request_clarification" instead of respond_to_user.`,
     };
   }
 }

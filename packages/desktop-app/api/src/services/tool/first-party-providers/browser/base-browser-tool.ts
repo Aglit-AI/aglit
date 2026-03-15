@@ -73,6 +73,134 @@ const isElectronAutomationWindowId = (windowId?: string): boolean => {
   return normalized.startsWith('electron-automation:') || normalized.startsWith('aglit-self:');
 };
 
+const BROWSER_WEBSITE_ACTIONS = new Set([
+  'navigate',
+  'navigate_with_network_logs',
+  'open_tab',
+  'switch_tab',
+  'close_tab',
+  'click',
+  'type',
+  'type_text',
+  'scroll',
+  'query_dom',
+  'execute_javascript',
+  'view',
+  'view_logs',
+  'select_file',
+  'download_file',
+  'check_download_progress',
+]);
+
+const COMMON_SECOND_LEVEL_DOMAINS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
+
+const isIpv4Host = (host: string): boolean => /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
+
+const isIpv6Host = (host: string): boolean => host.includes(':');
+
+const resolveWebsiteHostFromUrl = (value: string): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsedUrl = new URL(trimmed);
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return null;
+    }
+    const hostname = parsedUrl.hostname.trim().toLowerCase();
+    return hostname.length > 0 ? hostname : null;
+  } catch {
+    return null;
+  }
+};
+
+const resolveWebsiteTokenFromHost = (host: string): string => {
+  const normalizedHost = host.replace(/^(www|m)\./, '');
+  if (
+    normalizedHost === 'localhost' ||
+    isIpv4Host(normalizedHost) ||
+    isIpv6Host(normalizedHost) ||
+    !normalizedHost.includes('.')
+  ) {
+    return normalizedHost;
+  }
+
+  const parts = normalizedHost.split('.').filter(Boolean);
+  if (parts.length <= 1) {
+    return parts[0] ?? normalizedHost;
+  }
+
+  const secondLevel = parts[parts.length - 2] ?? '';
+  const useThirdLevel = parts.length >= 3 && COMMON_SECOND_LEVEL_DOMAINS.has(secondLevel);
+  if (useThirdLevel) {
+    return parts[parts.length - 3] ?? secondLevel;
+  }
+  return secondLevel;
+};
+
+const formatWebsiteDisplayName = (token: string): string => {
+  const normalized = token.replace(/[_-]+/g, ' ').trim();
+  if (!normalized) {
+    return 'Browser';
+  }
+  return normalized
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+};
+
+const resolveWebsiteContextFromUrl = (
+  value: string
+): { host: string; displayName: string; appIcon: string } | null => {
+  const host = resolveWebsiteHostFromUrl(value);
+  if (!host) {
+    return null;
+  }
+  const domainToken = resolveWebsiteTokenFromHost(host);
+  const displayName = formatWebsiteDisplayName(domainToken);
+  return {
+    host,
+    displayName,
+    appIcon: `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${host}`)}`,
+  };
+};
+
+const formatBrowserActionLabel = (actionType: string): string => {
+  const normalizedAction = actionType.trim().toLowerCase();
+  if (normalizedAction === 'type_text') {
+    return 'Type';
+  }
+  if (normalizedAction === 'query_dom') {
+    return 'Query DOM';
+  }
+  if (normalizedAction === 'execute_javascript') {
+    return 'Execute JavaScript';
+  }
+  if (normalizedAction === 'navigate_with_network_logs') {
+    return 'Navigate';
+  }
+  return normalizedAction
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+};
+
+const resolveWebsiteActionLabel = (actionType: string, websiteName: string): string => {
+  const actionLabel = formatBrowserActionLabel(actionType);
+  const normalizedAction = actionType.trim().toLowerCase();
+  const preposition =
+    normalizedAction === 'navigate' || normalizedAction === 'navigate_with_network_logs'
+      ? 'to'
+      : 'in';
+  return `${actionLabel} ${preposition} ${websiteName}`;
+};
+
 /**
  * Base tool for browser operations. Ensures consistent capture/trace behavior
  * and augments tool results with capture metadata.
@@ -945,6 +1073,13 @@ export abstract class BaseBrowserTool extends BaseTool {
       const argsUrl = typeof args?.url === 'string' ? args.url.trim() : '';
       const sessionUrl = this.browserService.getSession(sessionId)?.page?.url()?.trim() || '';
       const resolvedUrl = existingMetaUrl || existingMetadataUrl || argsUrl || sessionUrl;
+      const normalizedActionType = actionType.trim().toLowerCase();
+      const shouldUseWebsiteContext =
+        !isElectronAutomationTarget && BROWSER_WEBSITE_ACTIONS.has(normalizedActionType);
+      const websiteContext =
+        shouldUseWebsiteContext && resolvedUrl.length > 0
+          ? resolveWebsiteContextFromUrl(resolvedUrl)
+          : null;
 
       if (resolvedUrl.length > 0) {
         if (!annotatedResult.metadata || typeof annotatedResult.metadata !== 'object') {
@@ -958,6 +1093,23 @@ export abstract class BaseBrowserTool extends BaseTool {
         if (typeof metaRecord.url !== 'string' || metaRecord.url.trim().length === 0) {
           metaRecord.url = resolvedUrl;
         }
+      }
+      if (websiteContext) {
+        if (!annotatedResult.metadata || typeof annotatedResult.metadata !== 'object') {
+          annotatedResult.metadata = {};
+        }
+        const metadataRecord = annotatedResult.metadata as Record<string, unknown>;
+        const metaRecord = annotatedResult._meta as Record<string, unknown>;
+        const websiteActionLabel = resolveWebsiteActionLabel(
+          normalizedActionType,
+          websiteContext.displayName
+        );
+        metadataRecord.displayName = websiteContext.displayName;
+        metadataRecord.actionLabel = websiteActionLabel;
+        metadataRecord.appIcon = websiteContext.appIcon;
+        metaRecord.displayName = websiteContext.displayName;
+        metaRecord.actionLabel = websiteActionLabel;
+        metaRecord.appIcon = websiteContext.appIcon;
       }
 
       // Use chatSessionId for stream operations to stay consistent with OSA stream persistence
@@ -1058,6 +1210,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         typeof (annotatedResult.metadata as Record<string, unknown>).appIcon === 'string'
           ? ((annotatedResult.metadata as Record<string, unknown>).appIcon as string).trim()
           : undefined);
+      if (websiteContext?.appIcon) {
+        appIcon = websiteContext.appIcon;
+      }
       if (!appIcon) {
         try {
           appIcon = (await getAppIconBase64(appId)) ?? undefined;

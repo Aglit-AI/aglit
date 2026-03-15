@@ -10,6 +10,7 @@ jest.mock('../chat/chat-orchestrator-service', () => ({
 
 import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
+import { createToolPresentation } from '@aglit-ai/types';
 
 type StorageMock = {
   list: jest.Mock<Promise<string[]>, [string]>;
@@ -39,10 +40,14 @@ const buildEntry = (overrides: Partial<PendingApprovalEntry> = {}): PendingAppro
   id: 'approval-1',
   agentId: 'agent-1',
   toolName: 'p1_system',
-  resolvedToolId: 'p1_system',
+  presentation: createToolPresentation({
+    toolName: 'p1_system',
+    resolvedToolId: 'p1_system',
+    displayName: 'System',
+  }),
   arguments: {},
   sessionId: 'session-1',
-  requestedAt: '2026-02-16T08:00:00.000Z',
+  requestedAt: new Date().toISOString(),
   status: 'pending',
   ...overrides,
 });
@@ -85,9 +90,12 @@ describe('PausedToolService pending-approval session sync', () => {
   });
 
   it('re-hydrates session pending state from stored pending approvals on startup', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-rehydrate-'));
+    const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
+    fs.mkdirSync(sessionPath, { recursive: true });
     const { storage } = createStorageMock({
-      'approval-live': buildEntry({ id: 'approval-live', status: 'pending' }),
-      'approval-done': buildEntry({ id: 'approval-done', status: 'approved' }),
+      'approval-live': buildEntry({ id: 'approval-live', status: 'pending', sessionPath }),
+      'approval-done': buildEntry({ id: 'approval-done', status: 'approved', sessionPath }),
     });
 
     const service = new PausedToolService(storage as any);
@@ -96,6 +104,7 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(setSessionPendingApprovalMock).toHaveBeenCalledWith('session-1', true);
     expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(1);
     expect(service.listPendingApprovalsForSession('session-1')[0]?.id).toBe('approval-live');
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it('filters out resolved approvals from pending session queries', async () => {
@@ -155,5 +164,70 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(storage.delete).toHaveBeenCalledWith('tool-approvals', toolExecutionId);
 
     fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('drops stored pending approvals that do not include canonical tool presentation', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-invalid-'));
+    const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
+    fs.mkdirSync(sessionPath, { recursive: true });
+
+    const invalidEntry = {
+      ...buildEntry({ id: 'approval-invalid', sessionPath }),
+      presentation: {
+        displayName: 'Broken Tool',
+      },
+    } as unknown as PendingApprovalEntry;
+    const { storage } = createStorageMock({
+      'approval-invalid': invalidEntry,
+    });
+
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(0);
+    expect(storage.delete).toHaveBeenCalledWith('tool-approvals', 'approval-invalid');
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('treats dependency waiters as active without marking execution-owner pollers', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    const approvalId = 'approval-dependency';
+    service.registerPendingApproval(buildEntry({ id: approvalId }));
+
+    const waitPromise = service.waitForApprovalResolution(approvalId, {
+      pollerKind: 'dependency_waiter',
+    });
+
+    expect(service.hasActivePoller(approvalId)).toBe(true);
+    expect(service.hasExecutionOwnerPoller(approvalId)).toBe(false);
+
+    service.resolvePendingApproval(approvalId, { status: 'approved' });
+    await waitPromise;
+
+    expect(service.hasActivePoller(approvalId)).toBe(false);
+    expect(service.hasExecutionOwnerPoller(approvalId)).toBe(false);
+  });
+
+  it('marks default waiters as execution-owner pollers', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    const approvalId = 'approval-owner';
+    service.registerPendingApproval(buildEntry({ id: approvalId }));
+
+    const waitPromise = service.waitForApprovalResolution(approvalId);
+
+    expect(service.hasActivePoller(approvalId)).toBe(true);
+    expect(service.hasExecutionOwnerPoller(approvalId)).toBe(true);
+
+    service.resolvePendingApproval(approvalId, { status: 'approved' });
+    await waitPromise;
+
+    expect(service.hasActivePoller(approvalId)).toBe(false);
+    expect(service.hasExecutionOwnerPoller(approvalId)).toBe(false);
   });
 });

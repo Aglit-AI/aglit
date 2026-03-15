@@ -22,7 +22,7 @@ describe('ExecuteToolsTool', () => {
     jest.restoreAllMocks();
   });
 
-  it('dispatches tools in parallel and returns only ordered toolExecutionIds', async () => {
+  it('executes tools in parallel and returns ordered child results by default', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -47,23 +47,25 @@ describe('ExecuteToolsTool', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
+    expect((result as any)._meta?.result?.mode).toBe('await_results');
     expect((result as any)._meta?.result?.toolExecutionIds).toEqual([
       'exec-chatgpt-1',
       'exec-grok-1',
     ]);
-    expect((result as any)._meta?.result?.results).toBeUndefined();
+    expect((result as any)._meta?.result?.results).toHaveLength(2);
+    expect((result as any)._meta?.result?.successCount).toBe(2);
+    expect((result as any)._meta?.result?.failureCount).toBe(0);
 
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
     const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
     const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
     expect(firstCall?.body?._meta?.requestedToolExecutionId).toBe('exec-chatgpt-1');
     expect(secondCall?.body?._meta?.requestedToolExecutionId).toBe('exec-grok-1');
-    expect(firstCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
-    expect(secondCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
+    expect(firstCall?.body?._meta?.executeToolsChildCall).toBe(true);
+    expect(secondCall?.body?._meta?.executeToolsChildCall).toBe(true);
   });
 
-  it('always dispatches fire-and-forget even if waitForResults=true', async () => {
+  it('waits for child results when waitForResults=true', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -78,9 +80,31 @@ describe('ExecuteToolsTool', () => {
     );
 
     expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.mode).toBe('await_results');
+    expect((result as any)._meta?.result?.toolExecutionIds).toHaveLength(1);
+    expect((result as any)._meta?.result?.successCount).toBe(1);
+    expect((result as any)._meta?.result?.failureCount).toBe(0);
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports explicit fire-and-forget when waitForResults=false', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        waitForResults: false,
+        calls: [{ name: 'custom_web_chatgpt', arguments: { action: 'check_login' } }],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
     expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
     expect((result as any)._meta?.result?.toolExecutionIds).toHaveLength(1);
-    expect((result as any)._meta?.result?.successCount).toBeUndefined();
+    expect((result as any)._meta?.result?.results).toBeUndefined();
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -211,7 +235,7 @@ describe('ExecuteToolsTool', () => {
     expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 
-  it('dispatches when wrapper is already batch-approved even if children are approval-gated', async () => {
+  it('dispatches when wrapper approval context is present even if children are approval-gated', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -225,7 +249,6 @@ describe('ExecuteToolsTool', () => {
 
     const result = await tool.execute(
       {
-        __executeToolsBatchApproved: true,
         calls: [
           {
             name: 'p1_file',
@@ -233,12 +256,16 @@ describe('ExecuteToolsTool', () => {
           },
         ],
       },
-      { agentId: 'agent-1', sessionId: 'session-1' } as any
+      {
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        toolContext: { executeToolsWrapperApproved: true },
+      } as any
     );
 
     expect(result.isError).toBe(false);
     expect((result as any)._meta?.result?.status).toBeUndefined();
-    expect((result as any)._meta?.result?.mode).toBe('fire_and_forget');
+    expect((result as any)._meta?.result?.mode).toBe('await_results');
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -262,7 +289,7 @@ describe('ExecuteToolsTool', () => {
     );
 
     const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
-    expect(firstCall?.body?._meta?.executeToolsBatchApproved).toBe(true);
+    expect(firstCall?.body?._meta?.executeToolsChildCall).toBe(true);
     expect(firstCall?.body?._meta?.executeToolsParentExecutionId).toBe('wrapper-exec-1');
   });
 

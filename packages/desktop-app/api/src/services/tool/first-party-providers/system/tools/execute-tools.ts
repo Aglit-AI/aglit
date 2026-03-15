@@ -12,7 +12,19 @@ interface ToolCall {
 
 interface ExecuteToolsBatchDispatchOptions {
   parentExecutionId?: string;
+  executeToolsChildCall?: boolean;
 }
+
+type ChildExecutionResult = {
+  index: number;
+  toolName: string;
+  requestedToolName: string;
+  toolExecutionId: string;
+  isError: boolean;
+  status: 'completed' | 'failed';
+  result?: unknown;
+  error?: string;
+};
 
 type SchemaIssue = {
   path: string;
@@ -244,8 +256,7 @@ const validateToolInputArgs = (
 
 /**
  * Tool for executing multiple tools in parallel via the internal tools/execute endpoint.
- * Child tools always execute as batch-approved, so this wrapper only returns ordered
- * tool execution ids and never returns child result payloads inline.
+ * Child tools execute as batch-approved after wrapper preflight/approval.
  */
 export class ExecuteToolsTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -261,11 +272,11 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Launch multiple tools in parallel and return ordered child toolExecutionIds only. Child tools run as batch-approved and are tracked via p1_system wait/view_tool_result.';
+    return 'Execute multiple tools in parallel with one wrapper approval, then return ordered child results (plus child toolExecutionIds).';
   }
 
   get shortDescription(): string {
-    return 'Launch multiple tools in parallel and return execution IDs';
+    return 'Run multiple tools in parallel and return ordered results';
   }
 
   get categories(): string[] {
@@ -302,7 +313,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         sessionId,
         conversationSessionId: sessionId,
         useDesktopApprovals: true,
-        executeToolsBatchApproved: true,
+        executeToolsChildCall: options?.executeToolsChildCall === true,
         requestedToolExecutionId,
         ...(options?.parentExecutionId ? { executeToolsParentExecutionId: options.parentExecutionId } : {}),
       },
@@ -356,6 +367,60 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         error: error?.message || String(error),
       });
     });
+  }
+
+  private toChildExecutionError(error: unknown): string {
+    if (error instanceof Error && error.message.trim().length > 0) {
+      return error.message;
+    }
+    if (typeof error === 'string' && error.trim().length > 0) {
+      return error;
+    }
+    return 'Tool execution failed';
+  }
+
+  private async executeChildAndCaptureResult(
+    call: PreflightedToolCall,
+    params: {
+      agentId: string;
+      sessionId: string;
+      parentExecutionId?: string;
+      executeToolsChildCall?: boolean;
+    }
+  ): Promise<ChildExecutionResult> {
+    try {
+      const result = await this.executeViaEndpoint(
+        params.agentId,
+        call.toolName,
+        call.parameters,
+        params.sessionId,
+        call.requestedToolExecutionId,
+        {
+          parentExecutionId: params.parentExecutionId,
+          executeToolsChildCall: params.executeToolsChildCall === true,
+        }
+      );
+      const isError = result?.isError === true;
+      return {
+        index: call.index,
+        toolName: call.toolName,
+        requestedToolName: call.requestedToolName,
+        toolExecutionId: call.requestedToolExecutionId,
+        isError,
+        status: isError ? 'failed' : 'completed',
+        result,
+      };
+    } catch (error) {
+      return {
+        index: call.index,
+        toolName: call.toolName,
+        requestedToolName: call.requestedToolName,
+        toolExecutionId: call.requestedToolExecutionId,
+        isError: true,
+        status: 'failed',
+        error: this.toChildExecutionError(error),
+      };
+    }
   }
 
   private normalizeToolCall(
@@ -703,7 +768,12 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       const agentId = context?.agentId || 'root-agent';
       const parentExecutionId =
         typeof context?.id === 'string' && context.id.trim().length > 0 ? context.id.trim() : undefined;
-      const wrapperApproved = args.__executeToolsBatchApproved === true;
+      const wrapperApproved = Boolean(
+        context?.toolContext &&
+          typeof context.toolContext === 'object' &&
+          (context.toolContext as Record<string, unknown>).executeToolsWrapperApproved === true
+      );
+      const waitForResults = args.waitForResults !== false && args.wait_for_results !== false;
 
       this.logExecution('Dispatching tools in parallel', {
         toolCount: calls.length,
@@ -712,6 +782,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         sessionId,
         parentExecutionId,
         wrapperApproved,
+        waitForResults,
       });
 
       const preflight = await this.preflightToolCalls({
@@ -727,35 +798,71 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         return this.createPendingApprovalResult(preflight.approvalRequiredChildren);
       }
 
-      const toolExecutionIds: string[] = [];
-      for (const toolCall of preflight.calls) {
-        this.dispatchViaEndpoint(
-          agentId,
-          toolCall.toolName,
-          toolCall.parameters,
-          sessionId,
-          toolCall.requestedToolExecutionId,
-          { parentExecutionId }
+      const toolExecutionIds = preflight.calls.map(toolCall => toolCall.requestedToolExecutionId);
+
+      if (!waitForResults) {
+        for (const toolCall of preflight.calls) {
+          this.dispatchViaEndpoint(
+            agentId,
+            toolCall.toolName,
+            toolCall.parameters,
+            sessionId,
+            toolCall.requestedToolExecutionId,
+            { parentExecutionId, executeToolsChildCall: true }
+          );
+        }
+
+        this.logExecution('Parallel tool dispatch completed', {
+          dispatchedCount: toolExecutionIds.length,
+          mode: 'fire_and_forget',
+        });
+
+        return this.createSuccessResult(
+          {
+            mode: 'fire_and_forget',
+            toolExecutionIds,
+            dispatchedCount: toolExecutionIds.length,
+            errorCount: 0,
+            nextStep:
+              'Call p1_system action="wait" and p1_system action="view_tool_result" for each child toolExecutionId.',
+          },
+          'system',
+          `Dispatched ${toolExecutionIds.length} tools in parallel`
         );
-        toolExecutionIds.push(toolCall.requestedToolExecutionId);
       }
 
-      this.logExecution('Parallel tool dispatch completed', {
+      const results = await Promise.all(
+        preflight.calls.map(toolCall =>
+          this.executeChildAndCaptureResult(toolCall, {
+            agentId,
+            sessionId,
+            parentExecutionId,
+            executeToolsChildCall: true,
+          })
+        )
+      );
+      const failureCount = results.filter(result => result.isError).length;
+      const successCount = results.length - failureCount;
+
+      this.logExecution('Parallel tool execution completed', {
         dispatchedCount: toolExecutionIds.length,
-        mode: 'fire_and_forget',
+        successCount,
+        failureCount,
+        mode: 'await_results',
       });
 
       return this.createSuccessResult(
         {
-          mode: 'fire_and_forget',
+          mode: 'await_results',
           toolExecutionIds,
           dispatchedCount: toolExecutionIds.length,
-          errorCount: 0,
-          nextStep:
-            'Use p1_system action="wait" with tool_execution_id, then p1_system action="view_tool_result" with toolExecutionId to read final output.',
+          successCount,
+          failureCount,
+          errorCount: failureCount,
+          results,
         },
         'system',
-        `Dispatched ${toolExecutionIds.length} tools in parallel`
+        `Executed ${toolExecutionIds.length} tools in parallel (${successCount} succeeded, ${failureCount} failed)`
       );
     } catch (error: any) {
       return this.createErrorResult(`Failed to execute tools: ${error.message || error}`, {

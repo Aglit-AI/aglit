@@ -21,6 +21,7 @@ import {
   isFinalizationTool,
   JSONRPCResponse,
   normalizeProviderInput,
+  createToolPresentation,
   resolveProviderModelSelection,
   SessionSecuritySnapshot,
   VersionChange,
@@ -104,6 +105,13 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+const DEBUG_CUSTOM_TOOL_PREVIEW = process.env.AGLIT_DEBUG_CUSTOM_TOOL_PREVIEW === '1';
+const customToolPreviewDebugLog = (...args: unknown[]): void => {
+  if (!DEBUG_CUSTOM_TOOL_PREVIEW) {
+    return;
+  }
+  console.warn('[CustomToolPreviewDebug][AgentManagement]', ...args);
+};
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
@@ -116,6 +124,11 @@ const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'request_clarification',
   'respond_to_user',
   'request_user_input',
+  'set_chat_title',
+  'get_home_background_history',
+  'get_current_home_background',
+  'get_home_backgrounds',
+  'view_action_input_schema',
   'view_tool_result',
   'list_tools',
   'list_tool_names',
@@ -151,8 +164,14 @@ const normalizeToolIdentifier = (value: string | undefined | null): string => {
   if (!trimmed) {
     return '';
   }
-  const direct = normalizeToolName(trimmed);
-  const suffix = trimmed.includes(':') ? normalizeToolName(trimmed.split(':').pop() || '') : '';
+  const lowered = trimmed.toLowerCase();
+  const resolverSegments = lowered.split('__').filter(Boolean);
+  const resolverCandidate =
+    resolverSegments.length > 0 ? resolverSegments[resolverSegments.length - 1] : lowered;
+  const direct = normalizeToolName(resolverCandidate);
+  const suffix = resolverCandidate.includes(':')
+    ? normalizeToolName(resolverCandidate.split(':').pop() || '')
+    : '';
   return suffix || direct;
 };
 
@@ -195,6 +214,24 @@ type ToolActionPresentationOverride = {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const splitToolPreviewMeta = (
+  value: unknown
+): { preview: Record<string, unknown> | null; argsPatch: Record<string, unknown> | null } => {
+  if (!isRecord(value)) {
+    return { preview: null, argsPatch: null };
+  }
+
+  const preview = isRecord(value.preview) ? (value.preview as Record<string, unknown>) : null;
+  const argsPatchEntries = Object.entries(value).filter(([key]) => key !== 'preview');
+  if (argsPatchEntries.length === 0) {
+    return { preview, argsPatch: null };
+  }
+  return {
+    preview,
+    argsPatch: Object.fromEntries(argsPatchEntries),
+  };
+};
 
 const getCaseInsensitiveRecordValue = (
   record: Record<string, unknown>,
@@ -4141,21 +4178,28 @@ try {
       const toolApprovalMode = this.systemSettingsService
         ? await this.systemSettingsService.getToolApprovalMode()
         : 'all';
+      const autoApproveSessionScopedFileRead = this.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: toolName || tool.id || tool.name || '',
+        args,
+        agentId,
+        requestSessionId,
+      });
       // Check both static agent config AND dynamic args for approval requirement
-      const staticRequiresApproval = this.toolRequiresApproval(
-        agentConfig,
-        tool,
-        toolName,
-        toolApprovalMode,
-        args
-      );
+      const staticRequiresApproval = autoApproveSessionScopedFileRead
+        ? false
+        : this.toolRequiresApproval(
+            agentConfig,
+            tool,
+            toolName,
+            toolApprovalMode,
+            args
+          );
       const operation = this.getToolOperation(args)?.toLowerCase();
-      const neverRequiresApproval = this.isNeverApprovalToolAction(
-        toolName || tool.id || tool.name || '',
-        operation
-      );
+      const neverRequiresApproval =
+        autoApproveSessionScopedFileRead ||
+        this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation);
       const dynamicRequiresApproval = !neverRequiresApproval && args.requires_approval === true;
-      const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
+      let requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
       // as it contains the correct path for dev/prod environments.
@@ -4289,7 +4333,12 @@ try {
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
       const hiddenToolCallRequested =
-        params?.hiddenFromConversation === true || _meta?.hiddenFromConversation === true;
+        params?.hiddenFromConversation === true ||
+        _meta?.hiddenFromConversation === true ||
+        this.shouldHideToolExecutionFromConversation(_meta, toolName, args, sessionPath);
+      if (hiddenToolCallRequested) {
+        requiresApproval = false;
+      }
       const normalizedToolAction =
         typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
       const isApprovalResolverTool =
@@ -4298,14 +4347,37 @@ try {
           (normalizedToolAction === 'approve' ||
             normalizedToolAction === 'reject' ||
             normalizedToolAction === 'list'));
+      const executeToolsChildCall = _meta.executeToolsChildCall === true;
+      if (forceDesktopApprovalsForExecuteTools && !executeToolsChildCall) {
+        args = await this.enrichExecuteToolsBatchPreviewArgs({
+          agentId,
+          sessionId: requestSessionId,
+          agentConfig,
+          toolApprovalMode,
+          args,
+          includePreview: true,
+        });
+        const toolsProvider = this.requireToolsProviderService();
+        args = await this.hydrateMissingExecuteToolsChildPreviews({
+          args,
+          sessionId: requestSessionId,
+          toolsProvider,
+        });
+        if (!params.arguments || typeof params.arguments !== 'object') {
+          params.arguments = args;
+        } else {
+          Object.assign(params.arguments, args);
+        }
+      }
 
       // Hard gate automation tool calls while an approval is already pending for the session.
       // This keeps the run loop paused until the user resolves the pending approval.
       if (
         requestSessionId &&
         !userInitiated &&
+        !hiddenToolCallRequested &&
         !isApprovalResolverTool &&
-        _meta.executeToolsBatchApproved !== true
+        !executeToolsChildCall
       ) {
         const sessionPendingApprovals =
           this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
@@ -4331,7 +4403,9 @@ try {
           }
           const pendingApprovalId = latestPendingApproval?.id ?? null;
           const pendingApprovalLabel =
-            latestPendingApproval?.displayName || latestPendingApproval?.toolName || 'another tool';
+            latestPendingApproval?.presentation?.displayName ||
+            latestPendingApproval?.toolName ||
+            'another tool';
           if (pendingApprovalId) {
             verboseLog(
               '⏸️ [AgentManagementService] Blocking tool call until pending approval resolves:',
@@ -4345,6 +4419,7 @@ try {
               pendingApprovalId,
               {
                 pollIntervalMs: 500,
+                pollerKind: 'dependency_waiter',
               }
             );
 
@@ -4431,7 +4506,7 @@ try {
         !sessionAutoApprove &&
         !userInitiated &&
         !hiddenToolCallRequested &&
-        _meta.executeToolsBatchApproved !== true;
+        !executeToolsChildCall;
       let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
         requiresRuntimeApproval ? 'pending' : 'not_required';
       const approvalBypassReason:
@@ -4439,7 +4514,7 @@ try {
         | 'session_auto_approve'
         | 'desktop_disabled'
         | 'hidden_from_conversation'
-        | 'execute_tools_batch_approved'
+        | 'execute_tools_child_call'
         | null = requiresRuntimeApproval
         ? null
         : hiddenToolCallRequested
@@ -4448,8 +4523,8 @@ try {
             ? 'user_initiated'
             : sessionAutoApprove
               ? 'session_auto_approve'
-              : _meta.executeToolsBatchApproved === true
-                ? 'execute_tools_batch_approved'
+              : executeToolsChildCall
+                ? 'execute_tools_child_call'
               : !enableDesktopApprovals
                 ? 'desktop_disabled'
                 : null;
@@ -4512,6 +4587,7 @@ try {
           });
 
           let argsWithPreview = args;
+          let pendingToolPreview: Record<string, unknown> | null = null;
           try {
             const toolsProvider = this.requireToolsProviderService();
             const previewMeta = await toolsProvider.getToolPreview(
@@ -4520,10 +4596,31 @@ try {
               requestSessionId
             );
             if (previewMeta) {
-              argsWithPreview = { ...args, ...previewMeta };
+              customToolPreviewDebugLog('single-tool pending preview hit', {
+                toolName,
+                resolvedToolId,
+                previewKeys: Object.keys(previewMeta),
+              });
+              const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
+              if (preview) {
+                pendingToolPreview = preview;
+              }
+              if (argsPatch) {
+                argsWithPreview = { ...args, ...argsPatch };
+              }
+            }
+            if (!previewMeta) {
+              customToolPreviewDebugLog('single-tool pending preview miss', {
+                toolName,
+                resolvedToolId,
+              });
             }
           } catch {
             // Preview computation is best-effort, ignore failures
+            customToolPreviewDebugLog('single-tool pending preview error', {
+              toolName,
+              resolvedToolId,
+            });
           }
           argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
             agentId,
@@ -4537,8 +4634,14 @@ try {
             id: requestedToolExecutionId ?? crypto.randomUUID(),
             agentId,
             toolName,
-            displayName: toolDisplayName,
-            resolvedToolId,
+            presentation: createToolPresentation({
+              toolName,
+              resolvedToolId,
+              displayName: toolDisplayName,
+              actionLabel: toolPresentation.actionLabel,
+              appIcon: pendingToolAppIcon,
+              appId: pendingToolAppId,
+            }),
             arguments: argsWithPreview,
             sessionId: requestSessionId,
             sessionPath,
@@ -4546,9 +4649,8 @@ try {
             status: 'pending',
             message: 'Session paused by user',
             approvalRequest: 'Session paused by user. Resume to continue.',
-            ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
-            ...(toolPresentation.actionLabel ? { actionLabel: toolPresentation.actionLabel } : {}),
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
+            ...(pendingToolPreview ? { preview: pendingToolPreview } : {}),
             pausedType: 'manual',
             manualActions: [
               { id: 'resume', label: 'Resume' },
@@ -4721,6 +4823,7 @@ try {
 
         // Compute preview metadata (e.g., diff for file updates) before approval
         let argsWithPreview = args;
+        let pendingToolPreview: Record<string, unknown> | null = null;
         try {
           const toolsProvider = this.requireToolsProviderService();
           const previewMeta = await toolsProvider.getToolPreview(
@@ -4729,10 +4832,31 @@ try {
             requestSessionId
           );
           if (previewMeta) {
-            argsWithPreview = { ...args, ...previewMeta };
+            customToolPreviewDebugLog('approval pending preview hit', {
+              toolName,
+              resolvedToolId,
+              previewKeys: Object.keys(previewMeta),
+            });
+            const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
+            if (preview) {
+              pendingToolPreview = preview;
+            }
+            if (argsPatch) {
+              argsWithPreview = { ...args, ...argsPatch };
+            }
+          }
+          if (!previewMeta) {
+            customToolPreviewDebugLog('approval pending preview miss', {
+              toolName,
+              resolvedToolId,
+            });
           }
         } catch {
           // Preview computation is best-effort, ignore failures
+          customToolPreviewDebugLog('approval pending preview error', {
+            toolName,
+            resolvedToolId,
+          });
         }
         argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
           agentId,
@@ -4741,26 +4865,18 @@ try {
           args,
           previewArgs: argsWithPreview,
         });
-        if (
-          this.isExecuteToolsWrapperAction({
-            toolName,
-            resolvedToolId,
-            args,
-          })
-        ) {
-          argsWithPreview = await this.enrichExecuteToolsBatchPreviewArgs({
-            agentId,
-            sessionId: requestSessionId,
-            args: argsWithPreview,
-          });
-        }
-
         const pendingEntry: PendingApprovalEntry = {
           id: requestedToolExecutionId ?? crypto.randomUUID(),
           agentId,
           toolName,
-          displayName: toolDisplayName,
-          resolvedToolId,
+          presentation: createToolPresentation({
+            toolName,
+            resolvedToolId,
+            displayName: toolDisplayName,
+            actionLabel: pendingToolActionLabel,
+            appIcon: pendingToolAppIcon,
+            appId: pendingToolAppId,
+          }),
           arguments: argsWithPreview,
           sessionId: requestSessionId,
           sessionPath,
@@ -4768,9 +4884,8 @@ try {
           status: 'pending',
           message: normalizedToolReason ?? undefined,
           approvalRequest,
-          ...(pendingToolAppIcon ? { appIcon: pendingToolAppIcon } : {}),
-          ...(pendingToolActionLabel ? { actionLabel: pendingToolActionLabel } : {}),
           ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
+          ...(pendingToolPreview ? { preview: pendingToolPreview } : {}),
           ...streamIdentityHints,
         };
 
@@ -4793,6 +4908,7 @@ try {
             ...(pendingToolActionLabel ? { actionLabel: pendingToolActionLabel } : {}),
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
+            ...(pendingToolPreview ? { preview: pendingToolPreview } : {}),
             hiddenFromConversation: false,
             isExecuting: false,
             requiresApprovalConfigured: requiresApproval,
@@ -4947,7 +5063,7 @@ try {
             args,
           })
         ) {
-          args.__executeToolsBatchApproved = true;
+          (requestToolContext as Record<string, unknown>).executeToolsWrapperApproved = true;
         }
         approvalStatusForMetadata = 'approved';
       }
@@ -6909,9 +7025,12 @@ try {
   private async enrichExecuteToolsBatchPreviewArgs(params: {
     agentId: string;
     sessionId?: string;
+    agentConfig: AgentConfig;
+    toolApprovalMode: 'all' | 'read_only' | 'none';
     args: Record<string, any>;
+    includePreview?: boolean;
   }): Promise<Record<string, any>> {
-    const { agentId, sessionId, args } = params;
+    const { agentId, sessionId, agentConfig, toolApprovalMode, args, includePreview = true } = params;
     const rawCalls = Array.isArray(args.calls) ? args.calls : null;
     if (!rawCalls || rawCalls.length === 0) {
       return args;
@@ -6950,9 +7069,16 @@ try {
         let childDisplayName = effectiveToolName;
         let childAppIcon: string | null = null;
         let childWebsite: string | null = null;
+        let childTool: ProviderTool | null = null;
+        const normalizedEffectiveToolId = normalizeToolIdentifier(effectiveToolName);
+        customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:start', {
+          effectiveToolName,
+          normalizedEffectiveToolId,
+          includePreview,
+        });
 
         try {
-          const childTool = await toolsProvider.findTool(effectiveToolName);
+          childTool = (await toolsProvider.findTool(effectiveToolName)) ?? null;
           childResolvedToolId =
             normalizeOptionalString(childTool?.name) ??
             normalizeOptionalString(childTool?.id) ??
@@ -6964,8 +7090,40 @@ try {
             normalizeOptionalString(childTool?.appIcon) ??
             resolveWebsiteFaviconUrl(childWebsite);
         } catch {
+          childTool = null;
           childResolvedToolId = effectiveToolName;
           childDisplayName = effectiveToolName;
+        }
+
+        if (normalizedEffectiveToolId && effectiveToolName.includes('__')) {
+          try {
+            const canonicalTool = (await toolsProvider.findTool(normalizedEffectiveToolId)) ?? null;
+            if (canonicalTool) {
+              childResolvedToolId =
+                normalizeOptionalString(canonicalTool.name) ??
+                normalizeOptionalString(canonicalTool.id) ??
+                normalizedEffectiveToolId;
+              childDisplayName =
+                normalizeOptionalString(canonicalTool.displayName) ??
+                normalizeOptionalString(canonicalTool.name) ??
+                childDisplayName;
+              childWebsite = normalizeOptionalString(canonicalTool.website) ?? childWebsite;
+              childAppIcon =
+                normalizeOptionalString(canonicalTool.appIcon) ??
+                resolveWebsiteFaviconUrl(childWebsite) ??
+                childAppIcon;
+            }
+          } catch {
+            // Canonical tool resolution is best-effort only.
+          }
+        }
+        if (!childTool) {
+          const childReadOnly = this.resolveSchemaReadOnlyActions(childResolvedToolId);
+          childTool = {
+            id: childResolvedToolId,
+            name: childResolvedToolId,
+            ...(childReadOnly !== undefined ? { isReadOnly: childReadOnly } : {}),
+          } as ProviderTool;
         }
 
         const childPresentation = await this.applySchemaActionPresentation({
@@ -6978,6 +7136,12 @@ try {
         childResolvedToolId = childPresentation.resolvedToolId;
         childDisplayName = childPresentation.displayName;
         childAppIcon = childPresentation.appIcon;
+        customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:resolved', {
+          effectiveToolName,
+          childResolvedToolId,
+          childDisplayName,
+          action: typeof argumentsRecord.action === 'string' ? argumentsRecord.action : '(missing)',
+        });
         const childAppId =
           childPresentation.appId ?? childPresentation.desktopAppleBundleId ?? null;
         const childApprovalRequest = buildApprovalRequest({
@@ -6985,32 +7149,81 @@ try {
           displayName: childDisplayName,
           toolReason: effectiveReason,
         });
+        const childRequiresApproval = this.toolRequiresApproval(
+          agentConfig,
+          childTool,
+          childResolvedToolId,
+          toolApprovalMode,
+          argumentsRecord
+        );
 
         let childArguments = { ...argumentsRecord };
-        if (!normalizeOptionalString(childArguments.x_aglit_ai_approval_request) && childApprovalRequest) {
+        let childPreview: Record<string, unknown> | null = null;
+        if (
+          includePreview &&
+          !normalizeOptionalString(childArguments.x_aglit_ai_approval_request) &&
+          childApprovalRequest
+        ) {
           childArguments.x_aglit_ai_approval_request = childApprovalRequest;
         }
-        if (sessionId) {
+        if (includePreview && sessionId) {
           try {
-            const previewMeta = await toolsProvider.getToolPreview(
-              childResolvedToolId,
-              childArguments,
-              sessionId
+            const previewToolCandidates = Array.from(
+              new Set(
+                [childResolvedToolId, normalizedEffectiveToolId]
+                  .map(value => normalizeOptionalString(value))
+                  .filter((value): value is string => Boolean(value))
+              )
             );
+            let previewMeta: Record<string, unknown> | null = null;
+            customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:preview-candidates', {
+              effectiveToolName,
+              childResolvedToolId,
+              previewToolCandidates,
+            });
+            for (const previewToolId of previewToolCandidates) {
+              previewMeta = await toolsProvider.getToolPreview(previewToolId, childArguments, sessionId);
+              if (previewMeta) {
+                customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:preview-hit', {
+                  effectiveToolName,
+                  previewToolId,
+                  previewKeys: Object.keys(previewMeta),
+                });
+                break;
+              }
+            }
             if (previewMeta) {
-              childArguments = { ...childArguments, ...previewMeta };
+              const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
+              if (preview) {
+                childPreview = preview;
+              }
+              if (argsPatch) {
+                childArguments = { ...childArguments, ...argsPatch };
+              }
+            }
+            if (!previewMeta) {
+              customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:preview-miss', {
+                effectiveToolName,
+                childResolvedToolId,
+              });
             }
           } catch {
             // Child preview metadata is best-effort only.
+            customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:preview-error', {
+              effectiveToolName,
+              childResolvedToolId,
+            });
           }
         }
-        childArguments = await this.enrichPendingApprovalPreviewArgs({
-          agentId,
-          sessionId,
-          resolvedToolId: childResolvedToolId,
-          args: argumentsRecord,
-          previewArgs: childArguments,
-        });
+        if (includePreview) {
+          childArguments = await this.enrichPendingApprovalPreviewArgs({
+            agentId,
+            sessionId,
+            resolvedToolId: childResolvedToolId,
+            args: argumentsRecord,
+            previewArgs: childArguments,
+          });
+        }
 
         const topLevelFields = Object.fromEntries(
           Object.entries(toolRecord).filter(
@@ -7024,6 +7237,12 @@ try {
               key !== 'tool_execution_id'
           )
         );
+        customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:final', {
+          effectiveToolName,
+          childResolvedToolId,
+          hasPreview: Boolean(childPreview),
+          childArgumentKeys: Object.keys(childArguments).slice(0, 20),
+        });
 
         return {
           ...topLevelFields,
@@ -7034,9 +7253,13 @@ try {
           resolvedToolId: childResolvedToolId,
           appIcon: childAppIcon,
           actionLabel: childPresentation.actionLabel ?? null,
+          requiresApproval: childRequiresApproval,
+          ...(childPreview ? { preview: childPreview } : {}),
           ...(childAppId ? { appId: childAppId } : {}),
           ...(childWebsite ? { website: childWebsite } : {}),
-          ...(childApprovalRequest ? { x_aglit_ai_approval_request: childApprovalRequest } : {}),
+          ...(includePreview && childApprovalRequest
+            ? { x_aglit_ai_approval_request: childApprovalRequest }
+            : {}),
         };
       })
     );
@@ -7044,6 +7267,98 @@ try {
     return {
       ...args,
       calls: enrichedCalls,
+    };
+  }
+
+  private async hydrateMissingExecuteToolsChildPreviews(params: {
+    args: Record<string, any>;
+    sessionId?: string;
+    toolsProvider: ToolsProviderService;
+  }): Promise<Record<string, any>> {
+    const { args, sessionId, toolsProvider } = params;
+    const rawCalls = Array.isArray(args.calls) ? args.calls : null;
+    if (!rawCalls || rawCalls.length === 0) {
+      return args;
+    }
+
+    let changed = false;
+    const hydratedCalls = await Promise.all(
+      rawCalls.map(async rawCall => {
+        if (!isRecord(rawCall)) {
+          return rawCall;
+        }
+        if (isRecord(rawCall.preview)) {
+          return rawCall;
+        }
+
+        const callRecord = rawCall as Record<string, any>;
+        const callArguments = isRecord(callRecord.arguments)
+          ? ({ ...callRecord.arguments } as Record<string, any>)
+          : null;
+        if (!callArguments) {
+          return rawCall;
+        }
+
+        const toolCandidates = Array.from(
+          new Set(
+            [
+              normalizeOptionalString(callRecord.resolvedToolId),
+              normalizeOptionalString(callRecord.name),
+              normalizeToolIdentifier(normalizeOptionalString(callRecord.resolvedToolId) ?? ''),
+              normalizeToolIdentifier(normalizeOptionalString(callRecord.name) ?? ''),
+            ].filter((value): value is string => Boolean(value))
+          )
+        );
+        if (toolCandidates.length === 0) {
+          return rawCall;
+        }
+
+        let previewMeta: Record<string, unknown> | null = null;
+        for (const candidateToolId of toolCandidates) {
+          previewMeta = await toolsProvider.getToolPreview(candidateToolId, callArguments, sessionId);
+          if (previewMeta) {
+            break;
+          }
+        }
+
+        if (!previewMeta) {
+          const normalizedCandidate = normalizeToolIdentifier(toolCandidates[0] ?? '');
+          if (
+            normalizedCandidate.includes('chatgpt') ||
+            normalizedCandidate.includes('gemini') ||
+            normalizedCandidate.includes('grok')
+          ) {
+            console.warn('[ToolApprovalPreview] Missing execute_tools child preview', {
+              sessionId: sessionId ?? null,
+              toolCandidates,
+              action:
+                typeof callArguments.action === 'string' ? callArguments.action : '(missing)',
+              argumentKeys: Object.keys(callArguments).slice(0, 20),
+            });
+          }
+          return rawCall;
+        }
+
+        const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
+        if (!preview && !argsPatch) {
+          return rawCall;
+        }
+        changed = true;
+
+        return {
+          ...callRecord,
+          ...(argsPatch ? { arguments: { ...callArguments, ...argsPatch } } : {}),
+          ...(preview ? { preview } : {}),
+        };
+      })
+    );
+
+    if (!changed) {
+      return args;
+    }
+    return {
+      ...args,
+      calls: hydratedCalls,
     };
   }
 
@@ -7099,6 +7414,92 @@ try {
     }
 
     return childCalls;
+  }
+
+  private shouldAutoApproveSessionScopedFileRead(params: {
+    requestedToolName: string;
+    args?: Record<string, any>;
+    agentId: string;
+    requestSessionId?: string;
+  }): boolean {
+    const normalizedToolId = normalizeToolIdentifier(params.requestedToolName).toLowerCase();
+    const sessionScopedReadTools = new Set(['p1_file', 'p1_file_view', 'p1_file_search']);
+    if (!sessionScopedReadTools.has(normalizedToolId)) {
+      return false;
+    }
+
+    const operation = this.getToolOperation(params.args)?.toLowerCase();
+    const isSessionScopedReadOperation =
+      operation === 'view' ||
+      operation === 'search' ||
+      operation === 'search_paths' ||
+      operation === 'search_content' ||
+      (normalizedToolId === 'p1_file_view' && !operation) ||
+      (normalizedToolId === 'p1_file_search' && !operation);
+    if (!isSessionScopedReadOperation) {
+      return false;
+    }
+    const requiresFileTarget =
+      operation === 'view' || (normalizedToolId === 'p1_file_view' && !operation);
+
+    if (!params.requestSessionId) {
+      return false;
+    }
+
+    const expectedSessionPath = this.storageManager.getFullFilePath(
+      ['agents', params.agentId, 'sessions', params.requestSessionId],
+      { ensureDirectory: false }
+    );
+    const absoluteSessionPath = path.resolve(expectedSessionPath);
+    const approvedSessionRoots = new Set<string>([absoluteSessionPath]);
+    try {
+      approvedSessionRoots.add(fs.realpathSync.native(absoluteSessionPath));
+    } catch {
+      // Best effort only; session folder may not exist yet.
+    }
+
+    const candidatePaths = [
+      normalizeOptionalString(params.args?.sessionReadPath),
+      normalizeOptionalString(params.args?.file_path),
+      normalizeOptionalString(params.args?.path),
+    ].filter((value): value is string => Boolean(value));
+    if (candidatePaths.length === 0) {
+      return false;
+    }
+
+    for (const candidatePath of candidatePaths) {
+      const resolvedCandidatePath = path.isAbsolute(candidatePath)
+        ? path.resolve(candidatePath)
+        : path.resolve(absoluteSessionPath, candidatePath);
+
+      const normalizedCandidatePaths = new Set<string>([resolvedCandidatePath]);
+      try {
+        const stats = fs.statSync(resolvedCandidatePath);
+        if (requiresFileTarget && !stats.isFile()) {
+          continue;
+        }
+        if (!requiresFileTarget && !stats.isFile() && !stats.isDirectory()) {
+          continue;
+        }
+        normalizedCandidatePaths.add(fs.realpathSync.native(resolvedCandidatePath));
+      } catch {
+        continue;
+      }
+
+      for (const sessionRoot of approvedSessionRoots) {
+        for (const normalizedCandidatePath of normalizedCandidatePaths) {
+          const relativePath = path.relative(sessionRoot, normalizedCandidatePath);
+          if (
+            !relativePath.startsWith('..') &&
+            !path.isAbsolute(relativePath)
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
   }
 
   private resolveSchemaReadOnlyActions(toolName: string): boolean | string[] | undefined {
@@ -7804,14 +8205,18 @@ try {
           agentId,
           mode: 'one-shot',
           approvalStatus: pendingEntry.status,
-          ...(pendingEntry.displayName
+          ...(pendingEntry.presentation.displayName
             ? {
-                displayName: pendingEntry.displayName,
+                displayName: pendingEntry.presentation.displayName,
               }
             : {}),
-          ...(pendingEntry.resolvedToolId ? { resolvedToolId: pendingEntry.resolvedToolId } : {}),
-          ...(pendingEntry.actionLabel ? { actionLabel: pendingEntry.actionLabel } : {}),
-          ...(pendingEntry.appIcon ? { appIcon: pendingEntry.appIcon } : {}),
+          ...(pendingEntry.presentation.resolvedToolId
+            ? { resolvedToolId: pendingEntry.presentation.resolvedToolId }
+            : {}),
+          ...(pendingEntry.presentation.actionLabel
+            ? { actionLabel: pendingEntry.presentation.actionLabel }
+            : {}),
+          ...(pendingEntry.presentation.appIcon ? { appIcon: pendingEntry.presentation.appIcon } : {}),
           ...(pendingEntry.preview ? { preview: pendingEntry.preview } : {}),
         },
       };
@@ -8043,12 +8448,13 @@ try {
       };
     }
 
-    // IMPORTANT: Check for active poller BEFORE consuming the approval to avoid race condition.
+    // IMPORTANT: Check for an execution-owner poller BEFORE consuming the approval to avoid race.
     // When consumePendingApproval is called, it notifies the resolver in waitForApprovalResolution.
-    // The poller then starts unwinding and unregisters itself from activePollers in its finally block.
-    // If we check hasActivePoller after consuming, the poller may have already unregistered,
+    // The poller then starts unwinding and unregisters itself in its finally block.
+    // If we check after consuming, the poller may have already unregistered,
     // causing us to execute the tool here even though executeAgentTool will also execute it.
-    const hasActivePollerBeforeConsume = this.toolApprovalService.hasActivePoller(toolExecutionId);
+    const hasExecutionOwnerPollerBeforeConsume =
+      this.toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
 
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
@@ -8060,7 +8466,7 @@ try {
     if (!entry || entry.agentId !== agentId) {
       if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
         // If an active poller exists, it will handle the execution - don't double execute via fallback
-        if (hasActivePollerBeforeConsume) {
+        if (hasExecutionOwnerPollerBeforeConsume) {
           console.log(
             `⏭️ [AgentManagementService] Pending approval not found but active poller exists, skipping fallback execution:`,
             {
@@ -8098,7 +8504,8 @@ try {
 
     void this.maybeResumeDeferredAutoContinue(entry.sessionId);
 
-    const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath } = entry;
+    const { arguments: toolArgs, sessionId, sessionPath } = entry;
+    const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
     const toolsProviderService = this.requireToolsProviderService();
 
     let agentConfig: AgentConfig | null = null;
@@ -8141,15 +8548,15 @@ try {
         hasSSEResponse: !!sseResponse,
         sseResponseWritableEnded: sseResponse?.writableEnded,
         timeoutSeconds: toolTimeoutSeconds ?? null,
-        hasActivePoller: hasActivePollerBeforeConsume,
-        skipExecution: hasActivePollerBeforeConsume,
+        hasExecutionOwnerPoller: hasExecutionOwnerPollerBeforeConsume,
+        skipExecution: hasExecutionOwnerPollerBeforeConsume,
       }
     );
 
-    // If there's an active poller, skip execution here - the polling path will handle it
-    // NOTE: We use hasActivePollerBeforeConsume which was checked BEFORE consumePendingApproval
+    // If the original execution owner is actively polling, skip execution here.
+    // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE consumePendingApproval
     // to avoid race conditions where the poller unregisters after being notified
-    if (hasActivePollerBeforeConsume) {
+    if (hasExecutionOwnerPollerBeforeConsume) {
       verboseLog(
         '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
         { toolExecutionId, toolName: resolvedToolId }
@@ -8198,8 +8605,9 @@ try {
           : null;
 
       let tool: ProviderTool | null | undefined;
-      let approvedToolDisplayName = normalizeOptionalString(entry.displayName) ?? resolvedToolId;
-      let approvedToolAppIcon = normalizeOptionalString(entry.appIcon);
+      let approvedToolDisplayName =
+        normalizeOptionalString(entry.presentation.displayName) ?? resolvedToolId;
+      let approvedToolAppIcon = normalizeOptionalString(entry.presentation.appIcon);
       let approvedToolAppId = normalizeOptionalString(entry.appId);
       const approvedToolPresentation = isRecord(entry.preview) ? entry.preview : null;
       let approvedToolMetadata: Record<string, unknown> = {
@@ -8214,11 +8622,11 @@ try {
         // Fetch tool metadata for display name
         tool = await toolsProviderService.findTool(resolvedToolId);
         approvedToolDisplayName =
-          normalizeOptionalString(entry.displayName) ??
+          normalizeOptionalString(entry.presentation.displayName) ??
           normalizeOptionalString(tool?.displayName) ??
           resolvedToolId;
         approvedToolAppIcon =
-          normalizeOptionalString(entry.appIcon) ?? normalizeOptionalString(tool?.appIcon);
+          normalizeOptionalString(entry.presentation.appIcon) ?? normalizeOptionalString(tool?.appIcon);
         approvedToolAppId = normalizeOptionalString(entry.appId);
         approvedToolMetadata = {
           resolvedToolId,
@@ -8256,6 +8664,7 @@ try {
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         delete cleanedToolArgs.__customToolInvokeReadOnly;
+        const approvedExecutionToolContext: AgentToolContext = { isReadOnly: true };
         if (
           this.isExecuteToolsWrapperAction({
             toolName: resolvedToolId,
@@ -8263,14 +8672,14 @@ try {
             args: cleanedToolArgs,
           })
         ) {
-          cleanedToolArgs.__executeToolsBatchApproved = true;
+          (approvedExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved = true;
         }
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
           id: toolExecutionId,
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
-          toolContext: { isReadOnly: true },
+          toolContext: approvedExecutionToolContext,
           abortSignal,
           displayName: approvedToolDisplayName,
           toolId: resolvedToolId,
@@ -8593,6 +9002,7 @@ try {
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         delete cleanedToolArgs.__customToolInvokeReadOnly;
+        const fallbackExecutionToolContext: AgentToolContext = { isReadOnly: true };
         if (
           this.isExecuteToolsWrapperAction({
             toolName,
@@ -8600,7 +9010,7 @@ try {
             args: cleanedToolArgs,
           })
         ) {
-          cleanedToolArgs.__executeToolsBatchApproved = true;
+          (fallbackExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved = true;
           if (
             typeof cleanedToolArgs.x_aglit_ai_approval_request !== 'string' ||
             cleanedToolArgs.x_aglit_ai_approval_request.trim().length === 0
@@ -8621,7 +9031,7 @@ try {
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
-          toolContext: { isReadOnly: true },
+          toolContext: fallbackExecutionToolContext,
           abortSignal,
           displayName: fallbackToolDisplayName,
           toolId: fallbackResolvedToolId,
@@ -8807,7 +9217,6 @@ try {
 
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
     const fallbackToolInfo = options?.fallbackToolInfo;
-    const hasActivePollerBeforeConsume = this.toolApprovalService.hasActivePoller(toolExecutionId);
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
@@ -8844,7 +9253,8 @@ try {
 
     void this.maybeResumeDeferredAutoContinue(entry.sessionId);
 
-    const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
+    const { arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
+    const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
 
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
@@ -8859,7 +9269,7 @@ try {
           rejectedAt,
           requestedAt,
           reason,
-          displayName: entry.displayName,
+          displayName: entry.presentation.displayName,
           resolvedToolId,
           hiddenFromConversation: hideReasonFromConversation,
         },
@@ -8880,7 +9290,7 @@ try {
       data: {
         id: toolExecutionId,
         toolName: resolvedToolId,
-        displayName: entry.displayName || resolvedToolId,
+        displayName: entry.presentation.displayName || resolvedToolId,
         arguments: toolArgs,
         result: rejectionResult,
         isError: true,
@@ -9005,7 +9415,7 @@ try {
     const message = (options.message || '').trim();
     const unknownIntentBehavior = options.unknownIntentBehavior ?? 'reject';
     const latest = pendingApprovals[pendingApprovals.length - 1];
-    const fallbackToolName = latest.resolvedToolId || latest.toolName;
+    const fallbackToolName = latest.presentation.resolvedToolId || latest.toolName;
     const fallbackSessionId = latest.sessionId || sessionId;
     const fallbackToolInfo = {
       toolName: fallbackToolName,
@@ -9084,8 +9494,9 @@ try {
           }
         })();
       const approvalLabel =
-        (typeof latest.displayName === 'string' && latest.displayName.trim().length > 0
-          ? latest.displayName.trim()
+        (typeof latest.presentation.displayName === 'string' &&
+        latest.presentation.displayName.trim().length > 0
+          ? latest.presentation.displayName.trim()
           : fallbackToolName) || 'tool execution';
       const approvalSessionKey = fallbackSessionId || `${latest.agentId}:${latest.id}`;
       const authResult = await requireBiometricToolApproval({
@@ -9618,7 +10029,7 @@ try {
     meta: AglitToolRequestMeta,
     toolName?: string,
     toolArgs?: Record<string, any> | null,
-    sessionPath?: string
+    _sessionPath?: string
   ): boolean {
     // Allow hiding for any source when explicitly requested
     // This is used by MCP internal calls (like agent config fetching) and UI-initiated hidden actions
@@ -9633,16 +10044,17 @@ try {
     if (toolName === 'p1_system' && action === 'request_clarification') {
       return true;
     }
+    if (
+      toolName === 'p1_system' &&
+      (action === 'get_home_background_history' ||
+        action === 'get_current_home_background' ||
+        action === 'get_home_backgrounds')
+    ) {
+      return true;
+    }
 
     if (toolName === 'p1_system' && action === 'respond_to_user') {
-      const effectiveSessionPath =
-        sessionPath || (typeof meta?.sessionPath === 'string' ? meta.sessionPath.trim() : '') || '';
-      if (effectiveSessionPath) {
-        const sessionConfig = readSessionConfig(effectiveSessionPath);
-        if (sessionConfig?.hiddenUntilUserMessage === true) {
-          return true;
-        }
-      }
+      return true;
     }
 
     return false;
@@ -9876,10 +10288,6 @@ try {
       tabId: matchedStream.tabId ?? identity.tabId,
       tabName: matchedStream.tabName ?? identity.tabName,
       windowName: matchedStream.windowName ?? identity.windowName,
-      appIcon:
-        typeof matchedStream.appIcon === 'string' || matchedStream.appIcon === null
-          ? matchedStream.appIcon
-          : (identity.appIcon ?? null),
     };
   }
 
