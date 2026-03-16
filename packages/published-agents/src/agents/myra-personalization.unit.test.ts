@@ -57,6 +57,13 @@ test('Myra enables prewarm and encodes a direct-media latency override', () => {
   assert.match(prompt, /Final response should be a compact latency summary/);
 });
 
+test('Myra prompt hints routing non-music requests to Lucas', () => {
+  assert.match(
+    prompt,
+    /If the user asks for a non-music task, tell them Lucas is the better fit for that request/
+  );
+});
+
 test('simulated run checks: cold start, sports fan, and mixed-interest profiles are supported', () => {
   const simulatedRuns = [
     {

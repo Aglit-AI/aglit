@@ -575,6 +575,14 @@ export interface RecommendedSkill {
 }
 
 /**
+ * Delegation target snippet for system prompt injection
+ */
+export interface DelegationAgent {
+  id: string;
+  shortDescription: string;
+}
+
+/**
  * Similar session result for system prompt injection
  */
 export interface SimilarSession {
@@ -602,6 +610,8 @@ export interface BuildSystemPromptOptions {
   recommendedCustomTools?: RecommendedCustomTool[] | null;
   /** Skills recommended based on user query keywords */
   recommendedSkills?: RecommendedSkill[] | null;
+  /** Visible agent delegation hints (agent id + short description) */
+  delegationAgents?: DelegationAgent[] | null;
   /** Similar past sessions based on user query (FTS5 search results) */
   similarSessions?: SimilarSession[] | null;
 }
@@ -664,6 +674,34 @@ function formatRecommendedSkillsForSystemPrompt(skills?: RecommendedSkill[] | nu
     }
   }
   return lines.join('\n');
+}
+
+/**
+ * Format visible delegation agents for inclusion in system prompt.
+ * Uses agent id + shortDescription and omits hidden/internal agents upstream.
+ */
+function formatDelegationAgentsForSystemPrompt(
+  agents?: DelegationAgent[] | null
+): string | null {
+  if (!agents || agents.length === 0) {
+    return null;
+  }
+
+  const lines: string[] = [];
+  const seenAgentIds = new Set<string>();
+  for (const agent of agents) {
+    const agentId = typeof agent?.id === 'string' ? agent.id.trim() : '';
+    const shortDescription =
+      typeof agent?.shortDescription === 'string' ? agent.shortDescription.trim() : '';
+    if (!agentId || !shortDescription || seenAgentIds.has(agentId)) {
+      continue;
+    }
+    seenAgentIds.add(agentId);
+    const escapedShortDescription = shortDescription.replace(/"/g, "'");
+    lines.push(`- Use \`${agentId}\` whenever you need your "${escapedShortDescription}".`);
+  }
+
+  return lines.length > 0 ? lines.join('\n') : null;
 }
 
 /**
@@ -762,6 +800,7 @@ export function buildSystemPromptWithAssets(
 
   let recommendedCustomTools: RecommendedCustomTool[] | null | undefined;
   let recommendedSkills: RecommendedSkill[] | null | undefined;
+  let delegationAgents: DelegationAgent[] | null | undefined;
   let similarSessions: SimilarSession[] | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
@@ -777,12 +816,15 @@ export function buildSystemPromptWithAssets(
     autoApproveTools = memoriesOrOptions.autoApproveTools;
     recommendedCustomTools = memoriesOrOptions.recommendedCustomTools;
     recommendedSkills = memoriesOrOptions.recommendedSkills;
+    delegationAgents = memoriesOrOptions.delegationAgents;
     similarSessions = memoriesOrOptions.similarSessions;
   }
 
   let basePrompt = agent.systemPrompt?.trim();
   const recommendedSkillsContent =
     formatRecommendedSkillsForSystemPrompt(recommendedSkills) || null;
+  const delegationAgentsContent =
+    formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
   const basePromptUsesRecommendedSkillsMacro =
     typeof basePrompt === 'string' && basePrompt.includes('${knowledge:recommendedSkills}');
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
@@ -813,6 +855,14 @@ export function buildSystemPromptWithAssets(
     basePrompt = basePrompt.replace(
       /\$\{knowledge:recommendedSkills\}/g,
       recommendedSkillsContent ?? ''
+    );
+  }
+
+  // Substitute ${knowledge:delegationAgents} macro in base prompt if present
+  if (basePrompt && basePrompt.includes('${knowledge:delegationAgents}')) {
+    basePrompt = basePrompt.replace(
+      /\$\{knowledge:delegationAgents\}/g,
+      delegationAgentsContent ?? ''
     );
   }
 

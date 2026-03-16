@@ -62,7 +62,9 @@ export class DefaultAgentService {
   static getAllAgents(): AgentConfig[] {
     const defaults = DefaultConfigurationService.getDefaults('agents');
     const merged = new Map<string, AgentConfig>();
+    const rootAgent = getRootAgent();
 
+    merged.set(rootAgent.id, rootAgent);
     for (const agent of getSystemAgents()) {
       merged.set(agent.id, agent);
     }
@@ -74,6 +76,10 @@ export class DefaultAgentService {
   }
 
   static getAgentById(agentId: string): AgentConfig | null {
+    if (agentId === getRootAgentId()) {
+      return getRootAgent();
+    }
+
     const systemAgent = getSystemAgentById(agentId);
     if (systemAgent) {
       return systemAgent;

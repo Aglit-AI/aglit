@@ -39,6 +39,7 @@ import {
 import { listGlobalSkillsForAgent } from '../skills/global-skills-service';
 import {
   buildSystemPromptWithAssets,
+  type DelegationAgent,
   type OpenAppInfo,
   type RecommendedSkill,
   type SimilarSession,
@@ -3055,6 +3056,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let currentTodos: any[] = [];
       let openApps: OpenAppInfo[] = [];
       let userInfo: UserInfo | null = null;
+      let delegationAgents: DelegationAgent[] = [];
       let terminalSessionActive = false;
 
       if (prewarm === true) {
@@ -3066,9 +3068,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // PERF: Run all independent context-building operations in parallel
         // This reduces latency from ~2-3 seconds to <500ms
         const endParallelContext = timeStart(
-          'buildToolCatalog + memories + todos + openApps + userInfo (parallel)'
+          'buildToolCatalog + memories + todos + openApps + userInfo + delegationAgents (parallel)'
         );
-        const [_toolCatalogSection, _memoryText, todoItems, _openApps, _userInfo] =
+        const [_toolCatalogSection, _memoryText, todoItems, _openApps, _userInfo, _allAgents] =
           await Promise.all([
             // Tool catalog
             chatContextBuilder.buildToolCatalogSection(agentConfig),
@@ -3095,6 +3097,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               sessionId: actualSessionId,
               captureOnce: true,
             }),
+            // Non-hidden agents for dynamic delegation hints in root-agent prompt
+            agentConfig?.id === ROOT_AGENT_ID
+              ? agentManagementService.getAllAgents(false).catch(error => {
+                  verboseLog(
+                    '⚠️ [ProviderRequestHandler] Failed to fetch delegation agents:',
+                    error
+                  );
+                  return [];
+                })
+              : Promise.resolve([]),
           ]);
         toolCatalogSection = _toolCatalogSection;
         memoryText = _memoryText;
@@ -3102,6 +3114,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         currentTodos = todoItems.filter(item => item.type === 'todo');
         openApps = _openApps;
         userInfo = _userInfo;
+        delegationAgents = _allAgents
+          .map(candidate => ({
+            id: typeof candidate?.id === 'string' ? candidate.id.trim() : '',
+            shortDescription:
+              typeof candidate?.shortDescription === 'string'
+                ? candidate.shortDescription.trim()
+                : '',
+          }))
+          .filter(
+            candidate =>
+              candidate.id.length > 0 &&
+              candidate.id !== agentId &&
+              candidate.shortDescription.length > 0
+          )
+          .slice(0, 50);
         if (terminalService && actualSessionId) {
           try {
             const sessions = terminalService.listSessions();
@@ -3263,6 +3290,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               recommendedCustomTools:
                 recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
               recommendedSkills: recommendedSkills.length > 0 ? recommendedSkills : null,
+              delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
               similarSessions: similarSessions.length > 0 ? similarSessions : null,
             })
           : undefined;

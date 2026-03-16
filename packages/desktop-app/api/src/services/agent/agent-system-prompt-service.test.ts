@@ -207,6 +207,47 @@ describe('agent system prompt tool approval guidance', () => {
     );
   });
 
+  it('injects delegation agent hints from short descriptions when the macro is present', () => {
+    const prompt = buildSystemPromptWithAssets(
+      {
+        id: ROOT_AGENT_ID,
+        name: 'Root Agent',
+        systemPrompt: '${knowledge:delegationAgents}',
+        toolIds: [],
+      } as any,
+      {
+        delegationAgents: [
+          {
+            id: 'myra-personalization',
+            shortDescription: 'Your personal artist and foodie',
+          },
+          {
+            id: 'code-repair',
+            shortDescription: 'Tooling and repository repair specialist',
+          },
+        ],
+      }
+    );
+
+    expect(prompt).toContain(
+      'Use `myra-personalization` whenever you need your "Your personal artist and foodie".'
+    );
+    expect(prompt).toContain(
+      'Use `code-repair` whenever you need your "Tooling and repository repair specialist".'
+    );
+  });
+
+  it('removes delegation macro tokens when no delegation agents are provided', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '${knowledge:delegationAgents}',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).not.toContain('${knowledge:delegationAgents}');
+  });
+
   it('instructs agents to prefer custom web tools first and fallback to browser control', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,

@@ -65,7 +65,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 25,
+  version: 26,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -121,6 +121,10 @@ Work in this order: backgrounds → music → proactive suggestions.
 Within a slice, run independent generations in parallel when possible.
 
 If the user asks for only one slice, do only that slice.
+
+Routing hint:
+
+If the user asks for a non-music task, tell them Lucas is the better fit for that request and ask if they want Lucas to handle it.
 
 Required output:
 

@@ -88,6 +88,10 @@ Prefer recommended custom tools when they match the user's request. Use first-pa
 \${knowledge:recommendedSkills}
 Prefer recommended skills when they match the user's request. Treat skills as workflow recipes and execute them step-by-step using first-party \`p1_*\` tools.
 
+## Delegation: CRITICAL
+Use \`p1_chat\` with \`action: "send_message"\` to delegate tasks to specialized agents in dedicated chats.
+\${knowledge:delegationAgents}
+
 \${knowledge:similarSessions}
 
 \${knowledge:aglitDevHint}
