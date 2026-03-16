@@ -22,6 +22,34 @@ describe('ExecuteToolsTool', () => {
     jest.restoreAllMocks();
   });
 
+  it('does not preflight-fail when child arguments include extra metadata fields', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        calls: [
+          {
+            name: 'custom_web_chatgpt',
+            arguments: {
+              action: 'check_login',
+              x_aglit_ai_approval_request: 'Can I run this?',
+              extra_flag: true,
+            },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.status).toBeUndefined();
+    expect((result as any)._meta?.result?.mode).toBe('await_results');
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('executes tools in parallel and returns ordered child results by default', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
@@ -108,7 +136,7 @@ describe('ExecuteToolsTool', () => {
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('strips child wrapper-only fields before dispatching child arguments', async () => {
+  it('preserves child tool reason/approval and strips only wrapper shape keys', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -136,10 +164,42 @@ describe('ExecuteToolsTool', () => {
     const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
     expect(call?.body?.params?.arguments?.action).toBe('navigate');
     expect(call?.body?.params?.arguments?.url).toBe('https://example.com/account');
-    expect(call?.body?.params?.arguments?.x_aglit_ai_tool_reason).toBeUndefined();
-    expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBeUndefined();
+    expect(call?.body?.params?.arguments?.x_aglit_ai_tool_reason).toBe('open settings');
+    expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
+      'Can I open settings?'
+    );
     expect(call?.body?.params?.arguments?.name).toBeUndefined();
     expect(call?.body?.params?.arguments?.toolName).toBeUndefined();
+  });
+
+  it('falls back to parent execute_tools reason when child reason is missing', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    await tool.execute(
+      {
+        x_aglit_ai_tool_reason: 'Running parallel repo discovery',
+        calls: [
+          {
+            name: 'p1_file',
+            arguments: {
+              action: 'search_paths',
+              path: '/Users/allen/Projects/aglit-ai',
+              file_pattern: 'AGENTS.md',
+            },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+    const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(call?.body?.params?.arguments?.x_aglit_ai_tool_reason).toBe(
+      'Running parallel repo discovery'
+    );
   });
 
   it('preserves child action arguments named toolExecutionId', async () => {

@@ -95,10 +95,11 @@ describe('CodeTool', () => {
       capturedPrompt = prompt;
     });
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-1');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-1',
-      streamId: 'stream-1',
-    }));
+      sessionId: 'code-session-1',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest.fn().mockReturnValue(false);
     const getTerminalBacklog = jest.fn().mockReturnValue('Implemented change\nTests passed');
@@ -106,7 +107,8 @@ describe('CodeTool', () => {
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -125,10 +127,13 @@ describe('CodeTool', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(createStandaloneTerminal).toHaveBeenCalledWith(
+    expect(getOrCreateSession).toHaveBeenCalledWith(
+      expect.any(String),
       expect.objectContaining({
+        windowId: 'terminal-1',
         workingDirectory: path.resolve(projectPath),
-      })
+      }),
+      'root-agent'
     );
     expect(sendInput).not.toHaveBeenCalled();
     expect(hasLiveSession).toHaveBeenCalledWith('terminal-1');
@@ -146,10 +151,12 @@ describe('CodeTool', () => {
       'FOR IMPLEMENTATION TASKS THAT REQUIRE REVIEW, PUSH THE WORKTREE BRANCH AND OPEN A GITHUB PULL REQUEST, THEN RETURN THE PR URL.'
     );
     expect(capturedPrompt).toContain('[COMPLETION CONTRACT]');
-    expect(capturedPrompt).toContain('AGLIT_WORKTREE_PATH=<absolute-path>');
-    expect(capturedPrompt).toContain('AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>');
+    expect(capturedPrompt).toContain('AGLIT_WORKTREE_PATH=/absolute/path');
     expect(capturedPrompt).toContain(
-      'CAPTURE PROOF OF BEHAVIOR: UI EVIDENCE (SCREENSHOT/VIDEO) PLUS BACKEND REQUEST/RESPONSE EVIDENCE (LOGS, NETWORK, OR TEST OUTPUT) AND INCLUDE IT IN THE FINAL REPORT.'
+      'AGLIT_PR_URL=https://github.com/owner/repo/pull/123 or N/A'
+    );
+    expect(capturedPrompt).toContain(
+      'CAPTURE PROOF OF BEHAVIOR: UI EVIDENCE (SCREENSHOT/VIDEO) PLUS BACKEND REQUEST/RESPONSE EVIDENCE (LOGS, NETWORK, OR TEST OUTPUT).'
     );
     expect(capturedPrompt).toContain('[TASK]');
     expect(capturedPrompt).toContain('Create a marker file named launch-proof.txt');
@@ -161,6 +168,8 @@ describe('CodeTool', () => {
     expect(payload?.exitCode).toBe(0);
     expect(payload?.outputPreview).toContain('Tests passed');
     expect(payload?.autoApproveToolsEnabled).toBe(false);
+    expect((result as any)._meta?.actionLabel).toBe('Launch Codex CLI');
+    expect((result as any)._meta?.appIcon).toBe('/openai-favicon.png');
     expect(tool.description).toContain('p1_system wait');
   });
 
@@ -171,10 +180,11 @@ describe('CodeTool', () => {
       capturedPrompt = prompt;
     });
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-default');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-default',
-      streamId: 'stream-default',
-    }));
+      sessionId: 'code-session-default',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest.fn().mockReturnValue(false);
     const getTerminalBacklog = jest.fn().mockReturnValue('Autonomous run finished');
@@ -182,7 +192,8 @@ describe('CodeTool', () => {
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -210,10 +221,11 @@ describe('CodeTool', () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-evidence');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-evidence',
-      streamId: 'stream-evidence',
-    }));
+      sessionId: 'code-session-evidence',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest.fn().mockReturnValue(false);
     const getTerminalBacklog = jest.fn().mockReturnValue(
@@ -229,7 +241,8 @@ describe('CodeTool', () => {
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'ensureRootAgentAutoApprove').mockResolvedValue(true);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -260,10 +273,11 @@ describe('CodeTool', () => {
     const adapter = createMockAdapter(() => undefined);
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'code-tool-userdata-'));
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-root-auto');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-root-auto',
-      streamId: 'stream-root-auto',
-    }));
+      sessionId: 'code-session-root-auto',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest.fn().mockReturnValue(false);
     const getTerminalBacklog = jest.fn().mockReturnValue('Done');
@@ -272,7 +286,8 @@ describe('CodeTool', () => {
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataRoot);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -312,15 +327,17 @@ describe('CodeTool', () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-2');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-2',
-      streamId: 'stream-2',
-    }));
+      sessionId: 'code-session-2',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession: jest.fn(),
       getTerminalBacklog: jest.fn(),
@@ -340,7 +357,7 @@ describe('CodeTool', () => {
     expect(result.isError).toBe(true);
     const responseText = (result.content?.[0] as any)?.text || '';
     expect(responseText.toLowerCase()).toContain('task is required when oneshot=false');
-    expect(createStandaloneTerminal).not.toHaveBeenCalled();
+    expect(getOrCreateSession).not.toHaveBeenCalled();
     expect(sendInput).not.toHaveBeenCalled();
   });
 
@@ -349,15 +366,17 @@ describe('CodeTool', () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-2');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-2',
-      streamId: 'stream-2',
-    }));
+      sessionId: 'code-session-2',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession: jest.fn(),
       getTerminalBacklog: jest.fn(),
@@ -392,10 +411,11 @@ describe('CodeTool', () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-3');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-3',
-      streamId: 'stream-3',
-    }));
+      sessionId: 'session-root-123',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest.fn().mockReturnValue(false);
     const getTerminalBacklog = jest.fn().mockReturnValue('Check session id passthrough.');
@@ -403,7 +423,8 @@ describe('CodeTool', () => {
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -442,10 +463,11 @@ describe('CodeTool', () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-wait');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-wait',
-      streamId: 'stream-wait',
-    }));
+      sessionId: 'code-session-wait',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest
       .fn()
@@ -460,7 +482,8 @@ describe('CodeTool', () => {
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'sleep').mockResolvedValue(undefined);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -488,10 +511,11 @@ describe('CodeTool', () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-fail');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-fail',
-      streamId: 'stream-fail',
-    }));
+      sessionId: 'code-session-fail',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest.fn().mockReturnValue(false);
     const getTerminalBacklog = jest
@@ -501,7 +525,8 @@ describe('CodeTool', () => {
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -542,10 +567,11 @@ describe('CodeTool', () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
-    const createStandaloneTerminal = jest.fn(() => ({
+    const generateTerminalId = jest.fn().mockReturnValue('terminal-tilde');
+    const getOrCreateSession = jest.fn().mockResolvedValue({
       windowId: 'terminal-tilde',
-      streamId: 'stream-tilde',
-    }));
+      sessionId: 'code-session-tilde',
+    });
     const sendInput = jest.fn().mockResolvedValue(undefined);
     const hasLiveSession = jest.fn().mockReturnValue(false);
     const getTerminalBacklog = jest.fn().mockReturnValue('Expanded home path');
@@ -554,7 +580,8 @@ describe('CodeTool', () => {
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(PathManager, 'expandTilde').mockReturnValue(projectPath);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
-      createStandaloneTerminal,
+      generateTerminalId,
+      getOrCreateSession,
       sendInput,
       hasLiveSession,
       getTerminalBacklog,
@@ -574,10 +601,13 @@ describe('CodeTool', () => {
 
     expect(result.isError).toBe(false);
     expect(PathManager.expandTilde).toHaveBeenCalledWith('~/Projects/aglit-ai');
-    expect(createStandaloneTerminal).toHaveBeenCalledWith(
+    expect(getOrCreateSession).toHaveBeenCalledWith(
+      expect.any(String),
       expect.objectContaining({
+        windowId: 'terminal-tilde',
         workingDirectory: path.resolve(projectPath),
-      })
+      }),
+      'root-agent'
     );
   });
 });

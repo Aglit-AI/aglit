@@ -425,46 +425,77 @@ export class ApprovalsTool extends BaseTool {
 
       const approvedTools: string[] = [];
       const errors: string[] = [];
+      const attemptedApprovalIds = new Set<string>();
 
-      // Approve each pending tool
-      for (const approval of pendingApprovals) {
-        try {
-          await this.agentManagementService.approvePendingTool(approval.agentId, approval.id, {
-            toolName: approval.presentation.resolvedToolId || approval.toolName,
-            arguments: approval.arguments,
-            sessionId,
-          });
-          approvedTools.push(approval.presentation.displayName || approval.toolName);
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          errors.push(`${approval.presentation.displayName || approval.toolName}: ${errMsg}`);
-        }
-      }
-
-      // Enable autopilot so future tools auto-execute without approval
-      // Get agentId from context or from the first pending approval
-      const agentId = pendingApprovals[0]?.agentId || context?.agentId;
-      if (approvedTools.length > 0) {
-        try {
-          setSessionAutoApproveTools(sessionId, true);
-          if (agentId) {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              agentId,
-              'sessions',
-              sessionId
+      const resolvePendingBatch = () => {
+        let batch = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+        if (batch.length === 0 && context?.agentId) {
+          const fallback = this.toolApprovalService
+            .listAllPendingApprovals()
+            .filter(
+              entry =>
+                entry.agentId === context.agentId &&
+                (entry.sessionId === sessionId || !entry.sessionId)
             );
-            await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+          if (fallback.length > 0) {
+            batch = fallback;
           }
-          console.log(
-            `[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
+        }
+        return batch.filter(entry => entry.status === 'pending');
+      };
+
+      // Enable autopilot before approving the batch so any child approvals spawned by
+      // wrapper-resolution are auto-approved instead of leaving a straggler dialog.
+      const agentId = pendingApprovals[0]?.agentId || context?.agentId;
+      let agentModeEnabled = false;
+      try {
+        setSessionAutoApproveTools(sessionId, true);
+        if (agentId) {
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            agentId,
+            'sessions',
+            sessionId
           );
-        } catch (err) {
-          // Non-fatal: log but don't fail the approve_all action
-          console.warn(`[ApprovalsTool] Failed to enable autopilot: ${err}`);
+          await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+        }
+        agentModeEnabled = true;
+        console.log(`[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`);
+      } catch (err) {
+        console.warn(`[ApprovalsTool] Failed to enable autopilot: ${err}`);
+      }
+
+      // Drain pending approvals in multiple passes because approving one wrapper may
+      // synchronously/asynchronously produce another pending entry in the same session.
+      const MAX_APPROVE_ALL_PASSES = 6;
+      for (let pass = 0; pass < MAX_APPROVE_ALL_PASSES; pass += 1) {
+        const pendingBatch = resolvePendingBatch().filter(entry => !attemptedApprovalIds.has(entry.id));
+        if (pendingBatch.length === 0) {
+          break;
+        }
+        for (const approval of pendingBatch) {
+          attemptedApprovalIds.add(approval.id);
+          try {
+            await this.agentManagementService.approvePendingTool(approval.agentId, approval.id, {
+              toolName: approval.presentation.resolvedToolId || approval.toolName,
+              arguments: approval.arguments,
+              sessionId,
+            });
+            approvedTools.push(approval.presentation.displayName || approval.toolName);
+          } catch (err) {
+            const errMsg = err instanceof Error ? err.message : String(err);
+            // Benign race: approval may have been auto-resolved while approve_all was draining.
+            if (errMsg.toLowerCase().includes('not found')) {
+              continue;
+            }
+            errors.push(`${approval.presentation.displayName || approval.toolName}: ${errMsg}`);
+          }
         }
       }
+
+      const remainingPendingApprovals = resolvePendingBatch();
+      const remainingPendingCount = remainingPendingApprovals.length;
 
       this.logExecution('approve_all', {
         approvedCount: approvedTools.length,
@@ -472,19 +503,21 @@ export class ApprovalsTool extends BaseTool {
         reason,
       });
 
-      const agentModeEnabled = approvedTools.length > 0;
       const agentModeNote = agentModeEnabled ? ' Autopilot enabled.' : '';
+      const approvedSummary = approvedTools.length > 0 ? approvedTools.join(', ') : 'None';
+      const errorSummary = errors.length > 0 ? errors.join('; ') : 'None';
       const message =
-        errors.length > 0
-          ? `Approved ${approvedTools.length} tool(s), ${errors.length} failed:\n- Approved: ${approvedTools.join(', ')}\n- Errors: ${errors.join('; ')}`
-          : `Approved all ${approvedTools.length} pending tool(s): ${approvedTools.join(', ')}${reason ? ` (Reason: ${reason})` : ''}.${agentModeNote}`;
+        errors.length > 0 || remainingPendingCount > 0
+          ? `Approved ${approvedTools.length} tool(s), ${errors.length} failed${remainingPendingCount > 0 ? `, ${remainingPendingCount} still pending` : ''}:\n- Approved: ${approvedSummary}\n- Errors: ${errorSummary}`
+          : `Approved all ${approvedTools.length} pending tool(s): ${approvedSummary}${reason ? ` (Reason: ${reason})` : ''}.${agentModeNote}`;
 
       return this.createSuccessResult(
         {
           action: 'approve_all',
-          success: errors.length === 0,
+          success: errors.length === 0 && remainingPendingCount === 0,
           approvedCount: approvedTools.length,
           approvedTools,
+          remainingPendingCount,
           agentModeEnabled,
           message,
         },

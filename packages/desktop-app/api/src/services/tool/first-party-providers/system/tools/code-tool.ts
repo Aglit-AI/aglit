@@ -43,6 +43,13 @@ type OneshotEvidence = {
   proofPath?: string;
 };
 
+type ProviderPresentation = {
+  provider: SupportedCodeProvider;
+  displayName: string;
+  appIcon: string;
+  appId: string;
+};
+
 const CODE_SESSION_PREFIX = 'code';
 const ROOT_AGENT_ID = 'root-agent';
 const SESSION_CONFIG_FILENAME = 'session-config.json';
@@ -57,10 +64,10 @@ const MANDATORY_CODE_AGENT_RULES: string[] = [
   'IF TESTING IS BLOCKED, YOU MUST DEBUG THE BLOCKER, APPLY A FIX, AND THEN RE-RUN THE TESTS UNTIL THEY PASS.',
   'DO NOT STOP AT UNIT TESTS. RUN UNIT/COMPONENT TESTS PLUS AT LEAST ONE E2E OR INTEGRATION TEST THAT EXERCISES THE REAL USER/API FLOW.',
   'FOR IMPLEMENTATION OR PR TASKS, CREATE AND WORK FROM A DEDICATED GIT WORKTREE INSTEAD OF THE DEFAULT CHECKOUT.',
-  'WHEN SETTING UP A WORKTREE, DO NOT CHECK OUT THE NEW FEATURE BRANCH IN THE MAIN CHECKOUT FIRST. CREATE/SWITCH THE BRANCH DIRECTLY IN THE WORKTREE (for example: `git worktree add -b <branch> <worktree-path> <base>`).',
+  'WHEN SETTING UP A WORKTREE, DO NOT CHECK OUT THE NEW FEATURE BRANCH IN THE MAIN CHECKOUT FIRST. CREATE/SWITCH THE BRANCH DIRECTLY IN THE WORKTREE (for example: `git worktree add -b feature-xyz /tmp/aglit-worktree master`).',
   'FOR IMPLEMENTATION TASKS THAT REQUIRE REVIEW, PUSH THE WORKTREE BRANCH AND OPEN A GITHUB PULL REQUEST, THEN RETURN THE PR URL.',
   'WHEN RUNNING UNDER root-agent WITH A REAL SESSION, ASSUME AUTOPILOT/TOOL AUTO-APPROVE IS ENABLED AND EXECUTE END-TO-END WITHOUT WAITING FOR MANUAL APPROVAL.',
-  'BEFORE EXITING, PRINT EXACT SUMMARY MARKERS ON THEIR OWN LINES: AGLIT_WORKTREE_PATH=<absolute-path>, AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>, AGLIT_PROOF_PATH=<absolute-path or N/A>.',
+  'BEFORE EXITING, PRINT EXACT SUMMARY MARKERS ON THEIR OWN LINES: AGLIT_WORKTREE_PATH=/absolute/path, AGLIT_PR_URL=https://github.com/owner/repo/pull/123 (or N/A), AGLIT_PROOF_PATH=/absolute/path/or/N/A.',
   'START THE RELEVANT DEV ENDPOINT(S) FOR THE FEATURE BEFORE FINALIZING (WEB UI, API, OR BOTH), THEN VERIFY THE FLOW AGAINST THE RUNNING ENDPOINT.',
   'ALWAYS CREATE docs/proof.md AND CAPTURE PROOF OF BEHAVIOR: UI EVIDENCE (SCREENSHOT/VIDEO) PLUS BACKEND REQUEST/RESPONSE EVIDENCE (LOGS, NETWORK, OR TEST OUTPUT).',
   'FOR BACKEND/API WORK, docs/proof.md MUST INCLUDE A MARKDOWN TABLE WITH REAL INPUTS (CURL/GQL/QUERY), EXPECTED RESULT, ACTUAL RESULT, AND EVIDENCE PATH.',
@@ -146,6 +153,7 @@ export class CodeTool extends BaseTool {
     const providerArgs = Array.isArray(parsed.providerArgs)
       ? parsed.providerArgs.filter((value): value is string => typeof value === 'string')
       : [];
+    const providerPresentation = this.resolveProviderPresentation(provider);
     const rootAgentAutoApproveEnabled = await this.ensureRootAgentAutoApprove(context);
 
     const agentId =
@@ -188,10 +196,13 @@ export class CodeTool extends BaseTool {
       );
 
       const terminalService = this.getTerminalService();
-      const terminal = terminalService.createStandaloneTerminal({
-        command: commandLine,
-        workingDirectory: projectPath,
-        environment: providerEnv,
+      const terminal = await this.launchPtyTerminalSession({
+        terminalService,
+        agentId,
+        sessionId: codeSessionId,
+        projectPath,
+        providerEnv,
+        commandLine,
       });
 
       const shouldSubmitInteractivePrompt = !oneshot;
@@ -257,7 +268,7 @@ export class CodeTool extends BaseTool {
           .join('\n\n');
 
         if ((completion.exitCode ?? 0) !== 0) {
-          return {
+          const errorResult = {
             content: [{ type: 'text', text: completionMessage }],
             isError: true,
             _meta: {
@@ -267,12 +278,18 @@ export class CodeTool extends BaseTool {
               result: payload,
             },
           };
+          return this.decorateResultWithPresentation(errorResult, providerPresentation);
         }
 
-        return this.createSuccessResult(payload, 'system', `${completionMessage}${actionNote}`);
+        const successResult = this.createSuccessResult(
+          payload,
+          'system',
+          `${completionMessage}${actionNote}`
+        );
+        return this.decorateResultWithPresentation(successResult, providerPresentation);
       }
 
-      return this.createSuccessResult(
+      const successResult = this.createSuccessResult(
         {
           action: 'launch',
           success: true,
@@ -290,14 +307,99 @@ export class CodeTool extends BaseTool {
         'system',
         `Started ${provider} code session in ${mode} mode at ${projectPath}. Terminal ID: ${terminal.windowId}.${actionNote}`
       );
+      return this.decorateResultWithPresentation(successResult, providerPresentation);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to launch code session: ${message}`, {
+      const errorResult = this.createErrorResult(`Failed to launch code session: ${message}`, {
         windowId: 'system',
         provider,
         projectPath,
       });
+      return this.decorateResultWithPresentation(errorResult, providerPresentation);
     }
+  }
+
+  private resolveProviderPresentation(provider: SupportedCodeProvider): ProviderPresentation {
+    switch (provider) {
+      case 'claude':
+        return {
+          provider,
+          displayName: 'Claude',
+          appIcon: '/claude.png',
+          appId: 'claude',
+        };
+      case 'codex':
+        return {
+          provider,
+          displayName: 'Codex',
+          appIcon: '/openai-favicon.png',
+          appId: 'codex',
+        };
+      case 'gemini':
+        return {
+          provider,
+          displayName: 'Gemini',
+          appIcon: '/gemini.png',
+          appId: 'gemini',
+        };
+      default: {
+        const exhaustiveCheck: never = provider;
+        throw new Error(`Unsupported provider presentation: ${String(exhaustiveCheck)}`);
+      }
+    }
+  }
+
+  private decorateResultWithPresentation(
+    result: CallToolResult,
+    presentation: ProviderPresentation
+  ): CallToolResult {
+    const resultMeta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : {};
+    const actionLabel = `Launch ${presentation.displayName} CLI`;
+
+    return {
+      ...result,
+      _meta: {
+        ...resultMeta,
+        resolvedToolId: this.id,
+        displayName: this.displayName,
+        actionLabel,
+        appIcon: presentation.appIcon,
+        appId: presentation.appId,
+      },
+    };
+  }
+
+  private async launchPtyTerminalSession(params: {
+    terminalService: TerminalService;
+    agentId: string;
+    sessionId: string;
+    projectPath: string;
+    providerEnv: Record<string, string>;
+    commandLine: string;
+  }): Promise<{ windowId: string; streamId: string }> {
+    const terminalId = params.terminalService.generateTerminalId();
+    const session = await params.terminalService.getOrCreateSession(
+      params.sessionId,
+      {
+        windowId: terminalId,
+        workingDirectory: params.projectPath,
+        environmentVariables: params.providerEnv,
+        autoRunCommand: params.commandLine,
+        allowedCommands: ['*'],
+        allowedReadDirectories: ['*'],
+        allowedWriteDirectories: ['*'],
+        privacyMode: 'standard',
+      },
+      params.agentId
+    );
+
+    return {
+      windowId: session.windowId,
+      streamId: session.windowId,
+    };
   }
 
   private parseProvider(value: string | undefined): SupportedCodeProvider | null {
@@ -392,9 +494,9 @@ export class CodeTool extends BaseTool {
       'Before finishing, run unit/component tests and at least one e2e/integration test for the implemented flow.',
       'Always write docs/proof.md with concrete verification evidence before printing markers.',
       'At the end of execution, print these markers on their own lines:',
-      'AGLIT_WORKTREE_PATH=<absolute-path>',
-      'AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>',
-      'AGLIT_PROOF_PATH=<absolute-path or N/A>',
+      'AGLIT_WORKTREE_PATH=/absolute/path',
+      'AGLIT_PR_URL=https://github.com/owner/repo/pull/123 or N/A',
+      'AGLIT_PROOF_PATH=/absolute/path/or/N/A',
     ].join('\n');
   }
 

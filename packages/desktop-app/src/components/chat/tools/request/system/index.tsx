@@ -242,7 +242,7 @@ export const CodeLaunchRequest = memo(({ args }: ToolRequestProps) => {
   }
 
   return (
-    <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1.5">
+    <div className="space-y-1.5">
       {projectPath ? (
         <div className="space-y-0.5">
           <div className="text-[9px] text-slate-500 uppercase tracking-wide">Project Path</div>

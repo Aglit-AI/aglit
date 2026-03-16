@@ -903,6 +903,43 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('does not require wrapper approval for execute_tools when child schema preflight would fail', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const systemTool = {
+      id: 'p1_system',
+      name: 'p1_system',
+      isReadOnly: false,
+    } as ProviderTool;
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        systemTool,
+        'p1_system',
+        'all',
+        {
+          action: 'execute_tools',
+          calls: [
+            {
+              name: 'mcp__aglit-myra-personalization__p1_photos',
+              arguments: {
+                action: 'get_recent_photos',
+                limit: 5,
+                include_asset_url: true,
+                asset_mode: 'file_path',
+              },
+            },
+            {
+              name: 'p1_file',
+              arguments: { action: 'view', file_path: __filename },
+            },
+          ],
+        }
+      )
+    ).toBe(false);
+  });
+
   it('does not require execute_tools wrapper approval for session-scoped p1_file search_content', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

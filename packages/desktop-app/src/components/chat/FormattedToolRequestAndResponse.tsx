@@ -930,6 +930,8 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <OpenTerminalRequest args={args} />;
         case 'type':
+        case 'query':
+        case 'run_command':
           if (showResponse) {
             return (
               <TerminalTypeResponse

@@ -102,7 +102,8 @@ const validateSchemaValue = (
   value: unknown,
   path: string,
   issues: SchemaIssue[],
-  depth = 0
+  depth = 0,
+  options?: { allowUnknownProperties?: boolean }
 ): void => {
   if (!schema || depth > 8) {
     return;
@@ -146,7 +147,14 @@ const validateSchemaValue = (
     const branches = Array.isArray(schema.oneOf) ? schema.oneOf : schema.anyOf;
     const branchMatched = branches.some((branch: unknown) => {
       const branchIssues: SchemaIssue[] = [];
-      validateSchemaValue(isRecord(branch) ? branch : null, value, path, branchIssues, depth + 1);
+      validateSchemaValue(
+        isRecord(branch) ? branch : null,
+        value,
+        path,
+        branchIssues,
+        depth + 1,
+        options
+      );
       return branchIssues.length === 0;
     });
     if (!branchMatched) {
@@ -194,11 +202,12 @@ const validateSchemaValue = (
           propertyValue,
           path === '$' ? propertyName : `${path}.${propertyName}`,
           issues,
-          depth + 1
+          depth + 1,
+          options
         );
         continue;
       }
-      if (schema.additionalProperties === false) {
+      if (schema.additionalProperties === false && options?.allowUnknownProperties !== true) {
         issues.push({
           path: path === '$' ? propertyName : `${path}.${propertyName}`,
           message: 'is not allowed',
@@ -222,13 +231,13 @@ const validateSchemaValue = (
     const itemSchema = isRecord(schema.items) ? schema.items : null;
     if (itemSchema) {
       value.forEach((entry, index) => {
-        validateSchemaValue(itemSchema, entry, `${path}[${index}]`, issues, depth + 1);
+        validateSchemaValue(itemSchema, entry, `${path}[${index}]`, issues, depth + 1, options);
       });
     }
   }
 };
 
-const validateToolInputArgs = (
+export const validateToolInputArgs = (
   toolName: string,
   args: Record<string, any>
 ): { ok: true } | { ok: false; error: string } => {
@@ -239,7 +248,7 @@ const validateToolInputArgs = (
   }
 
   const issues: SchemaIssue[] = [];
-  validateSchemaValue(inputSchema, args, '$', issues);
+  validateSchemaValue(inputSchema, args, '$', issues, 0, { allowUnknownProperties: true });
   if (issues.length === 0) {
     return { ok: true };
   }
@@ -425,7 +434,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
 
   private normalizeToolCall(
     rawToolCall: ToolCall,
-    index: number
+    index: number,
+    defaults?: { toolReason?: string; approvalRequest?: string }
   ):
     | {
         ok: true;
@@ -490,6 +500,17 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     const requestedToolExecutionId =
       normalizeOptionalString(rawToolRecord.callId) ?? randomUUID();
 
+    const resolvedChildToolReason =
+      normalizeOptionalString(parameters.x_aglit_ai_tool_reason) ??
+      normalizeOptionalString(rawToolRecord.x_aglit_ai_tool_reason) ??
+      defaults?.toolReason;
+    const resolvedChildApprovalRequest =
+      normalizeOptionalString(parameters.x_aglit_ai_approval_request) ??
+      normalizeOptionalString(parameters.x_aglit_approval_request) ??
+      normalizeOptionalString(rawToolRecord.x_aglit_ai_approval_request) ??
+      normalizeOptionalString(rawToolRecord.x_aglit_approval_request) ??
+      defaults?.approvalRequest;
+
     // Strip wrapper-only or child-wrapper metadata from dispatched payload.
     delete parameters.x_aglit_ai_tool_reason;
     delete parameters.x_aglit_ai_approval_request;
@@ -498,6 +519,12 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     delete parameters.toolName;
     delete parameters.arguments;
     delete parameters.parameters;
+    if (resolvedChildToolReason) {
+      parameters.x_aglit_ai_tool_reason = resolvedChildToolReason;
+    }
+    if (resolvedChildApprovalRequest) {
+      parameters.x_aglit_ai_approval_request = resolvedChildApprovalRequest;
+    }
 
     return {
       ok: true,
@@ -664,6 +691,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     agentId: string;
     sessionId: string;
     wrapperApproved: boolean;
+    parentToolReason?: string;
+    parentApprovalRequest?: string;
     calls: ToolCall[];
   }): Promise<ExecuteToolsPreflightResult> {
     const { agentId, sessionId, wrapperApproved } = params;
@@ -672,7 +701,10 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     const failures: PreflightFailure[] = [];
 
     for (const [index, rawToolCall] of params.calls.entries()) {
-      const normalized = this.normalizeToolCall(rawToolCall, index);
+      const normalized = this.normalizeToolCall(rawToolCall, index, {
+        toolReason: params.parentToolReason,
+        approvalRequest: params.parentApprovalRequest,
+      });
       if (!normalized.ok) {
         failures.push(normalized.failure);
         continue;
@@ -774,6 +806,10 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           (context.toolContext as Record<string, unknown>).executeToolsWrapperApproved === true
       );
       const waitForResults = args.waitForResults !== false && args.wait_for_results !== false;
+      const parentToolReason = normalizeOptionalString(args?.x_aglit_ai_tool_reason);
+      const parentApprovalRequest =
+        normalizeOptionalString(args?.x_aglit_ai_approval_request) ??
+        normalizeOptionalString(args?.x_aglit_approval_request);
 
       this.logExecution('Dispatching tools in parallel', {
         toolCount: calls.length,
@@ -789,6 +825,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         agentId,
         sessionId,
         wrapperApproved,
+        parentToolReason,
+        parentApprovalRequest,
         calls,
       });
       if (!preflight.ok) {

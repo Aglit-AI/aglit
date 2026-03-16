@@ -257,11 +257,11 @@ describe('CodeTool E2E', () => {
           ? `Push the worktree branch and create a GitHub pull request against main in ${githubRepo}.`
           : 'If GitHub repo context is available, push the worktree branch and create a pull request; otherwise set AGLIT_PR_URL=N/A.',
         'Print these markers at the end on separate lines:',
-        'AGLIT_WORKTREE_PATH=<absolute-path>',
+        'AGLIT_WORKTREE_PATH=/absolute/path',
         requireGitHubPr
-          ? 'AGLIT_PR_URL=<https://github.com/.../pull/...>'
-          : 'AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>',
-        'AGLIT_PROOF_PATH=<absolute-path>',
+          ? 'AGLIT_PR_URL=https://github.com/owner/repo/pull/123'
+          : 'AGLIT_PR_URL=https://github.com/owner/repo/pull/123 or N/A',
+        'AGLIT_PROOF_PATH=/absolute/path/or/N/A',
       ].join('\n');
 
       let selectedProvider: ProviderName | null = null;

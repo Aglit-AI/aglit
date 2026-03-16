@@ -57,6 +57,7 @@ import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
+import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
 import { AgentLearningService } from './agent-learning-service';
 import { LegacyScenarioTaskMigrationService } from './legacy-scenario-task-migration-service';
 import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
@@ -7679,6 +7680,35 @@ try {
     const childCalls = this.getExecuteToolsChildCalls(params.args);
     if (childCalls.length === 0) {
       return false;
+    }
+
+    // Run child schema preflight before wrapper approval gating.
+    // If any child call is structurally invalid, let execute_tools run and return
+    // its preflight_failed result directly rather than pausing for approval first.
+    for (const [index, child] of childCalls.entries()) {
+      const normalizedChildToolName = normalizeToolIdentifier(child.toolName);
+      const candidateToolNames = Array.from(
+        new Set(
+          [child.toolName, normalizedChildToolName]
+            .map(name => normalizeOptionalString(name))
+            .filter((name): name is string => Boolean(name))
+        )
+      );
+      const schemaToolName = candidateToolNames.find(
+        candidate => Boolean(getToolSchema(candidate)?.inputSchema)
+      );
+      if (!schemaToolName) {
+        continue;
+      }
+      const validation = validateToolInputArgs(schemaToolName, child.parameters);
+      if (!validation.ok) {
+        console.warn('⚠️ [AgentManagementService] execute_tools wrapper preflight failed before approval', {
+          childIndex: index,
+          childToolName: schemaToolName,
+          error: validation.error,
+        });
+        return false;
+      }
     }
 
     for (const child of childCalls) {

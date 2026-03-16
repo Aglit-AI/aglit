@@ -13,7 +13,10 @@ export const TerminalTypeResponse = memo(({ args, isError, _meta }: ToolResponse
   const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<P1TerminalTypeOutput>(undefined, _meta);
 
-  const command = args.text;
+  const command =
+    (typeof args.text === 'string' && args.text.length > 0
+      ? args.text
+      : (args.command as string | undefined)) ?? undefined;
   const output = typedResult?.output;
   const exitCode = typedResult?.exitCode;
 
