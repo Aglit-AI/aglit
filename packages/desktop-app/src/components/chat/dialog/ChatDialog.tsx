@@ -6532,24 +6532,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null;
     const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
     const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
-    const resultRecord =
-      effectivePendingApproval.tool.result &&
-      typeof effectivePendingApproval.tool.result === 'object' &&
-      !Array.isArray(effectivePendingApproval.tool.result)
-        ? (effectivePendingApproval.tool.result as Record<string, unknown>)
-        : null;
-    const resultMeta =
-      resultRecord?._meta && typeof resultRecord._meta === 'object'
-        ? (resultRecord._meta as Record<string, unknown>)
-        : null;
-    const resultMetaResult =
-      resultMeta?.result && typeof resultMeta.result === 'object'
-        ? (resultMeta.result as Record<string, unknown>)
-        : null;
-    const hasResultChildren =
-      (Array.isArray(resultMetaResult?.childTools) && resultMetaResult.childTools.length > 0) ||
-      (Array.isArray(resultRecord?.childTools) && resultRecord.childTools.length > 0) ||
-      (Array.isArray(resultRecord?.results) && resultRecord.results.length > 0);
     const resolvedToolId =
       typeof effectivePendingApproval.tool.presentation?.resolvedToolId === 'string' &&
       effectivePendingApproval.tool.presentation.resolvedToolId.trim().length > 0
@@ -6562,7 +6544,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       normalizedToolId === 'system_execute_tools_internal' ||
       normalizedToolId === 'p1_system_execute_tools'
     ) {
-      return action === 'execute_tools' || hasNestedTools || hasResultChildren;
+      return action === 'execute_tools' || hasNestedTools;
     }
     if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
       const suffixAction = normalizedToolId.startsWith('p1_system_')
@@ -6570,8 +6552,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : '';
       const effectiveAction = action || suffixAction;
       return (
-        effectiveAction === 'execute_tools' ||
-        (effectiveAction.length === 0 && (hasNestedTools || hasResultChildren))
+        effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools)
       );
     }
     return false;

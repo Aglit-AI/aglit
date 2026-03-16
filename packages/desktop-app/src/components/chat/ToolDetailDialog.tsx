@@ -720,7 +720,7 @@ function ToolDetailDialogComponent({
             headerExtra={batchHeaderTabs}
             widthClassName="w-[min(92vw,40rem)]"
             className="flex max-h-[82vh] flex-col"
-            bodyClassName="flex-1 min-h-0 overflow-hidden px-3 pb-3 pt-2"
+            bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"
             compact={true}
             uniformSurface={true}
             footer={
@@ -748,11 +748,11 @@ function ToolDetailDialogComponent({
           >
             <div className="flex h-full min-h-0 flex-col">
               {hasDetailsPanel && (
-                <div className="mt-2 flex min-h-0 max-h-[50vh] flex-col overflow-hidden rounded-xl border border-slate-700/50 bg-slate-950/55">
+                <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-700/50 bg-slate-950/55">
                   {tabBar}
-                  <div className="flex-1 min-h-0 overflow-hidden px-3 py-3">
+                  <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
                     {activeTab === 'request' && (
-                      <div className="h-full min-h-0 overflow-y-auto pr-1">
+                      <div className="pr-1">
                         {viewMode === 'stream' && hasStreamPreview ? (
                           <ToolLiveStreamPreview
                             frameSrc={beforeFrameSrc}
@@ -812,11 +812,7 @@ function ToolDetailDialogComponent({
                     )}
 
                     {activeTab === 'response' && hasResult ? (
-                      <div
-                        className={`h-full min-h-0 overflow-y-auto pr-1 ${
-                          execution?.isError ? 'text-rose-300' : ''
-                        }`}
-                      >
+                      <div className={`pr-1 ${execution?.isError ? 'text-rose-300' : ''}`}>
                         {viewMode === 'stream' && hasStreamPreview ? (
                           <ToolLiveStreamPreview
                             frameSrc={afterFrameSrc}

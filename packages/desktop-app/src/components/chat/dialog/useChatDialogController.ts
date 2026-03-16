@@ -1060,8 +1060,7 @@ const isExecuteToolsPendingApproval = (
       : null;
   return isExecuteToolsWrapper(
     presentationResolvedToolId ?? pendingApproval.tool.name,
-    args,
-    pendingApproval.tool.result
+    args
   );
 };
 
@@ -1077,6 +1076,24 @@ const isExecuteToolsPendingExecution = (execution: ToolExecutionRecord): boolean
         ? execution.toolName
         : null;
   return isExecuteToolsWrapper(toolNameOrId, args, execution.result);
+};
+
+const resolveExecuteToolsParentExecutionId = (
+  metadata: Record<string, unknown> | null | undefined
+): string | null => {
+  if (!metadata || typeof metadata !== 'object') {
+    return null;
+  }
+  const directParentId =
+    typeof metadata.executeToolsParentExecutionId === 'string'
+      ? metadata.executeToolsParentExecutionId.trim()
+      : '';
+  if (directParentId.length > 0) {
+    return directParentId;
+  }
+  const fallbackParentId =
+    typeof metadata.parentExecutionId === 'string' ? metadata.parentExecutionId.trim() : '';
+  return fallbackParentId.length > 0 ? fallbackParentId : null;
 };
 
 const buildExecuteToolsPendingArguments = (
@@ -1678,6 +1695,56 @@ export const isConversationHistoryFullyHydrated = (
       : loadedToolExecutions < totalToolExecutions;
 
   return !hasOlderMessages && !hasOlderToolExecutions;
+};
+
+const getConversationHistoryHydrationSignature = (
+  conversation?: SessionConversation | null
+): string => {
+  if (!conversation) {
+    return 'none';
+  }
+
+  const context = conversation.sessionContext ?? {};
+  const totalMessages =
+    typeof context.totalMessages === 'number' && Number.isFinite(context.totalMessages)
+      ? Math.max(0, Math.trunc(context.totalMessages))
+      : (conversation.messages?.length ?? 0);
+  const loadedMessages =
+    typeof context.nextMessageOffset === 'number' && Number.isFinite(context.nextMessageOffset)
+      ? Math.max(0, Math.trunc(context.nextMessageOffset))
+      : typeof context.loadedMessageCount === 'number' &&
+          Number.isFinite(context.loadedMessageCount)
+        ? Math.max(0, Math.trunc(context.loadedMessageCount))
+        : (conversation.messages?.length ?? 0);
+  const totalToolExecutions =
+    typeof context.totalToolCalls === 'number' && Number.isFinite(context.totalToolCalls)
+      ? Math.max(0, Math.trunc(context.totalToolCalls))
+      : (conversation.toolExecutions?.length ?? 0);
+  const loadedToolExecutions =
+    typeof context.nextToolExecutionOffset === 'number' &&
+    Number.isFinite(context.nextToolExecutionOffset)
+      ? Math.max(0, Math.trunc(context.nextToolExecutionOffset))
+      : typeof context.loadedToolExecutionCount === 'number' &&
+          Number.isFinite(context.loadedToolExecutionCount)
+        ? Math.max(0, Math.trunc(context.loadedToolExecutionCount))
+        : (conversation.toolExecutions?.length ?? 0);
+  const hasOlderMessages =
+    typeof context.hasOlderMessages === 'boolean'
+      ? context.hasOlderMessages
+      : loadedMessages < totalMessages;
+  const hasOlderToolExecutions =
+    typeof context.hasOlderToolExecutions === 'boolean'
+      ? context.hasOlderToolExecutions
+      : loadedToolExecutions < totalToolExecutions;
+
+  return [
+    loadedMessages,
+    totalMessages,
+    hasOlderMessages ? '1' : '0',
+    loadedToolExecutions,
+    totalToolExecutions,
+    hasOlderToolExecutions ? '1' : '0',
+  ].join(':');
 };
 
 export const getUnprocessedSessionEventStartIndex = (
@@ -4272,6 +4339,8 @@ export function useChatDialogController({
   const recentToolHydratedSessionsRef = useRef<Set<string>>(new Set());
   const recentToolHydrationCompletedAtRef = useRef<Record<string, number>>({});
   const pendingApprovalHydrationAttemptAtRef = useRef<Record<string, number>>({});
+  const sharedConversationAdoptionSignatureRef = useRef<Record<string, string>>({});
+  const hydrationRequestSignatureRef = useRef<Record<string, string>>({});
   const streamHydrationOpenRef = useRef(false);
 
   const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
@@ -6863,6 +6932,8 @@ export function useChatDialogController({
     if (!isOpen && wasOpen && targetSessionId) {
       hydratedSessionsRef.current.delete(targetSessionId);
       recentToolHydratedSessionsRef.current.delete(targetSessionId);
+      delete sharedConversationAdoptionSignatureRef.current[targetSessionId];
+      delete hydrationRequestSignatureRef.current[targetSessionId];
     }
   }, [
     hydrateSession,
@@ -6964,30 +7035,59 @@ export function useChatDialogController({
       .getState()
       .getConversation(targetSessionId);
     if (sharedConversation && (sharedConversation.messages?.length ?? 0) > 0) {
-      logRecentChatDebug('adopting shared conversation snapshot', {
-        targetSessionId,
-        loadedMessages: sharedConversation.sessionContext?.loadedMessageCount,
-        totalMessages: sharedConversation.sessionContext?.totalMessages,
-        hasOlderMessages: sharedConversation.sessionContext?.hasOlderMessages,
-        loadedToolExecutions: sharedConversation.sessionContext?.loadedToolExecutionCount,
-        totalToolExecutions: sharedConversation.sessionContext?.totalToolCalls,
-        hasOlderToolExecutions: sharedConversation.sessionContext?.hasOlderToolExecutions,
-      });
-      initializeSessionFromConversation(sharedConversation, { fromServer: true });
-      setHistoryPaginationBySession(prev => ({
-        ...prev,
-        [targetSessionId]: deriveHistoryPaginationState(
-          sharedConversation,
-          prev[targetSessionId] ?? defaultHistoryPaginationState()
-        ),
-      }));
+      const sharedConversationSignature =
+        getConversationHistoryHydrationSignature(sharedConversation);
+      const previousAdoptedSignature =
+        sharedConversationAdoptionSignatureRef.current[targetSessionId] ?? null;
+      const shouldAdoptSharedConversation =
+        previousAdoptedSignature !== sharedConversationSignature;
+
+      if (shouldAdoptSharedConversation) {
+        logRecentChatDebug('adopting shared conversation snapshot', {
+          targetSessionId,
+          loadedMessages: sharedConversation.sessionContext?.loadedMessageCount,
+          totalMessages: sharedConversation.sessionContext?.totalMessages,
+          hasOlderMessages: sharedConversation.sessionContext?.hasOlderMessages,
+          loadedToolExecutions: sharedConversation.sessionContext?.loadedToolExecutionCount,
+          totalToolExecutions: sharedConversation.sessionContext?.totalToolCalls,
+          hasOlderToolExecutions: sharedConversation.sessionContext?.hasOlderToolExecutions,
+        });
+        initializeSessionFromConversation(sharedConversation, { fromServer: true });
+        setHistoryPaginationBySession(prev => ({
+          ...prev,
+          [targetSessionId]: deriveHistoryPaginationState(
+            sharedConversation,
+            prev[targetSessionId] ?? defaultHistoryPaginationState()
+          ),
+        }));
+        sharedConversationAdoptionSignatureRef.current[targetSessionId] = sharedConversationSignature;
+      } else {
+        logRecentChatDebug('shared snapshot unchanged; skipping re-adopt', {
+          targetSessionId,
+          signature: sharedConversationSignature,
+        });
+      }
+
       if (isConversationHistoryFullyHydrated(sharedConversation)) {
         logRecentChatDebug('shared conversation is already fully hydrated', {
           targetSessionId,
         });
         hydratedSessionsRef.current.add(targetSessionId);
+        hydrationRequestSignatureRef.current[targetSessionId] = '';
         return;
       }
+
+      if (hydrationRequestSignatureRef.current[targetSessionId] === sharedConversationSignature) {
+        logRecentChatDebug('skipping duplicate hydrate request for shared snapshot', {
+          targetSessionId,
+          signature: sharedConversationSignature,
+        });
+        return;
+      }
+      hydrationRequestSignatureRef.current[targetSessionId] = sharedConversationSignature;
+    } else {
+      sharedConversationAdoptionSignatureRef.current[targetSessionId] = '';
+      hydrationRequestSignatureRef.current[targetSessionId] = '';
     }
 
     logRecentChatDebug('requesting hydrate from backend', {
@@ -8290,9 +8390,19 @@ export function useChatDialogController({
         const isWaitForMessage = isSystemTool && normalizedSystemAction === 'wait_for_message';
         const isRequestClarification =
           isSystemTool && normalizedSystemAction === 'request_clarification';
+        const executeToolsParentExecutionId = resolveExecuteToolsParentExecutionId(
+          toolMeta && typeof toolMeta === 'object'
+            ? (toolMeta as Record<string, unknown>)
+            : null
+        );
+        const hasResolvedExecuteToolsParentApproval = Boolean(
+          executeToolsParentExecutionId && wasResolvedApproval(executeToolsParentExecutionId)
+        );
         const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
         const isPendingApproval =
-          !isUserInitiated && approvalSignal ? approvalSignal.isPendingApproval : false;
+          !isUserInitiated && approvalSignal
+            ? approvalSignal.isPendingApproval && !hasResolvedExecuteToolsParentApproval
+            : false;
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now()).getTime();
         const currentLastActivity =
           currentSession?.lastActivity instanceof Date ? currentSession.lastActivity.getTime() : 0;
@@ -9311,7 +9421,11 @@ export function useChatDialogController({
 
       const now = Date.now();
       const lastQueued = lastQueuedMessageRef.current[activeSessionId];
-      if (lastQueued && lastQueued.message === trimmed && now - lastQueued.timestamp < 1000) {
+      if (
+        lastQueued &&
+        lastQueued.message === trimmed &&
+        now - lastQueued.timestamp < QUEUED_MESSAGE_DEDUPE_WINDOW_MS
+      ) {
         console.warn('[ChatDialogController] Queue message skipped: recent duplicate', {
           sessionId: activeSessionId,
           text: trimmed,
@@ -9345,6 +9459,10 @@ export function useChatDialogController({
         }
       }
 
+      lastQueuedMessageRef.current[activeSessionId] = {
+        message: trimmed,
+        timestamp: now,
+      };
       queueSubmittingRef.current[activeSessionId] = true;
       hiddenUntilUserMessageRef.current[activeSessionId] = false;
       updateLocalSessionContext(activeSessionId, {
@@ -9510,7 +9628,11 @@ export function useChatDialogController({
 
     const now = Date.now();
     const lastQueued = lastQueuedMessageRef.current[targetSessionId];
-    if (lastQueued && lastQueued.message === trimmed && now - lastQueued.timestamp < 1000) {
+    if (
+      lastQueued &&
+      lastQueued.message === trimmed &&
+      now - lastQueued.timestamp < QUEUED_MESSAGE_DEDUPE_WINDOW_MS
+    ) {
       return;
     }
 
@@ -10800,7 +10922,25 @@ export function useChatDialogController({
       }
       return [...dedupedById.values(), ...withoutId];
     })();
-    const pendingExecutions = pendingExecutionCandidates.filter(isPendingApprovalExecution);
+    const pendingExecutions = pendingExecutionCandidates.filter(execution => {
+      if (!isPendingApprovalExecution(execution)) {
+        return false;
+      }
+      if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+        if (wasResolvedApproval(execution.id.trim())) {
+          return false;
+        }
+      }
+      const parentExecutionId = resolveExecuteToolsParentExecutionId(
+        execution.metadata && typeof execution.metadata === 'object'
+          ? (execution.metadata as Record<string, unknown>)
+          : null
+      );
+      if (parentExecutionId && wasResolvedApproval(parentExecutionId)) {
+        return false;
+      }
+      return true;
+    });
     if (pendingExecutions.length > 0) {
       const latestPendingExecution =
         [...pendingExecutions].reverse().find(isExecuteToolsPendingExecution) ??
