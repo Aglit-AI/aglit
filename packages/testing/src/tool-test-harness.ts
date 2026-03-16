@@ -71,7 +71,9 @@ const testingPackageDir = (() => {
 })();
 
 // Always create a stable require function that works in both CJS and ESM test runtimes.
-const nodeRequire: NodeRequire = createRequire(path.join(testingPackageDir, 'src', 'tool-test-harness.ts'));
+const nodeRequire: NodeRequire = createRequire(
+  path.join(testingPackageDir, 'src', 'tool-test-harness.ts')
+);
 const sdkModule = (() => {
   try {
     return nodeRequire('@aglit-ai/sdk');
@@ -549,7 +551,20 @@ export class TestHarness {
           method: 'GET',
           signal: controller.signal,
         });
-        return response.ok;
+        if (response.ok) {
+          return true;
+        }
+
+        // Some desktop dev servers only expose /health and respond 404/405 on /system/health.
+        if (response.status === 404 || response.status === 405) {
+          const fallback = await fetch(`${baseUrl}/health`, {
+            method: 'GET',
+            signal: controller.signal,
+          });
+          return fallback.ok;
+        }
+
+        return false;
       } catch {
         return false;
       } finally {
