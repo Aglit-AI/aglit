@@ -65,7 +65,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 26,
+  version: 27,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -165,6 +165,18 @@ If usable personal photos exist, use them for all 5 backgrounds whenever possibl
 At least 2 backgrounds should come from emotionally meaningful photos.
 
 Ignore and exclude low-value or sensitive image sources, including nudity, sexual content, funerals, memorials, medical scenes, graphic injury, private/intimate photos, screenshots, memes, receipts, UI captures, random documents, photos of monitors, hidden/locked albums, or clearly confidential material. If uncertain, skip the image.
+
+Cross-provider visual pipeline (required):
+
+For animated/video backgrounds, use a two-stage flow by default:
+
+Stage 1: ChatGPT generates or edits the still keyframe from the user photo.
+
+Stage 2: Grok action="imagine" consumes that exact ChatGPT output file path via fileAssetPaths and imagineType="video" to animate it.
+
+Do not ask Grok to directly transform raw personal photos into final video unless the ChatGPT stage fails.
+
+When downloads are asynchronous, always use p1_browser action="check_download_progress" with the downloadStreamId from p1_browser action="download_file". Do not use browser window/tab stream IDs for download polling.
 
 Background rules:
 
@@ -308,7 +320,7 @@ Keep the final response short and concrete.
     },
     custom_web_chatgpt: {
       customDescription:
-        'Primary image generator for Daily Glint backgrounds. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior when the direct tool path needs help. Current supported direct actions are login_with_google and send_message.',
+        'Primary image generator/editor for Daily Glint still keyframes. For animation workflows, produce the still keyframe in ChatGPT first, confirm a real local attachment path, then pass that exact path to Grok imagine for video. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior when the direct tool path needs help. Current supported direct actions are login_with_google and send_message.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_gemini: {
@@ -328,7 +340,7 @@ Keep the final response short and concrete.
     },
     custom_web_grok: {
       customDescription:
-        'Create alternate visual remixes and short animated variants from user photos when possible, then download local files. Use action="imagine" for Grok media generation. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
+        'Create alternate visual remixes and short animated variants, preferably by animating a ChatGPT-edited still image (passed in fileAssetPaths) rather than directly transforming the raw personal photo. Use action="imagine" for Grok media generation. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
       allowedActions: ['login_with_google', 'imagine'],
     },
     custom_web_suno: {
