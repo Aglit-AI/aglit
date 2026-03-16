@@ -1,0 +1,85 @@
+const { ReadableStream, WritableStream, TransformStream } = require('node:stream/web');
+const { MessageChannel, MessagePort } = require('node:worker_threads');
+
+if (!(global as any).ReadableStream) {
+  (global as any).ReadableStream = ReadableStream;
+}
+if (!(global as any).WritableStream) {
+  (global as any).WritableStream = WritableStream;
+}
+if (!(global as any).TransformStream) {
+  (global as any).TransformStream = TransformStream;
+}
+if (!(global as any).MessagePort) {
+  (global as any).MessagePort = MessagePort;
+}
+if (!(global as any).MessageChannel) {
+  (global as any).MessageChannel = MessageChannel;
+}
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import express from 'express';
+
+jest.mock('mime', () => ({
+  define: () => undefined,
+  getType: (type: string) => {
+    if (!type) {
+      return 'application/octet-stream';
+    }
+    if (type.includes('/')) {
+      return type;
+    }
+    if (type === 'json') {
+      return 'application/json';
+    }
+    if (type === 'form' || type === 'urlencoded' || type === 'form-data') {
+      return 'application/x-www-form-urlencoded';
+    }
+    return 'application/octet-stream';
+  },
+  getExtension: () => null,
+}));
+
+const request = require('supertest') as any;
+
+const { createSessionAssetsRouter } = require('./session-assets-router') as {
+  createSessionAssetsRouter: typeof import('./session-assets-router').createSessionAssetsRouter;
+};
+
+describe('session-assets-router host-file text serving', () => {
+  it('serves TypeScript host files as text/plain for iframe previews', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const sourceFilePath = path.join(tempRoot, 'impl.ts');
+    fs.writeFileSync(sourceFilePath, 'export const hello = "world";\n', 'utf8');
+
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        {
+          prefix: 'session-assets',
+          mode: 'rest',
+          vmProxyDefault: false,
+        }
+      )
+    );
+
+    const response = await request(app)
+      .get('/session-assets/root-agent/test-session/host-file')
+      .set('x-aglit-vm-proxy', '1')
+      .query({ path: sourceFilePath });
+
+    expect(response.status).toBe(200);
+    expect(String(response.headers['content-type'] || '')).toContain('text/plain');
+    expect(response.text).toContain('export const hello');
+  });
+});

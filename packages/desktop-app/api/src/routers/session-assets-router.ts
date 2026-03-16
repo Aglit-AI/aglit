@@ -10,6 +10,51 @@ import { PathManager } from '../utils/path-manager';
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
 const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
 const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
+const HOST_FILE_TEXT_EXTENSIONS = new Set([
+  '.txt',
+  '.log',
+  '.md',
+  '.mdx',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.xml',
+  '.csv',
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.mts',
+  '.cts',
+  '.py',
+  '.java',
+  '.go',
+  '.rs',
+  '.swift',
+  '.c',
+  '.cc',
+  '.cpp',
+  '.h',
+  '.hpp',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.ps1',
+  '.rb',
+  '.php',
+  '.html',
+  '.htm',
+  '.css',
+  '.scss',
+  '.sass',
+  '.sql',
+  '.toml',
+  '.ini',
+  '.conf',
+  '.env',
+]);
 
 let cachedNativeImage:
   | {
@@ -64,6 +109,16 @@ const isJsonMime = (mimeType: string | undefined): boolean => {
     return false;
   }
   return mimeType.trim().toLowerCase().includes('json');
+};
+
+const shouldForcePlainTextForHostFile = (isHostFile: boolean, ext: string): boolean => {
+  if (!isHostFile) {
+    return false;
+  }
+  if (!ext) {
+    return false;
+  }
+  return HOST_FILE_TEXT_EXTENSIONS.has(ext.toLowerCase());
 };
 
 const tryPrettyPrintJson = (content: string): string | null => {
@@ -908,6 +963,9 @@ export function createSessionAssetsRouter(
       };
       if (contentType) {
         headers['Content-Type'] = contentType;
+      }
+      if (shouldForcePlainTextForHostFile(isHostFile, ext)) {
+        headers['Content-Type'] = 'text/plain; charset=utf-8';
       }
 
       const sendFilePath = isHostFile ? assetPath : (relativeAssetPath ?? assetPath);
