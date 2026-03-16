@@ -109,6 +109,9 @@ const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
     'fileAssetPaths',
     'fileAssetPath',
     'filePath',
+    'startImageFilePath',
+    'startImagePath',
+    'startImage',
     'imagePath',
     'imageFilePath',
     'imageFilePaths',
@@ -267,6 +270,20 @@ const mediaUrlScore = (url: string): number => {
   if (/image|png|jpg|jpeg|webp|gif|video|mp4|mov|webm/.test(normalized)) score += 2;
   if (/download|attachment|file/.test(normalized)) score += 1;
   return score;
+};
+
+const promptLikelyRequestsMedia = (prompt: string, hasInputFiles: boolean): boolean => {
+  if (hasInputFiles) return true;
+  const normalized = prompt.toLowerCase();
+  if (!normalized) return false;
+  return /\b(image|photo|picture|wallpaper|background|illustration|render|poster|thumbnail|icon|avatar|edit|remix|stylize)\b/.test(
+    normalized
+  );
+};
+
+const assistantTextLooksInProgress = (text: string): boolean => {
+  const normalized = text.toLowerCase();
+  return /\b(creating|rendering|generating|processing|working on)\b/.test(normalized);
 };
 
 const waitForAssistantAndUrls = async (
@@ -502,10 +519,50 @@ export const runSendMessageAction = async (
       : uploaded.length > 0
         ? 70_000
         : 6_000;
-  const extracted = await waitForAssistantAndUrls(target, reasonPrefix, waitMs);
+  let extracted = await waitForAssistantAndUrls(target, reasonPrefix, waitMs);
   const mediaUrls = extracted.urls.filter(url => mediaUrlScore(url) >= 3);
-  const attachments =
+  let attachments =
     mediaUrls.length > 0 ? await downloadFirstUrls(target, mediaUrls, reasonPrefix, 1) : [];
+  const expectedMedia = promptLikelyRequestsMedia(prompt, uploaded.length > 0);
+  if (
+    expectedMedia &&
+    attachments.length === 0 &&
+    assistantTextLooksInProgress(extracted.response || '')
+  ) {
+    const settleWaitMsRaw = context.input.mediaSettleWaitMs;
+    const settleWaitMs =
+      typeof settleWaitMsRaw === 'number' && Number.isFinite(settleWaitMsRaw)
+        ? Math.max(3_000, Math.min(90_000, Math.trunc(settleWaitMsRaw)))
+        : uploaded.length > 0
+          ? 45_000
+          : 20_000;
+    const settled = await waitForAssistantAndUrls(target, `${reasonPrefix}: settle`, settleWaitMs);
+    if (settled.response) {
+      extracted = settled;
+    }
+    const settledMediaUrls = settled.urls.filter(url => mediaUrlScore(url) >= 3);
+    if (settledMediaUrls.length > 0) {
+      attachments = await downloadFirstUrls(target, settledMediaUrls, reasonPrefix, 1);
+    }
+  }
+
+  if (expectedMedia && attachments.length === 0) {
+    const pending = assistantTextLooksInProgress(extracted.response);
+    return {
+      success: false,
+      prompt,
+      response:
+        (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+        (pending
+          ? 'ChatGPT is still generating media; downloadable output is not ready yet.'
+          : 'ChatGPT did not expose downloadable media for this request.'),
+      attachments: [],
+      error: pending ? 'media_still_generating' : 'media_not_detected',
+      ...(pending ? { pending: true } : {}),
+      ...(extracted.response ? { assistantText: extracted.response } : {}),
+      ...targetToResult(target),
+    };
+  }
 
   return {
     success: true,

@@ -106,6 +106,9 @@ const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
     'fileAssetPaths',
     'fileAssetPath',
     'filePath',
+    'startImageFilePath',
+    'startImagePath',
+    'startImage',
     'imagePath',
     'imageFilePath',
     'imageFilePaths',
@@ -268,6 +271,15 @@ export const runSendMessageAction = async (
   }
 
   const uploaded = filePaths.length > 0 ? await uploadFiles(target, filePaths, reasonPrefix) : [];
+  if (filePaths.length > 0 && uploaded.length === 0) {
+    return {
+      success: false,
+      response: 'Could not upload provided file(s).',
+      attachments: [],
+      error: 'attachment_upload_failed',
+      ...targetToResult(target),
+    };
+  }
 
   if (prompt) {
     await submitPrompt(target, prompt, reasonPrefix);

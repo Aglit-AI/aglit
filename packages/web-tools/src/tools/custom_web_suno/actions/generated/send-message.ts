@@ -1094,10 +1094,11 @@ export const runSendMessageAction = async (
   }
 
   return {
-    success: true,
+    success: attachments.length > 0,
     prompt: resolvedPrompt,
     response: responseParts.join(' '),
     attachments,
+    ...(attachments.length === 0 ? { error: 'audio_not_ready' } : {}),
     ...(attachments.length === 0
       ? {
           pending: true,

@@ -96,7 +96,9 @@ const parseImagineType = (input: Record<string, unknown>): 'image' | 'video' => 
   if (explicit === 'video') return 'video';
   if (explicit === 'image') return 'image';
   const prompt = parsePrompt(input).toLowerCase();
-  return /\b(video|clip|animate|animation|cinematic|motion)\b/.test(prompt) ? 'video' : 'image';
+  return /\b(video|clip|animate|animation|cinematic|motion|reel)\b/.test(prompt)
+    ? 'video'
+    : 'image';
 };
 
 const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
@@ -118,6 +120,9 @@ const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
     'fileAssetPaths',
     'fileAssetPath',
     'filePath',
+    'startImageFilePath',
+    'startImagePath',
+    'startImage',
     'imagePath',
     'imageFilePath',
     'imageFilePaths',
@@ -464,6 +469,30 @@ const targetToResult = (
   appId: APP_ID,
 });
 
+const buildImaginePrompt = (params: {
+  prompt: string;
+  imagineType: 'image' | 'video';
+  uploadedCount: number;
+}): string => {
+  const basePrompt = params.prompt
+    ? /^\/imagine\b/i.test(params.prompt)
+      ? params.prompt
+      : `/imagine ${params.prompt}`
+    : params.imagineType === 'video'
+      ? '/imagine create a short cinematic clip'
+      : '/imagine generate a high quality image';
+
+  if (params.uploadedCount <= 0) {
+    return basePrompt;
+  }
+
+  if (params.imagineType === 'video') {
+    return `${basePrompt}\n\nUse the uploaded reference image as the exact starting frame and subject identity. Animate this same image with smooth cinematic motion; do not replace the subject, do not restyle from scratch, and do not generate unrelated scenes.`;
+  }
+
+  return `${basePrompt}\n\nUse the uploaded reference image as the primary source and preserve the core subject identity while applying the requested style.`;
+};
+
 export const runImagineAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
@@ -490,14 +519,21 @@ export const runImagineAction = async (
   }
 
   const uploaded = filePaths.length > 0 ? await uploadFiles(target, filePaths, reasonPrefix) : [];
+  if (filePaths.length > 0 && uploaded.length === 0) {
+    return {
+      success: false,
+      response: 'Could not upload provided file(s).',
+      attachments: [],
+      error: 'attachment_upload_failed',
+      ...targetToResult(target),
+    };
+  }
 
-  const imaginePrompt = prompt
-    ? /^\/imagine\b/i.test(prompt)
-      ? prompt
-      : `/imagine ${prompt}`
-    : imagineType === 'video'
-      ? '/imagine create a short cinematic clip'
-      : '/imagine generate a high quality image';
+  const imaginePrompt = buildImaginePrompt({
+    prompt,
+    imagineType,
+    uploadedCount: uploaded.length,
+  });
 
   await submitPrompt(target, imaginePrompt, reasonPrefix);
   const urls = await waitForMediaUrls(
@@ -507,6 +543,22 @@ export const runImagineAction = async (
     uploaded.length > 0 ? 140_000 : 110_000
   );
   const attachments = urls.length > 0 ? await downloadFirstUrls(target, urls, reasonPrefix, 1) : [];
+  if (attachments.length === 0) {
+    return {
+      success: false,
+      prompt: imaginePrompt,
+      imagineType,
+      response:
+        (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+        (imagineType === 'video'
+          ? 'Imagine submitted, but downloadable video is not ready yet.'
+          : 'Imagine submitted, but downloadable media is not ready yet.'),
+      attachments: [],
+      pending: true,
+      error: 'media_not_ready',
+      ...targetToResult(target),
+    };
+  }
 
   return {
     success: true,
