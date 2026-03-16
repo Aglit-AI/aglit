@@ -509,6 +509,7 @@ function resolveForwardedRequestTimeoutMs(message) {
     switch (type) {
       case 'dispatchMouseClick':
       case 'dispatchMouseWheel':
+      case 'insertText':
       case 'dispatchKeyEvent':
       case 'sendDebuggerCommand':
         return clampForwardedRequestTimeout(requestedTimeoutMs + 30_000);
@@ -529,6 +530,7 @@ function resolveForwardedRequestTimeoutMs(message) {
       return 30_000;
     case 'dispatchMouseClick':
     case 'dispatchMouseWheel':
+    case 'insertText':
     case 'dispatchKeyEvent':
     case 'sendDebuggerCommand':
       return 45_000;
@@ -1020,6 +1022,16 @@ function handleMessage(message) {
         deltaY: message.deltaY,
         requestId: message.requestId,
         auth: createMessageAuth('dispatchMouseWheel'),
+      });
+      break;
+
+    case 'insertText':
+      forwardMessage({
+        type: 'insertText',
+        tabId: message.tabId,
+        text: message.text,
+        requestId: message.requestId,
+        auth: createMessageAuth('insertText'),
       });
       break;
 
