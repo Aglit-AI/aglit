@@ -1,36 +1,24 @@
-type DiscoveryPlaylist = { url: string; name?: string; imageUrl?: string };
-
 type ListDiscoveryWeeklyTracksActionArgs = {
   limit?: number;
-  findDiscoveryWeeklyPlaylist: () => Promise<DiscoveryPlaylist | null>;
-  listPlaylistTracksViaWeb: (
-    playlistUrl: string,
-    limit?: number
-  ) => Promise<Array<Record<string, unknown>>>;
+  listDiscoveryWeeklyTracksFromLocalCache: (
+    limit: number
+  ) => Promise<{ tracks: Array<Record<string, unknown>>; diagnostics?: Record<string, unknown> }>;
 };
 
 export const runListDiscoveryWeeklyTracksAction = async ({
   limit,
-  findDiscoveryWeeklyPlaylist,
-  listPlaylistTracksViaWeb,
+  listDiscoveryWeeklyTracksFromLocalCache,
 }: ListDiscoveryWeeklyTracksActionArgs): Promise<Record<string, unknown>> => {
-  const playlist = await findDiscoveryWeeklyPlaylist();
-  if (!playlist) {
-    return {
-      foundDiscoveryWeekly: false,
-      method: 'spotify-web-playlists',
-      trackCount: 0,
-      tracksJson: '[]',
-    };
-  }
-  const tracks = await listPlaylistTracksViaWeb(playlist.url, limit);
+  const safeLimit = Math.max(1, Math.min(limit || 5, 25));
+  const localResult = await listDiscoveryWeeklyTracksFromLocalCache(safeLimit);
+  const tracks = localResult.tracks.slice(0, safeLimit);
+
   return {
-    foundDiscoveryWeekly: true,
-    method: 'spotify-web-playlists',
-    playlistUrl: playlist.url,
-    playlistName: playlist.name || 'Discover Weekly',
-    playlistImageUrl: playlist.imageUrl,
+    foundDiscoveryWeekly: tracks.length > 0,
+    method: 'spotify-local-cache',
+    playlistName: 'Discover Weekly (Local)',
     trackCount: tracks.length,
     tracksJson: JSON.stringify(tracks),
+    ...(localResult.diagnostics ? { diagnostics: localResult.diagnostics } : {}),
   };
 };

@@ -19,6 +19,12 @@ import { readCollectionStateFromLevelDbSources } from './shared/local-leveldb-re
 type SpotifyAction = SpotifyToolInput['action'] | 'list_liked_songs' | 'list_most_played_songs';
 const isDarwin = process.platform === 'darwin';
 type LikedSongsSort = 'default' | 'recent' | 'random';
+type SpotifyToolOutputWithHints = SpotifyToolOutput & {
+  needsUserAction?: boolean;
+  reason?: string;
+  message?: string;
+  nextSteps?: string[];
+};
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -521,54 +527,6 @@ const searchPlaylistsViaWeb = async (
           imageUrl: typeof item.imageUrl === 'string' ? item.imageUrl : undefined,
         }))
         .filter(item => Boolean(item.url) && item.url.includes('/playlist/'))
-    : [];
-};
-
-const listPlaylistTracksViaWeb = async (
-  playlistUrl: string,
-  limit: number
-): Promise<Array<{ name?: string; artist?: string; url?: string }>> => {
-  const browserTarget = await navigateSpotifyWeb(playlistUrl);
-  if (!browserTarget.windowId) return [];
-  await sleep(2200);
-
-  const extracted = await executeSpotifyPageScript(
-    browserTarget.windowId,
-    `(() => {
-  const maxItems = ${Math.max(1, Math.min(limit, 25))};
-  const rows = Array.from(document.querySelectorAll('[data-testid="tracklist-row"]'));
-  const tracks = [];
-  for (const row of rows) {
-    const titleAnchor =
-      row.querySelector('a[href*="/track/"]') ||
-      row.querySelector('[data-testid="internal-track-link"]');
-    const artistAnchor =
-      row.querySelector('a[href*="/artist/"]') ||
-      row.querySelector('[data-testid="track-row-artist-name-link"]');
-    const hrefRaw = titleAnchor?.getAttribute('href') || '';
-    tracks.push({
-      name: (titleAnchor?.textContent || '').trim() || undefined,
-      artist: (artistAnchor?.textContent || '').trim() || undefined,
-      url: hrefRaw
-        ? (hrefRaw.startsWith('http') ? hrefRaw : 'https://open.spotify.com' + hrefRaw)
-        : undefined,
-    });
-    if (tracks.length >= maxItems) break;
-  }
-  return tracks;
-})()`,
-    browserTarget.tabId
-  );
-
-  return Array.isArray(extracted)
-    ? extracted.map(item => {
-        const row = item as Record<string, unknown>;
-        return {
-          name: typeof row.name === 'string' ? row.name : undefined,
-          artist: typeof row.artist === 'string' ? row.artist : undefined,
-          url: typeof row.url === 'string' ? row.url : undefined,
-        };
-      })
     : [];
 };
 
@@ -1710,6 +1668,53 @@ const listMostPlayedSongsFromLocalCache = async (
   };
 };
 
+const listDiscoveryWeeklyTracksFromLocalCache = async (
+  limit: number
+): Promise<{
+  tracks: Array<{ name?: string; artist?: string; album?: string; url?: string }>;
+  diagnostics: Record<string, unknown>;
+}> => {
+  const safeLimit = Math.max(1, Math.min(limit, 25));
+  const liked = await listLikedSongsFromLocalCache(1, safeLimit, {
+    sortBy: 'random',
+    randomSeed: getCurrentDateSeed(),
+  });
+
+  const likedTracks = liked.songs.slice(0, safeLimit).map(track => ({
+    name: track.name,
+    artist: track.artist,
+    album: track.album,
+    url: track.url,
+  }));
+  if (likedTracks.length > 0) {
+    return {
+      tracks: likedTracks,
+      diagnostics: {
+        source: 'spotify-local-cache-liked-random',
+        fallbackUsed: false,
+        likedSongsDiagnostics: liked.diagnostics,
+      },
+    };
+  }
+
+  const mostPlayed = await listMostPlayedSongsFromLocalCache(1, safeLimit);
+  const mostPlayedTracks = mostPlayed.songs.slice(0, safeLimit).map(track => ({
+    name: track.name,
+    artist: track.artist,
+    album: track.album,
+    url: track.url,
+  }));
+  return {
+    tracks: mostPlayedTracks,
+    diagnostics: {
+      source: 'spotify-local-cache-most-played',
+      fallbackUsed: true,
+      likedSongsDiagnostics: liked.diagnostics,
+      mostPlayedDiagnostics: mostPlayed.diagnostics,
+    },
+  };
+};
+
 const findDiscoveryWeeklyPlaylist = async (): Promise<{
   name?: string;
   url: string;
@@ -1771,13 +1776,29 @@ const triggerAvatarDance = async (): Promise<void> => {
   }
 };
 
+const buildSpotifyNotInstalledOutput = (action: string): SpotifyToolOutputWithHints => ({
+  success: false,
+  action,
+  appId: 'com.spotify.client',
+  error: 'Spotify app is not installed.',
+  needsUserAction: true,
+  reason: 'spotify_app_not_installed',
+  message:
+    'Spotify.app is not installed on this machine. Skip Spotify tool actions until the app is installed.',
+  nextSteps: [
+    'Install Spotify from https://spotify.com/download',
+    'Retry the Spotify action after installation',
+    'Use non-Spotify tools in the meantime',
+  ],
+});
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
   if (!isSpotifyInstalled()) {
-    throw new Error(
-      'Spotify app is not installed. Please install Spotify from https://spotify.com/download'
-    );
+    const output = buildSpotifyNotInstalledOutput(input.action);
+    console.log(JSON.stringify(output, null, 2));
+    process.exit(1);
   }
 
   const requiresNativeSpotify =
@@ -1832,8 +1853,7 @@ const run = async () => {
   } else if (input.action === 'list_discovery_weekly_tracks') {
     data = await runListDiscoveryWeeklyTracksAction({
       limit: input.limit,
-      findDiscoveryWeeklyPlaylist,
-      listPlaylistTracksViaWeb,
+      listDiscoveryWeeklyTracksFromLocalCache,
     });
   } else if (input.action === 'list_liked_songs') {
     data = await runListLikedSongsAction({
@@ -1889,11 +1909,23 @@ const run = async () => {
 
 run().catch(error => {
   console.error('[custom_spotify] Failed:', error);
-  const output: SpotifyToolOutput = {
-    success: false,
-    action: 'open',
-    error: error instanceof Error ? error.message : String(error),
-  };
-  console.log(JSON.stringify(output, null, 2));
+  const rawInput = resolveToolInput();
+  const action =
+    typeof rawInput.action === 'string' && rawInput.action.trim().length > 0
+      ? rawInput.action.trim()
+      : 'open';
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  const notInstalled = /spotify app is not installed/i.test(errorMessage);
+  const finalOutput: SpotifyToolOutputWithHints = notInstalled
+    ? {
+        ...buildSpotifyNotInstalledOutput(action),
+        error: errorMessage || 'Spotify app is not installed.',
+      }
+    : {
+        success: false,
+        action,
+        error: errorMessage,
+      };
+  console.log(JSON.stringify(finalOutput, null, 2));
   process.exit(1);
 });
