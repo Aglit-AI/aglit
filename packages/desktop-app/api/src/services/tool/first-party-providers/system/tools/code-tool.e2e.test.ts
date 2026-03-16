@@ -172,7 +172,7 @@ describe('CodeTool E2E', () => {
 
       const terminalView = await harness.executeTool(
         'p1_terminal',
-        { action: 'list' },
+        { action: 'view', windowId: terminalId },
         testAgent.id,
         {
           sessionId,
@@ -223,7 +223,10 @@ describe('CodeTool E2E', () => {
       }
 
       execSync('git init -b main', { cwd: expectedPath, stdio: 'ignore' });
-      execSync('git config user.email "p1-code-e2e@aglit.ai"', { cwd: expectedPath, stdio: 'ignore' });
+      execSync('git config user.email "p1-code-e2e@aglit.ai"', {
+        cwd: expectedPath,
+        stdio: 'ignore',
+      });
       execSync('git config user.name "P1 Code E2E"', { cwd: expectedPath, stdio: 'ignore' });
       fs.writeFileSync(
         path.join(expectedPath, 'README.md'),
@@ -231,7 +234,10 @@ describe('CodeTool E2E', () => {
         'utf8'
       );
       execSync('git add README.md', { cwd: expectedPath, stdio: 'ignore' });
-      execSync('git commit -m "chore: initialize e2e repo"', { cwd: expectedPath, stdio: 'ignore' });
+      execSync('git commit -m "chore: initialize e2e repo"', {
+        cwd: expectedPath,
+        stdio: 'ignore',
+      });
       if (requireGitHubPr) {
         execSync(`git remote add origin https://github.com/${githubRepo}.git`, {
           cwd: expectedPath,
@@ -249,7 +255,7 @@ describe('CodeTool E2E', () => {
         'Run a validation command that demonstrates the function output for symbol AAPL and include the command output in docs/proof.md.',
         requireGitHubPr
           ? `Push the worktree branch and create a GitHub pull request against main in ${githubRepo}.`
-          : 'Do NOT run any GitHub push/PR commands for this run; set AGLIT_PR_URL=N/A.',
+          : 'If GitHub repo context is available, push the worktree branch and create a pull request; otherwise set AGLIT_PR_URL=N/A.',
         'Print these markers at the end on separate lines:',
         'AGLIT_WORKTREE_PATH=<absolute-path>',
         requireGitHubPr

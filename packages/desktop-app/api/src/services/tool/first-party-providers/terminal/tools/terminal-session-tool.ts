@@ -1,7 +1,10 @@
 import { CallToolResult, ExtendedJSONSchema, getToolSchema } from '@aglit-ai/types';
 import { container, singleton } from 'tsyringe';
 
-import { detectShellFlavor, quoteShellToken } from '../../../../core/terminal/terminal-shell-command';
+import {
+  detectShellFlavor,
+  quoteShellToken,
+} from '../../../../core/terminal/terminal-shell-command';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ChangeDirectoryTool } from './change-directory-tool';
@@ -10,9 +13,20 @@ import { OpenTerminalTool } from './open-terminal';
 import { QueryTool } from './query-tool';
 import { TypeTool } from './type-tool';
 import { ViewTerminalTool } from './view-terminal';
-import { TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
+import {
+  applyTerminalReasonMetadata,
+  extractReasonFromArgs,
+  TERMINAL_SESSION_TOOL_ID,
+} from './terminal-tool-utils';
 
-type TerminalSessionAction = 'open' | 'type' | 'list' | 'close' | 'change_directory' | 'query';
+type TerminalSessionAction =
+  | 'open'
+  | 'type'
+  | 'list'
+  | 'view'
+  | 'close'
+  | 'change_directory'
+  | 'query';
 type TerminalSessionRequestedAction = TerminalSessionAction | 'run_command';
 
 function assertNever(x: never): never {
@@ -40,7 +54,7 @@ export class TerminalSessionTool {
   }
 
   get description(): string {
-    return 'Unified terminal session management. Actions: open, type, list, close.';
+    return 'Unified terminal session management. Actions: open, type, list, view, close.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -64,12 +78,19 @@ export class TerminalSessionTool {
     const action = args.action as TerminalSessionRequestedAction | undefined;
     if (
       !action ||
-      !['open', 'type', 'list', 'close', 'change_directory', 'query', 'run_command'].includes(
-        action
-      )
+      ![
+        'open',
+        'type',
+        'list',
+        'view',
+        'close',
+        'change_directory',
+        'query',
+        'run_command',
+      ].includes(action)
     ) {
       throw new Error(
-        'action must be one of: open, type, list, close, change_directory, query.'
+        'action must be one of: open, type, list, view, close, change_directory, query.'
       );
     }
     if (action === 'run_command') {
@@ -169,6 +190,71 @@ export class TerminalSessionTool {
     return normalized;
   }
 
+  private normalizeViewArgs(args: Record<string, any>): Record<string, any> {
+    const normalized = { ...args };
+    if (typeof normalized.windowId === 'number') {
+      normalized.windowId = String(normalized.windowId);
+    }
+    return normalized;
+  }
+
+  private listSessionTerminalIds(
+    terminalService: TerminalService,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): CallToolResult {
+    const reason = extractReasonFromArgs(args, 'List terminal IDs');
+    const contextSessionId =
+      typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
+        ? context.sessionId.trim()
+        : '';
+    const argsSessionId =
+      typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
+        ? args.sessionId.trim()
+        : '';
+    const sessionId = contextSessionId || argsSessionId;
+
+    if (!sessionId) {
+      const missingSessionResult: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: 'sessionId is required to list terminal IDs. Provide tool context with sessionId.',
+          },
+        ],
+        isError: true,
+        _meta: {
+          toolId: TERMINAL_SESSION_TOOL_ID,
+          action: 'list',
+        },
+      };
+      return applyTerminalReasonMetadata(missingSessionResult, reason, 'list', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
+    }
+
+    const terminalIds = terminalService.getTerminalIds(sessionId);
+    const responseText =
+      terminalIds.length > 0
+        ? `Terminal IDs for session \`${sessionId}\`:\n${terminalIds.map(id => `- \`${id}\``).join('\n')}`
+        : `No terminal IDs found for session \`${sessionId}\`.`;
+
+    const result: CallToolResult = {
+      content: [{ type: 'text', text: responseText }],
+      isError: false,
+      _meta: {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+        action: 'list',
+        sessionId,
+        terminalIds,
+        terminalCount: terminalIds.length,
+      },
+    };
+    return applyTerminalReasonMetadata(result, reason, 'list', {
+      toolId: TERMINAL_SESSION_TOOL_ID,
+    });
+  }
+
   async execute(
     terminalService: TerminalService,
     args: Record<string, any>,
@@ -194,15 +280,15 @@ export class TerminalSessionTool {
         );
         break;
       case 'list': {
-        const listArgs: Record<string, any> = { ...rest };
-        const hasWindowId =
-          typeof listArgs.windowId === 'string'
-            ? listArgs.windowId.trim().length > 0
-            : typeof listArgs.windowId === 'number';
-        if (!hasWindowId) {
-          listArgs.listSessions = true;
-        }
-        result = await this.viewTool.execute(terminalService, listArgs, context);
+        result = this.listSessionTerminalIds(terminalService, rest, context);
+        break;
+      }
+      case 'view': {
+        result = await this.viewTool.execute(
+          terminalService,
+          this.normalizeViewArgs(rest),
+          context
+        );
         break;
       }
       case 'close':

@@ -55,12 +55,16 @@ const MANDATORY_CODE_AGENT_RULES: string[] = [
   "TEST TEST TEST. NEVER FINISH A FEATURE AND SAY IT'S FINISHED. YOU NEED TO RUN TESTS AND CREATE PROPER TESTS WITH THE REPO'S FRAMEWORK. IF NONE EXIST, SET UP A TEST FRAMEWORK.",
   'YOU MUST START OR FIX LOCAL DEV INFRASTRUCTURE WHEN TESTS DEPEND ON IT. DO NOT CLAIM YOU COULD NOT TEST JUST BECAUSE THE LOCAL DEV SERVER WAS NOT RUNNING.',
   'IF TESTING IS BLOCKED, YOU MUST DEBUG THE BLOCKER, APPLY A FIX, AND THEN RE-RUN THE TESTS UNTIL THEY PASS.',
+  'DO NOT STOP AT UNIT TESTS. RUN UNIT/COMPONENT TESTS PLUS AT LEAST ONE E2E OR INTEGRATION TEST THAT EXERCISES THE REAL USER/API FLOW.',
   'FOR IMPLEMENTATION OR PR TASKS, CREATE AND WORK FROM A DEDICATED GIT WORKTREE INSTEAD OF THE DEFAULT CHECKOUT.',
   'FOR IMPLEMENTATION TASKS THAT REQUIRE REVIEW, PUSH THE WORKTREE BRANCH AND OPEN A GITHUB PULL REQUEST, THEN RETURN THE PR URL.',
   'WHEN RUNNING UNDER root-agent WITH A REAL SESSION, ASSUME AUTOPILOT/TOOL AUTO-APPROVE IS ENABLED AND EXECUTE END-TO-END WITHOUT WAITING FOR MANUAL APPROVAL.',
   'BEFORE EXITING, PRINT EXACT SUMMARY MARKERS ON THEIR OWN LINES: AGLIT_WORKTREE_PATH=<absolute-path>, AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>, AGLIT_PROOF_PATH=<absolute-path or N/A>.',
   'START THE RELEVANT DEV ENDPOINT(S) FOR THE FEATURE BEFORE FINALIZING (WEB UI, API, OR BOTH), THEN VERIFY THE FLOW AGAINST THE RUNNING ENDPOINT.',
-  'CAPTURE PROOF OF BEHAVIOR: UI EVIDENCE (SCREENSHOT/VIDEO) PLUS BACKEND REQUEST/RESPONSE EVIDENCE (LOGS, NETWORK, OR TEST OUTPUT) AND INCLUDE IT IN THE FINAL REPORT.',
+  'ALWAYS CREATE docs/proof.md AND CAPTURE PROOF OF BEHAVIOR: UI EVIDENCE (SCREENSHOT/VIDEO) PLUS BACKEND REQUEST/RESPONSE EVIDENCE (LOGS, NETWORK, OR TEST OUTPUT).',
+  'FOR BACKEND/API WORK, docs/proof.md MUST INCLUDE A MARKDOWN TABLE WITH REAL INPUTS (CURL/GQL/QUERY), EXPECTED RESULT, ACTUAL RESULT, AND EVIDENCE PATH.',
+  'FOR FRONTEND/UI CHANGES, RECORD A SHORT VIDEO OF THE UPDATED FLOW AND INCLUDE THE VIDEO FILE PATH IN docs/proof.md.',
+  'FOR DATA/ANALYTICS CHANGES, INCLUDE SAMPLE ANALYTICS QUERIES PLUS RESULT SNAPSHOTS IN docs/proof.md.',
   'ONCE YOU ARE ABSOLUTELY SURE YOU HAVE FINISHED, GIVE TEST INSTRUCTIONS ON HOW TO TEST THE FEATURE E2E.',
   'FOR FILE READS/WRITES/LISTS IN THIS SESSION, PREFER p1_file ACTIONS (view/list/write/update/search) INSTEAD OF ASSUMING DIRECT HOST FILE ACCESS; USE SESSION READ PATHS RETURNED BY p1_file WHEN AVAILABLE.',
 ];
@@ -279,7 +283,7 @@ export class CodeTool extends BaseTool {
           oneshot,
           mode,
           autoApproveToolsEnabled: rootAgentAutoApproveEnabled,
-          hint: 'Use p1_terminal action="list" with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action="view", action="search_paths", action="search_content", action="write", action="update", and action="patch", and reuse session read paths when available. If a oneshot code run is still executing, keep tracking that same tool_execution_id with p1_system action="wait" and action="view_tool_result" instead of starting duplicate fallback investigation for the same deliverable. If a wait call times out but the code run is still active, wait again instead of branching. If tests require local dev services, start or fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code. If all coding providers fail, continue implementation directly with p1_file action="write"/"update"/"patch".',
+          hint: 'Use p1_terminal action="view" with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action="view", action="search_paths", action="search_content", action="write", action="update", and action="patch", and reuse session read paths when available. If a oneshot code run is still executing, keep tracking that same tool_execution_id with p1_system action="wait" and action="view_tool_result" instead of starting duplicate fallback investigation for the same deliverable. If a wait call times out but the code run is still active, wait again instead of branching. If tests require local dev services, start or fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code. If all coding providers fail, continue implementation directly with p1_file action="write"/"update"/"patch".',
           taskSubmitted,
         },
         'system',
@@ -338,11 +342,14 @@ export class CodeTool extends BaseTool {
   private buildTaskPrompt(task: string, oneshot: boolean): string {
     const mandatoryRules = this.buildMandatoryRulesSection();
     const completionContract = this.buildCompletionContractSection();
+    const proofFormat = this.buildProofFormatSection();
     if (oneshot) {
       return [
         mandatoryRules,
         '',
         completionContract,
+        '',
+        proofFormat,
         '',
         '[EXECUTION MODE]',
         'Autonomous oneshot mode: execute the request end-to-end without asking for intermediate approval.',
@@ -356,6 +363,8 @@ export class CodeTool extends BaseTool {
       mandatoryRules,
       '',
       completionContract,
+      '',
+      proofFormat,
       '',
       '[EXECUTION MODE]',
       'Interactive mode: manually audit each proposed change and ask for confirmation before mutating files or running destructive commands.',
@@ -379,10 +388,34 @@ export class CodeTool extends BaseTool {
   private buildCompletionContractSection(): string {
     return [
       '[COMPLETION CONTRACT]',
+      'Before finishing, run unit/component tests and at least one e2e/integration test for the implemented flow.',
+      'Always write docs/proof.md with concrete verification evidence before printing markers.',
       'At the end of execution, print these markers on their own lines:',
       'AGLIT_WORKTREE_PATH=<absolute-path>',
       'AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>',
       'AGLIT_PROOF_PATH=<absolute-path or N/A>',
+    ].join('\n');
+  }
+
+  private buildProofFormatSection(): string {
+    return [
+      '[PROOF FORMAT REQUIREMENTS]',
+      'docs/proof.md must include these sections:',
+      '- UI Proof',
+      '- Backend Request Evidence',
+      '- Backend Response Evidence',
+      '',
+      'For backend/API changes, include a markdown table with this schema:',
+      '| Layer | Endpoint/Operation | Input (curl/GQL/query) | Expected | Actual | Evidence |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '',
+      'For frontend/UI changes, include:',
+      '- Short video recording path of the tested flow.',
+      '- Any screenshot paths used for validation.',
+      '',
+      'For data/analytics changes, include:',
+      '- Sample analytics queries used for verification.',
+      '- Result snapshots/paths proving output correctness.',
     ].join('\n');
   }
 
@@ -492,7 +525,13 @@ export class CodeTool extends BaseTool {
     }
 
     try {
-      const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId
+      );
       const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
       let existingConfig: Record<string, unknown> = {};
       try {
@@ -539,7 +578,8 @@ export class CodeTool extends BaseTool {
         /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/i.test(pullRequestUrl)
           ? pullRequestUrl
           : undefined,
-      proofPath: proofPath && proofPath !== 'N/A' && path.isAbsolute(proofPath) ? proofPath : undefined,
+      proofPath:
+        proofPath && proofPath !== 'N/A' && path.isAbsolute(proofPath) ? proofPath : undefined,
     };
   }
 

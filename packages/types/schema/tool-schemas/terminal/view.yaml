@@ -1,0 +1,34 @@
+$defs:
+  P1TerminalViewInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      windowId:
+        type: string
+    required:
+      - action
+    additionalProperties: true
+  P1TerminalViewOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      success:
+        type: boolean
+      windowId:
+        type: string
+      workingDirectory:
+        type: string
+      shell:
+        type: string
+      output:
+        type: string
+      exitCode:
+        type: integer
+    required:
+      - success
+      - action
+    additionalProperties: true

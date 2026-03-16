@@ -302,9 +302,9 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
   });
 
   // =============================================================================
-  // List Action Tests
+  // View Action Tests
   // =============================================================================
-  describe('list action', () => {
+  describe('view action', () => {
     it(
       'should list terminal content after command execution',
       async () => {
@@ -337,19 +337,19 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         await sleep(2000);
 
-        // List should show the marker
-        const listResult = await harness.executeTool(
+        // View should show the marker
+        const viewResult = await harness.executeTool(
           'p1_terminal',
-          { action: 'list', windowId },
+          { action: 'view', windowId },
           testAgentId,
           { sessionId }
         );
 
-        if (isToolError(listResult)) {
-          console.log(`⚠️ list failed: ${listResult.error || listResult.response}`);
+        if (isToolError(viewResult)) {
+          console.log(`⚠️ view failed: ${viewResult.error || viewResult.response}`);
           return;
         }
-        const output = getTerminalOutput(listResult);
+        const output = getTerminalOutput(viewResult);
         if (!output) {
           console.log('⚠️ No output returned - skipping');
           return;
@@ -414,18 +414,18 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         await sleep(1000);
 
-        const listResult = await harness.executeTool(
+        const viewResult = await harness.executeTool(
           'p1_terminal',
-          { action: 'list', windowId },
+          { action: 'view', windowId },
           testAgentId,
           { sessionId }
         );
 
-        if (isToolError(listResult)) {
-          console.log(`⚠️ list failed: ${listResult.error || listResult.response}`);
+        if (isToolError(viewResult)) {
+          console.log(`⚠️ view failed: ${viewResult.error || viewResult.response}`);
           return;
         }
-        const output = getTerminalOutput(listResult);
+        const output = getTerminalOutput(viewResult);
         if (!output) {
           console.log('⚠️ No output returned - skipping');
           return;
@@ -523,18 +523,18 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
         await sleep(2000);
 
         // Verify the command was executed
-        const listResult = await harness.executeTool(
+        const viewResult = await harness.executeTool(
           'p1_terminal',
-          { action: 'list', windowId },
+          { action: 'view', windowId },
           testAgentId,
           { sessionId }
         );
 
-        if (isToolError(listResult)) {
-          console.log(`⚠️ list failed: ${listResult.error || listResult.response}`);
+        if (isToolError(viewResult)) {
+          console.log(`⚠️ view failed: ${viewResult.error || viewResult.response}`);
           return;
         }
-        const output = getTerminalOutput(listResult);
+        const output = getTerminalOutput(viewResult);
         if (!output) {
           console.log('⚠️ No output returned - skipping');
           return;
@@ -587,18 +587,18 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         await sleep(2000);
 
-        const listResult = await harness.executeTool(
+        const viewResult = await harness.executeTool(
           'p1_terminal',
-          { action: 'list', windowId },
+          { action: 'view', windowId },
           testAgentId,
           { sessionId }
         );
 
-        if (isToolError(listResult)) {
-          console.log(`⚠️ list failed: ${listResult.error || listResult.response}`);
+        if (isToolError(viewResult)) {
+          console.log(`⚠️ view failed: ${viewResult.error || viewResult.response}`);
           return;
         }
-        const output = getTerminalOutput(listResult);
+        const output = getTerminalOutput(viewResult);
         if (!output) {
           console.log('⚠️ No output returned - skipping');
           return;
@@ -651,18 +651,18 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         await sleep(2000);
 
-        const listResult = await harness.executeTool(
+        const viewResult = await harness.executeTool(
           'p1_terminal',
-          { action: 'list', windowId },
+          { action: 'view', windowId },
           testAgentId,
           { sessionId }
         );
 
-        if (isToolError(listResult)) {
-          console.log(`⚠️ list failed: ${listResult.error || listResult.response}`);
+        if (isToolError(viewResult)) {
+          console.log(`⚠️ view failed: ${viewResult.error || viewResult.response}`);
           return;
         }
-        const output = getTerminalOutput(listResult);
+        const output = getTerminalOutput(viewResult);
         if (!output) {
           console.log('⚠️ No output returned - skipping');
           return;

@@ -115,4 +115,50 @@ describe('TerminalSessionTool type argument normalization', () => {
       { sessionId: 'session-3' }
     );
   });
+
+  it('lists terminal IDs scoped to the current session', async () => {
+    const tool = new TerminalSessionTool();
+
+    const result = await tool.execute(
+      {
+        getTerminalIds: jest.fn().mockReturnValue(['terminal-1', 'terminal-2']),
+      } as any,
+      { action: 'list' },
+      { sessionId: 'session-list' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result._meta).toEqual(
+      expect.objectContaining({
+        action: 'list',
+        sessionId: 'session-list',
+        terminalIds: ['terminal-1', 'terminal-2'],
+        terminalCount: 2,
+      })
+    );
+  });
+
+  it('routes view action to ViewTerminalTool', async () => {
+    const tool = new TerminalSessionTool();
+    const executeMock = jest
+      .spyOn((tool as any).viewTool, 'execute')
+      .mockResolvedValue(makeResult());
+
+    await tool.execute(
+      {} as any,
+      {
+        action: 'view',
+        windowId: 'terminal-4',
+      },
+      { sessionId: 'session-4' } as any
+    );
+
+    expect(executeMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        windowId: 'terminal-4',
+      }),
+      { sessionId: 'session-4' }
+    );
+  });
 });

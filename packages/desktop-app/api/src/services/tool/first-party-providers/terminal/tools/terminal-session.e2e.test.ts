@@ -1,5 +1,5 @@
 /**
- * E2E tests for Terminal Session Tool (p1_terminal type/list)
+ * E2E tests for Terminal Session Tool (p1_terminal type/view)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -72,7 +72,7 @@ describe('Terminal Session Tool (p1_terminal) E2E', () => {
   });
 
   it(
-    'types a command and reads output via list',
+    'types a command and reads output via view',
     async () => {
       if (!serverAvailable || !agentId) return;
 
@@ -114,12 +114,12 @@ describe('Terminal Session Tool (p1_terminal) E2E', () => {
 
       const listResult = await harness.executeTool(
         'p1_terminal',
-        { action: 'list', windowId },
+        { action: 'view', windowId },
         agentId,
         { sessionId }
       );
       if (!listResult.success) {
-        console.log(`⚠️ Terminal list failed: ${listResult.error || listResult.response}`);
+        console.log(`⚠️ Terminal view failed: ${listResult.error || listResult.response}`);
         return;
       }
       if (!listResult.response?.includes(marker)) {

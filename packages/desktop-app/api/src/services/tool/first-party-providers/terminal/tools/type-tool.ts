@@ -491,7 +491,7 @@ Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
 **Input:** \`${rawText}\`
 **Reason:** ${reason}
 
-Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list"}\` to see the terminal output.${executionHint}`;
+Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"view","windowId":"${sessionInfo.windowId}"}\` to see the terminal output.${executionHint}`;
 
     const result: CallToolResult = {
       content: [

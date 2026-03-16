@@ -5,6 +5,8 @@ $defs:
       action:
         type: string
         const: list
+      sessionId:
+        type: string
     required:
       - action
     additionalProperties: true
@@ -16,15 +18,13 @@ $defs:
         const: list
       success:
         type: boolean
-      windowId:
+      sessionId:
         type: string
-      workingDirectory:
-        type: string
-      shell:
-        type: string
-      output:
-        type: string
-      exitCode:
+      terminalIds:
+        type: array
+        items:
+          type: string
+      terminalCount:
         type: integer
     required:
       - success

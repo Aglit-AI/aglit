@@ -130,13 +130,13 @@ export class ViewTerminalTool {
           isError: true,
           _meta: {
             toolName: 'terminal_session',
-            action: 'list',
+            action: 'view',
             reason,
             toolReason: reason,
             toolId: TERMINAL_SESSION_TOOL_ID,
           },
         };
-        applyTerminalReasonMetadata(missingTerminalResult, reason, 'list', {
+        applyTerminalReasonMetadata(missingTerminalResult, reason, 'view', {
           toolId: TERMINAL_SESSION_TOOL_ID,
         });
         return missingTerminalResult;
@@ -187,7 +187,7 @@ export class ViewTerminalTool {
 Terminal ID \`${windowId}\` does not exist or has been closed.
 
 **Available terminals:**
-Use \`p1_terminal\` with \`{"action":"list"}\` to list active terminals.`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal IDs for this session.`,
             },
           ],
           isError: true,
@@ -196,13 +196,13 @@ Use \`p1_terminal\` with \`{"action":"list"}\` to list active terminals.`,
             toolName: 'terminal_session',
             sessionId: resolvedSessionId,
             windowId,
-            action: 'list',
+            action: 'view',
             reason,
             toolReason: reason,
             toolId: TERMINAL_SESSION_TOOL_ID,
           },
         };
-        applyTerminalReasonMetadata(notFoundResult, reason, 'list', {
+        applyTerminalReasonMetadata(notFoundResult, reason, 'view', {
           toolId: TERMINAL_SESSION_TOOL_ID,
         });
         return notFoundResult;
@@ -232,7 +232,7 @@ Use \`p1_terminal\` with \`{"action":"list"}\` to list active terminals.`,
 - Session output buffer has been cleared
 - Tmux session has ended
 
-Use \`{"listSessions": true}\` to list available terminals.`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal IDs for this session.`,
           },
         ],
         isError: true,
@@ -244,14 +244,14 @@ Use \`{"listSessions": true}\` to list available terminals.`,
             typeof args?.windowId === 'string' && args.windowId.trim().length > 0
               ? args.windowId.trim()
               : context?.windowId,
-          action: 'list',
+          action: 'view',
           reason,
           toolReason: reason,
           toolId: TERMINAL_SESSION_TOOL_ID,
         },
       };
 
-      applyTerminalReasonMetadata(errorResult, reason, 'list', {
+      applyTerminalReasonMetadata(errorResult, reason, 'view', {
         toolId: TERMINAL_SESSION_TOOL_ID,
       });
       return errorResult;
@@ -326,7 +326,7 @@ No terminal sessions are currently running.
 ${sessionList}
 
 **To view terminal output:**
-Use \`p1_terminal\` with \`{"action":"list","windowId":"<terminal-id>"}\` to pull the latest headless stream snapshot.
+Use \`p1_terminal\` with \`{"action":"view","windowId":"<terminal-id>"}\` to pull the latest headless stream snapshot.
 
 **Note:**
 - Inactive sessions show their last state before closing.
@@ -531,7 +531,7 @@ _Source: persisted backlog_
 
 Session ID \`${sessionId}\` | Terminal ID \`${windowId}\` is active but no commands have been executed yet.
 
-Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for Enter), or call \`p1_file_write\`/\`p1_file_update\`/\`p1_file action="patch"\` for file edits. Then re-run \`p1_terminal\` with \`{"action":"list"}\`.`,
+Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for Enter), or call \`p1_file_write\`/\`p1_file_update\`/\`p1_file action="patch"\` for file edits. Then re-run \`p1_terminal\` with \`{"action":"view","windowId":"${windowId}"}\`.`,
           },
         ],
         isError: false,
@@ -572,7 +572,7 @@ Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
 
 No new terminal output has been produced since the last view (${lastView}).
 
-Run another command or wait for more output before calling \`p1_terminal\` with \`{"action":"list"}\` again.`,
+Run another command or wait for more output before calling \`p1_terminal\` with \`{"action":"view","windowId":"${windowId}"}\` again.`,
           },
         ],
         isError: false,
@@ -752,21 +752,21 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
 
 Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
 
-Use \`p1_terminal\` with \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to find available terminal IDs, then attach with the appropriate tool.${availableText}`,
           },
         ],
         isError: true,
         _meta: {
           toolName: 'terminal_session',
           windowId: terminalIdOrSessionId,
-          action: 'list',
+          action: 'view',
           reason,
           toolReason: reason,
           toolId: TERMINAL_SESSION_TOOL_ID,
           providerType: 'osa',
         },
       };
-      applyTerminalReasonMetadata(result, reason, 'list', {
+      applyTerminalReasonMetadata(result, reason, 'view', {
         toolId: TERMINAL_SESSION_TOOL_ID,
       });
       return result;
@@ -799,14 +799,14 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
           toolName: 'terminal_session',
           sessionId: sessionInfo.sessionId,
           windowId: sessionInfo.windowId,
-          action: 'list',
+          action: 'view',
           reason,
           toolReason: reason,
           toolId: TERMINAL_SESSION_TOOL_ID,
           providerType: 'osa',
         },
       };
-      applyTerminalReasonMetadata(errorResult, reason, 'list', {
+      applyTerminalReasonMetadata(errorResult, reason, 'view', {
         toolId: TERMINAL_SESSION_TOOL_ID,
       });
       return errorResult;
@@ -843,14 +843,14 @@ ${displayContent || '(terminal is empty)'}
         windowTitle: sessionInfo.title,
         lineCount,
         contentSize: content.length,
-        action: 'list',
+        action: 'view',
         reason,
         toolReason: reason,
         toolId: TERMINAL_SESSION_TOOL_ID,
         providerType: 'osa',
       },
     };
-    applyTerminalReasonMetadata(successResult, reason, 'list', {
+    applyTerminalReasonMetadata(successResult, reason, 'view', {
       toolId: TERMINAL_SESSION_TOOL_ID,
     });
     return successResult;
@@ -863,7 +863,7 @@ ${displayContent || '(terminal is empty)'}
     sessionAgentId: string | undefined,
     reason: string,
     context?: ToolExecutionContext,
-    action = 'list'
+    action = 'view'
   ): Promise<CallToolResult> {
     applyTerminalReasonMetadata(baseResult, reason, action, {
       toolId: TERMINAL_SESSION_TOOL_ID,
