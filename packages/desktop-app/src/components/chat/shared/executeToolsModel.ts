@@ -295,6 +295,7 @@ export const buildExecuteToolsChildren = (
       ? parentMetadata.sessionId.trim()
       : null;
   const parentExecutionId = getExecutionIdentifier(tool);
+  const effectiveParentExecutionId = parentExecutionId ?? parentSeed;
   const synthetic: ToolExecutionRecord[] = [];
 
   for (let nestedIdx = 0; nestedIdx < nestedTools.length; nestedIdx += 1) {
@@ -488,8 +489,8 @@ export const buildExecuteToolsChildren = (
       metadata: {
         isExecuting: nestedIsExecuting,
         isSyntheticExecuteToolsChild: true,
-        parentExecutionId,
-        executeToolsParentExecutionId: parentExecutionId,
+        parentExecutionId: effectiveParentExecutionId,
+        executeToolsParentExecutionId: effectiveParentExecutionId,
         nestedExecutionId,
         ...(parentAgentId ? { agentId: parentAgentId } : {}),
         ...(parentSessionId ? { sessionId: parentSessionId } : {}),
@@ -597,6 +598,7 @@ export const filterExecuteToolsChildExecutions = (
     if (wrapperExecutionId) {
       wrapperExecutionIds.add(wrapperExecutionId);
     }
+    wrapperExecutionIds.add(resolveExecuteToolsParentId(tool, toolIdx));
     const syntheticChildren = buildExecuteToolsChildren(
       tool,
       toolIdx,
@@ -628,6 +630,9 @@ export const filterExecuteToolsChildExecutions = (
       tool.metadata && typeof tool.metadata === 'object'
         ? (tool.metadata as Record<string, unknown>)
         : null;
+    if (metadata?.isSyntheticExecuteToolsChild === true && wrapperExecutionIds.size > 0) {
+      return false;
+    }
     const parentExecutionId =
       getNormalizedString(metadata?.executeToolsParentExecutionId) ??
       getNormalizedString(metadata?.parentExecutionId);
@@ -654,9 +659,10 @@ export const buildToolPillExecutions = (
   messageTimestamp: Date | string | number,
   options?: BuildToolPillExecutionsOptions
 ): ToolPillExecutionEntry[] => {
+  const filteredTools = filterExecuteToolsChildExecutions(tools, messageTimestamp);
   const entries: ToolPillExecutionEntry[] = [];
 
-  tools.forEach((tool, toolIdx) => {
+  filteredTools.forEach((tool, toolIdx) => {
     if (!tool) {
       return;
     }

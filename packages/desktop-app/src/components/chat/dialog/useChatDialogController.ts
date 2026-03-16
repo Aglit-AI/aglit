@@ -2337,15 +2337,12 @@ const buildConversationFromEvents = (
   // Any tools still in `toolStarts` are pending approval/execution
   toolStarts.forEach((payload, id) => {
     const toolName = (payload.toolName as string) || (payload.name as string) || 'tool';
-    const rawApprovalStatus =
-      typeof payload.metadata?.approvalStatus === 'string'
-        ? payload.metadata.approvalStatus.trim().toLowerCase()
-        : null;
-    const hasResolvedApprovalStatus =
-      rawApprovalStatus === 'approved' ||
-      rawApprovalStatus === 'rejected' ||
-      rawApprovalStatus === 'not_required';
-    const isPendingApproval = rawApprovalStatus === 'pending';
+    const approvalSignal = resolveToolApprovalSignal(payload);
+    const isPendingApproval = approvalSignal?.isPendingApproval === true;
+    const requiresApproval =
+      approvalSignal?.requiresApproval === true ||
+      payload.requiresApproval === true ||
+      (payload.metadata?.requiresApproval as boolean) === true;
     const pendingRecord: ToolExecutionRecord = {
       id,
       toolName,
@@ -2376,13 +2373,8 @@ const buildConversationFromEvents = (
         ...(((payload.metadata as Record<string, any>) ?? {}) as Record<string, any>),
         isExecuting: true,
       },
-      requiresApproval:
-        payload.requiresApproval === true ||
-        (payload.metadata?.requiresApproval as boolean) === true,
-      approvalStatus:
-        isPendingApproval || (payload.requiresApproval === true && !hasResolvedApprovalStatus)
-          ? 'pending'
-          : undefined,
+      requiresApproval,
+      approvalStatus: isPendingApproval ? 'pending' : undefined,
     };
     toolExecutions.push(pendingRecord);
   });

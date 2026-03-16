@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { buildPendingApprovalFromToolStart } from './useToolApproval';
+import { buildPendingApprovalFromToolStart, resolveToolApprovalSignal } from './useToolApproval';
 
 describe('buildPendingApprovalFromToolStart', () => {
   it('hydrates browser pending arguments with metadata website hints', () => {
@@ -45,5 +45,42 @@ describe('buildPendingApprovalFromToolStart', () => {
 
     expect(pending.tool?.arguments?.action).toBe('wait');
     expect(pending.tool?.arguments?.currentUrl).toBeUndefined();
+  });
+});
+
+describe('resolveToolApprovalSignal', () => {
+  it('does not infer pending from requiresApproval alone when no pending status/request is present', () => {
+    const signal = resolveToolApprovalSignal({
+      id: 'child-1',
+      toolName: 'custom_web_spotify',
+      requiresApproval: true,
+      metadata: {
+        requiresApproval: true,
+      },
+      arguments: {
+        action: 'search_playlists',
+      },
+    });
+
+    expect(signal).not.toBeNull();
+    expect(signal?.requiresApproval).toBe(true);
+    expect(signal?.isPendingApproval).toBe(false);
+  });
+
+  it('marks pending when approvalStatus is explicitly pending', () => {
+    const signal = resolveToolApprovalSignal({
+      id: 'pending-1',
+      toolName: 'p1_file',
+      metadata: {
+        approvalStatus: 'pending',
+      },
+      arguments: {
+        action: 'view',
+        file_path: '/tmp/AGENTS.md',
+      },
+    });
+
+    expect(signal).not.toBeNull();
+    expect(signal?.isPendingApproval).toBe(true);
   });
 });

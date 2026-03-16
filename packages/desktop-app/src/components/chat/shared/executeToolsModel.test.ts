@@ -1,5 +1,9 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
+jest.mock('../../../utils/debugFlags', () => ({
+  ENABLE_TOOL_APPROVAL_DEBUG_LOGS: false,
+}));
+
 import {
   buildExecuteToolsChildren,
   buildToolPillExecutions,
@@ -68,6 +72,31 @@ describe('filterExecuteToolsChildExecutions', () => {
     expect(filterExecuteToolsChildExecutions([wrapper, childWithParentPointer], Date.now())).toEqual([
       wrapper,
     ]);
+  });
+
+  it('filters synthetic child executions even when wrapper has no explicit execution id', () => {
+    const wrapper = {
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: {
+        action: 'execute_tools',
+        tools: [
+          {
+            toolName: 'p1_file',
+            parameters: {
+              action: 'view',
+              file_path: '/tmp/AGENTS.md',
+            },
+          },
+        ],
+      },
+    } as ToolExecutionRecord;
+
+    const [syntheticChild] = buildExecuteToolsChildren(wrapper, 0, Date.now());
+    expect(syntheticChild).toBeDefined();
+
+    const filtered = filterExecuteToolsChildExecutions([wrapper, syntheticChild!], Date.now());
+    expect(filtered).toEqual([wrapper]);
   });
 });
 
@@ -371,6 +400,37 @@ describe('buildToolPillExecutions', () => {
         tool.toolName === 'p1_memory' &&
         (tool.arguments as Record<string, unknown> | undefined)?.action === 'search',
     });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.pillTool.id).toBe(wrapper.id);
+    expect(entries[0]?.executeToolsChildren).toHaveLength(1);
+    expect(entries[0]?.executeToolsChildren?.[0]?.toolName).toBe('p1_file');
+  });
+
+  it('does not emit a duplicate standalone pill when wrapper and child execution are both present', () => {
+    const wrapper = {
+      id: 'wrapper-parent',
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: {
+        action: 'execute_tools',
+        tools: [{ toolName: 'p1_file', parameters: { action: 'view', file_path: '/tmp/AGENTS.md' } }],
+      },
+    } as ToolExecutionRecord;
+
+    const childWithParentPointer = {
+      id: 'child-parent-linked',
+      toolName: 'p1_file',
+      toolId: 'p1_file',
+      metadata: {
+        executeToolsParentExecutionId: 'wrapper-parent',
+      },
+      arguments: {
+        action: 'view',
+        file_path: '/tmp/AGENTS.md',
+      },
+    } as ToolExecutionRecord;
+
+    const entries = buildToolPillExecutions([wrapper, childWithParentPointer], Date.now());
     expect(entries).toHaveLength(1);
     expect(entries[0]?.pillTool.id).toBe(wrapper.id);
     expect(entries[0]?.executeToolsChildren).toHaveLength(1);

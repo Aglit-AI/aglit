@@ -15,6 +15,8 @@ type ToolStartPayload = {
   input?: unknown;
   parameters?: unknown;
   requiresApproval?: boolean;
+  pendingApproval?: boolean;
+  isPendingApproval?: boolean;
   approvalStatus?: string;
   approvalRequest?: string;
   x_aglit_ai_approval_request?: string;
@@ -100,6 +102,8 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
     toNonEmptyString(payloadRecord.approvalStatus) ??
     toNonEmptyString(metadataRecord.approvalStatus);
   const approvalStatus = approvalStatusRaw ? approvalStatusRaw.toLowerCase() : null;
+  const hasExplicitPendingStatus =
+    approvalStatus === 'pending' || approvalStatus === 'awaiting_approval';
   const hasResolvedApprovalStatus =
     approvalStatus === 'approved' ||
     approvalStatus === 'rejected' ||
@@ -109,7 +113,12 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
   const requiresApproval =
     payloadRecord.requiresApproval === true || metadataRecord.requiresApproval === true;
   const isPendingApproval =
-    approvalStatus === 'pending' || (requiresApproval && !hasResolvedApprovalStatus);
+    hasExplicitPendingStatus ||
+    payloadRecord.pendingApproval === true ||
+    (payloadRecord as Record<string, unknown>).isPendingApproval === true ||
+    metadataRecord.pendingApproval === true ||
+    metadataRecord.isPendingApproval === true ||
+    (requiresApproval && hasApprovalRequest && !hasResolvedApprovalStatus);
 
   return {
     toolData: payloadRecord,
