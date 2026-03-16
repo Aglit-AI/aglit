@@ -115,7 +115,9 @@ export class CodexAdapter implements ProviderAdapter {
             '- Then call `view_image` with the (session read) path and answer directly from what you see.',
             '- Use `p1_file` action="image_analyze" only as a fallback when `view_image` is unavailable or fails.',
           ]
-        : ['- Codex supports the built-in `view_image` tool. Use it for local image inspection when available.']),
+        : [
+            '- Codex supports the built-in `view_image` tool. Use it for local image inspection when available.',
+          ]),
     ].join('\n');
   }
 
@@ -1171,7 +1173,7 @@ class CodexInvocationRuntime {
       '1. Open a terminal with `p1_terminal` `{"action":"open"}`.',
       '2. Send commands via `p1_terminal` `{"action":"type"}` (include \\n for Enter).',
       '   Use `p1_file_write`, `p1_file_update`, or `p1_file` with `action:"patch"` to edit files directly.',
-      '3. Read output with `p1_terminal` `{"action":"list"}`.',
+      '3. Read output with `p1_terminal` `{"action":"view","windowId":"<terminal-id>"}`.',
       '4. Close terminals with `p1_terminal` `{"action":"close"}` when finished.',
     ];
     if (attemptedCommand) {

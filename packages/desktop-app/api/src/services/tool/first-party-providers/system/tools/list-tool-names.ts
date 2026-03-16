@@ -32,7 +32,7 @@ const PROVIDER_DEFINITIONS = {
   },
   p1_terminal: {
     prefix: 'p1_terminal_',
-    description: 'Terminal/shell: session CRUD (open/type/list/close)',
+    description: 'Terminal/shell: session actions (open/type/list/view/close)',
   },
   p1_system: {
     prefix: 'p1_system_',

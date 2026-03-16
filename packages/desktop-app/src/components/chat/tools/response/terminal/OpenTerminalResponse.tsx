@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { P1TerminalOutput } from '@aglit-ai/types';
+import { P1TerminalOpenOutput } from '@aglit-ai/types';
 import { CheckCircle2, XCircle } from 'lucide-react';
 
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -10,7 +10,7 @@ import { ToolResponseProps, extractTypedOutput } from '../../shared';
 /** Response preview for p1_terminal (action=open) - shows the created terminal with CWD */
 export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const typedResult = extractTypedOutput<P1TerminalOutput>(result, _meta);
+  const typedResult = extractTypedOutput<P1TerminalOpenOutput>(result, _meta);
   const argsCwd = args.cwd || args.working_directory || args.workingDirectory;
 
   const windowId = typedResult?.windowId;

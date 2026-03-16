@@ -107,8 +107,7 @@ const EXECUTE_TOOLS_EXAMPLE_TEMPLATES: ExecuteToolsExampleTemplate[] = [
   },
   {
     normalizedToolId: 'p1_photos',
-    buildChild: toolName =>
-      `{"name":"${toolName}","arguments":{"action":"get_recent_photos"}}`,
+    buildChild: toolName => `{"name":"${toolName}","arguments":{"action":"get_recent_photos"}}`,
   },
 ];
 
@@ -349,7 +348,7 @@ function formatTerminalHintForSystemPrompt(active?: boolean): string | null {
   }
   return [
     'User Action: The user opened an interactive terminal session.',
-    'Use p1_terminal (type/list) to interact with it when needed.',
+    'Use p1_terminal (type/view) to interact with it when needed; use list to find session terminal IDs.',
   ].join(' ');
 }
 
@@ -909,7 +908,7 @@ export function buildSystemPromptWithAssets(
   const recommendedSkillsGuidance =
     'RECOMMENDED SKILLS: If recommended skills are present in the prompt or returned by wait_for_message, read them early. Use direct tools first when available, but use the recommended skills to choose the right workflow, website, selectors, and recovery steps instead of improvising brand-specific instructions from memory.';
 
-  const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallel data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`
+  const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallel data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`;
   const parts: string[] = [];
 
   // Always lead with the MCP-only directive so it takes precedence
