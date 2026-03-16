@@ -232,6 +232,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         sessionId: assetSessionId,
         browserType,
         windowId,
+        tabId: tabId !== undefined ? String(tabId) : undefined,
       });
 
       const targetPath = this.downloadManager.prepareSessionFilePath(streamId, requestedFileName);
@@ -286,6 +287,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       sessionId: assetSessionId,
       browserType,
       windowId,
+      tabId: tabId !== undefined ? String(tabId) : undefined,
     });
 
     // Try to learn the expected size up front (HEAD); if available we can report progress %

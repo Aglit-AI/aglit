@@ -25,6 +25,8 @@ export interface DownloadState {
   browserType?: 'chrome' | 'safari' | 'edge' | 'firefox';
   /** Browser window ID where the download was initiated */
   windowId?: string;
+  /** Browser tab ID where the download was initiated */
+  tabId?: string;
   /** Agent/session identifiers for resolving session storage */
   agentId: string;
   sessionId: string;
@@ -45,6 +47,15 @@ interface RegisterDownloadOptions {
   sessionId: string;
   browserType?: 'chrome' | 'safari' | 'edge' | 'firefox';
   windowId?: string;
+  tabId?: string;
+}
+
+interface ResolveDownloadStateOptions {
+  streamId?: string;
+  windowId?: string;
+  tabId?: string | number;
+  agentId?: string;
+  sessionId?: string;
 }
 
 /**
@@ -95,7 +106,7 @@ export class BrowserDownloadManager {
     streamId: string;
     expectedFileName: string;
   } {
-    const { url, fileName, agentId, sessionId, browserType = 'chrome', windowId } = options;
+    const { url, fileName, agentId, sessionId, browserType = 'chrome', windowId, tabId } = options;
     const downloadsDir = this.getDownloadsDir();
 
     const expectedFileName = fileName || this.deriveNameFromUrl(url) || 'download';
@@ -114,6 +125,7 @@ export class BrowserDownloadManager {
       expectedFileName,
       browserType,
       windowId,
+      tabId: this.normalizeId(tabId),
       agentId,
       sessionId,
       sessionDownloadsDir,
@@ -337,6 +349,76 @@ export class BrowserDownloadManager {
   }
 
   /**
+   * Resolve a tracked download from explicit stream ID or runtime context.
+   * Prefers active downloads (pending/running) and most recent start time.
+   */
+  public resolveDownloadState(options: ResolveDownloadStateOptions): DownloadState | null {
+    const requestedStreamId = this.normalizeId(options.streamId);
+    if (requestedStreamId) {
+      const byStreamId = this.activeDownloads.get(requestedStreamId);
+      if (byStreamId) {
+        return byStreamId;
+      }
+    }
+
+    const requestedWindowId = this.normalizeId(options.windowId);
+    const requestedTabId = this.normalizeId(options.tabId);
+    const requestedAgentId = this.normalizeId(options.agentId);
+    const requestedSessionId = this.normalizeId(options.sessionId);
+
+    const byContext = Array.from(this.activeDownloads.values()).filter(state => {
+      if (requestedAgentId && state.agentId !== requestedAgentId) return false;
+      if (requestedSessionId && state.sessionId !== requestedSessionId) return false;
+      if (requestedWindowId && state.windowId !== requestedWindowId) return false;
+      if (requestedTabId && state.tabId !== requestedTabId) return false;
+      return true;
+    });
+    const byContextBest = this.pickBestCandidate(byContext);
+    if (byContextBest) {
+      return byContextBest;
+    }
+
+    if (requestedStreamId) {
+      const byWindowLikeStream = this.pickBestCandidate(
+        Array.from(this.activeDownloads.values()).filter(
+          state =>
+            (!requestedAgentId || state.agentId === requestedAgentId) &&
+            (!requestedSessionId || state.sessionId === requestedSessionId) &&
+            state.windowId === requestedStreamId
+        )
+      );
+      if (byWindowLikeStream) {
+        return byWindowLikeStream;
+      }
+
+      const byTabLikeStream = this.pickBestCandidate(
+        Array.from(this.activeDownloads.values()).filter(
+          state =>
+            (!requestedAgentId || state.agentId === requestedAgentId) &&
+            (!requestedSessionId || state.sessionId === requestedSessionId) &&
+            state.tabId === requestedStreamId
+        )
+      );
+      if (byTabLikeStream) {
+        return byTabLikeStream;
+      }
+    }
+
+    if (requestedAgentId && requestedSessionId) {
+      const byAgentSession = this.pickBestCandidate(
+        Array.from(this.activeDownloads.values()).filter(
+          state => state.agentId === requestedAgentId && state.sessionId === requestedSessionId
+        )
+      );
+      if (byAgentSession) {
+        return byAgentSession;
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * Remove a download from tracking
    */
   public removeDownload(streamId: string): void {
@@ -537,6 +619,19 @@ export class BrowserDownloadManager {
     return candidate;
   }
 
+  private normalizeId(value: unknown): string | undefined {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(Math.trunc(value));
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+    return undefined;
+  }
+
   private getStateOrThrow(streamId: string): DownloadState {
     const state = this.activeDownloads.get(streamId);
     if (!state) {
@@ -562,5 +657,26 @@ export class BrowserDownloadManager {
     }
     state.lastSampleBytes = currentBytes;
     state.lastSampleTimestamp = now;
+  }
+
+  private pickBestCandidate(states: DownloadState[]): DownloadState | null {
+    if (states.length === 0) {
+      return null;
+    }
+    const ranked = [...states].sort((a, b) => {
+      const rankA = this.statusRank(a.status);
+      const rankB = this.statusRank(b.status);
+      if (rankA !== rankB) {
+        return rankA - rankB;
+      }
+      return b.startTime - a.startTime;
+    });
+    return ranked[0] ?? null;
+  }
+
+  private statusRank(status: DownloadState['status']): number {
+    if (status === 'running' || status === 'pending') return 0;
+    if (status === 'completed') return 1;
+    return 2;
   }
 }

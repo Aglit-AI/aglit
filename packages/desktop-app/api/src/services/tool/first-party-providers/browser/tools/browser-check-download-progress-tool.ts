@@ -40,9 +40,6 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
     }
-    if (typeof args.streamId !== 'string' || !args.streamId.trim()) {
-      throw new Error('streamId is required.');
-    }
   }
 
   protected async executeWithBrowser(
@@ -50,9 +47,47 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     this.validateArgs(args);
-    const { streamId } = args;
+    const requestedStreamId =
+      this.toNonEmptyString(args.streamId) ||
+      this.toNonEmptyString(args.downloadStreamId) ||
+      this.toNonEmptyString(args.download_stream_id);
+    const requestedWindowId =
+      this.toNonEmptyString(args.windowId) || this.toNonEmptyString(context?.windowId);
+    const requestedSessionId =
+      this.toNonEmptyString(args.sessionId) || this.toNonEmptyString(context?.sessionId);
+    const requestedTabId = this.getTabId(args, context, { includeWindowFallback: false });
+    let requestedAgentId: string | undefined;
+    try {
+      requestedAgentId = this.resolveAgentId(args, context);
+    } catch {
+      requestedAgentId = undefined;
+    }
 
-    const existingState = this.downloadManager.getDownloadState(streamId);
+    const resolvedState = this.downloadManager.resolveDownloadState({
+      streamId: requestedStreamId,
+      windowId: requestedWindowId,
+      tabId: requestedTabId,
+      agentId: requestedAgentId,
+      sessionId: requestedSessionId,
+    });
+    const streamId = resolvedState?.streamId || requestedStreamId;
+    if (!streamId) {
+      return {
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: '❌ streamId is required. Use the `downloadStreamId` returned by p1_browser action `download_file`, or provide tab/window context for auto-resolution.',
+            },
+          ],
+          isError: true,
+        },
+        sessionId: context?.sessionId,
+        skipAutomaticCapture: true,
+      };
+    }
+
+    const existingState = resolvedState ?? this.downloadManager.getDownloadState(streamId);
 
     if (
       existingState?.downloadId &&
@@ -98,7 +133,7 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `❌ Download with stream ID "${streamId}" not found. Make sure you're using the stream ID returned by p1_browser with action "download_file".`,
+              text: `❌ Download with stream ID "${streamId}" not found. Use the download tracking ID from p1_browser action "download_file" (_meta.downloadStreamId), or include tab/window context to resolve the latest download automatically.`,
             },
           ],
           isError: true,
@@ -153,17 +188,19 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
         isError = true;
         break;
     }
+    if (requestedStreamId && requestedStreamId !== state.streamId) {
+      message = `ℹ️ Resolved stream "${requestedStreamId}" to active download "${state.streamId}".\n\n${message}`;
+    }
 
     return {
       result: {
         content: [{ type: 'text', text: message }],
         isError,
         _meta: {
-          // Use windowId as streamId for proof matching (matches browser live stream)
-          // Fall back to downloadStreamId if windowId not available (legacy downloads)
-          windowId: state.windowId || state.streamId,
-          streamId: state.windowId || state.streamId,
+          windowId: state.windowId,
+          streamId: state.streamId,
           downloadStreamId: state.streamId,
+          tabId: state.tabId,
           status: state.status,
           fileName: state.fileName,
           filePath: state.filePath,
@@ -193,5 +230,13 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
     const hours = Math.floor(mins / 60);
     const remMins = mins % 60;
     return `${hours}h ${remMins}m`;
+  }
+
+  private toNonEmptyString(value: unknown): string | undefined {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
   }
 }
