@@ -3,8 +3,6 @@ import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'grok';
 const BASE_URL = 'https://grok.com/';
-const GOOGLE_CHOOSER_URL =
-  'https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fgrok.com%2F';
 const COMPOSER_SELECTORS = [
   'textarea',
   'form textarea',
@@ -112,6 +110,60 @@ const composerVisible = async (target: Target, reasonPrefix: string): Promise<bo
   return result.ok === true;
 };
 
+const clickInPageGoogleSignIn = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const asAny = el;
+          if (typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const candidates = Array.from(document.querySelectorAll('button, a[role="button"], [role="button"], a'));
+        for (const node of candidates) {
+          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
+          const label = normalize(
+            String(node.getAttribute('aria-label') || '') +
+              ' ' +
+              String(node.textContent || '') +
+              ' ' +
+              String(node.getAttribute('title') || '')
+          );
+          if (!label.includes('google')) continue;
+          if (!/(continue|sign in|login|log in|use)/.test(label)) continue;
+          node.click();
+          return { clicked: true };
+        }
+        return { clicked: false };
+      })()`,
+      timeout: 8_000,
+    },
+    `${reasonPrefix}: click in-page google sign-in`,
+    15_000
+  ).catch(() => ({}) as Record<string, unknown>);
+
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return result.clicked === true;
+};
+
 const targetToResult = (
   target: Target
 ): Pick<GeneratedActionResult, 'tabId' | 'windowId' | 'appId'> => ({
@@ -130,13 +182,32 @@ export const runLoginWithGoogleAction = async (
   };
   if (target.tabId === undefined) target.windowId = undefined;
 
-  target = await ensureTab(target, GOOGLE_CHOOSER_URL || BASE_URL, reasonPrefix);
-  await sleep(900);
+  target = await ensureTab(target, BASE_URL, reasonPrefix);
+  await sleep(700);
   const ready = await composerVisible(target, reasonPrefix);
 
-  if (!ready) {
+  if (ready) {
     return {
-      response: 'Opened Google account chooser for Grok. Complete sign-in and retry.',
+      response: 'Grok login is ready.',
+      attachments: [],
+      ...targetToResult(target),
+    };
+  }
+
+  const clickedGoogle = await clickInPageGoogleSignIn(target, reasonPrefix);
+  await sleep(900);
+  const readyAfterClick = await composerVisible(target, reasonPrefix);
+  if (readyAfterClick) {
+    return {
+      response: 'Grok login is ready.',
+      attachments: [],
+      ...targetToResult(target),
+    };
+  }
+
+  if (!clickedGoogle) {
+    return {
+      response: 'Open Grok sign-in and click Continue with Google on-page, then retry.',
       attachments: [],
       error: 'not_logged_in',
       ...targetToResult(target),
@@ -144,8 +215,9 @@ export const runLoginWithGoogleAction = async (
   }
 
   return {
-    response: 'Grok login is ready.',
+    response: 'Clicked in-page Continue with Google. Complete sign-in and retry.',
     attachments: [],
+    error: 'not_logged_in',
     ...targetToResult(target),
   };
 };
