@@ -87,6 +87,20 @@ const ensureTab = async (target: Target, url: string, reasonPrefix: string): Pro
 const parsePrompt = (input: Record<string, unknown>): string =>
   toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
 
+const getAttachmentCandidate = (entry: unknown): unknown => {
+  if (!entry || typeof entry !== 'object') return entry;
+  const record = entry as Record<string, unknown>;
+  return (
+    record.url ??
+    record.path ??
+    record.filePath ??
+    record.file_path ??
+    record.sessionAssetUri ??
+    record.src ??
+    null
+  );
+};
+
 const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
   const aliases = [
     'fileAssetPaths',
@@ -94,18 +108,21 @@ const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
     'filePath',
     'imagePath',
     'imageFilePath',
+    'imageFilePaths',
+    'referenceImagePaths',
+    'attachments',
   ] as const;
   const out = new Set<string>();
   for (const key of aliases) {
     const value = input[key];
     if (Array.isArray(value)) {
       for (const entry of value) {
-        const parsed = toNonEmptyString(entry);
+        const parsed = toNonEmptyString(getAttachmentCandidate(entry));
         if (parsed) out.add(parsed);
       }
       continue;
     }
-    const parsed = toNonEmptyString(value);
+    const parsed = toNonEmptyString(getAttachmentCandidate(value));
     if (parsed) out.add(parsed);
   }
   return [...out];
@@ -117,6 +134,10 @@ const composerVisible = async (target: Target, reasonPrefix: string): Promise<bo
     {
       ...toTargetArgs(target),
       code: String.raw`(() => {
+        const host = String(location.hostname || '').toLowerCase();
+        if (host.includes('accounts.google.com')) {
+          return { ok: false, host, reason: 'google_sign_in_page' };
+        }
         const selectors = ${JSON.stringify(COMPOSER_SELECTORS)};
         const visible = (el) => {
           try {
@@ -131,7 +152,7 @@ const composerVisible = async (target: Target, reasonPrefix: string): Promise<bo
           const nodes = Array.from(document.querySelectorAll(selector));
           if (nodes.some((node) => node instanceof HTMLElement && visible(node))) return { ok: true };
         }
-        return { ok: false };
+        return { ok: false, host };
       })()`,
       timeout: 6_000,
     },
@@ -261,7 +282,7 @@ export const runSendMessageAction = async (
     response:
       (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
       (response || 'Message submitted.'),
-    attachments: [],
+    attachments: uploaded,
     ...targetToResult(target),
   };
 };

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
@@ -17,6 +18,8 @@ const FILE_SELECTORS = [
   'main input[type="file"][name="files"]',
   'input[type="file"]',
 ];
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
+const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
 
 type Target = { tabId?: string | number; windowId?: string };
 
@@ -234,11 +237,127 @@ const readResponseAndUrls = async (
   return { response, urls };
 };
 
+const isUsableDownloadStreamId = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (/^\d+$/.test(trimmed)) return false;
+  if (/^(window|display):\d+(?::|$)/i.test(trimmed)) return false;
+  if (trimmed.startsWith('desktop:')) return false;
+  return true;
+};
+
+const normalizePathCandidate = (value: unknown): string => {
+  if (typeof value !== 'string') return '';
+  const locationMatch = value.match(/Location:\s*([^\n\r]+)/i);
+  const raw = (locationMatch?.[1] || value).trim();
+  if (!raw) return '';
+  return raw
+    .replace(/^[`"'(]+/, '')
+    .replace(/[)`"',.;:]+$/, '')
+    .trim();
+};
+
+const extractDownloadPathFromText = (value: unknown): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) return '';
+  const locationMatch = value.match(/Location:\s*([^\n\r]+)/i);
+  if (locationMatch?.[1]) {
+    return normalizePathCandidate(locationMatch[1]);
+  }
+  return '';
+};
+
+const extractDownloadPath = (meta: Record<string, unknown>): string => {
+  const directCandidates = [
+    meta.filePath,
+    meta.savedPath,
+    meta.downloadPath,
+    meta.path,
+    meta.file_path,
+  ];
+  for (const candidate of directCandidates) {
+    const parsed = normalizePathCandidate(candidate);
+    if (parsed) return parsed;
+  }
+
+  const content = Array.isArray(meta.content) ? meta.content : [];
+  for (const entry of content) {
+    if (!entry || typeof entry !== 'object') continue;
+    const parsed = extractDownloadPathFromText((entry as Record<string, unknown>).text);
+    if (parsed) return parsed;
+  }
+  return '';
+};
+
+const extractStreamIdFromText = (value: unknown): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) return '';
+  const match = value.match(/Stream ID:\s*([A-Za-z0-9._:-]+)/i);
+  if (!match?.[1]) return '';
+  const candidate = match[1].trim();
+  return isUsableDownloadStreamId(candidate) ? candidate : '';
+};
+
+const resolveDownloadStreamId = (meta: Record<string, unknown>): string => {
+  const directCandidates = [
+    meta.downloadStreamId,
+    meta.download_stream_id,
+    meta.streamId,
+    meta.stream_id,
+  ];
+  for (const candidate of directCandidates) {
+    if (isUsableDownloadStreamId(candidate)) {
+      return candidate.trim();
+    }
+  }
+
+  const content = Array.isArray(meta.content) ? meta.content : [];
+  for (const entry of content) {
+    if (!entry || typeof entry !== 'object') continue;
+    const parsed = extractStreamIdFromText((entry as Record<string, unknown>).text);
+    if (parsed) return parsed;
+  }
+  return '';
+};
+
+const waitForDownloadedFilePath = async (
+  target: Target,
+  streamId: string,
+  reasonPrefix: string,
+  timeoutMs: number
+): Promise<string> => {
+  const started = Date.now();
+  let fallbackPath = '';
+  while (Date.now() - started < timeoutMs) {
+    const progress = await browserCall(
+      'check_download_progress',
+      { streamId, ...toTargetArgs(target) },
+      `${reasonPrefix}: download progress`,
+      25_000
+    ).catch(() => ({}) as Record<string, unknown>);
+
+    const status = toNonEmptyString(progress.status)?.toLowerCase() || '';
+    const pathCandidate = extractDownloadPath(progress);
+    if (pathCandidate) {
+      fallbackPath = pathCandidate;
+      if (fs.existsSync(pathCandidate)) return pathCandidate;
+    }
+    if (status === 'completed' || status === 'complete') {
+      return pathCandidate || fallbackPath;
+    }
+    if (status === 'error' || status === 'failed' || status === 'cancelled') {
+      return '';
+    }
+    await sleep(DOWNLOAD_POLL_INTERVAL_MS);
+  }
+  return fallbackPath && fs.existsSync(fallbackPath) ? fallbackPath : '';
+};
+
 const downloadFirstUrls = async (
   target: Target,
   urls: string[],
   reasonPrefix: string,
-  limit = 1
+  limit = 1,
+  timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS
 ): Promise<string[]> => {
   const attachments: string[] = [];
   for (const url of urls.slice(0, Math.max(0, limit))) {
@@ -249,12 +368,15 @@ const downloadFirstUrls = async (
         `${reasonPrefix}: download`,
         60_000
       );
-      const path =
-        toNonEmptyString(result.filePath) ||
-        toNonEmptyString(result.savedPath) ||
-        toNonEmptyString(result.downloadPath) ||
-        toNonEmptyString(result.path);
-      if (path) attachments.push(path);
+      const directPath = extractDownloadPath(result);
+      if (directPath && fs.existsSync(directPath)) {
+        attachments.push(directPath);
+        continue;
+      }
+      const streamId = resolveDownloadStreamId(result);
+      if (!streamId) continue;
+      const completedPath = await waitForDownloadedFilePath(target, streamId, reasonPrefix, timeoutMs);
+      if (completedPath && fs.existsSync(completedPath)) attachments.push(completedPath);
     } catch {
       // best effort
     }

@@ -23,7 +23,7 @@ function getPreviewPresentation(input) {
   if (prompt) {
     objects.push({
       name: 'prompt',
-      label: 'Prompt',
+      label: 'Style Prompt',
       type: 'text',
       value: prompt,
     });
