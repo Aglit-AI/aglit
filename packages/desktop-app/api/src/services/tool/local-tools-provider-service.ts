@@ -268,6 +268,17 @@ const toOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const toOptionalIdentifierString = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+};
+
 type CustomPreviewAssetKind = 'image' | 'file' | 'audio' | 'video';
 
 type CustomPreviewAsset = {
@@ -604,7 +615,55 @@ interface ActionToolMetadata {
   isReadOnly?: boolean | string[];
   requiresAuth?: boolean;
   oauthProviderId?: string;
+  propertiesByAction?: Record<string, string[]>;
 }
+
+const normalizePropertiesByActionMap = (
+  value: unknown
+): Record<string, string[]> | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const normalized: Record<string, string[]> = {};
+  for (const [rawAction, rawValue] of Object.entries(value as Record<string, unknown>)) {
+    const action = rawAction.trim().toLowerCase();
+    if (!action) {
+      continue;
+    }
+    const names =
+      Array.isArray(rawValue)
+        ? rawValue
+            .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
+            .filter(Boolean)
+        : rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+          ? (() => {
+              const properties =
+                (rawValue as { properties?: unknown }).properties &&
+                typeof (rawValue as { properties?: unknown }).properties === 'object' &&
+                !Array.isArray((rawValue as { properties?: unknown }).properties)
+                  ? ((rawValue as { properties: Record<string, unknown> }).properties as Record<
+                      string,
+                      unknown
+                    >)
+                  : null;
+              if (!properties) {
+                return [];
+              }
+              return Object.keys(properties)
+                .map(name => name.trim())
+                .filter(Boolean);
+            })()
+          : [];
+    const deduped = Array.from(new Set(names));
+    if (deduped.length === 0) {
+      continue;
+    }
+    normalized[action] = deduped;
+  }
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
 
 const ACTION_TOOLS_WATCH_KEY = '__aglit_action_tools_watchers__';
 const ACTION_TOOLS_WATCH_DEBOUNCE_MS = 200;
@@ -1058,6 +1117,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         contractRaw.outputSchema && typeof contractRaw.outputSchema === 'object'
           ? (contractRaw.outputSchema as ExtendedJSONSchema)
           : ensureObjectSchema(undefined);
+      const propertiesByAction = normalizePropertiesByActionMap(
+        contractRaw.inputSchemasByAction
+      );
 
       const categories = Array.isArray(specRaw['x-tool-categories'])
         ? specRaw['x-tool-categories']
@@ -1152,6 +1214,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         !Array.isArray(specRaw['x-tool-dependencies'])
           ? { dependencies: specRaw['x-tool-dependencies'] as Record<string, unknown> }
           : {}),
+        ...(propertiesByAction ? { propertiesByAction } : {}),
       };
     } catch (error) {
       console.warn(`[ACTION-TOOLS] Failed to build metadata from contracts for ${toolId}:`, error);
@@ -1168,6 +1231,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       try {
         const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) as ActionToolMetadata;
         metadata.inputSchema = ensureCustomWebActionRequiredSchema(toolId, metadata.inputSchema);
+        metadata.propertiesByAction = normalizePropertiesByActionMap(
+          metadata.propertiesByAction
+        );
         return { metadata, sourcePath: metadataPath };
       } catch (error) {
         console.warn(`[ACTION-TOOLS] Failed to parse metadata for ${toolId}:`, error);
@@ -1279,25 +1345,53 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private initializeActionToolsPath(): void {
     // Get the project root by finding package.json in the monorepo
     const findProjectRoot = (): string | null => {
-      let dir = __dirname;
-      for (let i = 0; i < 10; i++) {
-        const pkgPath = path.join(dir, 'package.json');
-        if (fs.existsSync(pkgPath)) {
-          try {
-            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-            // Be strict: some machines have unrelated package.json/workspaces higher up the tree
-            // (e.g. ~/Projects/package.json). Returning those breaks action-tool discovery.
-            if (pkg.name === 'aglit-ai-monorepo') {
-              return dir;
-            }
-          } catch {
-            // Continue searching
-          }
+      const isMonorepoRoot = (candidate: string | null | undefined): candidate is string => {
+        if (!candidate) return false;
+        const resolved = path.resolve(candidate);
+        const pkgPath = path.join(resolved, 'package.json');
+        if (!fs.existsSync(pkgPath)) return false;
+        try {
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { name?: string };
+          // Be strict: some machines have unrelated package.json/workspaces higher up the tree.
+          return pkg.name === 'aglit-ai-monorepo';
+        } catch {
+          return false;
         }
-        const parent = path.dirname(dir);
-        if (parent === dir) break;
-        dir = parent;
+      };
+
+      const findFromStart = (startDir: string, maxDepth: number): string | null => {
+        let dir = path.resolve(startDir);
+        for (let i = 0; i < maxDepth; i++) {
+          if (isMonorepoRoot(dir)) {
+            return dir;
+          }
+          const parent = path.dirname(dir);
+          if (parent === dir) break;
+          dir = parent;
+        }
+        return null;
+      };
+
+      const envWorkspaceRoot = process.env.AGLIT_WORKSPACE_ROOT?.trim();
+      if (isMonorepoRoot(envWorkspaceRoot)) {
+        return path.resolve(envWorkspaceRoot);
       }
+
+      const pathManagerWorkspaceRoot = PathManager.findWorkspaceRoot();
+      if (isMonorepoRoot(pathManagerWorkspaceRoot)) {
+        return path.resolve(pathManagerWorkspaceRoot);
+      }
+
+      const fromDirname = findFromStart(__dirname, 12);
+      if (fromDirname) {
+        return fromDirname;
+      }
+
+      const fromCwd = findFromStart(process.cwd(), 12);
+      if (fromCwd) {
+        return fromCwd;
+      }
+
       return null;
     };
 
@@ -1434,13 +1528,31 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ),
     ].filter(Boolean) as string[];
 
-    const possiblePaths = preferTypeScriptEntry
+    const candidateSourceRoots = sourcePaths.filter(
+      rootPath => fs.existsSync(rootPath) && this.hasLoadableActionToolMetadata(rootPath)
+    );
+    const canExecuteTypeScriptTools = Boolean(this.resolveTsxBinary());
+    const shouldPrioritizeSourceRoots =
+      candidateSourceRoots.length > 0 && canExecuteTypeScriptTools;
+
+    const possiblePaths = shouldPrioritizeSourceRoots
       ? [...sourcePaths, ...editableDistPaths, ...distPaths]
-      : [...editableDistPaths, ...distPaths];
+      : preferTypeScriptEntry
+        ? [...sourcePaths, ...editableDistPaths, ...distPaths]
+        : [...editableDistPaths, ...distPaths];
 
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
     console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
     console.log(`[ACTION-TOOLS] projectRoot: ${projectRoot}`);
+    if (shouldPrioritizeSourceRoots) {
+      console.log(
+        `[ACTION-TOOLS] Prioritizing source tool roots (${candidateSourceRoots.length}) to keep runtime actions aligned with workspace code`
+      );
+    } else if (candidateSourceRoots.length > 0 && !canExecuteTypeScriptTools) {
+      console.warn(
+        '[ACTION-TOOLS] Source tool roots detected but tsx runtime is unavailable; falling back to dist/packaged tools'
+      );
+    }
 
     const uniquePaths = Array.from(new Set(possiblePaths));
     for (const toolsPath of uniquePaths) {
@@ -1733,6 +1845,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           ...(typeof metadata.oauthProviderId === 'string' && metadata.oauthProviderId.trim()
             ? { oauthProviderId: metadata.oauthProviderId.trim() }
             : {}),
+          ...(metadata.propertiesByAction
+            ? { propertiesByAction: metadata.propertiesByAction }
+            : {}),
           appId: metadata.appId,
           appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
           website: metadata.website,
@@ -1800,6 +1915,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ...(metadata.requiresAuth === true ? { requiresAuth: true } : {}),
         ...(typeof metadata.oauthProviderId === 'string' && metadata.oauthProviderId.trim()
           ? { oauthProviderId: metadata.oauthProviderId.trim() }
+          : {}),
+        ...(metadata.propertiesByAction
+          ? { propertiesByAction: metadata.propertiesByAction }
           : {}),
         appId: metadata.appId,
         appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
@@ -2379,10 +2497,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         timeoutMs: (() => {
           const DEFAULT_CUSTOM_TOOL_TIMEOUT_MS = 300000; // 5 minutes
           const MIN_CUSTOM_TOOL_TIMEOUT_MS = 60000; // 1 minute (align with TerminalService default)
+          const isMeshyTool = execution.name === 'custom_web_meshy_ai';
+          const isSunoOrGrokTool =
+            execution.name === 'custom_web_suno' || execution.name === 'custom_web_grok';
           // Some web-automation tools legitimately need longer (generation queues, large downloads).
           // Keep this tightly scoped: longer timeouts increase the cost of stuck scripts.
           const MAX_CUSTOM_TOOL_TIMEOUT_MS =
-            execution.name === 'custom_web_meshy_ai' ? 12 * 60 * 1000 : 600000; // 12 min for Meshy, else 10 min
+            isMeshyTool || isSunoOrGrokTool ? 12 * 60 * 1000 : 600000; // 12 min for media-heavy tools, else 10 min
 
           const parseTimeout = (value: unknown): number | null => {
             if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
@@ -2396,18 +2517,27 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
               : undefined;
 
           // Prefer explicit payload timeout if a tool exposes it.
+          const payloadTimeout = parseTimeout(payload?.timeoutMs);
+          const topLevelTimeout = parseTimeout(args?.timeoutMs);
+          const payloadGenerationTimeout = parseTimeout(payload?.generationTimeoutMs);
+          const topLevelGenerationTimeout = parseTimeout(args?.generationTimeoutMs);
+          const generationTimeoutWithBuffer =
+            payloadGenerationTimeout !== null
+              ? payloadGenerationTimeout + 60000
+              : topLevelGenerationTimeout !== null
+                ? topLevelGenerationTimeout + 60000
+                : null;
+
           const explicit =
-            parseTimeout(payload?.timeoutMs) ??
-            parseTimeout(args?.timeoutMs) ??
+            payloadTimeout ??
+            topLevelTimeout ??
             // Special-case web media generation tools which already have a generation timeout.
-            (parseTimeout(payload?.generationTimeoutMs) !== null
-              ? (parseTimeout(payload?.generationTimeoutMs) as number) + 60000
-              : null);
+            generationTimeoutWithBuffer;
 
           // Meshy web automation often needs to wait on generation queues. Derive a sane timeout
           // from maxWaitMs when the caller didn't explicitly override.
           const meshyDerived =
-            execution.name === 'custom_web_meshy_ai' && explicit === null
+            isMeshyTool && explicit === null
               ? (() => {
                   const mw = parseTimeout(payload?.maxWaitMs);
                   if (mw === null) return null;
@@ -2417,8 +2547,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
               : null;
 
           const defaultForTool =
-            execution.name === 'custom_web_meshy_ai'
+            isMeshyTool
               ? 4 * 60 * 1000
+              : isSunoOrGrokTool
+                ? 8 * 60 * 1000
               : DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
           const resolved = explicit ?? meshyDerived ?? defaultForTool;
           return Math.max(
@@ -2430,6 +2562,45 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
       const result = await TerminalService.executeCommand(command, executionOptions);
       const primaryOutput = result.output || result.error || 'Command executed with no output';
+      const timeoutMs =
+        typeof executionOptions.timeoutMs === 'number' && Number.isFinite(executionOptions.timeoutMs)
+          ? executionOptions.timeoutMs
+          : undefined;
+      const likelyTimedOut =
+        result.timedOut === true ||
+        ((result.exitCode === 143 || result.exitCode === 124 || result.exitCode === 137) &&
+          typeof timeoutMs === 'number' &&
+          timeoutMs > 0 &&
+          typeof result.duration === 'number' &&
+          result.duration >= Math.max(1000, timeoutMs - 2500));
+      const timeoutHint = (() => {
+        if (!isCustomWebToolId(execution.name) || !likelyTimedOut) {
+          return null;
+        }
+        const args =
+          execution.arguments && typeof execution.arguments === 'object'
+            ? (execution.arguments as Record<string, unknown>)
+            : undefined;
+        const payload =
+          args?.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
+            ? (args.payload as Record<string, unknown>)
+            : undefined;
+        const tabId = toOptionalIdentifierString(args?.tabId) ?? toOptionalIdentifierString(payload?.tabId);
+        const windowId = toOptionalIdentifierString(args?.windowId) ?? toOptionalIdentifierString(payload?.windowId);
+        const action = toOptionalString(args?.action) ?? toOptionalString(payload?.action);
+        const targetHint = tabId
+          ? `tabId="${tabId}"`
+          : windowId
+            ? `windowId="${windowId}"`
+            : 'the active provider tab';
+        const retryHint = action
+          ? `Retry with action="${action}" and the same browser target.`
+          : 'Retry with action="check_status" and the same browser target.';
+        return `Custom web tool timed out before returning a final payload. Inspect the latest live frame in ${targetHint} to see what blocked completion. ${retryHint}`;
+      })();
+      const outputWithHint = timeoutHint
+        ? `${primaryOutput.trim().length > 0 ? `${primaryOutput.trimEnd()}\n\n` : ''}[Hint] ${timeoutHint}`
+        : primaryOutput;
       const successfulPayload =
         result.exitCode !== 0 ? parseSuccessfulToolPayload(primaryOutput) : null;
       const recoveredFromNonZeroExit = successfulPayload !== null;
@@ -2438,13 +2609,16 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         content: [
           {
             type: 'text',
-            text: primaryOutput,
+            text: outputWithHint,
           },
         ],
         isError: result.exitCode !== 0 && !recoveredFromNonZeroExit,
         _meta: {
           exitCode: result.exitCode,
           durationMs: result.duration,
+          timedOut: result.timedOut === true || timeoutHint !== null,
+          ...(timeoutMs ? { timeoutMs } : {}),
+          ...(timeoutHint ? { timeoutHint } : {}),
           workingDirectory: executionOptions.workingDirectory,
           command,
           recoveredFromNonZeroExit,

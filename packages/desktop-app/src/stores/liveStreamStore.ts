@@ -840,7 +840,7 @@ export const useLiveStreamStore = create<LiveStreamState>()(
  * Get derived title for display
  */
 export function getStreamTitle(event: LiveStream): string {
-  return deriveStreamTitle(event.appName, event.windowName);
+  return deriveStreamTitle(event.appName, event.windowName, event.tabName);
 }
 
 /**

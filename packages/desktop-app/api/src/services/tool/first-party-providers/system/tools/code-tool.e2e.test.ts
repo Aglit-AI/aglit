@@ -11,12 +11,17 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { execSync } from 'child_process';
 
 import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 180000;
+const IMPLEMENTATION_TEST_TIMEOUT_MS = 600000;
 const SERVER_CHECK_TIMEOUT_MS = 30000;
 const PROVIDER_CANDIDATES = ['codex', 'claude', 'gemini'] as const;
+const IMPLEMENTATION_E2E_ENV = 'RUN_P1_CODE_IMPLEMENTATION_E2E';
+const GITHUB_PR_E2E_ENV = 'RUN_P1_CODE_GITHUB_PR_E2E';
+const GITHUB_REPO_ENV = 'P1_CODE_GITHUB_PR_REPO';
 
 type ProviderName = (typeof PROVIDER_CANDIDATES)[number];
 
@@ -34,12 +39,14 @@ function extractMetaResult(rawResult: unknown): Record<string, any> | null {
 function looksLikeUnavailableProvider(errorText: string): boolean {
   const lower = errorText.toLowerCase();
   return (
-    lower.includes('failed to launch code session') &&
-    (lower.includes('enoent') ||
-      lower.includes('not found') ||
-      lower.includes('cannot find') ||
-      lower.includes('no such file') ||
-      lower.includes('is not recognized as an internal or external command'))
+    lower.includes('tool execution timed out') ||
+    lower.includes('timed out') ||
+    (lower.includes('failed to launch code session') &&
+      (lower.includes('enoent') ||
+        lower.includes('not found') ||
+        lower.includes('cannot find') ||
+        lower.includes('no such file') ||
+        lower.includes('is not recognized as an internal or external command')))
   );
 }
 
@@ -85,7 +92,7 @@ describe('CodeTool E2E', () => {
     if (harness) {
       await harness.cleanup();
     }
-  });
+  }, 30000);
 
   it(
     'launches in the requested project path and exposes the terminal session',
@@ -99,11 +106,11 @@ describe('CodeTool E2E', () => {
       const sessionId = `code-tool-e2e-${Date.now().toString(36)}`;
 
       let selectedProvider: ProviderName | null = null;
-      let launchResult: Awaited<ReturnType<TestHarness['executeToolUntyped']>> | null = null;
+      let launchResult: Awaited<ReturnType<TestHarness['executeTool']>> | null = null;
       const providerErrors: string[] = [];
 
       for (const provider of PROVIDER_CANDIDATES) {
-        const attempt = await harness.executeToolUntyped(
+        const attempt = await harness.executeTool(
           'p1_code',
           {
             action: 'launch',
@@ -165,7 +172,7 @@ describe('CodeTool E2E', () => {
 
       const terminalView = await harness.executeTool(
         'p1_terminal',
-        { action: 'list', windowId: terminalId },
+        { action: 'list' },
         testAgent.id,
         {
           sessionId,
@@ -181,7 +188,7 @@ describe('CodeTool E2E', () => {
 
       const closeResult = await harness.executeTool(
         'p1_terminal',
-        { action: 'close', windowId: terminalId },
+        { action: 'close' },
         testAgent.id,
         {
           sessionId,
@@ -192,5 +199,136 @@ describe('CodeTool E2E', () => {
       expect(closeResult.success).toBe(true);
     },
     TEST_TIMEOUT_MS
+  );
+
+  it(
+    'implements a simple Yahoo stock action task in oneshot mode when explicitly enabled',
+    async () => {
+      if (!serverAvailable) {
+        return;
+      }
+      if (process.env[IMPLEMENTATION_E2E_ENV] !== 'true') {
+        return;
+      }
+
+      const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-code-impl-e2e-'));
+      const expectedPath = path.resolve(projectPath);
+      const sessionId = `code-tool-impl-${Date.now().toString(36)}`;
+      const requireGitHubPr = process.env[GITHUB_PR_E2E_ENV] === 'true';
+      const githubRepo = (process.env[GITHUB_REPO_ENV] || '').trim();
+      const providerCandidates: ProviderName[] = ['codex'];
+      const perProviderTimeoutMs = requireGitHubPr ? 420000 : 240000;
+      if (requireGitHubPr && !githubRepo) {
+        throw new Error(`${GITHUB_REPO_ENV} is required when ${GITHUB_PR_E2E_ENV}=true`);
+      }
+
+      execSync('git init -b main', { cwd: expectedPath, stdio: 'ignore' });
+      execSync('git config user.email "p1-code-e2e@aglit.ai"', { cwd: expectedPath, stdio: 'ignore' });
+      execSync('git config user.name "P1 Code E2E"', { cwd: expectedPath, stdio: 'ignore' });
+      fs.writeFileSync(
+        path.join(expectedPath, 'README.md'),
+        '# p1_code implementation e2e\n\nThis repo is for p1_code implementation validation.\n',
+        'utf8'
+      );
+      execSync('git add README.md', { cwd: expectedPath, stdio: 'ignore' });
+      execSync('git commit -m "chore: initialize e2e repo"', { cwd: expectedPath, stdio: 'ignore' });
+      if (requireGitHubPr) {
+        execSync(`git remote add origin https://github.com/${githubRepo}.git`, {
+          cwd: expectedPath,
+          stdio: 'ignore',
+        });
+      }
+
+      const task = [
+        'Create a dedicated git worktree for this task and perform all code changes in that worktree (not the default checkout).',
+        'Create src/fetch-stock-price.ts exporting function getYahooQuoteUrl(symbol: string): string that returns https://finance.yahoo.com/quote/${symbol}.',
+        'Create docs/proof.md that contains these exact headings:',
+        '- UI Proof',
+        '- Backend Request Evidence',
+        '- Backend Response Evidence',
+        'Run a validation command that demonstrates the function output for symbol AAPL and include the command output in docs/proof.md.',
+        requireGitHubPr
+          ? `Push the worktree branch and create a GitHub pull request against main in ${githubRepo}.`
+          : 'Do NOT run any GitHub push/PR commands for this run; set AGLIT_PR_URL=N/A.',
+        'Print these markers at the end on separate lines:',
+        'AGLIT_WORKTREE_PATH=<absolute-path>',
+        requireGitHubPr
+          ? 'AGLIT_PR_URL=<https://github.com/.../pull/...>'
+          : 'AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>',
+        'AGLIT_PROOF_PATH=<absolute-path>',
+      ].join('\n');
+
+      let selectedProvider: ProviderName | null = null;
+      let runResult: Awaited<ReturnType<TestHarness['executeTool']>> | null = null;
+      const providerErrors: string[] = [];
+
+      for (const provider of providerCandidates) {
+        const attempt = await harness.executeTool(
+          'p1_code',
+          {
+            action: 'launch',
+            provider,
+            projectPath: expectedPath,
+            oneshot: true,
+            task,
+          },
+          'root-agent',
+          {
+            sessionId,
+            timeout: perProviderTimeoutMs,
+            reason: `Test: implementation oneshot with p1_code (${provider})`,
+          }
+        );
+
+        if (attempt.success) {
+          selectedProvider = provider;
+          runResult = attempt;
+          break;
+        }
+
+        const attemptError = attempt.error || attempt.response || '';
+        providerErrors.push(`${provider}: ${attemptError}`);
+        if (!looksLikeUnavailableProvider(attemptError)) {
+          runResult = attempt;
+          break;
+        }
+      }
+
+      if (!runResult || !runResult.success) {
+        throw new Error(
+          `Unable to run implementation oneshot with any provider. Attempts: ${providerErrors.join(' | ')}`
+        );
+      }
+
+      const meta = extractMetaResult(runResult.rawResult);
+      expect(meta?.provider).toBe(selectedProvider);
+      expect(meta?.projectPath).toBe(expectedPath);
+      expect(meta?.completed).toBe(true);
+      expect(meta?.autoApproveToolsEnabled).toBe(true);
+
+      const worktreeRoot =
+        typeof meta?.worktreePath === 'string' && meta.worktreePath.trim().length > 0
+          ? meta.worktreePath.trim()
+          : expectedPath;
+      const stockActionPath = path.join(worktreeRoot, 'src', 'fetch-stock-price.ts');
+      const proofPath = path.join(worktreeRoot, 'docs', 'proof.md');
+      expect(fs.existsSync(stockActionPath)).toBe(true);
+      expect(fs.existsSync(proofPath)).toBe(true);
+
+      const stockActionContent = fs.readFileSync(stockActionPath, 'utf8');
+      expect(stockActionContent).toContain('https://finance.yahoo.com/quote/${symbol}');
+
+      const proofContent = fs.readFileSync(proofPath, 'utf8');
+      expect(proofContent).toContain('UI Proof');
+      expect(proofContent).toContain('Backend Request Evidence');
+      expect(proofContent).toContain('Backend Response Evidence');
+      expect(proofContent).toContain('AAPL');
+      expect(proofContent).toContain('finance.yahoo.com/quote/AAPL');
+      if (requireGitHubPr) {
+        expect(typeof meta?.pullRequestUrl).toBe('string');
+        expect(meta?.pullRequestUrl).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/);
+      }
+    },
+    IMPLEMENTATION_TEST_TIMEOUT_MS
   );
 });

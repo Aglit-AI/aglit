@@ -89,6 +89,7 @@ import {
   buildApprovalRejectionFollowUpResult,
 } from './tool-rejection-followup';
 import {
+  applyAlwaysAllowedActionsForTool,
   normalizeAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../../utils/tool-action-allowlist';
@@ -138,6 +139,16 @@ const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
   codex: 'Codex CLI',
   claude: 'Claude Code CLI',
   gemini: 'Gemini CLI',
+};
+const LOCAL_CODING_PROVIDER_ACTION_LABELS: Record<LocalCodingProvider, string> = {
+  codex: 'Codex',
+  claude: 'Claude',
+  gemini: 'Gemini',
+};
+const LOCAL_CODING_PROVIDER_APP_ICONS: Record<LocalCodingProvider, string> = {
+  codex: '/chat-gpt.png',
+  claude: '/claude.png',
+  gemini: '/gemini.png',
 };
 const LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS = [
   'Use {provider} to create a website about potatoes in a fresh local project folder, build a polished homepage with a hero section and potato fact cards, then launch the local dev server, open localhost in a browser, and keep it running so I can preview it.',
@@ -201,6 +212,14 @@ const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | 
   } catch {
     return null;
   }
+};
+
+const normalizeLocalCodingProvider = (value: unknown): LocalCodingProvider | null => {
+  const normalized = normalizeOptionalString(value)?.toLowerCase();
+  if (normalized === 'codex' || normalized === 'claude' || normalized === 'gemini') {
+    return normalized;
+  }
+  return null;
 };
 
 type ToolActionPresentationOverride = {
@@ -455,11 +474,33 @@ const getGenericActionPresentation = (
   return null;
 };
 
+const getCodeActionPresentation = (args: Record<string, any>): ToolActionPresentationOverride | null => {
+  const action = normalizeOptionalString(args.action)?.toLowerCase();
+  if (action && action !== 'launch' && action !== 'run' && action !== 'start') {
+    return null;
+  }
+
+  const provider = normalizeLocalCodingProvider(args.provider);
+  const providerLabel = provider ? LOCAL_CODING_PROVIDER_ACTION_LABELS[provider] : null;
+  const appIcon = provider ? LOCAL_CODING_PROVIDER_APP_ICONS[provider] : undefined;
+
+  return {
+    displayName: 'Code',
+    resolvedToolId: 'p1_code',
+    actionLabel: providerLabel ? `Launch ${providerLabel} CLI` : 'Launch CLI',
+    ...(provider ? { appId: provider } : {}),
+    ...(appIcon ? { appIcon } : {}),
+  };
+};
+
 const getSchemaActionPresentation = (
   toolName: string,
   args: Record<string, any>,
   platform: NodeJS.Platform
 ): ToolActionPresentationOverride | null => {
+  if (toolName === 'p1_code') {
+    return getCodeActionPresentation(args);
+  }
   if (toolName === 'p1_office') {
     return getOfficeAppActionPresentation(args, platform);
   }
@@ -3899,6 +3940,7 @@ try {
         _meta.requestedToolExecutionId.trim().length > 0
           ? _meta.requestedToolExecutionId.trim()
           : null;
+      let effectiveRequestedToolExecutionId = requestedToolExecutionId;
       let requestToolContext: AgentToolContext = this.extractToolContext(_meta) || {};
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
       const sessionIdFromParamsContext =
@@ -4192,7 +4234,11 @@ try {
             tool,
             toolName,
             toolApprovalMode,
-            args
+            args,
+            {
+              agentId,
+              requestSessionId,
+            }
           );
       const operation = this.getToolOperation(args)?.toLowerCase();
       const neverRequiresApproval =
@@ -4225,6 +4271,15 @@ try {
           sessionPath
         );
       }
+
+      effectiveRequestedToolExecutionId = await this.resolveRequestedToolExecutionId({
+        requestedToolExecutionId,
+        sessionPath,
+        requestSessionId,
+        toolName,
+        resolvedToolId: tool.id || tool.name || toolName,
+        args,
+      });
 
       const effectiveContext =
         typeof params.context === 'object' && params.context !== null
@@ -4631,7 +4686,7 @@ try {
           });
 
           const pendingEntry: PendingApprovalEntry = {
-            id: requestedToolExecutionId ?? crypto.randomUUID(),
+            id: effectiveRequestedToolExecutionId ?? crypto.randomUUID(),
             agentId,
             toolName,
             presentation: createToolPresentation({
@@ -4866,7 +4921,7 @@ try {
           previewArgs: argsWithPreview,
         });
         const pendingEntry: PendingApprovalEntry = {
-          id: requestedToolExecutionId ?? crypto.randomUUID(),
+          id: effectiveRequestedToolExecutionId ?? crypto.randomUUID(),
           agentId,
           toolName,
           presentation: createToolPresentation({
@@ -5078,7 +5133,9 @@ try {
       );
 
       toolExecutionIdForNonStreaming =
-        pendingToolExecutionIdFromApproval ?? requestedToolExecutionId ?? crypto.randomUUID();
+        pendingToolExecutionIdFromApproval ??
+        effectiveRequestedToolExecutionId ??
+        crypto.randomUUID();
       toolStartTimeMs = Date.now();
       const preExecMs = toolStartTimeMs - executeStart;
       // Log ALL tool timings to file for debugging (async to not block)
@@ -6467,6 +6524,83 @@ try {
     return false;
   }
 
+  private async hasToolExecutionIdInSessionHistory(
+    sessionPath: string | undefined,
+    toolExecutionId: string
+  ): Promise<boolean> {
+    if (!sessionPath || !toolExecutionId) {
+      return false;
+    }
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    try {
+      const fileNames = await fs.promises.readdir(toolUseDir);
+      const suffix = `_${toolExecutionId}.json`;
+      return fileNames.some(fileName => fileName.endsWith(suffix));
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return false;
+      }
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to inspect tool-use history for execution id collision:',
+        error
+      );
+      return false;
+    }
+  }
+
+  private async resolveRequestedToolExecutionId(params: {
+    requestedToolExecutionId: string | null;
+    sessionPath?: string;
+    requestSessionId?: string;
+    toolName: string;
+    resolvedToolId?: string | null;
+    args: Record<string, any>;
+  }): Promise<string | null> {
+    const requestedId =
+      typeof params.requestedToolExecutionId === 'string' &&
+      params.requestedToolExecutionId.trim().length > 0
+        ? params.requestedToolExecutionId.trim()
+        : null;
+    if (!requestedId) {
+      return null;
+    }
+    if (
+      !this.isExecuteToolsWrapperAction({
+        toolName: params.toolName,
+        resolvedToolId: params.resolvedToolId ?? params.toolName,
+        args: params.args,
+      })
+    ) {
+      return requestedId;
+    }
+
+    const inActiveExecutionMap = this.isToolExecutionActive(requestedId);
+    const inActiveStartMap = this.toolExecutionFileMap.has(requestedId);
+    const inPendingApprovals = Boolean(this.toolApprovalService.getPendingApproval(requestedId));
+    const inSessionHistory = await this.hasToolExecutionIdInSessionHistory(
+      params.sessionPath,
+      requestedId
+    );
+    if (!inActiveExecutionMap && !inActiveStartMap && !inPendingApprovals && !inSessionHistory) {
+      return requestedId;
+    }
+
+    const remappedId = crypto.randomUUID();
+    console.warn('⚠️ [AgentManagementService] Remapping duplicate execute_tools execution id', {
+      requestedId,
+      remappedId,
+      toolName: params.toolName,
+      sessionId: params.requestSessionId ?? null,
+      reason: {
+        inActiveExecutionMap,
+        inActiveStartMap,
+        inPendingApprovals,
+        inSessionHistory,
+      },
+    });
+    return remappedId;
+  }
+
   public isToolExecutionActiveForSession(
     sessionId: string | undefined,
     toolExecutionId: string | null
@@ -6918,12 +7052,7 @@ try {
       defaultOverride as Partial<AgentToolContext> | undefined
     );
     const normalizedToolId = normalizeToolIdentifier(requestedToolName || tool.id || tool.name || '');
-    if (normalizedToolId === 'p1_system' && allowedActions !== null) {
-      return allowedActions.includes('execute_tools')
-        ? allowedActions
-        : [...allowedActions, 'execute_tools'];
-    }
-    return allowedActions;
+    return applyAlwaysAllowedActionsForTool(normalizedToolId, allowedActions);
   }
 
   private resolveAutoExecuteSetting(setting: unknown, operation?: string): boolean | undefined {
@@ -7154,7 +7283,11 @@ try {
           childTool,
           childResolvedToolId,
           toolApprovalMode,
-          argumentsRecord
+          argumentsRecord,
+          {
+            agentId: agentConfig.id,
+            requestSessionId: sessionId,
+          }
         );
 
         let childArguments = { ...argumentsRecord };
@@ -7483,7 +7616,12 @@ try {
         }
         normalizedCandidatePaths.add(fs.realpathSync.native(resolvedCandidatePath));
       } catch {
-        continue;
+        if (requiresFileTarget) {
+          continue;
+        }
+        // Search operations may target session-relative paths that do not exist yet.
+        // We still allow these as long as lexical containment checks keep them inside
+        // the active session folder.
       }
 
       for (const sessionRoot of approvedSessionRoots) {
@@ -7535,6 +7673,8 @@ try {
     agentConfig: AgentConfig;
     toolApprovalMode: 'all' | 'read_only' | 'none';
     args?: Record<string, any>;
+    agentId: string;
+    requestSessionId?: string;
   }): boolean {
     const childCalls = this.getExecuteToolsChildCalls(params.args);
     if (childCalls.length === 0) {
@@ -7542,6 +7682,15 @@ try {
     }
 
     for (const child of childCalls) {
+      const childAutoApprovedSessionScopedRead = this.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: child.toolName,
+        args: child.parameters,
+        agentId: params.agentId,
+        requestSessionId: params.requestSessionId,
+      });
+      if (childAutoApprovedSessionScopedRead) {
+        continue;
+      }
       const childReadOnly = this.resolveSchemaReadOnlyActions(child.toolName);
       const childTool = {
         id: child.toolName,
@@ -7554,7 +7703,11 @@ try {
           childTool,
           child.toolName,
           params.toolApprovalMode,
-          child.parameters
+          child.parameters,
+          {
+            agentId: params.agentId,
+            requestSessionId: params.requestSessionId,
+          }
         )
       ) {
         return true;
@@ -7562,6 +7715,35 @@ try {
     }
 
     return false;
+  }
+
+  public async executeToolsChildAllowedActions(params: {
+    agentId: string;
+    toolName: string;
+  }): Promise<string[] | null> {
+    const agentConfig = await this.getAgent(params.agentId);
+    if (!agentConfig) {
+      return null;
+    }
+
+    let tool: ProviderTool | null = null;
+    try {
+      const toolsProvider = this.requireToolsProviderService();
+      tool = (await toolsProvider.findTool(params.toolName)) ?? null;
+    } catch {
+      tool = null;
+    }
+
+    if (!tool) {
+      const schemaReadOnly = this.resolveSchemaReadOnlyActions(params.toolName);
+      tool = {
+        id: params.toolName,
+        name: params.toolName,
+        ...(schemaReadOnly !== undefined ? { isReadOnly: schemaReadOnly } : {}),
+      } as ProviderTool;
+    }
+
+    return this.resolveAllowedActionsForTool(agentConfig, tool, params.toolName);
   }
 
   public async executeToolsChildRequiresApproval(params: {
@@ -7599,7 +7781,10 @@ try {
       } as ProviderTool;
     }
 
-    return this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, childArgs);
+    return this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, childArgs, {
+      agentId,
+      requestSessionId: params.sessionId,
+    });
   }
 
   private toolRequiresApproval(
@@ -7607,7 +7792,11 @@ try {
     tool: ProviderTool,
     requestedToolName: string,
     toolApprovalMode: 'all' | 'read_only' | 'none',
-    args?: Record<string, any>
+    args?: Record<string, any>,
+    context?: {
+      agentId?: string;
+      requestSessionId?: string;
+    }
   ): boolean {
     const operation = this.getToolOperation(args)?.toLowerCase();
     const normalizedToolId = normalizeToolIdentifier(
@@ -7656,6 +7845,8 @@ try {
         agentConfig,
         toolApprovalMode,
         args,
+        agentId: context?.agentId ?? agentConfig.id,
+        requestSessionId: context?.requestSessionId,
       });
     }
 
@@ -10042,6 +10233,12 @@ try {
       return true;
     }
     if (toolName === 'p1_system' && action === 'request_clarification') {
+      return true;
+    }
+    if (toolName === 'p1_system' && action === 'view_action_input_schema') {
+      return true;
+    }
+    if (toolName === 'p1_system' && action === 'view_tool_result') {
       return true;
     }
     if (

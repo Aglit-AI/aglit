@@ -40,6 +40,7 @@ interface ToolLiveStreamPreviewProps {
   frameSrc?: string | null;
   overlay?: ClickOverlay | null;
   streamLabel?: string | null;
+  streamSubLabel?: string | null;
   streamIcon?: string | null;
   emptyLabel?: string | null;
   className?: string;
@@ -68,6 +69,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   frameSrc,
   overlay,
   streamLabel,
+  streamSubLabel,
   streamIcon,
   emptyLabel: rawEmptyLabel,
   className = '',
@@ -466,6 +468,30 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const headerClassName =
     headerVariant === 'compact' ? 'px-3 py-1.5 text-[10px]' : 'px-4 py-2 text-[11px]';
   const streamLabelTextClass = headerVariant === 'compact' ? 'text-[10px]' : 'text-[11px]';
+  const streamSubLabelTextClass = headerVariant === 'compact' ? 'text-[9px]' : 'text-[10px]';
+  const parsedStreamLabels = useMemo(() => {
+    const primary = typeof streamLabel === 'string' ? streamLabel.trim() : '';
+    const explicitSecondary = typeof streamSubLabel === 'string' ? streamSubLabel.trim() : '';
+    if (!primary) {
+      return {
+        primary: null as string | null,
+        secondary: explicitSecondary || null,
+      };
+    }
+    if (explicitSecondary) {
+      return { primary, secondary: explicitSecondary };
+    }
+    const lineBreakIndex = primary.indexOf('\n');
+    if (lineBreakIndex >= 0) {
+      const firstLine = primary.slice(0, lineBreakIndex).trim();
+      const secondLine = primary.slice(lineBreakIndex + 1).trim();
+      return {
+        primary: firstLine || null,
+        secondary: secondLine || null,
+      };
+    }
+    return { primary, secondary: null };
+  }, [streamLabel, streamSubLabel]);
 
   return (
     <div className={`rounded-xl border border-slate-700/70 bg-slate-900/70 ${className}`}>
@@ -474,14 +500,33 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           className={`flex items-center justify-between border-b border-slate-700/60 uppercase tracking-wide text-blue-200/70 ${headerClassName}`}
         >
           <span>{title}</span>
-          {streamLabel ? (
+          {parsedStreamLabels.primary ? (
             <span
-              className={`flex items-center gap-1 normal-case tracking-normal text-slate-300/80 max-w-[60%] truncate ${streamLabelTextClass}`}
+              className={`flex max-w-[68%] gap-1 normal-case tracking-normal text-slate-300/80 ${
+                parsedStreamLabels.secondary ? 'items-start' : 'items-center'
+              } ${streamLabelTextClass}`}
             >
               {streamIcon ? (
-                <img src={streamIcon} alt="" className="h-3.5 w-3.5 shrink-0 object-contain" />
+                <img
+                  src={streamIcon}
+                  alt=""
+                  className={`h-3.5 w-3.5 shrink-0 object-contain ${
+                    parsedStreamLabels.secondary ? 'mt-0.5' : ''
+                  }`}
+                />
               ) : null}
-              <span className="truncate">{streamLabel}</span>
+              <span
+                className={`min-w-0 ${
+                  parsedStreamLabels.secondary ? 'flex flex-col leading-tight' : 'truncate'
+                }`}
+              >
+                <span className="truncate">{parsedStreamLabels.primary}</span>
+                {parsedStreamLabels.secondary ? (
+                  <span className={`truncate text-slate-400/80 ${streamSubLabelTextClass}`}>
+                    {parsedStreamLabels.secondary}
+                  </span>
+                ) : null}
+              </span>
             </span>
           ) : null}
         </div>

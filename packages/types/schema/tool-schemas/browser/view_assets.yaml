@@ -1,0 +1,68 @@
+$defs:
+  P1BrowserViewAssetsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_assets
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 200
+        description: Number of assets to return per page.
+      offset:
+        type: integer
+        minimum: 0
+        default: 0
+        description: Start index for paginated results.
+      search:
+        type: string
+        maxLength: 160
+        description: Optional keyword filter applied to asset URL/type/source/text.
+      types:
+        type: array
+        maxItems: 12
+        items:
+          type: string
+          enum:
+            - image
+            - background_image
+            - video
+            - audio
+            - script
+            - stylesheet
+            - font
+            - document
+        description: Optional asset-type filter.
+      includeInvisible:
+        type: boolean
+        default: true
+        description: Include hidden/invisible elements in scan results.
+      includeBackgroundImages:
+        type: boolean
+        default: true
+      includePerformanceHints:
+        type: boolean
+        default: true
+      includeDataUrls:
+        type: boolean
+        default: false
+      includeBlobUrls:
+        type: boolean
+        default: true
+    required:
+      - action
+    additionalProperties: true
+  P1BrowserViewAssetsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view_assets
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

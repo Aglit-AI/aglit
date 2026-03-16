@@ -21,7 +21,7 @@ jest.mock('../../../core/window/window-management-service', () => ({
 
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
-import { getAppIconBase64 } from '../../../core/window/window-management-service';
+import { getAppIconBase64, getWindowById } from '../../../core/window/window-management-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from './base-browser-tool';
@@ -66,7 +66,90 @@ class TestBrowserTool extends BaseBrowserTool {
   }
 }
 
+class TestSwitchTabTool extends BaseBrowserTool {
+  get id(): string {
+    return 'p1_browser_switch_tab';
+  }
+
+  get name(): string {
+    return 'p1_browser_switch_tab';
+  }
+
+  get shortDescription(): string {
+    return 'Test switch tab browser tool';
+  }
+
+  get categories(): string[] {
+    return ['Browser'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
+  protected async executeWithBrowser(args: Record<string, any>): Promise<BrowserToolRunResult> {
+    const result: CallToolResult = {
+      content: [],
+      isError: false,
+      _meta: {
+        action: 'switch_tab',
+        windowId: args.windowId,
+        url: 'https://example.com/path',
+      },
+    };
+
+    return {
+      result,
+      sessionId: 'session-switch',
+      skipAutomaticCapture: true,
+    };
+  }
+}
+
+class TestListTabsTool extends BaseBrowserTool {
+  get id(): string {
+    return 'p1_browser_list_tabs';
+  }
+
+  get name(): string {
+    return 'p1_browser_list_tabs';
+  }
+
+  get shortDescription(): string {
+    return 'Test list tabs browser tool';
+  }
+
+  get categories(): string[] {
+    return ['Browser'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
+  protected async executeWithBrowser(_args: Record<string, any>): Promise<BrowserToolRunResult> {
+    const result: CallToolResult = {
+      content: [],
+      isError: false,
+      _meta: {
+        action: 'list_tabs',
+      },
+    };
+
+    return {
+      result,
+      sessionId: 'session-list',
+      skipAutomaticCapture: true,
+    };
+  }
+}
+
 describe('BaseBrowserTool extension stream metadata', () => {
+  beforeEach(() => {
+    (getWindowById as jest.Mock).mockReset();
+    (getAppIconBase64 as jest.Mock).mockReset();
+  });
+
   it('uses plain tab-id stream identity for extension sessions', async () => {
     const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
     const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });
@@ -100,7 +183,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
 
     try {
       (getAppIconBase64 as jest.Mock).mockResolvedValue('chrome-icon-data');
-      await tool.execute({ agentId: 'agent-1', windowId: '644907453' }, context);
+      await tool.execute({ agentId: 'agent-1', windowId: '644907453', tabId: 644907453 }, context);
 
       expect(annotateStreamAction).toHaveBeenCalledTimes(1);
       const payload = annotateStreamAction.mock.calls[0]?.[0] as {
@@ -116,6 +199,122 @@ describe('BaseBrowserTool extension stream metadata', () => {
       expect(payload.toolResult._meta?.tabId).toBe('644907453');
       expect(payload.toolResult.metadata?.appIcon).toBe('chrome-icon-data');
       expect(payload.toolResult.metadata?.tabId).toBe('644907453');
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+
+  it('uses website favicon for tab-targeted website actions', async () => {
+    const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
+    const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });
+    const ensureDesktopStreamStarted = jest.fn().mockResolvedValue(undefined);
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation(token => {
+      if (token === LiveStreamControllerService) {
+        return {
+          annotateStreamAction,
+          getLatestVisualFrameForIdentity,
+        } as unknown as LiveStreamControllerService;
+      }
+      if (token === DesktopService) {
+        return { ensureDesktopStreamStarted } as unknown as DesktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const browserService = {
+      isExtensionSession: jest.fn(() => false),
+      resolveExtensionStreamWindowId: jest.fn(),
+      getExtensionStreamId: jest.fn(),
+      getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
+      getSessionInfo: jest.fn(() => ({
+        sessionId: 'session-switch',
+        agentId: 'agent-2',
+        windowId: 'default',
+        isActive: true,
+        browserType: 'chrome',
+      })),
+      getSession: jest.fn(() => undefined),
+      toSharedPath: jest.fn(),
+      triggerBackgroundCapture: jest.fn(),
+      captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
+    } as unknown as BrowserService;
+
+    const tool = new TestSwitchTabTool(browserService);
+    const context = { agentId: 'agent-2', sessionId: 'session-switch' } as ToolExecutionContext;
+
+    try {
+      (getWindowById as jest.Mock).mockResolvedValue(undefined);
+      (getAppIconBase64 as jest.Mock).mockResolvedValue('chrome-app-icon');
+
+      await tool.execute({ agentId: 'agent-2', windowId: 'default' }, context);
+
+      expect(annotateStreamAction).toHaveBeenCalledTimes(1);
+      const payload = annotateStreamAction.mock.calls[0]?.[0] as {
+        toolResult: CallToolResult;
+      };
+      const meta = payload.toolResult._meta as Record<string, unknown>;
+      const metadata = payload.toolResult.metadata as Record<string, unknown>;
+
+      expect(meta.appId).toBe('com.google.Chrome');
+      expect(String(meta.appIcon)).toContain('google.com/s2/favicons');
+      expect(String(metadata.appIcon)).toContain('google.com/s2/favicons');
+      expect(metadata.displayName).toBe('Example');
+      expect(metadata.actionLabel).toBe('Switch Tab in Example');
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+
+  it('uses browser identity/icon for list_tabs even when windowId is unavailable', async () => {
+    const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
+    const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });
+    const ensureDesktopStreamStarted = jest.fn().mockResolvedValue(undefined);
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation(token => {
+      if (token === LiveStreamControllerService) {
+        return {
+          annotateStreamAction,
+          getLatestVisualFrameForIdentity,
+        } as unknown as LiveStreamControllerService;
+      }
+      if (token === DesktopService) {
+        return { ensureDesktopStreamStarted } as unknown as DesktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const browserService = {
+      isExtensionSession: jest.fn(() => false),
+      resolveExtensionStreamWindowId: jest.fn(),
+      getExtensionStreamId: jest.fn(),
+      getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
+      getSessionInfo: jest.fn(() => ({
+        sessionId: 'session-list',
+        agentId: 'agent-3',
+        isActive: true,
+        browserType: 'chrome',
+      })),
+      getSession: jest.fn(() => undefined),
+      toSharedPath: jest.fn(),
+      triggerBackgroundCapture: jest.fn(),
+      captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
+    } as unknown as BrowserService;
+
+    const tool = new TestListTabsTool(browserService);
+    const context = { agentId: 'agent-3', sessionId: 'session-list' } as ToolExecutionContext;
+
+    try {
+      (getAppIconBase64 as jest.Mock).mockResolvedValue(undefined);
+
+      const result = await tool.execute({ agentId: 'agent-3' }, context);
+
+      expect(annotateStreamAction).toHaveBeenCalledTimes(0);
+      const meta = result._meta as Record<string, unknown>;
+      const metadata = result.metadata as Record<string, unknown>;
+
+      expect(meta.appId).toBe('com.google.Chrome');
+      expect(metadata.displayName).toBe('Browser');
+      expect(metadata.actionLabel).toBe('List Tabs');
+      expect(String(metadata.appIcon)).toContain('google.com/s2/favicons');
     } finally {
       resolveSpy.mockRestore();
     }

@@ -257,6 +257,7 @@ const TIMELINE_VIRTUALIZATION_MIN_ITEMS = 60;
 const TIMELINE_VIRTUALIZATION_OVERSCAN = 10;
 const TIMELINE_ESTIMATED_ITEM_HEIGHT_PX = 140;
 const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
+const TOOL_DETAIL_FULL_DATA_SCAN_LIMIT = 200;
 
 const buildTimelineItemKey = (
   sessionId: string,
@@ -307,6 +308,14 @@ const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): nu
     return startMs;
   }
   return 0;
+};
+
+const hasFullToolDataHydrated = (tool: ToolExecutionRecord | null | undefined): boolean => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  const record = tool as ToolExecutionRecord & { fullToolData?: unknown };
+  return record.fullToolData !== undefined && record.fullToolData !== null;
 };
 
 const resolveToolTieBreaker = (tool: ToolExecutionRecord | undefined): string => {
@@ -407,22 +416,12 @@ export function buildTimelineItems(
       if (userMessage) {
         displayMessages.push(userMessage);
       }
-      let lastAssistant: (typeof visibleMessages)[number] | null = null;
-      let lastAssistantResponse: (typeof visibleMessages)[number] | null = null;
       for (let i = userIndex + 1; i < windowEnd; i += 1) {
         const message = visibleMessages[i];
         if (!message || message.role !== 'assistant') {
           continue;
         }
-        lastAssistant = message;
-        if (!isAssistantThoughtMessage(message)) {
-          lastAssistantResponse = message;
-        }
-      }
-      if (lastAssistantResponse) {
-        displayMessages.push(lastAssistantResponse);
-      } else if (lastAssistant) {
-        displayMessages.push(lastAssistant);
+        displayMessages.push(message);
       }
     });
   }
@@ -603,12 +602,7 @@ export function buildTimelineItems(
   // Helper to check if two assistant messages have substantially overlapping content
   const hasOverlappingContent = (existingText: string, newText: string): boolean => {
     if (!existingText || !newText) return false;
-    // Check if one message contains a significant portion of the other
-    const shorterText = existingText.length < newText.length ? existingText : newText;
-    const longerText = existingText.length >= newText.length ? existingText : newText;
-    // If the shorter text (first 100 chars) is contained in the longer, they overlap
-    const prefix = shorterText.slice(0, 100);
-    return prefix.length > 20 && longerText.includes(prefix);
+    return existingText.trim() === newText.trim();
   };
 
   // Track assistant message content for deduplication
@@ -1400,10 +1394,15 @@ export const collapseAssistantTimelineItems = (
     }
     const chainSnapshots = cloneAssistantChainMessages(activeAssistant.chainEntries);
     const latestSnapshot = chainSnapshots[chainSnapshots.length - 1];
-    if (latestSnapshot) {
+    const preferredDisplaySnapshot =
+      [...chainSnapshots]
+        .reverse()
+        .find(candidate => isAssistantFinalMessage(candidate as SessionMessage)) ??
+      latestSnapshot;
+    if (preferredDisplaySnapshot) {
       const mergedTools = mergeChainTools(chainSnapshots);
       const decoratedMessage: AssistantMessageWithChain = {
-        ...latestSnapshot,
+        ...preferredDisplaySnapshot,
         tools: mergedTools,
         __assistantChain: chainSnapshots,
       };
@@ -1756,6 +1755,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const assistantDialogOpenRef = useRef(false);
   const assistantDialogScrollRef = useRef<HTMLDivElement | null>(null);
   const toolDetailOpenRef = useRef(false);
+  const fullToolHydrationInflightRef = useRef<Record<string, boolean>>({});
   const lastRenderedAssistantKeyRef = useRef<string | null>(null);
   const thinkingBannerVisibleRef = useRef(false);
   const streamingPreviewVisibleRef = useRef(false);
@@ -1811,15 +1811,46 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       streams: liveStreams,
       resolveStreamById,
     });
-    const streamLabel = stream
-      ? deriveStreamTitle(stream.appName, stream.windowName)
-      : metadataLabel;
+    const trimmed = (value: unknown): string | null => {
+      if (typeof value !== 'string') {
+        return null;
+      }
+      const normalized = value.trim();
+      return normalized.length > 0 ? normalized : null;
+    };
+    const isBrowserTabPreview = Boolean(
+      normalizedToolId.startsWith('p1_browser') &&
+        (stream?.tabId || stream?.tabName || previewMeta?.tabId || previewMeta?.tabName)
+    );
+    const websiteLabelCandidate = trimmed(previewMeta?.displayName);
+    const streamTabTitle =
+      trimmed(stream?.tabName) ??
+      trimmed(previewMeta?.tabName) ??
+      trimmed(stream?.windowName) ??
+      trimmed(previewMeta?.windowName) ??
+      trimmed(previewMeta?.title);
+    const streamLabel =
+      stream && isBrowserTabPreview
+        ? (() => {
+            const primary = websiteLabelCandidate && websiteLabelCandidate.toLowerCase() !== 'browser'
+              ? websiteLabelCandidate
+              : trimmed(stream.appName) ?? 'Browser';
+            if (streamTabTitle && streamTabTitle.toLowerCase() !== primary.toLowerCase()) {
+              return `${primary}\n${streamTabTitle}`;
+            }
+            return primary;
+          })()
+        : stream
+          ? deriveStreamTitle(stream.appName, stream.windowName, stream.tabName)
+          : metadataLabel;
+    const resolvedStreamIcon =
+      isBrowserTabPreview && trimmed(previewMeta?.appIcon) ? trimmed(previewMeta?.appIcon) : streamIcon;
     if (!frame) {
       return {
         frameSrc: null,
         overlay: null,
         streamLabel,
-        streamIcon,
+        streamIcon: resolvedStreamIcon,
         streamId,
       };
     }
@@ -1832,7 +1863,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       frameSrc,
       overlay,
       streamLabel,
-      streamIcon,
+      streamIcon: resolvedStreamIcon,
       streamId,
     };
   }, [liveStreams, resolveStreamById, selectedTool]);
@@ -2243,6 +2274,163 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     setAssistantDialogPayload(null);
   }, []);
 
+  const resolveToolExecutionOffset = useCallback(
+    (targetTool: ToolExecutionRecord): number | null => {
+      const loadedTools = session.toolExecutions ?? [];
+      if (loadedTools.length === 0) {
+        return null;
+      }
+      const targetId = typeof targetTool.id === 'string' ? targetTool.id.trim() : '';
+      const matchedById =
+        targetId.length > 0
+          ? loadedTools.findIndex(
+              candidate => typeof candidate.id === 'string' && candidate.id.trim() === targetId
+            )
+          : -1;
+      const matchedIndex =
+        matchedById >= 0
+          ? matchedById
+          : (() => {
+              const targetKey = resolveToolExecutionKey(targetTool, 'selected-tool');
+              return loadedTools.findIndex((candidate, index) => {
+                const candidateKey = resolveToolExecutionKey(candidate, `candidate-${index}`);
+                return candidateKey === targetKey;
+              });
+            })();
+      if (matchedIndex < 0) {
+        return null;
+      }
+      return Math.max(0, loadedTools.length - 1 - matchedIndex);
+    },
+    [session.toolExecutions]
+  );
+
+  const hydrateToolDetailExecution = useCallback(
+    async (tool: ToolExecutionRecord) => {
+      if (hasFullToolDataHydrated(tool)) {
+        return;
+      }
+      const toolExecutionId = typeof tool.id === 'string' ? tool.id.trim() : '';
+      if (!toolExecutionId) {
+        return;
+      }
+      if (fullToolHydrationInflightRef.current[toolExecutionId]) {
+        return;
+      }
+
+      fullToolHydrationInflightRef.current[toolExecutionId] = true;
+
+      const extractToolFromConversation = (
+        conversation: SessionConversation | null | undefined
+      ): ToolExecutionRecord | null => {
+        if (!conversation || !Array.isArray(conversation.toolExecutions)) {
+          return null;
+        }
+        const byId = conversation.toolExecutions.find(
+          candidate =>
+            typeof candidate.id === 'string' && candidate.id.trim().length > 0
+              ? candidate.id.trim() === toolExecutionId
+              : false
+        );
+        if (byId) {
+          return byId;
+        }
+        const targetKey = resolveToolExecutionKey(tool, 'selected-tool');
+        return (
+          conversation.toolExecutions.find((candidate, index) => {
+            const candidateKey = resolveToolExecutionKey(candidate, `candidate-${index}`);
+            return candidateKey === targetKey;
+          }) ?? null
+        );
+      };
+
+      try {
+        const offset = resolveToolExecutionOffset(tool);
+        const targetAgentId = session.agentId || agentId;
+        if (!targetAgentId) {
+          return;
+        }
+        const { p1_chatTools } = await import('../../../generated/tool-client');
+
+        const fetchToolWindow = async (limit: number, requestedOffset?: number) =>
+          p1_chatTools.chat(
+            {
+              action: 'get',
+              sessionId: session.id,
+              agentId: targetAgentId,
+              includeMessages: false,
+              includeToolExecutions: true,
+              includeFullToolData: true,
+              toolExecutionLimit: limit,
+              toolExecutionOffset:
+                typeof requestedOffset === 'number' && Number.isFinite(requestedOffset)
+                  ? Math.max(0, Math.trunc(requestedOffset))
+                  : 0,
+            },
+            'UI: Hydrate tool detail full payload',
+            {
+              agentId: 'root-agent',
+              sessionId: session.id,
+            }
+          );
+
+        let fetchedConversation: SessionConversation | null = null;
+        if (offset !== null) {
+          const result = await fetchToolWindow(1, offset);
+          if (result.success && result.data) {
+            fetchedConversation = ((result.data as any).conversation as SessionConversation) ?? null;
+          }
+        }
+
+        let hydratedTool = extractToolFromConversation(fetchedConversation);
+        if (!hydratedTool || !hasFullToolDataHydrated(hydratedTool)) {
+          const fallbackResult = await fetchToolWindow(TOOL_DETAIL_FULL_DATA_SCAN_LIMIT, 0);
+          if (fallbackResult.success && fallbackResult.data) {
+            const fallbackConversation =
+              ((fallbackResult.data as any).conversation as SessionConversation) ?? null;
+            hydratedTool = extractToolFromConversation(fallbackConversation);
+          }
+        }
+
+        if (!hydratedTool || !hasFullToolDataHydrated(hydratedTool)) {
+          return;
+        }
+
+        setSelectedTool(prev =>
+          prev && typeof prev.id === 'string' && prev.id.trim() === toolExecutionId
+            ? hydratedTool
+            : prev
+        );
+
+        const storeState = useSessionConversationStore.getState();
+        const storedConversation = storeState.getConversation(session.id);
+        if (!storedConversation || !Array.isArray(storedConversation.toolExecutions)) {
+          return;
+        }
+        const replaceIndex = storedConversation.toolExecutions.findIndex(
+          candidate =>
+            typeof candidate.id === 'string' && candidate.id.trim().length > 0
+              ? candidate.id.trim() === toolExecutionId
+              : false
+        );
+        if (replaceIndex < 0) {
+          return;
+        }
+        const nextToolExecutions = [...storedConversation.toolExecutions];
+        nextToolExecutions[replaceIndex] = hydratedTool;
+        storeState.updateConversation(session.id, {
+          ...storedConversation,
+          toolExecutions: nextToolExecutions,
+        });
+      } catch (error) {
+        console.warn('[TextChatTimeline] Failed to hydrate tool detail full payload:', error);
+      } finally {
+        delete fullToolHydrationInflightRef.current[toolExecutionId];
+      }
+    },
+    [agentId, resolveToolExecutionOffset, session.agentId, session.id]
+  );
+
   const handleToolBadgeClick = useCallback(
     (tool: ToolExecutionRecord) => {
       trackTimelineEvent('chat_tool_badge_clicked', {
@@ -2261,8 +2449,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         return;
       }
       setSelectedTool(tool);
+      if (!hasFullToolDataHydrated(tool)) {
+        void hydrateToolDetailExecution(tool);
+      }
     },
-    [onOpenApprovalDialog, pendingApproval?.id, pendingApproval?.status, trackTimelineEvent]
+    [
+      hydrateToolDetailExecution,
+      onOpenApprovalDialog,
+      pendingApproval?.id,
+      pendingApproval?.status,
+      trackTimelineEvent,
+    ]
   );
 
   useEffect(() => {

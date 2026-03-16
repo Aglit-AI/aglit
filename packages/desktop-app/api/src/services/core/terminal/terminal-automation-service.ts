@@ -1125,11 +1125,13 @@ export class TerminalService {
       // Merge with provided environment variables only
       Object.assign(mergedEnv, environmentVariables);
 
-      // Ensure basic directory-related environment variables match the resolved working directory
-      if (!shouldDisableSandbox) {
-        mergedEnv.HOME = resolvedWorkingDirectory;
-      } else if (!mergedEnv.HOME && typeof process.env.HOME === 'string') {
-        mergedEnv.HOME = process.env.HOME;
+      // Keep HOME stable so CLIs can resolve user-scoped config (e.g., ~/.config/gh).
+      if (!mergedEnv.HOME) {
+        if (typeof process.env.HOME === 'string' && process.env.HOME.trim()) {
+          mergedEnv.HOME = process.env.HOME;
+        } else {
+          mergedEnv.HOME = os.homedir();
+        }
       }
       mergedEnv.PWD = resolvedWorkingDirectory;
       if (!mergedEnv.PATH && typeof process.env.PATH === 'string') {

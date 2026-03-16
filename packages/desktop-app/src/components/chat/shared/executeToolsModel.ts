@@ -173,6 +173,31 @@ export const resolveToolAction = (tool: ToolExecutionRecord): string => {
       : '';
 };
 
+const hasExecuteToolsResultChildren = (tool: ToolExecutionRecord): boolean => {
+  const resultRecord =
+    tool.result && typeof tool.result === 'object' && !Array.isArray(tool.result)
+      ? (tool.result as Record<string, unknown>)
+      : null;
+  if (!resultRecord) {
+    return false;
+  }
+  const resultMeta =
+    resultRecord._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+  const resultMetaResult =
+    resultMeta?.result && typeof resultMeta.result === 'object'
+      ? (resultMeta.result as Record<string, unknown>)
+      : null;
+  if (Array.isArray(resultMetaResult?.childTools) && resultMetaResult.childTools.length > 0) {
+    return true;
+  }
+  if (Array.isArray(resultRecord.childTools) && resultRecord.childTools.length > 0) {
+    return true;
+  }
+  return Array.isArray(resultRecord.results) && resultRecord.results.length > 0;
+};
+
 export const isSystemExecuteToolsTool = (tool: ToolExecutionRecord): boolean => {
   const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
   const action = resolveToolAction(tool);
@@ -181,12 +206,13 @@ export const isSystemExecuteToolsTool = (tool: ToolExecutionRecord): boolean => 
       ? (tool.arguments as Record<string, unknown>)
       : null;
   const hasNestedTools = Array.isArray(argsRecord?.calls) || Array.isArray(argsRecord?.tools);
+  const hasResultChildren = hasExecuteToolsResultChildren(tool);
 
   if (
     normalizedToolId === 'system_execute_tools_internal' ||
     normalizedToolId === 'p1_system_execute_tools'
   ) {
-    return action === 'execute_tools' || hasNestedTools;
+    return action === 'execute_tools' || hasNestedTools || hasResultChildren;
   }
 
   if (!(normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_'))) {
@@ -196,7 +222,10 @@ export const isSystemExecuteToolsTool = (tool: ToolExecutionRecord): boolean => 
     ? normalizedToolId.slice('p1_system_'.length)
     : '';
   const effectiveAction = action || suffixAction;
-  return effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools);
+  return (
+    effectiveAction === 'execute_tools' ||
+    (effectiveAction.length === 0 && (hasNestedTools || hasResultChildren))
+  );
 };
 
 export const resolveExecuteToolsParentId = (

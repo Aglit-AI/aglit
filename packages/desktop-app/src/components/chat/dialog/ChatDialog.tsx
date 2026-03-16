@@ -6532,6 +6532,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null;
     const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
     const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
+    const resultRecord =
+      effectivePendingApproval.tool.result &&
+      typeof effectivePendingApproval.tool.result === 'object' &&
+      !Array.isArray(effectivePendingApproval.tool.result)
+        ? (effectivePendingApproval.tool.result as Record<string, unknown>)
+        : null;
+    const resultMeta =
+      resultRecord?._meta && typeof resultRecord._meta === 'object'
+        ? (resultRecord._meta as Record<string, unknown>)
+        : null;
+    const resultMetaResult =
+      resultMeta?.result && typeof resultMeta.result === 'object'
+        ? (resultMeta.result as Record<string, unknown>)
+        : null;
+    const hasResultChildren =
+      (Array.isArray(resultMetaResult?.childTools) && resultMetaResult.childTools.length > 0) ||
+      (Array.isArray(resultRecord?.childTools) && resultRecord.childTools.length > 0) ||
+      (Array.isArray(resultRecord?.results) && resultRecord.results.length > 0);
     const resolvedToolId =
       typeof effectivePendingApproval.tool.presentation?.resolvedToolId === 'string' &&
       effectivePendingApproval.tool.presentation.resolvedToolId.trim().length > 0
@@ -6544,14 +6562,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       normalizedToolId === 'system_execute_tools_internal' ||
       normalizedToolId === 'p1_system_execute_tools'
     ) {
-      return action === 'execute_tools' || hasNestedTools;
+      return action === 'execute_tools' || hasNestedTools || hasResultChildren;
     }
     if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
       const suffixAction = normalizedToolId.startsWith('p1_system_')
         ? normalizedToolId.slice('p1_system_'.length)
         : '';
       const effectiveAction = action || suffixAction;
-      return effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools);
+      return (
+        effectiveAction === 'execute_tools' ||
+        (effectiveAction.length === 0 && (hasNestedTools || hasResultChildren))
+      );
     }
     return false;
   })();
@@ -6647,13 +6668,57 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     const frame = stream ? getLatestVisualFrameEntry(stream) : null;
+    const trimLabel = (value: unknown): string | null => {
+      if (typeof value !== 'string') {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+    const isBrowserTabPreview = Boolean(
+      normalizedToolId.startsWith('p1_browser') &&
+        (stream?.tabId ||
+          stream?.tabName ||
+          (toolMeta as Record<string, unknown> | undefined)?.tabId ||
+          (toolMeta as Record<string, unknown> | undefined)?.targetTabId ||
+          (toolMeta as Record<string, unknown> | undefined)?.tabName)
+    );
+    const websiteLabel =
+      trimLabel((toolMeta as Record<string, unknown> | undefined)?.displayName) ??
+      trimLabel((toolMeta as Record<string, unknown> | undefined)?.website);
+    const tabTitle =
+      trimLabel(stream?.tabName) ??
+      trimLabel((toolMeta as Record<string, unknown> | undefined)?.tabName) ??
+      trimLabel(stream?.windowName) ??
+      trimLabel(approvalSource.windowName);
     const fallbackStreamLabel =
       approvalSource.appName || approvalSource.windowName
         ? deriveStreamTitle(approvalSource.appName ?? '', approvalSource.windowName ?? '')
         : null;
     const streamLabel =
-      stream && frame ? getStreamTitle(stream) : frame ? fallbackStreamLabel : null;
-    const streamIcon = stream?.appIcon ?? approvalSource.appIcon ?? null;
+      stream && frame
+        ? isBrowserTabPreview
+          ? (() => {
+              const primary =
+                websiteLabel && websiteLabel.toLowerCase() !== 'browser'
+                  ? websiteLabel
+                  : trimLabel(stream.appName) ?? 'Browser';
+              if (tabTitle && tabTitle.toLowerCase() !== primary.toLowerCase()) {
+                return `${primary}\n${tabTitle}`;
+              }
+              return primary;
+            })()
+          : getStreamTitle(stream)
+        : frame
+          ? fallbackStreamLabel
+          : null;
+    const streamIcon =
+      (isBrowserTabPreview
+        ? trimLabel((toolMeta as Record<string, unknown> | undefined)?.appIcon)
+        : null) ??
+      stream?.appIcon ??
+      approvalSource.appIcon ??
+      null;
     const resolvedStreamId = stream?.streamId ?? explicitStreamId ?? null;
     if (!stream || !frame) {
       return {

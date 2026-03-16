@@ -29,6 +29,7 @@ import { executeTool } from '@aglit-ai/sdk';
 import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext } from '@aglit-ai/types';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 import {
+  applyAlwaysAllowedActionsForTool,
   filterInputSchemaByAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
@@ -157,7 +158,9 @@ function setupMCPHandlers(
           return false;
         });
 
-        const fullToolName = toolMetadata?.name || stableId;
+        const normalizedStableId = typeof stableId === 'string' ? stableId.trim().toLowerCase() : '';
+        const shouldUseStableToolIdAsName = normalizedStableId.startsWith('custom_');
+        const fullToolName = shouldUseStableToolIdAsName ? stableId : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
         const requiresApprovalFlag = context?.requires_approval === true;
         toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
@@ -184,10 +187,16 @@ function setupMCPHandlers(
             properties: {},
             required: [],
           } as any);
-        const allowedActions = resolveAllowedActionsFromToolContexts(context, defaultContext);
+        const allowedActions = applyAlwaysAllowedActionsForTool(
+          stableId,
+          resolveAllowedActionsFromToolContexts(context, defaultContext)
+        );
+        const propertiesByAction = toolMetadata?.propertiesByAction;
         const actionFilteredSchema =
           allowedActions !== null
-            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions)
+            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions, {
+                propertiesByAction,
+              })
             : baseSchema;
         const inputSchema = addFrameworkParamsToSchema(actionFilteredSchema, {
           reasonDescription:

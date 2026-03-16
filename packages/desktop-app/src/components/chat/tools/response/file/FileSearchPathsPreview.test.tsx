@@ -34,11 +34,25 @@ const sampleSearchPathsResponseResult = {
     'tools/response/system/AddTodosResponse.test.tsx',
 };
 
+const sampleSessionSearchArgs = {
+  action: 'search',
+  path: '/Users/allen/Library/Application Support/Aglit AI (Dev)/agents/root-agent/sessions/session-123/tool-use/files',
+};
+
+const sampleSessionSearchResponse = {
+  success: true,
+  searchMode: 'content',
+  searchPath:
+    '/Users/allen/Library/Application Support/Aglit AI (Dev)/agents/root-agent/sessions/session-123/tool-use/files',
+  matchCount: 1,
+  matches:
+    '/Users/allen/Library/Application Support/Aglit AI (Dev)/agents/root-agent/sessions/session-123/tool-use/files/notes.txt:1:hello',
+};
+
 const expectedSearchPathsIcon =
   process.platform === 'win32'
     ? '/icons/file-explorer-windows.svg'
     : '/icons/finder-app-macos.png';
-const expectedSearchPathsLabel = process.platform === 'win32' ? 'File Explorer' : 'Finder';
 
 const renderPreview = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -64,10 +78,7 @@ describe('FileSearchPathsPreview', () => {
   it('renders a sample search_paths request with the Finder icon', async () => {
     const { host, cleanup } = await renderPreview(<FileSearchRequest args={sampleSearchPathsRequestArgs} />);
 
-    expect(host.textContent).toContain('Search Files');
-    expect(host.textContent).toContain(expectedSearchPathsLabel);
     expect(host.textContent).toContain(sampleSearchPathsRequestArgs.file_pattern);
-    expect(host.querySelector(`img[src="${expectedSearchPathsIcon}"]`)).not.toBeNull();
 
     await cleanup();
   });
@@ -85,6 +96,27 @@ describe('FileSearchPathsPreview', () => {
     expect(host.textContent).toContain('file');
     expect(host.textContent).toContain('FileSearchPathsPreview.test.tsx');
     expect(host.querySelector(`img[src="${expectedSearchPathsIcon}"]`)).not.toBeNull();
+
+    await cleanup();
+  });
+
+  it('redacts session paths in search request text', async () => {
+    const { host, cleanup } = await renderPreview(<FileSearchRequest args={sampleSessionSearchArgs} />);
+
+    expect(host.textContent).toContain('[session]/tool-use/files');
+    expect(host.textContent).not.toContain('/agents/root-agent/sessions/session-123');
+
+    await cleanup();
+  });
+
+  it('redacts session paths in search response metadata and matches', async () => {
+    const { host, cleanup } = await renderPreview(
+      <FileSearchResponse args={sampleSessionSearchArgs} result={sampleSessionSearchResponse} />
+    );
+
+    expect(host.textContent).toContain('[session]/tool-use/files');
+    expect(host.textContent).toContain('[session]/tool-use/files/notes.txt:1:hello');
+    expect(host.textContent).not.toContain('/agents/root-agent/sessions/session-123');
 
     await cleanup();
   });

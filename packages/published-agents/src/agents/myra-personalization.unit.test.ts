@@ -10,6 +10,15 @@ test('Myra enables memory and has p1_memory access', () => {
   assert.ok(MYRA_PERSONALIZATION_AGENT.toolIds.includes('p1_memory'));
 });
 
+test('Myra allows browser asset inspection and download_file but still blocks execute_javascript', () => {
+  const browserContext = MYRA_PERSONALIZATION_AGENT.toolIdToAgentSpecificToolContext?.p1_browser;
+  const actions = browserContext?.allowedActions ?? [];
+
+  assert.ok(actions.includes('view_assets'));
+  assert.ok(actions.includes('download_file'));
+  assert.ok(!actions.includes('execute_javascript'));
+});
+
 test('Myra prompt encodes explicit memory-learning for user preferences', () => {
   assert.match(prompt, /Memory learning loop \(required\):/);
   assert.match(prompt, /appId="myra-user-profile"/);

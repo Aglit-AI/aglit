@@ -253,7 +253,7 @@ function formatReadOnlyToolsAndActionsForSystemPrompt(
     .filter((entry): entry is { id: string; actions: string[] } => entry !== null);
 
   if (customReadOnly.length > 0) {
-    lines.push('Recommended custom read-only actions (via p1_custom invoke):');
+    lines.push('Recommended custom read-only actions (direct custom_* tools):');
     for (const tool of customReadOnly) {
       lines.push(`- ${tool.id}: ${tool.actions.join(', ')}`);
     }
@@ -632,7 +632,7 @@ function formatRecommendedCustomToolsForSystemPrompt(
     .join('; ');
   return (
     `Custom Tools: ${toolList}. ` +
-    'Use p1_custom invoke first for matching tasks. ' +
+    'Call matching custom_* tools directly by their registered MCP tool name. ' +
     'If a referenced custom tool is unavailable, continue with p1_browser web control for the same goal.'
   );
 }
@@ -869,7 +869,7 @@ export function buildSystemPromptWithAssets(
     'For visual tasks, if any tool returns screenshot/frame/capture/image paths, your very next tool call must read the latest image/frame file first using built-in core file/image reader tools.',
     'Hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.',
     'If multiple frames are returned, read the newest frame path first (prefer latestFrameHostPath/localPath/sessionAssetUri).',
-    'If your provider supports a built-in image viewer tool (e.g., view_image), use it first and prefer the session read path when one is available.',
+    'If your provider supports a built-in image viewer tool (e.g., view_image), use it directly (not as an execute_tools child) and prefer the session read path when one is available.',
     hasP1FileTool
       ? 'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case.'
       : 'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer.',
@@ -885,13 +885,13 @@ export function buildSystemPromptWithAssets(
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase). For approval-gated tools include x_aglit_ai_approval_request, keep it aligned with the tool reason, and phrase it as a direct permission question to the user (e.g., "Can I search Google for OpenClaw feedback?", "Can I open Chrome to check this?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
   const executeToolsExample = buildExecuteToolsExample(agent.toolIds);
   const executeToolsGuidance =
-    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Child schema is strict: each child must be exactly { name, arguments, optional top-level callId }. The `arguments` object is identical to the direct MCP call arguments for that child tool (same keys, same values, no extra wrapper). Do not use legacy {toolName, parameters} child shape and do not wrap the whole child shape inside arguments. Top-level child callId sets the dispatched child execution id; if a child action itself requires toolExecutionId (for example p1_system view_tool_result), keep that required field inside arguments. execute_tools dispatches children in parallel, bypasses child-level approval gating as a single batch, waits for child completion by default, and returns ordered child results plus toolExecutionIds. Use per-child p1_system wait/view_tool_result only when you explicitly run execute_tools with waitForResults=false (or if a returned child result is still executing).' +
+    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Child contract requires `name` and `arguments` (optional top-level `callId`). Extra child fields are ignored, but required fields must be present and valid. The `arguments` object is identical to the direct MCP call arguments for that child tool (same keys, same values, no extra wrapper). Conversion rule: take the exact singleton MCP call `{name, arguments}` and place it unchanged as one `calls[]` item. execute_tools children must use MCP-registered tool names from list_tools exactly (for custom tools, use direct custom_* ids verbatim, not p1_custom); do not include provider-native/built-in tools (for example view_image, read, read_many_files) inside calls[]. Do not use legacy {toolName, parameters} child shape, do not use snake_case wait_for_results, and do not wrap the whole child shape inside arguments. Top-level child callId sets the dispatched child execution id; if a child action itself requires toolExecutionId (for example p1_system view_tool_result), keep that required field inside arguments. For news tools, use the exact enum `latest_news` and never guess aliases like `get_headlines`, `get_top_headlines`, or `get_latest_headlines`. execute_tools dispatches children in parallel, bypasses child-level approval gating as a single batch, waits for child completion by default, and returns ordered child results plus toolExecutionIds. If execute_tools returns preflight_failed, no child ran; fix the invalid child and retry the batch. Use per-child p1_system wait/view_tool_result only when you explicitly run execute_tools with waitForResults=false (or if a returned child result is still executing).' +
     executeToolsExample;
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
   const appToolDiscoveryGuidance = 'App tools appear only when the app is installed.';
   const customToolRoutingGuidance =
-    'CUSTOM TOOL ROUTING: For app/site tasks (for example Slack, Notion, Linear), prefer matching custom_web tools first via p1_custom invoke. If no matching custom tool exists, or p1_custom returns INVALID_TOOL_REFERENCE, continue with p1_browser web control for the same target instead of stopping.';
+    'CUSTOM TOOL ROUTING: For app/site tasks (for example Slack, Notion, Linear), prefer matching direct custom_* tools first. If no matching custom tool exists in list_tools, continue with p1_browser web control for the same target instead of stopping.';
   const agentModeGuidance =
     autoApproveTools === true
       ? 'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords, risky actions, or presenting choices.'
@@ -909,7 +909,7 @@ export function buildSystemPromptWithAssets(
   const recommendedSkillsGuidance =
     'RECOMMENDED SKILLS: If recommended skills are present in the prompt or returned by wait_for_message, read them early. Use direct tools first when available, but use the recommended skills to choose the right workflow, website, selectors, and recovery steps instead of improvising brand-specific instructions from memory.';
 
-  const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallee data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`
+  const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallel data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`
   const parts: string[] = [];
 
   // Always lead with the MCP-only directive so it takes precedence

@@ -184,7 +184,6 @@ export class BrowserProvider {
     toolName: string;
     context?: ToolExecutionContext;
     resolvedSessionId?: string;
-    resolvedBrowserId?: string;
     resolvedTabId?: number;
   }): string | null {
     if (!this.isBrowserActionTool(params.toolName)) {
@@ -204,13 +203,7 @@ export class BrowserProvider {
     if (typeof params.resolvedTabId === 'number' && Number.isFinite(params.resolvedTabId)) {
       return `${agentId}:${sessionIdCandidate}:tab:${Math.trunc(params.resolvedTabId)}`;
     }
-    if (
-      typeof params.resolvedBrowserId === 'string' &&
-      params.resolvedBrowserId.trim().length > 0
-    ) {
-      return `${agentId}:${sessionIdCandidate}:window:${params.resolvedBrowserId.trim()}`;
-    }
-    return `${agentId}:${sessionIdCandidate}:global`;
+    return null;
   }
 
   private async withBrowserOperationQueue<T>(
@@ -938,7 +931,6 @@ export class BrowserProvider {
         toolName,
         context,
         resolvedSessionId,
-        resolvedBrowserId,
         resolvedTabId,
       });
 

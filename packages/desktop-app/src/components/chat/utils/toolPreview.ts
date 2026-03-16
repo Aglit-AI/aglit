@@ -353,6 +353,26 @@ const resolveMetadataIcon = (metadata?: Record<string, any>): string | null => {
   return null;
 };
 
+const shouldPreferBrowserViewMetadataFrame = (
+  normalizedToolId: string,
+  metadata?: Record<string, any>,
+  metadataFrame?: VisualFrame | null
+): boolean => {
+  if (!metadataFrame || !normalizedToolId.startsWith('p1_browser')) {
+    return false;
+  }
+  const action = toTrimmedString(metadata?.action)?.toLowerCase();
+  if (action !== 'view') {
+    return false;
+  }
+  const previewImageUrl = toTrimmedString(metadata?.previewImageUrl);
+  if (!previewImageUrl) {
+    return false;
+  }
+  const framePath = toTrimmedString(metadataFrame.path);
+  return framePath === previewImageUrl;
+};
+
 const resolveToolDefaultIcon = (normalizedToolId: string): string | null => {
   const trimmed = toIdentifierString(normalizedToolId);
   if (!trimmed) {
@@ -615,12 +635,34 @@ export const resolveToolPreviewFrame = ({
     };
   }
 
-  const frame = getLatestVisualFrameEntry(resolvedStream) ?? metadataFrame;
+  const streamFrame = getLatestVisualFrameEntry(resolvedStream);
+  const shouldUseMetadataPreviewOnly = shouldPreferBrowserViewMetadataFrame(
+    normalizedToolId,
+    metadata,
+    metadataFrame
+  );
+  const shouldPreferMetadataIcon =
+    normalizedToolId.startsWith('p1_browser') &&
+    typeof metadata?.appIcon === 'string' &&
+    metadata.appIcon.trim().length > 0;
+  if (shouldUseMetadataPreviewOnly) {
+    return {
+      stream: null,
+      frame: metadataFrame ?? streamFrame,
+      streamId: resolvedStreamId ?? resolvedStream.streamId ?? metadataStreamId ?? null,
+      streamIcon: metadataIcon ?? resolvedStream.appIcon ?? null,
+      metadataLabel,
+    };
+  }
+
+  const frame = streamFrame ?? metadataFrame;
   return {
     stream: resolvedStream,
     frame,
     streamId: resolvedStreamId ?? resolvedStream.streamId ?? metadataStreamId ?? null,
-    streamIcon: resolvedStream.appIcon ?? metadataIcon ?? null,
+    streamIcon: shouldPreferMetadataIcon
+      ? metadataIcon ?? resolvedStream.appIcon ?? null
+      : resolvedStream.appIcon ?? metadataIcon ?? null,
     metadataLabel,
   };
 };

@@ -231,6 +231,18 @@ export const resolveToolAppIcon = (
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
   const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
+  const args = toRecord(execution.arguments);
+  const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+  const normalizedExecutionToolName = normalizeToolIdentifier(execution.toolName);
+  const isUpdateHomeBackgroundAction =
+    action === 'update_home_background' ||
+    resolvedToolId === 'p1_system_update_home_background' ||
+    normalizedExecutionToolName === 'p1_system_update_home_background';
+  const isSystemActionContext =
+    resolvedToolId === 'p1_system' || resolvedToolId === 'p1_system_update_home_background';
+  if (isSystemActionContext && isUpdateHomeBackgroundAction) {
+    return '/logo-icon.png';
+  }
   if (shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName)) {
     return null;
   }

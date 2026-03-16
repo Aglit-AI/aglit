@@ -139,6 +139,18 @@ describe('CodeTool', () => {
     expect(capturedPrompt).toContain(
       'YOU MUST START OR FIX LOCAL DEV INFRASTRUCTURE WHEN TESTS DEPEND ON IT. DO NOT CLAIM YOU COULD NOT TEST JUST BECAUSE THE LOCAL DEV SERVER WAS NOT RUNNING.'
     );
+    expect(capturedPrompt).toContain(
+      'FOR IMPLEMENTATION OR PR TASKS, CREATE AND WORK FROM A DEDICATED GIT WORKTREE INSTEAD OF THE DEFAULT CHECKOUT.'
+    );
+    expect(capturedPrompt).toContain(
+      'FOR IMPLEMENTATION TASKS THAT REQUIRE REVIEW, PUSH THE WORKTREE BRANCH AND OPEN A GITHUB PULL REQUEST, THEN RETURN THE PR URL.'
+    );
+    expect(capturedPrompt).toContain('[COMPLETION CONTRACT]');
+    expect(capturedPrompt).toContain('AGLIT_WORKTREE_PATH=<absolute-path>');
+    expect(capturedPrompt).toContain('AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>');
+    expect(capturedPrompt).toContain(
+      'CAPTURE PROOF OF BEHAVIOR: UI EVIDENCE (SCREENSHOT/VIDEO) PLUS BACKEND REQUEST/RESPONSE EVIDENCE (LOGS, NETWORK, OR TEST OUTPUT) AND INCLUDE IT IN THE FINAL REPORT.'
+    );
     expect(capturedPrompt).toContain('[TASK]');
     expect(capturedPrompt).toContain('Create a marker file named launch-proof.txt');
 
@@ -148,6 +160,7 @@ describe('CodeTool', () => {
     expect(payload?.completed).toBe(true);
     expect(payload?.exitCode).toBe(0);
     expect(payload?.outputPreview).toContain('Tests passed');
+    expect(payload?.autoApproveToolsEnabled).toBe(false);
     expect(tool.description).toContain('p1_system wait');
   });
 
@@ -191,6 +204,108 @@ describe('CodeTool', () => {
     expect(capturedPrompt).toContain('Autonomous oneshot mode');
     expect((result as any)._meta?.result?.oneshot).toBe(true);
     expect((result as any)._meta?.result?.mode).toBe('oneshot');
+  });
+
+  it('captures explicit worktree, PR URL, and proof markers from oneshot output', async () => {
+    const tool = new CodeTool();
+    const adapter = createMockAdapter(() => undefined);
+
+    const createStandaloneTerminal = jest.fn(() => ({
+      windowId: 'terminal-evidence',
+      streamId: 'stream-evidence',
+    }));
+    const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest.fn().mockReturnValue(false);
+    const getTerminalBacklog = jest.fn().mockReturnValue(
+      [
+        'Done.',
+        'AGLIT_WORKTREE_PATH=/tmp/aglit-worktrees/stock-feature',
+        'AGLIT_PR_URL=https://github.com/Aglit-AI/aglit-ai/pull/1234',
+        'AGLIT_PROOF_PATH=/tmp/aglit-worktrees/stock-feature/docs/proof.md',
+      ].join('\n')
+    );
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 0 });
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(tool as any, 'ensureRootAgentAutoApprove').mockResolvedValue(true);
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
+      createStandaloneTerminal,
+      sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
+    });
+
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath,
+        oneshot: true,
+        task: 'Implement feature and open PR.',
+      },
+      { agentId: 'root-agent', sessionId: 'session-pr-evidence' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    const payload = (result as any)._meta?.result;
+    expect(payload?.worktreePath).toBe('/tmp/aglit-worktrees/stock-feature');
+    expect(payload?.pullRequestUrl).toBe('https://github.com/Aglit-AI/aglit-ai/pull/1234');
+    expect(payload?.proofPath).toBe('/tmp/aglit-worktrees/stock-feature/docs/proof.md');
+    expect(payload?.autoApproveToolsEnabled).toBe(true);
+  });
+
+  it('enables auto-approve in session-config for root-agent sessions', async () => {
+    const tool = new CodeTool();
+    const adapter = createMockAdapter(() => undefined);
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'code-tool-userdata-'));
+
+    const createStandaloneTerminal = jest.fn(() => ({
+      windowId: 'terminal-root-auto',
+      streamId: 'stream-root-auto',
+    }));
+    const sendInput = jest.fn().mockResolvedValue(undefined);
+    const hasLiveSession = jest.fn().mockReturnValue(false);
+    const getTerminalBacklog = jest.fn().mockReturnValue('Done');
+    const getSession = jest.fn().mockReturnValue({ lastExitCode: 0 });
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataRoot);
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
+      createStandaloneTerminal,
+      sendInput,
+      hasLiveSession,
+      getTerminalBacklog,
+      getSession,
+    });
+
+    const sessionId = 'root-auto-approve-session';
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath,
+        oneshot: true,
+        task: 'Implement feature and exit.',
+      },
+      { agentId: 'root-agent', sessionId } as any
+    );
+
+    expect(result.isError).toBe(false);
+    const payload = (result as any)._meta?.result;
+    expect(payload?.autoApproveToolsEnabled).toBe(true);
+
+    const configPath = path.join(
+      userDataRoot,
+      'agents',
+      'root-agent',
+      'sessions',
+      sessionId,
+      'session-config.json'
+    );
+    expect(fs.existsSync(configPath)).toBe(true);
+    const sessionConfig = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+    expect(sessionConfig.autoApproveTools).toBe(true);
   });
 
   it('rejects interactive launch when no task is provided', async () => {

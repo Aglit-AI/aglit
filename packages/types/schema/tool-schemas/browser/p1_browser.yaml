@@ -8,6 +8,7 @@ p1_browser:
     - list_tabs
     - view
     - view_logs
+    - view_assets
     - query_dom
     - scroll
     - check_download_progress
@@ -33,6 +34,7 @@ p1_browser:
       - $ref: ./scroll.yaml#/$defs/P1BrowserScrollInput
       - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
       - $ref: ./view_logs.yaml#/$defs/P1BrowserViewLogsInput
+      - $ref: ./view_assets.yaml#/$defs/P1BrowserViewAssetsInput
       - $ref: ./select_file.yaml#/$defs/P1BrowserSelectFileInput
       - $ref: ./download_file.yaml#/$defs/P1BrowserDownloadFileInput
       - $ref: ./check_download_progress.yaml#/$defs/P1BrowserCheckDownloadProgressInput
@@ -59,6 +61,7 @@ p1_browser:
         scroll: ./scroll.yaml#/$defs/P1BrowserScrollInput
         type_text: ./type_text.yaml#/$defs/P1BrowserTypeTextInput
         view_logs: ./view_logs.yaml#/$defs/P1BrowserViewLogsInput
+        view_assets: ./view_assets.yaml#/$defs/P1BrowserViewAssetsInput
         select_file: ./select_file.yaml#/$defs/P1BrowserSelectFileInput
         download_file: ./download_file.yaml#/$defs/P1BrowserDownloadFileInput
         check_download_progress: ./check_download_progress.yaml#/$defs/P1BrowserCheckDownloadProgressInput
@@ -84,6 +87,7 @@ p1_browser:
       - $ref: ./scroll.yaml#/$defs/P1BrowserScrollOutput
       - $ref: ./type_text.yaml#/$defs/P1BrowserTypeTextOutput
       - $ref: ./view_logs.yaml#/$defs/P1BrowserViewLogsOutput
+      - $ref: ./view_assets.yaml#/$defs/P1BrowserViewAssetsOutput
       - $ref: ./select_file.yaml#/$defs/P1BrowserSelectFileOutput
       - $ref: ./download_file.yaml#/$defs/P1BrowserDownloadFileOutput
       - $ref: ./check_download_progress.yaml#/$defs/P1BrowserCheckDownloadProgressOutput

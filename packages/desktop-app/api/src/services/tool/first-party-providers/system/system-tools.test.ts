@@ -305,6 +305,45 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(String(result.content?.[0]?.text)).not.toContain('unrelated_flag');
   });
 
+  it('accepts MCP-prefixed tool_name aliases in view_action_input_schema', async () => {
+    const provider = createProviderWithStubs();
+    (provider as any).toolsProviderService = {
+      getAllProviderTools: jest.fn().mockResolvedValue([
+        {
+          id: 'custom_spotify',
+          name: 'custom_spotify',
+          displayName: 'Spotify',
+          description: 'Spotify integration',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['list_liked_songs'] },
+            },
+            required: ['action'],
+          },
+          outputSchema: { type: 'object' },
+        },
+      ]),
+    } as any;
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'view_action_input_schema',
+        tool_name: 'mcp__aglit-myra-personalization__custom_spotify',
+        tool_action: 'list_liked_songs',
+      },
+      { id: 'schema-prefixed-1', sessionId: 'session-1', agentId: 'root-agent' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.result).toMatchObject({
+      action: 'view_action_input_schema',
+      toolName: 'custom_spotify',
+      toolAction: 'list_liked_songs',
+    });
+  });
+
   it('routes p1_system action=get_system_prompt through system-prompt handler', async () => {
     const provider = createProviderWithStubs();
     const delegatedResult = {

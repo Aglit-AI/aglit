@@ -78,11 +78,40 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       // Helper to return minimal schema (only what MCP/LLM needs)
       const toMinimalSchema = (tool: any): any => {
         if (!minimalSchema) return tool;
+        const propertiesByAction =
+          tool &&
+          tool.propertiesByAction &&
+          typeof tool.propertiesByAction === 'object' &&
+          !Array.isArray(tool.propertiesByAction)
+            ? (tool.propertiesByAction as Record<string, unknown>)
+            : null;
+
+        const normalizedPropertiesByAction = propertiesByAction
+          ? Object.fromEntries(
+              Object.entries(propertiesByAction)
+                .map(([action, rawProperties]) => [
+                  action.trim().toLowerCase(),
+                  Array.isArray(rawProperties)
+                    ? rawProperties
+                        .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
+                        .filter(Boolean)
+                    : [],
+                ])
+                .filter(([action, propertyNames]) => action && propertyNames.length > 0)
+            )
+          : null;
+
         const minimal = {
           id: tool.id,
           name: tool.name,
           description: tool.description,
           inputSchema: tool.inputSchema,
+          ...(normalizedPropertiesByAction &&
+          Object.keys(normalizedPropertiesByAction).length > 0
+            ? {
+                propertiesByAction: normalizedPropertiesByAction,
+              }
+            : {}),
         };
         return minimal;
       };
@@ -125,10 +154,13 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         }
       }
 
-      // Custom tools: skip entirely for minimalSchema (p1_custom handles discovery)
-      // This saves ~83KB in MCP payload
+      // Custom tools:
+      // - Non-minimal responses include all custom tools as before.
+      // - Minimal responses include filtered custom tools so MCP list_tools can register
+      //   exact custom_* schemas/enums for this agent's configured toolIds.
       let customToolsResponse: any[] = [];
-      if (!minimalSchema) {
+      const shouldIncludeCustomTools = !minimalSchema || isFiltered;
+      if (shouldIncludeCustomTools) {
         let customTools = await userToolsService.getCustomTools();
         if (isFiltered) {
           customTools = customTools.filter((ct: any) => {
@@ -137,7 +169,29 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
             return requestedToolIds.has(ctId) || requestedToolIds.has(ctName);
           });
         }
-        customToolsResponse = customTools;
+        customToolsResponse = minimalSchema
+          ? customTools.map((ct: any) => {
+              const toolShape = ct?.tool && typeof ct.tool === 'object' ? ct.tool : ct;
+              const stableCustomToolId =
+                typeof ct?.id === 'string' && ct.id.trim().length > 0
+                  ? ct.id.trim()
+                  : typeof toolShape?.id === 'string' && toolShape.id.trim().length > 0
+                    ? toolShape.id.trim()
+                    : '';
+              const normalizedTool = {
+                ...toolShape,
+                id: stableCustomToolId || toolShape?.id,
+                // MCP tool registration must use stable tool ids (custom_*) as names,
+                // not provider display labels like "Spotify" or "CNN".
+                name: stableCustomToolId || toolShape?.id || toolShape?.name,
+              };
+              return {
+                ...ct,
+                id: ct?.id || normalizedTool.id,
+                tool: toMinimalSchema(normalizedTool),
+              };
+            })
+          : customTools;
       }
 
       // Response type is checked against OpenAPI schema

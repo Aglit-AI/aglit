@@ -193,10 +193,13 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
     name: 'Myra Personalization Sites Only',
     description:
       'Restrict browser access for Myra personalization workflows to approved image, music, food, news, and required login domains.',
-    version: 6,
+    version: 8,
     settings: {
       securitySettings: {
         allowedOrigins: [
+          'https://spotify.com/*',
+          'https://open.spotify.com/*',
+          'https://*.spotify.com/*',
           'https://chatgpt.com/*',
           'https://*.chatgpt.com/*',
           'https://openai.com/*',
@@ -228,6 +231,8 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
           'https://doordash.com/*',
           'https://*.doordash.com/*',
           'https://*.cdn4dd.com/*',
+          'https://weather.com/*',
+          'https://*.weather.com/*',
           'https://youtube.com/*',
           'https://www.youtube.com/*',
           'https://m.youtube.com/*',

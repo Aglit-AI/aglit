@@ -421,6 +421,17 @@ const startLocalSdkServerWithConflictRecovery = (): LocalSdkServerHandle | null 
     }, HANDSHAKE_TIMEOUT_MS);
     handshakeTimer.unref?.();
     socket.setTimeout(SOCKET_IDLE_TIMEOUT_MS, () => {
+      // Keep long-running tool calls alive: IPC can legitimately be quiet for minutes
+      // while a tool executes, and destroying the socket here would cause the client to
+      // receive "Local SDK IPC connection closed" even when the tool later succeeds.
+      const hasActiveWork =
+        inFlightRequests > 0 ||
+        pendingRequestLines.length > 0 ||
+        pendingBeforeHandshake.length > 0;
+      if (hasActiveWork) {
+        socket.setTimeout(SOCKET_IDLE_TIMEOUT_MS);
+        return;
+      }
       socket.destroy();
     });
 

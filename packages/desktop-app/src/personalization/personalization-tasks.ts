@@ -96,6 +96,13 @@ Goal:
 - Save exactly 5 new backgrounds and exactly 3 new music tracks.
 - Save each finalized artifact immediately (no batch wait).
 
+Step-by-step process (required):
+1. Make a todo checklist. Then run these in parallel: Spotify liked songs/playlists, YouTube watch history, browser history, 5 random safe photos, weather, and headlines from Fox, CNN, and Reuters.
+2. Use that data to create 1 sung flash-briefing song in the current format: greeting + date + weather + top headlines, personalized from Spotify/YouTube/history.
+3. Generate 5 image candidates and review all 5 for quality, safety, and style fit.
+4. If fewer than 3 are high quality, keep generating replacements until at least 3 are high quality.
+5. In parallel, run 2 ChatGPT image generations in different Myra styles and 1 Grok animated generation. For Grok, ask it to restyle + animate in one pass using one Myra style (for example: Van Gogh-inspired, Picasso/cubist, anime-inspired). Keep people and main subjects clearly recognizable while adapting color, texture, and composition to the style. Randomly pick from the best-fit styles for that image. Prefer Grok for animation and when quality is equal.
+
 Execution requirements:
 - Never call a custom_web_* tool without an explicit action argument.
 - For custom_web_grok action="imagine", always attach at least one file via fileAssetPaths. For video, use either a strong source photo or a styled image from this run, but make the prompt match the actual attached input.
@@ -114,10 +121,10 @@ Background contract:
 - Sensitive-photo exclusion is strict: never use funeral/memorial/gravesite/casket imagery, medical/hospital scenes, nudity/sexual content, private documents, or any clearly intimate/private album content.
 - If a candidate photo appears sensitive or ambiguous after inspection, skip it and choose another source photo.
 - Never use hidden/locked/private-album photos unless the user explicitly asks for them in this run.
-- First image-generation wave must use custom_web_chatgpt (image generation/editing) and should produce at least 3 image backgrounds before relying on Grok/Gemini fallbacks.
+- First image-generation wave must run in parallel: 2 ChatGPT image generations + 1 Grok animated generation in a selected Myra style.
 - At least 1 saved background must be a true video (mediaType="video") from a downloadable video file.
 - For video generation, call custom_web_grok action="imagine" with a real personal source image or a styled image from this run attached via fileAssetPaths, but never describe the input as "already-styled" unless that is literally true.
-- The Grok video prompt must ask Grok to stylize and animate the attached image in one pass so the result feels materially transformed, not just gently moving.
+- The Grok video prompt must ask Grok to stylize and animate the attached image in one pass using one Myra style (for example: Van Gogh-inspired or Picasso/cubist), chosen randomly from styles that fit the image, while keeping people/main subjects recognizable.
 - If one provider fails, immediately try the next provider/tool; do not loop on one failing path.
 
 Music contract:
@@ -132,7 +139,7 @@ Quality + completion:
 - Do not finish until 5 backgrounds + 3 music items are successfully saved.
 - Final response must include concise proof counts and which tools produced each saved asset.
 
-CRITCIAL: After you finish generating, close the browser tab for each of the tool/actions.
+CRITICAL: After you finish generating, close the browser tab for each of the tool/actions.
 `;
 
 const normalizeSystemTaskKey = (value: string | undefined): string =>

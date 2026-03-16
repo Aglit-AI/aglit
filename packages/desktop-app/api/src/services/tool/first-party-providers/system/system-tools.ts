@@ -1664,11 +1664,23 @@ export class SystemToolsProvider {
 
   private resolveToolByName(tools: ProviderTool[], rawToolName: string): ProviderTool | undefined {
     const normalizedToolName = rawToolName.trim().toLowerCase();
+    const normalizedCandidates = new Set<string>([normalizedToolName]);
+    if (normalizedToolName.startsWith('mcp__') && normalizedToolName.includes('__')) {
+      const suffix = normalizedToolName
+        .split('__')
+        .map(segment => segment.trim())
+        .filter(Boolean)
+        .pop();
+      if (suffix) {
+        normalizedCandidates.add(suffix);
+      }
+    }
     return tools.find(tool => {
       const candidates = [tool.id, tool.name, tool.displayName];
       return candidates.some(
         candidate =>
-          typeof candidate === 'string' && candidate.trim().toLowerCase() === normalizedToolName
+          typeof candidate === 'string' &&
+          normalizedCandidates.has(candidate.trim().toLowerCase())
       );
     });
   }

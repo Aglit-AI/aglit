@@ -59,6 +59,36 @@ const registerCustomToolAgent = (
 };
 
 describe('AgentManagementService - custom tool pre-approval validation', () => {
+  it('auto-includes live-stream view actions for restricted p1_system allowlists', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const resolved = service.resolveAllowedActionsForTool(
+      {
+        id: 'system-allowlist-agent',
+        toolIdToAgentSpecificToolContext: {
+          p1_system: {
+            allowedActions: ['wait_for_message'],
+          },
+        },
+      },
+      {
+        id: 'p1_system',
+        name: 'p1_system',
+      } as ProviderTool,
+      'p1_system'
+    );
+
+    expect(resolved).toEqual(
+      expect.arrayContaining([
+        'wait_for_message',
+        'execute_tools',
+        'view_live_streams',
+        'expand_live_stream',
+      ])
+    );
+  });
+
   it('wraps missing allowed-action validation as JSON-RPC on HTTP 200', async () => {
     const harness = await createDesktopAppTestHarness();
     const agent = registerCustomToolAgent(harness);
@@ -718,6 +748,15 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     expect(
       service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'search', file_pattern: '*.txt', path: path.join(sessionPath, 'missing') },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(true);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
         requestedToolName: 'p1_file_search',
         args: { pattern: 'hello', path: sessionPath },
         agentId: 'root-agent',
@@ -764,6 +803,19 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
           action: 'search_content',
           pattern: 'outside',
           path: path.dirname(sessionPath),
+        },
+        agentId: 'root-agent',
+        requestSessionId: sessionId,
+      })
+    ).toBe(false);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: {
+          action: 'search',
+          file_pattern: '*.txt',
+          path: path.join(path.dirname(sessionPath), 'outside-missing'),
         },
         agentId: 'root-agent',
         requestSessionId: sessionId,
@@ -851,6 +903,89 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('does not require execute_tools wrapper approval for session-scoped p1_file search_content', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const systemTool = {
+      id: 'p1_system',
+      name: 'p1_system',
+      isReadOnly: false,
+    } as ProviderTool;
+    const sessionId = `session-autoapprove-wrapper-${Date.now().toString(36)}`;
+    const sessionPath = fs.mkdtempSync(path.join('/tmp', 'aglit-session-autoapprove-wrapper-'));
+    const originalStorageManager = service.storageManager;
+    service.storageManager = {
+      ...(originalStorageManager || {}),
+      getFullFilePath: () => sessionPath,
+    };
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        systemTool,
+        'p1_system',
+        'all',
+        {
+          action: 'execute_tools',
+          calls: [
+            {
+              name: 'p1_file',
+              arguments: {
+                action: 'search_content',
+                pattern: 'hello',
+                path: sessionPath,
+              },
+            },
+          ],
+        },
+        {
+          agentId: 'root-agent',
+          requestSessionId: sessionId,
+        }
+      )
+    ).toBe(false);
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        systemTool,
+        'p1_system',
+        'all',
+        {
+          action: 'execute_tools',
+          calls: [
+            {
+              name: 'p1_file',
+              arguments: {
+                action: 'search_content',
+                pattern: 'hello',
+                path: path.dirname(sessionPath),
+              },
+            },
+          ],
+        },
+        {
+          agentId: 'root-agent',
+          requestSessionId: sessionId,
+        }
+      )
+    ).toBe(true);
+  });
+
+  it('does not hide execute_tools wrappers from conversation approval flow', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    expect(
+      service.shouldHideToolExecutionFromConversation(
+        {},
+        'p1_system',
+        { action: 'execute_tools', calls: [] },
+        undefined
+      )
+    ).toBe(false);
+  });
+
   it('requires wrapper approval for execute_tools when any child requires approval', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -911,6 +1046,40 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         ],
       })
     ).toBe(false);
+  });
+
+  it('remaps duplicate execute_tools wrapper execution ids to fresh ids', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const sessionPath = fs.mkdtempSync(path.join(process.cwd(), '.tmp-execute-tools-id-'));
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+
+    const duplicateId = 'duplicate-wrapper-id';
+    fs.writeFileSync(
+      path.join(toolUseDir, `2026-01-01T00-00-00Z_${duplicateId}.json`),
+      JSON.stringify({})
+    );
+
+    try {
+      const resolved = await service.resolveRequestedToolExecutionId({
+        requestedToolExecutionId: duplicateId,
+        sessionPath,
+        requestSessionId: 'session-1',
+        toolName: 'p1_system',
+        resolvedToolId: 'p1_system',
+        args: {
+          action: 'execute_tools',
+          calls: [{ name: 'p1_memory', arguments: { action: 'search', query: 'hello' } }],
+        },
+      });
+
+      expect(typeof resolved).toBe('string');
+      expect(resolved).not.toBe(duplicateId);
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
   });
 
   it('normalizes MCP execute_tools child ids for schema action presentation', async () => {

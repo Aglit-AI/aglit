@@ -206,6 +206,131 @@ describe('ExecuteToolsTool', () => {
     expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 
+  it('normalizes invalid enum fields in suggestedCall hints', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        calls: [
+          {
+            name: 'p1_photos',
+            arguments: {
+              action: 'get_recent_photos',
+              limit: 5,
+              include_asset_url: true,
+              asset_mode: 'original',
+            },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.status).toBe('preflight_failed');
+    expect((result as any)._meta?.result?.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          index: 0,
+          toolName: 'p1_photos',
+          suggestedCall: expect.stringContaining('"asset_mode":"auto"'),
+        }),
+      ])
+    );
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
+  });
+
+  it('fails preflight when child action is not in the agent-allowed action subset', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+
+    const tool = new ExecuteToolsTool();
+    tool.setDependencies(
+      undefined,
+      {
+        executeToolsChildAllowedActions: jest.fn().mockResolvedValue(['view']),
+      } as any
+    );
+
+    const result = await tool.execute(
+      {
+        calls: [
+          {
+            name: 'p1_file',
+            arguments: { action: 'search_paths', file_pattern: 'AGENTS.md' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.status).toBe('preflight_failed');
+    expect((result as any)._meta?.result?.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          index: 0,
+          toolName: 'p1_file',
+          error: expect.stringContaining('is not allowed'),
+          suggestedCall: expect.stringContaining('"name":"p1_file"'),
+        }),
+      ])
+    );
+    expect(String((result as any).content?.[0]?.text)).toContain('Example child:');
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
+  });
+
+  it('injects agent defaults for p1_memory children before dispatch', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    await tool.execute(
+      {
+        calls: [
+          {
+            name: 'p1_memory',
+            arguments: { action: 'search', query: 'test memory lookup' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+    const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(call?.body?.params?.arguments?.agentId).toBe('agent-1');
+    expect(call?.body?.params?.arguments?.sessionId).toBeUndefined();
+  });
+
+  it('marks child as failed when response metadata indicates agentToolError', async () => {
+    jest.spyOn(BaseRouter, 'handleApiRequest').mockResolvedValue({
+      statusCode: 200,
+      body: {
+        result: {
+          isError: false,
+          _meta: { agentToolError: true, exitCode: 1 },
+          content: [{ type: 'text', text: '{"success": false, "error":"blocked"}' }],
+        },
+      },
+    } as any);
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        calls: [{ name: 'custom_web_chatgpt', arguments: { action: 'check_login' } }],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.failureCount).toBe(1);
+    expect((result as any)._meta?.result?.successCount).toBe(0);
+    expect((result as any)._meta?.result?.results?.[0]?.status).toBe('failed');
+    expect((result as any)._meta?.result?.results?.[0]?.isError).toBe(true);
+  });
+
   it('returns wrapper-level pending_approval when a child needs approval and wrapper is not approved', async () => {
     const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
     const tool = new ExecuteToolsTool();
@@ -369,6 +494,47 @@ describe('ExecuteToolsTool', () => {
 
     expect(result.isError).toBe(true);
     expect(String(result.content?.[0]?.text)).toContain('Legacy execute_tools child array `tools`');
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
+  });
+
+  it('ignores extra top-level child fields when required keys are valid', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        calls: [
+          {
+            name: 'p1_file',
+            arguments: { action: 'view', file_path: 'AGENTS.md' },
+            x_aglit_ai_tool_reason: 'read file',
+          } as any,
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.mode).toBe('await_results');
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects snake_case wait_for_results and requires waitForResults', async () => {
+    const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
+
+    const tool = new ExecuteToolsTool();
+    const result = await tool.execute(
+      {
+        wait_for_results: false,
+        calls: [{ name: 'p1_file', arguments: { action: 'search_paths', file_pattern: 'AGENTS.md' } }],
+      } as any,
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(String(result.content?.[0]?.text)).toContain('wait_for_results is not supported');
     expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 });

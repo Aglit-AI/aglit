@@ -1,5 +1,7 @@
 import { AgentToolContext } from '@aglit-ai/types';
 
+const SYSTEM_ALWAYS_ALLOWED_ACTIONS = ['execute_tools', 'view_live_streams', 'expand_live_stream'];
+
 const hasOwn = (value: unknown, key: string): boolean => {
   if (!value || typeof value !== 'object') {
     return false;
@@ -46,6 +48,29 @@ export const resolveAllowedActionsFromToolContexts = (
   }
 
   return null;
+};
+
+export const applyAlwaysAllowedActionsForTool = (
+  toolId: string,
+  allowedActions: string[] | null
+): string[] | null => {
+  if (!Array.isArray(allowedActions)) {
+    return allowedActions;
+  }
+
+  const normalizedToolId = toolId.trim().toLowerCase();
+  if (normalizedToolId !== 'p1_system') {
+    return allowedActions;
+  }
+
+  const merged = Array.from(
+    new Set([...allowedActions, ...SYSTEM_ALWAYS_ALLOWED_ACTIONS.map(action => action.toLowerCase())])
+  );
+  return merged;
+};
+
+type FilterInputSchemaOptions = {
+  propertiesByAction?: unknown;
 };
 
 const getActionPropertySchema = (schema: unknown): Record<string, unknown> | null => {
@@ -126,16 +151,100 @@ const filterCompositeSchemas = (
   return true;
 };
 
+const normalizePropertiesByAction = (
+  value: unknown
+): Record<string, Set<string>> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+
+  const normalized: Record<string, Set<string>> = {};
+  for (const [rawAction, rawProperties] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof rawAction !== 'string') {
+      continue;
+    }
+    const action = rawAction.trim().toLowerCase();
+    if (!action) {
+      continue;
+    }
+    if (!Array.isArray(rawProperties)) {
+      continue;
+    }
+    const propertyNames = rawProperties
+      .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
+      .filter(Boolean);
+    if (propertyNames.length === 0) {
+      continue;
+    }
+    normalized[action] = new Set(propertyNames);
+  }
+
+  return Object.keys(normalized).length > 0 ? normalized : null;
+};
+
+const pruneSchemaPropertiesForAllowedActions = (
+  schema: Record<string, unknown>,
+  allowedSet: Set<string>,
+  propertiesByAction: Record<string, Set<string>> | null
+): void => {
+  if (!propertiesByAction) {
+    return;
+  }
+
+  const properties =
+    schema.properties && typeof schema.properties === 'object'
+      ? (schema.properties as Record<string, unknown>)
+      : null;
+  if (!properties) {
+    return;
+  }
+
+  const relevantProperties = new Set<string>(['action']);
+  let sawMappedAction = false;
+  for (const action of allowedSet) {
+    const mappedProperties = propertiesByAction[action];
+    if (!mappedProperties) {
+      continue;
+    }
+    sawMappedAction = true;
+    for (const propertyName of mappedProperties) {
+      relevantProperties.add(propertyName);
+    }
+  }
+
+  if (!sawMappedAction) {
+    return;
+  }
+
+  for (const propertyName of Object.keys(properties)) {
+    if (!relevantProperties.has(propertyName)) {
+      delete properties[propertyName];
+    }
+  }
+
+  if (Array.isArray(schema.required)) {
+    schema.required = schema.required.filter(
+      candidate => typeof candidate === 'string' && relevantProperties.has(candidate)
+    );
+  }
+};
+
 export const filterInputSchemaByAllowedActions = (
   inputSchema: Record<string, unknown> | undefined,
-  allowedActions: string[]
+  allowedActions: string[],
+  options?: FilterInputSchemaOptions
 ): Record<string, unknown> | undefined => {
   if (!inputSchema) {
     return inputSchema;
   }
-  const allowedSet = new Set(
-    allowedActions.map(action => action.trim().toLowerCase()).filter(action => action.length > 0)
+  const normalizedAllowedActions = Array.from(
+    new Set(
+      allowedActions
+        .map(action => action.trim().toLowerCase())
+        .filter(action => action.length > 0)
+    )
   );
+  const allowedSet = new Set(normalizedAllowedActions);
   if (allowedSet.size === 0) {
     return {
       type: 'object',
@@ -190,6 +299,33 @@ export const filterInputSchemaByAllowedActions = (
       additionalProperties: true,
     };
   }
+
+  const actionProp = getActionPropertySchema(clone);
+  if (actionProp) {
+    // Keep action choices explicit for LLM-facing schemas, even when source schema omits enum.
+    const nextEnum = normalizedAllowedActions.filter(action => allowedSet.has(action));
+    if (nextEnum.length > 0) {
+      actionProp.enum = nextEnum;
+      if (typeof actionProp.const === 'string') {
+        delete actionProp.const;
+      }
+      if (typeof actionProp.default === 'string') {
+        const defaultAction = actionProp.default.trim().toLowerCase();
+        if (!allowedSet.has(defaultAction)) {
+          delete actionProp.default;
+        }
+      }
+      if (typeof actionProp.type !== 'string') {
+        actionProp.type = 'string';
+      }
+    }
+  }
+
+  pruneSchemaPropertiesForAllowedActions(
+    clone,
+    allowedSet,
+    normalizePropertiesByAction(options?.propertiesByAction)
+  );
 
   return clone;
 };

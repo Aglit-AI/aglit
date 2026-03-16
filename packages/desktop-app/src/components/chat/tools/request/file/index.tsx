@@ -8,6 +8,7 @@ import { memo } from 'react';
 import { ShieldAlert } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { KeyValueGrid } from '../../browserPreviewUtils';
@@ -15,12 +16,13 @@ import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 function formatPath(path: string | undefined): string {
-  if (!path) return '';
-  if (path.length <= 72) {
-    return path;
+  const redactedPath = redactSessionPathForDisplay(path);
+  if (!redactedPath) return '';
+  if (redactedPath.length <= 72) {
+    return redactedPath;
   }
   const keep = 34;
-  return `${path.slice(0, keep)}...${path.slice(-keep)}`;
+  return `${redactedPath.slice(0, keep)}...${redactedPath.slice(-keep)}`;
 }
 
 function isLikelyLocalAbsolutePath(path: string | undefined): boolean {
@@ -98,6 +100,7 @@ function resolvePreviewImageUrl(candidates: Array<string | undefined>): string |
 // p1_file_view
 export const FileViewRequest = memo(({ args, result, _meta, agentId, sessionId }: ToolRequestProps) => {
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const lineRangeStart =
     typeof args.line_range_start === 'number' ? args.line_range_start : undefined;
   const lineRangeEnd = typeof args.line_range_end === 'number' ? args.line_range_end : undefined;
@@ -166,12 +169,12 @@ export const FileViewRequest = memo(({ args, result, _meta, agentId, sessionId }
   return (
     <div className="space-y-2">
       <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
-      {filePath && (
+      {displayFilePath && (
         <div
           className="overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-slate-300 font-mono"
-          title={filePath}
+          title={displayFilePath}
         >
-          {formatPath(filePath)}
+          {formatPath(displayFilePath)}
         </div>
       )}
       {metadataRows.length > 0 ? <KeyValueGrid rows={metadataRows} /> : null}
@@ -184,6 +187,7 @@ FileViewRequest.displayName = 'FileViewRequest';
 export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const content = typeof args.content === 'string' ? args.content : undefined;
   const overwrite = typeof args.overwrite === 'boolean' ? args.overwrite : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
@@ -194,9 +198,9 @@ export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
         title={`${t('toolRequest.writeFile')}${filePath ? ` ${formatPath(filePath)}` : ''}`}
         reason={reason}
       />
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       <KeyValueGrid
@@ -220,6 +224,7 @@ FileWriteRequest.displayName = 'FileWriteRequest';
 export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const content = typeof args.content === 'string' ? args.content : undefined;
   const patchText = typeof args.patch === 'string' ? args.patch : undefined;
   const mode =
@@ -256,9 +261,9 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
         title={`${t('toolRequest.updateFile')}${mode ? ` (${mode})` : ''}${filePath ? ` ${formatPath(filePath)}` : ''}`}
         reason={reason}
       />
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       <KeyValueGrid
@@ -290,6 +295,7 @@ FileUpdateRequest.displayName = 'FileUpdateRequest';
 export const FileDeleteRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
@@ -298,9 +304,9 @@ export const FileDeleteRequest = memo(({ args }: ToolRequestProps) => {
         title={`${t('toolRequest.deleteFile')}${filePath ? ` ${formatPath(filePath)}` : ''}`}
         reason={reason}
       />
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       <KeyValueGrid
@@ -363,6 +369,7 @@ FileImageToTextRequest.displayName = 'FileImageToTextRequest';
 export const FileAnnotateRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const assetPath = typeof args.assetPath === 'string' ? args.assetPath : undefined;
+  const displayAssetPath = redactSessionPathForDisplay(assetPath);
   const label = typeof args.label === 'string' ? args.label : undefined;
   const boundingBox =
     args.boundingBox && typeof args.boundingBox === 'object'
@@ -378,9 +385,9 @@ export const FileAnnotateRequest = memo(({ args }: ToolRequestProps) => {
         title={`${t('toolRequest.annotateAsset')}${assetPath ? ` ${formatPath(assetPath)}` : ''}`}
         reason={reason}
       />
-      {assetPath && (
+      {displayAssetPath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {assetPath}
+          {displayAssetPath}
         </div>
       )}
       {label && (
@@ -416,10 +423,11 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   const query = queryCandidates.find(
     candidate => typeof candidate === 'string' && candidate.trim().length > 0
   ) as string | undefined;
+  const displayQuery = redactSessionPathsInText(query);
   return (
     <div className="rounded border border-slate-800/70 bg-slate-900/60 p-2">
       <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-        {query ?? '(empty query)'}
+        {displayQuery ?? '(empty query)'}
       </div>
     </div>
   );
@@ -430,6 +438,7 @@ FileSearchRequest.displayName = 'FileSearchRequest';
 export const FileOpenRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
@@ -438,9 +447,9 @@ export const FileOpenRequest = memo(({ args }: ToolRequestProps) => {
         title={`${t('toolRequest.openFile')}${filePath ? ` ${formatPath(filePath)}` : ''}`}
         reason={reason}
       />
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       {/* Security Warning */}

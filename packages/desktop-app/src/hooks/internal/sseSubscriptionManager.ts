@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import { ActiveSessionSnapshot, SessionPausedAction } from '@aglit-ai/types';
+import { ActiveSessionSnapshot, createToolPresentation, SessionPausedAction } from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
@@ -1038,7 +1038,8 @@ class SSESubscriptionManager {
         })();
         if (eventType === 'tool_start') {
           const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
-          const { toolArgs, toolMeta } = resolvedToolData ?? resolveToolData(toolPayload);
+          const { toolData, toolArgs, toolMeta, toolName, executionId } =
+            resolvedToolData ?? resolveToolData(toolPayload);
           const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
           const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
           const approvalStatus =
@@ -1053,7 +1054,59 @@ class SSESubscriptionManager {
           if (isPendingApproval) {
             session.hasPendingApproval = true;
             session.messageStreamActive = false;
-            session.pausedAction = null;
+            if (executionId) {
+              const resolvedToolName =
+                typeof toolName === 'string' && toolName.trim().length > 0
+                  ? toolName
+                  : 'tool';
+              const displayNameCandidate =
+                (typeof toolData?.displayName === 'string' && toolData.displayName.trim()) ||
+                (typeof toolMeta?.displayName === 'string' && toolMeta.displayName.trim()) ||
+                resolvedToolName;
+              const resolvedToolIdCandidate =
+                (typeof toolMeta?.resolvedToolId === 'string' && toolMeta.resolvedToolId.trim()) ||
+                (typeof toolMeta?.toolId === 'string' && toolMeta.toolId.trim()) ||
+                resolvedToolName;
+              const appIconCandidate =
+                typeof toolMeta?.appIcon === 'string' ? toolMeta.appIcon : undefined;
+              const appIdCandidate = typeof toolMeta?.appId === 'string' ? toolMeta.appId : undefined;
+              const actionLabelCandidate =
+                typeof toolMeta?.actionLabel === 'string' ? toolMeta.actionLabel : undefined;
+              const reasonCandidate =
+                typeof toolArgs?.x_aglit_ai_tool_reason === 'string'
+                  ? toolArgs.x_aglit_ai_tool_reason
+                  : undefined;
+              const approvalRequestCandidate =
+                typeof toolArgs?.x_aglit_ai_approval_request === 'string'
+                  ? toolArgs.x_aglit_ai_approval_request
+                  : undefined;
+
+              session.pausedAction = {
+                id: executionId,
+                type: 'tool',
+                status: 'pending',
+                createdAt: new Date(),
+                agentId: session.agentId || eventAgentId || 'root-agent',
+                sessionId,
+                tool: {
+                  name: resolvedToolName,
+                  presentation: createToolPresentation({
+                    toolName: resolvedToolName,
+                    resolvedToolId: resolvedToolIdCandidate,
+                    displayName: displayNameCandidate,
+                    actionLabel: actionLabelCandidate,
+                    appIcon: appIconCandidate,
+                    appId: appIdCandidate,
+                  }),
+                  arguments: toolArgs ?? {},
+                  metadata: toolMeta ?? undefined,
+                },
+                ...(reasonCandidate ? { message: reasonCandidate } : {}),
+                ...(approvalRequestCandidate ? { approvalRequest: approvalRequestCandidate } : {}),
+              };
+            } else {
+              session.pausedAction = null;
+            }
             this.clearToolExecutionState(sessionId);
           }
         }

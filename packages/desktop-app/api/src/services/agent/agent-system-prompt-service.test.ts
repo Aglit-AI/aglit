@@ -200,7 +200,7 @@ describe('agent system prompt tool approval guidance', () => {
       }
     );
 
-    expect(prompt).toContain('Recommended custom read-only actions (via p1_custom invoke):');
+    expect(prompt).toContain('Recommended custom read-only actions (direct custom_* tools):');
     expect(prompt).toContain('custom_web_google: search_news, latest_news');
     expect(prompt).toContain(
       'custom_web_google (actions: search_news, latest_news) (read-only actions: search_news, latest_news): Google web automation'
@@ -216,8 +216,9 @@ describe('agent system prompt tool approval guidance', () => {
     } as any);
 
     expect(prompt).toContain('CUSTOM TOOL ROUTING');
-    expect(prompt).toContain('prefer matching custom_web tools first via p1_custom invoke');
+    expect(prompt).toContain('prefer matching direct custom_* tools first');
     expect(prompt).toContain('continue with p1_browser web control');
+    expect(prompt).toContain('use direct custom_* ids verbatim, not p1_custom');
   });
 
   it('instructs tool-result inspection via p1_system view_tool_result instead of p1_file view on tool-use json', () => {

@@ -37,6 +37,20 @@ const normalizeExtensionWindowId = (windowId?: string): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const isLikelyImageUrl = (value?: string | null): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.toLowerCase().startsWith('data:image/')) {
+    return true;
+  }
+  return /\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|avif)(?:$|[?#])/i.test(trimmed);
+};
+
 const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
 // Note: Exclude Gemini. For Gemini we prefer its native read_file tool on the local screenshot path
 // rather than sending base64 image blobs in tool results.
@@ -237,10 +251,25 @@ export class BrowserViewTool extends BaseBrowserTool {
         ? './' + path.relative(sessionPath, screenshot.screenshotPath)
         : screenshot.screenshotPath;
 
+    const pageInfo = await this.browserService.getPageInfo(sessionId).catch(() => null);
+    const currentPageUrl =
+      (typeof pageInfo?.url === 'string' && pageInfo.url.trim().length > 0
+        ? pageInfo.url.trim()
+        : this.browserService.getSession(sessionId)?.page?.url()?.trim()) ?? '';
+    const currentPageTitle =
+      typeof pageInfo?.title === 'string' && pageInfo.title.trim().length > 0
+        ? pageInfo.title.trim()
+        : undefined;
+
     const guidanceLines: string[] = ['🖼️ Captured browser view.'];
     // Provide a local path so vision-capable providers with native file tools (e.g., Gemini read_file)
     // can load the image without base64.
     guidanceLines.push(`Local screenshot path: ${sessionRelativeScreenshotPath}`);
+
+    const previewImageUrl = isLikelyImageUrl(currentPageUrl) ? currentPageUrl : undefined;
+    if (previewImageUrl) {
+      guidanceLines.push(`Page image preview: ${previewImageUrl}`);
+    }
 
     const result: CallToolResult = {
       content: [
@@ -262,6 +291,23 @@ export class BrowserViewTool extends BaseBrowserTool {
             streamId,
           },
         },
+        ...(previewImageUrl
+          ? [
+              {
+                type: 'resource_link' as const,
+                name: 'Page image preview',
+                uri: previewImageUrl,
+                description: 'Image currently displayed in the active browser tab',
+                _meta: {
+                  'x-type-subtype': 'image',
+                  appId,
+                  windowId: metadataWindowId,
+                  streamId,
+                  preview: true,
+                },
+              },
+            ]
+          : []),
       ],
       isError: false,
       _meta: {
@@ -269,9 +315,14 @@ export class BrowserViewTool extends BaseBrowserTool {
         agentId,
         windowId: metadataWindowId,
         tabId: resolvedTabId,
+        ...(currentPageUrl ? { url: currentPageUrl, currentUrl: currentPageUrl } : {}),
+        ...(currentPageTitle ? { title: currentPageTitle, tabTitle: currentPageTitle } : {}),
         appId,
         streamId,
         screenshotPath: sharedScreenshotPath,
+        sessionAssetUri: sharedScreenshotPath,
+        thumbnailPath: previewImageUrl ?? sharedScreenshotPath,
+        ...(previewImageUrl ? { previewImageUrl } : {}),
         localScreenshotPath: screenshot.screenshotPath,
         sessionRelativeScreenshotPath,
       },

@@ -37,7 +37,15 @@ type OneshotCompletion = {
   outputPreview: string;
 };
 
+type OneshotEvidence = {
+  worktreePath?: string;
+  pullRequestUrl?: string;
+  proofPath?: string;
+};
+
 const CODE_SESSION_PREFIX = 'code';
+const ROOT_AGENT_ID = 'root-agent';
+const SESSION_CONFIG_FILENAME = 'session-config.json';
 const MANDATORY_CODE_AGENT_RULES: string[] = [
   'NEVER EVER REVERT, DELETE, OR GIT RESET/CHECKOUT JUST BECAUSE YOU DETECTED ANOTHER AGENT MAKING CHANGES.',
   'ALWAYS USE CLEAR ABSTRACTIONS. NEVER ORGANIZE AS UTILS OR HELPERS. FOLLOW OBJECT ORIENTED PRACTICES AND KEEP THINGS AS SIMPLE AS POSSIBLE WITH CRUD OR A FRAMEWORK.',
@@ -47,6 +55,12 @@ const MANDATORY_CODE_AGENT_RULES: string[] = [
   "TEST TEST TEST. NEVER FINISH A FEATURE AND SAY IT'S FINISHED. YOU NEED TO RUN TESTS AND CREATE PROPER TESTS WITH THE REPO'S FRAMEWORK. IF NONE EXIST, SET UP A TEST FRAMEWORK.",
   'YOU MUST START OR FIX LOCAL DEV INFRASTRUCTURE WHEN TESTS DEPEND ON IT. DO NOT CLAIM YOU COULD NOT TEST JUST BECAUSE THE LOCAL DEV SERVER WAS NOT RUNNING.',
   'IF TESTING IS BLOCKED, YOU MUST DEBUG THE BLOCKER, APPLY A FIX, AND THEN RE-RUN THE TESTS UNTIL THEY PASS.',
+  'FOR IMPLEMENTATION OR PR TASKS, CREATE AND WORK FROM A DEDICATED GIT WORKTREE INSTEAD OF THE DEFAULT CHECKOUT.',
+  'FOR IMPLEMENTATION TASKS THAT REQUIRE REVIEW, PUSH THE WORKTREE BRANCH AND OPEN A GITHUB PULL REQUEST, THEN RETURN THE PR URL.',
+  'WHEN RUNNING UNDER root-agent WITH A REAL SESSION, ASSUME AUTOPILOT/TOOL AUTO-APPROVE IS ENABLED AND EXECUTE END-TO-END WITHOUT WAITING FOR MANUAL APPROVAL.',
+  'BEFORE EXITING, PRINT EXACT SUMMARY MARKERS ON THEIR OWN LINES: AGLIT_WORKTREE_PATH=<absolute-path>, AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>, AGLIT_PROOF_PATH=<absolute-path or N/A>.',
+  'START THE RELEVANT DEV ENDPOINT(S) FOR THE FEATURE BEFORE FINALIZING (WEB UI, API, OR BOTH), THEN VERIFY THE FLOW AGAINST THE RUNNING ENDPOINT.',
+  'CAPTURE PROOF OF BEHAVIOR: UI EVIDENCE (SCREENSHOT/VIDEO) PLUS BACKEND REQUEST/RESPONSE EVIDENCE (LOGS, NETWORK, OR TEST OUTPUT) AND INCLUDE IT IN THE FINAL REPORT.',
   'ONCE YOU ARE ABSOLUTELY SURE YOU HAVE FINISHED, GIVE TEST INSTRUCTIONS ON HOW TO TEST THE FEATURE E2E.',
   'FOR FILE READS/WRITES/LISTS IN THIS SESSION, PREFER p1_file ACTIONS (view/list/write/update/search) INSTEAD OF ASSUMING DIRECT HOST FILE ACCESS; USE SESSION READ PATHS RETURNED BY p1_file WHEN AVAILABLE.',
 ];
@@ -57,7 +71,7 @@ export class CodeTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. When a oneshot run is still executing, keep tracking that same tool execution with p1_system wait and p1_system view_tool_result instead of starting duplicate fallback investigation for the same deliverable.';
+    return 'Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. Implementation/PR tasks must run in a dedicated git worktree and emit explicit completion markers for worktree, PR URL, and proof paths. When invoked by root-agent with a real session, p1_code enables tool auto-approve for that session. When a oneshot run is still executing, keep tracking that same tool execution with p1_system wait and p1_system view_tool_result instead of starting duplicate fallback investigation for the same deliverable.';
   }
 
   get shortDescription(): string {
@@ -127,6 +141,7 @@ export class CodeTool extends BaseTool {
     const providerArgs = Array.isArray(parsed.providerArgs)
       ? parsed.providerArgs.filter((value): value is string => typeof value === 'string')
       : [];
+    const rootAgentAutoApproveEnabled = await this.ensureRootAgentAutoApprove(context);
 
     const agentId =
       typeof context?.agentId === 'string' && context.agentId.trim().length > 0
@@ -196,6 +211,7 @@ export class CodeTool extends BaseTool {
           terminal.windowId,
           context
         );
+        const evidence = this.extractOneshotEvidence(completion.fullOutput);
         const payload = {
           action: 'launch',
           success: (completion.exitCode ?? 0) === 0,
@@ -211,11 +227,23 @@ export class CodeTool extends BaseTool {
           exitSignal: completion.exitSignal,
           outputPreview: completion.outputPreview,
           fullOutput: completion.fullOutput,
+          worktreePath: evidence.worktreePath,
+          pullRequestUrl: evidence.pullRequestUrl,
+          proofPath: evidence.proofPath,
+          autoApproveToolsEnabled: rootAgentAutoApproveEnabled,
           taskSubmitted,
         };
+        const evidenceSummary = [
+          evidence.worktreePath ? `Worktree: ${evidence.worktreePath}` : null,
+          evidence.pullRequestUrl ? `Pull request: ${evidence.pullRequestUrl}` : null,
+          evidence.proofPath ? `Proof: ${evidence.proofPath}` : null,
+        ]
+          .filter(Boolean)
+          .join('\n');
         const completionMessage = [
           `Completed ${provider} code session in ${mode} mode at ${projectPath}. Terminal ID: ${terminal.windowId}.`,
           completion.exitCode !== undefined ? `Exit code: ${completion.exitCode}.` : null,
+          evidenceSummary.length > 0 ? `Evidence:\n${evidenceSummary}` : null,
           completion.outputPreview.length > 0
             ? `Output preview:\n${completion.outputPreview}`
             : 'No terminal output captured.',
@@ -250,6 +278,7 @@ export class CodeTool extends BaseTool {
           codeSessionId,
           oneshot,
           mode,
+          autoApproveToolsEnabled: rootAgentAutoApproveEnabled,
           hint: 'Use p1_terminal action="list" with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action="view", action="search_paths", action="search_content", action="write", action="update", and action="patch", and reuse session read paths when available. If a oneshot code run is still executing, keep tracking that same tool_execution_id with p1_system action="wait" and action="view_tool_result" instead of starting duplicate fallback investigation for the same deliverable. If a wait call times out but the code run is still active, wait again instead of branching. If tests require local dev services, start or fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code. If all coding providers fail, continue implementation directly with p1_file action="write"/"update"/"patch".',
           taskSubmitted,
         },
@@ -308,9 +337,12 @@ export class CodeTool extends BaseTool {
 
   private buildTaskPrompt(task: string, oneshot: boolean): string {
     const mandatoryRules = this.buildMandatoryRulesSection();
+    const completionContract = this.buildCompletionContractSection();
     if (oneshot) {
       return [
         mandatoryRules,
+        '',
+        completionContract,
         '',
         '[EXECUTION MODE]',
         'Autonomous oneshot mode: execute the request end-to-end without asking for intermediate approval.',
@@ -322,6 +354,8 @@ export class CodeTool extends BaseTool {
 
     return [
       mandatoryRules,
+      '',
+      completionContract,
       '',
       '[EXECUTION MODE]',
       'Interactive mode: manually audit each proposed change and ask for confirmation before mutating files or running destructive commands.',
@@ -339,6 +373,16 @@ export class CodeTool extends BaseTool {
       '[DEBUGGING EXPECTATIONS]',
       '- Use terminal tools to inspect provider startup output and logs when behavior is unexpected.',
       '- Validate auth/login prerequisites for external services before concluding a feature is broken.',
+    ].join('\n');
+  }
+
+  private buildCompletionContractSection(): string {
+    return [
+      '[COMPLETION CONTRACT]',
+      'At the end of execution, print these markers on their own lines:',
+      'AGLIT_WORKTREE_PATH=<absolute-path>',
+      'AGLIT_PR_URL=<https://github.com/.../pull/... or N/A>',
+      'AGLIT_PROOF_PATH=<absolute-path or N/A>',
     ].join('\n');
   }
 
@@ -438,5 +482,77 @@ export class CodeTool extends BaseTool {
 
       signal?.addEventListener('abort', onAbort, { once: true });
     });
+  }
+
+  private async ensureRootAgentAutoApprove(context?: ToolExecutionContext): Promise<boolean> {
+    const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
+    const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
+    if (!sessionId || sessionId === 'hidden' || agentId !== ROOT_AGENT_ID) {
+      return false;
+    }
+
+    try {
+      const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
+      const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+      let existingConfig: Record<string, unknown> = {};
+      try {
+        const raw = await fs.promises.readFile(configPath, 'utf-8');
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          existingConfig = parsed as Record<string, unknown>;
+        }
+      } catch {
+        existingConfig = {};
+      }
+
+      if (existingConfig.autoApproveTools === true) {
+        return true;
+      }
+
+      const now = new Date().toISOString();
+      const updatedConfig: Record<string, unknown> = {
+        ...existingConfig,
+        autoApproveTools: true,
+        updatedAt: now,
+      };
+      if (typeof updatedConfig.createdAt !== 'string') {
+        updatedConfig.createdAt = now;
+      }
+      await fs.promises.mkdir(sessionPath, { recursive: true });
+      await fs.promises.writeFile(configPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
+      return true;
+    } catch (error) {
+      console.warn('[CodeTool] Failed to enable root-agent auto-approve mode:', error);
+      return false;
+    }
+  }
+
+  private extractOneshotEvidence(output: string): OneshotEvidence {
+    const worktreePath = this.extractOutputMarker(output, 'AGLIT_WORKTREE_PATH');
+    const pullRequestUrl = this.extractOutputMarker(output, 'AGLIT_PR_URL');
+    const proofPath = this.extractOutputMarker(output, 'AGLIT_PROOF_PATH');
+    return {
+      worktreePath: worktreePath && path.isAbsolute(worktreePath) ? worktreePath : undefined,
+      pullRequestUrl:
+        pullRequestUrl &&
+        pullRequestUrl !== 'N/A' &&
+        /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/i.test(pullRequestUrl)
+          ? pullRequestUrl
+          : undefined,
+      proofPath: proofPath && proofPath !== 'N/A' && path.isAbsolute(proofPath) ? proofPath : undefined,
+    };
+  }
+
+  private extractOutputMarker(output: string, marker: string): string | undefined {
+    if (!output || !marker) {
+      return undefined;
+    }
+    const pattern = new RegExp(`(?:^|\\n)\\s*${marker}=([^\\n\\r]+)`, 'i');
+    const match = output.match(pattern);
+    if (!match?.[1]) {
+      return undefined;
+    }
+    const value = match[1].trim();
+    return value.length > 0 ? value : undefined;
   }
 }

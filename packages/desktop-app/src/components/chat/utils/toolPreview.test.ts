@@ -11,6 +11,8 @@ jest.mock('@aglit-ai/types', () => ({
 jest.mock('../../../stores/liveStreamStore', () => ({
   deriveStreamTargetHints: jest.fn(() => ({ streamId: null })),
   findStreamForToolPreview: jest.fn(() => null),
+  hasUniqueStreamTargetTuple: jest.fn(() => false),
+  streamMatchesTargetTuple: jest.fn(() => true),
 }));
 
 import { computeClickOverlay, resolveToolPreviewFrame } from './toolPreview';
@@ -162,5 +164,67 @@ describe('resolveToolPreviewFrame', () => {
 
     expect(result.stream?.streamId).toBe('browser-stream-right');
     expect(result.frame?.path).toBe(path.join(os.tmpdir(), 'right.png'));
+  });
+
+  it('prefers metadata image preview frame for browser view actions', () => {
+    const streamScreenshotPath = path.join(os.tmpdir(), 'browser-view-stream.png');
+    const previewImageUrl = 'https://images.example.com/preview.png';
+    const stream = {
+      streamId: 'browser-stream-view',
+      appId: 'com.google.Chrome',
+      windowId: 'window:1',
+      tabId: 'tab:12',
+      updatedAt: 300,
+      timestamp: 300,
+      status: 'running',
+      frames: [{ type: 'visual', path: streamScreenshotPath, timestamp: 300 }],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_browser_view',
+      args: {
+        streamId: 'browser-stream-view',
+      },
+      metadata: {
+        action: 'view',
+        previewImageUrl,
+        thumbnailPath: previewImageUrl,
+      },
+      streams: [stream],
+    });
+
+    expect(result.stream).toBeNull();
+    expect(result.streamId).toBe('browser-stream-view');
+    expect(result.frame?.path).toBe(previewImageUrl);
+  });
+
+  it('prefers metadata icon over stream icon for browser actions', () => {
+    const stream = {
+      streamId: 'browser-stream-icon',
+      appId: 'com.google.Chrome',
+      appIcon: 'browser-icon',
+      windowId: 'window:12',
+      tabId: 'tab:99',
+      updatedAt: 300,
+      timestamp: 300,
+      status: 'running',
+      frames: [{ type: 'visual', path: path.join(os.tmpdir(), 'browser-icon.png'), timestamp: 300 }],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_browser_click',
+      args: {
+        streamId: 'browser-stream-icon',
+      },
+      metadata: {
+        action: 'click',
+        tabId: '99',
+        appIcon: 'website-favicon',
+      },
+      streams: [stream],
+    });
+
+    expect(result.stream?.streamId).toBe('browser-stream-icon');
+    expect(result.streamIcon).toBe('website-favicon');
   });
 });

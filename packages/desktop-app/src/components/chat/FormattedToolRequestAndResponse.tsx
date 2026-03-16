@@ -80,6 +80,7 @@ import {
   CloseTerminalProfileResourcesResponse,
   CloseTerminalRequest,
   CloseTerminalResponse,
+  CodeLaunchRequest,
   CompareAgentVersionsRequest,
   CompareAgentVersionsResponse,
   ContactsRequest,
@@ -344,6 +345,17 @@ const renderFallbackGrid = (
   );
 };
 
+const toTrimmedString = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+};
+
 const resolveAppIdFromArgs = (
   args: Record<string, unknown> | undefined | null
 ): string | undefined => {
@@ -555,12 +567,70 @@ function FormattedToolRequestAndResponseComponent({
     ? null
     : (previewResolution?.streamId ?? previewStream?.streamId ?? null);
   const previewStreamSessionId = hideStreamPreview ? null : (previewStream?.sessionId ?? null);
+  const isBrowserToolPreview = normalizedToolId.startsWith('p1_browser');
+  const previewWebsiteName = useMemo(() => {
+    const displayName = toTrimmedString(previewMeta?.displayName);
+    if (displayName && displayName.toLowerCase() !== 'browser') {
+      return displayName;
+    }
+    return toTrimmedString(previewMeta?.website);
+  }, [previewMeta?.displayName, previewMeta?.website]);
+  const previewTabTitle = useMemo(() => {
+    const candidates = [
+      previewStream?.tabName,
+      previewMeta?.tabName,
+      previewStream?.windowName,
+      previewMeta?.windowName,
+      previewMeta?.title,
+    ];
+    for (const candidate of candidates) {
+      const trimmed = toTrimmedString(candidate);
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    return null;
+  }, [
+    previewMeta?.tabName,
+    previewMeta?.title,
+    previewMeta?.windowName,
+    previewStream?.tabName,
+    previewStream?.windowName,
+  ]);
+  const hasTabScopedPreview = Boolean(
+    previewStream?.tabId ||
+      previewMeta?.tabId ||
+      previewMeta?.targetTabId ||
+      previewStream?.tabName ||
+      previewMeta?.tabName
+  );
   const previewStreamLabel = hideStreamPreview
     ? null
-    : previewStream
-      ? deriveStreamTitle(previewStream.appName, previewStream.windowName)
-      : (previewResolution?.metadataLabel ?? null);
-  const previewStreamIcon = hideStreamPreview ? null : (previewResolution?.streamIcon ?? null);
+    : (() => {
+        if (isBrowserToolPreview && hasTabScopedPreview) {
+          const primaryLabel =
+            previewWebsiteName ??
+            toTrimmedString(previewMeta?.displayName) ??
+            toTrimmedString(previewStream?.appName) ??
+            'Browser';
+          if (
+            previewTabTitle &&
+            previewTabTitle.toLowerCase() !== primaryLabel.toLowerCase()
+          ) {
+            return `${primaryLabel}\n${previewTabTitle}`;
+          }
+          return primaryLabel;
+        }
+        if (previewStream) {
+          return deriveStreamTitle(previewStream.appName, previewStream.windowName, previewStream.tabName);
+        }
+        return previewResolution?.metadataLabel ?? null;
+      })();
+  const previewStreamIcon = hideStreamPreview
+    ? null
+    : isBrowserToolPreview && hasTabScopedPreview
+      ? toTrimmedString(previewMeta?.appIcon) ?? previewResolution?.streamIcon ?? null
+      : (previewResolution?.streamIcon ?? null);
 
   // Standard field names - all tools should use these
   const filePath = args.file_path as string | undefined;
@@ -1435,6 +1505,25 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <UpdateSystemRequest args={args} />;
+        case 'update_home_background':
+          if (showResponse) {
+            return (
+              <UpdateSystemResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return (
+            <UpdateSystemRequest
+              args={args}
+              _meta={previewMeta}
+              agentId={executionAgentId}
+              sessionId={executionSessionId}
+            />
+          );
         case 'create_api_key':
           if (showResponse) {
             return (
@@ -2105,6 +2194,14 @@ function FormattedToolRequestAndResponseComponent({
       }
       // For send_message/send_messages, use BaseToolPreview
       return null;
+    }
+
+    // Code tool
+    case 'p1_code': {
+      if (showResponse) {
+        return fallbackResponse;
+      }
+      return <CodeLaunchRequest args={args} />;
     }
 
     // System - Task (unified: create, update, delete, clone, list, get)

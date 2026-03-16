@@ -2799,42 +2799,36 @@ export const SettingsDialog = memo(function SettingsDialog({
         );
       case 'developer-mode':
         return (
-          <div className="rounded-xl border border-amber-500/25 bg-amber-500/6 p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
-                  <FlaskConical size={18} className="text-amber-300" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-amber-100">
-                    {t('settings.developerMode')}
-                  </p>
-                  <p className="mt-1 text-[11px] leading-5 text-amber-200/80">
-                    {t('settings.developerModeDescription')}
-                  </p>
-                  <p className="mt-2 text-[11px] leading-5 text-amber-200/70">
-                    {t('settings.developerModeHint')}
-                  </p>
-                </div>
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <FlaskConical size={18} className="text-amber-300" />
               </div>
-              <button
-                type="button"
-                aria-pressed={developerModeEnabled}
-                onClick={() => {
-                  const nextValue = !developerModeEnabled;
-                  void setDeveloperModeEnabled(nextValue);
-                }}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                  developerModeEnabled ? 'bg-amber-500' : 'bg-slate-600/60'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    developerModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{t('settings.developerMode')}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settings.developerModeDescription')}
+                </p>
+                <p className="mt-2 text-[11px] leading-5 text-slate-500">
+                  {t('settings.developerModeHint')}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                const nextValue = !developerModeEnabled;
+                void setDeveloperModeEnabled(nextValue);
+              }}
+              className={`mt-5 w-full rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                developerModeEnabled
+                  ? 'border-amber-500/30 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                  : 'border-slate-600/40 bg-slate-700/50 text-slate-100 hover:bg-slate-700/70'
+              }`}
+            >
+              {developerModeEnabled ? t('common.action.disable') : t('common.action.enable')}{' '}
+              {t('settings.developerMode')}
+            </button>
           </div>
         );
       case 'developer-stt-debugging':

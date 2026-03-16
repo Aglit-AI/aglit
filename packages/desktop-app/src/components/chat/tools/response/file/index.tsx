@@ -17,18 +17,20 @@ import {
 } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { Model3DPreview } from './Model3DPreview';
 
 function formatPath(path: string | undefined): string {
-  if (!path) return '';
-  const parts = path.split('/');
+  const redactedPath = redactSessionPathForDisplay(path);
+  if (!redactedPath) return '';
+  const parts = redactedPath.split('/');
   if (parts.length > 4) {
     return '.../' + parts.slice(-3).join('/');
   }
-  return path;
+  return redactedPath;
 }
 
 function extractContentText(content: unknown): string | null {
@@ -85,6 +87,7 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
   const contentItems = output?.contentItems ?? output?.content;
   const contentText = extractContentText(contentItems);
   const filePath = output?.filePath || metaFilePath || argsPath;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const content = output?.content ?? contentText;
   const totalLines = output?.totalLines;
   const isTruncated = output?.isTruncated;
@@ -109,8 +112,8 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
       >
         {hasError ? <XCircle size={12} /> : <Eye size={12} />}
         <span className="font-medium text-xs">
-          {filePath
-            ? t('toolResponse.fileViewPath', { path: formatPath(filePath) })
+          {displayFilePath
+            ? t('toolResponse.fileViewPath', { path: formatPath(displayFilePath) })
             : t('toolResponse.fileView')}
         </span>
       </div>
@@ -151,6 +154,7 @@ export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolRes
   const contentText = extractContentText(contentItems);
   const rawIsError = (output as { isError?: boolean } | null)?.isError;
   const filePath = output?.filePath || metaFilePath || argsPath;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   const bytesWritten = output?.bytesWritten;
@@ -164,9 +168,9 @@ export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolRes
           {success ? t('toolResponse.fileWritten') : t('toolResponse.writeFailed')}
         </span>
       </div>
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       <KeyValueGrid rows={[{ label: t('toolResponse.labels.bytes'), value: bytesWritten }]} />
@@ -198,6 +202,7 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
   const contentText = extractContentText(contentItems);
   const rawIsError = (output as { isError?: boolean } | null)?.isError;
   const filePath = output?.filePath || metaFilePath || argsPath;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const diff = output?.diff;
   const linesModified = output?.linesModified;
   const hasError = output?.success === false || rawIsError === true || isError;
@@ -223,9 +228,9 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
           {success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
         </span>
       </div>
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       <KeyValueGrid rows={[{ label: t('toolResponse.labels.lines'), value: linesModified }]} />
@@ -256,6 +261,7 @@ export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolRe
   const contentText = extractContentText(contentItems);
   const rawIsError = (output as { isError?: boolean } | null)?.isError;
   const filePath = output?.filePath || metaFilePath || argsPath;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   return (
@@ -268,9 +274,9 @@ export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolRe
           {success ? t('toolResponse.fileDeleted') : t('toolResponse.deleteFailed')}
         </span>
       </div>
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       {contentText && (
@@ -334,7 +340,7 @@ export const FileImageAnalyzeResponse = memo(
               {t('toolRequest.labels.query')}
             </div>
             <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[11px] text-slate-200">
-              {query}
+              {redactSessionPathsInText(query)}
             </div>
           </div>
         )}
@@ -410,7 +416,11 @@ export const FileImageToTextResponse = memo(
         <KeyValueGrid
           rows={[
             { label: t('toolResponse.labels.elements'), value: elementCount ?? elements?.length },
-            { label: t('toolResponse.labels.index'), value: indexUri || indexPath, mono: true },
+            {
+              label: t('toolResponse.labels.index'),
+              value: redactSessionPathForDisplay(indexUri || indexPath),
+              mono: true,
+            },
           ]}
         />
         {text && (
@@ -446,6 +456,8 @@ export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: Tool
   const contentText = extractContentText(contentItems);
   const rawIsError = (output as { isError?: boolean } | null)?.isError;
   const annotatedAssetPath = output?.annotatedAssetPath;
+  const displayArgsPath = redactSessionPathForDisplay(argsPath);
+  const displayAnnotatedAssetPath = redactSessionPathForDisplay(annotatedAssetPath);
   const annotationCount = output?.annotationCount;
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
@@ -459,9 +471,9 @@ export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: Tool
           {success ? t('toolResponse.assetAnnotated') : t('toolResponse.annotationFailed')}
         </span>
       </div>
-      {argsPath && (
+      {displayArgsPath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {argsPath}
+          {displayArgsPath}
         </div>
       )}
       {label && (
@@ -472,7 +484,7 @@ export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: Tool
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.count'), value: annotationCount },
-          { label: t('toolResponse.labels.output'), value: annotatedAssetPath, mono: true },
+          { label: t('toolResponse.labels.output'), value: displayAnnotatedAssetPath, mono: true },
           { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
         ]}
       />
@@ -501,6 +513,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
   const matches = output?.matches;
   const matchCount = output?.matchCount;
   const searchPath = output?.searchPath || argsPath;
+  const displaySearchPath = redactSessionPathForDisplay(searchPath);
   const searchMode = output?.searchMode;
   const contentItems = (output as { content?: unknown[] } | null)?.content;
   const contentText = extractContentText(contentItems);
@@ -508,7 +521,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   const isPathSearch = action === 'search_paths' || searchMode === 'file';
-  const displayMatches = matches || contentText;
+  const displayMatches = redactSessionPathsInText(matches || contentText);
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
       <div className={`flex items-center gap-1.5 ${success ? 'text-slate-200' : 'text-rose-300'}`}>
@@ -527,9 +540,9 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
           {success ? t('toolResponse.searchResults') : t('toolResponse.searchFailed')}
         </span>
       </div>
-      {searchPath && (
+      {displaySearchPath && (
         <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {searchPath}
+          {displaySearchPath}
         </div>
       )}
       <KeyValueGrid
@@ -566,6 +579,7 @@ export const FileOpenResponse = memo(({ args, isError, result, _meta }: ToolResp
   const contentText = extractContentText(contentItems);
   const rawIsError = (output as { isError?: boolean } | null)?.isError;
   const filePath = output?.filePath || metaFilePath || argsPath;
+  const displayFilePath = redactSessionPathForDisplay(filePath);
   const openedWith = output?.openedWith;
   const extension = output?.extension;
   const hasError = output?.success === false || rawIsError === true || isError;
@@ -580,9 +594,9 @@ export const FileOpenResponse = memo(({ args, isError, result, _meta }: ToolResp
           {success ? t('toolResponse.fileOpened') : t('toolResponse.openFailed')}
         </span>
       </div>
-      {filePath && (
+      {displayFilePath && (
         <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {filePath}
+          {displayFilePath}
         </div>
       )}
       <KeyValueGrid

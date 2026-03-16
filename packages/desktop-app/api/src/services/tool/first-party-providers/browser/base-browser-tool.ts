@@ -87,6 +87,24 @@ const BROWSER_WEBSITE_ACTIONS = new Set([
   'execute_javascript',
   'view',
   'view_logs',
+  'view_assets',
+  'select_file',
+  'download_file',
+  'check_download_progress',
+]);
+
+const BROWSER_TAB_TARGETED_ACTIONS = new Set([
+  'switch_tab',
+  'close_tab',
+  'click',
+  'type',
+  'type_text',
+  'scroll',
+  'query_dom',
+  'execute_javascript',
+  'view',
+  'view_logs',
+  'view_assets',
   'select_file',
   'download_file',
   'check_download_progress',
@@ -156,7 +174,7 @@ const formatWebsiteDisplayName = (token: string): string => {
 
 const resolveWebsiteContextFromUrl = (
   value: string
-): { host: string; displayName: string; appIcon: string } | null => {
+): { host: string; displayName: string } | null => {
   const host = resolveWebsiteHostFromUrl(value);
   if (!host) {
     return null;
@@ -166,7 +184,6 @@ const resolveWebsiteContextFromUrl = (
   return {
     host,
     displayName,
-    appIcon: `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${host}`)}`,
   };
 };
 
@@ -199,6 +216,49 @@ const resolveWebsiteActionLabel = (actionType: string, websiteName: string): str
       ? 'to'
       : 'in';
   return `${actionLabel} ${preposition} ${websiteName}`;
+};
+
+const resolveWebsiteFaviconUrl = (host: string): string =>
+  `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${host}`)}`;
+
+const resolveBrowserTypeFromAppId = (
+  appId: string | undefined
+): 'chrome' | 'safari' | 'firefox' | 'edge' | null => {
+  if (!appId) {
+    return null;
+  }
+  const normalized = appId.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized.includes('safari')) {
+    return 'safari';
+  }
+  if (normalized.includes('firefox')) {
+    return 'firefox';
+  }
+  if (normalized.includes('edge')) {
+    return 'edge';
+  }
+  if (normalized.includes('chrome')) {
+    return 'chrome';
+  }
+  return null;
+};
+
+const resolveBrowserIconFallback = (
+  browserType: 'chrome' | 'safari' | 'firefox' | 'edge' | null
+): string | undefined => {
+  if (!browserType) {
+    return undefined;
+  }
+  const websiteByBrowserType: Record<'chrome' | 'safari' | 'firefox' | 'edge', string> = {
+    chrome: 'https://www.google.com/chrome',
+    safari: 'https://www.apple.com/safari',
+    firefox: 'https://www.mozilla.org/firefox',
+    edge: 'https://www.microsoft.com/edge',
+  };
+  return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(websiteByBrowserType[browserType])}`;
 };
 
 /**
@@ -1029,14 +1089,9 @@ export abstract class BaseBrowserTool extends BaseTool {
           : typeof rawArgsWindowId === 'number'
             ? String(rawArgsWindowId)
             : undefined);
-
-      if (!windowId) {
-        console.warn(
-          '[BaseBrowserTool] Skipping stream annotation due to missing windowId in result._meta'
-        );
-        return result;
-      }
-      const isElectronAutomationTarget = isElectronAutomationWindowId(windowId);
+      const isElectronAutomationTarget = windowId
+        ? isElectronAutomationWindowId(windowId)
+        : false;
 
       // Note: We no longer gate on activeSession/hasDesktopSession - always annotate
       // The session check was too strict and prevented valid stream annotations
@@ -1055,7 +1110,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         _meta: {
           ...baseMeta,
           action: actionType,
-          windowId,
+          ...(windowId ? { windowId } : {}),
           toolReason,
           displayName: context?.displayName,
           toolId: context?.toolId || this.id,
@@ -1094,24 +1149,6 @@ export abstract class BaseBrowserTool extends BaseTool {
           metaRecord.url = resolvedUrl;
         }
       }
-      if (websiteContext) {
-        if (!annotatedResult.metadata || typeof annotatedResult.metadata !== 'object') {
-          annotatedResult.metadata = {};
-        }
-        const metadataRecord = annotatedResult.metadata as Record<string, unknown>;
-        const metaRecord = annotatedResult._meta as Record<string, unknown>;
-        const websiteActionLabel = resolveWebsiteActionLabel(
-          normalizedActionType,
-          websiteContext.displayName
-        );
-        metadataRecord.displayName = websiteContext.displayName;
-        metadataRecord.actionLabel = websiteActionLabel;
-        metadataRecord.appIcon = websiteContext.appIcon;
-        metaRecord.displayName = websiteContext.displayName;
-        metaRecord.actionLabel = websiteActionLabel;
-        metaRecord.appIcon = websiteContext.appIcon;
-      }
-
       // Use chatSessionId for stream operations to stay consistent with OSA stream persistence
       const chatSessionId = context?.sessionId;
       const effectiveSessionId = chatSessionId || sessionId;
@@ -1126,7 +1163,8 @@ export abstract class BaseBrowserTool extends BaseTool {
       const requestedTabId = this.getTabId(args, context, {
         includeWindowFallback: false,
       });
-      const normalizedExtensionWindowId = isExtensionSession ? windowId.trim() : windowId;
+      const normalizedExtensionWindowId =
+        isExtensionSession && typeof windowId === 'string' ? windowId.trim() : windowId;
       const normalizeIdentifier = (value: unknown): string | undefined => {
         if (typeof value === 'number' && Number.isFinite(value)) {
           return String(Math.trunc(value));
@@ -1145,13 +1183,14 @@ export abstract class BaseBrowserTool extends BaseTool {
         normalizeIdentifier(meta?.targetTabId) ??
         normalizeIdentifier(meta?.tabId) ??
         normalizeIdentifier(metaResult?.tabId);
-      const extensionStreamWindowId = isExtensionSession
-        ? this.browserService.resolveExtensionStreamWindowId(
-            sessionId,
-            normalizedExtensionWindowId,
-            requestedTabId
-          )
-        : undefined;
+      const extensionStreamWindowId =
+        isExtensionSession && normalizedExtensionWindowId
+          ? this.browserService.resolveExtensionStreamWindowId(
+              sessionId,
+              normalizedExtensionWindowId,
+              requestedTabId
+            )
+          : undefined;
       const metadataWindowId = extensionStreamWindowId ?? normalizedExtensionWindowId;
       const requestedTabIdString =
         requestedTabId !== undefined ? String(Math.trunc(requestedTabId)) : undefined;
@@ -1194,6 +1233,53 @@ export abstract class BaseBrowserTool extends BaseTool {
       if (!appId && electronIdentity.appId) {
         appId = electronIdentity.appId;
       }
+      if (!appId && !isElectronAutomationTarget) {
+        const sessionInfo = this.browserService.getSessionInfo(sessionId);
+        const browserTypeValue =
+          (typeof sessionInfo?.browserType === 'string' ? sessionInfo.browserType : undefined) ??
+          (typeof args?.browserType === 'string' ? args.browserType : undefined);
+        const normalizedBrowserType =
+          typeof browserTypeValue === 'string' ? browserTypeValue.trim().toLowerCase() : '';
+        if (normalizedBrowserType === 'safari') {
+          appId = this.browserService.getExtensionAppId('safari');
+        } else if (normalizedBrowserType === 'edge') {
+          appId = 'com.microsoft.edgemac';
+        } else if (normalizedBrowserType === 'firefox') {
+          appId = 'org.mozilla.firefox';
+        } else {
+          appId = this.browserService.getExtensionAppId('chrome');
+        }
+      }
+
+      if (!annotatedResult.metadata || typeof annotatedResult.metadata !== 'object') {
+        annotatedResult.metadata = {};
+      }
+      const metadataRecord = annotatedResult.metadata as Record<string, unknown>;
+      const metaRecord = annotatedResult._meta as Record<string, unknown>;
+      const isTabTargetedAction = Boolean(metadataTabId);
+      const useWebsiteIdentity =
+        Boolean(websiteContext) &&
+        (isTabTargetedAction ||
+          BROWSER_TAB_TARGETED_ACTIONS.has(normalizedActionType) ||
+          normalizedActionType === 'open_tab');
+      if (websiteContext && useWebsiteIdentity) {
+        const websiteActionLabel = resolveWebsiteActionLabel(
+          normalizedActionType,
+          websiteContext.displayName
+        );
+        metadataRecord.displayName = websiteContext.displayName;
+        metadataRecord.actionLabel = websiteActionLabel;
+        metadataRecord.website = websiteContext.host;
+        metaRecord.displayName = websiteContext.displayName;
+        metaRecord.actionLabel = websiteActionLabel;
+        metaRecord.website = websiteContext.host;
+      } else {
+        // Non-site actions (e.g. list_tabs/list_windows/list_history) keep browser identity.
+        metadataRecord.displayName = 'Browser';
+        metadataRecord.actionLabel = formatBrowserActionLabel(normalizedActionType);
+        metaRecord.displayName = 'Browser';
+        metaRecord.actionLabel = formatBrowserActionLabel(normalizedActionType);
+      }
 
       if (!appId) {
         console.warn(
@@ -1210,8 +1296,8 @@ export abstract class BaseBrowserTool extends BaseTool {
         typeof (annotatedResult.metadata as Record<string, unknown>).appIcon === 'string'
           ? ((annotatedResult.metadata as Record<string, unknown>).appIcon as string).trim()
           : undefined);
-      if (websiteContext?.appIcon) {
-        appIcon = websiteContext.appIcon;
+      if (websiteContext && useWebsiteIdentity) {
+        appIcon = resolveWebsiteFaviconUrl(websiteContext.host);
       }
       if (!appIcon) {
         try {
@@ -1219,6 +1305,29 @@ export abstract class BaseBrowserTool extends BaseTool {
         } catch (iconError) {
           console.warn(`[BaseBrowserTool] Failed to resolve app icon for ${appId}:`, iconError);
         }
+      }
+      if (!appIcon) {
+        const sessionInfo = this.browserService.getSessionInfo(sessionId);
+        const browserTypeFromSession =
+          typeof sessionInfo?.browserType === 'string'
+            ? (sessionInfo.browserType.trim().toLowerCase() as
+                | 'chrome'
+                | 'safari'
+                | 'firefox'
+                | 'edge')
+            : null;
+        const browserTypeFromAppId = resolveBrowserTypeFromAppId(appId);
+        const browserTypeFromArgs =
+          typeof args?.browserType === 'string'
+            ? (args.browserType.trim().toLowerCase() as
+                | 'chrome'
+                | 'safari'
+                | 'firefox'
+                | 'edge')
+            : null;
+        appIcon = resolveBrowserIconFallback(
+          browserTypeFromSession || browserTypeFromAppId || browserTypeFromArgs
+        );
       }
 
       const streamId = isExtensionSession
@@ -1276,7 +1385,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         (annotatedResult._meta as Record<string, unknown>).streamId = streamId;
       }
 
-      if (isExtensionSession && !extensionStreamWindowId) {
+      if (isExtensionSession && normalizedExtensionWindowId && !extensionStreamWindowId) {
         console.warn(
           '[BaseBrowserTool] Skipping stream annotation for extension action without numeric tab id',
           {

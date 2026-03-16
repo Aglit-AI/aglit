@@ -83,6 +83,36 @@ describe('isToolExecutionHiddenFromPill', () => {
     expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
   });
 
+  it('hides p1_system speak executions', () => {
+    const tool = {
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: { action: 'speak', text: 'Done.' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
+  it('hides normalized p1_system_speak tool id executions', () => {
+    const tool = {
+      toolName: 'p1_system_speak',
+      toolId: 'p1_system_speak',
+      arguments: {},
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
+  it('hides p1_avatar speak executions', () => {
+    const tool = {
+      toolName: 'p1_avatar',
+      toolId: 'p1_avatar',
+      arguments: { action: 'speak', text: 'Hello there' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
   it('does not hide regular visible tool executions', () => {
     const tool = {
       toolName: 'p1_browser',

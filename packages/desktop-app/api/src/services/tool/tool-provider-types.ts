@@ -30,6 +30,7 @@ export type ProviderTool = MCPTool & {
   website?: string;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
+  propertiesByAction?: Record<string, string[]>;
   browserStreamLabel?: string;
   requiresAuth?: boolean;
   isReadOnly?: boolean | string[];

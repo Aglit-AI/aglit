@@ -113,30 +113,27 @@ export const useAutoApproveHandler = ({
 
         // If autopilot was enabled while a tool was already paused, resolve it immediately.
         if (enabled && pendingToolApproval?.status === 'pending') {
-          const approvedVisible = await approveVisiblePendingTool(targetSessionId);
-          if (!approvedVisible) {
-            const approveResult = await executeTool({
-              toolName: 'p1_approvals',
-              args: {
-                action: 'approve_all',
-                sessionId: targetSessionId,
-                skipTouchId: true,
-              },
-              agentId: 'root-agent',
+          await approveVisiblePendingTool(targetSessionId);
+          const approveResult = await executeTool({
+            toolName: 'p1_approvals',
+            args: {
+              action: 'approve_all',
               sessionId: targetSessionId,
-              x_aglit_ai_tool_reason:
-                'UI: Auto-resolve pending approvals after enabling autopilot',
-            });
+              skipTouchId: true,
+            },
+            agentId: 'root-agent',
+            sessionId: targetSessionId,
+            x_aglit_ai_tool_reason: 'UI: Auto-resolve pending approvals after enabling autopilot',
+          });
 
-            if (approveResult.success) {
-              useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
-              onClearPendingApproval?.();
-            } else {
-              console.warn(
-                '[AutoApprove] Failed to auto-resolve pending approvals after enabling autopilot:',
-                approveResult.error
-              );
-            }
+          if (approveResult.success) {
+            useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
+            onClearPendingApproval?.();
+          } else {
+            console.warn(
+              '[AutoApprove] Failed to auto-resolve pending approvals after enabling autopilot:',
+              approveResult.error
+            );
           }
         }
       } catch (error) {
@@ -180,22 +177,20 @@ export const useAutoApproveHandler = ({
     }
 
     try {
-      const approvedVisible = await approveVisiblePendingTool(targetSessionId);
-      if (!approvedVisible) {
-        const result = await executeTool({
-          toolName: 'p1_approvals',
-          args: {
-            action: 'approve_all',
-            sessionId: targetSessionId,
-            ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
-          },
-          agentId: 'root-agent',
+      await approveVisiblePendingTool(targetSessionId);
+      const result = await executeTool({
+        toolName: 'p1_approvals',
+        args: {
+          action: 'approve_all',
           sessionId: targetSessionId,
-          x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
-        });
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to approve all tools');
-        }
+          ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
+        },
+        agentId: 'root-agent',
+        sessionId: targetSessionId,
+        x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to approve all tools');
       }
 
       useSessionStreamingStore.getState().clearPausedAction(targetSessionId);

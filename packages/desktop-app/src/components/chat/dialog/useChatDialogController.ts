@@ -93,6 +93,7 @@ import { normalizeToolIdentifier } from '../toolIdentifiers';
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 const LIVE_STREAM_HYDRATION_TAIL = 120;
 const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
+const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
 const PROACTIVE_PHRASE_FETCH_DELAY_MS = 2200;
 const PROACTIVE_PHRASE_CACHE_VERSION = 'v3';
 const PROACTIVE_PHRASE_TARGET_COUNT = 6;
@@ -1007,20 +1008,37 @@ const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => 
 
 const isExecuteToolsWrapper = (
   toolNameOrId: string | null | undefined,
-  args: Record<string, unknown> | null | undefined
+  args: Record<string, unknown> | null | undefined,
+  result?: unknown
 ): boolean => {
   const normalizedTool = normalizeToolIdentifier(toolNameOrId ?? '');
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
   const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
+  const resultRecord = result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+  const resultMeta =
+    resultRecord?._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+  const resultMetaResult =
+    resultMeta?.result && typeof resultMeta.result === 'object'
+      ? (resultMeta.result as Record<string, unknown>)
+      : null;
+  const hasResultChildren =
+    (Array.isArray(resultMetaResult?.childTools) && resultMetaResult.childTools.length > 0) ||
+    (Array.isArray(resultRecord?.childTools) && resultRecord.childTools.length > 0) ||
+    (Array.isArray(resultRecord?.results) && resultRecord.results.length > 0);
   if (normalizedTool === 'system_execute_tools_internal' || normalizedTool === 'p1_system_execute_tools') {
-    return action === 'execute_tools' || hasNestedTools;
+    return action === 'execute_tools' || hasNestedTools || hasResultChildren;
   }
   if (normalizedTool === 'p1_system' || normalizedTool.startsWith('p1_system_')) {
     const suffixAction = normalizedTool.startsWith('p1_system_')
       ? normalizedTool.slice('p1_system_'.length)
       : '';
     const effectiveAction = action || suffixAction;
-    return effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools);
+    return (
+      effectiveAction === 'execute_tools' ||
+      (effectiveAction.length === 0 && (hasNestedTools || hasResultChildren))
+    );
   }
   return false;
 };
@@ -1042,7 +1060,8 @@ const isExecuteToolsPendingApproval = (
       : null;
   return isExecuteToolsWrapper(
     presentationResolvedToolId ?? pendingApproval.tool.name,
-    args
+    args,
+    pendingApproval.tool.result
   );
 };
 
@@ -1057,7 +1076,7 @@ const isExecuteToolsPendingExecution = (execution: ToolExecutionRecord): boolean
       : typeof execution.toolName === 'string'
         ? execution.toolName
         : null;
-  return isExecuteToolsWrapper(toolNameOrId, args);
+  return isExecuteToolsWrapper(toolNameOrId, args, execution.result);
 };
 
 const buildExecuteToolsPendingArguments = (
@@ -1068,7 +1087,7 @@ const buildExecuteToolsPendingArguments = (
     execution.arguments && typeof execution.arguments === 'object'
       ? ({ ...(execution.arguments as Record<string, any>) } as Record<string, any>)
       : {};
-  if (!isExecuteToolsWrapper(toolName, baseArgs)) {
+  if (!isExecuteToolsWrapper(toolName, baseArgs, execution.result)) {
     return baseArgs;
   }
 
@@ -3662,6 +3681,22 @@ export function useChatDialogController({
     return Object.values(liveStreamMap).some(entry => entry.status === 'running');
   }, [liveStreamMap]);
 
+  const hasPendingApprovalSignal = useMemo(() => {
+    if (storeActiveSession?.hasPendingApproval) {
+      return true;
+    }
+    if (pendingToolApproval?.status !== 'pending') {
+      return false;
+    }
+    const pendingSessionId = pendingToolApproval.sessionId;
+    return !pendingSessionId || !storeSessionKey || pendingSessionId === storeSessionKey;
+  }, [
+    pendingToolApproval?.sessionId,
+    pendingToolApproval?.status,
+    storeActiveSession?.hasPendingApproval,
+    storeSessionKey,
+  ]);
+
   const isStoreStreaming = useMemo(() => {
     // Immediately return false if locally aborted (before store updates)
     if (locallyAborted) {
@@ -3692,7 +3727,7 @@ export function useChatDialogController({
       return false;
     }
 
-    if (storeActiveSession.hasPendingApproval) {
+    if (hasPendingApprovalSignal) {
       return false;
     }
 
@@ -3738,7 +3773,7 @@ export function useChatDialogController({
     storeSessionStopped,
     storeSessionKey,
     storeActiveSession?.status,
-    storeActiveSession?.hasPendingApproval,
+    hasPendingApprovalSignal,
     storeActiveSession?.isStreaming,
     storeActiveSession?.streamingOutput,
     storeActiveSession?.streamingUpdatedAt,
@@ -3753,7 +3788,7 @@ export function useChatDialogController({
   useEffect(() => {
     if (
       !storeActiveSession?.isStreaming ||
-      storeActiveSession.hasPendingApproval ||
+      hasPendingApprovalSignal ||
       isStoppedSession
     ) {
       return;
@@ -3764,13 +3799,13 @@ export function useChatDialogController({
     return () => {
       window.clearInterval(interval);
     };
-  }, [isStoppedSession, storeActiveSession?.hasPendingApproval, storeActiveSession?.isStreaming]);
+  }, [hasPendingApprovalSignal, isStoppedSession, storeActiveSession?.isStreaming]);
 
   useEffect(() => {
     if (
       !storeSessionKey ||
       !storeActiveSession?.isStreaming ||
-      storeActiveSession.hasPendingApproval
+      hasPendingApprovalSignal
     ) {
       return;
     }
@@ -3846,7 +3881,7 @@ export function useChatDialogController({
     liveStreamsRunning,
     markSessionActive,
     storeActiveSession?.agentId,
-    storeActiveSession?.hasPendingApproval,
+    hasPendingApprovalSignal,
     storeActiveSession?.isStreaming,
     storeActiveSession?.lastActivity,
     storeActiveSession?.streamingUpdatedAt,
@@ -3923,7 +3958,7 @@ export function useChatDialogController({
     if (
       storeSessionStopped ||
       storeSessionEnded ||
-      storeActiveSession?.hasPendingApproval ||
+      hasPendingApprovalSignal ||
       awaitingUserMessage
     ) {
       setLoading(false);
@@ -3935,9 +3970,9 @@ export function useChatDialogController({
     }
   }, [
     awaitingUserMessage,
+    hasPendingApprovalSignal,
     isStoreStreaming,
     loading,
-    storeActiveSession?.hasPendingApproval,
     storeSessionEnded,
     storeSessionStopped,
   ]);
@@ -5391,6 +5426,7 @@ export function useChatDialogController({
             includeMessages: false,
             includeToolExecutions: true,
             includeFullToolData: false,
+            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             toolExecutionOffset: 0,
           },
           'UI: Hydrate recent tool history',
@@ -5543,9 +5579,11 @@ export function useChatDialogController({
             includeMessages: true,
             includeToolExecutions: !shouldHydrateToolsInBackground,
             includeFullToolData: false,
+            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             messageOffset: 0,
             ...(!shouldHydrateToolsInBackground
               ? {
+                  toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
                   toolExecutionOffset: 0,
                 }
               : {}),
@@ -10721,6 +10759,28 @@ export function useChatDialogController({
       setPendingToolApproval(null);
     }
 
+    const storePausedAction = storeActiveSession?.pausedAction ?? null;
+    if (
+      storePausedAction &&
+      storePausedAction.status === 'pending' &&
+      !wasResolvedApproval(storePausedAction.id)
+    ) {
+      const normalizedStorePausedAction: SessionPausedAction = {
+        ...storePausedAction,
+        createdAt: ensureDate(storePausedAction.createdAt ?? Date.now()),
+        ...(storePausedAction.updatedAt
+          ? { updatedAt: ensureDate(storePausedAction.updatedAt) }
+          : {}),
+      };
+      if (
+        pendingToolApproval?.id !== normalizedStorePausedAction.id ||
+        pendingToolApproval?.status !== normalizedStorePausedAction.status
+      ) {
+        setPendingToolApproval(normalizedStorePausedAction);
+      }
+      return;
+    }
+
     const pendingExecutionCandidates = (() => {
       const candidates = [
         ...(currentSession?.toolExecutions ?? []),
@@ -10785,6 +10845,7 @@ export function useChatDialogController({
     void hydrateSession(targetSessionId, { force: true });
   }, [
     pendingToolApproval,
+    storeActiveSession?.pausedAction,
     storeActiveSession?.hasPendingApproval,
     currentSession?.toolExecutions,
     currentSession?.sessionContext?.hasPendingApproval,

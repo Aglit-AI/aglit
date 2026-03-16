@@ -29,6 +29,7 @@ import { runWithSessionId } from '../utils/logging-context';
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 import {
+  applyAlwaysAllowedActionsForTool,
   filterInputSchemaByAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
@@ -46,6 +47,32 @@ const portDiscoveryCompleted = false;
 
 const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
   return schema as AnyObjectSchema;
+};
+
+const SHOULD_LOG_VERBATIM_TOOL_SCHEMAS = process.env.AGLIT_LOG_MCP_TOOL_SCHEMAS !== '0';
+
+const logVerbatimToolSchemas = (tools: Array<{
+  name: string;
+  description: string;
+  inputSchema: unknown;
+  metadata?: Record<string, unknown>;
+}>): void => {
+  if (!SHOULD_LOG_VERBATIM_TOOL_SCHEMAS) {
+    return;
+  }
+  try {
+    process.stderr.write(
+      `📦 [MCP Stdio] BEGIN tools/list verbatim payload (${tools.length} tools)\n`
+    );
+    process.stderr.write(`${JSON.stringify({ tools }, null, 2)}\n`);
+    process.stderr.write(`📦 [MCP Stdio] END tools/list verbatim payload\n`);
+  } catch (error) {
+    process.stderr.write(
+      `⚠️ [MCP Stdio] Failed to log tools/list verbatim payload: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
+  }
 };
 
 /**
@@ -459,6 +486,41 @@ let agentConfigPromise: Promise<any> | null = null;
 let prefetchedTools: any[] | null = null;
 let prefetchedToolsPromise: Promise<any[]> | null = null;
 
+const toolMetadataMatchesStableId = (toolMetadata: any, stableId: string): boolean => {
+  if (!toolMetadata || typeof toolMetadata !== 'object') {
+    return false;
+  }
+  if (toolMetadata.id === stableId || toolMetadata.name === stableId) {
+    return true;
+  }
+  return typeof toolMetadata.name === 'string' && toolMetadata.name.endsWith(`_${stableId}`);
+};
+
+const findMissingToolMetadataIds = (stableIds: string[], allTools: any[]): string[] => {
+  return stableIds.filter(stableId => !allTools.some(tool => toolMetadataMatchesStableId(tool, stableId)));
+};
+
+const normalizeToolsResponseForMcp = (response: any): any[] => {
+  const standardTools = response.tools || [];
+  const customTools = (response.customTools || []).map((ct: any) => ({
+    ...ct.tool,
+    id: ct.id || ct.tool?.id,
+    name: ct.tool?.name || ct.id,
+  }));
+  return [...standardTools, ...customTools];
+};
+
+const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
+  const toolsUrlBase = resolveTargetUrl('/user/tools');
+  toolsUrlBase.searchParams.set('minimalSchema', 'true');
+  toolsUrlBase.searchParams.set('agentId', agentId);
+  if (toolIds.length > 0) {
+    toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
+  }
+  const allToolsResponse = await makeHttpRequest(toolsUrlBase.toString());
+  return normalizeToolsResponseForMcp(allToolsResponse);
+};
+
 // Start pre-fetching tools as soon as we have agent config
 function startToolsPrefetch() {
   if (prefetchedToolsPromise) return; // Already prefetching
@@ -467,25 +529,21 @@ function startToolsPrefetch() {
   if (!config?.toolIds?.length) return; // No config yet
 
   const toolIds = [...config.toolIds, ...ALWAYS_ENABLED_TOOL_IDS];
-  const toolsUrlBase = resolveTargetUrl('/user/tools');
-  toolsUrlBase.searchParams.set('minimalSchema', 'true');
-  // Provide agentId so the server can tailor minimal schemas (e.g., hide legacy tools/actions).
-  toolsUrlBase.searchParams.set('agentId', agentId);
-  toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
-  const toolsUrl = toolsUrlBase.toString();
-
   process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
   const startTime = Date.now();
 
-  prefetchedToolsPromise = makeHttpRequest(toolsUrl)
+  prefetchedToolsPromise = fetchToolsForMcp(toolIds)
     .then((response: any) => {
-      const standardTools = response.tools || [];
-      const customTools = (response.customTools || []).map((ct: any) => ({
-        ...ct.tool,
-        id: ct.id || ct.tool?.id,
-        name: ct.tool?.name || ct.id,
-      }));
-      prefetchedTools = [...standardTools, ...customTools];
+      prefetchedTools = Array.isArray(response) ? response : normalizeToolsResponseForMcp(response);
+      const missing = findMissingToolMetadataIds(toolIds, prefetchedTools);
+      if (missing.length > 0) {
+        process.stderr.write(
+          `⚠️ [MCP Stdio] Pre-fetched tools are missing metadata for ${missing.length} configured IDs: ${missing.slice(
+            0,
+            8
+          ).join(', ')}${missing.length > 8 ? ', ...' : ''}\n`
+        );
+      }
       process.stderr.write(
         `✅ [MCP Stdio] Pre-fetched ${prefetchedTools.length} tools in ${Date.now() - startTime}ms\n`
       );
@@ -715,25 +773,29 @@ function setupMCPHandlers(server: Server) {
         );
       } else {
         // Fallback: fetch tools (slow path)
-        const toolsUrlBase = resolveTargetUrl('/user/tools');
-        toolsUrlBase.searchParams.set('minimalSchema', 'true');
-        toolsUrlBase.searchParams.set('agentId', agentId);
-        if (toolIds.length > 0) {
-          toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
-        }
-        const toolsUrl = toolsUrlBase.toString();
         process.stderr.write(`📡 [MCP Stdio] Fetching ${toolIds.length} tools (no pre-fetch)...\n`);
-        const allToolsResponse = await makeHttpRequest(toolsUrl);
-        const standardTools = allToolsResponse.tools || [];
-        const customTools = (allToolsResponse.customTools || []).map((ct: any) => ({
-          ...ct.tool,
-          id: ct.id || ct.tool?.id,
-          name: ct.tool?.name || ct.id,
-        }));
-        allTools = [...standardTools, ...customTools];
+        allTools = await fetchToolsForMcp(toolIds);
         process.stderr.write(
           `⏱️  [MCP Stdio] Tools fetch took ${Date.now() - toolsFetchStart}ms\n`
         );
+      }
+      const missingToolMetadataIds = findMissingToolMetadataIds(toolIds, allTools);
+      if (missingToolMetadataIds.length > 0) {
+        process.stderr.write(
+          `⚠️ [MCP Stdio] Detected missing tool metadata for ${missingToolMetadataIds.length} configured IDs; refreshing tools registry...\n`
+        );
+        allTools = await fetchToolsForMcp(toolIds);
+        prefetchedTools = allTools;
+        const remainingMissingToolMetadataIds = findMissingToolMetadataIds(toolIds, allTools);
+        if (remainingMissingToolMetadataIds.length > 0) {
+          process.stderr.write(
+            `⚠️ [MCP Stdio] Still missing ${remainingMissingToolMetadataIds.length} tool metadata entries after refresh: ${remainingMissingToolMetadataIds
+              .slice(0, 8)
+              .join(', ')}${remainingMissingToolMetadataIds.length > 8 ? ', ...' : ''}\n`
+          );
+        } else {
+          process.stderr.write(`✅ [MCP Stdio] Tools registry refresh restored full metadata coverage\n`);
+        }
       }
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} total tools\n`);
 
@@ -741,17 +803,15 @@ function setupMCPHandlers(server: Server) {
         // Type context as Partial<AgentToolContext> for proper property access
         const context: Partial<AgentToolContext> = toolContexts[stableId] || {};
         const defaultContext: Partial<AgentToolContext> = toolContexts.__default__ || {};
-        const toolMetadata = allTools.find((t: any) => {
-          if (t.id === stableId || t.name === stableId) return true;
-          if (t.name?.endsWith(`_${stableId}`)) return true;
-          return false;
-        });
+        const toolMetadata = allTools.find((t: any) => toolMetadataMatchesStableId(t, stableId));
 
         if (!toolMetadata && index < 3) {
           process.stderr.write(`⚠️  [MCP Stdio] No metadata found for tool: ${stableId}\n`);
         }
 
-        const fullToolName = toolMetadata?.name || stableId;
+        const normalizedStableId = typeof stableId === 'string' ? stableId.trim().toLowerCase() : '';
+        const shouldUseStableToolIdAsName = normalizedStableId.startsWith('custom_');
+        const fullToolName = shouldUseStableToolIdAsName ? stableId : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
         const requiresApprovalFlag = context?.requires_approval === true;
         toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
@@ -781,10 +841,16 @@ function setupMCPHandlers(server: Server) {
             properties: {},
             required: [],
           } as any);
-        const allowedActions = resolveAllowedActionsFromToolContexts(context, defaultContext);
+        const allowedActions = applyAlwaysAllowedActionsForTool(
+          stableId,
+          resolveAllowedActionsFromToolContexts(context, defaultContext)
+        );
+        const propertiesByAction = toolMetadata?.propertiesByAction;
         const actionFilteredSchema =
           allowedActions !== null
-            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions)
+            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions, {
+                propertiesByAction,
+              })
             : baseSchema;
         // For AI-facing schemas, add x_aglit_ai framework parameters and require key fields.
         const inputSchema = addFrameworkParamsToSchema(actionFilteredSchema, {
@@ -810,6 +876,14 @@ function setupMCPHandlers(server: Server) {
       });
 
       process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
+      logVerbatimToolSchemas(
+        tools.map(tool => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+          metadata: tool.metadata as Record<string, unknown> | undefined,
+        }))
+      );
       process.stderr.write(
         `⏱️  [MCP Stdio] Total tools/list handler took ${Date.now() - startTime}ms\n`
       );

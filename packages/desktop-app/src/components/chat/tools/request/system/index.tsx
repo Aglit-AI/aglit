@@ -36,6 +36,9 @@ import {
   RequestHeader,
 } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
+import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../../shared/SecureMedia';
+import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 
 export { AddTodosRequest } from './AddTodosRequest';
 export { ViewTodosRequest } from './ViewTodosRequest';
@@ -129,6 +132,136 @@ const extractToolScript = (args: Record<string, unknown>): string | null => {
   return typeof firstScript === 'string' ? firstScript : null;
 };
 
+const toNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const inferMediaTypeFromPath = (path: string | null): 'image' | 'video' | null => {
+  if (!path) {
+    return null;
+  }
+  const normalized = path.toLowerCase();
+  if (/\.(mp4|mov|webm|m4v|avi)($|[?#])/.test(normalized)) {
+    return 'video';
+  }
+  if (/\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|avif)($|[?#])/.test(normalized)) {
+    return 'image';
+  }
+  return null;
+};
+
+type UpdateHomeBackgroundPreview = {
+  src: string | null;
+  mediaType: 'image' | 'video';
+  additionalItemCount: number;
+};
+
+const resolveUpdateHomeBackgroundPreview = ({
+  args,
+  agentId,
+  sessionId,
+}: Pick<ToolRequestProps, 'args' | 'agentId' | 'sessionId'>): UpdateHomeBackgroundPreview | null => {
+  const items = Array.isArray(args.items) ? args.items : [];
+  if (items.length === 0) {
+    return null;
+  }
+
+  const firstItem =
+    items.find(item => item && typeof item === 'object') ?? (items[0] as Record<string, unknown>);
+  if (!firstItem || typeof firstItem !== 'object') {
+    return null;
+  }
+
+  const record = firstItem as Record<string, unknown>;
+  const filePath = toNonEmptyString(record.filePath);
+  const thumbnailFilePath = toNonEmptyString(record.thumbnailFilePath);
+  const assetUrl = toNonEmptyString(record.assetUrl);
+  const declaredMediaType = toNonEmptyString(record.mediaType)?.toLowerCase();
+  const mediaType =
+    declaredMediaType === 'video'
+      ? 'video'
+      : declaredMediaType === 'image'
+        ? 'image'
+        : inferMediaTypeFromPath(thumbnailFilePath ?? filePath ?? assetUrl) ?? 'image';
+
+  const hostFileContext =
+    typeof agentId === 'string' &&
+    agentId.trim().length > 0 &&
+    typeof sessionId === 'string' &&
+    sessionId.trim().length > 0
+      ? { agentId: agentId.trim(), sessionId: sessionId.trim() }
+      : undefined;
+
+  const resolvedSrc =
+    resolveSessionAssetSrc([thumbnailFilePath, filePath, assetUrl], { hostFileContext }) ??
+    thumbnailFilePath ??
+    filePath ??
+    assetUrl ??
+    null;
+
+  return {
+    src: resolvedSrc,
+    mediaType,
+    additionalItemCount: Math.max(0, items.length - 1),
+  };
+};
+
+const normalizeCodeProjectPath = (value: unknown): string | null => {
+  const pathValue = toNonEmptyString(value);
+  if (!pathValue) {
+    return null;
+  }
+
+  const macHome = pathValue.replace(/^\/Users\/[^/]+\//, '~/');
+  const windowsHome = macHome.replace(/^[A-Za-z]:\\Users\\[^\\]+\\/, '~\\');
+  return windowsHome;
+};
+
+const truncateMiddle = (value: string, maxLength = 56): string => {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  const preserved = Math.max(10, Math.floor((maxLength - 1) / 2));
+  return `${value.slice(0, preserved)}...${value.slice(-preserved)}`;
+};
+
+/** Request preview for p1_code action=launch */
+export const CodeLaunchRequest = memo(({ args }: ToolRequestProps) => {
+  const projectPath =
+    normalizeCodeProjectPath(args.projectPath) ??
+    normalizeCodeProjectPath(args.project_path) ??
+    normalizeCodeProjectPath(args.cwd);
+  const task = toNonEmptyString(args.task) ?? toNonEmptyString(args.prompt);
+
+  if (!projectPath && !task) {
+    return null;
+  }
+
+  return (
+    <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1.5">
+      {projectPath ? (
+        <div className="space-y-0.5">
+          <div className="text-[9px] text-slate-500 uppercase tracking-wide">Project Path</div>
+          <div className="text-[10px] text-slate-200 font-mono truncate" title={projectPath}>
+            {truncateMiddle(projectPath)}
+          </div>
+        </div>
+      ) : null}
+      {task ? (
+        <div className="space-y-0.5">
+          <div className="text-[9px] text-slate-500 uppercase tracking-wide">Task</div>
+          <div className="text-[10px] text-slate-200 whitespace-pre-wrap break-words">{task}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+});
+CodeLaunchRequest.displayName = 'CodeLaunchRequest';
+
 // p1_system respond_to_user
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
@@ -218,6 +351,33 @@ export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
 });
 ExecuteToolRequest.displayName = 'ExecuteToolRequest';
 
+const isAlwaysHiddenExecuteToolsCall = (call: Record<string, unknown>): boolean => {
+  const toolName =
+    typeof call.name === 'string' && call.name.trim().length > 0
+      ? call.name.trim()
+      : typeof call.toolName === 'string' && call.toolName.trim().length > 0
+        ? call.toolName.trim()
+        : '';
+  const normalizedToolId = normalizeToolIdentifier(toolName);
+  const args =
+    call.arguments && typeof call.arguments === 'object'
+      ? (call.arguments as Record<string, unknown>)
+      : call.parameters && typeof call.parameters === 'object'
+        ? (call.parameters as Record<string, unknown>)
+        : null;
+  const action =
+    typeof args?.action === 'string'
+      ? args.action.trim().toLowerCase()
+      : normalizedToolId.startsWith('p1_system_')
+        ? normalizedToolId.slice('p1_system_'.length)
+        : '';
+
+  if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
+    return action === 'view_tool_result' || action === 'view_action_input_schema';
+  }
+  return false;
+};
+
 // p1_system action: execute_tools
 export const ExecuteToolsRequest = memo(({ args, _meta }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
@@ -228,7 +388,8 @@ export const ExecuteToolsRequest = memo(({ args, _meta }: ToolRequestProps) => {
       : [];
   const callRecords = rawCalls
     .map(call => (call && typeof call === 'object' ? (call as Record<string, unknown>) : null))
-    .filter((call): call is Record<string, unknown> => Boolean(call));
+    .filter((call): call is Record<string, unknown> => Boolean(call))
+    .filter(call => !isAlwaysHiddenExecuteToolsCall(call));
   const approvalStatus =
     typeof _meta?.approvalStatus === 'string'
       ? _meta.approvalStatus.trim().toLowerCase()
@@ -524,10 +685,49 @@ export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
 CreateOrUpdateAgentRequest.displayName = 'CreateOrUpdateAgentRequest';
 
 // p1_system_update_system
-export const UpdateSystemRequest = memo(({ args }: ToolRequestProps) => {
+export const UpdateSystemRequest = memo(({ args, agentId, sessionId }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const isUpdateHomeBackground = action === 'update_home_background';
+  const backgroundPreview = isUpdateHomeBackground
+    ? resolveUpdateHomeBackgroundPreview({ args, agentId, sessionId })
+    : null;
+
+  if (isUpdateHomeBackground) {
+    return (
+      <div className="space-y-1.5">
+        <RequestHeader title="Update Home Background" reason={reason} />
+        {backgroundPreview?.src ? (
+          <div className="overflow-hidden rounded-lg border border-slate-700/60 bg-slate-950/70">
+            {backgroundPreview.mediaType === 'video' ? (
+              <video
+                src={backgroundPreview.src}
+                className="h-auto max-h-[200px] w-full object-contain bg-slate-950"
+                muted
+                playsInline
+                controls
+              />
+            ) : (
+              <SecureImage
+                src={backgroundPreview.src}
+                alt="New home background preview"
+                className="h-auto max-h-[200px] w-full object-contain bg-slate-950"
+                loading="lazy"
+              />
+            )}
+          </div>
+        ) : null}
+        {backgroundPreview && backgroundPreview.additionalItemCount > 0 ? (
+          <div className="text-[10px] text-slate-500">
+            +{backgroundPreview.additionalItemCount} more background
+            {backgroundPreview.additionalItemCount === 1 ? '' : 's'}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-amber-300">

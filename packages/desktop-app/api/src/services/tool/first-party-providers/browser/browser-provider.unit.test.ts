@@ -959,3 +959,91 @@ describe('BrowserProvider getToolPreview', () => {
     resolveSpy.mockRestore();
   });
 });
+
+describe('BrowserProvider operation queue keying', () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-provider-queue-key-test-'));
+
+  afterAll(() => {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const createProviderForQueueKey = () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn(() => undefined),
+      ensureSessionForAgent: jest.fn(),
+      getSession: jest.fn(() => undefined),
+      triggerBackgroundCapture: jest.fn(),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    return {
+      provider,
+      resolveSpy,
+    };
+  };
+
+  it('returns a tab-scoped queue key when a tab target is resolved', () => {
+    const { provider, resolveSpy } = createProviderForQueueKey();
+    const key = (provider as any).buildBrowserOperationQueueKey({
+      toolName: 'p1_browser',
+      context: { agentId: 'agent-1', sessionId: 'session-1' } as ToolExecutionContext,
+      resolvedSessionId: 'session-1',
+      resolvedTabId: 42,
+    });
+
+    expect(key).toBe('agent-1:session-1:tab:42');
+    resolveSpy.mockRestore();
+  });
+
+  it('does not create a queue key when no tab target is resolved', () => {
+    const { provider, resolveSpy } = createProviderForQueueKey();
+    const key = (provider as any).buildBrowserOperationQueueKey({
+      toolName: 'p1_browser',
+      context: { agentId: 'agent-1', sessionId: 'session-1' } as ToolExecutionContext,
+      resolvedSessionId: 'session-1',
+    });
+
+    expect(key).toBeNull();
+    resolveSpy.mockRestore();
+  });
+});

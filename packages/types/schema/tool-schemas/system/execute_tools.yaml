@@ -15,15 +15,17 @@ $defs:
         type: string
         description:
           Optional wrapper-level approval text. Child executions run as batch-approved and do not require per-child approval fields. If omitted, the runtime auto-generates a short wrapper approval prompt.
-      x_aglit_approval_request:
-        type: string
-        description: Legacy alias for x_aglit_ai_approval_request on the wrapper call (also optional).
       calls:
         type: array
         minItems: 1
         description: >-
-          Child tool calls to execute in parallel. Every child MUST be an object with
-          top-level `name` and `arguments`. Valid shape:
+          Child Aglit tool calls to execute in parallel. This wrapper is only for
+          Aglit-registered tools: child `name` must start with `p1_` or `custom_`,
+          or include `aglit` in the tool name. Do not batch provider-native built-ins
+          like `view_image`, `read`, or `read_many_files`; call those directly.
+          Every child MUST be an object with top-level `name` and `arguments`.
+          Use exact list_tools IDs and exact action enum values (no synonyms).
+          Extra child fields are ignored. Valid shape:
           `{"name":"p1_file","arguments":{"action":"search_paths","file_pattern":"AGENTS.md"}}`.
           Invalid shapes that waste tokens and will fail preflight:
           `{"toolName":"p1_file","parameters":{...}}`,
@@ -36,11 +38,16 @@ $defs:
             Single child tool call. Keep the target tool id in `name` and the child
             input object in `arguments`. Do not use legacy `toolName`/`parameters`,
             and do not nest the entire child shape inside `arguments`.
+            Extra top-level child fields are ignored.
           properties:
             name:
               type: string
               description: >-
-                Tool name/ID to execute. Example: `p1_file`, `p1_memory`,
+                Tool name/ID to execute. execute_tools is for Aglit tool IDs only:
+                use exact list_tools IDs that start with `p1_` or `custom_`,
+                or include `aglit` in the tool name.
+                For custom tools, use direct `custom_*` IDs (never `p1_custom`).
+                Example: `p1_file`, `p1_memory`,
                 `mcp__server__tool`, `custom_web_chatgpt`.
             arguments:
               type: object
@@ -48,21 +55,15 @@ $defs:
                 Arguments for the child tool call only. Example:
                 `{"action":"search_paths","file_pattern":"AGENTS.md"}`.
                 This object must match the exact direct MCP arguments for the target tool/action.
+                For action-based Aglit tools, `action` is required inside `arguments`.
+                The `action` value must exactly match that tool's registered MCP enum
+                (for example `latest_news`, not `get_headlines`/`get_top_headlines`/`get_latest_headlines`;
+                `list_watch_history`, not `read_history`).
                 Do not put `name`/`toolName`/`arguments` wrappers here.
                 If the child action itself requires `toolExecutionId` (for example
                 `p1_system` action `view_tool_result`), include that required field inside
                 `arguments` exactly as in the singleton call.
               additionalProperties: true
-            x_aglit_ai_tool_reason:
-              type: string
-              description: Optional child reason field (ignored by execute_tools dispatch).
-            x_aglit_ai_approval_request:
-              type: string
-              description:
-                Optional child approval field (ignored by execute_tools dispatch; child calls are batch-approved).
-            x_aglit_approval_request:
-              type: string
-              description: Legacy alias for x_aglit_ai_approval_request (ignored by execute_tools dispatch).
             callId:
               type: string
               description: >-
@@ -71,16 +72,19 @@ $defs:
                 If omitted, execute_tools assigns a random id.
           required:
             - name
+            - arguments
       waitForResults:
         type: boolean
         description: >-
           Whether to wait for child completion before returning.
           Defaults to true. Set to false for explicit fire-and-forget behavior.
-      wait_for_results:
-        type: boolean
-        description: Snake-case alias for waitForResults.
+          Use camelCase `waitForResults` only.
     description: >-
-      Execute multiple independent tool calls in parallel.
+      Execute multiple independent Aglit tool calls in parallel.
+      This wrapper is scoped to Aglit-registered tools only (`p1_*`, `custom_*`,
+      or names containing `aglit`).
+      For action-based children, include `arguments.action` and use the exact enum
+      from the registered Aglit MCP tool schema (no guessed aliases).
       execute_tools validates each child before dispatch; if any child is malformed, the whole wrapper fails preflight and no child is launched.
       On success, children are launched in parallel with batch approval bypass.
       By default, execute_tools waits for child completion and returns ordered child results plus ordered `toolExecutionIds`.

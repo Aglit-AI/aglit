@@ -133,6 +133,25 @@ describe('toolPresentationModel', () => {
     expect(resolveToolAppIcon(fallback as any)).toBe('icon:p1_system_wait');
   });
 
+  it('uses the Aglit icon for update_home_background actions', () => {
+    const record = execution({
+      toolName: 'p1_system',
+      presentation: {
+        resolvedToolId: 'p1_system',
+        displayName: 'System',
+        actionLabel: 'Update Home Background',
+        appIcon: null,
+        appId: null,
+      },
+      arguments: {
+        action: 'update_home_background',
+        items: [{ filePath: '/tmp/background.png', mediaType: 'image' }],
+      },
+    });
+
+    expect(resolveToolAppIcon(record as any)).toBe('/logo-icon.png');
+  });
+
   it('uses pending approval presentation icon while pending', () => {
     const record = execution({
       toolName: 'p1_custom',
