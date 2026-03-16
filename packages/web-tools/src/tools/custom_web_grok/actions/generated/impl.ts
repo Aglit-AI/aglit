@@ -1,56 +1,11 @@
 import { runWebSdkAction, runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
-const toTrimmedString = (value: unknown): string | undefined => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-};
-
-const toFileList = (value: unknown): string[] => {
-  if (Array.isArray(value)) {
-    return value
-      .map(entry => toTrimmedString(entry))
-      .filter((entry): entry is string => Boolean(entry));
-  }
-  const single = toTrimmedString(value);
-  return single ? [single] : [];
-};
-
-export const normalizeUploadInputForSdk = (
-  input: Record<string, unknown>
-): Record<string, unknown> => {
-  const normalized = { ...input };
-  const direct = toFileList(normalized.fileAssetPaths);
-  if (direct.length > 0) {
-    normalized.fileAssetPaths = direct;
-    return normalized;
-  }
-
-  const fromStartImage = toFileList(normalized.startImageFilePath);
-  const fromImagePath = toFileList(normalized.imageFilePath);
-  const fromImagePaths = toFileList(normalized.imageFilePaths);
-  const resolved =
-    fromStartImage.length > 0
-      ? fromStartImage
-      : fromImagePath.length > 0
-        ? fromImagePath
-        : fromImagePaths;
-  if (resolved.length > 0) {
-    normalized.fileAssetPaths = resolved;
-  }
-  return normalized;
-};
-
 export const runToolAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  const normalizedContext: GeneratedActionContext = {
-    ...context,
-    input: normalizeUploadInputForSdk(context.input),
-  };
   return await runWebSdkAction(
-    normalizedContext,
+    context,
     { runTool, sleep, unwrapToolResult },
     {
       appId: 'grok',
@@ -85,6 +40,7 @@ export const runToolAction = async (
         'main button[aria-label*="image" i]',
         '[data-testid*="upload" i]',
       ],
+      allowUploadFailureForSend: true,
       sendActions: ['send_message', 'ask', 'submit_prompt'],
       uploadOnlyActions: ['upload_image'],
       mediaActions: ['imagine', 'generate_image', 'generate_video'],

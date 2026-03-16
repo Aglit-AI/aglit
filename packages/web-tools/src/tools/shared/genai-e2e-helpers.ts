@@ -34,9 +34,9 @@ const parseResultText = (text: string): any => {
 };
 
 const extractToolExecutionId = (text: string): string | undefined => {
-  const direct = text.match(/^\s*Tool execution ID:\s*([0-9a-f-]{36})\s*$/im);
+  const direct = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
   if (direct?.[1]) return direct[1];
-  const inline = text.match(/^\s*tool_execution_id:\s*([0-9a-f-]{36})\s*$/im);
+  const inline = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
   return inline?.[1];
 };
 
