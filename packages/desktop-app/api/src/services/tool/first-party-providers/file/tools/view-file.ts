@@ -34,6 +34,8 @@ interface PdfExtractionResult {
 }
 
 const VISION_CAPABLE_PROVIDERS = new Set(['codex', 'claude', 'gemini', 'qwen']);
+const MAX_VIEW_FILE_BYTES = 100 * 1024 * 1024; // 100MB hard limit for returned file content/metadata flows
+const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
 // Providers with a known built-in image viewer tool (view_image).
 // For these, prefer view_image over inlining base64 into tool results.
 const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
@@ -55,6 +57,19 @@ function isSketchDerivedAttachmentPath(filePath: string, mimeType: string): bool
   }
   const fileName = path.basename(filePath).toLowerCase();
   return fileName.includes('sketch-canvas-');
+}
+
+function tryPrettyPrintJson(content: string): string | null {
+  try {
+    const parsed = JSON.parse(content);
+    const pretty = JSON.stringify(parsed, null, 2);
+    if (typeof pretty !== 'string') {
+      return null;
+    }
+    return content.endsWith('\n') ? `${pretty}\n` : pretty;
+  } catch {
+    return null;
+  }
 }
 
 export class ViewFileTool {
@@ -145,6 +160,14 @@ export class ViewFileTool {
       const stats = fs.statSync(absolutePath);
       if (stats.isDirectory()) {
         throw new Error(`Cannot view directory: ${absolutePath}. Use ls or similar tools.`);
+      }
+
+      if (stats.size > MAX_VIEW_FILE_BYTES) {
+        throw new Error(
+          `File too large to return: ${formatFileSize(stats.size)}. Maximum supported size is ${formatFileSize(
+            MAX_VIEW_FILE_BYTES
+          )}.`
+        );
       }
 
       let sessionReadPath: string | undefined;
@@ -428,11 +451,19 @@ export class ViewFileTool {
 
       // Read text file
       const fullContent = fs.readFileSync(absolutePath, 'utf8');
+      const shouldAttemptPrettyPrintJson =
+        stats.size <= MAX_JSON_PRETTY_PRINT_BYTES &&
+        args.line_range_start === undefined &&
+        args.line_range_end === undefined &&
+        (mimeType.toLowerCase().includes('json') || absolutePath.toLowerCase().endsWith('.json'));
+      const normalizedFullContent = shouldAttemptPrettyPrintJson
+        ? (tryPrettyPrintJson(fullContent) ?? fullContent)
+        : fullContent;
 
       // Process line range if specified
-      let displayContent = fullContent;
+      let displayContent = normalizedFullContent;
       if (args.line_range_start !== undefined || args.line_range_end !== undefined) {
-        const lines = fullContent.split('\n');
+        const lines = normalizedFullContent.split('\n');
         const startLine = args.line_range_start !== undefined ? args.line_range_start : 0;
         const endLine =
           args.line_range_end !== undefined
@@ -486,7 +517,7 @@ export class ViewFileTool {
                 ? ` (lines ${args.line_range_start ?? 0}-${args.line_range_end ?? 'end'})`
                 : ''
             }`,
-            content: fullContent, // Full content goes to stream
+            content: normalizedFullContent, // Full content goes to stream
             format: formatHint,
             metadata: {
               operation: 'file_view',

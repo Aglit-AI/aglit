@@ -9,15 +9,15 @@ $defs:
         x_aglit_ai_action_presentation:
           search_paths:
             darwin:
-              actionLabel: Search Paths
+              actionLabel: Search Files
               resolvedToolId: p1_file
               appIcon: /icons/finder-app-macos.png
             win32:
-              actionLabel: Search Paths
+              actionLabel: Search Files
               resolvedToolId: p1_file
               appIcon: /icons/file-explorer-windows.svg
             default:
-              actionLabel: Search Paths
+              actionLabel: Search Files
               resolvedToolId: p1_file
       file_pattern:
         type: string

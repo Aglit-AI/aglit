@@ -26,7 +26,7 @@ describe('FileViewRequest image preview', () => {
     mockResolveSessionAssetSrc.mockReset();
   });
 
-  it('falls back to file:// preview when session resolver returns a raw host URL', () => {
+  it('does not render preview when resolver returns a raw host URL', () => {
     mockResolveSessionAssetSrc.mockReturnValue('http://localhost:5173/Users/allen/Pictures/test.jpeg');
 
     const { container } = render(
@@ -39,11 +39,7 @@ describe('FileViewRequest image preview', () => {
     );
 
     const image = container.querySelector('img');
-    if (!image) {
-      throw new Error('Expected preview image to render');
-    }
-    const src = image.getAttribute('src') ?? '';
-    expect(decodeURI(src)).toContain('file:///Users/allen/Pictures/test.jpeg');
+    expect(image).toBeNull();
   });
 
   it('keeps session-assets preview URL when available', () => {
@@ -69,7 +65,7 @@ describe('FileViewRequest image preview', () => {
     expect(image.getAttribute('src')).toContain('/session-assets/root-agent/session-123/');
   });
 
-  it('falls back to file:/// preview for Windows absolute paths', () => {
+  it('does not render preview for unresolved Windows absolute paths', () => {
     mockResolveSessionAssetSrc.mockReturnValue('http://localhost:5173/C:/Users/allen/Pictures/test.jpeg');
 
     const { container } = render(
@@ -82,11 +78,7 @@ describe('FileViewRequest image preview', () => {
     );
 
     const image = container.querySelector('img');
-    if (!image) {
-      throw new Error('Expected preview image to render');
-    }
-    const src = decodeURI(image.getAttribute('src') ?? '');
-    expect(src).toContain('file:///C:/Users/allen/Pictures/test.jpeg');
+    expect(image).toBeNull();
   });
 
   it('renders text previews for json files', async () => {
@@ -111,5 +103,30 @@ describe('FileViewRequest image preview', () => {
       throw new Error('Expected text preview iframe to render');
     }
     expect(frame.getAttribute('src')).toContain('/session-assets/root-agent/session-123/');
+  });
+
+  it('renders markdown previews with white-on-dark inversion and no forced bg class', () => {
+    mockResolveSessionAssetSrc.mockReturnValue(
+      '/session-assets/root-agent/session-123/host-file?path=%2FUsers%2Fallen%2FProjects%2Faglit-ai%2FREADME.md'
+    );
+
+    const { container } = render(
+      <FileViewRequest
+        args={{
+          action: 'view',
+          file_path: '/Users/allen/Projects/aglit-ai/README.md',
+        }}
+        agentId="root-agent"
+        sessionId="session-123"
+      />
+    );
+
+    const frame = container.querySelector('iframe');
+    if (!frame) {
+      throw new Error('Expected markdown preview iframe to render');
+    }
+    expect(frame.getAttribute('src')).toContain('/session-assets/root-agent/session-123/');
+    expect(frame.parentElement?.className).not.toContain('bg-black');
+    expect(frame.className).toContain('invert');
   });
 });

@@ -4,7 +4,15 @@ import { File as FileIcon } from 'lucide-react';
 
 import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
 
-type FilePreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'model3d' | 'text' | 'unknown';
+type FilePreviewKind =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'pdf'
+  | 'model3d'
+  | 'markdown'
+  | 'text'
+  | 'unknown';
 
 function inferPreviewKind(filePath?: string, mimeType?: string): FilePreviewKind {
   const lowerPath = (filePath || '').toLowerCase();
@@ -42,6 +50,14 @@ function inferPreviewKind(filePath?: string, mimeType?: string): FilePreviewKind
   }
 
   if (
+    /\.(md|mdx)$/i.test(lowerPath) ||
+    lowerMime.includes('markdown') ||
+    lowerMime === 'text/x-markdown'
+  ) {
+    return 'markdown';
+  }
+
+  if (
     /\.(txt|log|md|mdx|json|ya?ml|xml|csv|ts|tsx|js|jsx|py|java|go|rs|swift|c|cc|cpp|h|hpp|sh|bash|zsh|ps1|rb|php|html?|css|scss|sass|sql|toml|ini|conf|env)$/i.test(
       lowerPath
     ) ||
@@ -73,6 +89,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   const kind = inferPreviewKind(filePath, mimeType);
 
   const containerClass = `overflow-hidden rounded-lg border border-slate-800/70 bg-slate-950/70 ${className ?? ''}`;
+  const markdownContainerClass = `overflow-hidden rounded-lg border border-slate-800/70 ${className ?? ''}`;
   const mediaClass = `h-auto w-full object-contain bg-slate-900 ${maxHeightClassName}`;
 
   if (!sourceUrl) {
@@ -109,6 +126,19 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     return (
       <div className={containerClass}>
         <iframe src={sourceUrl} className={`w-full ${maxHeightClassName} border-0`} title="PDF preview" />
+      </div>
+    );
+  }
+
+  if (kind === 'markdown') {
+    return (
+      <div className={markdownContainerClass}>
+        <iframe
+          src={sourceUrl}
+          className={`w-full ${maxHeightClassName} border-0 invert`}
+          style={{ filter: 'invert(1) hue-rotate(180deg)' }}
+          title={filePath || 'Markdown preview'}
+        />
       </div>
     );
   }

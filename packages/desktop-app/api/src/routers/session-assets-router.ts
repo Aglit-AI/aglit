@@ -5,9 +5,11 @@ import * as path from 'path';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { PathManager } from '../utils/path-manager';
 
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
 const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
+const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
 
 let cachedNativeImage:
   | {
@@ -53,6 +55,28 @@ const isHeicMime = (mimeType: string | undefined): boolean => {
   }
   const normalized = mimeType.trim().toLowerCase();
   return normalized === 'image/heic' || normalized === 'image/heif';
+};
+
+const isJsonExtension = (ext: string): boolean => ext.toLowerCase() === '.json';
+
+const isJsonMime = (mimeType: string | undefined): boolean => {
+  if (!mimeType) {
+    return false;
+  }
+  return mimeType.trim().toLowerCase().includes('json');
+};
+
+const tryPrettyPrintJson = (content: string): string | null => {
+  try {
+    const parsed = JSON.parse(content);
+    const pretty = JSON.stringify(parsed, null, 2);
+    if (typeof pretty !== 'string') {
+      return null;
+    }
+    return content.endsWith('\n') ? `${pretty}\n` : pretty;
+  } catch {
+    return null;
+  }
 };
 
 const shouldServeOriginalAsset = (req: Request): boolean => {
@@ -277,6 +301,28 @@ const resolveHostFilePath = (req: Request): string | null => {
   return path.resolve(rawPath);
 };
 
+const collectPathVariants = (inputPath: string): string[] => {
+  const variants = new Set<string>();
+  const resolved = path.resolve(inputPath);
+  variants.add(resolved);
+
+  try {
+    variants.add(fs.realpathSync.native(resolved));
+  } catch {
+    // Best effort: keep resolved path when realpath cannot be computed.
+  }
+
+  if (process.platform === 'darwin') {
+    if (resolved.startsWith('/private/')) {
+      variants.add(resolved.slice('/private'.length));
+    } else {
+      variants.add(`/private${resolved}`);
+    }
+  }
+
+  return Array.from(variants);
+};
+
 const isAllowedHostFilePath = (
   candidatePath: string,
   storageManager: FileStorageManager
@@ -287,9 +333,31 @@ const isAllowedHostFilePath = (
     path.resolve(homeDir, 'Pictures'),
     path.resolve(homeDir, 'Downloads'),
     path.resolve(homeDir, 'Desktop'),
+    path.resolve(homeDir, 'Documents'),
+    path.resolve(homeDir, 'Projects'),
+    path.resolve(os.tmpdir()),
+    path.resolve(process.cwd()),
   ];
 
-  return allowedRoots.some(root => isPathWithinRoot(candidatePath, root));
+  const workspaceRootFromEnv =
+    typeof process.env.AGLIT_WORKSPACE_ROOT === 'string'
+      ? process.env.AGLIT_WORKSPACE_ROOT.trim()
+      : '';
+  if (workspaceRootFromEnv.length > 0) {
+    allowedRoots.push(path.resolve(workspaceRootFromEnv));
+  }
+
+  const discoveredWorkspaceRoot = PathManager.findWorkspaceRoot();
+  if (discoveredWorkspaceRoot) {
+    allowedRoots.push(path.resolve(discoveredWorkspaceRoot));
+  }
+
+  const candidateVariants = collectPathVariants(candidatePath);
+  const rootVariants = allowedRoots.flatMap(root => collectPathVariants(root));
+
+  return rootVariants.some(root =>
+    candidateVariants.some(candidate => isPathWithinRoot(candidate, root))
+  );
 };
 
 const readSnapshotTime = (entry: LiveStreamSnapshot): number => {
@@ -798,6 +866,29 @@ export function createSessionAssetsRouter(
           `🔍 [SessionAssetsRouter] Detected MIME type from content:`,
           JSON.stringify({ assetPath, contentType }, null, 2)
         );
+      }
+
+      const shouldServePrettyJson =
+        isHostFile &&
+        !shouldServeOriginalAsset(req) &&
+        stat.size <= MAX_JSON_PRETTY_PRINT_BYTES &&
+        (isJsonExtension(ext) || isJsonMime(contentType));
+      if (shouldServePrettyJson) {
+        try {
+          const rawJson = await fs.promises.readFile(assetPath, 'utf8');
+          const prettyJson = tryPrettyPrintJson(rawJson);
+          if (prettyJson !== null) {
+            res.setHeader('Cache-Control', 'private, max-age=60');
+            // Force plain text so browser JSON viewers don't inject their own pretty-print toggles.
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            return res.send(prettyJson);
+          }
+        } catch (error) {
+          verboseLog(
+            `⚠️ [SessionAssetsRouter] Failed to pretty-print JSON host file, falling back to sendFile`,
+            JSON.stringify({ assetPath, error: String(error) }, null, 2)
+          );
+        }
       }
 
       const shouldTranscodeHeic =

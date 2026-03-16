@@ -33,19 +33,6 @@ function isLikelyLocalAbsolutePath(path: string | undefined): boolean {
   return /^[A-Za-z]:[\\/]/.test(trimmed);
 }
 
-function toLocalFilePreviewUrl(path: string | undefined): string | null {
-  if (!path) return null;
-  const trimmed = path.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('/')) {
-    return `file://${trimmed}`;
-  }
-  if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
-    return `file:///${trimmed.replace(/\\/g, '/')}`;
-  }
-  return null;
-}
-
 function isRawHostPathUrl(url: string): boolean {
   try {
     const parsed = new URL(url, 'http://aglit.local');
@@ -62,14 +49,6 @@ function resolveFilePreviewUrlWithContext(
 ): string | null {
   for (const candidate of candidates) {
     if (!candidate) continue;
-    if (candidate.trim().startsWith('file://')) {
-      return candidate.trim();
-    }
-    // When no session context is available, prefer direct local file preview for host paths.
-    if (isLikelyLocalAbsolutePath(candidate) && !hostFileContext) {
-      const localPreviewUrl = toLocalFilePreviewUrl(candidate);
-      if (localPreviewUrl) return localPreviewUrl;
-    }
     const resolved = resolveSessionAssetSrc([candidate], { hostFileContext });
     if (!resolved) continue;
     // Reject fallback URLs like http://localhost:xxxx/Users/... that are not session-assets.
@@ -84,11 +63,6 @@ function resolveFilePreviewUrlWithContext(
       continue;
     }
     return resolved;
-  }
-  for (const candidate of candidates) {
-    if (!isLikelyLocalAbsolutePath(candidate)) continue;
-    const localPreviewUrl = toLocalFilePreviewUrl(candidate);
-    if (localPreviewUrl) return localPreviewUrl;
   }
   return null;
 }
@@ -425,10 +399,8 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   ) as string | undefined;
   const displayQuery = redactSessionPathsInText(query);
   return (
-    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-        {displayQuery ?? '(empty query)'}
-      </div>
+    <div className="text-[10px] text-slate-300 font-mono break-all">
+      {displayQuery ?? '(empty query)'}
     </div>
   );
 });
