@@ -46,6 +46,7 @@ import type {
   TimeBasedTrigger,
 } from '@aglit-ai/types';
 import {
+  HOME_PERSONALIZATION_SESSION_ID,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
@@ -401,6 +402,59 @@ const fileNameFromPath = (filePath: string): string => {
   return lastSegment && lastSegment.length > 0 ? lastSegment : 'attachment';
 };
 
+const toLikelyFileUri = (value: string): string | null => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^file:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/session-assets/')) {
+    return null;
+  }
+  if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
+    return `file:///${trimmed.replace(/\\/g, '/')}`;
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('\\\\')) {
+    return `file://${trimmed}`;
+  }
+  return null;
+};
+
+const resolveSampledPhotoFetchCandidates = (
+  photo: SampledLibraryPhoto,
+  agentId: string
+): string[] => {
+  const output: string[] = [];
+  const seen = new Set<string>();
+  const pushCandidate = (candidate: string | undefined) => {
+    if (!candidate || !candidate.trim()) {
+      return;
+    }
+    const trimmed = candidate.trim();
+    const resolved = resolveSessionAssetSrc([trimmed], {
+      hostFileContext: {
+        agentId,
+        sessionId: HOME_PERSONALIZATION_SESSION_ID,
+      },
+    });
+    for (const value of [resolved, trimmed, toLikelyFileUri(trimmed)]) {
+      if (!value || seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
+      output.push(value);
+    }
+  };
+
+  pushCandidate(photo.assetUrl);
+  pushCandidate(photo.filePath);
+  pushCandidate(photo.fallbackAssetUrl);
+
+  return output;
+};
+
 const resolveWorkspaceTaskIconUrl = (
   workspace: ReturnType<typeof useAglitWorkspace>['selectedWorkspace']
 ): string | undefined => {
@@ -728,8 +782,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
 
     const backgroundScore = (item: HomeBackgroundPersonalization): number =>
-      (typeof item.originalPhotoAssetUrl === 'string' &&
-      item.originalPhotoAssetUrl.trim().length > 0
+      ((typeof item.originalPhotoAssetUrl === 'string' &&
+        item.originalPhotoAssetUrl.trim().length > 0) ||
+      (typeof item.originalPhotoFilePath === 'string' &&
+        item.originalPhotoFilePath.trim().length > 0)
         ? 3
         : 0) +
       (typeof item.prompt === 'string' && item.prompt.trim().length > 0 ? 2 : 0) +
@@ -1183,12 +1239,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         error instanceof Error ? error.message : 'Failed to start personalization refresh.'
       );
     }
-  }, [
-    agentId,
-    openChatViewForSession,
-    showError,
-    showSuccess,
-  ]);
+  }, [agentId, openChatViewForSession, showError, showSuccess]);
   const handleTogglePersonalizedGlintDaily = React.useCallback(
     async (enabled: boolean) => {
       setPersonalizedGlintDailyChecked(enabled);
@@ -1378,17 +1429,35 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ): Promise<{ pending: PendingAttachmentState; payload: AttachmentPayload }> => {
       const fallbackMimeType = inferImageMimeType(photo.filePath);
       const fileName = fileNameFromPath(photo.filePath);
-      const file = photo.assetUrl.startsWith('data:')
-        ? decodeDataUrlToFile(photo.assetUrl, fileName, fallbackMimeType)
-        : await (async () => {
-            const response = await fetch(photo.assetUrl);
-            if (!response.ok) {
-              throw new Error(`Failed to load sampled photo (${response.status})`);
-            }
-            const blob = await response.blob();
-            const mimeType = blob.type || fallbackMimeType;
-            return new File([blob], fileName, { type: mimeType });
-          })();
+      const candidateSources = resolveSampledPhotoFetchCandidates(photo, agentId);
+
+      let file: File | null = null;
+      let lastFetchError: string | null = null;
+      for (const candidate of candidateSources) {
+        if (candidate.startsWith('data:')) {
+          file = decodeDataUrlToFile(candidate, fileName, fallbackMimeType);
+          break;
+        }
+        try {
+          const response = await fetch(candidate);
+          if (!response.ok) {
+            lastFetchError = `${response.status}`;
+            continue;
+          }
+          const blob = await response.blob();
+          const mimeType = blob.type || fallbackMimeType;
+          file = new File([blob], fileName, { type: mimeType });
+          break;
+        } catch (error) {
+          lastFetchError = error instanceof Error ? error.message : String(error);
+        }
+      }
+
+      if (!file) {
+        throw new Error(
+          `Failed to load sampled photo attachment from available sources${lastFetchError ? ` (${lastFetchError})` : ''}`
+        );
+      }
       const mimeType = file.type || fallbackMimeType;
       const pending: PendingAttachmentState = {
         file,
@@ -1402,7 +1471,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         payload: await buildAttachmentPayloadFromPending(pending),
       };
     },
-    [buildAttachmentPayloadFromPending]
+    [agentId, buildAttachmentPayloadFromPending]
   );
 
   const ensureDraftSession = React.useCallback(async (): Promise<string | null> => {

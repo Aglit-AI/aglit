@@ -8,6 +8,7 @@ import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigatio
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomePersonalization } from '@aglit-ai/types';
+import log from 'electron-log/renderer';
 import { MapPin, Music4, Pause, Play, StepForward, X } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -40,6 +41,7 @@ const BACKGROUND_FADE_DURATION_MS = 1600;
 const MUSIC_WAVEFORM_BASE_LEVELS = [
   0.38, 0.6, 0.82, 0.54, 0.28, 0.7, 0.44, 0.76, 0.5, 0.34, 0.68, 0.42,
 ];
+const ENABLE_HOME_MUSIC_WAVEFORM_ANALYSER = false;
 
 type ResolvedBackgroundLayer = {
   key: string;
@@ -194,6 +196,7 @@ export function HomePersonalizationPanel({
   const waveformSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const waveformAnimationFrameRef = useRef<number | null>(null);
   const waveformAudioElementRef = useRef<HTMLAudioElement | null>(null);
+  const playbackProbeTimersRef = useRef<number[]>([]);
   const resumeOnTrackChangeRef = useRef(false);
   const backgroundDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
   const musicDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
@@ -284,6 +287,9 @@ export function HomePersonalizationPanel({
   }, [resetWaveformLevels, stopWaveformAnimation]);
 
   const ensureWaveformAnalyser = useCallback(async () => {
+    if (!ENABLE_HOME_MUSIC_WAVEFORM_ANALYSER) {
+      return;
+    }
     const audioElement = audioRef.current;
     if (!audioElement || typeof window === 'undefined') {
       return;
@@ -390,7 +396,9 @@ export function HomePersonalizationPanel({
     const candidates = personalization?.music ?? [];
     const resolved = candidates
       .map<ResolvedMusicTrack | null>((item, index) => {
-        const audioUrl = toResolvedAssetUrl(item.assetUrl || item.filePath);
+        const audioUrl = toResolvedAssetUrl(
+          item.assetUrl || item.filePath || item.originalAudioAssetUrl || item.originalAudioFilePath
+        );
         if (!audioUrl) {
           return null;
         }
@@ -423,6 +431,41 @@ export function HomePersonalizationPanel({
     return resolved;
   }, [personalization?.music]);
   const activeTrack = musicTracks[activeTrackIndex] ?? null;
+  const logMusicPlaybackDebug = useCallback(
+    (event: string, details?: Record<string, unknown>) => {
+      const audio = audioRef.current;
+      log.info('[HomePersonalizationMusic]', event, {
+        activeTrackTitle: activeTrack?.title,
+        activeTrackAudioUrl: activeTrack?.audioUrl,
+        audioCurrentSrc: audio?.currentSrc,
+        audioPaused: audio?.paused,
+        audioMuted: audio?.muted,
+        audioVolume: audio?.volume,
+        audioReadyState: audio?.readyState,
+        audioNetworkState: audio?.networkState,
+        audioCurrentTime: audio?.currentTime,
+        audioDuration: audio?.duration,
+        audioErrorCode: audio?.error?.code,
+        ...details,
+      });
+    },
+    [activeTrack?.audioUrl, activeTrack?.title]
+  );
+  const clearPlaybackProbeTimers = useCallback(() => {
+    for (const timer of playbackProbeTimersRef.current) {
+      window.clearTimeout(timer);
+    }
+    playbackProbeTimersRef.current = [];
+  }, []);
+  const schedulePlaybackProbes = useCallback(() => {
+    clearPlaybackProbeTimers();
+    const delaysMs = [800, 2200];
+    playbackProbeTimersRef.current = delaysMs.map(delayMs =>
+      window.setTimeout(() => {
+        logMusicPlaybackDebug('playback_probe', { delayMs });
+      }, delayMs)
+    );
+  }, [clearPlaybackProbeTimers, logMusicPlaybackDebug]);
 
   const markBackgroundBroken = (layer: ResolvedBackgroundLayer | null) => {
     if (!layer) {
@@ -541,9 +584,10 @@ export function HomePersonalizationPanel({
 
   useEffect(() => {
     return () => {
+      clearPlaybackProbeTimers();
       teardownWaveformAnalyser();
     };
-  }, [teardownWaveformAnalyser]);
+  }, [clearPlaybackProbeTimers, teardownWaveformAnalyser]);
 
   useEffect(() => {
     if (!pendingPlayback || !isAudioReady || audioLoadFailed) {
@@ -606,30 +650,45 @@ export function HomePersonalizationPanel({
     const handlePlayMusicRequest = (event: Event) => {
       const customEvent = event as CustomEvent<HomePersonalizationPlayMusicDetail>;
       const requestedAudioUrl = normalizeText(customEvent.detail?.audioUrl);
+      logMusicPlaybackDebug('play_event_received', {
+        requestedAudioUrl,
+        requestedTitle: normalizeText(customEvent.detail?.title),
+      });
       if (!requestedAudioUrl || musicTracks.length === 0) {
         return;
       }
 
       const nextIndex = musicTracks.findIndex(track => track.audioUrl === requestedAudioUrl);
       if (nextIndex < 0) {
+        logMusicPlaybackDebug('play_event_track_not_found', {
+          requestedAudioUrl,
+          availableTrackUrls: musicTracks.map(track => track.audioUrl),
+        });
         return;
       }
 
+      customEvent.preventDefault();
+      logMusicPlaybackDebug('play_event_track_matched', { nextIndex });
       setAudioLoadFailed(false);
       setIsMusicDetailsOpen(false);
 
       if (nextIndex === activeTrackIndex) {
         setPendingPlayback(true);
         if (!isAudioReady) {
+          logMusicPlaybackDebug('play_event_waiting_for_audio_ready');
           audioRef.current?.load();
           return;
         }
         void audioRef.current?.play().then(
           () => {
+            logMusicPlaybackDebug('play_event_play_resolved');
             setPendingPlayback(false);
             setIsPlaying(true);
           },
-          () => {
+          error => {
+            logMusicPlaybackDebug('play_event_play_rejected', {
+              error: error instanceof Error ? error.message : String(error),
+            });
             setIsPlaying(false);
           }
         );
@@ -647,7 +706,7 @@ export function HomePersonalizationPanel({
     return () => {
       window.removeEventListener(HOME_PERSONALIZATION_PLAY_MUSIC_EVENT, handlePlayMusicRequest);
     };
-  }, [activeTrackIndex, isAudioReady, musicTracks]);
+  }, [activeTrackIndex, isAudioReady, logMusicPlaybackDebug, musicTracks]);
 
   if (!currentBackgroundLayer && !activeTrack) {
     return null;
@@ -673,6 +732,7 @@ export function HomePersonalizationPanel({
 
   const handleTogglePlayback = async () => {
     const audio = audioRef.current;
+    logMusicPlaybackDebug('toggle_playback_clicked');
     if (!audio) {
       setPendingPlayback(true);
       return;
@@ -687,8 +747,12 @@ export function HomePersonalizationPanel({
         audio.muted = false;
         audio.volume = 1;
         await audio.play();
+        logMusicPlaybackDebug('toggle_playback_play_resolved');
         setIsPlaying(true);
-      } catch {
+      } catch (error) {
+        logMusicPlaybackDebug('toggle_playback_play_rejected', {
+          error: error instanceof Error ? error.message : String(error),
+        });
         setPendingPlayback(true);
         setIsPlaying(false);
       }
@@ -712,6 +776,7 @@ export function HomePersonalizationPanel({
   };
 
   const handleTrackEnded = () => {
+    clearPlaybackProbeTimers();
     if (musicTracks.length > 1) {
       resumeOnTrackChangeRef.current = true;
       setIsPlaying(false);
@@ -1181,23 +1246,30 @@ export function HomePersonalizationPanel({
                     className="pointer-events-none absolute h-0 w-0 opacity-0"
                     onEnded={handleTrackEnded}
                     onPause={() => {
+                      clearPlaybackProbeTimers();
+                      logMusicPlaybackDebug('audio_on_pause');
                       setIsPlaying(false);
                       stopWaveformAnimation();
                       resetWaveformLevels();
                     }}
                     onPlay={() => {
+                      logMusicPlaybackDebug('audio_on_play');
+                      schedulePlaybackProbes();
                       setIsPlaying(true);
                       void ensureWaveformAnalyser().then(() => resumeWaveformAudioContext());
                     }}
                     onLoadedData={() => {
+                      logMusicPlaybackDebug('audio_on_loaded_data');
                       setIsAudioReady(true);
                       setAudioLoadFailed(false);
                     }}
                     onLoadedMetadata={() => {
+                      logMusicPlaybackDebug('audio_on_loaded_metadata');
                       setIsAudioReady(true);
                       setAudioLoadFailed(false);
                     }}
                     onCanPlay={() => {
+                      logMusicPlaybackDebug('audio_on_can_play', { pendingPlayback });
                       setIsAudioReady(true);
                       setAudioLoadFailed(false);
                       if (!pendingPlayback) {
@@ -1205,15 +1277,21 @@ export function HomePersonalizationPanel({
                       }
                       void audioRef.current?.play().then(
                         () => {
+                          logMusicPlaybackDebug('audio_on_can_play_autoplay_resolved');
                           setPendingPlayback(false);
                           setIsPlaying(true);
                         },
-                        () => {
+                        error => {
+                          logMusicPlaybackDebug('audio_on_can_play_autoplay_rejected', {
+                            error: error instanceof Error ? error.message : String(error),
+                          });
                           setIsPlaying(false);
                         }
                       );
                     }}
                     onError={() => {
+                      clearPlaybackProbeTimers();
+                      logMusicPlaybackDebug('audio_on_error');
                       setAudioLoadFailed(true);
                       setIsAudioReady(false);
                       setPendingPlayback(false);

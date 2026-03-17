@@ -105,6 +105,51 @@ describe('newChatSuggestions', () => {
     );
   });
 
+  it('keeps the original photo attached even when only originalPhotoFilePath is available', () => {
+    const selections: any[] = [];
+    const personalization: HomePersonalization = {
+      backgrounds: [
+        {
+          assetUrl: '/session-assets/root-agent/home-personalization/home/background/final.png',
+          filePath:
+            '/Users/allen/Library/Application Support/Aglit AI (Dev)/agents/root-agent/sessions/home-personalization/home/background/final.png',
+          originalPhotoFilePath:
+            '/Users/allen/Pictures/Photo Library.photoslibrary/originals/photo-raw.jpg',
+          prompt: 'Golden hour portrait',
+          locationLabel: 'SF',
+          mediaType: 'image',
+          provider: 'chatgpt',
+        } as any,
+      ],
+    } as HomePersonalization;
+
+    const items = buildPersonalizedSuggestionRailItems(
+      {
+        personalization,
+        taskItems: [],
+      },
+      selection => selections.push(selection),
+      'test-batch'
+    );
+
+    const backgroundItem = items.find(item => item.id.includes('personalized-background-0'));
+    expect(backgroundItem).toBeDefined();
+
+    backgroundItem?.onClick?.();
+
+    expect(selections).toHaveLength(1);
+    expect(selections[0]).toMatchObject({
+      targetAgentId: 'myra-personalization',
+      photo: {
+        filePath: '/Users/allen/Pictures/Photo Library.photoslibrary/originals/photo-raw.jpg',
+        assetUrl: '/Users/allen/Pictures/Photo Library.photoslibrary/originals/photo-raw.jpg',
+        fallbackAssetUrl:
+          '/session-assets/root-agent/home-personalization/home/background/final.png',
+        locationLabel: 'SF',
+      },
+    });
+  });
+
   it('launches random image cards with the sampled photo attached for Myra', () => {
     const selections: any[] = [];
     const photos: SampledLibraryPhoto[] = [

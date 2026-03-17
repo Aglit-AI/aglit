@@ -12,6 +12,7 @@ import { executeTool } from '@/hooks/useToolsAPI';
 export type SampledLibraryPhoto = {
   filePath: string;
   assetUrl: string;
+  fallbackAssetUrl?: string;
   location?: string;
   locationLabel?: string;
   caption?: string;
@@ -764,20 +765,28 @@ const buildPersonalizedBackgroundRemixPrompt = (
 const buildPersonalizedBackgroundAttachment = (
   background: NonNullable<HomePersonalization['backgrounds']>[number]
 ): SampledLibraryPhoto | null => {
-  const attachmentAssetUrl =
-    normalizePrompt(background.originalPhotoAssetUrl) || normalizePrompt(background.assetUrl);
-  if (!attachmentAssetUrl) {
-    return null;
-  }
+  const originalPhotoFilePath = normalizePrompt(background.originalPhotoFilePath);
+  const originalPhotoAssetUrl = normalizePrompt(background.originalPhotoAssetUrl);
+  const generatedFilePath = normalizePrompt(background.filePath);
+  const generatedAssetUrl = normalizePrompt(background.assetUrl);
 
   const attachmentFilePath =
-    normalizePrompt(background.originalPhotoFilePath) ||
-    normalizePrompt(background.filePath) ||
-    attachmentAssetUrl;
+    originalPhotoFilePath || generatedFilePath || originalPhotoAssetUrl || generatedAssetUrl;
+  const attachmentAssetUrl =
+    originalPhotoAssetUrl || originalPhotoFilePath || generatedAssetUrl || generatedFilePath;
+  const fallbackAssetUrl =
+    attachmentAssetUrl === originalPhotoAssetUrl || attachmentAssetUrl === originalPhotoFilePath
+      ? generatedAssetUrl || generatedFilePath
+      : undefined;
+
+  if (!attachmentAssetUrl || !attachmentFilePath) {
+    return null;
+  }
 
   return {
     filePath: attachmentFilePath,
     assetUrl: attachmentAssetUrl,
+    ...(fallbackAssetUrl ? { fallbackAssetUrl } : {}),
     locationLabel: normalizePrompt(background.locationLabel),
     caption:
       normalizePrompt(background.prompt) ||
@@ -1217,9 +1226,16 @@ export function buildPersonalizedSuggestionRailItems(
   )
     .filter(isStrongPersonalizedMusicItem)
     .slice(0, 4)
-    .map((item, index) => {
+    .map<AglitCardRailItem | null>((item, index) => {
       const musicName = buildPersonalizedMusicName(item, index);
-      const audioUrl = normalizePrompt(item.assetUrl) || normalizePrompt(item.filePath);
+      const audioUrl =
+        normalizePrompt(item.assetUrl) ||
+        normalizePrompt(item.filePath) ||
+        normalizePrompt(item.originalAudioAssetUrl) ||
+        normalizePrompt(item.originalAudioFilePath);
+      if (!audioUrl) {
+        return null;
+      }
       const albumArtUrl =
         normalizePrompt(item.albumArtAssetUrl) || normalizePrompt(item.albumArtUrl) || undefined;
       const prompt = normalizePrompt(item.prompt);
@@ -1235,19 +1251,16 @@ export function buildPersonalizedSuggestionRailItems(
         compact: true,
         isPersonalized: true,
         icon: Sparkles,
-        ...(audioUrl
-          ? {
-              musicPreview: {
-                title: musicName,
-                prompt,
-                artist,
-                audioUrl,
-                albumArtUrl,
-              },
-            }
-          : {}),
+        musicPreview: {
+          title: musicName,
+          prompt,
+          artist,
+          audioUrl,
+          albumArtUrl,
+        },
       };
-    });
+    })
+    .filter((item): item is AglitCardRailItem => item !== null);
 
   const rankedBackgrounds = uniqueBy(options.personalization?.backgrounds ?? [], item =>
     [normalizePrompt(item.assetUrl), normalizePrompt(item.filePath)].filter(Boolean).join('::')

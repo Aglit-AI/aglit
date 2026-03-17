@@ -252,6 +252,23 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
       artist: item.musicPreview.artist?.trim() || undefined,
     };
   }, [item.musicPreview]);
+  const logCardMusicDebug = React.useCallback(
+    (event: string, details?: Record<string, unknown>) => {
+      const audio = audioRef.current;
+      console.log('[AglitCardRailMusic]', event, {
+        cardId: item.id,
+        title: item.title,
+        previewTitle: musicPreview?.title,
+        previewAudioUrl: musicPreview?.audioUrl,
+        audioCurrentSrc: audio?.currentSrc,
+        audioPaused: audio?.paused,
+        audioReadyState: audio?.readyState,
+        audioErrorCode: audio?.error?.code,
+        ...details,
+      });
+    },
+    [item.id, item.title, musicPreview?.audioUrl, musicPreview?.title]
+  );
   const personalizedBadge = item.isPersonalized ? (
     <div className="pointer-events-none absolute right-1.5 top-1.5 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-950/52 text-sky-100/92 shadow-[0_10px_28px_-18px_rgba(255,255,255,0.32)]">
       <Sparkles className="h-3 w-3" />
@@ -312,6 +329,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
 
   const handleTogglePlayback = React.useCallback(async () => {
     const audio = audioRef.current;
+    logCardMusicDebug('toggle_playback_clicked');
     if (!audio) {
       setPendingPreviewPlayback(true);
       return;
@@ -326,8 +344,12 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
         audio.muted = false;
         audio.volume = 1;
         await audio.play();
+        logCardMusicDebug('toggle_playback_play_resolved');
         setIsPlaying(true);
-      } catch {
+      } catch (error) {
+        logCardMusicDebug('toggle_playback_play_rejected', {
+          error: error instanceof Error ? error.message : String(error),
+        });
         setPendingPreviewPlayback(true);
         setIsPlaying(false);
       }
@@ -336,7 +358,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     setPendingPreviewPlayback(false);
     audio.pause();
     setIsPlaying(false);
-  }, [audioLoadFailed, isAudioReady]);
+  }, [audioLoadFailed, isAudioReady, logCardMusicDebug]);
 
   const handleOpenMusicPreview = React.useCallback(() => {
     setAudioLoadFailed(false);
@@ -363,34 +385,6 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
         : [0.3, 0.48, 0.72, 0.58, 0.38, 0.65, 0.54, 0.34, 0.52, 0.4, 0.6, 0.44];
 
     if (musicPreview) {
-      if (item.isPersonalized) {
-        return (
-          <button
-            key={`${item.id}-${index}`}
-            type="button"
-            onClick={event =>
-              handleItemClick(event, () => {
-                window.dispatchEvent(
-                  new CustomEvent<HomePersonalizationPlayMusicDetail>(
-                    HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
-                    {
-                      detail: {
-                        audioUrl: musicPreview.audioUrl,
-                        title: musicPreview.title,
-                      },
-                    }
-                  )
-                );
-              })
-            }
-            disabled={item.disabled}
-            className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {musicWaveContent}
-          </button>
-        );
-      }
-
       return (
         <div
           key={`${item.id}-${index}`}
@@ -443,22 +437,35 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
                       preload="metadata"
                       controls
                       className="mb-3 w-full"
-                      onEnded={() => setIsPlaying(false)}
-                      onPause={() => setIsPlaying(false)}
-                      onPlay={() => setIsPlaying(true)}
+                      onEnded={() => {
+                        logCardMusicDebug('audio_on_ended');
+                        setIsPlaying(false);
+                      }}
+                      onPause={() => {
+                        logCardMusicDebug('audio_on_pause');
+                        setIsPlaying(false);
+                      }}
+                      onPlay={() => {
+                        logCardMusicDebug('audio_on_play');
+                        setIsPlaying(true);
+                      }}
                       onLoadedData={() => {
+                        logCardMusicDebug('audio_on_loaded_data');
                         setIsAudioReady(true);
                         setAudioLoadFailed(false);
                       }}
                       onCanPlay={() => {
+                        logCardMusicDebug('audio_on_can_play');
                         setIsAudioReady(true);
                         setAudioLoadFailed(false);
                       }}
                       onLoadedMetadata={() => {
+                        logCardMusicDebug('audio_on_loaded_metadata');
                         setIsAudioReady(true);
                         setAudioLoadFailed(false);
                       }}
                       onError={() => {
+                        logCardMusicDebug('audio_on_error');
                         setAudioLoadFailed(true);
                         setIsAudioReady(false);
                         setIsPlaying(false);
@@ -523,6 +530,23 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
             type="button"
             onClick={event =>
               handleItemClick(event, () => {
+                if (item.isPersonalized) {
+                  const personalizedPlayEvent = new CustomEvent<HomePersonalizationPlayMusicDetail>(
+                    HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
+                    {
+                      cancelable: true,
+                      detail: {
+                        audioUrl: musicPreview.audioUrl,
+                        title: musicPreview.title,
+                      },
+                    }
+                  );
+                  const handledByHomePanel = !window.dispatchEvent(personalizedPlayEvent);
+                  logCardMusicDebug('personalized_play_event_dispatched', { handledByHomePanel });
+                  if (handledByHomePanel) {
+                    return;
+                  }
+                }
                 if (isMusicPreviewOpen) {
                   void handleTogglePlayback();
                   return;
@@ -743,19 +767,16 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   const useLoopCopies =
     isAnimatedCarousel && autoScrollMode === 'loop' && typeof onNeedMoreItems !== 'function';
   const loopCopyCount = useLoopCopies ? LOOP_COPY_COUNT : 1;
-  const keyedVisibleItems = React.useMemo(
-    () => {
-      const idOccurrences = new Map<string, number>();
-      return visibleItems.map(item => {
-        const normalizedId = item.id.trim() || 'item';
-        const duplicateIndex = idOccurrences.get(normalizedId) ?? 0;
-        idOccurrences.set(normalizedId, duplicateIndex + 1);
-        const stableKey = duplicateIndex === 0 ? normalizedId : `${normalizedId}__${duplicateIndex}`;
-        return { item, stableKey };
-      });
-    },
-    [visibleItems]
-  );
+  const keyedVisibleItems = React.useMemo(() => {
+    const idOccurrences = new Map<string, number>();
+    return visibleItems.map(item => {
+      const normalizedId = item.id.trim() || 'item';
+      const duplicateIndex = idOccurrences.get(normalizedId) ?? 0;
+      idOccurrences.set(normalizedId, duplicateIndex + 1);
+      const stableKey = duplicateIndex === 0 ? normalizedId : `${normalizedId}__${duplicateIndex}`;
+      return { item, stableKey };
+    });
+  }, [visibleItems]);
   const renderedItems = React.useMemo<RenderedRailItem[]>(() => {
     if (!useLoopCopies) {
       return keyedVisibleItems.map(({ item, stableKey }) => ({

@@ -669,6 +669,170 @@ function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
   return toArrayBuffer(bytes);
 }
 
+function inferMimeTypeFromUrl(sourceUrl?: string): string | undefined {
+  if (!sourceUrl) {
+    return undefined;
+  }
+
+  const candidates: string[] = [];
+  try {
+    const parsed = new URL(sourceUrl, URL_FALLBACK_BASE);
+    if (parsed.pathname) {
+      candidates.push(parsed.pathname);
+    }
+    const queryPathKeys = ['path', 'filePath', 'filename', 'file', 'name', 'assetName'];
+    for (const key of queryPathKeys) {
+      const value = parsed.searchParams.get(key);
+      if (value && value.trim().length > 0) {
+        candidates.push(value.trim());
+      }
+    }
+  } catch {
+    candidates.push(sourceUrl);
+  }
+
+  const mimeByExt: Record<string, string> = {
+    aac: 'audio/aac',
+    aif: 'audio/aiff',
+    aiff: 'audio/aiff',
+    alac: 'audio/alac',
+    amr: 'audio/amr',
+    avif: 'image/avif',
+    bmp: 'image/bmp',
+    caf: 'audio/x-caf',
+    flac: 'audio/flac',
+    gif: 'image/gif',
+    jpeg: 'image/jpeg',
+    jpg: 'image/jpeg',
+    m4a: 'audio/mp4',
+    m4v: 'video/mp4',
+    mkv: 'video/x-matroska',
+    mov: 'video/quicktime',
+    mp3: 'audio/mpeg',
+    mp4: 'video/mp4',
+    oga: 'audio/ogg',
+    ogg: 'audio/ogg',
+    opus: 'audio/opus',
+    png: 'image/png',
+    svg: 'image/svg+xml',
+    tif: 'image/tiff',
+    tiff: 'image/tiff',
+    wav: 'audio/wav',
+    weba: 'audio/webm',
+    webm: 'video/webm',
+    webp: 'image/webp',
+    wma: 'audio/x-ms-wma',
+  };
+
+  for (const candidate of candidates) {
+    const normalized = candidate.toLowerCase();
+    const extIndex = normalized.lastIndexOf('.');
+    if (extIndex < 0) {
+      continue;
+    }
+    const ext = normalized.slice(extIndex + 1).split(/[/?#]/, 1)[0];
+    const inferred = mimeByExt[ext];
+    if (inferred) {
+      return inferred;
+    }
+  }
+
+  return undefined;
+}
+
+function hasPrefix(bytes: Uint8Array, prefix: number[], offset = 0): boolean {
+  if (bytes.length < offset + prefix.length) {
+    return false;
+  }
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (bytes[offset + i] !== prefix[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function inferMimeTypeFromBinary(bytes: Uint8Array): string | undefined {
+  if (bytes.length === 0) {
+    return undefined;
+  }
+
+  // WAV: RIFF....WAVE
+  if (hasPrefix(bytes, [0x52, 0x49, 0x46, 0x46]) && hasPrefix(bytes, [0x57, 0x41, 0x56, 0x45], 8)) {
+    return 'audio/wav';
+  }
+
+  // AIFF: FORM....AIFF / AIFC
+  if (
+    hasPrefix(bytes, [0x46, 0x4f, 0x52, 0x4d]) &&
+    (hasPrefix(bytes, [0x41, 0x49, 0x46, 0x46], 8) || hasPrefix(bytes, [0x41, 0x49, 0x46, 0x43], 8))
+  ) {
+    return 'audio/aiff';
+  }
+
+  // FLAC: fLaC
+  if (hasPrefix(bytes, [0x66, 0x4c, 0x61, 0x43])) {
+    return 'audio/flac';
+  }
+
+  // OGG container (opus/vorbis/etc)
+  if (hasPrefix(bytes, [0x4f, 0x67, 0x67, 0x53])) {
+    if (
+      bytes.length >= 36 &&
+      hasPrefix(bytes, [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64], 28)
+    ) {
+      return 'audio/opus';
+    }
+    return 'audio/ogg';
+  }
+
+  // MP3: ID3 tag or frame sync 0xFFE
+  if (hasPrefix(bytes, [0x49, 0x44, 0x33])) {
+    return 'audio/mpeg';
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) {
+    return 'audio/mpeg';
+  }
+
+  // MP4-family: ....ftyp
+  if (hasPrefix(bytes, [0x66, 0x74, 0x79, 0x70], 4)) {
+    const majorBrand = String.fromCharCode(
+      bytes[8] ?? 0,
+      bytes[9] ?? 0,
+      bytes[10] ?? 0,
+      bytes[11] ?? 0
+    )
+      .trim()
+      .toLowerCase();
+    if (['m4a', 'm4b', 'm4p'].includes(majorBrand)) {
+      return 'audio/mp4';
+    }
+    return 'video/mp4';
+  }
+
+  // CAF
+  if (hasPrefix(bytes, [0x63, 0x61, 0x66, 0x66])) {
+    return 'audio/x-caf';
+  }
+
+  // PNG
+  if (hasPrefix(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return 'image/png';
+  }
+
+  // JPEG
+  if (hasPrefix(bytes, [0xff, 0xd8, 0xff])) {
+    return 'image/jpeg';
+  }
+
+  // GIF
+  if (hasPrefix(bytes, [0x47, 0x49, 0x46, 0x38])) {
+    return 'image/gif';
+  }
+
+  return undefined;
+}
+
 async function decryptBinaryEnvelope(
   envelope: EncryptedPayloadEnvelope,
   sourceUrl?: string
@@ -697,11 +861,20 @@ async function decryptBinaryEnvelope(
     throw new Error('Encrypted media payload missing binary data');
   }
   const binary = base64ToUint8Array(decrypted.data);
+  const providedContentType =
+    typeof decrypted.contentType === 'string' ? decrypted.contentType.trim() : '';
+  const normalizedProvidedContentType = providedContentType.toLowerCase();
+  const shouldUseProvidedContentType =
+    providedContentType.length > 0 && normalizedProvidedContentType !== 'application/octet-stream';
+  const inferredFromBinary = inferMimeTypeFromBinary(binary);
+  const inferredContentType = inferMimeTypeFromUrl(sourceUrl);
+  const contentType =
+    (shouldUseProvidedContentType ? providedContentType : undefined) ??
+    inferredFromBinary ??
+    inferredContentType ??
+    'application/octet-stream';
   const blob = new Blob([toArrayBuffer(binary)], {
-    type:
-      typeof decrypted.contentType === 'string'
-        ? decrypted.contentType
-        : 'application/octet-stream',
+    type: contentType,
   });
   return blobToDataUrl(blob);
 }
