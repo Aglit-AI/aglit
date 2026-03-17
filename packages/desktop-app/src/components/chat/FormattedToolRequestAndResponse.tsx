@@ -1,3 +1,5 @@
+import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+
 import { memo, useMemo } from 'react';
 
 import {
@@ -12,9 +14,8 @@ import {
   deriveStreamTitle,
 } from '@aglit-ai/types';
 
-import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
-
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import { resolveTodoAction } from './shared/todoActions';
 import {
   AppClickPreview,
   AppOpenRequestPreview,
@@ -37,8 +38,6 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { normalizeToolIdentifier } from './toolIdentifiers';
-import { resolveTodoAction } from './shared/todoActions';
-import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 // New tool components - organized by provider and request/response
 import {
   // System (todos + wait)
@@ -123,9 +122,9 @@ import {
   FileImageToTextResponse,
   FileOpenRequest,
   FileOpenResponse,
-  FileViewRequest,
   FileSearchRequest,
   FileSearchResponse,
+  FileViewRequest,
   FinalizeMessageRequest,
   FinalizeMessageResponse,
   GetAgentRequest,
@@ -218,8 +217,9 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
-import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { KeyValueGrid } from './tools/browserPreviewUtils';
+import { hasVisiblePhotosRequestContent } from './tools/photosShared';
+import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 
 interface FormattedToolRequestAndResponseProps {
@@ -498,7 +498,11 @@ export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): b
       execution.arguments && typeof execution.arguments === 'object'
         ? (execution.arguments as Record<string, unknown>)
         : {};
-    return hasVisiblePhotosRequestContent(args, execution.result, getExecutionPreviewMeta(execution));
+    return hasVisiblePhotosRequestContent(
+      args,
+      execution.result,
+      getExecutionPreviewMeta(execution)
+    );
   }
   return true;
 };
@@ -512,10 +516,11 @@ function FormattedToolRequestAndResponseComponent({
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const resolvedToolId = resolveExecutionToolId(execution);
-  const toolId =
-    (resolvedToolId === 'p1_todo' || resolvedToolId.startsWith('p1_todo_')
+  const toolId = (
+    resolvedToolId === 'p1_todo' || resolvedToolId.startsWith('p1_todo_')
       ? 'p1_todo'
-      : resolvedToolId) as ToolId;
+      : resolvedToolId
+  ) as ToolId;
   const args = execution.arguments || {};
   const result = execution.result;
   const argsRecord = useMemo(() => {
@@ -599,10 +604,10 @@ function FormattedToolRequestAndResponseComponent({
   ]);
   const hasTabScopedPreview = Boolean(
     previewStream?.tabId ||
-      previewMeta?.tabId ||
-      previewMeta?.targetTabId ||
-      previewStream?.tabName ||
-      previewMeta?.tabName
+    previewMeta?.tabId ||
+    previewMeta?.targetTabId ||
+    previewStream?.tabName ||
+    previewMeta?.tabName
   );
   const previewStreamLabel = hideStreamPreview
     ? null
@@ -613,23 +618,24 @@ function FormattedToolRequestAndResponseComponent({
             toTrimmedString(previewMeta?.displayName) ??
             toTrimmedString(previewStream?.appName) ??
             'Browser';
-          if (
-            previewTabTitle &&
-            previewTabTitle.toLowerCase() !== primaryLabel.toLowerCase()
-          ) {
+          if (previewTabTitle && previewTabTitle.toLowerCase() !== primaryLabel.toLowerCase()) {
             return `${primaryLabel}\n${previewTabTitle}`;
           }
           return primaryLabel;
         }
         if (previewStream) {
-          return deriveStreamTitle(previewStream.appName, previewStream.windowName, previewStream.tabName);
+          return deriveStreamTitle(
+            previewStream.appName,
+            previewStream.windowName,
+            previewStream.tabName
+          );
         }
         return previewResolution?.metadataLabel ?? null;
       })();
   const previewStreamIcon = hideStreamPreview
     ? null
     : isBrowserToolPreview && hasTabScopedPreview
-      ? toTrimmedString(previewMeta?.appIcon) ?? previewResolution?.streamIcon ?? null
+      ? (toTrimmedString(previewMeta?.appIcon) ?? previewResolution?.streamIcon ?? null)
       : (previewResolution?.streamIcon ?? null);
 
   // Standard field names - all tools should use these
@@ -1451,6 +1457,8 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <MarkTodoDoneRequest args={args} />;
+        default:
+          return showResponse ? fallbackResponse : fallbackRequest;
       }
     }
 
