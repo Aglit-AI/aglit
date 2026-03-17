@@ -317,6 +317,7 @@
         "to": "action-tools/app-tools",
         "filter": [
           "**/*",
+          "!custom_gimp/Library/Caches/**",
           "!**/*.test.*",
           "!**/*.e2e.*",
           "!**/*.md",
