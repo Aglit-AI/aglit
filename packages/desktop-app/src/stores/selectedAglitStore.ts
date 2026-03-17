@@ -15,6 +15,7 @@ interface SelectedAglitState {
   sourceMode: AglitSourceMode;
   setSelectedAglitId: (aglitId: string, options?: { selectionMode?: SelectionMode }) => void;
   setSourceMode: (sourceMode: AglitSourceMode) => void;
+  clearSelectedAglitState: () => void;
 }
 
 const readInitialSelectedAglitState = (): {
@@ -84,6 +85,19 @@ const persistSelectedAglitState = (
   }
 };
 
+const clearPersistedSelectedAglitState = () => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(STORAGE_MODE_KEY);
+    window.localStorage.removeItem(STORAGE_SOURCE_MODE_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+};
+
 export const useSelectedAglitStore = create<SelectedAglitState>(set => ({
   ...readInitialSelectedAglitState(),
   setSelectedAglitId: (aglitId, options) =>
@@ -101,5 +115,15 @@ export const useSelectedAglitStore = create<SelectedAglitState>(set => ({
     set(state => {
       persistSelectedAglitState(state.selectedAglitId, state.selectionMode, sourceMode);
       return { sourceMode };
+    }),
+  clearSelectedAglitState: () =>
+    set(() => {
+      clearPersistedSelectedAglitState();
+      return {
+        selectedAglitId: DEFAULT_AGLIT_WORKSPACE_ID,
+        hasPersistedSelectedAglitId: false,
+        selectionMode: 'auto',
+        sourceMode: 'live',
+      };
     }),
 }));

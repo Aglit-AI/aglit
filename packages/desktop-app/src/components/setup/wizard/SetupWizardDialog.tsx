@@ -93,7 +93,7 @@ export function SetupWizardDialog({
         bodyClassName="p-0"
         className="border-slate-800 bg-slate-950 shadow-[0_36px_100px_-36px_rgba(0,0,0,0.92)]"
       >
-        <div className="relative grid max-h-[76vh] min-h-[540px] grid-cols-1 overflow-hidden bg-slate-950 md:grid-cols-[248px,minmax(0,1fr)]">
+        <div className="relative grid h-[76vh] min-h-0 grid-cols-1 overflow-hidden bg-slate-950 md:grid-cols-[248px,minmax(0,1fr)]">
           <button
             type="button"
             onClick={onClose}
@@ -146,7 +146,7 @@ export function SetupWizardDialog({
               <div className="mx-auto max-w-3xl">{children}</div>
             </div>
 
-            <div className="border-t border-slate-700/80 bg-slate-900/96 px-4 py-4 sm:px-5 md:px-6">
+            <div className="sticky bottom-0 z-10 border-t border-slate-700/80 bg-slate-900/96 px-4 py-4 sm:px-5 md:px-6">
               <div className="mx-auto flex max-w-3xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <button
                   type="button"

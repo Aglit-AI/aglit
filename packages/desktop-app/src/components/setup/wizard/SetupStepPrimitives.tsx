@@ -43,7 +43,7 @@ export function SetupStepLayout({
   footer,
 }: SetupStepLayoutProps) {
   return (
-    <div className="flex h-full flex-col gap-5 text-sm text-slate-200">
+    <div className="flex flex-col gap-5 text-sm text-slate-200">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-lg font-semibold text-slate-100">{title}</p>
@@ -54,7 +54,7 @@ export function SetupStepLayout({
 
       {summary}
 
-      <div className="flex-1 space-y-4">{children}</div>
+      <div className="space-y-4">{children}</div>
 
       {footer ? <div className="flex flex-wrap items-center gap-2">{footer}</div> : null}
     </div>

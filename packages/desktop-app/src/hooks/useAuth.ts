@@ -3,6 +3,9 @@ import { useCallback, useEffect } from 'react';
 import { type User as UserType } from '@aglit-ai/types';
 import { create } from 'zustand';
 
+import { useAglitAccessStore } from '@/stores/aglitAccessStore';
+import { useSelectedAglitStore } from '@/stores/selectedAglitStore';
+
 import { useSubscriptionClear } from './useUser';
 
 interface UseAuthResult {
@@ -51,6 +54,8 @@ export function useAuth(): UseAuthResult {
   const setIsSigningIn = useAuthStore(state => state.setIsSigningIn);
   const setIsAuthResolved = useAuthStore(state => state.setIsAuthResolved);
   const clearSubscriptionData = useSubscriptionClear();
+  const clearActiveAccess = useAglitAccessStore(state => state.clearActiveAccess);
+  const clearSelectedAglitState = useSelectedAglitStore(state => state.clearSelectedAglitState);
 
   const resolveElectronInvoke = useCallback(() => {
     const electronAPI = window.electronAPI as
@@ -318,14 +323,18 @@ export function useAuth(): UseAuthResult {
       setIsAuthResolved(true);
       // Clear subscription data from localStorage
       clearSubscriptionData();
+      clearActiveAccess();
+      clearSelectedAglitState();
     } catch (error) {
       console.error('Sign out failed:', error);
       // Clear local state anyway
       setUser(null);
       // Clear subscription data even if backend call fails
       clearSubscriptionData();
+      clearActiveAccess();
+      clearSelectedAglitState();
     }
-  }, [clearSubscriptionData, resolveElectronInvoke]);
+  }, [clearActiveAccess, clearSelectedAglitState, clearSubscriptionData, resolveElectronInvoke]);
 
   // Check authentication status once on mount (deferred to not block initial render)
   useEffect(() => {

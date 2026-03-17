@@ -3020,6 +3020,11 @@ export const SettingsDialog = memo(function SettingsDialog({
             items={settingsSectionItems}
             onItemSelect={setActiveSettingsSectionId}
             onClose={onClose}
+            desktopSidebarColumnsClassName={
+              settingsTab === 'system'
+                ? 'md:grid-cols-[280px,minmax(0,1fr)]'
+                : 'md:grid-cols-[236px,minmax(0,1fr)]'
+            }
           >
             {renderActiveSettingsContent()}
           </SettingsSectionShell>
