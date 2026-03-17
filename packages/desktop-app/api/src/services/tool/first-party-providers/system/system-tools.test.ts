@@ -158,9 +158,11 @@ describe('SystemToolsProvider voice helpers', () => {
         }),
         toolRequiresApproval: jest
           .fn()
-          .mockImplementation((_agentConfig: unknown, _tool: unknown, requestedToolName: string) => {
-            return requestedToolName === 'p1_photos';
-          }),
+          .mockImplementation(
+            (_agentConfig: unknown, _tool: unknown, requestedToolName: string) => {
+              return requestedToolName === 'p1_photos';
+            }
+          ),
         getToolOperation: jest.fn().mockImplementation((args?: Record<string, unknown>) => {
           return typeof args?.action === 'string' ? args.action : null;
         }),
@@ -856,6 +858,109 @@ describe('SystemToolsProvider voice helpers', () => {
         })
       );
       expect(payload.responsePreview).toContain('Started codex code session');
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts execute_tools enrichment fields from model-visible response payloads only', async () => {
+    const provider = createProviderWithStubs();
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `tool-result-enrichment-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-tool-enrichment';
+    const toolExecutionId = 'exec-enrichment';
+    const toolUseDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    const toolUseFilePath = path.join(toolUseDir, `2026-02-18T00-00-00Z_${toolExecutionId}.json`);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        toolUseFilePath,
+        JSON.stringify(
+          {
+            request: {
+              toolName: 'p1_system',
+              arguments: { action: 'execute_tools' },
+            },
+            response: {
+              content: [
+                { type: 'text', text: 'Executed 1 tools in parallel (1 succeeded, 0 failed)' },
+              ],
+              isError: false,
+              _meta: {
+                result: {
+                  mode: 'await_results',
+                  results: [
+                    {
+                      index: 0,
+                      toolName: 'custom_web_suno',
+                      result: {
+                        _meta: {
+                          result: {
+                            calls: [
+                              {
+                                name: 'custom_web_suno',
+                                displayName: 'Suno',
+                                resolvedToolId: 'custom_web_suno',
+                                appIcon: 'https://cdn.example.com/suno.png',
+                                actionLabel: 'Create',
+                                requiresApproval: true,
+                                preview: { prompt: 'Myra' },
+                                appId: 'suno',
+                                website: 'https://suno.com',
+                                arguments: {
+                                  prompt: 'Myra',
+                                  x_aglit_ai_tool_reason: 'Run Suno flow',
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+            isError: false,
+            metadata: { isExecuting: false },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'view_tool_result', toolExecutionId },
+        { id: 'exec-view-enrichment', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      const modelCall =
+        payload.responsePayload?.results?.[0]?.result?._meta?.result?.calls?.[0] ?? null;
+      expect(modelCall).not.toBeNull();
+      expect(modelCall.displayName).toBeUndefined();
+      expect(modelCall.resolvedToolId).toBeUndefined();
+      expect(modelCall.appIcon).toBeUndefined();
+      expect(modelCall.actionLabel).toBeUndefined();
+      expect(modelCall.preview).toBeUndefined();
+      expect(modelCall.appId).toBeUndefined();
+      expect(modelCall.website).toBeUndefined();
+      expect(modelCall.requiresApproval).toBeUndefined();
+      expect(modelCall.arguments?.x_aglit_ai_tool_reason).toBeUndefined();
+
+      const uiCall =
+        (result as any)._meta?.result?.responsePayload?.results?.[0]?.result?._meta?.result
+          ?.calls?.[0] ?? null;
+      expect(uiCall).not.toBeNull();
+      expect(uiCall.displayName).toBe('Suno');
+      expect(uiCall.appIcon).toBe('https://cdn.example.com/suno.png');
+      expect(uiCall.arguments?.x_aglit_ai_tool_reason).toBe('Run Suno flow');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });

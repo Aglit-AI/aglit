@@ -157,20 +157,21 @@ const extractMessageThreads = async (tabId: string): Promise<Array<Record<string
   return Array.isArray(payload) ? payload : [];
 };
 
-const maybeDraftPost = async (tabId: string, postText: string): Promise<Record<string, unknown>> => {
+const maybeDraftPost = async (
+  tabId: string,
+  postText: string
+): Promise<Record<string, unknown>> => {
   const response = await browserCall(
     'execute_javascript',
     {
       tabId,
       code: `(() => {
-        const text = ${JSON.stringify(postText)};
         const editor = document.querySelector('[contenteditable="true"], div[role="textbox"]');
         if (!editor) {
           return { drafted: false, editorFound: false };
         }
         editor.focus();
-        document.execCommand('insertText', false, text);
-        return { drafted: true, editorFound: true };
+        return { drafted: false, editorFound: true, selector: '[contenteditable="true"], div[role="textbox"]' };
       })()`,
       timeout: 8_000,
     },
@@ -179,7 +180,29 @@ const maybeDraftPost = async (tabId: string, postText: string): Promise<Record<s
   ).catch(() => ({}));
 
   const payload = parsePayload(response);
-  return payload && typeof payload === 'object' ? payload : { drafted: false, editorFound: false };
+  const data =
+    payload && typeof payload === 'object' ? payload : { drafted: false, editorFound: false };
+  if (data.editorFound === true) {
+    try {
+      await browserCall(
+        'type_text',
+        {
+          tabId,
+          selector: '[contenteditable="true"], div[role="textbox"]',
+          visibleOnly: true,
+          clear: true,
+          text: postText,
+          submit: false,
+        },
+        'custom_web_linkedin:maybe_draft_post:type_text',
+        12_000
+      );
+      return { drafted: true, editorFound: true };
+    } catch {
+      return { drafted: false, editorFound: true };
+    }
+  }
+  return data;
 };
 
 const maybeSendMessageDraft = async (
@@ -191,7 +214,6 @@ const maybeSendMessageDraft = async (
     {
       tabId,
       code: `(() => {
-        const text = ${JSON.stringify(messageText)};
         const buttons = Array.from(document.querySelectorAll('button, a[role="button"]'));
         const messageButton = buttons.find(button => {
           const label = String(button.textContent || button.getAttribute('aria-label') || '').toLowerCase();
@@ -207,14 +229,7 @@ const maybeSendMessageDraft = async (
         }
 
         editor.focus();
-        if (editor instanceof HTMLTextAreaElement) {
-          editor.value = text;
-          editor.dispatchEvent(new Event('input', { bubbles: true }));
-          return { drafted: true, editorFound: true, clickedMessageButton: Boolean(messageButton) };
-        }
-
-        document.execCommand('insertText', false, text);
-        return { drafted: true, editorFound: true, clickedMessageButton: Boolean(messageButton) };
+        return { drafted: false, editorFound: true, clickedMessageButton: Boolean(messageButton), selector: '[contenteditable="true"], div[role="textbox"], textarea' };
       })()`,
       timeout: 8_000,
     },
@@ -223,9 +238,39 @@ const maybeSendMessageDraft = async (
   ).catch(() => ({}));
 
   const payload = parsePayload(response);
-  return payload && typeof payload === 'object'
-    ? payload
-    : { drafted: false, editorFound: false, clickedMessageButton: false };
+  const data =
+    payload && typeof payload === 'object'
+      ? payload
+      : { drafted: false, editorFound: false, clickedMessageButton: false };
+  if (data.editorFound === true) {
+    try {
+      await browserCall(
+        'type_text',
+        {
+          tabId,
+          selector: '[contenteditable="true"], div[role="textbox"], textarea',
+          visibleOnly: true,
+          clear: true,
+          text: messageText,
+          submit: false,
+        },
+        'custom_web_linkedin:maybe_draft_message:type_text',
+        12_000
+      );
+      return {
+        drafted: true,
+        editorFound: true,
+        clickedMessageButton: data.clickedMessageButton === true,
+      };
+    } catch {
+      return {
+        drafted: false,
+        editorFound: true,
+        clickedMessageButton: data.clickedMessageButton === true,
+      };
+    }
+  }
+  return data;
 };
 
 export const runLinkedinBrowserAction = async (
@@ -255,7 +300,8 @@ export const runLinkedinBrowserAction = async (
   }
 
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
-  const waitMs = waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+  const waitMs =
+    waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
   const resolved = resolveLinkedinUrl(action, context.input);
   const nav = await navigateToTab(context, resolved.url);
 

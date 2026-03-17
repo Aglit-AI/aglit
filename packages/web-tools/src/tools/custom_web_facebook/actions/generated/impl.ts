@@ -113,7 +113,8 @@ const resolveLocalApiBaseUrls = (): string[] => {
   push(toNonEmptyString(process.env.AGLIT_API_BASE_URL));
   push(toNonEmptyString(process.env.AGLIT_PUBLIC_API_BASE_URL));
 
-  const configuredPort = toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT);
+  const configuredPort =
+    toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT);
   const candidatePorts = configuredPort ? [configuredPort, '49117', '49217'] : ['49117', '49217'];
   for (const port of candidatePorts) {
     push(`http://127.0.0.1:${port}`);
@@ -157,7 +158,9 @@ const resolveFacebookOauthStartUrl = async (): Promise<{
       if (!response.ok && setupHint) {
         const reason = toNonEmptyString(payload?.reason);
         const requiredEnv = Array.isArray(payload?.requiredEnv)
-          ? payload.requiredEnv.filter((value: unknown): value is string => typeof value === 'string')
+          ? payload.requiredEnv.filter(
+              (value: unknown): value is string => typeof value === 'string'
+            )
           : undefined;
         const authorizeUrl = `${baseUrl}/user/oauth/${META_OAUTH_PROVIDER_ID}/authorize`;
         return {
@@ -561,7 +564,8 @@ const resolveTarget = (action: FacebookAction, input: Record<string, unknown>) =
   const threadUrl = toNonEmptyString(input.threadUrl);
   const messageText = toNonEmptyString(input.messageText);
   const maxResultsRaw = toFiniteNumber(input.maxResults);
-  const maxResults = maxResultsRaw === undefined ? 20 : Math.max(1, Math.min(100, Math.floor(maxResultsRaw)));
+  const maxResults =
+    maxResultsRaw === undefined ? 20 : Math.max(1, Math.min(100, Math.floor(maxResultsRaw)));
 
   if (action === 'open') {
     return { url: `${FACEBOOK_BASE_URL}/`, extras: { maxResults } };
@@ -791,31 +795,24 @@ const extractTimelinePosts = async (
 };
 
 const draftMessage = async (tabId: string, text: string): Promise<boolean> => {
-  const response = await browserCall(
-    'execute_javascript',
-    {
-      tabId,
-      code: `(() => {
-        const message = ${JSON.stringify(text)};
-        const composer = document.querySelector('[contenteditable="true"], textarea');
-        if (!composer) return false;
-        composer.focus();
-        if (composer instanceof HTMLTextAreaElement) {
-          composer.value = message;
-          composer.dispatchEvent(new Event('input', { bubbles: true }));
-          return true;
-        }
-        document.execCommand('insertText', false, message);
-        return true;
-      })()`,
-      timeout: 8_000,
-    },
-    'custom_web_facebook:draft_message',
-    10_000
-  ).catch(() => ({}));
-
-  const payload = parsePayload(response);
-  return payload === true;
+  try {
+    await browserCall(
+      'type_text',
+      {
+        tabId,
+        selector: '[contenteditable="true"], textarea',
+        visibleOnly: true,
+        clear: true,
+        text,
+        submit: false,
+      },
+      'custom_web_facebook:draft_message',
+      12_000
+    );
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const openFacebookOauthAssistTab = async (
@@ -900,9 +897,11 @@ export const runToolAction = async (
 ): Promise<GeneratedActionResult> => {
   const action = context.action as FacebookAction;
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
-  const waitMs = waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+  const waitMs =
+    waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
   const maxResultsRaw = toFiniteNumber(context.input.maxResults);
-  const maxResults = maxResultsRaw === undefined ? 20 : Math.max(1, Math.min(100, Math.floor(maxResultsRaw)));
+  const maxResults =
+    maxResultsRaw === undefined ? 20 : Math.max(1, Math.min(100, Math.floor(maxResultsRaw)));
 
   if (action === 'meta_login_assist') {
     const oauthAssist = await openFacebookOauthAssistTab(context);

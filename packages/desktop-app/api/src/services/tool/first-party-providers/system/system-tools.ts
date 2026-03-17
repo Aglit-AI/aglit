@@ -1679,8 +1679,7 @@ export class SystemToolsProvider {
       const candidates = [tool.id, tool.name, tool.displayName];
       return candidates.some(
         candidate =>
-          typeof candidate === 'string' &&
-          normalizedCandidates.has(candidate.trim().toLowerCase())
+          typeof candidate === 'string' && normalizedCandidates.has(candidate.trim().toLowerCase())
       );
     });
   }
@@ -4889,6 +4888,55 @@ export class SystemToolsProvider {
     return null;
   }
 
+  private sanitizeToolResultPayloadForModel(
+    payload: Record<string, unknown> | null
+  ): Record<string, unknown> | null {
+    if (!payload) {
+      return null;
+    }
+
+    const REDACTED_KEYS = new Set([
+      'displayname',
+      'resolvedtoolid',
+      'appicon',
+      'actionlabel',
+      'preview',
+      'appid',
+      'website',
+      'presentation',
+      'requiresapproval',
+    ]);
+
+    const sanitizeValue = (value: unknown, depth: number): unknown => {
+      if (depth > 20) {
+        return '[Truncated]';
+      }
+
+      if (Array.isArray(value)) {
+        return value.map(entry => sanitizeValue(entry, depth + 1));
+      }
+
+      if (value && typeof value === 'object') {
+        const next: Record<string, unknown> = {};
+        for (const [rawKey, entryValue] of Object.entries(value as Record<string, unknown>)) {
+          const key = rawKey.toLowerCase();
+          if (REDACTED_KEYS.has(key)) {
+            continue;
+          }
+          if (key.startsWith('x_aglit_') || key.startsWith('x_aglit_ai_')) {
+            continue;
+          }
+          next[rawKey] = sanitizeValue(entryValue, depth + 1);
+        }
+        return next;
+      }
+
+      return value;
+    };
+
+    return sanitizeValue(payload, 0) as Record<string, unknown>;
+  }
+
   private async handleViewToolResult(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -5128,9 +5176,15 @@ export class SystemToolsProvider {
       ...(assistantMessage ? { assistantMessage } : {}),
       ...(parsedPayload ? { responsePayload: parsedPayload } : {}),
     };
+    const modelResultPayload = parsedPayload
+      ? {
+          ...resultPayload,
+          responsePayload: this.sanitizeToolResultPayloadForModel(parsedPayload),
+        }
+      : resultPayload;
 
     return {
-      content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
+      content: [{ type: 'text', text: JSON.stringify(modelResultPayload) }],
       isError: false,
       _meta: {
         result: {

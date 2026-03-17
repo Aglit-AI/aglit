@@ -18,8 +18,10 @@ const FILE_SELECTORS = [
   'input[type="file"]',
 ];
 const DEFAULT_IMAGE_GENERATION_TIMEOUT_MS = 50_000;
-const DEFAULT_VIDEO_GENERATION_TIMEOUT_MS = 70_000;
+const DEFAULT_VIDEO_GENERATION_TIMEOUT_MS = 120_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
+const DEFAULT_RESULT_IDLE_WAIT_MS = 2_500;
+const DEFAULT_RESULT_SETTLE_WAIT_MS = 7_000;
 const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
 
 type Target = { tabId?: string | number; windowId?: string };
@@ -400,27 +402,186 @@ const isDeterministicGrokMediaUrl = (url: string, imagineType: 'image' | 'video'
   return false;
 };
 
+const readImagineGenerationState = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<{ generationActive: boolean; assistantPending: boolean; status: string }> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+        const lower = (value) => normalize(value).toLowerCase();
+        const visible = (el) => {
+          if (!(el instanceof Element)) return false;
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const anyEl = el;
+          if (anyEl && typeof anyEl.disabled === 'boolean' && anyEl.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+
+        const controls = Array.from(document.querySelectorAll('button, [role="button"], a'));
+        const stopControl = controls.find(node => {
+          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return false;
+          const label = lower(
+            (node.getAttribute('aria-label') || '') +
+              ' ' +
+              (node.getAttribute('title') || '') +
+              ' ' +
+              (node.textContent || '')
+          );
+          if (!label) return false;
+          return /\b(stop|cancel)\b/.test(label) && /\b(generate|generating|imagine|render|creating)\b/.test(label);
+        });
+
+        const loadingNodes = Array.from(
+          document.querySelectorAll(
+            '[aria-busy="true"], [role="progressbar"], [data-testid*="streaming" i], [data-testid*="typing" i], [data-testid*="loading" i], [class*="spinner" i], [class*="loading" i]'
+          )
+        ).some(node => {
+          if (!(node instanceof Element) || !visible(node)) return false;
+          const text = lower(node.textContent || '');
+          return !text || /\b(generate|generating|render|creating|processing|loading|working)\b/.test(text);
+        });
+
+        const mainText = lower(
+          document.querySelector('main')?.textContent || document.body?.textContent || ''
+        );
+        const statusTextActive =
+          /\b(generating|rendering|creating|working on it|processing)\b/.test(mainText) &&
+          !/\b(download(ed)?|completed?|finished|ready)\b/.test(mainText);
+
+        const generationActive = Boolean(stopControl || loadingNodes || statusTextActive);
+        return {
+          generationActive,
+          assistantPending: generationActive,
+          status: generationActive ? 'generating' : 'ready',
+        };
+      })()`,
+      timeout: 8_000,
+    },
+    `${reasonPrefix}: imagine generation state`,
+    12_000
+  ).catch(() => ({}) as Record<string, unknown>);
+
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return {
+    generationActive: result.generationActive === true,
+    assistantPending: result.assistantPending === true,
+    status: toNonEmptyString(result.status) || 'unknown',
+  };
+};
+
+const selectFreshGrokMediaUrls = (
+  urls: string[],
+  imagineType: 'image' | 'video',
+  baselineUrls: ReadonlySet<string>
+): string[] =>
+  urls.filter(url => isDeterministicGrokMediaUrl(url, imagineType) && !baselineUrls.has(url));
+
 const waitForMediaUrls = async (
   target: Target,
   reasonPrefix: string,
   imagineType: 'image' | 'video',
-  timeoutMs: number
-): Promise<string[]> => {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const urls = await readMediaUrls(target, reasonPrefix);
-    const mediaUrls = urls.filter(url => isDeterministicGrokMediaUrl(url, imagineType));
-    if (mediaUrls.length > 0) {
-      if (imagineType === 'video') {
-        const videos = mediaUrls.filter(url => VIDEO_URL_RE.test(url));
-        if (videos.length > 0) return videos;
-      } else {
-        return mediaUrls;
+  timeoutMs: number,
+  baselineUrls: ReadonlySet<string>,
+  options?: { idleMs?: number; settleMs?: number }
+): Promise<{
+  urls: string[];
+  generationActive: boolean;
+  assistantPending: boolean;
+  status: string;
+  sawGeneration: boolean;
+  timedOut: boolean;
+}> => {
+  const idleMs = Math.max(0, options?.idleMs ?? DEFAULT_RESULT_IDLE_WAIT_MS);
+  const settleMs = Math.max(1_000, options?.settleMs ?? DEFAULT_RESULT_SETTLE_WAIT_MS);
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+
+  let lastUrls: string[] = [];
+  let lastStatus = 'unknown';
+  let generationActive = false;
+  let assistantPending = false;
+  let sawGeneration = false;
+  let idleSince = 0;
+  let urlsSignature = '';
+  let urlsChangedAt = 0;
+
+  while (Date.now() < deadline) {
+    const [urls, state] = await Promise.all([
+      readMediaUrls(target, reasonPrefix).catch(() => [] as string[]),
+      readImagineGenerationState(target, reasonPrefix).catch(
+        () =>
+          ({
+            generationActive: false,
+            assistantPending: false,
+            status: 'unknown',
+          }) as {
+            generationActive: boolean;
+            assistantPending: boolean;
+            status: string;
+          }
+      ),
+    ]);
+
+    const now = Date.now();
+    lastUrls = selectFreshGrokMediaUrls(urls, imagineType, baselineUrls);
+    lastStatus = state.status;
+    generationActive = state.generationActive;
+    assistantPending = state.assistantPending;
+
+    if (generationActive || assistantPending) {
+      sawGeneration = true;
+      idleSince = 0;
+    } else if (!idleSince) {
+      idleSince = now;
+    }
+
+    const nextSignature = lastUrls.length ? [...lastUrls].sort().join('|') : '';
+    if (nextSignature !== urlsSignature) {
+      urlsSignature = nextSignature;
+      urlsChangedAt = now;
+    }
+
+    const idleForMs = idleSince > 0 ? now - idleSince : 0;
+    const urlsStable =
+      urlsSignature.length > 0 && urlsChangedAt > 0 && now - urlsChangedAt >= settleMs;
+    if (!generationActive && !assistantPending && lastUrls.length > 0 && idleForMs >= idleMs) {
+      if (urlsStable || now + 1_200 >= deadline) {
+        return {
+          urls: lastUrls,
+          generationActive,
+          assistantPending,
+          status: lastStatus,
+          sawGeneration,
+          timedOut: false,
+        };
       }
     }
-    await sleep(1200);
+
+    await sleep(1_200);
   }
-  return [];
+
+  return {
+    urls: lastUrls,
+    generationActive,
+    assistantPending,
+    status: lastStatus,
+    sawGeneration,
+    timedOut: true,
+  };
 };
 
 const isUsableDownloadStreamId = (value: unknown): value is string => {
@@ -610,13 +771,14 @@ const tryDownloadFromPageControls = async (
   target: Target,
   reasonPrefix: string,
   imagineType: 'image' | 'video',
+  baselineUrls: ReadonlySet<string>,
   timeoutMs: number
 ): Promise<string[]> => {
   const clicked = await clickDownloadControl(target, reasonPrefix);
   if (!clicked) return [];
   await sleep(1_500);
   const rescanned = await readMediaUrls(target, `${reasonPrefix}: post-download-scan`);
-  const mediaUrls = rescanned.filter(url => isDeterministicGrokMediaUrl(url, imagineType));
+  const mediaUrls = selectFreshGrokMediaUrls(rescanned, imagineType, baselineUrls);
   if (mediaUrls.length === 0) return [];
   return await downloadFirstUrls(target, mediaUrls, `${reasonPrefix}: post-download`, 1, timeoutMs);
 };
@@ -732,6 +894,12 @@ export const runImagineAction = async (
     uploadedCount: uploaded.length,
   });
 
+  const baselineUrls = new Set(
+    (
+      await readMediaUrls(target, `${reasonPrefix}: baseline media`).catch(() => [] as string[])
+    ).filter(url => isDeterministicGrokMediaUrl(url, imagineType))
+  );
+
   await submitPrompt(target, imaginePrompt, reasonPrefix);
   const generationTimeoutMs = parseBoundedMs(
     context.input.generationTimeoutMs,
@@ -747,7 +915,36 @@ export const runImagineAction = async (
     90_000,
     DEFAULT_DOWNLOAD_TIMEOUT_MS
   );
-  const urls = await waitForMediaUrls(target, reasonPrefix, imagineType, generationTimeoutMs);
+  const waited = await waitForMediaUrls(
+    target,
+    reasonPrefix,
+    imagineType,
+    generationTimeoutMs,
+    baselineUrls
+  );
+  const urls = waited.urls;
+  if (waited.generationActive || waited.assistantPending || urls.length === 0) {
+    return {
+      success: false,
+      prompt: imaginePrompt,
+      imagineType,
+      response:
+        (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+        (waited.timedOut
+          ? imagineType === 'video'
+            ? 'Imagine submitted; video is still generating.'
+            : 'Imagine submitted; image is still generating.'
+          : imagineType === 'video'
+            ? 'Imagine submitted, but downloadable video is not ready yet.'
+            : 'Imagine submitted, but downloadable media is not ready yet.'),
+      attachments: [],
+      pending: true,
+      status: waited.status,
+      error: 'media_not_ready',
+      ...targetToResult(target),
+    };
+  }
+
   let attachments =
     urls.length > 0
       ? await downloadFirstUrls(target, urls, reasonPrefix, 1, downloadTimeoutMs)
@@ -757,6 +954,7 @@ export const runImagineAction = async (
       target,
       reasonPrefix,
       imagineType,
+      baselineUrls,
       downloadTimeoutMs
     );
   }
@@ -772,6 +970,7 @@ export const runImagineAction = async (
           : 'Imagine submitted, but downloadable media is not ready yet.'),
       attachments: [],
       pending: true,
+      status: waited.status,
       error: 'media_not_ready',
       ...targetToResult(target),
     };
@@ -787,6 +986,7 @@ export const runImagineAction = async (
         ? 'Imagine completed.'
         : 'Imagine submitted; no downloadable media detected yet.'),
     attachments,
+    status: waited.status,
     ...targetToResult(target),
   };
 };

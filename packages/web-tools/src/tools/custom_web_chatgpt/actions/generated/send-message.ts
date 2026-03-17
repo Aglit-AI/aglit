@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
+import { resolveChatgptDownloadCandidates } from '../../download-url';
+import { assistantTextLooksInProgress } from '../../status-heuristics';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'chatgpt';
@@ -26,12 +28,18 @@ const UPLOAD_TRIGGER_SELECTORS = [
   'button[title*="upload" i]',
   'button[title*="attach" i]',
 ];
-const DEFAULT_RESULT_WAIT_MS = 45_000;
+const DEFAULT_RESULT_WAIT_MS = 180_000;
 const DEFAULT_SETTLE_WAIT_MS = 20_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
 const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
 
 type Target = { tabId?: string | number; windowId?: string };
+type ImageCandidate = {
+  src: string;
+  href?: string;
+  width?: number;
+  height?: number;
+};
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -514,30 +522,403 @@ const promptLikelyRequestsMedia = (prompt: string, hasInputFiles: boolean): bool
   );
 };
 
-const assistantTextLooksInProgress = (text: string): boolean => {
-  const normalized = text.toLowerCase();
-  return /\b(creating|rendering|generating|processing|working on)\b/.test(normalized);
+const assistantTextShowsImageCreated = (text?: string): boolean =>
+  typeof text === 'string' && /\bimage\s+created\b/i.test(text);
+
+const selectFreshDeterministicMediaUrls = (
+  urls: string[],
+  excludeUrls?: ReadonlySet<string>
+): string[] => {
+  const deterministic = urls.filter(isDeterministicChatGptMediaUrl);
+  if (!excludeUrls || excludeUrls.size === 0) {
+    return deterministic;
+  }
+  return deterministic.filter(url => !excludeUrls.has(url));
+};
+
+const extractLatestAssistantImageCandidate = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<{
+  candidate?: ImageCandidate;
+  assistantText?: string;
+  generationActive?: boolean;
+  assistantPending?: boolean;
+  imageCreated?: boolean;
+}> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const main = document.querySelector('main') || document.body;
+        const isVisible = (el) => {
+          if (!(el instanceof HTMLElement)) return false;
+          if (el.hidden) return false;
+          const style = window.getComputedStyle(el);
+          if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
+          return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+        };
+        const pickBestSrc = (img) => {
+          const candidates = [];
+          const srcset = String(img.getAttribute('srcset') || img.srcset || '').trim();
+          if (srcset) {
+            const entries = srcset
+              .split(',')
+              .map(part => part.trim())
+              .filter(Boolean)
+              .map(part => {
+                const pieces = part.split(/\s+/).filter(Boolean);
+                const url = pieces[0] || '';
+                const descriptor = pieces[1] || '';
+                let score = 0;
+                if (/^\d+w$/i.test(descriptor)) score = Number(descriptor.replace(/w$/i, ''));
+                else if (/^\d+(\.\d+)?x$/i.test(descriptor)) {
+                  score = Math.round(Number(descriptor.replace(/x$/i, '')) * 1000);
+                }
+                return { url, score: Number.isFinite(score) ? score : 0 };
+              })
+              .filter(entry => !!entry.url);
+            candidates.push(...entries);
+          }
+          const current = img.currentSrc || img.src || '';
+          if (current) candidates.push({ url: current, score: 1 });
+          if (!candidates.length) return '';
+          candidates.sort((a, b) => b.score - a.score);
+          return candidates[0]?.url || '';
+        };
+        const turns = Array.from(
+          main.querySelectorAll(
+            '[data-message-author-role="assistant"], [data-testid*="assistant" i], [data-author-role="assistant"]'
+          )
+        ).filter(el => {
+          if (!(el instanceof HTMLElement)) return false;
+          const text = (el.textContent || '').trim();
+          return text.length > 0 || !!el.querySelector('img');
+        });
+        const detectGenerationActive = () => {
+          const stopButtons = Array.from(document.querySelectorAll('button, [role="button"]')).filter(el => {
+            if (!(el instanceof HTMLElement)) return false;
+            if (!isVisible(el)) return false;
+            const label = (
+              el.getAttribute('aria-label') ||
+              el.getAttribute('title') ||
+              el.textContent ||
+              ''
+            ).trim();
+            if (!label) return false;
+            if (!/\bstop(\s+generating)?\b/i.test(label)) return false;
+            return el.getAttribute('aria-disabled') !== 'true';
+          });
+          if (stopButtons.length) return true;
+          const streaming = main.querySelector(
+            '[data-testid*="streaming" i], [data-testid*="typing" i], [aria-label*="generating" i], [aria-busy="true"]'
+          );
+          if (streaming) return true;
+          return false;
+        };
+        const detectAssistantPending = (turn) => {
+          if (!turn) return true;
+          const turnText = (turn.textContent || '').toLowerCase();
+          const hasCompletedText = /\bimage\s+(created|generated|ready)\b/i.test(turnText);
+          const hasInProgressText =
+            /\b(creating|analyzing|processing|rendering|generating)\s+images?\b/i.test(turnText) ||
+            /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(turnText) ||
+            /\bworking on\b/i.test(turnText);
+          const pendingNodes = turn.querySelector(
+            '[role="progressbar"], [aria-busy="true"], [data-testid*="streaming" i], [data-testid*="typing" i], [data-state="running" i]'
+          );
+          if (hasCompletedText && !pendingNodes) return false;
+          if (hasInProgressText && !hasCompletedText) return true;
+          if (pendingNodes) return true;
+          const statusLike = Array.from(
+            turn.querySelectorAll('[class*="loading" i], [class*="spinner" i], [data-testid*="tool" i]')
+          ).some(el => {
+            if (!(el instanceof HTMLElement)) return false;
+            if (!isVisible(el)) return false;
+            const text = (el.textContent || '').trim();
+            if (!text) return false;
+            return /\b(analyzing|analysis|processing|generating|thinking|running|working|preparing)\b/i.test(text);
+          });
+          return statusLike;
+        };
+        const generationActive = detectGenerationActive();
+        const pickTurn = turns.length ? turns[turns.length - 1] : null;
+        const assistantPending = pickTurn ? detectAssistantPending(pickTurn) : generationActive;
+        const text = ((pickTurn || main).textContent || '').trim();
+        const assistantText = text ? text.slice(0, 4000) : null;
+        const statusText = Array.from(
+          document.querySelectorAll(
+            '[role="status"], [aria-live], [data-testid*="status" i], [data-testid*="toast" i]'
+          )
+        )
+          .map(node => (node instanceof HTMLElement ? node.textContent || '' : ''))
+          .join(' ');
+        const imageCreated =
+          /\bimage\s+created\b/i.test(assistantText || '') ||
+          /\bimage\s+created\b/i.test(statusText) ||
+          /\bimage\s+created\b/i.test(main.textContent || '');
+        const scope = pickTurn || main;
+        const imgs = Array.from(scope.querySelectorAll('img'));
+        if (!imgs.length) return { assistantText, generationActive, assistantPending, imageCreated };
+        const scored = imgs
+          .map((img, idx) => {
+            const src = pickBestSrc(img);
+            const w = img.naturalWidth || img.width || 0;
+            const h = img.naturalHeight || img.height || 0;
+            const area = (w || 0) * (h || 0);
+            return { img, src, w, h, area, idx };
+          })
+          .filter(entry => {
+            if (!entry.src) return false;
+            if (!entry.img.complete) return false;
+            if (!entry.img.naturalWidth || !entry.img.naturalHeight) return false;
+            if (entry.src.startsWith('data:')) return false;
+            if (entry.w && entry.h && entry.w < 96 && entry.h < 96) return false;
+            if (/favicon|logo|avatar|spinner|loading/i.test(entry.src)) return false;
+            return true;
+          })
+          .sort((a, b) => (b.idx - a.idx) || (b.area - a.area));
+        const best = scored[0];
+        if (!best) return { assistantText, generationActive, assistantPending, imageCreated };
+        const a = best.img.closest('a');
+        const href = a && a instanceof HTMLAnchorElement ? a.href : null;
+        return {
+          assistantText,
+          generationActive,
+          assistantPending,
+          imageCreated,
+          candidate: {
+            src: best.src,
+            href: href || null,
+            width: best.w || null,
+            height: best.h || null,
+          },
+        };
+      })()`,
+      timeout: 12_000,
+    },
+    `${reasonPrefix}: extract image candidate`,
+    15_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  const candidateRaw =
+    result.candidate && typeof result.candidate === 'object'
+      ? (result.candidate as Record<string, unknown>)
+      : null;
+  const src = toNonEmptyString(candidateRaw?.src);
+  const href = toNonEmptyString(candidateRaw?.href);
+  const width =
+    typeof candidateRaw?.width === 'number' && Number.isFinite(candidateRaw.width)
+      ? Math.trunc(candidateRaw.width)
+      : undefined;
+  const height =
+    typeof candidateRaw?.height === 'number' && Number.isFinite(candidateRaw.height)
+      ? Math.trunc(candidateRaw.height)
+      : undefined;
+  return {
+    candidate: src
+      ? {
+          src,
+          ...(href ? { href } : {}),
+          ...(typeof width === 'number' ? { width } : {}),
+          ...(typeof height === 'number' ? { height } : {}),
+        }
+      : undefined,
+    assistantText: toNonEmptyString(result.assistantText),
+    generationActive:
+      typeof result.generationActive === 'boolean' ? result.generationActive : undefined,
+    assistantPending:
+      typeof result.assistantPending === 'boolean' ? result.assistantPending : undefined,
+    imageCreated: result.imageCreated === true,
+  };
+};
+
+const waitForGeneratedMedia = async (
+  target: Target,
+  reasonPrefix: string,
+  timeoutMs: number,
+  baselineUrls: ReadonlySet<string>,
+  options?: { settleMs?: number; idleMs?: number }
+): Promise<{
+  response: string;
+  urls: string[];
+  candidate?: ImageCandidate;
+  assistantPending: boolean;
+  generationActive: boolean;
+  imageCreatedIndicator: boolean;
+}> => {
+  const settleMs = Math.min(Math.max(options?.settleMs ?? 8_000, 2_000), 45_000);
+  const idleMs = Math.min(Math.max(options?.idleMs ?? 3_000, 0), 30_000);
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  const startedAt = Date.now();
+  let lastLogAt = startedAt;
+
+  let lastResponse = '';
+  let lastUrls: string[] = [];
+  let lastCandidate: ImageCandidate | undefined;
+  let lastCandidateSignature: string | null = null;
+  let candidateLastChangedAt = 0;
+  let lastUrlsSignature: string | null = null;
+  let urlsLastChangedAt = 0;
+  let generationBecameIdleAt = 0;
+  let assistantBecameIdleAt = 0;
+  let lastGenerationActive = true;
+  let lastAssistantPending = true;
+  let currentGenerationActive = true;
+  let currentAssistantPending = true;
+  let currentImageCreatedIndicator = false;
+
+  while (Date.now() < deadline) {
+    const [assistantAndUrls, candidateData] = await Promise.all([
+      readAssistantAndUrls(target, reasonPrefix).catch(() => ({ response: '', urls: [] })),
+      extractLatestAssistantImageCandidate(target, reasonPrefix).catch(
+        () =>
+          ({
+            generationActive: undefined,
+            assistantPending: undefined,
+            imageCreated: undefined,
+          }) as {
+            generationActive?: boolean;
+            assistantPending?: boolean;
+            imageCreated?: boolean;
+          }
+      ),
+    ]);
+
+    const now = Date.now();
+    const freshUrls = selectFreshDeterministicMediaUrls(assistantAndUrls.urls, baselineUrls);
+    lastUrls = freshUrls;
+    lastResponse = candidateData.assistantText || assistantAndUrls.response || lastResponse || '';
+
+    const generationActive = !!candidateData.generationActive;
+    const assistantTextPending = assistantTextLooksInProgress(lastResponse);
+    const assistantPending =
+      (candidateData.assistantPending === undefined
+        ? generationActive
+        : !!candidateData.assistantPending) || assistantTextPending;
+    currentGenerationActive = generationActive;
+    currentAssistantPending = assistantPending;
+
+    if (generationActive) {
+      generationBecameIdleAt = 0;
+    } else if (!generationBecameIdleAt || lastGenerationActive) {
+      generationBecameIdleAt = now;
+    }
+    lastGenerationActive = generationActive;
+
+    if (assistantPending) {
+      assistantBecameIdleAt = 0;
+    } else if (!assistantBecameIdleAt || lastAssistantPending) {
+      assistantBecameIdleAt = now;
+    }
+    lastAssistantPending = assistantPending;
+
+    const nextCandidate = candidateData.candidate;
+    if (nextCandidate?.src && !baselineUrls.has(nextCandidate.src)) {
+      lastCandidate = nextCandidate;
+      const signature = [
+        nextCandidate.src,
+        nextCandidate.href || '',
+        String(nextCandidate.width || ''),
+        String(nextCandidate.height || ''),
+      ].join('|');
+      if (signature !== lastCandidateSignature) {
+        lastCandidateSignature = signature;
+        candidateLastChangedAt = now;
+      }
+    }
+
+    const generationIsIdle =
+      !generationActive && generationBecameIdleAt > 0 && now - generationBecameIdleAt >= idleMs;
+    const assistantIsComplete =
+      !assistantPending && assistantBecameIdleAt > 0 && now - assistantBecameIdleAt >= idleMs;
+    const readyForDownload = generationIsIdle && assistantIsComplete;
+    const hasImageCreatedIndicator =
+      candidateData.imageCreated === true || assistantTextShowsImageCreated(lastResponse);
+    currentImageCreatedIndicator = hasImageCreatedIndicator;
+    const candidateIsStable =
+      !!lastCandidateSignature &&
+      candidateLastChangedAt > 0 &&
+      now - candidateLastChangedAt >= settleMs;
+
+    const urlsSignature = freshUrls.length ? [...freshUrls].sort().join('|') : '';
+    if (urlsSignature && urlsSignature !== lastUrlsSignature) {
+      lastUrlsSignature = urlsSignature;
+      urlsLastChangedAt = now;
+    }
+    const urlsAreStable =
+      !!urlsSignature && urlsLastChangedAt > 0 && now - urlsLastChangedAt >= settleMs;
+
+    if (readyForDownload && hasImageCreatedIndicator && (candidateIsStable || urlsAreStable)) {
+      return {
+        response: lastResponse,
+        urls: lastUrls,
+        candidate: lastCandidate,
+        assistantPending,
+        generationActive,
+        imageCreatedIndicator: hasImageCreatedIndicator,
+      };
+    }
+
+    if (
+      readyForDownload &&
+      !lastCandidateSignature &&
+      !urlsSignature &&
+      now - startedAt >= settleMs + idleMs
+    ) {
+      return {
+        response: lastResponse,
+        urls: lastUrls,
+        candidate: lastCandidate,
+        assistantPending: currentAssistantPending,
+        generationActive: currentGenerationActive,
+        imageCreatedIndicator: currentImageCreatedIndicator,
+      };
+    }
+
+    if (now - lastLogAt > 12_000) {
+      lastLogAt = now;
+      console.error(
+        `[custom_web_chatgpt] waiting_for_image elapsedMs=${now - startedAt} baseline=${baselineUrls.size} candidateStable=${candidateIsStable} generationActive=${generationActive} assistantPending=${assistantPending}`
+      );
+    }
+    await sleep(2_000);
+  }
+
+  return {
+    response: lastResponse,
+    urls: lastUrls,
+    candidate: lastCandidate,
+    assistantPending: currentAssistantPending,
+    generationActive: currentGenerationActive,
+    imageCreatedIndicator: currentImageCreatedIndicator,
+  };
 };
 
 const waitForAssistantAndUrls = async (
   target: Target,
   reasonPrefix: string,
-  timeoutMs: number
+  timeoutMs: number,
+  excludeUrls?: ReadonlySet<string>
 ): Promise<{ response: string; urls: string[] }> => {
   const startedAt = Date.now();
   let latest: { response: string; urls: string[] } = { response: '', urls: [] };
 
   while (Date.now() - startedAt < timeoutMs) {
     const current = await readAssistantAndUrls(target, reasonPrefix);
-    latest = current;
-    const mediaUrls = current.urls.filter(isDeterministicChatGptMediaUrl);
+    const mediaUrls = selectFreshDeterministicMediaUrls(current.urls, excludeUrls);
+    latest = { response: current.response, urls: mediaUrls };
     if (mediaUrls.length > 0) {
       return { response: current.response, urls: mediaUrls };
     }
     await sleep(1_500);
   }
 
-  return { response: latest.response, urls: latest.urls.filter(isDeterministicChatGptMediaUrl) };
+  return latest;
 };
 
 const isUsableDownloadStreamId = (value: unknown): value is string => {
@@ -738,13 +1119,14 @@ const clickDownloadControl = async (target: Target, reasonPrefix: string): Promi
 const tryDownloadFromPageControls = async (
   target: Target,
   reasonPrefix: string,
-  timeoutMs: number
+  timeoutMs: number,
+  excludeUrls?: ReadonlySet<string>
 ): Promise<string[]> => {
   const clicked = await clickDownloadControl(target, reasonPrefix);
   if (!clicked) return [];
   await sleep(1_500);
   const rescanned = await readAssistantAndUrls(target, `${reasonPrefix}: post-download-scan`);
-  const mediaUrls = rescanned.urls.filter(isDeterministicChatGptMediaUrl);
+  const mediaUrls = selectFreshDeterministicMediaUrls(rescanned.urls, excludeUrls);
   if (mediaUrls.length === 0) return [];
   return await downloadFirstUrls(target, mediaUrls, `${reasonPrefix}: post-download`, 1, timeoutMs);
 };
@@ -792,6 +1174,25 @@ const downloadFirstUrls = async (
   return attachments;
 };
 
+const normalizeAttachments = (attachments: string[]): string[] =>
+  Array.from(
+    new Set(
+      attachments
+        .map(value => toNonEmptyString(value))
+        .filter((value): value is string => typeof value === 'string')
+    )
+  );
+
+const toAssetFields = (attachments: string[]) => {
+  const normalized = normalizeAttachments(attachments);
+  const first = normalized[0];
+  return {
+    attachments: normalized,
+    assets: normalized,
+    ...(first ? { downloadedImagePath: first } : {}),
+  };
+};
+
 const targetToResult = (
   target: Target
 ): Pick<GeneratedActionResult, 'tabId' | 'windowId' | 'appId'> => ({
@@ -819,7 +1220,7 @@ export const runSendMessageAction = async (
     return {
       success: false,
       response: 'ChatGPT requires sign-in before sending messages.',
-      attachments: [],
+      ...toAssetFields([]),
       error: 'not_logged_in',
       ...targetToResult(target),
     };
@@ -830,60 +1231,96 @@ export const runSendMessageAction = async (
     return {
       success: false,
       response: 'Could not upload provided file(s).',
-      attachments: [],
+      ...toAssetFields([]),
       error: 'attachment_upload_failed',
       ...targetToResult(target),
     };
   }
 
+  const baselineSnapshot = await readAssistantAndUrls(target, `${reasonPrefix}: baseline`).catch(
+    () => ({ response: '', urls: [] })
+  );
+  const baselineCandidateData = await extractLatestAssistantImageCandidate(
+    target,
+    `${reasonPrefix}: baseline`
+  ).catch(() => ({}) as { candidate?: ImageCandidate });
+  const baselineMediaUrls = new Set(
+    [
+      ...baselineSnapshot.urls.filter(isDeterministicChatGptMediaUrl),
+      baselineCandidateData.candidate?.src,
+      baselineCandidateData.candidate?.href,
+    ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+  );
+
   if (prompt) {
     await submitPrompt(target, prompt, reasonPrefix);
   }
 
+  const expectedMedia = promptLikelyRequestsMedia(prompt, uploaded.length > 0);
   const waitMsRaw = context.input.resultWaitMs;
   const waitMs =
     typeof waitMsRaw === 'number' && Number.isFinite(waitMsRaw)
-      ? Math.max(1_500, Math.min(90_000, Math.trunc(waitMsRaw)))
-      : uploaded.length > 0
+      ? Math.max(1_500, Math.min(120_000, Math.trunc(waitMsRaw)))
+      : expectedMedia
         ? DEFAULT_RESULT_WAIT_MS
-        : 5_000;
-  let extracted = await waitForAssistantAndUrls(target, reasonPrefix, waitMs);
-  const mediaUrls = extracted.urls.filter(isDeterministicChatGptMediaUrl);
-  let attachments =
-    mediaUrls.length > 0 ? await downloadFirstUrls(target, mediaUrls, reasonPrefix, 1) : [];
-  const expectedMedia = promptLikelyRequestsMedia(prompt, uploaded.length > 0);
-  if (
-    expectedMedia &&
-    attachments.length === 0 &&
-    assistantTextLooksInProgress(extracted.response || '')
-  ) {
-    const settleWaitMsRaw = context.input.mediaSettleWaitMs;
-    const settleWaitMs =
-      typeof settleWaitMsRaw === 'number' && Number.isFinite(settleWaitMsRaw)
-        ? Math.max(3_000, Math.min(60_000, Math.trunc(settleWaitMsRaw)))
         : uploaded.length > 0
-          ? DEFAULT_SETTLE_WAIT_MS
-          : 10_000;
-    const settled = await waitForAssistantAndUrls(target, `${reasonPrefix}: settle`, settleWaitMs);
-    if (settled.response) {
-      extracted = settled;
+          ? 15_000
+          : 5_000;
+  let extracted: { response: string; urls: string[] } = { response: '', urls: [] };
+  let attachments: string[] = [];
+  let generationActive = false;
+  let assistantPending = false;
+  let imageCreatedIndicator = false;
+
+  if (expectedMedia) {
+    const waited = await waitForGeneratedMedia(target, reasonPrefix, waitMs, baselineMediaUrls, {
+      settleMs: 8_000,
+      idleMs: 3_000,
+    });
+    extracted = { response: waited.response, urls: waited.urls };
+    generationActive = waited.generationActive;
+    assistantPending = waited.assistantPending;
+    imageCreatedIndicator = waited.imageCreatedIndicator;
+    if (imageCreatedIndicator) {
+      const downloadCandidates = resolveChatgptDownloadCandidates({
+        candidate: waited.candidate
+          ? {
+              src: waited.candidate.src,
+              ...(waited.candidate.href ? { href: waited.candidate.href } : {}),
+            }
+          : undefined,
+        imageUrls: waited.urls,
+      }).filter((url): url is string => typeof url === 'string' && /^https?:\/\//i.test(url));
+      if (downloadCandidates.length > 0) {
+        attachments = await downloadFirstUrls(
+          target,
+          downloadCandidates,
+          reasonPrefix,
+          Math.min(8, downloadCandidates.length)
+        );
+      }
     }
-    const settledMediaUrls = settled.urls.filter(isDeterministicChatGptMediaUrl);
-    if (settledMediaUrls.length > 0) {
-      attachments = await downloadFirstUrls(target, settledMediaUrls, reasonPrefix, 1);
-    }
+  } else {
+    extracted = await waitForAssistantAndUrls(target, reasonPrefix, waitMs);
+    const mediaUrls = extracted.urls.filter(isDeterministicChatGptMediaUrl);
+    attachments =
+      mediaUrls.length > 0 ? await downloadFirstUrls(target, mediaUrls, reasonPrefix, 1) : [];
   }
 
-  if (expectedMedia && attachments.length === 0) {
+  if (expectedMedia && imageCreatedIndicator && attachments.length === 0) {
     attachments = await tryDownloadFromPageControls(
       target,
       reasonPrefix,
-      DEFAULT_DOWNLOAD_TIMEOUT_MS
+      DEFAULT_DOWNLOAD_TIMEOUT_MS,
+      baselineMediaUrls
     );
   }
 
   if (expectedMedia && attachments.length === 0) {
     const pending =
+      generationActive ||
+      assistantPending ||
+      !imageCreatedIndicator ||
       assistantTextLooksInProgress(extracted.response) ||
       (uploaded.length > 0 && !extracted.response);
     return {
@@ -894,7 +1331,7 @@ export const runSendMessageAction = async (
         (pending
           ? 'ChatGPT media is not ready yet.'
           : 'ChatGPT did not expose downloadable media for this request.'),
-      attachments: [],
+      ...toAssetFields([]),
       error: pending ? 'media_not_ready' : 'media_not_detected',
       ...(pending ? { pending: true } : {}),
       ...(extracted.response ? { assistantText: extracted.response } : {}),
@@ -907,8 +1344,8 @@ export const runSendMessageAction = async (
     prompt,
     response:
       (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
-      (extracted.response || 'Message submitted.'),
-    attachments,
+      (extracted.response || (prompt ? 'Message submitted.' : 'Ready.')),
+    ...toAssetFields(attachments),
     ...(extracted.response ? { assistantText: extracted.response } : {}),
     ...targetToResult(target),
   };

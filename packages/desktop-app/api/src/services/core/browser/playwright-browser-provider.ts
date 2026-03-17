@@ -501,10 +501,13 @@ export class PlaywrightBrowserProvider {
   private static readonly activeDebuggingPorts: Set<number> = new Set();
   private static portLock: Promise<void> = Promise.resolve();
   private static readonly IDLE_TIMEOUT_MS = 30_000; // 30 seconds - disconnect to stop "debugging" message
+  private static readonly PROFILE_HISTORY_SAVE_DEBOUNCE_MS = 2_500;
   private idleCheckInterval: NodeJS.Timeout;
 
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
+  private profileHistorySaveTimers: Map<string, NodeJS.Timeout> = new Map();
+  private profileHistoryLastPersistedContent: Map<string, string> = new Map();
   private agentActiveSessions: Map<string, Map<string, string>> = new Map();
   private screencastSessions: Map<
     string,
@@ -1111,6 +1114,7 @@ export class PlaywrightBrowserProvider {
         for (const record of records) {
           history.set(record.sessionId, record);
         }
+        this.profileHistoryLastPersistedContent.set(profileId, JSON.stringify(records, null, 2));
         console.log(
           `📂 [BrowserService] Loaded ${records.length} session records for profile ${profileId}`
         );
@@ -1120,7 +1124,31 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  protected saveProfileHistory(profileId: string): void {
+  protected saveProfileHistory(profileId: string, options?: { immediate?: boolean }): void {
+    if (options?.immediate) {
+      this.flushProfileHistoryToDisk(profileId);
+      return;
+    }
+
+    if (this.profileHistorySaveTimers.has(profileId)) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      this.profileHistorySaveTimers.delete(profileId);
+      this.flushProfileHistoryToDisk(profileId);
+    }, PlaywrightBrowserProvider.PROFILE_HISTORY_SAVE_DEBOUNCE_MS);
+    timer.unref();
+    this.profileHistorySaveTimers.set(profileId, timer);
+  }
+
+  private flushProfileHistoryToDisk(profileId: string): void {
+    const timer = this.profileHistorySaveTimers.get(profileId);
+    if (timer) {
+      clearTimeout(timer);
+      this.profileHistorySaveTimers.delete(profileId);
+    }
+
     try {
       const history = this.profileSessionHistory.get(profileId);
       if (!history || history.size === 0) {
@@ -1129,7 +1157,13 @@ export class PlaywrightBrowserProvider {
 
       const records = Array.from(history.values());
       const historyPath = this.getProfileHistoryFilePath(profileId);
-      fs.writeFileSync(historyPath, JSON.stringify(records, null, 2), 'utf-8');
+      const serialized = JSON.stringify(records, null, 2);
+      const previous = this.profileHistoryLastPersistedContent.get(profileId);
+      if (previous === serialized) {
+        return;
+      }
+      fs.writeFileSync(historyPath, serialized, 'utf-8');
+      this.profileHistoryLastPersistedContent.set(profileId, serialized);
       console.log(
         `💾 [BrowserService] Saved ${records.length} session records for profile ${profileId}`
       );
@@ -1256,7 +1290,7 @@ export class PlaywrightBrowserProvider {
     }
 
     // Persist to disk
-    this.saveProfileHistory(session.browserProfileId);
+    this.saveProfileHistory(session.browserProfileId, { immediate: true });
 
     try {
       await this.browserProfileService.recordSessionEnd(session.browserProfileId, new Date());

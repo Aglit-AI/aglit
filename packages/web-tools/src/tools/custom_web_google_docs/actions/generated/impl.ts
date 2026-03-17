@@ -126,24 +126,29 @@ const restoreDocTitle = async (
   target: { tabId?: string | number; appId?: string },
   titleValue: string
 ): Promise<boolean> => {
+  const typed = await typeIntoSelectors(
+    runtime,
+    target,
+    ['input.docs-title-input'],
+    titleValue,
+    'custom_web_google_docs:restore title',
+    true,
+    false
+  );
+  if (!typed.typed) return false;
+
   const payload = await executeScript(
     runtime,
     target,
     `(() => {
-      const nextTitle = ${JSON.stringify(titleValue)};
       const titleInput = document.querySelector('input.docs-title-input');
       if (!(titleInput instanceof HTMLInputElement)) return { restored: false };
-      titleInput.focus();
-      titleInput.value = nextTitle;
-      titleInput.dispatchEvent(new Event('input', { bubbles: true }));
-      titleInput.dispatchEvent(new Event('change', { bubbles: true }));
       titleInput.blur();
       return { restored: true };
     })()`,
-    'custom_web_google_docs:restore title',
-    8_000
+    'custom_web_google_docs:restore title blur',
+    6_000
   ).catch(() => ({}));
-
   return payload?.restored === true;
 };
 
@@ -228,12 +233,7 @@ export const runToolAction = async (
     const typed = await typeIntoSelectors(
       runtime,
       target,
-      [
-        'div.kix-appview-editor',
-        'div[role="textbox"]',
-        'div[contenteditable="true"]',
-        'body',
-      ],
+      ['div.kix-appview-editor', 'div[role="textbox"]', 'div[contenteditable="true"]', 'body'],
       initialText,
       `${reasonPrefix}: type initial text`,
       false,
@@ -275,7 +275,12 @@ export const runToolAction = async (
   if (context.action === 'update_doc') {
     const content = readString(context.input, ['text', 'body', 'content', 'prompt']);
     if (!content) {
-      return buildFailureResult(context, APP_ID, target, 'text/body/content/prompt is required for update_doc.');
+      return buildFailureResult(
+        context,
+        APP_ID,
+        target,
+        'text/body/content/prompt is required for update_doc.'
+      );
     }
 
     const opened = await navigate(providedDocUrl || DOC_CREATE_URL(accountIndex), {
@@ -292,12 +297,7 @@ export const runToolAction = async (
     const typed = await typeIntoSelectors(
       runtime,
       target,
-      [
-        'div.kix-appview-editor',
-        'div[role="textbox"]',
-        'div[contenteditable="true"]',
-        'body',
-      ],
+      ['div.kix-appview-editor', 'div[role="textbox"]', 'div[contenteditable="true"]', 'body'],
       content,
       `${reasonPrefix}: update doc text`,
       false,
@@ -349,7 +349,12 @@ export const runToolAction = async (
       ['filePath', 'attachmentPath']
     );
     if (files.length === 0) {
-      return buildFailureResult(context, APP_ID, target, 'filePath or filePaths is required for upload_doc.');
+      return buildFailureResult(
+        context,
+        APP_ID,
+        target,
+        'filePath or filePaths is required for upload_doc.'
+      );
     }
 
     if (target.tabId === undefined) {
@@ -394,7 +399,12 @@ export const runToolAction = async (
     const docId = explicitDocId || parseDocId(sourceDocUrl);
 
     if (!docId) {
-      return buildFailureResult(context, APP_ID, target, 'docId or docUrl is required for download_doc.');
+      return buildFailureResult(
+        context,
+        APP_ID,
+        target,
+        'docId or docUrl is required for download_doc.'
+      );
     }
 
     const downloadUrl = buildExportUrl(docId, formatInfo.format);

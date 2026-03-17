@@ -95,7 +95,7 @@ describe('custom_web_yahoo latest_news', () => {
         return { tabId: 'tab-news-2', url: 'https://www.yahoo.com/news', title: 'Yahoo News' };
       }
       // execute_javascript returns non-array
-      return { returnValue: null };
+      return {};
     });
 
     const result = await runToolAction({

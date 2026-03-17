@@ -285,17 +285,20 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   const now = Date.now();
   const hadExplicitTiming =
     typeof incoming.timestamp === 'number' || typeof incoming.updatedAt === 'number';
-  const resolvedTimestamp =
-    incoming.timestamp ??
-    (frameContentChanged && lastMergedFrame?.timestamp
-      ? lastMergedFrame.timestamp
-      : (existing.timestamp ?? now));
+  const nextStatus = incoming.status || existing.status || 'running';
+  const statusChanged =
+    typeof incoming.status === 'string' && incoming.status !== (existing.status || 'running');
+  const shouldRefreshTiming = frameContentChanged || annotationContentChanged || statusChanged;
+  const resolvedTimestamp = shouldRefreshTiming
+    ? (incoming.timestamp ??
+      (frameContentChanged && lastMergedFrame?.timestamp
+        ? lastMergedFrame.timestamp
+        : (existing.timestamp ?? now)))
+    : (existing.timestamp ?? incoming.timestamp ?? now);
   const resolvedUpdatedAt =
     incoming.updatedAt ??
     incoming.timestamp ??
-    (frameContentChanged || annotationContentChanged || incoming.status !== undefined
-      ? now
-      : (existing.updatedAt ?? now));
+    (shouldRefreshTiming ? now : (existing.updatedAt ?? now));
 
   return {
     // Identity from incoming (fallback to existing snapshot)
@@ -327,7 +330,7 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     // Status: use incoming status if provided, otherwise keep existing.
     // All status transitions are allowed - a stream can go from ended/error
     // back to running if it receives new activity (e.g., follow-up actions).
-    status: incoming.status || existing.status || 'running',
+    status: nextStatus,
   };
 }
 
@@ -1088,10 +1091,7 @@ export const hasUniqueStreamTargetTuple = (hints: StreamTargetHints): boolean =>
   return normalizedAppId.length > 0 && (Boolean(normalizedWindowId) || Boolean(normalizedTabId));
 };
 
-export const streamMatchesTargetTuple = (
-  stream: LiveStream,
-  hints: StreamTargetHints
-): boolean => {
+export const streamMatchesTargetTuple = (stream: LiveStream, hints: StreamTargetHints): boolean => {
   if (!hasUniqueStreamTargetTuple(hints)) {
     return false;
   }

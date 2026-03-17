@@ -51,6 +51,10 @@ export {
 } from '@aglit-ai/types';
 
 const execFileAsync = promisify(execFile);
+const VERBOSE_WINDOW_ENUMERATION_LOGS =
+  process.env.AGLIT_VERBOSE_WINDOW_ENUMERATION_LOGS === 'true';
+const windowVerboseLog: (...args: Parameters<typeof console.log>) => void =
+  VERBOSE_WINDOW_ENUMERATION_LOGS ? (...args) => console.log(...args) : () => {};
 
 const WINDOW_CACHE_TTL_MS = 0; // Disable cache to avoid stale z-order in frontmost detection
 const windowCache = new Map<string, { timestamp: number; data: EnumeratedWindow[] }>();
@@ -248,7 +252,7 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
     }
   }
 
-  console.log('[WindowManagementService] Starting window enumeration for filter:', filter);
+  windowVerboseLog('[WindowManagementService] Starting window enumeration for filter:', filter);
   const scriptPath = await ensureWindowManagementScript();
 
   const enumerationPromise = (async () => {
@@ -265,7 +269,7 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
         maxBuffer: 10 * 1024 * 1024,
       });
       const execTime = performance.now() - execStart;
-      console.log(
+      windowVerboseLog(
         `[WindowManagementService] osascript enumeration completed in ${execTime.toFixed(0)}ms`
       );
 
@@ -491,15 +495,11 @@ const resolveAppPathFromBundleId = (appId: string): string | null => {
   }
 
   try {
-    const spotlightPath = execFileSync(
-      'mdfind',
-      [`kMDItemCFBundleIdentifier == "${appId}"`],
-      {
-        encoding: 'utf-8',
-        timeout: 2000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }
-    )
+    const spotlightPath = execFileSync('mdfind', [`kMDItemCFBundleIdentifier == "${appId}"`], {
+      encoding: 'utf-8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
       .split('\n')
       .map(line => line.trim())
       .find(line => line.length > 0 && line.endsWith('.app'));

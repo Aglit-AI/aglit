@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult } from '../../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
@@ -35,8 +36,24 @@ const UPLOAD_EVIDENCE_SELECTORS = [
   'main a[href^="blob:"]',
   'main [data-file-name]',
 ];
+const DEFAULT_RESPONSE_TIMEOUT_MS = 20_000;
+const DEFAULT_MEDIA_TIMEOUT_MS = 95_000;
+const DEFAULT_IDLE_WAIT_MS = 2_500;
+const DEFAULT_SETTLE_WAIT_MS = 7_000;
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
+const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
+const MEDIA_POLL_INTERVAL_MS = 1_200;
 
 type Target = { tabId?: string | number; windowId?: string };
+type GeminiResponseStatus = {
+  response: string;
+  mediaUrls: string[];
+  loading: boolean;
+  inProgress: boolean;
+  ready: boolean;
+  status: string;
+  stopVisible: boolean;
+};
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -61,6 +78,19 @@ const toTargetArgs = (target: Target): Record<string, unknown> => {
   if (target.windowId) return { windowId: target.windowId };
   return {};
 };
+
+const parseBoundedMs = (
+  value: unknown,
+  minMs: number,
+  maxMs: number,
+  fallbackMs: number
+): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallbackMs;
+  return Math.max(minMs, Math.min(maxMs, Math.trunc(value)));
+};
+
+const firstDefined = (...values: unknown[]): unknown =>
+  values.find(value => value !== undefined && value !== null);
 
 const browserCall = async (
   action: string,
@@ -106,6 +136,20 @@ const ensureTab = async (target: Target, url: string, reasonPrefix: string): Pro
 
 const parsePrompt = (input: Record<string, unknown>): string =>
   toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
+
+const promptLikelyRequestsMedia = (prompt: string, hasInputFiles: boolean): boolean => {
+  const normalized = prompt.toLowerCase();
+  if (!normalized) return false;
+  if (
+    /\b(image|photo|picture|illustration|render|poster|thumbnail|icon|avatar|edit|remix|stylize|generate|create)\b/.test(
+      normalized
+    )
+  ) {
+    return true;
+  }
+  if (!hasInputFiles) return false;
+  return /\b(visual|variation|restyle|reference image|this image)\b/.test(normalized);
+};
 
 const getAttachmentCandidate = (entry: unknown): unknown => {
   if (!entry || typeof entry !== 'object') return entry;
@@ -409,19 +453,164 @@ const submitPrompt = async (
   );
 };
 
-const readResponse = async (target: Target, reasonPrefix: string): Promise<string> => {
+const readGeminiResponseStatus = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<GeminiResponseStatus> => {
   const payload = await browserCall(
     'execute_javascript',
     {
       ...toTargetArgs(target),
       code: String.raw`(() => {
         const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-        const nodes = Array.from(document.querySelectorAll('message-content, [data-response-id], article, main'));
-        return { response: normalize(nodes.length ? nodes[nodes.length - 1].textContent : '') };
+        const lower = (value) => normalize(value).toLowerCase();
+        const sanitizeText = (value) => {
+          const text = normalize(value);
+          if (!text) return '';
+          if (
+            text.includes("(function(){'use strict'") ||
+            text.includes('this.gbar_=this.gbar_||{};') ||
+            text.includes('WIZ_global_data')
+          ) {
+            return '';
+          }
+          return text;
+        };
+        const toAbsolute = (value) => {
+          const raw = normalize(value);
+          if (!raw) return '';
+          try {
+            return new URL(raw, location.href).toString();
+          } catch {
+            return raw;
+          }
+        };
+        const dedupe = (values) => {
+          const out = [];
+          const seen = new Set();
+          for (const value of values) {
+            const absolute = toAbsolute(value);
+            if (!absolute || seen.has(absolute)) continue;
+            seen.add(absolute);
+            out.push(absolute);
+          }
+          return out;
+        };
+        const isVisible = (el) => {
+          if (!el || !(el instanceof Element)) return false;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.visibility !== 'hidden' &&
+            style.display !== 'none'
+          );
+        };
+        const looksLikeNoise = (value) =>
+          /avatar|profile|favicon|logo|emoji|icon|gemini_sparkle|lamda\/images|googleusercontent\.com\/a\//i.test(
+            lower(value)
+          );
+        const collectUrls = (root) => {
+          if (!root || !(root instanceof Element)) return [];
+          const out = [];
+          const selectors = [
+            'img[src]',
+            'img[srcset]',
+            'video[src]',
+            'video source[src]',
+            'audio[src]',
+            'audio source[src]',
+            'source[src]',
+            'a[href]',
+            '[data-url]',
+            '[data-src]',
+            '[data-href]',
+            '[data-download-url]',
+          ];
+          for (const selector of selectors) {
+            for (const node of Array.from(root.querySelectorAll(selector))) {
+              const attrs = ['src', 'srcset', 'href', 'data-url', 'data-src', 'data-href', 'data-download-url'];
+              for (const attr of attrs) {
+                const raw = node.getAttribute ? node.getAttribute(attr) : '';
+                if (!raw) continue;
+                if (attr === 'srcset') {
+                  const first = String(raw).split(',')[0]?.trim()?.split(/\s+/)[0];
+                  if (first) out.push(first);
+                  continue;
+                }
+                out.push(raw);
+              }
+              const directSrc = node.currentSrc || node.src || '';
+              if (directSrc) out.push(directSrc);
+            }
+          }
+          return out;
+        };
+        const responseRoots = Array.from(
+          document.querySelectorAll(
+            'model-response, [data-message-author-role="assistant"], [data-response], .response-content, .message-content, [data-testid*="response" i], article'
+          )
+        );
+        const scopedRoot = (() => {
+          for (let index = responseRoots.length - 1; index >= 0; index -= 1) {
+            const root = responseRoots[index];
+            const text = sanitizeText(root?.innerText || root?.textContent || '');
+            const hasMedia = Boolean(root?.querySelector?.('img, video, audio, source, a[href], canvas'));
+            if (hasMedia || text) return root;
+          }
+          return responseRoots.length > 0 ? responseRoots[responseRoots.length - 1] : null;
+        })();
+        const pageRoot = document.querySelector('main') || document.body;
+        const responseText = sanitizeText(
+          scopedRoot?.innerText || scopedRoot?.textContent || pageRoot?.innerText || ''
+        );
+        const pageText = sanitizeText(pageRoot?.innerText || '');
+        const mediaUrls = dedupe([
+          ...collectUrls(scopedRoot),
+          ...(scopedRoot ? [] : collectUrls(pageRoot)),
+        ]).filter(url => !!url && !looksLikeNoise(url));
+
+        const controls = Array.from(document.querySelectorAll('button, [role="button"]'));
+        const stopNode = controls.find(el => {
+          if (!isVisible(el)) return false;
+          const label = lower([
+            el.textContent || '',
+            el.getAttribute('aria-label') || '',
+            el.getAttribute('title') || '',
+          ].join(' '));
+          if (!label) return false;
+          if (!/stop|generating|stop response/.test(label)) return false;
+          if (el.getAttribute('aria-disabled') === 'true') return false;
+          return !(el.disabled === true);
+        });
+        const loadingNodes = Array.from(
+          document.querySelectorAll(
+            '[aria-busy="true"], [role="progressbar"], [data-testid*="loading" i], [data-testid*="streaming" i], [class*="spinner" i], [class*="loading" i]'
+          )
+        ).some(node => {
+          if (!(node instanceof Element) || !isVisible(node)) return false;
+          const text = lower(node.textContent || '');
+          return !text || /upload|attach|processing|loading|preparing|generating|creating|working/.test(text);
+        });
+        const loadingTextVisible =
+          /loading|generating|creating image|making image|working on it|rendering/i.test(pageText);
+        const inProgress = Boolean((stopNode || loadingNodes || loadingTextVisible) && mediaUrls.length === 0);
+        const ready = Boolean(mediaUrls.length > 0 || (!inProgress && responseText));
+
+        return {
+          response: responseText ? responseText.slice(0, 4000) : '',
+          mediaUrls: mediaUrls.slice(0, 64),
+          loading: inProgress,
+          inProgress,
+          ready,
+          status: inProgress ? 'generating' : ready ? 'ready' : 'idle',
+          stopVisible: Boolean(stopNode),
+        };
       })()`,
       timeout: 8_000,
     },
-    `${reasonPrefix}: read response`,
+    `${reasonPrefix}: read response status`,
     12_000
   ).catch(() => ({}) as Record<string, unknown>);
 
@@ -429,7 +618,428 @@ const readResponse = async (target: Target, reasonPrefix: string): Promise<strin
     (payload.returnValue as Record<string, unknown>) ||
     (payload.result as Record<string, unknown>) ||
     payload;
-  return toNonEmptyString(result.response) || '';
+  return {
+    response: toNonEmptyString(result.response) || '',
+    mediaUrls: Array.isArray(result.mediaUrls)
+      ? result.mediaUrls.filter(
+          (value): value is string => typeof value === 'string' && value.length > 0
+        )
+      : [],
+    loading: result.loading === true,
+    inProgress: result.inProgress === true,
+    ready: result.ready === true,
+    status: toNonEmptyString(result.status) || 'unknown',
+    stopVisible: result.stopVisible === true,
+  };
+};
+
+const GEMINI_NOISE_MEDIA_RE =
+  /(avatar|profile(?:[_-]?images?)?|profile-picture|favicon|apple-touch-icon|logo|badge|gravatar|gemini_sparkle|lamda\/images|googleusercontent\.com\/a\/)/i;
+const GEMINI_MEDIA_EXT_RE =
+  /\.(png|jpe?g|webp|gif|bmp|svg|mp4|mov|webm|m4v|m3u8|mp3|wav|m4a|aac|ogg)(\?|#|$)/i;
+
+const isGeminiSignalMediaUrl = (url: string): boolean => {
+  const normalized = url.toLowerCase();
+  if (!normalized || GEMINI_NOISE_MEDIA_RE.test(normalized)) return false;
+  if (/^(blob:|data:image\/|data:video\/|data:audio\/)/i.test(normalized)) return true;
+  if (!/^https?:\/\//i.test(normalized)) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathAndQuery = `${parsed.pathname.toLowerCase()}${parsed.search.toLowerCase()}`;
+    if (GEMINI_MEDIA_EXT_RE.test(pathAndQuery)) return true;
+    if (
+      /googleusercontent\.com|gstatic\.com|ggpht\.com|googleapis\.com|gemini\.google\.com/.test(
+        host
+      ) &&
+      /image|photo|media|generated|artifact|download|blob|usercontent|render|thumbnail|preview/.test(
+        pathAndQuery
+      )
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
+const isGeminiDeterministicDownloadUrl = (url: string): boolean => {
+  const normalized = url.toLowerCase();
+  if (!/^https?:\/\//i.test(normalized)) return false;
+  if (GEMINI_NOISE_MEDIA_RE.test(normalized)) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathAndQuery = `${parsed.pathname.toLowerCase()}${parsed.search.toLowerCase()}`;
+    if (GEMINI_MEDIA_EXT_RE.test(pathAndQuery)) return true;
+    if (/googleusercontent\.com|ggpht\.com/.test(host)) return true;
+    if (
+      /gemini\.google\.com|gstatic\.com|googleapis\.com/.test(host) &&
+      /image|photo|media|generated|artifact|download|blob|render/.test(pathAndQuery)
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
+const selectFreshMediaUrls = (
+  urls: string[],
+  excludeUrls?: ReadonlySet<string>,
+  filter: (url: string) => boolean = isGeminiSignalMediaUrl
+): string[] => {
+  const filtered = urls.filter(filter);
+  if (!excludeUrls || excludeUrls.size === 0) return filtered;
+  return filtered.filter(url => !excludeUrls.has(url));
+};
+
+const waitForGeminiCompletion = async (
+  target: Target,
+  reasonPrefix: string,
+  options: {
+    timeoutMs: number;
+    idleMs: number;
+    settleMs: number;
+    expectMedia: boolean;
+    baselineUrls: ReadonlySet<string>;
+  }
+): Promise<{
+  response: string;
+  status: string;
+  inProgress: boolean;
+  ready: boolean;
+  mediaUrls: string[];
+  freshMediaUrls: string[];
+  sawInProgress: boolean;
+  timedOut: boolean;
+}> => {
+  const timeoutMs = Math.max(0, options.timeoutMs);
+  const deadline = Date.now() + timeoutMs;
+  let lastResult: GeminiResponseStatus = {
+    response: '',
+    mediaUrls: [],
+    loading: false,
+    inProgress: false,
+    ready: false,
+    status: 'unknown',
+    stopVisible: false,
+  };
+  let lastFreshMediaUrls: string[] = [];
+  let sawInProgress = false;
+  let idleSince = 0;
+  let urlsSignature = '';
+  let urlsChangedAt = 0;
+
+  while (Date.now() < deadline) {
+    const result = await readGeminiResponseStatus(target, reasonPrefix);
+    lastResult = result;
+    const now = Date.now();
+
+    const freshSignalUrls = selectFreshMediaUrls(result.mediaUrls, options.baselineUrls);
+    lastFreshMediaUrls = freshSignalUrls;
+
+    if (result.inProgress || result.loading || result.stopVisible) {
+      sawInProgress = true;
+      idleSince = 0;
+    } else if (!idleSince) {
+      idleSince = now;
+    }
+
+    const signature = freshSignalUrls.length ? [...freshSignalUrls].sort().join('|') : '';
+    if (signature !== urlsSignature) {
+      urlsSignature = signature;
+      urlsChangedAt = now;
+    }
+
+    const idleForMs = idleSince > 0 ? now - idleSince : 0;
+    const urlsStable =
+      urlsSignature.length > 0 &&
+      urlsChangedAt > 0 &&
+      now - urlsChangedAt >= Math.max(0, options.settleMs);
+
+    if (!options.expectMedia) {
+      if (!result.inProgress && result.ready) {
+        return {
+          response: result.response,
+          status: result.status,
+          inProgress: result.inProgress,
+          ready: result.ready,
+          mediaUrls: result.mediaUrls,
+          freshMediaUrls: lastFreshMediaUrls,
+          sawInProgress,
+          timedOut: false,
+        };
+      }
+    } else if (!result.inProgress && freshSignalUrls.length > 0 && idleForMs >= options.idleMs) {
+      if (urlsStable || now + MEDIA_POLL_INTERVAL_MS >= deadline) {
+        return {
+          response: result.response,
+          status: result.status,
+          inProgress: result.inProgress,
+          ready: result.ready,
+          mediaUrls: result.mediaUrls,
+          freshMediaUrls: lastFreshMediaUrls,
+          sawInProgress,
+          timedOut: false,
+        };
+      }
+    }
+
+    await sleep(MEDIA_POLL_INTERVAL_MS);
+  }
+
+  return {
+    response: lastResult.response,
+    status: lastResult.status,
+    inProgress: lastResult.inProgress,
+    ready: lastResult.ready,
+    mediaUrls: lastResult.mediaUrls,
+    freshMediaUrls: lastFreshMediaUrls,
+    sawInProgress,
+    timedOut: true,
+  };
+};
+
+const isUsableDownloadStreamId = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (/^\d+$/.test(trimmed)) return false;
+  if (/^(window|display):\d+(?::|$)/i.test(trimmed)) return false;
+  if (trimmed.startsWith('desktop:')) return false;
+  return true;
+};
+
+const normalizePathCandidate = (value: unknown): string => {
+  if (typeof value !== 'string') return '';
+  const locationMatch = value.match(/Location:\s*([^\n\r]+)/i);
+  const raw = (locationMatch?.[1] || value).trim();
+  if (!raw) return '';
+  return raw
+    .replace(/^[`"']+/, '')
+    .replace(/[`"',.;:]+$/, '')
+    .trim();
+};
+
+const extractDownloadPathFromText = (value: unknown): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) return '';
+  const locationMatch = value.match(/Location:\s*([^\n\r]+)/i);
+  if (locationMatch?.[1]) {
+    return normalizePathCandidate(locationMatch[1]);
+  }
+  return '';
+};
+
+const extractDownloadPath = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
+  const directCandidates = [
+    meta.filePath,
+    meta.savedPath,
+    meta.downloadPath,
+    meta.path,
+    meta.file_path,
+    nestedMeta?.filePath,
+    nestedMeta?.savedPath,
+    nestedMeta?.downloadPath,
+    nestedMeta?.path,
+    nestedMeta?.file_path,
+  ];
+  for (const candidate of directCandidates) {
+    const parsed = normalizePathCandidate(candidate);
+    if (parsed) return parsed;
+  }
+
+  const content = Array.isArray(meta.content) ? meta.content : [];
+  for (const entry of content) {
+    if (!entry || typeof entry !== 'object') continue;
+    const parsed = extractDownloadPathFromText((entry as Record<string, unknown>).text);
+    if (parsed) return parsed;
+  }
+  return '';
+};
+
+const extractStreamIdFromText = (value: unknown): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) return '';
+  const match = value.match(/Stream ID:\s*([A-Za-z0-9._:-]+)/i);
+  if (!match?.[1]) return '';
+  const candidate = match[1].trim();
+  return isUsableDownloadStreamId(candidate) ? candidate : '';
+};
+
+const resolveDownloadStreamId = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
+  const directCandidates = [
+    meta.downloadStreamId,
+    meta.download_stream_id,
+    meta.streamId,
+    meta.stream_id,
+    nestedMeta?.downloadStreamId,
+    nestedMeta?.download_stream_id,
+    nestedMeta?.streamId,
+    nestedMeta?.stream_id,
+  ];
+  for (const candidate of directCandidates) {
+    if (isUsableDownloadStreamId(candidate)) {
+      return candidate.trim();
+    }
+  }
+
+  const content = Array.isArray(meta.content) ? meta.content : [];
+  for (const entry of content) {
+    if (!entry || typeof entry !== 'object') continue;
+    const parsed = extractStreamIdFromText((entry as Record<string, unknown>).text);
+    if (parsed) return parsed;
+  }
+  return '';
+};
+
+const waitForDownloadedFilePath = async (
+  target: Target,
+  streamId: string,
+  reasonPrefix: string,
+  timeoutMs: number
+): Promise<string> => {
+  const started = Date.now();
+  let fallbackPath = '';
+  while (Date.now() - started < timeoutMs) {
+    const progress = await browserCall(
+      'check_download_progress',
+      { streamId, ...toTargetArgs(target) },
+      `${reasonPrefix}: download progress`,
+      25_000
+    ).catch(() => ({}) as Record<string, unknown>);
+
+    const nestedMeta =
+      progress._meta && typeof progress._meta === 'object'
+        ? (progress._meta as Record<string, unknown>)
+        : null;
+    const status = toNonEmptyString(progress.status ?? nestedMeta?.status)?.toLowerCase() || '';
+    const pathCandidate = extractDownloadPath(progress);
+    if (pathCandidate) {
+      fallbackPath = pathCandidate;
+      if (fs.existsSync(pathCandidate)) return pathCandidate;
+    }
+    if (status === 'completed' || status === 'complete') {
+      return pathCandidate || fallbackPath;
+    }
+    if (status === 'error' || status === 'failed' || status === 'cancelled') {
+      return '';
+    }
+    await sleep(DOWNLOAD_POLL_INTERVAL_MS);
+  }
+  return fallbackPath && fs.existsSync(fallbackPath) ? fallbackPath : '';
+};
+
+const downloadFirstUrls = async (
+  target: Target,
+  urls: string[],
+  reasonPrefix: string,
+  limit = 1,
+  timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS
+): Promise<string[]> => {
+  const attachments: string[] = [];
+  for (const url of urls.slice(0, Math.max(0, limit))) {
+    try {
+      const result = await browserCall(
+        'download_file',
+        { ...toTargetArgs(target), url, suggestFilenameFromUrl: true },
+        `${reasonPrefix}: download`,
+        60_000
+      );
+      const directPath = extractDownloadPath(result);
+      if (directPath && fs.existsSync(directPath)) {
+        attachments.push(directPath);
+        continue;
+      }
+      const streamId = resolveDownloadStreamId(result);
+      if (!streamId) continue;
+      const completedPath = await waitForDownloadedFilePath(
+        target,
+        streamId,
+        reasonPrefix,
+        timeoutMs
+      );
+      if (completedPath && fs.existsSync(completedPath)) attachments.push(completedPath);
+    } catch {
+      // best effort
+    }
+  }
+  return attachments;
+};
+
+const clickDownloadControl = async (target: Target, reasonPrefix: string): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const anyEl = el;
+          if (anyEl && typeof anyEl.disabled === 'boolean' && anyEl.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const controls = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+        const preferred = controls.find((node) => {
+          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return false;
+          const label = String(
+            node.getAttribute('aria-label') ||
+              node.textContent ||
+              node.getAttribute('title') ||
+              ''
+          ).toLowerCase();
+          if (!label) return false;
+          if (/\b(stop|generating|loading|cancel)\b/.test(label)) return false;
+          return /\b(download|save|export)\b/.test(label);
+        });
+        if (preferred instanceof HTMLElement) {
+          preferred.click();
+          return { clicked: true };
+        }
+        return { clicked: false };
+      })()`,
+      timeout: 10_000,
+    },
+    `${reasonPrefix}: click download control`,
+    15_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return result.clicked === true;
+};
+
+const tryDownloadFromPageControls = async (
+  target: Target,
+  reasonPrefix: string,
+  baselineUrls: ReadonlySet<string>,
+  timeoutMs: number
+): Promise<string[]> => {
+  const clicked = await clickDownloadControl(target, reasonPrefix);
+  if (!clicked) return [];
+  await sleep(1_500);
+  const rescanned = await readGeminiResponseStatus(target, `${reasonPrefix}: post-download-scan`);
+  const mediaUrls = selectFreshMediaUrls(
+    rescanned.mediaUrls,
+    baselineUrls,
+    isGeminiDeterministicDownloadUrl
+  );
+  if (mediaUrls.length === 0) return [];
+  return await downloadFirstUrls(target, mediaUrls, `${reasonPrefix}: post-download`, 1, timeoutMs);
 };
 
 const targetToResult = (
@@ -487,12 +1097,125 @@ export const runSendMessageAction = async (
     }
   }
 
-  if (prompt) {
-    await submitPrompt(target, prompt, reasonPrefix);
+  if (!prompt) {
+    return {
+      success: true,
+      prompt,
+      response: uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s).` : 'Ready.',
+      attachments: uploaded,
+      ...targetToResult(target),
+    };
   }
 
-  await sleep(uploaded.length > 0 ? 10_000 : 6_000);
-  const response = await readResponse(target, reasonPrefix);
+  const expectsMedia = promptLikelyRequestsMedia(prompt, uploaded.length > 0);
+  const responseTimeoutMs = parseBoundedMs(
+    firstDefined(
+      context.input.responseTimeoutMs,
+      context.input.resultTimeoutMs,
+      context.input.generationTimeoutMs,
+      context.input.generationResultTimeoutMs
+    ),
+    5_000,
+    180_000,
+    expectsMedia ? DEFAULT_MEDIA_TIMEOUT_MS : DEFAULT_RESPONSE_TIMEOUT_MS
+  );
+  const settleMs = parseBoundedMs(
+    firstDefined(context.input.resultSettleMs, context.input.settleWaitMs, context.input.settleMs),
+    1_000,
+    30_000,
+    DEFAULT_SETTLE_WAIT_MS
+  );
+  const idleMs = parseBoundedMs(
+    firstDefined(context.input.resultIdleMs, context.input.idleWaitMs, context.input.idleMs),
+    0,
+    15_000,
+    DEFAULT_IDLE_WAIT_MS
+  );
+  const downloadTimeoutMs = parseBoundedMs(
+    firstDefined(context.input.downloadResultTimeoutMs, context.input.downloadTimeoutMs),
+    5_000,
+    90_000,
+    DEFAULT_DOWNLOAD_TIMEOUT_MS
+  );
+
+  const baselineStatus = await readGeminiResponseStatus(target, `${reasonPrefix}: baseline status`);
+  const baselineMediaUrls = new Set(
+    baselineStatus.mediaUrls.filter(url => isGeminiSignalMediaUrl(url))
+  );
+
+  await submitPrompt(target, prompt, reasonPrefix);
+
+  const completion = await waitForGeminiCompletion(target, reasonPrefix, {
+    timeoutMs: responseTimeoutMs,
+    idleMs,
+    settleMs,
+    expectMedia: expectsMedia,
+    baselineUrls: baselineMediaUrls,
+  });
+  const response = completion.response || '';
+
+  if (expectsMedia) {
+    if (completion.inProgress || completion.freshMediaUrls.length === 0) {
+      return {
+        success: false,
+        prompt,
+        response:
+          (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+          (response ||
+            (completion.timedOut
+              ? 'Gemini image generation is still running.'
+              : 'Gemini image generation is not complete yet.')),
+        attachments: [],
+        pending: true,
+        status: completion.status,
+        error: 'media_not_ready',
+        ...targetToResult(target),
+      };
+    }
+
+    const mediaUrls = selectFreshMediaUrls(
+      completion.freshMediaUrls,
+      undefined,
+      isGeminiDeterministicDownloadUrl
+    );
+    let attachments =
+      mediaUrls.length > 0
+        ? await downloadFirstUrls(target, mediaUrls, reasonPrefix, 1, downloadTimeoutMs)
+        : [];
+    if (attachments.length === 0) {
+      attachments = await tryDownloadFromPageControls(
+        target,
+        reasonPrefix,
+        baselineMediaUrls,
+        downloadTimeoutMs
+      );
+    }
+    if (attachments.length === 0) {
+      return {
+        success: false,
+        prompt,
+        response:
+          (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+          (response || 'Gemini generated output, but downloadable media is not ready yet.'),
+        attachments: [],
+        pending: true,
+        status: completion.status,
+        error: 'media_not_ready',
+        ...targetToResult(target),
+      };
+    }
+
+    return {
+      success: true,
+      prompt,
+      response:
+        (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+        (response || 'Gemini media generation completed.'),
+      attachments,
+      status: completion.status,
+      ...targetToResult(target),
+    };
+  }
 
   return {
     success: true,
@@ -500,7 +1223,8 @@ export const runSendMessageAction = async (
     response:
       (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
       (response || 'Message submitted.'),
-    attachments: uploaded,
+    attachments: [],
+    status: completion.status,
     ...targetToResult(target),
   };
 };

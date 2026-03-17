@@ -85,7 +85,8 @@ const resolveLocalApiBaseUrls = (): string[] => {
   push(toNonEmptyString(process.env.AGLIT_API_BASE_URL));
   push(toNonEmptyString(process.env.AGLIT_PUBLIC_API_BASE_URL));
 
-  const configuredPort = toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT);
+  const configuredPort =
+    toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT);
   const candidatePorts = configuredPort ? [configuredPort, '49117', '49217'] : ['49117', '49217'];
   for (const port of candidatePorts) {
     push(`http://127.0.0.1:${port}`);
@@ -129,7 +130,9 @@ const resolveMetaOauthStartUrl = async (): Promise<{
       if (!response.ok && setupHint) {
         const reason = toNonEmptyString(payload?.reason);
         const requiredEnv = Array.isArray(payload?.requiredEnv)
-          ? payload.requiredEnv.filter((value: unknown): value is string => typeof value === 'string')
+          ? payload.requiredEnv.filter(
+              (value: unknown): value is string => typeof value === 'string'
+            )
           : undefined;
         const authorizeUrl = `${baseUrl}/user/oauth/${META_OAUTH_PROVIDER_ID}/authorize`;
         return {
@@ -227,7 +230,8 @@ const resolveGraphUserId = (input: Record<string, unknown>): string | undefined 
 const resolveGraphVersion = (input: Record<string, unknown>): string =>
   toNonEmptyString(input.graphVersion) || 'v22.0';
 
-const resolvePreferGraph = (input: Record<string, unknown>): boolean => toBoolean(input.preferGraph) ?? true;
+const resolvePreferGraph = (input: Record<string, unknown>): boolean =>
+  toBoolean(input.preferGraph) ?? true;
 
 const resolveAllowBrowserFallback = (input: Record<string, unknown>): boolean =>
   toBoolean(input.allowBrowserFallback) ?? true;
@@ -461,7 +465,10 @@ const navigateToTab = async (
   };
 };
 
-const extractPosts = async (tabId: string, maxResults: number): Promise<Array<Record<string, unknown>>> => {
+const extractPosts = async (
+  tabId: string,
+  maxResults: number
+): Promise<Array<Record<string, unknown>>> => {
   const response = await browserCall(
     'execute_javascript',
     {
@@ -499,31 +506,24 @@ const extractPosts = async (tabId: string, maxResults: number): Promise<Array<Re
 };
 
 const draftPost = async (tabId: string, text: string): Promise<boolean> => {
-  const response = await browserCall(
-    'execute_javascript',
-    {
-      tabId,
-      code: `(() => {
-        const message = ${JSON.stringify(text)};
-        const composer = document.querySelector('textarea, [contenteditable="true"]');
-        if (!composer) return false;
-        composer.focus();
-        if (composer instanceof HTMLTextAreaElement) {
-          composer.value = message;
-          composer.dispatchEvent(new Event('input', { bubbles: true }));
-          return true;
-        }
-        document.execCommand('insertText', false, message);
-        return true;
-      })()`,
-      timeout: 8_000,
-    },
-    'custom_web_threads:draft_post',
-    10_000
-  ).catch(() => ({}));
-
-  const payload = parsePayload(response);
-  return payload === true;
+  try {
+    await browserCall(
+      'type_text',
+      {
+        tabId,
+        selector: 'textarea, [contenteditable="true"]',
+        visibleOnly: true,
+        clear: true,
+        text,
+        submit: false,
+      },
+      'custom_web_threads:draft_post',
+      12_000
+    );
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const openMetaOauthAssistTab = async (
@@ -608,9 +608,11 @@ export const runToolAction = async (
 ): Promise<GeneratedActionResult> => {
   const action = context.action as ThreadsAction;
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
-  const waitMs = waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+  const waitMs =
+    waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
   const maxResultsRaw = toFiniteNumber(context.input.maxResults);
-  const maxResults = maxResultsRaw === undefined ? 20 : Math.max(1, Math.min(100, Math.floor(maxResultsRaw)));
+  const maxResults =
+    maxResultsRaw === undefined ? 20 : Math.max(1, Math.min(100, Math.floor(maxResultsRaw)));
 
   if (action === 'meta_login_assist') {
     const oauthAssist = await openMetaOauthAssistTab(context);

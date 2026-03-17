@@ -351,7 +351,9 @@ export const runSimpleNavigation = async (
     appId: navigation.appId || 'microsoft_365',
   };
   await maybeSleep(runtime, waitMs);
-  const page = await readPageInfo(runtime, nextTarget, reasonPrefix).catch(() => ({}));
+  const page = await readPageInfo(runtime, nextTarget, reasonPrefix).catch(
+    (): { url?: string; title?: string } => ({})
+  );
   return {
     target: nextTarget,
     result: buildSuccessResult(context, nextTarget, {

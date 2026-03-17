@@ -240,21 +240,13 @@ const runSubmitAttempt = async (
           submitButtonFound: Boolean(submitButton),
           valueSet: false,
           submitClicked: false,
-          statusText: ''
+          statusText: '',
+          inputSelector: '',
         };
 
         if (!inputEl) return output;
+        output.inputSelector = 'input[type="text"], input[type="url"], input[aria-label*="sitemap" i], input[placeholder*="sitemap" i], textarea[aria-label*="sitemap" i]';
         inputEl.focus();
-        if (inputEl instanceof HTMLInputElement || inputEl instanceof HTMLTextAreaElement) {
-          inputEl.value = safeSitemap;
-          inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-          inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-          output.valueSet = true;
-        }
-        if (!${JSON.stringify(dryRun)} && submitButton instanceof HTMLElement) {
-          submitButton.click();
-          output.submitClicked = true;
-        }
 
         const successNode = document.querySelector('[role="status"], [aria-live="polite"], .goog-inline-block');
         const statusText = normalize(successNode?.textContent || '');
@@ -267,7 +259,54 @@ const runSubmitAttempt = async (
     12_000
   ).catch(() => ({}));
 
-  return toRecord(parsePayload(response));
+  const output = toRecord(parsePayload(response));
+  const inputSelector = toNonEmptyString(output.inputSelector);
+  if (output.inputFound === true && inputSelector) {
+    try {
+      await browserCall(
+        'type_text',
+        {
+          tabId,
+          selector: inputSelector,
+          visibleOnly: true,
+          clear: true,
+          text: sitemapUrl,
+          submit: false,
+        },
+        'custom_web_google_search_console:submit_attempt:type_text',
+        12_000
+      );
+      output.valueSet = true;
+    } catch {
+      output.valueSet = false;
+    }
+  }
+  if (!dryRun && output.submitButtonFound === true) {
+    const clickResult = await browserCall(
+      'execute_javascript',
+      {
+        tabId,
+        code: `(() => {
+          const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+          const controls = Array.from(document.querySelectorAll('button, [role="button"]'));
+          const button = controls.find(el => {
+            if (!(el instanceof HTMLElement)) return false;
+            const label = normalize(el.textContent || el.getAttribute('aria-label') || '');
+            return label === 'submit' || label.includes('submit sitemap') || label.includes('add sitemap');
+          });
+          if (!(button instanceof HTMLElement)) return { clicked: false };
+          button.click();
+          return { clicked: true };
+        })()`,
+        timeout: 8_000,
+      },
+      'custom_web_google_search_console:submit_attempt:click',
+      10_000
+    ).catch(() => ({}));
+    const clickPayload = toRecord(parsePayload(clickResult));
+    output.submitClicked = clickPayload.clicked === true;
+  }
+  return output;
 };
 
 const runInspectAttempt = async (
@@ -298,13 +337,11 @@ const runInspectAttempt = async (
         const output = {
           inputFound: Boolean(inputEl),
           valueSet: false,
+          inputSelector: '',
         };
         if (!inputEl) return output;
         inputEl.focus();
-        inputEl.value = target;
-        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-        inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-        output.valueSet = true;
+        output.inputSelector = 'input[type="url"], input[aria-label*="Inspect" i], input[placeholder*="Inspect" i], input[placeholder*="URL" i]';
         return output;
       })()`,
       timeout: 8_000,
@@ -313,7 +350,29 @@ const runInspectAttempt = async (
     10_000
   ).catch(() => ({}));
 
-  return toRecord(parsePayload(response));
+  const output = toRecord(parsePayload(response));
+  const inputSelector = toNonEmptyString(output.inputSelector);
+  if (output.inputFound === true && inputSelector) {
+    try {
+      await browserCall(
+        'type_text',
+        {
+          tabId,
+          selector: inputSelector,
+          visibleOnly: true,
+          clear: true,
+          text: inspectionUrl,
+          submit: true,
+        },
+        'custom_web_google_search_console:inspect_attempt:type_text',
+        12_000
+      );
+      output.valueSet = true;
+    } catch {
+      output.valueSet = false;
+    }
+  }
+  return output;
 };
 
 export const runToolAction = async (
@@ -322,7 +381,8 @@ export const runToolAction = async (
   const action = context.action as SearchConsoleAction;
   const target = resolveTargetUrl(action, context.input);
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
-  const waitMs = waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+  const waitMs =
+    waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
 
   const nav = await navigateToTab(context, target.targetUrl);
   if (waitMs > 0) {
@@ -351,7 +411,8 @@ export const runToolAction = async (
     const statusText = toNonEmptyString(submitAttempt.statusText);
     output.statusText = statusText;
     output.submissionAttempted =
-      Boolean(submitAttempt.valueSet) && (!target.dryRun ? Boolean(submitAttempt.submitClicked) : true);
+      Boolean(submitAttempt.valueSet) &&
+      (!target.dryRun ? Boolean(submitAttempt.submitClicked) : true);
     output.submissionConfirmed =
       Boolean(statusText) && /submitted|added|success/i.test(statusText || '');
     output.data = {

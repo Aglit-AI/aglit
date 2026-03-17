@@ -192,10 +192,53 @@ describe('CustomTool describe ranking', () => {
     expect(payload.action).toBe('invoke');
     expect(payload.success).toBe(true);
     expect(payload.toolId).toBe('custom_web_chatgpt');
-    expect(payload.result).toEqual({
-      success: true,
-      downloadedImagePath: '/tmp/chatgpt-edit.png',
-    });
+    expect(payload.result).toEqual(
+      expect.objectContaining({
+        success: true,
+        downloadedImagePath: '/tmp/chatgpt-edit.png',
+      })
+    );
     expect(result.isError).toBe(false);
+  });
+
+  it('retains asset lists when invoke output is compacted', async () => {
+    const attachmentPath = '/tmp/chatgpt-generated-image.png';
+    const mockLocalToolsProviderService = {
+      getCustomTools: jest.fn().mockResolvedValue([]),
+      getCustomTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_chatgpt',
+        tool: { name: 'ChatGPT' },
+      }),
+      executeTool: jest.fn().mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              success: true,
+              response: 'x'.repeat(20_000),
+              attachments: [attachmentPath],
+            }),
+          },
+        ],
+        isError: false,
+      }),
+    };
+    const tool = new CustomTool(mockLocalToolsProviderService as any, mockMetricsService as any);
+
+    const result = await tool.execute({
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_chatgpt',
+      payload: { action: 'send_message' },
+    });
+    const payload = parseFirstResult(result);
+
+    expect(payload.resultTruncated).toBe(true);
+    expect(payload.assets).toEqual([attachmentPath]);
+    expect(payload.result).toEqual(
+      expect.objectContaining({
+        attachments: [attachmentPath],
+        assets: [attachmentPath],
+      })
+    );
   });
 });

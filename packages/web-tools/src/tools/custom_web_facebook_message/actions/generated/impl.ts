@@ -102,7 +102,8 @@ const resolveLocalApiBaseUrls = (): string[] => {
   push(toNonEmptyString(process.env.AGLIT_API_BASE_URL));
   push(toNonEmptyString(process.env.AGLIT_PUBLIC_API_BASE_URL));
 
-  const configuredPort = toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT);
+  const configuredPort =
+    toNonEmptyString(process.env.SERVER_PORT) || toNonEmptyString(process.env.PORT);
   const candidatePorts = configuredPort ? [configuredPort, '49117', '49217'] : ['49117', '49217'];
   for (const port of candidatePorts) {
     push(`http://127.0.0.1:${port}`);
@@ -146,7 +147,9 @@ const resolveFacebookOauthStartUrl = async (): Promise<{
       if (!response.ok && setupHint) {
         const reason = toNonEmptyString(payload?.reason);
         const requiredEnv = Array.isArray(payload?.requiredEnv)
-          ? payload.requiredEnv.filter((value: unknown): value is string => typeof value === 'string')
+          ? payload.requiredEnv.filter(
+              (value: unknown): value is string => typeof value === 'string'
+            )
           : undefined;
         const authorizeUrl = `${baseUrl}/user/oauth/${META_OAUTH_PROVIDER_ID}/authorize`;
         return {
@@ -416,7 +419,11 @@ const resolveTarget = (action: FacebookMessageAction, input: Record<string, unkn
     const normalized = normalizeAbsoluteHttpsUrl(profileUrl, `${FACEBOOK_BASE_URL}/`);
     return {
       url: normalized,
-      extras: { profileUrl: normalized, ...(exactUserId ? { exactUserId } : {}), ...(searchQuery ? { searchQuery } : {}) },
+      extras: {
+        profileUrl: normalized,
+        ...(exactUserId ? { exactUserId } : {}),
+        ...(searchQuery ? { searchQuery } : {}),
+      },
     };
   }
 
@@ -483,31 +490,24 @@ const navigateToTab = async (
 };
 
 const draftMessage = async (tabId: string, text: string): Promise<boolean> => {
-  const response = await browserCall(
-    'execute_javascript',
-    {
-      tabId,
-      code: `(() => {
-        const message = ${JSON.stringify(text)};
-        const composer = document.querySelector('[contenteditable="true"], textarea');
-        if (!composer) return false;
-        composer.focus();
-        if (composer instanceof HTMLTextAreaElement) {
-          composer.value = message;
-          composer.dispatchEvent(new Event('input', { bubbles: true }));
-          return true;
-        }
-        document.execCommand('insertText', false, message);
-        return true;
-      })()`,
-      timeout: 8_000,
-    },
-    'custom_web_facebook_message:draft',
-    10_000
-  ).catch(() => ({}));
-
-  const payload = parsePayload(response);
-  return payload === true;
+  try {
+    await browserCall(
+      'type_text',
+      {
+        tabId,
+        selector: '[contenteditable="true"], textarea',
+        visibleOnly: true,
+        clear: true,
+        text,
+        submit: false,
+      },
+      'custom_web_facebook_message:draft',
+      12_000
+    );
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const openFacebookOauthAssistTab = async (
@@ -592,7 +592,8 @@ export const runToolAction = async (
 ): Promise<GeneratedActionResult> => {
   const action = context.action as FacebookMessageAction;
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
-  const waitMs = waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+  const waitMs =
+    waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
 
   if (action === 'meta_login_assist') {
     const oauthAssist = await openFacebookOauthAssistTab(context);
@@ -621,7 +622,8 @@ export const runToolAction = async (
   if (action === 'send_message' && resolvePreferGraph(context.input)) {
     const token = resolveGraphToken(context.input);
     let recipientId =
-      toNonEmptyString(context.input.recipientId) || toNonEmptyString(context.input.graphRecipientId);
+      toNonEmptyString(context.input.recipientId) ||
+      toNonEmptyString(context.input.graphRecipientId);
     const messageText = toNonEmptyString(context.input.messageText) || 'Hello from Aglit';
     let graphUnavailableReason = '';
 

@@ -105,6 +105,7 @@ Step-by-step process (required):
 
 Execution requirements:
 - Never call a custom_web_* tool without an explicit action argument.
+- For custom_web_chatgpt/custom_web_suno/custom_web_grok, if a call returns not_logged_in or shows an account chooser, immediately run login_with_google and select the first available Google account (primary/default email) before retrying generation.
 - For custom_web_grok action="imagine", always attach at least one file via fileAssetPaths. For video, use either a strong source photo or a styled image from this run, but make the prompt match the actual attached input.
 - For Grok media generation, use action="imagine" (not send_message).
 
@@ -122,6 +123,7 @@ Background contract:
 - If a candidate photo appears sensitive or ambiguous after inspection, skip it and choose another source photo.
 - Never use hidden/locked/private-album photos unless the user explicitly asks for them in this run.
 - First image-generation wave must run in parallel: 2 ChatGPT image generations + 1 Grok animated generation in a selected Myra style.
+- For ChatGPT image calls, the prompt must explicitly say "Create a new image ..." (or "Create a new image using the attached photo as reference ..."). Do not use "edit/retouch/modify this image" phrasing, which can trigger weak editor-style outputs.
 - At least 1 saved background must be a true video (mediaType="video") from a downloadable video file.
 - For video generation, call custom_web_grok action="imagine" with a real personal source image or a styled image from this run attached via fileAssetPaths, but never describe the input as "already-styled" unless that is literally true.
 - The Grok video prompt must ask Grok to stylize and animate the attached image in one pass using one Myra style (for example: Van Gogh-inspired or Picasso/cubist), chosen randomly from styles that fit the image, while keeping people/main subjects recognizable.

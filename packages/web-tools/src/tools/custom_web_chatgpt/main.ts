@@ -1,10 +1,6 @@
 #!/usr/bin/env -S npx ts-node
 import type { ChatgptToolOutput } from './shared/action-tool-types';
-import {
-  finalizeWebToolOutput,
-  resetWebToolRuntimeState,
-  resolveToolInput,
-} from '../../web-sdk';
+import { finalizeWebToolOutput, resetWebToolRuntimeState, resolveToolInput } from '../../web-sdk';
 import { GENERATED_ACTION_HANDLERS } from './actions/generated';
 
 const TOOL_ID = 'custom_web_chatgpt';
@@ -45,6 +41,7 @@ const main = async () => {
     const fallback = {
       response: '',
       attachments: [],
+      assets: [],
       error: message,
       tabId: '',
       appId: 'chatgpt',

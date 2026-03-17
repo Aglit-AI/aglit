@@ -178,7 +178,6 @@ const runSearchInputFallback = async (
       tabId,
       code: `(() => {
         const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
-        const query = ${JSON.stringify(query)};
         const candidates = [
           'input[type="search"]',
           'input[placeholder*="Search" i]',
@@ -231,29 +230,8 @@ const runSearchInputFallback = async (
           target.focus();
         } catch {}
 
-        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-          target.value = query;
-          target.dispatchEvent(new Event('input', { bubbles: true }));
-          target.dispatchEvent(new Event('change', { bubbles: true }));
-        } else {
-          target.textContent = query;
-          target.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-
-        const keyInit = {
-          key: 'Enter',
-          code: 'Enter',
-          keyCode: 13,
-          which: 13,
-          bubbles: true,
-          cancelable: true,
-        };
-        target.dispatchEvent(new KeyboardEvent('keydown', keyInit));
-        target.dispatchEvent(new KeyboardEvent('keypress', keyInit));
-        target.dispatchEvent(new KeyboardEvent('keyup', keyInit));
-
         return {
-          applied: true,
+          applied: false,
           selectorUsed,
           currentUrl: String(location.href || ''),
           title: normalize(document.title || ''),
@@ -266,7 +244,30 @@ const runSearchInputFallback = async (
   ).catch(() => ({}));
 
   const payload = parsePayload(response);
-  return payload && typeof payload === 'object' ? payload : {};
+  const result = payload && typeof payload === 'object' ? payload : {};
+  const selectorUsed =
+    typeof result.selectorUsed === 'string' && result.selectorUsed.trim().length > 0
+      ? result.selectorUsed
+      : '';
+  if (!selectorUsed) return result;
+  try {
+    await browserCall(
+      'type_text',
+      {
+        tabId,
+        selector: selectorUsed,
+        visibleOnly: true,
+        clear: true,
+        text: query,
+        submit: true,
+      },
+      'custom_web_notion:search_input_fallback:type_text',
+      12_000
+    );
+    return { ...result, applied: true };
+  } catch {
+    return { ...result, applied: false };
+  }
 };
 
 const readPageInfo = async (tabId: string): Promise<{ url?: string; title?: string }> => {
@@ -410,7 +411,8 @@ export const runToolAction = async (
 ): Promise<GeneratedActionResult> => {
   const action = context.action as NotionAction;
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
-  const waitMs = waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+  const waitMs =
+    waitMsRaw === undefined ? 700 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
 
   const resolved = resolveNotionUrl(action, context.input);
   const nav = await navigateToTab(context, resolved.url);
@@ -428,7 +430,10 @@ export const runToolAction = async (
       fallback = await runSearchInputFallback(nav.tabId, resolved.extras.query);
       await sleep(900);
     }
-    let results = await extractSearchResults(nav.tabId, resolved.extras.query as string | undefined);
+    const results = await extractSearchResults(
+      nav.tabId,
+      resolved.extras.query as string | undefined
+    );
     const finalUrl = toNonEmptyString(pageInfo.url) ?? toNonEmptyString(nav.url) ?? '';
     const isMarketingLanding =
       /^https?:\/\/www\.notion\.com\/product\//i.test(finalUrl) ||

@@ -22,7 +22,8 @@ import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gmail';
 
-const buildBaseUrl = (accountIndex: number): string => `https://mail.google.com/mail/u/${accountIndex}/`;
+const buildBaseUrl = (accountIndex: number): string =>
+  `https://mail.google.com/mail/u/${accountIndex}/`;
 
 const buildMailboxUrl = (accountIndex: number, mailbox: string): string =>
   `${buildBaseUrl(accountIndex)}#${mailbox}`;
@@ -67,8 +68,13 @@ const listMessagesFromDom = async (
     return { messages: out };
   })()`;
 
-  const payload = await executeScript(runtime, target, script, `${reasonPrefix}: list messages`, 10000)
-    .catch(() => ({}));
+  const payload = await executeScript(
+    runtime,
+    target,
+    script,
+    `${reasonPrefix}: list messages`,
+    10000
+  ).catch(() => ({}));
 
   const messages = Array.isArray(payload?.messages) ? payload.messages : [];
   return messages.filter((entry: any) => entry && typeof entry === 'object');
@@ -294,47 +300,12 @@ const setComposeBodyHtml = async (
           return true;
         }
       };
-      const html = ${JSON.stringify(html)};
-      const plainText = ${JSON.stringify(plainText)};
       for (const selector of selectors) {
         const nodes = Array.from(document.querySelectorAll(selector));
         const node = nodes[nodes.length - 1];
         if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
         try { node.focus(); } catch {}
-        const insertWithExecCommand = () => {
-          try {
-            const selected = document.execCommand('selectAll', false);
-            const deleted = document.execCommand('delete', false);
-            const inserted = document.execCommand('insertHTML', false, html);
-            return Boolean(selected || deleted || inserted);
-          } catch {
-            return false;
-          }
-        };
-        const insertAsPlainText = () => {
-          try {
-            const plain = String(plainText || '');
-            if (!plain) return false;
-            const selected = document.execCommand('selectAll', false);
-            const deleted = document.execCommand('delete', false);
-            const inserted = document.execCommand('insertText', false, plain);
-            return Boolean(selected || deleted || inserted);
-          } catch {
-            return false;
-          }
-        };
-        const insertedHtml = insertWithExecCommand();
-        const insertedText = insertedHtml ? false : insertAsPlainText();
-        if (!insertedHtml && !insertedText) {
-          return { applied: false, selector };
-        }
-        node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
-        node.dispatchEvent(new Event('change', { bubbles: true }));
-        return {
-          applied: true,
-          selector,
-          mode: insertedHtml ? 'html' : 'text',
-        };
+        return { applied: false, selector };
       }
       return { applied: false };
     })()`,
@@ -342,14 +313,44 @@ const setComposeBodyHtml = async (
     12_000
   ).catch(() => ({}));
 
-  return {
-    applied: payload?.applied === true,
-    selector: typeof payload?.selector === 'string' ? payload.selector : undefined,
-    mode:
-      payload?.mode === 'html' || payload?.mode === 'text'
-        ? (payload.mode as 'html' | 'text')
-        : undefined,
-  };
+  const selector = typeof payload?.selector === 'string' ? payload.selector : undefined;
+  if (!selector) {
+    return {
+      applied: false,
+    };
+  }
+  const textToType =
+    String(plainText || '').trim() ||
+    String(html || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '');
+  try {
+    await browserCall(
+      runtime,
+      'type_text',
+      {
+        ...toTargetArgs(target),
+        selector,
+        visibleOnly: true,
+        clear: true,
+        text: textToType,
+        submit: false,
+      },
+      `${reasonPrefix}: type body`,
+      15_000
+    );
+    return {
+      applied: true,
+      selector,
+      mode: 'text',
+    };
+  } catch {
+    return {
+      applied: false,
+      selector,
+      mode: 'text',
+    };
+  }
 };
 
 export const runToolAction = async (
@@ -403,7 +404,8 @@ export const runToolAction = async (
   };
 
   const recipients = readStringArray(context.input, ['recipients'], ['to', 'recipient', 'email']);
-  const to = recipients.length > 0 ? recipients.join(', ') : readString(context.input, ['to', 'recipient']);
+  const to =
+    recipients.length > 0 ? recipients.join(', ') : readString(context.input, ['to', 'recipient']);
   const subject = readString(context.input, ['subject']);
   const bodyHtmlInput = readString(context.input, ['bodyHtml']);
   const bodyTextInput = readString(context.input, ['bodyText']);
@@ -536,7 +538,12 @@ export const runToolAction = async (
     let uploadedFiles: string[] = [];
     let failedFiles: string[] = [];
     if (allFiles.length > 0) {
-      const attachmentResult = await attachFilesWithVerification(runtime, target, allFiles, reasonPrefix);
+      const attachmentResult = await attachFilesWithVerification(
+        runtime,
+        target,
+        allFiles,
+        reasonPrefix
+      );
       uploadedFiles = attachmentResult.uploadedFiles;
       failedFiles = attachmentResult.failedFiles;
     }
@@ -544,7 +551,12 @@ export const runToolAction = async (
     const autoSend = context.input.autoSend === true || context.input.sendNow === true;
     let sendClicked = false;
     if (context.action === 'send_email' && autoSend) {
-      const click = await clickElementByText(runtime, target, ['send', 'send ‪(⌘↵)‬', 'send (ctrl+enter)'], reasonPrefix);
+      const click = await clickElementByText(
+        runtime,
+        target,
+        ['send', 'send ‪(⌘↵)‬', 'send (ctrl+enter)'],
+        reasonPrefix
+      );
       sendClicked = click.clicked;
     }
 
@@ -595,14 +607,23 @@ export const runToolAction = async (
               reason: 'partial_attachment_upload',
               debugHint: 'Draft created, but some attachments could not be verified in Gmail UI.',
             }
-        : {}),
+          : {}),
     });
   }
 
   if (context.action === 'attach_file') {
-    const files = readStringArray(context.input, ['filePaths', 'attachments'], ['filePath', 'attachmentPath']);
+    const files = readStringArray(
+      context.input,
+      ['filePaths', 'attachments'],
+      ['filePath', 'attachmentPath']
+    );
     if (files.length === 0) {
-      return buildFailureResult(context, APP_ID, target, 'filePath or filePaths is required for attach_file action.');
+      return buildFailureResult(
+        context,
+        APP_ID,
+        target,
+        'filePath or filePaths is required for attach_file action.'
+      );
     }
 
     if (target.tabId === undefined) {
@@ -647,7 +668,12 @@ export const runToolAction = async (
     });
   }
 
-  if (context.action === 'search' || context.action === 'search_messages' || context.action === 'read_thread' || context.action === 'draft_reply') {
+  if (
+    context.action === 'search' ||
+    context.action === 'search_messages' ||
+    context.action === 'read_thread' ||
+    context.action === 'draft_reply'
+  ) {
     const query = readString(context.input, ['query']);
     if (!query) {
       return buildFailureResult(
@@ -711,7 +737,8 @@ export const runToolAction = async (
   }
 
   if (context.action === 'google_login_assist') {
-    const continueUrl = readString(context.input, ['continueUrl']) || buildMailboxUrl(accountIndex, 'inbox');
+    const continueUrl =
+      readString(context.input, ['continueUrl']) || buildMailboxUrl(accountIndex, 'inbox');
     return await navigate(accountChooserUrl(continueUrl), { continueUrl });
   }
 

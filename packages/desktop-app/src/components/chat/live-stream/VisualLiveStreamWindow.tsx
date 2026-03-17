@@ -28,6 +28,7 @@ import { getChatAPI } from '../../../api/chat-api';
 import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { signUrl } from '../../../utils/requestSigning';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../shared/SecureMedia';
@@ -293,6 +294,7 @@ const toRgba = (color: string | undefined, alpha: number): string => {
 const logLiveStream = (level: 'info' | 'warn' | 'error', message: string, payload?: unknown) => {
   if (typeof window === 'undefined') return;
   if (!(window as any).electronAPI) return;
+  if (level === 'info' && !ENABLE_SESSION_DEBUG_LOGS) return;
   const data = payload ? ` ${JSON.stringify(payload)}` : '';
   if (level === 'info') log.info(`${message}${data}`);
   if (level === 'warn') log.warn(`${message}${data}`);
@@ -515,17 +517,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       locationHref: typeof window !== 'undefined' ? window.location.href : null,
       protocol: typeof window !== 'undefined' ? window.location.protocol : null,
     });
-    const payload = {
-      streamId,
-      sessionId,
-      totalFrames: frames?.length ?? 0,
-      visualFrames: visualFrames.length,
-      annotations: annotations?.length ?? 0,
-      status,
-    };
-    logLiveStream('info', '[LiveStream] Frame counts', payload);
-    console.log(`[VisualLiveStreamWindow] Frame counts ${JSON.stringify(payload)}`);
-  }, [streamId, sessionId, frames?.length, visualFrames.length, annotations?.length, status]);
+  }, [streamId, sessionId, appId, appName, windowName, status]);
 
   // Has multiple frames for timeline display
   const hasMultipleFrames = visualFrames.length > 1;

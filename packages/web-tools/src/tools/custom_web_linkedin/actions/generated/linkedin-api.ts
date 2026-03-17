@@ -93,40 +93,47 @@ class LinkedinPostRecordFactory {
         ? rawPayload.data
         : [];
     return elements
-      .map(entry => this.createRecord(entry))
-      .filter((entry): entry is LinkedinPostRecord => entry !== null);
+      .map((entry: unknown) => this.createRecord(entry))
+      .filter((entry: LinkedinPostRecord | null): entry is LinkedinPostRecord => entry !== null);
   }
 
-  createRecord(entry: any): LinkedinPostRecord | null {
-    const entityUrn = toNonEmptyString(entry?.id) || toNonEmptyString(entry?.entityUrn);
+  createRecord(entry: unknown): LinkedinPostRecord | null {
+    const record = (entry ?? {}) as Record<string, unknown>;
+    const entityUrn = toNonEmptyString(record.id) || toNonEmptyString(record.entityUrn);
     if (!entityUrn) {
       return null;
     }
 
+    const shareContent = (record.specificContent as Record<string, unknown> | undefined)?.[
+      'com.linkedin.ugc.ShareContent'
+    ] as Record<string, unknown> | undefined;
+    const shareCommentary = shareContent?.shareCommentary as Record<string, unknown> | undefined;
     const commentary =
-      toNonEmptyString(entry?.commentary) ||
-      toNonEmptyString(entry?.text) ||
-      toNonEmptyString(entry?.commentary?.text) ||
-      toNonEmptyString(entry?.specificContent?.['com.linkedin.ugc.ShareContent']?.shareCommentary?.text);
+      toNonEmptyString(record.commentary) ||
+      toNonEmptyString(record.text) ||
+      toNonEmptyString((record.commentary as Record<string, unknown> | undefined)?.text) ||
+      toNonEmptyString(shareCommentary?.text);
 
     const activityUrn =
-      toNonEmptyString(entry?.activity) ||
-      toNonEmptyString(entry?.activityUrn) ||
+      toNonEmptyString(record.activity) ||
+      toNonEmptyString(record.activityUrn) ||
       this.extractActivityUrn(entityUrn);
 
-    const publishedAt = this.resolvePublishedAt(entry);
+    const publishedAt = this.resolvePublishedAt(record);
     const permalink =
-      toNonEmptyString(entry?.permalink) ||
-      (activityUrn ? `${LINKEDIN_BASE_URL}/feed/update/${encodeURIComponent(activityUrn)}/` : undefined);
+      toNonEmptyString(record.permalink) ||
+      (activityUrn
+        ? `${LINKEDIN_BASE_URL}/feed/update/${encodeURIComponent(activityUrn)}/`
+        : undefined);
 
     return {
       entityUrn,
       activityUrn,
-      authorUrn: toNonEmptyString(entry?.author),
+      authorUrn: toNonEmptyString(record.author),
       commentary,
       permalink,
       publishedAt,
-      visibility: toNonEmptyString(entry?.visibility),
+      visibility: toNonEmptyString(record.visibility),
     };
   }
 
@@ -266,7 +273,10 @@ class LinkedinApiActionRunner {
 
     const requestedActivityId = this.resolveRequestedActivityId(this.context.input);
     if (!requestedActivityId) {
-      return { handled: false, unavailableReason: 'linkedin_post_identifier_missing_for_api_lookup' };
+      return {
+        handled: false,
+        unavailableReason: 'linkedin_post_identifier_missing_for_api_lookup',
+      };
     }
 
     try {
@@ -274,7 +284,10 @@ class LinkedinApiActionRunner {
       const posts = await this.postsService.listPostsForAuthor(profile.authorUrn, this.maxResults);
       const post = posts.find(entry => this.matchesRequestedActivity(entry, requestedActivityId));
       if (!post) {
-        return { handled: false, unavailableReason: 'linkedin_post_not_found_in_authenticated_member_feed' };
+        return {
+          handled: false,
+          unavailableReason: 'linkedin_post_not_found_in_authenticated_member_feed',
+        };
       }
       return {
         handled: true,

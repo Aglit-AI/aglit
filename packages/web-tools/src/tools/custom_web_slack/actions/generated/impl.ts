@@ -432,130 +432,13 @@ const setComposerMessage = async (
     }
   }
 
-  const response = await browserCall(
-    'execute_javascript',
-    {
-      ...toTargetArgs(target),
-      code: `(() => {
-        const text = ${JSON.stringify(messageText)};
-        const dryRun = ${dryRun ? 'true' : 'false'};
-        const selectors = [
-          '[data-qa="texty_input"][contenteditable="true"]',
-          '[data-qa="message_input"] [data-qa="texty_input"]',
-          '[data-qa="message_input"] [contenteditable="true"]',
-          '[aria-label^="Message to"][contenteditable="true"]',
-          '[role="textbox"][contenteditable="true"].ql-editor',
-          '[role="textbox"][contenteditable="true"]',
-        ];
-
-        const findComposer = () => {
-          for (const selector of selectors) {
-            const node = document.querySelector(selector);
-            if (node instanceof HTMLElement) {
-              return { node, selector };
-            }
-          }
-          return null;
-        };
-
-        const composerHit = findComposer();
-        if (!composerHit) {
-          return { success: false, reason: 'composer_not_found', typeTextError: ${JSON.stringify(
-            typeTextError || ''
-          )} || undefined };
-        }
-
-        const composer = composerHit.node;
-        try {
-          composer.focus();
-        } catch {}
-
-        let usedExecCommand = false;
-        try {
-          const selected = document.execCommand('selectAll', false);
-          const cleared = document.execCommand('delete', false);
-          const inserted = document.execCommand('insertText', false, text);
-          usedExecCommand = Boolean(selected || cleared || inserted);
-        } catch {
-          usedExecCommand = false;
-        }
-
-        if (!usedExecCommand) {
-          composer.textContent = text;
-        }
-
-        try {
-          composer.dispatchEvent(
-            new InputEvent('input', {
-              bubbles: true,
-              inputType: 'insertText',
-              data: text,
-            })
-          );
-        } catch {
-          composer.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        composer.dispatchEvent(new Event('change', { bubbles: true }));
-
-        if (dryRun) {
-          return {
-            success: true,
-            sent: false,
-            dryRun: true,
-            composerSelector: composerHit.selector,
-            usedExecCommand,
-            method: 'execute_javascript',
-            typeTextError: ${JSON.stringify(typeTextError || '')} || undefined,
-          };
-        }
-
-        const sendButton = document.querySelector('[data-qa="texty_send_button"], button[data-qa="texty_send_button"], button[aria-label*="Send message" i]');
-        if (sendButton instanceof HTMLElement) {
-          const ariaDisabled = String(sendButton.getAttribute('aria-disabled') || '').toLowerCase();
-          const disabledAttr = sendButton.getAttribute('disabled');
-          const disabled = ariaDisabled === 'true' || disabledAttr !== null;
-          if (!disabled) {
-            sendButton.click();
-            return {
-              success: true,
-              sent: true,
-              dryRun: false,
-              method: 'button_click',
-              composerSelector: composerHit.selector,
-              usedExecCommand,
-            };
-          }
-        }
-
-        const keyInit = {
-          key: 'Enter',
-          code: 'Enter',
-          keyCode: 13,
-          which: 13,
-          bubbles: true,
-          cancelable: true,
-        };
-        composer.dispatchEvent(new KeyboardEvent('keydown', keyInit));
-        composer.dispatchEvent(new KeyboardEvent('keypress', keyInit));
-        composer.dispatchEvent(new KeyboardEvent('keyup', keyInit));
-        return {
-          success: true,
-          sent: true,
-          dryRun: false,
-          method: 'keyboard_enter',
-          composerSelector: composerHit.selector,
-          usedExecCommand,
-          typeTextError: ${JSON.stringify(typeTextError || '')} || undefined,
-        };
-      })()`,
-      timeout: 15_000,
-    },
-    `${reasonPrefix}: set composer message`,
-    20_000
-  ).catch(() => ({}));
-
-  const payload = parsePayload(response);
-  return payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  return {
+    success: false,
+    sent: false,
+    dryRun,
+    reason: composerSelector ? 'type_text_failed' : 'composer_not_found',
+    ...(typeTextError ? { typeTextError } : {}),
+  };
 };
 
 const verifyMessageSent = async (
@@ -622,11 +505,7 @@ const ensureSlackSearchPage = async (
   reasonPrefix: string
 ): Promise<Record<string, unknown>> => {
   const querySuffix =
-    mode === 'threads'
-      ? `${query} in:threads`
-      : mode === 'private'
-        ? `${query} is:private`
-        : query;
+    mode === 'threads' ? `${query} in:threads` : mode === 'private' ? `${query} is:private` : query;
 
   const response = await browserCall(
     'execute_javascript',
@@ -779,7 +658,8 @@ export const runToolAction = async (
         `${context.toolId}:${action}: navigate`
       );
     } catch (error) {
-      navigationError = error instanceof Error ? error.message : String(error || 'navigation_failed');
+      navigationError =
+        error instanceof Error ? error.message : String(error || 'navigation_failed');
       if (target.tabId === undefined) {
         return {
           success: false,
@@ -816,7 +696,12 @@ export const runToolAction = async (
       };
     }
 
-    const mode = action === 'search_threads' ? 'threads' : action === 'search_private_groups' ? 'private' : 'all';
+    const mode =
+      action === 'search_threads'
+        ? 'threads'
+        : action === 'search_private_groups'
+          ? 'private'
+          : 'all';
     searchContext = await ensureSlackSearchPage(resolvedTarget, query, mode, reasonPrefix);
     queryUsed =
       toNonEmptyString(searchContext?.queryUsed) ||
@@ -842,7 +727,11 @@ export const runToolAction = async (
       requireMessageSurface: true,
       maxWaitMs: 15_000,
     });
-  } else if (action === 'search' || action === 'search_threads' || action === 'search_private_groups') {
+  } else if (
+    action === 'search' ||
+    action === 'search_threads' ||
+    action === 'search_private_groups'
+  ) {
     readiness = await waitForSlackPageReady(resolvedTarget, {
       reasonPrefix,
       requireSearchSurface: true,
@@ -865,18 +754,16 @@ export const runToolAction = async (
     ...(toNonEmptyString(navResult?.screenshotPath)
       ? { screenshotPath: navResult.screenshotPath }
       : {}),
-    ...(navigationError ? { debugHint: `navigate_failed_fallback_to_existing_tab: ${navigationError}` } : {}),
+    ...(navigationError
+      ? { debugHint: `navigate_failed_fallback_to_existing_tab: ${navigationError}` }
+      : {}),
     ...(readiness && readiness.ready !== true
       ? { debugHint: `slack_page_not_ready_before_${action}` }
       : {}),
   };
 
   if (action === 'get_messages') {
-    const messagesPayload = await collectVisibleMessages(
-      resolvedTarget,
-      maxResults,
-      reasonPrefix
-    );
+    const messagesPayload = await collectVisibleMessages(resolvedTarget, maxResults, reasonPrefix);
     return {
       ...output,
       data: {
@@ -916,12 +803,7 @@ export const runToolAction = async (
       };
     }
 
-    const sendPayload = await setComposerMessage(
-      resolvedTarget,
-      messageText,
-      dryRun,
-      reasonPrefix
-    );
+    const sendPayload = await setComposerMessage(resolvedTarget, messageText, dryRun, reasonPrefix);
     if (sendPayload.success !== true) {
       return {
         ...output,
@@ -941,7 +823,9 @@ export const runToolAction = async (
     return {
       ...output,
       success: verified,
-      ...(verified ? {} : { error: 'Message send was attempted but not verified in visible messages.' }),
+      ...(verified
+        ? {}
+        : { error: 'Message send was attempted but not verified in visible messages.' }),
       data: {
         messageText,
         dryRun,
@@ -953,15 +837,26 @@ export const runToolAction = async (
   }
 
   if (action === 'search' || action === 'search_threads' || action === 'search_private_groups') {
-    const mode = action === 'search_threads' ? 'threads' : action === 'search_private_groups' ? 'private' : 'all';
-    const searchPayload = await collectSearchResults(resolvedTarget, maxResults, mode, reasonPrefix);
+    const mode =
+      action === 'search_threads'
+        ? 'threads'
+        : action === 'search_private_groups'
+          ? 'private'
+          : 'all';
+    const searchPayload = await collectSearchResults(
+      resolvedTarget,
+      maxResults,
+      mode,
+      reasonPrefix
+    );
     return {
       ...output,
       data: {
         query: queryUsed,
         mode,
         workspaceId:
-          toNonEmptyString(searchContext?.workspaceId) || toNonEmptyString(context.input.workspaceId),
+          toNonEmptyString(searchContext?.workspaceId) ||
+          toNonEmptyString(context.input.workspaceId),
         targetSearchUrl: toNonEmptyString(searchContext?.targetUrl),
         results: Array.isArray(searchPayload.results) ? searchPayload.results : [],
         count: Array.isArray(searchPayload.results) ? searchPayload.results.length : 0,

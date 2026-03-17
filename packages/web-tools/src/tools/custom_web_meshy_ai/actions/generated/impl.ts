@@ -73,10 +73,12 @@ const browserCall = async (
   return unwrapToolResult(response) || {};
 };
 
-const MESHY_TASK_ID_RE =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+const MESHY_TASK_ID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
 
-const normalizeAssetUrl = (assetUrl: string | undefined, taskId: string | undefined): string | undefined => {
+const normalizeAssetUrl = (
+  assetUrl: string | undefined,
+  taskId: string | undefined
+): string | undefined => {
   if (assetUrl) {
     try {
       const parsed = new URL(assetUrl);
@@ -141,7 +143,13 @@ const resolveActionTarget = (
 const navigateToTab = async (
   context: GeneratedActionContext,
   url: string
-): Promise<{ tabId: string; url?: string; title?: string; capturePath?: string; screenshotPath?: string }> => {
+): Promise<{
+  tabId: string;
+  url?: string;
+  title?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+}> => {
   const navResult = await browserCall(
     'navigate',
     {
@@ -175,7 +183,9 @@ const navigateToTab = async (
   };
 };
 
-const detectLoginState = async (tabId: string): Promise<{ loginRequired: boolean; loginOk: boolean }> => {
+const detectLoginState = async (
+  tabId: string
+): Promise<{ loginRequired: boolean; loginOk: boolean }> => {
   const response = await browserCall(
     'execute_javascript',
     {
@@ -285,20 +295,19 @@ const attemptPromptDraft = async (
         if (!field) return { promptSet: false };
 
         field.focus();
-        if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
-          field.value = prompt;
-          field.dispatchEvent(new Event('input', { bubbles: true }));
-          field.dispatchEvent(new Event('change', { bubbles: true }));
-          return { promptSet: true, fieldType: field.tagName.toLowerCase() };
-        }
-
-        try {
-          document.execCommand('insertText', false, prompt);
-        } catch {
-          field.textContent = prompt;
-        }
-        field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-        return { promptSet: true, fieldType: 'contenteditable' };
+        const selector =
+          field instanceof HTMLTextAreaElement
+            ? 'textarea'
+            : field instanceof HTMLInputElement
+              ? 'input[type="text"]'
+              : field.getAttribute('role') === 'textbox'
+                ? '[role="textbox"][contenteditable="true"]'
+                : 'div[contenteditable="true"]';
+        return {
+          promptSet: false,
+          selector,
+          fieldType: field instanceof HTMLElement ? field.tagName.toLowerCase() : 'unknown',
+        };
       })()`,
       timeout: 10_000,
     },
@@ -307,15 +316,40 @@ const attemptPromptDraft = async (
   ).catch(() => ({}));
 
   const payload = toRecord(parsePayload(response));
-  return {
-    promptSet: toBoolean(payload.promptSet) ?? false,
-    fieldType: toNonEmptyString(payload.fieldType),
-  };
+  const selector = toNonEmptyString(payload.selector);
+  if (!selector) {
+    return {
+      promptSet: false,
+      fieldType: toNonEmptyString(payload.fieldType),
+    };
+  }
+  try {
+    await browserCall(
+      'type_text',
+      {
+        tabId,
+        selector,
+        visibleOnly: true,
+        clear: true,
+        text: prompt,
+        submit: false,
+      },
+      'custom_web_meshy_ai:attempt_prompt_draft:type_text',
+      12_000
+    );
+    return {
+      promptSet: true,
+      fieldType: toNonEmptyString(payload.fieldType),
+    };
+  } catch {
+    return {
+      promptSet: false,
+      fieldType: toNonEmptyString(payload.fieldType),
+    };
+  }
 };
 
-const extractDownloadLinks = async (
-  tabId: string
-): Promise<Array<Record<string, unknown>>> => {
+const extractDownloadLinks = async (tabId: string): Promise<Array<Record<string, unknown>>> => {
   const response = await browserCall(
     'execute_javascript',
     {
@@ -377,7 +411,8 @@ export const runToolAction = async (
   const action = context.action as MeshyAction;
   const target = resolveActionTarget(action, context.input);
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
-  const waitMs = waitMsRaw === undefined ? 900 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
+  const waitMs =
+    waitMsRaw === undefined ? 900 : Math.max(0, Math.min(10_000, Math.floor(waitMsRaw)));
 
   const nav = await navigateToTab(context, target.url);
   if (waitMs > 0) {
@@ -396,7 +431,8 @@ export const runToolAction = async (
     appId: 'meshy_ai',
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
-    needsUserAction: loginState.loginRequired && (action === 'login' || action === 'google_login_assist'),
+    needsUserAction:
+      loginState.loginRequired && (action === 'login' || action === 'google_login_assist'),
     reason:
       loginState.loginRequired && (action === 'login' || action === 'google_login_assist')
         ? 'complete_google_login'
@@ -462,8 +498,14 @@ export const runToolAction = async (
     return output;
   }
 
-  if (action === 'create_3d_from_text' || action === 'create_3d_from_image' || action === 'rig_humanoid') {
-    const promptResult = prompt ? await attemptPromptDraft(nav.tabId, prompt) : { promptSet: false };
+  if (
+    action === 'create_3d_from_text' ||
+    action === 'create_3d_from_image' ||
+    action === 'rig_humanoid'
+  ) {
+    const promptResult = prompt
+      ? await attemptPromptDraft(nav.tabId, prompt)
+      : { promptSet: false };
     output.data = {
       ...toRecord(output.data),
       prompt: prompt || undefined,
@@ -475,7 +517,9 @@ export const runToolAction = async (
     return output;
   }
 
-  const texturePromptResult = prompt ? await attemptPromptDraft(nav.tabId, prompt) : { promptSet: false };
+  const texturePromptResult = prompt
+    ? await attemptPromptDraft(nav.tabId, prompt)
+    : { promptSet: false };
   const created = await resolveTexturingCreatedUrl(nav.tabId);
   const awaitMode = mode.toLowerCase() === 'await';
   if (awaitMode && !created.createdUrl) {

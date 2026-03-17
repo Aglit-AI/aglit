@@ -310,7 +310,12 @@ const toNonNegativeInt = (value: unknown, fallback = 0): number => {
 const buildScopedSessionKey = (agentId: string, sessionId: string): string =>
   `${agentId}:${sessionId}`;
 
+const RECENT_CHAT_HISTORY_DEBUG = process.env.AGLIT_DEBUG_RECENT_CHAT === '1';
+
 const logRecentChatHistoryDebug = (message: string, payload?: Record<string, unknown>): void => {
+  if (!RECENT_CHAT_HISTORY_DEBUG) {
+    return;
+  }
   if (!payload) {
     console.log(`[RecentChatDebug][HistoryService] ${message}`);
     return;
@@ -528,7 +533,10 @@ export class ChatHistoryService {
 
     // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
-    const sessionMetadataGroups = await this.collectRecentSessionMetadataGroups(agentId, includeHidden);
+    const sessionMetadataGroups = await this.collectRecentSessionMetadataGroups(
+      agentId,
+      includeHidden
+    );
     const scanTime = Date.now() - startScan;
 
     // Sort metadata by file mtime first (fast), then reconstruct limited set
@@ -551,8 +559,7 @@ export class ChatHistoryService {
 
     for (
       let i = 0;
-      i < orderedMetadataGroups.length &&
-      matchedConversationCount < targetMatchCount;
+      i < orderedMetadataGroups.length && matchedConversationCount < targetMatchCount;
       i += PARALLEL_BATCH_SIZE
     ) {
       const batch = orderedMetadataGroups.slice(i, i + PARALLEL_BATCH_SIZE);
@@ -608,9 +615,13 @@ export class ChatHistoryService {
               participantAgentIds,
               recentPreviewFramePath: recentPreviewFramePath || null,
               totalMessages:
-                typeof sessionContext?.totalMessages === 'number' ? sessionContext.totalMessages : null,
+                typeof sessionContext?.totalMessages === 'number'
+                  ? sessionContext.totalMessages
+                  : null,
               totalToolCalls:
-                typeof sessionContext?.totalToolCalls === 'number' ? sessionContext.totalToolCalls : null,
+                typeof sessionContext?.totalToolCalls === 'number'
+                  ? sessionContext.totalToolCalls
+                  : null,
             });
           }
           continue;
@@ -648,7 +659,9 @@ export class ChatHistoryService {
       conversations,
       totalCount: sessionMetadataGroups.length,
       hasMore,
-      scannedPaths: sessionMetadataGroups.flatMap(group => group.map(metadata => metadata.sessionPath)),
+      scannedPaths: sessionMetadataGroups.flatMap(group =>
+        group.map(metadata => metadata.sessionPath)
+      ),
       lastScanTime: this.lastScanTime,
     };
   }
@@ -810,10 +823,7 @@ export class ChatHistoryService {
     return sessionPath.includes(hiddenToken) || sessionPath.endsWith(`${path.sep}hidden`);
   }
 
-  private discoverAgentCandidatesForSession(
-    requestedAgentId: string,
-    sessionId: string
-  ): string[] {
+  private discoverAgentCandidatesForSession(requestedAgentId: string, sessionId: string): string[] {
     const normalizedRequestedAgentId = requestedAgentId.trim();
     const candidates: string[] = [];
     const pushCandidate = (agentId: string) => {
@@ -896,7 +906,10 @@ export class ChatHistoryService {
       if (!pausedAction && conversation.pausedAction) {
         pausedAction = conversation.pausedAction;
       }
-      if ((!followUpSuggestions || followUpSuggestions.length === 0) && conversation.followUpSuggestions) {
+      if (
+        (!followUpSuggestions || followUpSuggestions.length === 0) &&
+        conversation.followUpSuggestions
+      ) {
         followUpSuggestions = conversation.followUpSuggestions;
       }
       if ((!bugs || bugs.length === 0) && conversation.bugs) {
@@ -1016,7 +1029,8 @@ export class ChatHistoryService {
           ? (conversation.sessionContext as Record<string, unknown>)
           : undefined;
       const lastMessageActivity =
-        typeof context?.lastMessageActivity === 'number' && Number.isFinite(context.lastMessageActivity)
+        typeof context?.lastMessageActivity === 'number' &&
+        Number.isFinite(context.lastMessageActivity)
           ? context.lastMessageActivity
           : undefined;
       if (
@@ -1057,7 +1071,10 @@ export class ChatHistoryService {
         typeof context?.nextMessageOffset === 'number' &&
         Number.isFinite(context.nextMessageOffset)
       ) {
-        aggregatedNextMessageOffset = Math.max(aggregatedNextMessageOffset, context.nextMessageOffset);
+        aggregatedNextMessageOffset = Math.max(
+          aggregatedNextMessageOffset,
+          context.nextMessageOffset
+        );
       }
       if (
         typeof context?.nextToolExecutionOffset === 'number' &&
@@ -1076,7 +1093,8 @@ export class ChatHistoryService {
       }
       if (!mergedFirstUserMessage) {
         const firstUserMessage =
-          typeof context?.firstUserMessage === 'string' && context.firstUserMessage.trim().length > 0
+          typeof context?.firstUserMessage === 'string' &&
+          context.firstUserMessage.trim().length > 0
             ? context.firstUserMessage.trim()
             : undefined;
         if (firstUserMessage) {
@@ -1122,34 +1140,34 @@ export class ChatHistoryService {
       }
     }
 
-    if (conversations.length > 1) {
+    if (RECENT_CHAT_HISTORY_DEBUG && conversations.length > 1) {
+      const previewCandidates = conversations.map(conversation => {
+        const context =
+          conversation.sessionContext && typeof conversation.sessionContext === 'object'
+            ? (conversation.sessionContext as Record<string, unknown>)
+            : undefined;
+        return {
+          agentId: conversation.agentId,
+          agentName: conversation.agentName,
+          recentPreviewFramePath:
+            typeof context?.recentPreviewFramePath === 'string'
+              ? context.recentPreviewFramePath
+              : null,
+          recentPreviewLatestMessage:
+            typeof context?.recentPreviewLatestMessage === 'string'
+              ? context.recentPreviewLatestMessage
+              : null,
+          totalMessages: typeof context?.totalMessages === 'number' ? context.totalMessages : null,
+          totalToolCalls:
+            typeof context?.totalToolCalls === 'number' ? context.totalToolCalls : null,
+        };
+      });
       logRecentChatHistoryDebug('cross-agent recent preview merge', {
         sessionId: primaryConversation.id,
         requestedAgentId: primaryConversation.agentId,
         participants: participantAgentIds,
         selectedPreviewFramePath: bestPreviewFramePath ?? null,
-        previewCandidates: conversations.map(conversation => {
-          const context =
-            conversation.sessionContext && typeof conversation.sessionContext === 'object'
-              ? (conversation.sessionContext as Record<string, unknown>)
-              : undefined;
-          return {
-            agentId: conversation.agentId,
-            agentName: conversation.agentName,
-            recentPreviewFramePath:
-              typeof context?.recentPreviewFramePath === 'string'
-                ? context.recentPreviewFramePath
-                : null,
-            recentPreviewLatestMessage:
-              typeof context?.recentPreviewLatestMessage === 'string'
-                ? context.recentPreviewLatestMessage
-                : null,
-            totalMessages:
-              typeof context?.totalMessages === 'number' ? context.totalMessages : null,
-            totalToolCalls:
-              typeof context?.totalToolCalls === 'number' ? context.totalToolCalls : null,
-          };
-        }),
+        previewCandidates,
       });
     }
 
@@ -1232,7 +1250,9 @@ export class ChatHistoryService {
     );
     const mergedConversation = this.mergeConversationsAcrossAgents(
       requestedAgentId,
-      conversations.filter((conversation): conversation is SessionConversation => Boolean(conversation))
+      conversations.filter((conversation): conversation is SessionConversation =>
+        Boolean(conversation)
+      )
     );
     if (!mergedConversation) {
       return null;
@@ -1261,7 +1281,12 @@ export class ChatHistoryService {
       toolExecutionOffset: options.toolExecutionOffset,
     };
     const candidateAgentIds = this.discoverAgentCandidatesForSession(agentId, sessionId);
-    const sessionPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
     logRecentChatHistoryDebug('getConversationById request', {
       sessionId,
       agentId,
@@ -1668,7 +1693,10 @@ export class ChatHistoryService {
     }
 
     // Include live stream snapshot/event files so preview frame updates invalidate cache
-    const liveStreamCandidates = [path.join(sessionPath, 'live-streams'), path.join(sessionPath, 'live-stream')];
+    const liveStreamCandidates = [
+      path.join(sessionPath, 'live-streams'),
+      path.join(sessionPath, 'live-stream'),
+    ];
     for (const liveStreamPath of liveStreamCandidates) {
       try {
         if (!fs.existsSync(liveStreamPath)) {
@@ -1788,7 +1816,10 @@ export class ChatHistoryService {
         liveStreamSnapshots,
         sessionPath
       );
-      if (Object.keys(liveStreamSnapshots).length > 0 || recentPreviewFramePath) {
+      if (
+        RECENT_CHAT_HISTORY_DEBUG &&
+        (Object.keys(liveStreamSnapshots).length > 0 || recentPreviewFramePath)
+      ) {
         logRecentChatHistoryDebug('lightweight recent preview resolution', {
           sessionId,
           agentId,
@@ -2021,10 +2052,7 @@ export class ChatHistoryService {
       offset: options.toolExecutionOffset,
     });
     const toolExecutions = options.includeToolExecutions
-      ? this.stripFullToolDataForProjection(
-          pagedToolExecutions.items,
-          options.includeFullToolData
-        )
+      ? this.stripFullToolDataForProjection(pagedToolExecutions.items, options.includeFullToolData)
       : [];
 
     // Always check allToolExecutions for paused action, even when not including full tool data
@@ -2569,7 +2597,10 @@ ${toolsList}
             executions[existingIndex] = {
               ...existing,
               ...toolRecord,
-              presentation: mergeToolPresentation(existing.presentation, toolRecord.presentation ?? {}),
+              presentation: mergeToolPresentation(
+                existing.presentation,
+                toolRecord.presentation ?? {}
+              ),
               metadata: {
                 ...(existing.metadata as Record<string, any> | undefined),
                 ...(toolRecord.metadata as Record<string, any> | undefined),

@@ -46,13 +46,16 @@ describe('custom_web_microsoft_365', () => {
           JSON.stringify({
             error: {
               code: 'Authorization_RequestDenied',
-              message: 'Not authorized by your organization. Contact your admin for tenant consent.',
+              message:
+                'Not authorized by your organization. Contact your admin for tenant consent.',
             },
           }),
       })
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ authUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize' }),
+        json: async () => ({
+          authUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+        }),
       }) as any;
 
     const result = await runToolAction({
@@ -69,7 +72,7 @@ describe('custom_web_microsoft_365', () => {
 
   it('uses Graph search semantics when authenticated', async () => {
     process.env.MICROSOFT_GRAPH_ACCESS_TOKEN = 'token';
-    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);
       if (url.includes('/search/query')) {
         return {

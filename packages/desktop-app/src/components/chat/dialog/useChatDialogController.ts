@@ -418,7 +418,13 @@ const TEXT_CHAT_SLOW_FILLER_VARIATIONS = [
   'Almost done, thanks for waiting.',
 ] as const;
 
+const RECENT_CHAT_CONTROLLER_DEBUG =
+  typeof window !== 'undefined' && (window as any).__AGLIT_DEBUG_RECENT_CHAT__ === true;
+
 const logRecentChatDebug = (message: string, payload?: Record<string, unknown>): void => {
+  if (!RECENT_CHAT_CONTROLLER_DEBUG) {
+    return;
+  }
   if (!payload) {
     console.log(`[RecentChatDebug][Controller] ${message}`);
     return;
@@ -3381,6 +3387,9 @@ export function useChatDialogController({
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCursorsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
+  const lastLiveEventSignatureRef = useRef<
+    Record<string, { signature: string; timestamp: number }>
+  >({});
   const sessionLatencyStatsRef = useRef<
     Record<
       string,
@@ -4887,6 +4896,7 @@ export function useChatDialogController({
 
       processedEventCursorsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
+      delete lastLiveEventSignatureRef.current[normalized.id];
       applySnapshotsToLiveStreamStore(normalized.id, normalized.agentId, normalizedSnapshots, {
         assumeFinalized: true,
       });
@@ -5757,7 +5767,7 @@ export function useChatDialogController({
       return;
     }
 
-    console.log('[RecentChatDebug][Controller] Loading older history', {
+    logRecentChatDebug('Loading older history', {
       sessionId: targetSessionId,
       targetAgentId,
       shouldLoadMessages,
@@ -8234,13 +8244,6 @@ export function useChatDialogController({
           agentId?: string | null;
         };
         const liveEvent = envelope?.event;
-        console.log('[ChatDialogController] live_stream_event', {
-          trackedSessionId,
-          envelopeSessionId: envelope?.sessionId,
-          streamId: liveEvent?.streamId,
-          appId: liveEvent?.appId,
-          frames: liveEvent?.frames?.length ?? 0,
-        });
         debugLogToMain('live_stream_event received', {
           hasEvent: !!liveEvent,
           streamId: liveEvent?.streamId,
@@ -8263,6 +8266,19 @@ export function useChatDialogController({
             trackedSessionId,
           });
           return;
+        }
+
+        const signature = serializeEvent(event);
+        if (signature) {
+          const now = Date.now();
+          const previous = lastLiveEventSignatureRef.current[targetSessionId];
+          if (previous && previous.signature === signature && now - previous.timestamp < 5000) {
+            return;
+          }
+          lastLiveEventSignatureRef.current[targetSessionId] = {
+            signature,
+            timestamp: now,
+          };
         }
 
         // agentId from envelope, or fall back to current agent context
@@ -10745,6 +10761,7 @@ export function useChatDialogController({
     if (!isOpen) {
       delete processedEventCursorsRef.current[sessionId];
       delete liveProcessedEventBufferRef.current[sessionId];
+      delete lastLiveEventSignatureRef.current[sessionId];
     }
   }, [isOpen, sessionId]);
 
@@ -10832,7 +10849,6 @@ export function useChatDialogController({
         if (signature) {
           const buffer = liveProcessedEventBufferRef.current[targetSessionId];
           if (buffer && buffer.has(signature)) {
-            buffer.delete(signature);
             continue;
           }
         }
@@ -10860,6 +10876,7 @@ export function useChatDialogController({
       unsubscribe();
       // Keep processedEventCursorsRef to avoid reprocessing old events when dialog reopens.
       delete liveProcessedEventBufferRef.current[targetSessionId];
+      delete lastLiveEventSignatureRef.current[targetSessionId];
     };
   }, [sessionId, initialSession?.id, storeSessionKey]);
 

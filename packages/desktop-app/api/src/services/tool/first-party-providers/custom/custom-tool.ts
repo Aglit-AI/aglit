@@ -156,6 +156,8 @@ const pickCompactResultFields = (result: unknown): Record<string, unknown> | nul
     'downloadedSongPath',
     'downloadPath',
     'filePath',
+    'attachments',
+    'assets',
     'outputFile',
   ];
   for (const key of keysToKeep) {
@@ -164,6 +166,102 @@ const pickCompactResultFields = (result: unknown): Record<string, unknown> | nul
     }
   }
   return Object.keys(picked).length > 0 ? picked : null;
+};
+
+const ASSET_PATH_KEYS = new Set([
+  'downloadedfilepath',
+  'downloadedimagepath',
+  'downloadedvideopath',
+  'downloadedaudiopath',
+  'downloadedmusicpath',
+  'downloadedsongpath',
+  'downloadpath',
+  'filepath',
+  'path',
+  'uri',
+  'url',
+  'sessionasseturi',
+]);
+
+const ASSET_ENTRY_VALUE_KEYS = [
+  'filePath',
+  'file_path',
+  'path',
+  'url',
+  'uri',
+  'sessionAssetUri',
+  'downloadedFilePath',
+  'downloadedImagePath',
+  'downloadedVideoPath',
+  'downloadedAudioPath',
+  'downloadedMusicPath',
+  'downloadedSongPath',
+] as const;
+
+const toAssetPath = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const extractInvokeAssetPaths = (value: unknown): string[] => {
+  const paths: string[] = [];
+  const seenPaths = new Set<string>();
+  const visited = new Set<unknown>();
+  const pushPath = (candidate: unknown): void => {
+    const pathValue = toAssetPath(candidate);
+    if (!pathValue || seenPaths.has(pathValue)) {
+      return;
+    }
+    seenPaths.add(pathValue);
+    paths.push(pathValue);
+  };
+
+  const walk = (node: unknown): void => {
+    if (node === null || node === undefined) {
+      return;
+    }
+    if (visited.has(node)) {
+      return;
+    }
+    if (Array.isArray(node)) {
+      visited.add(node);
+      for (const item of node) {
+        walk(item);
+      }
+      return;
+    }
+    if (typeof node !== 'object') {
+      return;
+    }
+    visited.add(node);
+    const record = node as Record<string, unknown>;
+    for (const [rawKey, child] of Object.entries(record)) {
+      const key = rawKey.toLowerCase();
+      if (ASSET_PATH_KEYS.has(key)) {
+        pushPath(child);
+      }
+      if ((key === 'attachments' || key === 'assets') && Array.isArray(child)) {
+        for (const entry of child) {
+          pushPath(entry);
+          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            const entryRecord = entry as Record<string, unknown>;
+            for (const valueKey of ASSET_ENTRY_VALUE_KEYS) {
+              if (Object.prototype.hasOwnProperty.call(entryRecord, valueKey)) {
+                pushPath(entryRecord[valueKey]);
+              }
+            }
+          }
+        }
+      }
+      walk(child);
+    }
+  };
+
+  walk(value);
+  return paths;
 };
 
 interface ParameterInfo {
@@ -622,6 +720,19 @@ export class CustomTool {
         toolId: toolName,
         result: parsedResult,
       };
+      const assetPaths = extractInvokeAssetPaths(parsedResult);
+      if (assetPaths.length > 0) {
+        invokeOutput.assets = assetPaths;
+        if (parsedResultRecord) {
+          const existingAssets = Array.isArray(parsedResultRecord.assets)
+            ? parsedResultRecord.assets
+                .map(item => toAssetPath(item))
+                .filter((item): item is string => Boolean(item))
+            : [];
+          const mergedAssets = Array.from(new Set([...existingAssets, ...assetPaths]));
+          parsedResultRecord.assets = mergedAssets;
+        }
+      }
       if (invokeFailed) {
         invokeOutput.error = resultText;
         if (recoveryHint) {
@@ -640,6 +751,7 @@ export class CustomTool {
           action: 'invoke',
           success: !invokeFailed,
           toolId: toolName,
+          ...(assetPaths.length > 0 ? { assets: assetPaths } : {}),
           ...(outputFile ? { outputFile } : {}),
           ...(recoveryHint ? { nextStepHint: recoveryHint } : {}),
           result: pickCompactResultFields(parsedResult) ?? {

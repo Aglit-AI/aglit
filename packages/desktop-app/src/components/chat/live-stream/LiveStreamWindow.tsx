@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
@@ -59,12 +59,22 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 }: LiveStreamWindowProps) {
   const { appId } = event;
   const visualStreamType = getVisualStreamType(appId);
-  const latestVisualFrameTimestamp =
-    event.frames
-      ?.filter(frame => frame.type === 'visual')
-      .map(frame => frame.timestamp)
-      .sort((a, b) => a - b)
-      .at(-1) ?? null;
+  const latestVisualFrameTimestamp = useMemo(() => {
+    const frames = event.frames;
+    if (!frames || frames.length === 0) {
+      return null;
+    }
+    let latestTimestamp: number | null = null;
+    for (const frame of frames) {
+      if (frame.type !== 'visual') {
+        continue;
+      }
+      if (latestTimestamp === null || frame.timestamp > latestTimestamp) {
+        latestTimestamp = frame.timestamp;
+      }
+    }
+    return latestTimestamp;
+  }, [event.frames]);
   const defaultStartFrame =
     startFrame ??
     (variant === 'full' &&
@@ -149,7 +159,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     case WELL_KNOWN_APP_IDS.FILE:
       return (
         <FileLiveStreamWindow
-          event={event}
+          event={effectiveLiveEvent}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}
@@ -170,7 +180,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     case WELL_KNOWN_APP_IDS.MUSIC:
       return (
         <MusicLiveStreamWindow
-          event={event}
+          event={effectiveLiveEvent}
           attachmentSessionId={attachmentSessionId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
@@ -192,7 +202,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     case SKETCH_APP_ID:
       return (
         <SketchLiveStreamWindow
-          event={event}
+          event={effectiveLiveEvent}
           attachmentSessionId={attachmentSessionId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
@@ -231,7 +241,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
         />
       ) : (
         <VisualLiveStreamWindow
-          event={event}
+          event={effectiveLiveEvent}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}

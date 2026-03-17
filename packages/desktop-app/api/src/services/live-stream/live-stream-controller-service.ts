@@ -251,6 +251,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   private static readonly TERMINAL_BACKLOG_SWEEP_INTERVAL_MS = 60 * 1000;
   private static readonly TERMINAL_BACKLOG_MAX_TIMESTAMPED_FILES = 20;
   private static readonly TERMINAL_BACKLOG_TIMESTAMPED_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000;
+  private static readonly WINDOW_IDENTITY_CACHE_TTL_MS = 5_000;
 
   private readonly controllers = new Map<ManagedStreamType, StreamController>();
   private readonly turnCache = new Map<
@@ -270,6 +271,14 @@ export class LiveStreamControllerService implements LiveStreamController {
   private static readonly FRAME_BROADCAST_MIN_MS_INTERACTIVE = 150; // Interactive mode: 150ms for faster feedback
   // Per-stream override for throttle interval (key: agentId/sessionId/streamId, value: intervalMs)
   private readonly frameBroadcastIntervalOverride = new Map<string, number>();
+  private readonly windowIdentityCache = new Map<
+    string,
+    { timestamp: number; identity: WindowIdentity | null }
+  >();
+  private readonly pendingWindowIdentityResolutions = new Map<
+    string,
+    Promise<WindowIdentity | null>
+  >();
 
   // Session-level locks to prevent race conditions on state.json writes
   private readonly persistLocks = new Map<string, Promise<void>>();
@@ -370,26 +379,48 @@ export class LiveStreamControllerService implements LiveStreamController {
     );
   }
 
-  private async resolveWindowIdentity(
-    windowId?: string | null,
-    agentId?: string | null,
-    sessionId?: string | null
-  ): Promise<WindowIdentity | null> {
+  private async resolveWindowIdentity(windowId?: string | null): Promise<WindowIdentity | null> {
     const trimmed =
       typeof windowId === 'string' && windowId.trim().length > 0 ? windowId.trim() : null;
     if (!trimmed) {
       return null;
     }
-    try {
-      const identity = await this.windowManagementService.getWindowIdentity(trimmed);
-      if (identity) {
-        return identity;
-      }
-    } catch {
-      // Window identity resolution can fail for various reasons (window closed, etc.)
-      // This is expected and not an error - fallback identity will be used
+    const cacheKey = trimmed;
+    const now = Date.now();
+    const cachedIdentity = this.windowIdentityCache.get(cacheKey);
+    if (
+      cachedIdentity &&
+      now - cachedIdentity.timestamp < LiveStreamControllerService.WINDOW_IDENTITY_CACHE_TTL_MS
+    ) {
+      return cachedIdentity.identity;
     }
-    return null;
+
+    const pendingResolution = this.pendingWindowIdentityResolutions.get(cacheKey);
+    if (pendingResolution) {
+      return pendingResolution;
+    }
+
+    const resolvePromise = (async (): Promise<WindowIdentity | null> => {
+      try {
+        const identity = await this.windowManagementService.getWindowIdentity(trimmed);
+        this.windowIdentityCache.set(cacheKey, { timestamp: Date.now(), identity });
+        return identity;
+      } catch {
+        // Window identity resolution can fail for various reasons (window closed, etc.)
+        // This is expected and not an error - fallback identity will be used
+        this.windowIdentityCache.set(cacheKey, { timestamp: Date.now(), identity: null });
+        return null;
+      } finally {
+        this.pendingWindowIdentityResolutions.delete(cacheKey);
+      }
+    })();
+    this.pendingWindowIdentityResolutions.set(cacheKey, resolvePromise);
+
+    try {
+      return await resolvePromise;
+    } catch {
+      return null;
+    }
   }
 
   private sanitizeBrowserStreamIdForPath(streamId: string): string {
@@ -399,20 +430,36 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private async populateEventIdentity(event: LiveStreamPublishPayload): Promise<void> {
-    const resolvedIdentity = await this.resolveWindowIdentity(
-      event.windowId,
-      event.agentId,
-      event.sessionId
-    );
-    if (resolvedIdentity) {
-      const normalizeString = (value?: string | null): string | undefined => {
-        if (typeof value !== 'string') {
-          return undefined;
-        }
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : undefined;
-      };
+    const normalizeString = (value?: string | null): string | undefined => {
+      if (typeof value !== 'string') {
+        return undefined;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    };
 
+    const applyDefaultIcon = (): void => {
+      if (!event.appIcon) {
+        if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
+          event.appIcon = DEFAULT_TERMINAL_APP_ICON;
+        } else if (event.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+          event.appIcon = DEFAULT_DESKTOP_APP_ICON;
+        }
+      }
+    };
+
+    const hasCompleteIdentity =
+      !!normalizeString(event.appId) &&
+      !!normalizeString(event.appName) &&
+      !!normalizeString(event.windowId) &&
+      !!normalizeString(event.windowName);
+    if (hasCompleteIdentity) {
+      applyDefaultIcon();
+      return;
+    }
+
+    const resolvedIdentity = await this.resolveWindowIdentity(event.windowId);
+    if (resolvedIdentity) {
       const resolvedAppId = normalizeString(resolvedIdentity.appId);
       const resolvedAppName = normalizeString(resolvedIdentity.appName);
       const resolvedWindowId = normalizeString(resolvedIdentity.windowId);
@@ -458,13 +505,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (typeof resolvedIdentity.appIcon !== 'undefined') {
         event.appIcon = resolvedIdentity.appIcon;
       }
-      if (!event.appIcon) {
-        if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
-          event.appIcon = DEFAULT_TERMINAL_APP_ICON;
-        } else if (event.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-          event.appIcon = DEFAULT_DESKTOP_APP_ICON;
-        }
-      }
+      applyDefaultIcon();
       return;
     }
 
@@ -484,13 +525,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     event.appName = event.appName ?? fallbackIdentity.appName;
     event.windowId = event.windowId ?? fallbackIdentity.windowId;
     event.windowName = event.windowName ?? fallbackIdentity.windowName;
-    if (!event.appIcon) {
-      if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
-        event.appIcon = DEFAULT_TERMINAL_APP_ICON;
-      } else if (event.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-        event.appIcon = DEFAULT_DESKTOP_APP_ICON;
-      }
-    }
+    applyDefaultIcon();
   }
 
   async publishEvent(
@@ -678,7 +713,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       const session = activeSessions.find(s => s.sessionId === sessionId);
 
       if (eventStreamType === 'terminal') {
-        console.log(`[LiveStreamControllerService] Looking up session for terminal event:`, {
+        verboseLog(`[LiveStreamControllerService] Looking up session for terminal event:`, {
           sessionId,
           foundSession: !!session,
           sessionStreamId: session?.streamId,
@@ -698,8 +733,8 @@ export class LiveStreamControllerService implements LiveStreamController {
 
         const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
 
-        // Debug: Log ALL live stream events being emitted
-        console.log(`[LiveStreamControllerService] Emitting live_stream_event:`, {
+        // Debug-only: this runs on a hot path and is too expensive for default logs
+        verboseLog(`[LiveStreamControllerService] Emitting live_stream_event:`, {
           streamType: eventStreamType,
           appId: finalEvent.appId,
           streamId: session.streamId,
@@ -732,7 +767,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         }
       } else {
         // Strict routing: do not reassign to another session and do not fallback-broadcast.
-        console.log(`[LiveStreamControllerService] No session for live_stream_event:`, {
+        verboseLog(`[LiveStreamControllerService] No session for live_stream_event:`, {
           streamType: eventStreamType,
           appId: finalEvent.appId,
           eventStreamId: finalEvent.streamId,

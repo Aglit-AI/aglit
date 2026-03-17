@@ -18,6 +18,10 @@ import { ChatApiEndpoint } from '@aglit-ai/types';
 
 import { getChatAPI } from '../../api/chat-api';
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
+import { ENABLE_SESSION_DEBUG_LOGS } from '../../utils/debugFlags';
+
+const remoteCameraDebugLog: (...args: Parameters<typeof console.log>) => void =
+  ENABLE_SESSION_DEBUG_LOGS ? (...args) => console.log(...args) : () => {};
 
 export interface RemoteCameraRequest {
   streamId: string;
@@ -124,8 +128,8 @@ export function useRemoteCameraCapture({
   const handleCameraRequest = useCallback(
     (request: RemoteCameraRequest) => {
       const currentState = stateRef.current;
-      console.log('[RemoteCamera] 📷 Received camera request:', request);
-      console.log('[RemoteCamera] 📷 Current state:', currentState);
+      remoteCameraDebugLog('[RemoteCamera] 📷 Received camera request:', request);
+      remoteCameraDebugLog('[RemoteCamera] 📷 Current state:', currentState);
       pendingRequestRef.current = request;
 
       setState(prev => {
@@ -540,16 +544,16 @@ export function RemoteCameraProvider({
 
   // Listen for remote_camera_request events via session-specific custom event
   useEffect(() => {
-    console.log('[RemoteCamera] 📷 Setting up event listeners, sessionId:', sessionId);
+    remoteCameraDebugLog('[RemoteCamera] 📷 Setting up event listeners, sessionId:', sessionId);
 
     const handleSessionEvent = (e: CustomEvent<{ type: string; data?: unknown }>) => {
-      console.log('[RemoteCamera] 📷 Received session event:', e.detail?.type, e.detail);
-      if (e.detail?.type === 'remote_camera_request') {
-        const data = e.detail.data as RemoteCameraRequest | undefined;
-        console.log('[RemoteCamera] 📷 Camera request data:', data);
-        if (data?.streamId) {
-          handleCameraRequest(data);
-        }
+      if (e.detail?.type !== 'remote_camera_request') {
+        return;
+      }
+      const data = e.detail.data as RemoteCameraRequest | undefined;
+      remoteCameraDebugLog('[RemoteCamera] 📷 Camera request data:', data);
+      if (data?.streamId) {
+        handleCameraRequest(data);
       }
     };
 
@@ -558,12 +562,12 @@ export function RemoteCameraProvider({
     if (sessionId) {
       sessionEventName = `aglit-session-event-${sessionId}`;
       window.addEventListener(sessionEventName as any, handleSessionEvent as any);
-      console.log('[RemoteCamera] 📷 Listening on:', sessionEventName);
+      remoteCameraDebugLog('[RemoteCamera] 📷 Listening on:', sessionEventName);
     }
 
     return () => {
       if (sessionEventName) {
-        console.log('[RemoteCamera] 📷 Removing session listener:', sessionEventName);
+        remoteCameraDebugLog('[RemoteCamera] 📷 Removing session listener:', sessionEventName);
         window.removeEventListener(sessionEventName as any, handleSessionEvent as any);
       }
     };
@@ -574,32 +578,32 @@ export function RemoteCameraProvider({
     const handleGlobalEvent = (
       e: CustomEvent<{ type: string; data?: unknown; sessionId?: string }>
     ) => {
-      console.log('[RemoteCamera] 📷 Received global event:', e.detail?.type, e.detail);
-      if (e.detail?.type === 'remote_camera_request') {
-        const targetSessionId =
-          typeof e.detail.sessionId === 'string' && e.detail.sessionId.trim().length > 0
-            ? e.detail.sessionId.trim()
-            : null;
-        const currentSessionId =
-          typeof sessionIdRef.current === 'string' && sessionIdRef.current.trim().length > 0
-            ? sessionIdRef.current.trim()
-            : null;
-        if (targetSessionId && currentSessionId && targetSessionId !== currentSessionId) {
-          return;
-        }
-        const data = e.detail.data as RemoteCameraRequest | undefined;
-        console.log('[RemoteCamera] 📷 Global camera request data:', data);
-        if (data?.streamId) {
-          handleCameraRequest(data);
-        }
+      if (e.detail?.type !== 'remote_camera_request') {
+        return;
+      }
+      const targetSessionId =
+        typeof e.detail.sessionId === 'string' && e.detail.sessionId.trim().length > 0
+          ? e.detail.sessionId.trim()
+          : null;
+      const currentSessionId =
+        typeof sessionIdRef.current === 'string' && sessionIdRef.current.trim().length > 0
+          ? sessionIdRef.current.trim()
+          : null;
+      if (targetSessionId && currentSessionId && targetSessionId !== currentSessionId) {
+        return;
+      }
+      const data = e.detail.data as RemoteCameraRequest | undefined;
+      remoteCameraDebugLog('[RemoteCamera] 📷 Global camera request data:', data);
+      if (data?.streamId) {
+        handleCameraRequest(data);
       }
     };
 
     window.addEventListener('aglit-remote-camera-request' as any, handleGlobalEvent as any);
-    console.log('[RemoteCamera] 📷 Listening on global: aglit-remote-camera-request');
+    remoteCameraDebugLog('[RemoteCamera] 📷 Listening on global: aglit-remote-camera-request');
 
     return () => {
-      console.log('[RemoteCamera] 📷 Removing global listener');
+      remoteCameraDebugLog('[RemoteCamera] 📷 Removing global listener');
       window.removeEventListener('aglit-remote-camera-request' as any, handleGlobalEvent as any);
     };
   }, [handleCameraRequest]);

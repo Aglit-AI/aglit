@@ -18,10 +18,6 @@ const PROMPT_COMPOSER_SELECTORS = [
   'textarea[placeholder*="describe" i]',
   'textarea[aria-label*="describe" i]',
   'textarea[name*="description" i]',
-  'textarea[placeholder*="style" i]',
-  'textarea[aria-label*="style" i]',
-  'input[placeholder*="style" i]',
-  'input[aria-label*="style" i]',
   'main [role="textbox"]',
   'main div[contenteditable="true"]',
   'main textarea',
@@ -34,16 +30,17 @@ const FILE_SELECTORS = [
 ];
 const CREATE_BUTTON_SELECTORS = [
   'button[aria-label="Create song"]',
-  'button[aria-label^="Create"]',
+  'button[aria-label*="create song" i]',
+  'button[data-testid*="create-song" i]',
   'main form button[type="submit"]',
   'main button[type="submit"]',
   'main button[aria-label*="create" i]',
   'main button[data-testid*="create" i]',
 ];
 
-const DEFAULT_GENERATION_TIMEOUT_MS = 90_000;
-const DEFAULT_UPLOAD_GENERATION_TIMEOUT_MS = 120_000;
-const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
+const DEFAULT_GENERATION_TIMEOUT_MS = 120_000;
+const DEFAULT_UPLOAD_GENERATION_TIMEOUT_MS = 180_000;
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_MS = 1_500;
 const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
 
@@ -73,6 +70,7 @@ type SunoScanState = {
   response: string;
   urls: string[];
   songUrls: string[];
+  matchedSongUrls: string[];
 };
 
 const toNonEmptyString = (value: unknown): string | undefined => {
@@ -125,6 +123,30 @@ const browserCall = async (
   return (unwrapToolResult(response) || {}) as Record<string, unknown>;
 };
 
+const toUrlKey = (value: string): string => {
+  try {
+    const parsed = new URL(value);
+    return `${parsed.origin.toLowerCase()}${parsed.pathname.toLowerCase()}`;
+  } catch {
+    return '';
+  }
+};
+
+const toUrlKeySet = (urls: string[]): Set<string> => {
+  const out = new Set<string>();
+  for (const url of urls) {
+    const key = toUrlKey(url);
+    if (key) out.add(key);
+  }
+  return out;
+};
+
+const filterFreshUrls = (urls: string[], existingUrlKeys: Set<string>): string[] =>
+  urls.filter(url => {
+    const key = toUrlKey(url);
+    return key ? !existingUrlKeys.has(key) : true;
+  });
+
 const extractTarget = (payload: Record<string, unknown>, fallback: Target): Target => {
   const tabId =
     toTabId(payload.targetTabId ?? payload.tabId ?? payload.tab ?? payload.targetTab) ??
@@ -155,11 +177,25 @@ const parsePrompt = (input: Record<string, unknown>): string =>
   toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
 
 const parseSongArgs = (input: Record<string, unknown>): SongArgs => ({
-  lyrics: toNonEmptyString(input.lyrics),
-  style: toNonEmptyString(input.style),
-  title: toNonEmptyString(input.title),
+  lyrics:
+    toNonEmptyString(input.lyrics) ||
+    toNonEmptyString(input.lyricsText) ||
+    toNonEmptyString(input.lyrics_text) ||
+    toNonEmptyString(input.songLyrics) ||
+    toNonEmptyString(input.song_lyrics),
+  style:
+    toNonEmptyString(input.style) ||
+    toNonEmptyString(input.styleText) ||
+    toNonEmptyString(input.style_text),
+  title:
+    toNonEmptyString(input.title) ||
+    toNonEmptyString(input.songTitle) ||
+    toNonEmptyString(input.song_title),
   instrumental: typeof input.instrumental === 'boolean' ? input.instrumental : undefined,
 });
+
+const parseBooleanFlag = (value: unknown): boolean =>
+  value === true || value === 'true' || value === '1' || value === 1;
 
 const looksLikeInstructionText = (value: string): boolean => {
   const normalized = value.toLowerCase().trim();
@@ -179,7 +215,13 @@ const normalizeSongArgs = (songArgs: SongArgs, prompt: string): SongArgs => {
   if (!normalized.style && promptText) {
     normalized.style = promptText;
   }
-  if (normalized.lyrics && !normalized.style && looksLikeInstructionText(normalized.lyrics)) {
+  if (
+    normalized.lyrics &&
+    !normalized.style &&
+    normalized.lyrics.length <= 140 &&
+    !/\n/.test(normalized.lyrics) &&
+    looksLikeInstructionText(normalized.lyrics)
+  ) {
     normalized.style = normalized.lyrics;
     normalized.lyrics = undefined;
   }
@@ -302,103 +344,305 @@ const applySongArgs = async (
   songArgs: SongArgs,
   reasonPrefix: string
 ): Promise<ArgApplyState> => {
-  const payload = await browserCall(
-    'execute_javascript',
-    {
-      ...toTargetArgs(target),
-      code: String.raw`(() => {
-        const args = ${JSON.stringify(songArgs)};
-        const response = {
-          lyrics: 'empty',
-          style: 'empty',
-          title: 'empty',
-          instrumental: 'not_requested',
-        };
+  const state: ArgApplyState = {
+    lyrics: 'empty',
+    style: 'empty',
+    title: 'empty',
+    instrumental: 'not_requested',
+  };
 
-        const visible = (el) => {
-          try {
-            const rect = el.getBoundingClientRect();
-            const style = window.getComputedStyle(el);
-            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-          } catch {
+  const focusAndMarkField = async (
+    marker: string,
+    selectors: string[],
+    keywords: string[]
+  ): Promise<boolean> => {
+    const payload = await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const marker = ${JSON.stringify(marker)};
+          const selectors = ${JSON.stringify(selectors)};
+          const keywords = ${JSON.stringify(keywords)}.map((value) => String(value || '').toLowerCase());
+          const visible = (el) => {
+            try {
+              const rect = el.getBoundingClientRect();
+              const style = window.getComputedStyle(el);
+              return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+            } catch {
+              return true;
+            }
+          };
+          const enabled = (el) => {
+            const asAny = el;
+            if (asAny && typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
+            return el.getAttribute('aria-disabled') !== 'true';
+          };
+          const labelOf = (el) => {
+            if (!(el instanceof HTMLElement)) return '';
+            const own = String(
+              el.getAttribute('aria-label') ||
+                el.getAttribute('placeholder') ||
+                el.getAttribute('name') ||
+                el.getAttribute('id') ||
+                el.getAttribute('data-testid') ||
+                ''
+            );
+            const id = el.getAttribute('id');
+            const linked =
+              id && typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                ? document.querySelector('label[for="' + CSS.escape(id) + '"]')
+                : null;
+            const container = el.closest('label, [data-testid], [role="group"], section, article, div');
+            return String(
+              own +
+                ' ' +
+                ((linked instanceof HTMLElement ? linked.textContent : '') || '') +
+                ' ' +
+                ((container instanceof HTMLElement ? container.textContent : '') || '')
+            )
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
+          };
+          const editors = Array.from(
+            document.querySelectorAll(
+              'textarea, input[type="text"], [role="textbox"], [contenteditable="true"]'
+            )
+          ).filter((node) => node instanceof HTMLElement && visible(node) && enabled(node));
+          for (const node of Array.from(document.querySelectorAll('[data-aglit-suno-field]'))) {
+            node.removeAttribute('data-aglit-suno-field');
+          }
+
+          const mark = (node) => {
+            if (!(node instanceof HTMLElement)) return false;
+            node.setAttribute('data-aglit-suno-field', marker);
+            node.focus?.();
             return true;
-          }
-        };
+          };
 
-        const dispatchInput = (el) => {
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true }));
-        };
-
-        const setValue = (selectors, value) => {
           for (const selector of selectors) {
-            const nodes = Array.from(document.querySelectorAll(selector));
-            const target = nodes.find((node) => node instanceof HTMLElement && visible(node));
-            if (!(target instanceof HTMLElement)) continue;
-
-            target.focus?.();
-            if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-              target.value = value;
-              dispatchInput(target);
-              return true;
-            }
-            if (target.getAttribute('contenteditable') === 'true') {
-              target.textContent = value;
-              dispatchInput(target);
-              return true;
-            }
+            const hit = Array.from(document.querySelectorAll(selector)).find(
+              (node) => node instanceof HTMLElement && visible(node) && enabled(node)
+            );
+            if (mark(hit)) return { found: true, strategy: 'selector' };
           }
-          return false;
-        };
 
-        if (typeof args.lyrics === 'string' && args.lyrics.trim()) {
-          response.lyrics = setValue(
-            [
-              'textarea[name*="lyrics" i]',
-              'textarea[placeholder*="lyrics" i]',
-              'textarea[aria-label*="lyrics" i]',
-            ],
-            args.lyrics
-          )
-            ? 'set'
-            : 'not_found';
-        }
+          const scored = editors
+            .map((node) => {
+              if (!(node instanceof HTMLElement)) return { node, score: -1 };
+              const label = labelOf(node);
+              let score = 0;
+              for (const keyword of keywords) {
+                if (label.includes(keyword)) score += 6;
+              }
+              if (node instanceof HTMLTextAreaElement) score += 2;
+              if (node.getAttribute('contenteditable') === 'true') score += 1;
+              if (node instanceof HTMLInputElement && node.type === 'text') score += 1;
+              return { node, score };
+            })
+            .sort((a, b) => b.score - a.score);
+          const best = scored.find((entry) => entry.score >= 6)?.node;
+          if (mark(best)) return { found: true, strategy: 'keyword' };
 
-        if (typeof args.style === 'string' && args.style.trim()) {
-          response.style = setValue(
-            [
-              'input[name*="style" i]',
-              'textarea[name*="style" i]',
-              'input[placeholder*="style" i]',
-              'textarea[placeholder*="style" i]',
-            ],
-            args.style
-          )
-            ? 'set'
-            : 'not_found';
-        }
+          return { found: false };
+        })()`,
+        timeout: 8_000,
+      },
+      `${reasonPrefix}: focus field`,
+      12_000
+    ).catch(() => ({}) as Record<string, unknown>);
 
-        if (typeof args.title === 'string' && args.title.trim()) {
-          response.title = setValue(
-            [
-              'input[name*="title" i]',
-              'textarea[name*="title" i]',
-              'input[placeholder*="title" i]',
-            ],
-            args.title
-          )
-            ? 'set'
-            : 'not_found';
-        }
+    const result =
+      (payload.returnValue as Record<string, unknown>) ||
+      (payload.result as Record<string, unknown>) ||
+      payload;
+    return result.found === true;
+  };
 
-        if (typeof args.instrumental === 'boolean') {
+  const verifyMarkedFieldValue = async (marker: string, expected: string): Promise<boolean> => {
+    const payload = await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const marker = ${JSON.stringify(marker)};
+          const expected = String(${JSON.stringify(expected)} || '');
+          const node = document.querySelector('[data-aglit-suno-field="' + marker + '"]');
+          if (!(node instanceof HTMLElement)) return { ok: false };
+          const value =
+            node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement
+              ? String(node.value || '')
+              : String(node.textContent || '');
+          const norm = (input) => String(input || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const valueNorm = norm(value);
+          const expectedNorm = norm(expected);
+          if (!expectedNorm) return { ok: valueNorm.length > 0 };
+          return {
+            ok:
+              valueNorm === expectedNorm ||
+              valueNorm.includes(expectedNorm.slice(0, Math.min(expectedNorm.length, 40))),
+          };
+        })()`,
+        timeout: 8_000,
+      },
+      `${reasonPrefix}: verify field value`,
+      10_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    const result =
+      (payload.returnValue as Record<string, unknown>) ||
+      (payload.result as Record<string, unknown>) ||
+      payload;
+    return result.ok === true;
+  };
+
+  const setMarkedFieldWithJs = async (marker: string, value: string): Promise<boolean> => {
+    const payload = await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const marker = ${JSON.stringify(marker)};
+          const value = String(${JSON.stringify(value)} || '');
+          const node = document.querySelector('[data-aglit-suno-field="' + marker + '"]');
+          if (!(node instanceof HTMLElement)) return { ok: false };
+          const dispatch = (el) => {
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new Event('blur', { bubbles: true }));
+          };
+          node.focus?.();
+          if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+            node.value = value;
+            dispatch(node);
+            return { ok: true, mode: 'input' };
+          }
+          if (node.getAttribute('contenteditable') === 'true') {
+            node.textContent = value;
+            dispatch(node);
+            return { ok: true, mode: 'contenteditable' };
+          }
+          return { ok: false };
+        })()`,
+        timeout: 8_000,
+      },
+      `${reasonPrefix}: set field via js`,
+      10_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    const result =
+      (payload.returnValue as Record<string, unknown>) ||
+      (payload.result as Record<string, unknown>) ||
+      payload;
+    return result.ok === true;
+  };
+
+  const typeIntoMarkedField = async (marker: string, value: string): Promise<boolean> => {
+    try {
+      await browserCall(
+        'type_text',
+        {
+          ...toTargetArgs(target),
+          selector: `[data-aglit-suno-field="${marker}"]`,
+          visibleOnly: true,
+          clear_before_type: true,
+          clear: true,
+          text: value,
+          submit_command: false,
+          submit: false,
+        },
+        `${reasonPrefix}: type field`,
+        20_000
+      );
+      if (await verifyMarkedFieldValue(marker, value)) return true;
+    } catch {
+      // fallback below
+    }
+    if (!(await setMarkedFieldWithJs(marker, value))) return false;
+    return await verifyMarkedFieldValue(marker, value);
+  };
+
+  const tryTypedField = async (
+    field: 'lyrics' | 'style' | 'title',
+    value: string | undefined,
+    selectors: string[],
+    keywords: string[]
+  ): Promise<void> => {
+    if (!value) return;
+    const marker = `aglit-${field}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6)}`;
+    const focused = await focusAndMarkField(marker, selectors, keywords);
+    if (!focused) {
+      state[field] = 'not_found';
+      return;
+    }
+    state[field] = (await typeIntoMarkedField(marker, value)) ? 'set' : 'not_found';
+  };
+
+  await tryTypedField(
+    'lyrics',
+    songArgs.lyrics,
+    [
+      'textarea[name*="lyrics" i]',
+      'textarea[id*="lyrics" i]',
+      'textarea[placeholder*="lyrics" i]',
+      'textarea[aria-label*="lyrics" i]',
+      '[contenteditable="true"][aria-label*="lyrics" i]',
+      '[role="textbox"][aria-label*="lyrics" i]',
+      '[data-testid*="lyrics" i] textarea',
+      '[data-testid*="lyrics" i] [contenteditable="true"]',
+    ],
+    ['lyrics', 'lyric']
+  );
+  await tryTypedField(
+    'style',
+    songArgs.style,
+    [
+      'input[name*="style" i]',
+      'textarea[name*="style" i]',
+      'input[placeholder*="style" i]',
+      'textarea[placeholder*="style" i]',
+      'textarea[aria-label*="style" i]',
+      'input[aria-label*="style" i]',
+      '[data-testid*="style" i] textarea',
+      '[data-testid*="style" i] input',
+    ],
+    ['style', 'genre', 'vibe', 'mood']
+  );
+  await tryTypedField(
+    'title',
+    songArgs.title,
+    [
+      'input[name*="title" i]',
+      'textarea[name*="title" i]',
+      'input[placeholder*="title" i]',
+      'textarea[placeholder*="title" i]',
+      'input[aria-label*="title" i]',
+      'textarea[aria-label*="title" i]',
+    ],
+    ['title', 'song title', 'name']
+  );
+
+  if (typeof songArgs.instrumental === 'boolean') {
+    const payload = await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const requested = ${songArgs.instrumental ? 'true' : 'false'};
+          const visible = (el) => {
+            try {
+              const rect = el.getBoundingClientRect();
+              const style = window.getComputedStyle(el);
+              return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+            } catch {
+              return true;
+            }
+          };
           const candidates = [
             ...Array.from(document.querySelectorAll('button[aria-label*="instrumental" i]')),
             ...Array.from(document.querySelectorAll('[role="switch"][aria-label*="instrumental" i]')),
             ...Array.from(document.querySelectorAll('input[type="checkbox"][name*="instrumental" i]')),
             ...Array.from(document.querySelectorAll('[data-testid*="instrumental" i]')),
           ];
-
           let toggle = candidates.find((node) => node instanceof HTMLElement && visible(node));
           if (!toggle) {
             const labeled = Array.from(document.querySelectorAll('label, button, span, div')).find(
@@ -409,72 +653,45 @@ const applySongArgs = async (
             );
             toggle = labeled || null;
           }
+          if (!(toggle instanceof HTMLElement)) return { instrumental: 'not_found' };
 
-          if (toggle instanceof HTMLElement) {
-            const checkbox =
-              toggle instanceof HTMLInputElement && toggle.type === 'checkbox'
-                ? toggle
-                : toggle.querySelector('input[type="checkbox"]');
-            const ariaPressed = toggle.getAttribute('aria-pressed');
-            const ariaChecked = toggle.getAttribute('aria-checked');
-            const inferred =
-              checkbox instanceof HTMLInputElement
-                ? checkbox.checked
-                : ariaPressed === 'true'
-                  ? true
-                  : ariaPressed === 'false'
-                    ? false
-                    : ariaChecked === 'true'
-                      ? true
-                      : ariaChecked === 'false'
-                        ? false
-                        : undefined;
-
-            if (args.instrumental) {
-              if (inferred === true) {
-                response.instrumental = 'on';
-              } else {
-                toggle.click();
-                response.instrumental = inferred === false ? 'on' : 'requested_on';
-              }
-            } else if (inferred === false) {
-              response.instrumental = 'off';
-            } else {
-              toggle.click();
-              response.instrumental = inferred === true ? 'off' : 'requested_off';
-            }
-          } else {
-            response.instrumental = 'not_found';
+          const checkbox =
+            toggle instanceof HTMLInputElement && toggle.type === 'checkbox'
+              ? toggle
+              : toggle.querySelector('input[type="checkbox"]');
+          const ariaPressed = toggle.getAttribute('aria-pressed');
+          const ariaChecked = toggle.getAttribute('aria-checked');
+          const inferred =
+            checkbox instanceof HTMLInputElement
+              ? checkbox.checked
+              : ariaPressed === 'true'
+                ? true
+                : ariaPressed === 'false'
+                  ? false
+                  : ariaChecked === 'true'
+                    ? true
+                    : ariaChecked === 'false'
+                      ? false
+                      : undefined;
+          if (requested) {
+            if (inferred === true) return { instrumental: 'on' };
+            toggle.click();
+            return { instrumental: inferred === false ? 'on' : 'requested_on' };
           }
-        }
-
-        return response;
-      })()`,
-      timeout: 12_000,
-    },
-    `${reasonPrefix}: apply args`,
-    18_000
-  ).catch(() => ({}) as Record<string, unknown>);
-
-  const result =
-    (payload.returnValue as Record<string, unknown>) ||
-    (payload.result as Record<string, unknown>) ||
-    payload;
-
-  return {
-    lyrics:
-      result.lyrics === 'set' || result.lyrics === 'not_found' || result.lyrics === 'empty'
-        ? result.lyrics
-        : 'empty',
-    style:
-      result.style === 'set' || result.style === 'not_found' || result.style === 'empty'
-        ? result.style
-        : 'empty',
-    title:
-      result.title === 'set' || result.title === 'not_found' || result.title === 'empty'
-        ? result.title
-        : 'empty',
-    instrumental:
+          if (inferred === false) return { instrumental: 'off' };
+          toggle.click();
+          return { instrumental: inferred === true ? 'off' : 'requested_off' };
+        })()`,
+        timeout: 8_000,
+      },
+      `${reasonPrefix}: set instrumental`,
+      10_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    const result =
+      (payload.returnValue as Record<string, unknown>) ||
+      (payload.result as Record<string, unknown>) ||
+      payload;
+    state.instrumental =
       result.instrumental === 'on' ||
       result.instrumental === 'off' ||
       result.instrumental === 'requested_on' ||
@@ -482,8 +699,131 @@ const applySongArgs = async (
       result.instrumental === 'not_found' ||
       result.instrumental === 'not_requested'
         ? result.instrumental
-        : 'not_requested',
-  };
+        : 'not_requested';
+  }
+
+  return state;
+};
+
+const ensureAdvancedInputsVisible = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<'opened' | 'already_open' | 'not_found'> => {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const payload = await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const visible = (el) => {
+            try {
+              const rect = el.getBoundingClientRect();
+              const style = window.getComputedStyle(el);
+              return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+            } catch {
+              return true;
+            }
+          };
+          const enabled = (el) => {
+            const asAny = el;
+            if (asAny && typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
+            return el.getAttribute('aria-disabled') !== 'true';
+          };
+          const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const labelOf = (el) =>
+            normalize(
+              String(el.getAttribute('aria-label') || '') +
+                ' ' +
+                String(el.getAttribute('title') || '') +
+                ' ' +
+                String(el.getAttribute('data-testid') || '') +
+                ' ' +
+                String(el.textContent || '')
+            );
+          const lyricsFieldSelectors = [
+            'textarea[name*="lyrics" i]',
+            'textarea[id*="lyrics" i]',
+            'textarea[placeholder*="lyrics" i]',
+            'textarea[aria-label*="lyrics" i]',
+            '[contenteditable="true"][aria-label*="lyrics" i]',
+            '[role="textbox"][aria-label*="lyrics" i]',
+            '[data-testid*="lyrics" i] textarea',
+            '[data-testid*="lyrics" i] [contenteditable="true"]',
+          ];
+          const hasVisibleLyricsField = lyricsFieldSelectors.some((selector) =>
+            Array.from(document.querySelectorAll(selector)).some(
+              (node) => node instanceof HTMLElement && visible(node)
+            )
+          );
+          if (hasVisibleLyricsField) return { state: 'already_open' };
+
+          const explicitSelectors = [
+            'button[aria-label*="advanced" i]',
+            '[role="button"][aria-label*="advanced" i]',
+            '[data-testid*="advanced" i]',
+            'button[aria-label*="custom" i]',
+            '[role="button"][aria-label*="custom" i]',
+            '[role="tab"][aria-label*="custom" i]',
+            'button[aria-label*="lyrics" i]',
+            '[role="tab"][aria-label*="lyrics" i]',
+          ];
+          const candidates = [];
+          for (const selector of explicitSelectors) {
+            for (const node of Array.from(document.querySelectorAll(selector))) {
+              if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
+              const label = labelOf(node);
+              let score = 0;
+              if (label.includes('advanced')) score += 10;
+              if (label.includes('custom')) score += 8;
+              if (label.includes('lyrics')) score += 6;
+              if (label.includes('song details')) score += 5;
+              candidates.push({ node, score });
+            }
+          }
+
+          if (candidates.length === 0) {
+            for (const node of Array.from(document.querySelectorAll('button, [role="button"], [role="tab"]'))) {
+              if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
+              const label = labelOf(node);
+              if (!label) continue;
+              if (!/\b(advanced|custom|lyrics)\b/.test(label)) continue;
+              let score = 0;
+              if (label.includes('advanced')) score += 7;
+              if (label.includes('custom')) score += 5;
+              if (label.includes('lyrics')) score += 4;
+              candidates.push({ node, score });
+            }
+          }
+
+          if (candidates.length === 0) return { state: 'not_found' };
+          candidates.sort((a, b) => b.score - a.score);
+          const best = candidates[0]?.node;
+          if (!(best instanceof HTMLElement)) return { state: 'not_found' };
+          best.click();
+          return { state: 'opened' };
+        })()`,
+        timeout: 6_000,
+      },
+      `${reasonPrefix}: ensure advanced`,
+      8_000
+    ).catch(() => ({}) as Record<string, unknown>);
+
+    const result =
+      (payload.returnValue as Record<string, unknown>) ||
+      (payload.result as Record<string, unknown>) ||
+      payload;
+    const state = toNonEmptyString(result.state);
+    if (state === 'already_open') {
+      return state;
+    }
+    if (state === 'opened') {
+      await sleep(900);
+      continue;
+    }
+    await sleep(450);
+  }
+
+  return 'not_found';
 };
 
 const submitPrompt = async (
@@ -507,9 +847,18 @@ const submitPrompt = async (
             return true;
           }
         };
-        const dispatchInput = (el) => {
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true }));
+        const markPromptEditor = (editor) => {
+          for (const prior of Array.from(document.querySelectorAll('[data-aglit-suno-prompt-target=\"1\"]'))) {
+            prior.removeAttribute('data-aglit-suno-prompt-target');
+          }
+          for (const prior of Array.from(document.querySelectorAll('[data-aglit-suno-composer-root=\"1\"]'))) {
+            prior.removeAttribute('data-aglit-suno-composer-root');
+          }
+          editor.setAttribute('data-aglit-suno-prompt-target', '1');
+          const root = editor.closest('form, section, article, [role=\"group\"], main, div');
+          if (root instanceof HTMLElement) {
+            root.setAttribute('data-aglit-suno-composer-root', '1');
+          }
         };
         const labelOf = (el) =>
           String(
@@ -520,25 +869,23 @@ const submitPrompt = async (
               el.getAttribute('data-testid') ||
               ''
           ).toLowerCase();
-        const isLyricsOrTitle = (el) => {
+        const isAdvancedField = (el) => {
           const label = labelOf(el);
-          return /\b(lyrics?|title)\b/.test(label);
+          return /\b(lyrics?|title|style|genre|vibe|instrumental)\b/.test(label);
         };
         const isPromptLike = (el) => {
           const label = labelOf(el);
-          return /\b(describe|description|style|prompt|what.*song|song.*sound)\b/.test(label);
+          return /\b(describe|description|prompt|what.*song|song.*sound)\b/.test(label);
         };
         const setEditor = (editor) => {
           if (!(editor instanceof HTMLElement)) return false;
           editor.focus?.();
           if (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement) {
-            editor.value = prompt;
-            dispatchInput(editor);
+            markPromptEditor(editor);
             return true;
           }
           if (editor.getAttribute('contenteditable') === 'true') {
-            editor.textContent = prompt;
-            dispatchInput(editor);
+            markPromptEditor(editor);
             return true;
           }
           return false;
@@ -548,11 +895,11 @@ const submitPrompt = async (
         for (const selector of selectors) {
           const nodes = Array.from(document.querySelectorAll(selector));
           for (const node of nodes) {
-            if (!(node instanceof HTMLElement) || !visible(node) || isLyricsOrTitle(node)) continue;
+            if (!(node instanceof HTMLElement) || !visible(node) || isAdvancedField(node)) continue;
             const label = labelOf(node);
             let score = 0;
             if (isPromptLike(node)) score += 8;
-            if (/\b(describe|description|style)\b/.test(selector.toLowerCase())) score += 4;
+            if (/\b(describe|description)\b/.test(selector.toLowerCase())) score += 4;
             if (!label) score += 1; // allow unlabeled composer controls in Suno UI variants
             explicitCandidates.push({ node, score });
           }
@@ -569,7 +916,7 @@ const submitPrompt = async (
           )
         )
           .filter(
-            (node) => node instanceof HTMLElement && visible(node) && !isLyricsOrTitle(node)
+            (node) => node instanceof HTMLElement && visible(node) && !isAdvancedField(node)
           )
           .map((node) => {
             const label = labelOf(node);
@@ -588,10 +935,10 @@ const submitPrompt = async (
 
         return { typed: false, strategy: 'none' };
       })()`,
-      timeout: 12_000,
+      timeout: 8_000,
     },
     `${reasonPrefix}: set prompt via js`,
-    18_000
+    10_000
   ).catch(() => ({}) as Record<string, unknown>);
 
   const typedResult =
@@ -602,8 +949,69 @@ const submitPrompt = async (
     throw new Error('Could not locate a safe Suno style/description prompt field.');
   }
 
+  let typedPrompt = false;
+  try {
+    await browserCall(
+      'type_text',
+      {
+        ...toTargetArgs(target),
+        selector: '[data-aglit-suno-prompt-target="1"]',
+        visibleOnly: true,
+        clear: true,
+        text: prompt,
+        submit: false,
+      },
+      `${reasonPrefix}: type prompt`,
+      20_000
+    );
+    typedPrompt = true;
+  } catch {
+    // fallback below
+  }
+  if (!typedPrompt) {
+    const jsFallback = await browserCall(
+      'execute_javascript',
+      {
+        ...toTargetArgs(target),
+        code: String.raw`(() => {
+          const prompt = ${JSON.stringify(prompt)};
+          const target = document.querySelector('[data-aglit-suno-prompt-target="1"]');
+          if (!(target instanceof HTMLElement)) return { ok: false, reason: 'missing_target' };
+          const dispatch = (el) => {
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new Event('blur', { bubbles: true }));
+          };
+          target.focus?.();
+          if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+            target.value = prompt;
+            dispatch(target);
+            return { ok: true, mode: 'input' };
+          }
+          if (target.getAttribute('contenteditable') === 'true') {
+            target.textContent = prompt;
+            dispatch(target);
+            return { ok: true, mode: 'contenteditable' };
+          }
+          return { ok: false, reason: 'unsupported_target' };
+        })()`,
+        timeout: 8_000,
+      },
+      `${reasonPrefix}: type prompt js fallback`,
+      12_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    const jsResult =
+      (jsFallback.returnValue as Record<string, unknown>) ||
+      (jsFallback.result as Record<string, unknown>) ||
+      jsFallback;
+    if (jsResult.ok !== true) {
+      throw new Error('Could not type prompt into Suno composer.');
+    }
+  }
+  await sleep(250);
+
   let clicked = false;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const clickResult = await browserCall(
       'execute_javascript',
       {
@@ -625,22 +1033,91 @@ const submitPrompt = async (
             const ariaDisabled = el.getAttribute('aria-disabled');
             return ariaDisabled !== 'true';
           };
+          const hasBadLabel = (label) =>
+            /\b(new workspace|workspace|create workspace|cover|thumbnail|project|app)\b/.test(label);
+          const labelOf = (el) =>
+            String(
+              el.getAttribute('aria-label') ||
+                el.getAttribute('title') ||
+                el.getAttribute('data-testid') ||
+                el.textContent ||
+                ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
+          const promptAnchor = document.querySelector('[data-aglit-suno-prompt-target=\"1\"]');
+          const composerRoot =
+            (document.querySelector('[data-aglit-suno-composer-root=\"1\"]') ||
+              (promptAnchor instanceof HTMLElement
+                ? promptAnchor.closest('form, section, article, [role=\"group\"], main, div')
+                : null)) instanceof HTMLElement
+              ? (document.querySelector('[data-aglit-suno-composer-root=\"1\"]') ||
+                  (promptAnchor instanceof HTMLElement
+                    ? promptAnchor.closest('form, section, article, [role=\"group\"], main, div')
+                    : null))
+              : null;
+          const inComposer = (node) =>
+            composerRoot instanceof HTMLElement ? composerRoot.contains(node) : false;
+
+          const scoreButton = (node) => {
+            if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return -999;
+            const label = labelOf(node);
+            if (!label) return inComposer(node) ? 4 : -999;
+            if (hasBadLabel(label)) return -999;
+            if (/\b(download|save|export|library|share|copy)\b/.test(label)) return -999;
+            if (/\b(lyrics|style|advanced)\b/.test(label)) return -999;
+
+            let score = 0;
+            if (/\bcreate song\b/.test(label)) score += 16;
+            else if (/^create$/.test(label)) score += 12;
+            else if (/\bgenerate\b/.test(label)) score += 10;
+            else if (/\bcreate\b/.test(label)) score += 8;
+            else return -999;
+
+            if (inComposer(node)) score += 6;
+            if (node.tagName.toLowerCase() === 'button') score += 1;
+            return score;
+          };
+
+          let best = null;
+          let bestScore = -999;
           for (const selector of selectors) {
             const nodes = Array.from(document.querySelectorAll(selector));
-            const button = nodes.find(
-              (node) => node instanceof HTMLElement && visible(node) && enabled(node)
-            );
-            if (button instanceof HTMLElement) {
-              button.click();
-              return { clicked: true };
+            for (const node of nodes) {
+              const score = scoreButton(node);
+              if (score > bestScore) {
+                best = node;
+                bestScore = score;
+              }
             }
           }
-          return { clicked: false };
+          if (best instanceof HTMLElement && bestScore >= 10) {
+            best.click();
+            return { clicked: true, strategy: 'selector_scored', score: bestScore, label: labelOf(best) };
+          }
+
+          const broadCandidates = Array.from(
+            document.querySelectorAll('button, [role="button"], [role="tab"], a[role="button"]')
+          )
+            .map((node) => {
+              const score = scoreButton(node);
+              return { node, score };
+            })
+            .sort((a, b) => b.score - a.score);
+
+          const broadBest = broadCandidates.find((entry) => entry.score >= 10)?.node;
+          if (broadBest instanceof HTMLElement) {
+            broadBest.click();
+            return { clicked: true, strategy: 'broad_text', score: scoreButton(broadBest), label: labelOf(broadBest) };
+          }
+
+          return { clicked: false, strategy: 'none' };
         })()`,
-        timeout: 10_000,
+        timeout: 6_000,
       },
       `${reasonPrefix}: click create`,
-      15_000
+      8_000
     ).catch(() => ({}) as Record<string, unknown>);
 
     const clickPayload =
@@ -651,7 +1128,7 @@ const submitPrompt = async (
       clicked = true;
       break;
     }
-    await sleep(1_250);
+    await sleep(700);
   }
   if (clicked) return;
 
@@ -672,13 +1149,18 @@ const submitPrompt = async (
 
 const readResponseAndUrls = async (
   target: Target,
-  reasonPrefix: string
+  reasonPrefix: string,
+  expectedTitle?: string
 ): Promise<SunoScanState> => {
   const payload = await browserCall(
     'execute_javascript',
     {
       ...toTargetArgs(target),
       code: String.raw`(() => {
+        const expectedTitle = String(${JSON.stringify(expectedTitle || '')} || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase();
         const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
         const httpPattern = new RegExp('^https?://', 'i');
         const songPattern = new RegExp('/song/[a-z0-9-]+', 'i');
@@ -762,8 +1244,32 @@ const readResponseAndUrls = async (
 
         const deduped = Array.from(new Set(urls)).slice(0, 140);
         const songUrls = deduped.filter(url => songPattern.test(url)).slice(0, 20);
+        const matchedSongUrls = [];
+        if (expectedTitle) {
+          for (const link of Array.from(document.querySelectorAll('a[href*="/song/"]'))) {
+            if (!(link instanceof HTMLElement)) continue;
+            const href = link.getAttribute('href');
+            if (!href) continue;
+            const absolute = toAbsolute(href);
+            if (!absolute || !songPattern.test(absolute)) continue;
+            const container =
+              link.closest('article, section, li, [data-testid*="song" i], [data-testid*="track" i], main') ||
+              link.parentElement;
+            const contextText = normalize(
+              (container?.textContent || '') + ' ' + (link.textContent || '')
+            ).toLowerCase();
+            if (contextText.includes(expectedTitle)) {
+              matchedSongUrls.push(absolute);
+            }
+          }
+        }
 
-        return { response, urls: deduped, songUrls };
+        return {
+          response,
+          urls: deduped,
+          songUrls,
+          matchedSongUrls: Array.from(new Set(matchedSongUrls)).slice(0, 20)
+        };
       })()`,
       timeout: 10_000,
     },
@@ -787,8 +1293,13 @@ const readResponseAndUrls = async (
         (value): value is string => typeof value === 'string' && /^https?:\/\//i.test(value)
       )
     : [];
+  const matchedSongUrls = Array.isArray(result.matchedSongUrls)
+    ? result.matchedSongUrls.filter(
+        (value): value is string => typeof value === 'string' && /^https?:\/\//i.test(value)
+      )
+    : [];
 
-  return { response, urls, songUrls };
+  return { response, urls, songUrls, matchedSongUrls };
 };
 
 const audioUrlScore = (url: string): number => {
@@ -819,7 +1330,9 @@ const deriveAudioUrlsFromSongUrls = (songUrls: string[]): string[] => {
 
 const preferredAudioUrls = (state: SunoScanState): string[] => {
   const ranked = rankAudioUrls(state.urls);
-  const derived = deriveAudioUrlsFromSongUrls(state.songUrls);
+  const prioritizedSongUrls =
+    state.matchedSongUrls.length > 0 ? state.matchedSongUrls : state.songUrls;
+  const derived = deriveAudioUrlsFromSongUrls(prioritizedSongUrls);
   const deduped = new Set<string>();
   for (const url of ranked) deduped.add(url);
   for (const url of derived) deduped.add(url);
@@ -829,33 +1342,40 @@ const preferredAudioUrls = (state: SunoScanState): string[] => {
 const waitForAudioUrls = async (
   target: Target,
   reasonPrefix: string,
-  timeoutMs: number
+  timeoutMs: number,
+  options?: { expectedTitle?: string; existingUrlKeys?: Set<string> }
 ): Promise<SunoScanState> => {
   const started = Date.now();
-  let latest: SunoScanState = { response: '', urls: [], songUrls: [] };
+  let latest: SunoScanState = { response: '', urls: [], songUrls: [], matchedSongUrls: [] };
+  const expectedTitle = options?.expectedTitle;
+  const existingUrlKeys = options?.existingUrlKeys;
 
   while (Date.now() - started < timeoutMs) {
-    const current = await readResponseAndUrls(target, reasonPrefix);
+    const current = await readResponseAndUrls(target, reasonPrefix, expectedTitle);
     latest = current;
-    const rankedAudio = preferredAudioUrls(current);
-    if (rankedAudio.length > 0) {
-      return { ...current, urls: rankedAudio };
+    const prioritized = preferredAudioUrls(current);
+    const fresh = existingUrlKeys ? filterFreshUrls(prioritized, existingUrlKeys) : prioritized;
+    if (fresh.length > 0) {
+      return { ...current, urls: fresh };
     }
     await sleep(POLL_INTERVAL_MS);
   }
 
-  return { ...latest, urls: preferredAudioUrls(latest) };
+  const fallback = preferredAudioUrls(latest);
+  const freshFallback = existingUrlKeys ? filterFreshUrls(fallback, existingUrlKeys) : fallback;
+  return { ...latest, urls: freshFallback };
 };
 
 const resolveAudioFromSongPages = async (
   target: Target,
   songUrls: string[],
   reasonPrefix: string,
-  timeoutMs: number
+  timeoutMs: number,
+  options?: { expectedTitle?: string; existingUrlKeys?: Set<string> }
 ): Promise<{ target: Target; state: SunoScanState }> => {
   let currentTarget = target;
   const started = Date.now();
-  let best: SunoScanState = { response: '', urls: [], songUrls: [] };
+  let best: SunoScanState = { response: '', urls: [], songUrls: [], matchedSongUrls: [] };
   const candidates = [...new Set(songUrls)].slice(0, 2);
 
   for (const songUrl of candidates) {
@@ -880,7 +1400,8 @@ const resolveAudioFromSongPages = async (
     const scanned = await waitForAudioUrls(
       currentTarget,
       `${reasonPrefix}: scan song page`,
-      Math.min(remaining, 20_000)
+      Math.min(remaining, 20_000),
+      options
     );
     if (scanned.response) {
       best = scanned;
@@ -1133,7 +1654,7 @@ const downloadFirstUrls = async (
         'download_file',
         { ...toTargetArgs(target), url, suggestFilenameFromUrl: true },
         `${reasonPrefix}: download`,
-        60_000
+        Math.min(60_000, Math.max(12_000, timeoutMs))
       );
       const directPath = extractDownloadPath(result);
       if (directPath && fs.existsSync(directPath)) {
@@ -1164,10 +1685,19 @@ const targetToResult = (
   appId: APP_ID,
 });
 
+const mergeArgState = (base: ArgApplyState, next: ArgApplyState): ArgApplyState => ({
+  lyrics: next.lyrics !== 'empty' ? next.lyrics : base.lyrics,
+  style: next.style !== 'empty' ? next.style : base.style,
+  title: next.title !== 'empty' ? next.title : base.title,
+  instrumental: next.instrumental !== 'not_requested' ? next.instrumental : base.instrumental,
+});
+
 export const runSendMessageAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
   const reasonPrefix = `${context.toolId}:${context.action}`;
+  const waitForResultOnly =
+    parseBooleanFlag(context.input.waitForResultOnly) || parseBooleanFlag(context.input.skipSubmit);
   let target: Target = {
     tabId: toTabId(context.input.tabId),
     windowId: toWindowId(context.input.windowId),
@@ -1190,8 +1720,12 @@ export const runSendMessageAction = async (
     };
   }
 
-  const uploaded = filePaths.length > 0 ? await uploadFiles(target, filePaths, reasonPrefix) : [];
-  if (filePaths.length > 0 && uploaded.length === 0) {
+  const uploaded = waitForResultOnly
+    ? []
+    : filePaths.length > 0
+      ? await uploadFiles(target, filePaths, reasonPrefix)
+      : [];
+  if (!waitForResultOnly && filePaths.length > 0 && uploaded.length === 0) {
     return {
       response: 'Could not upload provided file(s).',
       attachments: [],
@@ -1200,93 +1734,141 @@ export const runSendMessageAction = async (
     };
   }
 
-  const argState = await applySongArgs(target, songArgs, reasonPrefix);
+  let argState: ArgApplyState = {
+    lyrics: 'empty',
+    style: 'empty',
+    title: 'empty',
+    instrumental: 'not_requested',
+  };
+  let resolvedPrompt = prompt || 'Generate one short high-quality song.';
+  let existingUrlKeys = new Set<string>();
 
-  const resolvedPrompt = songArgs.style
-    ? `Generate one short song in this style: ${songArgs.style}`
-    : prompt
-      ? `Generate one short song matching this direction: ${prompt}`
-      : 'Generate one short high-quality song.';
+  if (!waitForResultOnly) {
+    const hasAdvancedArgs =
+      Boolean(songArgs.lyrics) ||
+      Boolean(songArgs.style) ||
+      Boolean(songArgs.title) ||
+      typeof songArgs.instrumental === 'boolean';
+    if (hasAdvancedArgs) {
+      await ensureAdvancedInputsVisible(target, reasonPrefix);
+    }
+    argState = await applySongArgs(target, songArgs, reasonPrefix);
+    if (songArgs.lyrics && argState.lyrics !== 'set') {
+      await ensureAdvancedInputsVisible(target, reasonPrefix);
+      const retryState = await applySongArgs(target, songArgs, reasonPrefix);
+      argState = mergeArgState(argState, retryState);
+    }
 
-  try {
-    await submitPrompt(target, resolvedPrompt, reasonPrefix);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error || 'submit_failed');
-    return {
-      response: `Suno prompt submit failed: ${message}`,
-      attachments: [],
-      error: message,
-      ...targetToResult(target),
-    };
+    if (songArgs.style && argState.style !== 'set') {
+      resolvedPrompt = `${resolvedPrompt} Style guidance: ${songArgs.style}`;
+    }
+    const baseline = await readResponseAndUrls(
+      target,
+      `${reasonPrefix}: baseline`,
+      songArgs.title
+    ).catch((): SunoScanState => ({ response: '', urls: [], songUrls: [], matchedSongUrls: [] }));
+    existingUrlKeys = toUrlKeySet([
+      ...baseline.urls,
+      ...baseline.songUrls,
+      ...deriveAudioUrlsFromSongUrls(baseline.songUrls),
+    ]);
+
+    try {
+      await submitPrompt(target, resolvedPrompt, reasonPrefix);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error || 'submit_failed');
+      return {
+        response: `Suno prompt submit failed: ${message}`,
+        attachments: [],
+        error: message,
+        ...targetToResult(target),
+      };
+    }
   }
 
   const generationTimeoutMs = parseBoundedMs(
     context.input.generationTimeoutMs,
     5_000,
-    180_000,
+    420_000,
     uploaded.length > 0 ? DEFAULT_UPLOAD_GENERATION_TIMEOUT_MS : DEFAULT_GENERATION_TIMEOUT_MS
   );
   const downloadResultTimeoutMs = parseBoundedMs(
     context.input.downloadResultTimeoutMs,
     5_000,
-    90_000,
+    120_000,
     DEFAULT_DOWNLOAD_TIMEOUT_MS
   );
+  const hardBudgetDeadline =
+    Date.now() +
+    Math.min(Math.max(generationTimeoutMs + downloadResultTimeoutMs + 30_000, 90_000), 420_000);
+  const remainingBudgetMs = (): number => Math.max(2_000, hardBudgetDeadline - Date.now());
 
-  let extracted = await waitForAudioUrls(target, reasonPrefix, generationTimeoutMs);
-  if (extracted.urls.length === 0 && extracted.songUrls.length > 0) {
-    const resolved = await resolveAudioFromSongPages(
-      target,
-      extracted.songUrls,
-      reasonPrefix,
-      downloadResultTimeoutMs
-    );
-    target = resolved.target;
-    if (resolved.state.urls.length > 0) {
-      extracted = resolved.state;
-    } else if (!extracted.response && resolved.state.response) {
-      extracted = { ...extracted, response: resolved.state.response };
-    }
-  }
+  const scanTimeoutMs = Math.min(generationTimeoutMs, remainingBudgetMs());
+  const extracted = await waitForAudioUrls(target, reasonPrefix, scanTimeoutMs, {
+    expectedTitle: songArgs.title,
+    existingUrlKeys,
+  });
 
+  let downloadTarget = target;
   let attachments =
     extracted.urls.length > 0
-      ? await downloadFirstUrls(target, extracted.urls, reasonPrefix, 1, downloadResultTimeoutMs)
+      ? await downloadFirstUrls(
+          downloadTarget,
+          extracted.urls,
+          reasonPrefix,
+          1,
+          Math.min(downloadResultTimeoutMs, remainingBudgetMs())
+        )
       : [];
-  if (attachments.length === 0) {
-    attachments = await tryDownloadFromPageControls(target, reasonPrefix, downloadResultTimeoutMs);
-  }
-  if (attachments.length === 0 && extracted.songUrls.length > 0) {
+
+  let resolvedState = extracted;
+  if (
+    attachments.length === 0 &&
+    remainingBudgetMs() > 5_000 &&
+    (extracted.matchedSongUrls.length > 0 || extracted.songUrls.length > 0)
+  ) {
     const resolved = await resolveAudioFromSongPages(
-      target,
-      extracted.songUrls,
-      `${reasonPrefix}: retry song pages`,
-      downloadResultTimeoutMs
+      downloadTarget,
+      extracted.matchedSongUrls.length > 0 ? extracted.matchedSongUrls : extracted.songUrls,
+      `${reasonPrefix}: resolve from song page`,
+      Math.min(generationTimeoutMs, remainingBudgetMs()),
+      { expectedTitle: songArgs.title, existingUrlKeys }
     );
-    target = resolved.target;
+    downloadTarget = resolved.target;
+    resolvedState = resolved.state;
     if (resolved.state.urls.length > 0) {
-      extracted = resolved.state;
       attachments = await downloadFirstUrls(
-        target,
-        extracted.urls,
-        reasonPrefix,
+        downloadTarget,
+        resolved.state.urls,
+        `${reasonPrefix}: song-page`,
         1,
-        downloadResultTimeoutMs
+        Math.min(downloadResultTimeoutMs, remainingBudgetMs())
       );
     }
   }
 
-  const marker =
-    `Suno args applied: lyrics=${argState.lyrics}; style=${argState.style}; title=${argState.title}; ` +
-    `instrumental=${argState.instrumental}.`;
+  if (attachments.length === 0 && remainingBudgetMs() > 5_000) {
+    attachments = await tryDownloadFromPageControls(
+      downloadTarget,
+      `${reasonPrefix}: page-control`,
+      Math.min(downloadResultTimeoutMs, remainingBudgetMs())
+    );
+  }
+
+  const marker = waitForResultOnly
+    ? 'Suno wait mode: checking existing generation results in this tab.'
+    : `Suno args applied: lyrics=${argState.lyrics}; style=${argState.style}; title=${argState.title}; ` +
+      `instrumental=${argState.instrumental}.`;
   const responseParts = [marker];
-  if (uploaded.length > 0) {
+  if (!waitForResultOnly && uploaded.length > 0) {
     responseParts.push(`Uploaded ${uploaded.length} file(s).`);
   }
   responseParts.push(
     attachments.length > 0
       ? 'Suno generation completed.'
-      : 'Suno generation submitted; downloadable audio not ready yet.'
+      : waitForResultOnly
+        ? 'Suno generation still processing; downloadable audio not ready yet.'
+        : 'Suno generation submitted; downloadable audio not ready yet.'
   );
   if (extracted.response) {
     responseParts.push(`Page: ${extracted.response.slice(0, 280)}`);
@@ -1301,8 +1883,14 @@ export const runSendMessageAction = async (
     ...(attachments.length === 0
       ? {
           pending: true,
-          candidateUrls: extracted.urls.slice(0, 5),
-          candidateSongUrls: extracted.songUrls.slice(0, 5),
+          candidateUrls: (resolvedState.urls.length > 0
+            ? resolvedState.urls
+            : extracted.urls
+          ).slice(0, 5),
+          candidateSongUrls: (resolvedState.songUrls.length > 0
+            ? resolvedState.songUrls
+            : extracted.songUrls
+          ).slice(0, 5),
         }
       : {}),
     ...targetToResult(target),
