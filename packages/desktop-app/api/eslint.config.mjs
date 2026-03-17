@@ -10,6 +10,22 @@ const __dirname = path.dirname(__filename);
 export default [
   js.configs.recommended,
   {
+    files: ['api/src/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        fetch: 'readonly',
+        URL: 'readonly',
+        TextDecoder: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+      },
+    },
+  },
+  {
     files: ['api/src/**/*.ts', 'src/**/*.ts'],
     languageOptions: {
       parser: tsparser,
