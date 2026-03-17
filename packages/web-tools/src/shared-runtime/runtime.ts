@@ -468,8 +468,7 @@ const BROWSER_LANE_TIMEOUT_PATTERN = /timeout after (\d+)ms/i;
 const BROWSER_LANE_CONTENTION_PATTERN =
   /busy with another debugger operation|another debugger operation|debugger operation in progress|local sdk ipc timeout|native messaging timeout|timed out|connection closed/i;
 const BROWSER_LANE_DEBUG =
-  process.env.AGLIT_BROWSER_LANE_DEBUG === '1' ||
-  process.env.AGLIT_BROWSER_LANE_DEBUG === 'true';
+  process.env.AGLIT_BROWSER_LANE_DEBUG === '1' || process.env.AGLIT_BROWSER_LANE_DEBUG === 'true';
 const TRACE_ARG_KEYS = [
   'action',
   'windowId',
@@ -1455,15 +1454,25 @@ export const finalizeWebToolOutput = <T extends object>(
     }
   }
 
-  const recoveryContext = buildRecoveryContext(
-    undefined,
-    resolvedTabId,
-    (normalized.continuationHint as string | undefined) ||
-      buildContinuationHint(undefined, resolvedTabId)
-  );
-  const recoveryContextFile = persistRecoveryContext(recoveryContext);
-  if (recoveryContextFile) {
-    normalized.recoveryContextFile = recoveryContextFile;
+  const shouldPersistRecoveryContext =
+    webToolExecutionState.childToolErrors.length > 0 ||
+    hasFailureSignal ||
+    normalized.needsUserAction === true ||
+    normalized.ready === false ||
+    Boolean(toNonEmptyString(normalized.continuationHint)) ||
+    Boolean(toNonEmptyString(normalized.browserFallbackHint)) ||
+    Boolean(toNonEmptyString(normalized.nextStepHint));
+  if (shouldPersistRecoveryContext) {
+    const recoveryContext = buildRecoveryContext(
+      undefined,
+      resolvedTabId,
+      (normalized.continuationHint as string | undefined) ||
+        buildContinuationHint(undefined, resolvedTabId)
+    );
+    const recoveryContextFile = persistRecoveryContext(recoveryContext);
+    if (recoveryContextFile) {
+      normalized.recoveryContextFile = recoveryContextFile;
+    }
   }
 
   const outputFile = persistFullToolOutput(normalized);

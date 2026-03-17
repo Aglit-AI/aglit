@@ -206,17 +206,67 @@ const readResponseAndUrls = async (
       ...toTargetArgs(target),
       code: String.raw`(() => {
         const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-        const responseNodes = Array.from(document.querySelectorAll('article, [data-testid="message"], main'));
-        const response = normalize(responseNodes.length ? responseNodes[responseNodes.length - 1].textContent : '');
+        const assistantNodes = Array.from(
+          document.querySelectorAll(
+            '[data-message-author-role="assistant"], [data-testid="message"][data-author="assistant"]'
+          )
+        );
+        const messageNodes =
+          assistantNodes.length > 0
+            ? assistantNodes
+            : Array.from(document.querySelectorAll('[data-testid="message"], article'));
+        const latestMessage = messageNodes.length
+          ? messageNodes[messageNodes.length - 1]
+          : document.querySelector('main');
+        const response = normalize(latestMessage?.textContent || '');
         const urls = [];
-        for (const el of Array.from(document.querySelectorAll('a[href], img[src], source[src], video[src]'))) {
-          const href = el.getAttribute('href');
-          const src = el.getAttribute('src');
-          const value = normalize(href || src || '');
-          if (!value) continue;
-          if (/^https?:\/\//i.test(value)) urls.push(value);
+        const seen = new Set();
+        const pushUrl = (value) => {
+          const normalized = normalize(value);
+          if (!normalized) return;
+          try {
+            const absolute = new URL(normalized, location.href).toString();
+            if (!/^https?:\/\//i.test(absolute)) return;
+            if (seen.has(absolute)) return;
+            seen.add(absolute);
+            urls.push(absolute);
+          } catch {}
+        };
+        const collect = (root) => {
+          if (!(root instanceof Element)) return;
+          const selectors = [
+            'a[href]',
+            'img[src]',
+            'source[src]',
+            'video[src]',
+            '[data-url]',
+            '[data-src]',
+            '[data-href]',
+            '[data-download-url]',
+          ];
+          for (const selector of selectors) {
+            for (const el of Array.from(root.querySelectorAll(selector))) {
+              const idText = normalize(
+                (el.getAttribute('aria-label') || '') +
+                  ' ' +
+                  (el.getAttribute('alt') || '') +
+                  ' ' +
+                  (el.className || '')
+              ).toLowerCase();
+              if (/(^|\b)(avatar|profile)(\b|$)/.test(idText)) continue;
+              const attrs = ['href', 'src', 'data-url', 'data-src', 'data-href', 'data-download-url'];
+              for (const attr of attrs) {
+                const candidate = el.getAttribute(attr);
+                if (candidate) pushUrl(candidate);
+              }
+            }
+          }
+        };
+        collect(latestMessage);
+        if (urls.length === 0) {
+          collect(document.querySelector('main'));
         }
-        return { response, urls: Array.from(new Set(urls)).slice(0, 80) };
+        return { response, urls: urls.slice(0, 40) };
       })()`,
       timeout: 10_000,
     },
@@ -237,6 +287,48 @@ const readResponseAndUrls = async (
   return { response, urls };
 };
 
+const GROK_NOISE_MEDIA_RE =
+  /(^|[\/._-])(avatar|profile(?:[_-]?images?)?|favicon|apple-touch-icon|badge|gravatar|logo)([\/._-]|$)/i;
+const GROK_MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|mp4|mov|webm|m3u8)(\?|$)/i;
+
+const isDeterministicGrokMediaUrl = (url: string): boolean => {
+  const normalized = url.toLowerCase();
+  if (GROK_NOISE_MEDIA_RE.test(normalized)) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathAndQuery = `${parsed.pathname.toLowerCase()}${parsed.search.toLowerCase()}`;
+    if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com') {
+      return false;
+    }
+    if (host === 'video.twimg.com' || host.endsWith('.video.twimg.com')) {
+      return (
+        /\/(ext_tw_video|tweet_video|amplify_video)\//.test(pathAndQuery) ||
+        GROK_MEDIA_EXT_RE.test(pathAndQuery)
+      );
+    }
+    if (host === 'pbs.twimg.com' || host.endsWith('.twimg.com')) {
+      return /\/media\//.test(pathAndQuery) || GROK_MEDIA_EXT_RE.test(pathAndQuery);
+    }
+    if (host === 'grok.com' || host.endsWith('.grok.com')) {
+      if (
+        !/\/(download|media|files|attachments|cdn-cgi\/image|api\/|assets\/|imagine)/.test(
+          pathAndQuery
+        )
+      ) {
+        return false;
+      }
+      return (
+        GROK_MEDIA_EXT_RE.test(pathAndQuery) ||
+        /format=(png|jpg|jpeg|webp|mp4|webm|gif)/.test(pathAndQuery)
+      );
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
 const isUsableDownloadStreamId = (value: unknown): value is string => {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
@@ -253,8 +345,8 @@ const normalizePathCandidate = (value: unknown): string => {
   const raw = (locationMatch?.[1] || value).trim();
   if (!raw) return '';
   return raw
-    .replace(/^[`"'(]+/, '')
-    .replace(/[)`"',.;:]+$/, '')
+    .replace(/^[`"']+/, '')
+    .replace(/[`"',.;:]+$/, '')
     .trim();
 };
 
@@ -375,7 +467,12 @@ const downloadFirstUrls = async (
       }
       const streamId = resolveDownloadStreamId(result);
       if (!streamId) continue;
-      const completedPath = await waitForDownloadedFilePath(target, streamId, reasonPrefix, timeoutMs);
+      const completedPath = await waitForDownloadedFilePath(
+        target,
+        streamId,
+        reasonPrefix,
+        timeoutMs
+      );
       if (completedPath && fs.existsSync(completedPath)) attachments.push(completedPath);
     } catch {
       // best effort
@@ -425,9 +522,7 @@ export const runSendMessageAction = async (
   await sleep(uploaded.length > 0 ? 35_000 : 6_000);
 
   const extracted = await readResponseAndUrls(target, reasonPrefix);
-  const mediaUrls = extracted.urls.filter(url =>
-    /x\.com|twimg|grok|image|video|mp4|webm|png|jpe?g|gif/i.test(url)
-  );
+  const mediaUrls = extracted.urls.filter(isDeterministicGrokMediaUrl);
   const attachments =
     mediaUrls.length > 0 ? await downloadFirstUrls(target, mediaUrls, reasonPrefix, 1) : [];
 

@@ -16,6 +16,18 @@ const FILE_SELECTORS = [
   'form input[type="file"]',
   'input[type="file"]',
 ];
+const UPLOAD_TRIGGER_SELECTORS = [
+  'button[aria-label*="upload" i]',
+  'button[aria-label*="attach" i]',
+  '[role="button"][aria-label*="upload" i]',
+  '[role="button"][aria-label*="attach" i]',
+  '[role="menuitem"][aria-label*="upload" i]',
+  '[role="menuitem"][aria-label*="attach" i]',
+  'button[title*="upload" i]',
+  'button[title*="attach" i]',
+];
+const DEFAULT_RESULT_WAIT_MS = 45_000;
+const DEFAULT_SETTLE_WAIT_MS = 20_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
 const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
 
@@ -175,6 +187,142 @@ const composerVisible = async (target: Target, reasonPrefix: string): Promise<bo
   return result.ok === true;
 };
 
+const openUploadSurface = async (target: Target, reasonPrefix: string): Promise<void> => {
+  await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const anyEl = el;
+          if (anyEl && typeof anyEl.disabled === 'boolean' && anyEl.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const clickFirst = (nodes) => {
+          for (const node of nodes) {
+            if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
+            node.click();
+            return true;
+          }
+          return false;
+        };
+
+        const selectors = ${JSON.stringify(UPLOAD_TRIGGER_SELECTORS)};
+        for (const selector of selectors) {
+          const nodes = Array.from(document.querySelectorAll(selector));
+          if (clickFirst(nodes)) return { clicked: true, via: selector };
+        }
+
+        const textTargets = Array.from(
+          document.querySelectorAll('button, [role="button"], [role="menuitem"]')
+        );
+        const matched = textTargets.filter(node => {
+          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return false;
+          const label = String(
+            node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || ''
+          ).toLowerCase();
+          if (!label) return false;
+          return /\b(upload|attach|file|files|photo|image|computer)\b/.test(label);
+        });
+        if (clickFirst(matched)) return { clicked: true, via: 'text_match' };
+
+        return { clicked: false };
+      })()`,
+      timeout: 8_000,
+    },
+    `${reasonPrefix}: open upload surface`,
+    10_000
+  ).catch(() => ({}) as Record<string, unknown>);
+};
+
+const discoverFileInputSelectors = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<string[]> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const esc = (value) => {
+          try {
+            return CSS.escape(String(value));
+          } catch {
+            return String(value).replace(/["\\]/g, '\\$&');
+          }
+        };
+        const selectors = [];
+        for (const node of Array.from(document.querySelectorAll('input[type="file"]'))) {
+          if (!(node instanceof HTMLInputElement)) continue;
+          if (node.id) selectors.push('#' + esc(node.id));
+          const name = node.getAttribute('name');
+          if (name) selectors.push('input[type="file"][name="' + esc(name) + '"]');
+          const testId = node.getAttribute('data-testid');
+          if (testId) selectors.push('input[type="file"][data-testid="' + esc(testId) + '"]');
+          if (node.closest('main')) selectors.push('main input[type="file"]');
+          if (node.closest('form')) selectors.push('form input[type="file"]');
+          selectors.push('input[type="file"]');
+        }
+        return { selectors: Array.from(new Set(selectors)) };
+      })()`,
+      timeout: 8_000,
+    },
+    `${reasonPrefix}: discover file inputs`,
+    10_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return Array.isArray(result.selectors)
+    ? result.selectors.filter(
+        (value): value is string => typeof value === 'string' && value.trim().length > 0
+      )
+    : [];
+};
+
+const trySelectSingleFile = async (
+  target: Target,
+  filePath: string,
+  reasonPrefix: string
+): Promise<boolean> => {
+  const deadline = Date.now() + 28_000;
+  for (let pass = 0; pass < 3 && Date.now() < deadline; pass += 1) {
+    if (pass > 0) {
+      await openUploadSurface(target, reasonPrefix);
+      await sleep(300);
+    }
+    const discovered = await discoverFileInputSelectors(target, reasonPrefix);
+    const selectors = Array.from(new Set([...discovered, ...FILE_SELECTORS]));
+    for (const selector of selectors) {
+      if (Date.now() >= deadline) break;
+      const remaining = deadline - Date.now();
+      const timeoutMs = Math.max(3_000, Math.min(8_000, remaining));
+      try {
+        await browserCall(
+          'select_file',
+          { ...toTargetArgs(target), selector, filePath },
+          `${reasonPrefix}: upload file`,
+          timeoutMs
+        );
+        return true;
+      } catch {
+        // Try next selector.
+      }
+    }
+  }
+  return false;
+};
+
 const uploadFiles = async (
   target: Target,
   filePaths: string[],
@@ -182,21 +330,7 @@ const uploadFiles = async (
 ): Promise<string[]> => {
   const uploaded: string[] = [];
   for (const filePath of filePaths) {
-    let selected = false;
-    for (const selector of FILE_SELECTORS) {
-      try {
-        await browserCall(
-          'select_file',
-          { ...toTargetArgs(target), selector, filePath },
-          `${reasonPrefix}: upload file`,
-          50_000
-        );
-        selected = true;
-        break;
-      } catch {
-        // Try next selector.
-      }
-    }
+    const selected = await trySelectSingleFile(target, filePath, reasonPrefix);
     if (selected) uploaded.push(filePath);
   }
   return uploaded;
@@ -230,17 +364,80 @@ const readAssistantAndUrls = async (
       ...toTargetArgs(target),
       code: String.raw`(() => {
         const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-        const assistantNodes = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], article, main'));
-        const response = normalize(assistantNodes.length ? assistantNodes[assistantNodes.length - 1].textContent : '');
+        const toAbsolute = (value) => {
+          const normalized = normalize(value);
+          if (!normalized) return '';
+          try {
+            return new URL(normalized, location.href).toString();
+          } catch {
+            return '';
+          }
+        };
+        const assistantNodes = Array.from(
+          document.querySelectorAll('[data-message-author-role="assistant"]')
+        );
+        const articleNodes = Array.from(document.querySelectorAll('article'));
+        const latestAssistant = assistantNodes.length
+          ? assistantNodes[assistantNodes.length - 1]
+          : articleNodes.length
+            ? articleNodes[articleNodes.length - 1]
+            : null;
+        const response = normalize(
+          latestAssistant?.textContent ||
+            document.querySelector('[data-message-author-role="assistant"]')?.textContent ||
+            document.querySelector('main')?.textContent ||
+            ''
+        );
         const urls = [];
-        for (const el of Array.from(document.querySelectorAll('a[href], img[src], source[src], video[src]'))) {
-          const href = el.getAttribute('href');
-          const src = el.getAttribute('src');
-          const value = normalize(href || src || '');
-          if (!value) continue;
-          if (/^https?:\/\//i.test(value)) urls.push(value);
+        const seen = new Set();
+        const pushUrl = (candidate) => {
+          const absolute = toAbsolute(candidate);
+          if (!absolute || !/^https?:\/\//i.test(absolute)) return;
+          if (seen.has(absolute)) return;
+          seen.add(absolute);
+          urls.push(absolute);
+        };
+        const selectors = [
+          'a[href]',
+          'img[src]',
+          'source[src]',
+          'video[src]',
+          '[data-url]',
+          '[data-src]',
+          '[data-href]',
+          '[data-download-url]',
+        ];
+        const collectFromRoot = (root) => {
+          if (!(root instanceof Element)) return;
+          for (const selector of selectors) {
+            const nodes = Array.from(root.querySelectorAll(selector));
+            for (const el of nodes) {
+              const element = el instanceof Element ? el : null;
+              if (!element) continue;
+              const idText = normalize(
+                (element.getAttribute('aria-label') || '') +
+                  ' ' +
+                  (element.getAttribute('alt') || '') +
+                  ' ' +
+                  (element.className || '')
+              ).toLowerCase();
+              if (/(^|\b)(avatar|profile)(\b|$)/.test(idText)) {
+                continue;
+              }
+              const attrs = ['href', 'src', 'data-url', 'data-src', 'data-href', 'data-download-url'];
+              for (const attr of attrs) {
+                const value = el.getAttribute?.(attr);
+                if (value) pushUrl(value);
+              }
+            }
+          }
+        };
+        collectFromRoot(latestAssistant);
+        collectFromRoot(latestAssistant?.closest?.('article'));
+        if (urls.length === 0) {
+          collectFromRoot(document.querySelector('main'));
         }
-        return { response, urls: Array.from(new Set(urls)).slice(0, 40) };
+        return { response, urls: urls.slice(0, 40) };
       })()`,
       timeout: 10_000,
     },
@@ -261,15 +458,51 @@ const readAssistantAndUrls = async (
   return { response, urls };
 };
 
-const mediaUrlScore = (url: string): number => {
+const CHATGPT_NOISE_MEDIA_RE =
+  /(cdn\.auth0\.com\/avatars\/|(^|[\/._-])(avatar|profile(?:[_-]?images?)?|gravatar|favicon|apple-touch-icon|badge)([\/._-]|$))/i;
+const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|mp4|mov|webm|m4v)(\?|$)/i;
+
+const isDeterministicChatGptMediaUrl = (url: string): boolean => {
   const normalized = url.toLowerCase();
-  let score = 0;
-  if (/openai|oaidalle|chatgpt|chat\.openai|cdn\.openai|openaiusercontent/.test(normalized))
-    score += 4;
-  if (/blob\.core\.windows\.net|azureedge|amazonaws|cloudfront/.test(normalized)) score += 2;
-  if (/image|png|jpg|jpeg|webp|gif|video|mp4|mov|webm/.test(normalized)) score += 2;
-  if (/download|attachment|file/.test(normalized)) score += 1;
-  return score;
+  if (CHATGPT_NOISE_MEDIA_RE.test(normalized)) return false;
+  if (/^https?:\/\/chatgpt\.com\/images\/?(?:\?.*)?$/i.test(normalized)) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathName = parsed.pathname.toLowerCase();
+    const pathAndQuery = `${pathName}${parsed.search.toLowerCase()}`;
+    if (
+      (host === 'chatgpt.com' || host.endsWith('.chatgpt.com')) &&
+      (pathName === '/' ||
+        pathName === '/images' ||
+        pathName === '/c' ||
+        pathName === '/gpts' ||
+        pathName === '/share')
+    ) {
+      return false;
+    }
+    if (
+      (host === 'chatgpt.com' || host.endsWith('.chatgpt.com')) &&
+      (/\/backend-api\/estuary\/content/.test(pathName) || /\/backend-api\/files\//.test(pathName))
+    ) {
+      return true;
+    }
+    if (host.endsWith('.oaiusercontent.com') || host.includes('openaiusercontent.com')) {
+      return true;
+    }
+    if (host.includes('oaidalleapiprodscus.blob.core.windows.net')) {
+      return true;
+    }
+    if (host.endsWith('.oaistatic.com') && MEDIA_EXT_RE.test(pathAndQuery)) {
+      return true;
+    }
+    if (/openai|oaiusercontent/.test(host) && MEDIA_EXT_RE.test(pathAndQuery)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 };
 
 const promptLikelyRequestsMedia = (prompt: string, hasInputFiles: boolean): boolean => {
@@ -297,20 +530,14 @@ const waitForAssistantAndUrls = async (
   while (Date.now() - startedAt < timeoutMs) {
     const current = await readAssistantAndUrls(target, reasonPrefix);
     latest = current;
-    const ranked = current.urls
-      .map(url => ({ url, score: mediaUrlScore(url) }))
-      .sort((a, b) => b.score - a.score);
-    if (ranked.length > 0 && ranked[0]?.score >= 3) {
-      return { response: current.response, urls: ranked.map(entry => entry.url) };
+    const mediaUrls = current.urls.filter(isDeterministicChatGptMediaUrl);
+    if (mediaUrls.length > 0) {
+      return { response: current.response, urls: mediaUrls };
     }
     await sleep(1_500);
   }
 
-  const fallbackRanked = latest.urls
-    .map(url => ({ url, score: mediaUrlScore(url) }))
-    .sort((a, b) => b.score - a.score)
-    .map(entry => entry.url);
-  return { response: latest.response, urls: fallbackRanked };
+  return { response: latest.response, urls: latest.urls.filter(isDeterministicChatGptMediaUrl) };
 };
 
 const isUsableDownloadStreamId = (value: unknown): value is string => {
@@ -329,8 +556,8 @@ const normalizePathCandidate = (value: unknown): string => {
   const raw = (locationMatch?.[1] || value).trim();
   if (!raw) return '';
   return raw
-    .replace(/^[`"'(]+/, '')
-    .replace(/[)`"',.;:]+$/, '')
+    .replace(/^[`"']+/, '')
+    .replace(/[`"',.;:]+$/, '')
     .trim();
 };
 
@@ -344,12 +571,19 @@ const extractDownloadPathFromText = (value: unknown): string => {
 };
 
 const extractDownloadPath = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
   const directCandidates = [
     meta.filePath,
     meta.savedPath,
     meta.downloadPath,
     meta.path,
     meta.file_path,
+    nestedMeta?.filePath,
+    nestedMeta?.savedPath,
+    nestedMeta?.downloadPath,
+    nestedMeta?.path,
+    nestedMeta?.file_path,
   ];
   for (const candidate of directCandidates) {
     const parsed = normalizePathCandidate(candidate);
@@ -374,11 +608,17 @@ const extractStreamIdFromText = (value: unknown): string => {
 };
 
 const resolveDownloadStreamId = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
   const directCandidates = [
     meta.downloadStreamId,
     meta.download_stream_id,
     meta.streamId,
     meta.stream_id,
+    nestedMeta?.downloadStreamId,
+    nestedMeta?.download_stream_id,
+    nestedMeta?.streamId,
+    nestedMeta?.stream_id,
   ];
   for (const candidate of directCandidates) {
     if (isUsableDownloadStreamId(candidate)) {
@@ -411,7 +651,11 @@ const waitForDownloadedFilePath = async (
       25_000
     ).catch(() => ({}) as Record<string, unknown>);
 
-    const status = toNonEmptyString(progress.status)?.toLowerCase() || '';
+    const nestedMeta =
+      progress._meta && typeof progress._meta === 'object'
+        ? (progress._meta as Record<string, unknown>)
+        : null;
+    const status = toNonEmptyString(progress.status ?? nestedMeta?.status)?.toLowerCase() || '';
     const pathCandidate = extractDownloadPath(progress);
     if (pathCandidate) {
       fallbackPath = pathCandidate;
@@ -426,6 +670,83 @@ const waitForDownloadedFilePath = async (
     await sleep(DOWNLOAD_POLL_INTERVAL_MS);
   }
   return fallbackPath && fs.existsSync(fallbackPath) ? fallbackPath : '';
+};
+
+const waitForLocalFile = async (filePath: string, timeoutMs = 8_000): Promise<string> => {
+  const candidate = toNonEmptyString(filePath) || '';
+  if (!candidate) return '';
+  if (fs.existsSync(candidate)) return candidate;
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    await sleep(250);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return '';
+};
+
+const clickDownloadControl = async (target: Target, reasonPrefix: string): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const anyEl = el;
+          if (anyEl && typeof anyEl.disabled === 'boolean' && anyEl.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const controls = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+        const preferred = controls.find((node) => {
+          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return false;
+          const label = String(
+            node.getAttribute('aria-label') ||
+              node.textContent ||
+              node.getAttribute('title') ||
+              ''
+          ).toLowerCase();
+          if (!label) return false;
+          if (/\b(stop|generating|loading|cancel)\b/.test(label)) return false;
+          return /\b(download|save image|save video|export)\b/.test(label);
+        });
+        if (preferred instanceof HTMLElement) {
+          preferred.click();
+          return { clicked: true };
+        }
+        return { clicked: false };
+      })()`,
+      timeout: 10_000,
+    },
+    `${reasonPrefix}: click download control`,
+    15_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return result.clicked === true;
+};
+
+const tryDownloadFromPageControls = async (
+  target: Target,
+  reasonPrefix: string,
+  timeoutMs: number
+): Promise<string[]> => {
+  const clicked = await clickDownloadControl(target, reasonPrefix);
+  if (!clicked) return [];
+  await sleep(1_500);
+  const rescanned = await readAssistantAndUrls(target, `${reasonPrefix}: post-download-scan`);
+  const mediaUrls = rescanned.urls.filter(isDeterministicChatGptMediaUrl);
+  if (mediaUrls.length === 0) return [];
+  return await downloadFirstUrls(target, mediaUrls, `${reasonPrefix}: post-download`, 1, timeoutMs);
 };
 
 const downloadFirstUrls = async (
@@ -449,14 +770,21 @@ const downloadFirstUrls = async (
         60_000
       );
       const directPath = extractDownloadPath(result);
-      if (directPath && fs.existsSync(directPath)) {
-        attachments.push(directPath);
+      const directReadyPath = directPath ? await waitForLocalFile(directPath, 8_000) : '';
+      if (directReadyPath) {
+        attachments.push(directReadyPath);
         continue;
       }
       const streamId = resolveDownloadStreamId(result);
       if (!streamId) continue;
-      const completedPath = await waitForDownloadedFilePath(target, streamId, reasonPrefix, timeoutMs);
-      if (completedPath && fs.existsSync(completedPath)) attachments.push(completedPath);
+      const completedPath = await waitForDownloadedFilePath(
+        target,
+        streamId,
+        reasonPrefix,
+        timeoutMs
+      );
+      const completedReadyPath = completedPath ? await waitForLocalFile(completedPath, 8_000) : '';
+      if (completedReadyPath) attachments.push(completedReadyPath);
     } catch {
       // best effort
     }
@@ -515,12 +843,12 @@ export const runSendMessageAction = async (
   const waitMsRaw = context.input.resultWaitMs;
   const waitMs =
     typeof waitMsRaw === 'number' && Number.isFinite(waitMsRaw)
-      ? Math.max(1_500, Math.min(180_000, Math.trunc(waitMsRaw)))
+      ? Math.max(1_500, Math.min(90_000, Math.trunc(waitMsRaw)))
       : uploaded.length > 0
-        ? 70_000
-        : 6_000;
+        ? DEFAULT_RESULT_WAIT_MS
+        : 5_000;
   let extracted = await waitForAssistantAndUrls(target, reasonPrefix, waitMs);
-  const mediaUrls = extracted.urls.filter(url => mediaUrlScore(url) >= 3);
+  const mediaUrls = extracted.urls.filter(isDeterministicChatGptMediaUrl);
   let attachments =
     mediaUrls.length > 0 ? await downloadFirstUrls(target, mediaUrls, reasonPrefix, 1) : [];
   const expectedMedia = promptLikelyRequestsMedia(prompt, uploaded.length > 0);
@@ -532,32 +860,42 @@ export const runSendMessageAction = async (
     const settleWaitMsRaw = context.input.mediaSettleWaitMs;
     const settleWaitMs =
       typeof settleWaitMsRaw === 'number' && Number.isFinite(settleWaitMsRaw)
-        ? Math.max(3_000, Math.min(90_000, Math.trunc(settleWaitMsRaw)))
+        ? Math.max(3_000, Math.min(60_000, Math.trunc(settleWaitMsRaw)))
         : uploaded.length > 0
-          ? 45_000
-          : 20_000;
+          ? DEFAULT_SETTLE_WAIT_MS
+          : 10_000;
     const settled = await waitForAssistantAndUrls(target, `${reasonPrefix}: settle`, settleWaitMs);
     if (settled.response) {
       extracted = settled;
     }
-    const settledMediaUrls = settled.urls.filter(url => mediaUrlScore(url) >= 3);
+    const settledMediaUrls = settled.urls.filter(isDeterministicChatGptMediaUrl);
     if (settledMediaUrls.length > 0) {
       attachments = await downloadFirstUrls(target, settledMediaUrls, reasonPrefix, 1);
     }
   }
 
   if (expectedMedia && attachments.length === 0) {
-    const pending = assistantTextLooksInProgress(extracted.response);
+    attachments = await tryDownloadFromPageControls(
+      target,
+      reasonPrefix,
+      DEFAULT_DOWNLOAD_TIMEOUT_MS
+    );
+  }
+
+  if (expectedMedia && attachments.length === 0) {
+    const pending =
+      assistantTextLooksInProgress(extracted.response) ||
+      (uploaded.length > 0 && !extracted.response);
     return {
       success: false,
       prompt,
       response:
         (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
         (pending
-          ? 'ChatGPT is still generating media; downloadable output is not ready yet.'
+          ? 'ChatGPT media is not ready yet.'
           : 'ChatGPT did not expose downloadable media for this request.'),
       attachments: [],
-      error: pending ? 'media_still_generating' : 'media_not_detected',
+      error: pending ? 'media_not_ready' : 'media_not_detected',
       ...(pending ? { pending: true } : {}),
       ...(extracted.response ? { assistantText: extracted.response } : {}),
       ...targetToResult(target),

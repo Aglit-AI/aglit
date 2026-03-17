@@ -43,11 +43,7 @@ describe('web tool runtime wrapper', () => {
 
     expect((result as any).windowId).toBeUndefined();
     expect(result.tabId).toBeUndefined();
-    expect(result.recoveryContextFile?.sessionPath).toContain(
-      'agents/root-agent/sessions/runtime-test-session/artifacts/web-tool-recovery/'
-    );
-    expect(typeof result.recoveryContextFile?.absolutePath).toBe('string');
-    expect(fs.existsSync(result.recoveryContextFile?.absolutePath || '')).toBe(true);
+    expect(result.recoveryContextFile).toBeUndefined();
   });
 
   it('preserves explicit tabId while dropping windowId', () => {

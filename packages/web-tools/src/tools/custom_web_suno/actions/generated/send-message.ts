@@ -14,6 +14,19 @@ const COMPOSER_SELECTORS = [
   '[role="textbox"]',
   'div[contenteditable="true"]',
 ];
+const PROMPT_COMPOSER_SELECTORS = [
+  'textarea[placeholder*="describe" i]',
+  'textarea[aria-label*="describe" i]',
+  'textarea[name*="description" i]',
+  'textarea[placeholder*="style" i]',
+  'textarea[aria-label*="style" i]',
+  'input[placeholder*="style" i]',
+  'input[aria-label*="style" i]',
+  'main [role="textbox"]',
+  'main div[contenteditable="true"]',
+  'main textarea',
+  'main input[type="text"]',
+];
 const FILE_SELECTORS = [
   'main input[type="file"][accept*="audio" i]',
   'main input[type="file"][accept*="video" i]',
@@ -28,8 +41,8 @@ const CREATE_BUTTON_SELECTORS = [
   'main button[data-testid*="create" i]',
 ];
 
-const DEFAULT_GENERATION_TIMEOUT_MS = 120_000;
-const DEFAULT_UPLOAD_GENERATION_TIMEOUT_MS = 180_000;
+const DEFAULT_GENERATION_TIMEOUT_MS = 90_000;
+const DEFAULT_UPLOAD_GENERATION_TIMEOUT_MS = 120_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
 const POLL_INTERVAL_MS = 1_500;
 const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
@@ -53,13 +66,7 @@ type ArgApplyState = {
   lyrics: 'set' | 'empty' | 'not_found';
   style: 'set' | 'empty' | 'not_found';
   title: 'set' | 'empty' | 'not_found';
-  instrumental:
-    | 'not_requested'
-    | 'on'
-    | 'off'
-    | 'requested_on'
-    | 'requested_off'
-    | 'not_found';
+  instrumental: 'not_requested' | 'on' | 'off' | 'requested_on' | 'requested_off' | 'not_found';
 };
 
 type SunoScanState = {
@@ -153,6 +160,31 @@ const parseSongArgs = (input: Record<string, unknown>): SongArgs => ({
   title: toNonEmptyString(input.title),
   instrumental: typeof input.instrumental === 'boolean' ? input.instrumental : undefined,
 });
+
+const looksLikeInstructionText = (value: string): boolean => {
+  const normalized = value.toLowerCase().trim();
+  if (!normalized) return false;
+  const instructionTerms =
+    /\b(create|generate|make|use|transform|style|vibe|genre|tempo|mood|no text|no logo|watermark|download|instrumental)\b/;
+  const newlineCount = (value.match(/\n/g) || []).length;
+  const punctuationDensity = (value.match(/[,.!?;:]/g) || []).length / Math.max(value.length, 1);
+  const likelyNaturalLyrics =
+    newlineCount >= 2 || (newlineCount >= 1 && value.length < 220) || punctuationDensity > 0.04;
+  return instructionTerms.test(normalized) && !likelyNaturalLyrics;
+};
+
+const normalizeSongArgs = (songArgs: SongArgs, prompt: string): SongArgs => {
+  const normalized: SongArgs = { ...songArgs };
+  const promptText = toNonEmptyString(prompt);
+  if (!normalized.style && promptText) {
+    normalized.style = promptText;
+  }
+  if (normalized.lyrics && !normalized.style && looksLikeInstructionText(normalized.lyrics)) {
+    normalized.style = normalized.lyrics;
+    normalized.lyrics = undefined;
+  }
+  return normalized;
+};
 
 const getAttachmentCandidate = (entry: unknown): unknown => {
   if (!entry || typeof entry !== 'object') return entry;
@@ -252,7 +284,7 @@ const uploadFiles = async (
           'select_file',
           { ...toTargetArgs(target), selector, filePath },
           `${reasonPrefix}: upload file`,
-          50_000
+          20_000
         );
         selected = true;
         break;
@@ -325,7 +357,6 @@ const applySongArgs = async (
               'textarea[name*="lyrics" i]',
               'textarea[placeholder*="lyrics" i]',
               'textarea[aria-label*="lyrics" i]',
-              'main textarea',
             ],
             args.lyrics
           )
@@ -466,7 +497,7 @@ const submitPrompt = async (
       ...toTargetArgs(target),
       code: String.raw`(() => {
         const prompt = ${JSON.stringify(prompt)};
-        const selectors = ${JSON.stringify(COMPOSER_SELECTORS)};
+        const selectors = ${JSON.stringify(PROMPT_COMPOSER_SELECTORS)};
         const visible = (el) => {
           try {
             const rect = el.getBoundingClientRect();
@@ -480,23 +511,82 @@ const submitPrompt = async (
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
         };
-        for (const selector of selectors) {
-          const nodes = Array.from(document.querySelectorAll(selector));
-          const editor = nodes.find((node) => node instanceof HTMLElement && visible(node));
-          if (!(editor instanceof HTMLElement)) continue;
+        const labelOf = (el) =>
+          String(
+            el.getAttribute('aria-label') ||
+              el.getAttribute('placeholder') ||
+              el.getAttribute('name') ||
+              el.getAttribute('id') ||
+              el.getAttribute('data-testid') ||
+              ''
+          ).toLowerCase();
+        const isLyricsOrTitle = (el) => {
+          const label = labelOf(el);
+          return /\b(lyrics?|title)\b/.test(label);
+        };
+        const isPromptLike = (el) => {
+          const label = labelOf(el);
+          return /\b(describe|description|style|prompt|what.*song|song.*sound)\b/.test(label);
+        };
+        const setEditor = (editor) => {
+          if (!(editor instanceof HTMLElement)) return false;
           editor.focus?.();
           if (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement) {
             editor.value = prompt;
             dispatchInput(editor);
-            return { typed: true };
+            return true;
           }
           if (editor.getAttribute('contenteditable') === 'true') {
             editor.textContent = prompt;
             dispatchInput(editor);
-            return { typed: true };
+            return true;
+          }
+          return false;
+        };
+
+        const explicitCandidates = [];
+        for (const selector of selectors) {
+          const nodes = Array.from(document.querySelectorAll(selector));
+          for (const node of nodes) {
+            if (!(node instanceof HTMLElement) || !visible(node) || isLyricsOrTitle(node)) continue;
+            const label = labelOf(node);
+            let score = 0;
+            if (isPromptLike(node)) score += 8;
+            if (/\b(describe|description|style)\b/.test(selector.toLowerCase())) score += 4;
+            if (!label) score += 1; // allow unlabeled composer controls in Suno UI variants
+            explicitCandidates.push({ node, score });
           }
         }
-        return { typed: false };
+        explicitCandidates.sort((a, b) => b.score - a.score);
+        const explicitBest = explicitCandidates.find(entry => entry.score >= 0)?.node;
+        if (setEditor(explicitBest)) {
+          return { typed: true, strategy: 'explicit_prompt_selectors' };
+        }
+
+        const fallbacks = Array.from(
+          document.querySelectorAll(
+            'textarea, input[type="text"], [role="textbox"], div[contenteditable="true"]'
+          )
+        )
+          .filter(
+            (node) => node instanceof HTMLElement && visible(node) && !isLyricsOrTitle(node)
+          )
+          .map((node) => {
+            const label = labelOf(node);
+            let score = 0;
+            if (isPromptLike(node)) score += 6;
+            if (/\b(message|input)\b/.test(label)) score += 2;
+            if (!label) score += 1;
+            return { node, score };
+          })
+          .sort((a, b) => b.score - a.score);
+
+        const best = fallbacks.find(entry => entry.score >= 0)?.node;
+        if (setEditor(best)) {
+          return { typed: true, strategy: 'scored_fallback' };
+        }
+
+        return { typed: false, strategy: 'none' };
       })()`,
       timeout: 12_000,
     },
@@ -509,17 +599,7 @@ const submitPrompt = async (
     (setPromptResult.result as Record<string, unknown>) ||
     setPromptResult;
   if (typedResult.typed !== true) {
-    await browserCall(
-      'type_text',
-      {
-        ...toTargetArgs(target),
-        text: prompt,
-        clear_before_type: false,
-        submit_command: false,
-      },
-      `${reasonPrefix}: type prompt`,
-      45_000
-    );
+    throw new Error('Could not locate a safe Suno style/description prompt field.');
   }
 
   let clicked = false;
@@ -793,7 +873,7 @@ const resolveAudioFromSongPages = async (
       },
       `${reasonPrefix}: open song page`,
       30_000
-    ).catch(() => ({} as Record<string, unknown>));
+    ).catch(() => ({}) as Record<string, unknown>);
     currentTarget = extractTarget(opened, currentTarget);
 
     const remaining = Math.max(5_000, timeoutMs - (Date.now() - started));
@@ -829,8 +909,8 @@ const normalizePathCandidate = (value: unknown): string => {
   const raw = (locationMatch?.[1] || value).trim();
   if (!raw) return '';
   return raw
-    .replace(/^[`"'(]+/, '')
-    .replace(/[)`"',.;:]+$/, '')
+    .replace(/^[`"']+/, '')
+    .replace(/[`"',.;:]+$/, '')
     .trim();
 };
 
@@ -844,12 +924,19 @@ const extractDownloadPathFromText = (value: unknown): string => {
 };
 
 const extractDownloadPath = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
   const directCandidates = [
     meta.filePath,
     meta.savedPath,
     meta.downloadPath,
     meta.path,
     meta.file_path,
+    nestedMeta?.filePath,
+    nestedMeta?.savedPath,
+    nestedMeta?.downloadPath,
+    nestedMeta?.path,
+    nestedMeta?.file_path,
   ];
   for (const candidate of directCandidates) {
     const parsed = normalizePathCandidate(candidate);
@@ -874,11 +961,17 @@ const extractStreamIdFromText = (value: unknown): string => {
 };
 
 const resolveDownloadStreamId = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
   const directCandidates = [
     meta.downloadStreamId,
     meta.download_stream_id,
     meta.streamId,
     meta.stream_id,
+    nestedMeta?.downloadStreamId,
+    nestedMeta?.download_stream_id,
+    nestedMeta?.streamId,
+    nestedMeta?.stream_id,
   ];
   for (const candidate of directCandidates) {
     if (isUsableDownloadStreamId(candidate)) {
@@ -911,7 +1004,11 @@ const waitForDownloadedFilePath = async (
       25_000
     ).catch(() => ({}) as Record<string, unknown>);
 
-    const status = toNonEmptyString(progress.status)?.toLowerCase() || '';
+    const nestedMeta =
+      progress._meta && typeof progress._meta === 'object'
+        ? (progress._meta as Record<string, unknown>)
+        : null;
+    const status = toNonEmptyString(progress.status ?? nestedMeta?.status)?.toLowerCase() || '';
     const pathCandidate = extractDownloadPath(progress);
     if (pathCandidate) {
       fallbackPath = pathCandidate;
@@ -926,6 +1023,100 @@ const waitForDownloadedFilePath = async (
     await sleep(DOWNLOAD_POLL_INTERVAL_MS);
   }
   return fallbackPath && fs.existsSync(fallbackPath) ? fallbackPath : '';
+};
+
+const clickDownloadControl = async (target: Target, reasonPrefix: string): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const anyEl = el;
+          if (anyEl && typeof anyEl.disabled === 'boolean' && anyEl.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const controls = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+        const preferred = controls.find((node) => {
+          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return false;
+          const label = String(
+            node.getAttribute('aria-label') ||
+              node.textContent ||
+              node.getAttribute('title') ||
+              ''
+          ).toLowerCase();
+          if (!label) return false;
+          if (/\b(stop|generating|loading|cancel)\b/.test(label)) return false;
+          return /\b(download|save|export)\b/.test(label);
+        });
+        if (preferred instanceof HTMLElement) {
+          preferred.click();
+          return { clicked: true };
+        }
+        return { clicked: false };
+      })()`,
+      timeout: 10_000,
+    },
+    `${reasonPrefix}: click download control`,
+    15_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return result.clicked === true;
+};
+
+const waitForLatestDownloadInContext = async (
+  target: Target,
+  reasonPrefix: string,
+  timeoutMs: number
+): Promise<string> => {
+  const started = Date.now();
+  let fallbackPath = '';
+  while (Date.now() - started < timeoutMs) {
+    const progress = await browserCall(
+      'check_download_progress',
+      { ...toTargetArgs(target) },
+      `${reasonPrefix}: latest download progress`,
+      25_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    const pathCandidate = extractDownloadPath(progress);
+    if (pathCandidate) {
+      fallbackPath = pathCandidate;
+      if (fs.existsSync(pathCandidate)) return pathCandidate;
+    }
+    const nestedMeta =
+      progress._meta && typeof progress._meta === 'object'
+        ? (progress._meta as Record<string, unknown>)
+        : null;
+    const status = toNonEmptyString(progress.status ?? nestedMeta?.status)?.toLowerCase() || '';
+    if (status === 'completed' || status === 'complete') {
+      return pathCandidate || fallbackPath;
+    }
+    await sleep(DOWNLOAD_POLL_INTERVAL_MS);
+  }
+  return fallbackPath && fs.existsSync(fallbackPath) ? fallbackPath : '';
+};
+
+const tryDownloadFromPageControls = async (
+  target: Target,
+  reasonPrefix: string,
+  timeoutMs: number
+): Promise<string[]> => {
+  const clicked = await clickDownloadControl(target, reasonPrefix);
+  if (!clicked) return [];
+  const downloaded = await waitForLatestDownloadInContext(target, reasonPrefix, timeoutMs);
+  return downloaded ? [downloaded] : [];
 };
 
 const downloadFirstUrls = async (
@@ -951,7 +1142,12 @@ const downloadFirstUrls = async (
       }
       const streamId = resolveDownloadStreamId(result);
       if (!streamId) continue;
-      const completedPath = await waitForDownloadedFilePath(target, streamId, reasonPrefix, timeoutMs);
+      const completedPath = await waitForDownloadedFilePath(
+        target,
+        streamId,
+        reasonPrefix,
+        timeoutMs
+      );
       if (completedPath && fs.existsSync(completedPath)) attachments.push(completedPath);
     } catch {
       // best effort
@@ -981,7 +1177,7 @@ export const runSendMessageAction = async (
   target = await ensureTab(target, BASE_URL, reasonPrefix);
 
   const prompt = parsePrompt(context.input);
-  const songArgs = parseSongArgs(context.input);
+  const songArgs = normalizeSongArgs(parseSongArgs(context.input), prompt);
   const filePaths = parseFileAssetPaths(context.input);
 
   const ready = await composerVisible(target, reasonPrefix);
@@ -1006,11 +1202,11 @@ export const runSendMessageAction = async (
 
   const argState = await applySongArgs(target, songArgs, reasonPrefix);
 
-  const resolvedPrompt =
-    prompt ||
-    (songArgs.style
-      ? `Generate one short song in this style: ${songArgs.style}`
-      : 'Generate one short high-quality song.');
+  const resolvedPrompt = songArgs.style
+    ? `Generate one short song in this style: ${songArgs.style}`
+    : prompt
+      ? `Generate one short song matching this direction: ${prompt}`
+      : 'Generate one short high-quality song.';
 
   try {
     await submitPrompt(target, resolvedPrompt, reasonPrefix);
@@ -1027,13 +1223,13 @@ export const runSendMessageAction = async (
   const generationTimeoutMs = parseBoundedMs(
     context.input.generationTimeoutMs,
     5_000,
-    900_000,
+    180_000,
     uploaded.length > 0 ? DEFAULT_UPLOAD_GENERATION_TIMEOUT_MS : DEFAULT_GENERATION_TIMEOUT_MS
   );
   const downloadResultTimeoutMs = parseBoundedMs(
     context.input.downloadResultTimeoutMs,
     5_000,
-    900_000,
+    90_000,
     DEFAULT_DOWNLOAD_TIMEOUT_MS
   );
 
@@ -1057,6 +1253,9 @@ export const runSendMessageAction = async (
     extracted.urls.length > 0
       ? await downloadFirstUrls(target, extracted.urls, reasonPrefix, 1, downloadResultTimeoutMs)
       : [];
+  if (attachments.length === 0) {
+    attachments = await tryDownloadFromPageControls(target, reasonPrefix, downloadResultTimeoutMs);
+  }
   if (attachments.length === 0 && extracted.songUrls.length > 0) {
     const resolved = await resolveAudioFromSongPages(
       target,

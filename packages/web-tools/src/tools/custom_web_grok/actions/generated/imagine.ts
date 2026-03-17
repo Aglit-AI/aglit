@@ -17,6 +17,8 @@ const FILE_SELECTORS = [
   'main input[type="file"][accept*="video" i]',
   'input[type="file"]',
 ];
+const DEFAULT_IMAGE_GENERATION_TIMEOUT_MS = 50_000;
+const DEFAULT_VIDEO_GENERATION_TIMEOUT_MS = 70_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
 const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
 
@@ -99,6 +101,16 @@ const parseImagineType = (input: Record<string, unknown>): 'image' | 'video' => 
   return /\b(video|clip|animate|animation|cinematic|motion|reel)\b/.test(prompt)
     ? 'video'
     : 'image';
+};
+
+const parseBoundedMs = (
+  value: unknown,
+  minMs: number,
+  maxMs: number,
+  fallbackMs: number
+): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallbackMs;
+  return Math.max(minMs, Math.min(maxMs, Math.trunc(value)));
 };
 
 const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
@@ -198,7 +210,7 @@ const uploadFiles = async (
           'select_file',
           { ...toTargetArgs(target), selector, filePath },
           `${reasonPrefix}: upload file`,
-          50_000
+          20_000
         );
         selected = true;
         break;
@@ -236,15 +248,89 @@ const readMediaUrls = async (target: Target, reasonPrefix: string): Promise<stri
       ...toTargetArgs(target),
       code: String.raw`(() => {
         const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+        const toAbsolute = (value) => {
+          const normalized = normalize(value);
+          if (!normalized) return '';
+          try {
+            return new URL(normalized, location.href).toString();
+          } catch {
+            return '';
+          }
+        };
         const urls = [];
-        for (const el of Array.from(document.querySelectorAll('a[href], img[src], source[src], video[src]'))) {
-          const href = el.getAttribute('href');
-          const src = el.getAttribute('src');
-          const value = normalize(href || src || '');
-          if (!value) continue;
-          if (/^https?:\/\//i.test(value)) urls.push(value);
+        const seen = new Set();
+        const pushUrl = (candidate) => {
+          const absolute = toAbsolute(candidate);
+          if (!absolute || !/^https?:\/\//i.test(absolute)) return;
+          if (seen.has(absolute)) return;
+          seen.add(absolute);
+          urls.push(absolute);
+        };
+        const messageNodes = Array.from(document.querySelectorAll('[data-testid="message"], article, main'));
+        const latestMessage = messageNodes.length
+          ? messageNodes[messageNodes.length - 1]
+          : document.querySelector('main');
+        const selectors = [
+          'a[href]',
+          'img[src]',
+          'source[src]',
+          'video[src]',
+          '[data-url]',
+          '[data-src]',
+          '[data-href]',
+          '[data-download-url]',
+        ];
+        const collectFromRoot = (root) => {
+          if (!(root instanceof Element)) return;
+          for (const selector of selectors) {
+            for (const el of Array.from(root.querySelectorAll(selector))) {
+              const idText = normalize(
+                (el.getAttribute('aria-label') || '') +
+                  ' ' +
+                  (el.getAttribute('alt') || '') +
+                  ' ' +
+                  (el.className || '')
+              ).toLowerCase();
+              if (/(^|\b)(avatar|profile)(\b|$)/.test(idText)) continue;
+              const attrs = ['href', 'src', 'data-url', 'data-src', 'data-href', 'data-download-url'];
+              for (const attr of attrs) {
+                const value = el.getAttribute?.(attr);
+                if (value) pushUrl(value);
+              }
+            }
+          }
+        };
+        collectFromRoot(latestMessage);
+        if (urls.length === 0) {
+          collectFromRoot(document.querySelector('main'));
         }
-        return { urls: Array.from(new Set(urls)).slice(0, 120) };
+        collectFromRoot(document);
+        const tokenize = (input) => {
+          const out = [];
+          let current = '';
+          const separators = new Set([' ', '\n', '\r', '\t', '"', '<', '>', '(', ')', '[', ']', '{', '}', ',']);
+          for (const ch of String(input || '')) {
+            if (separators.has(ch)) {
+              if (current) {
+                out.push(current);
+                current = '';
+              }
+            } else {
+              current += ch;
+            }
+          }
+          if (current) out.push(current);
+          return out;
+        };
+        for (const scriptEl of Array.from(document.querySelectorAll('script'))) {
+          const text = scriptEl.textContent || '';
+          for (const token of tokenize(text)) {
+            if (/^https?:\/\//i.test(token)) {
+              pushUrl(token);
+            }
+          }
+        }
+        return { urls: urls.slice(0, 120) };
       })()`,
       timeout: 10_000,
     },
@@ -263,23 +349,55 @@ const readMediaUrls = async (target: Target, reasonPrefix: string): Promise<stri
     : [];
 };
 
-const NOISE_URL_RE = /(profile-picture|avatar|favicon|logo|badge|icon)/i;
+const NOISE_URL_RE =
+  /(^|[\/._-])(profile(?:[_-]?images?)?|profile-picture|avatar|favicon|apple-touch-icon|logo|badge|gravatar)([\/._-]|$)/i;
 const VIDEO_URL_RE =
   /(\.mp4(\?|$)|\.webm(\?|$)|\.mov(\?|$)|\.m3u8(\?|$)|[\/_-]video([\/_.-]|$)|\/clips?\/|\/videos?\/)/i;
 const IMAGE_URL_RE = /(\.png(\?|$)|\.jpe?g(\?|$)|\.gif(\?|$)|\.webp(\?|$)|preview-image)/i;
 
-const mediaUrlScore = (url: string, imagineType: 'image' | 'video'): number => {
-  if (NOISE_URL_RE.test(url)) return -100;
-  const isVideo = VIDEO_URL_RE.test(url);
-  const isImage = IMAGE_URL_RE.test(url);
-  if (imagineType === 'video') {
-    if (isVideo) return 100;
-    if (isImage) return 5;
-    return 0;
+const isDeterministicGrokMediaUrl = (url: string, imagineType: 'image' | 'video'): boolean => {
+  const normalized = url.toLowerCase();
+  if (NOISE_URL_RE.test(normalized)) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathAndQuery = `${parsed.pathname.toLowerCase()}${parsed.search.toLowerCase()}`;
+    if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com') {
+      return false;
+    }
+    const isVideo = VIDEO_URL_RE.test(pathAndQuery) || host === 'video.twimg.com';
+    const isImage =
+      IMAGE_URL_RE.test(pathAndQuery) ||
+      (host.endsWith('.twimg.com') && /\/media\//.test(pathAndQuery));
+
+    if (host === 'video.twimg.com' || host.endsWith('.video.twimg.com')) {
+      return imagineType === 'video' ? isVideo : isImage || isVideo;
+    }
+    if (host === 'pbs.twimg.com' || host.endsWith('.twimg.com')) {
+      if (!isVideo && !isImage) return false;
+      return imagineType === 'video' ? isVideo : isImage || isVideo;
+    }
+    if (host === 'grok.com' || host.endsWith('.grok.com')) {
+      if (
+        !/\/(download|media|files|attachments|cdn-cgi\/image|api\/|assets\/|imagine)/.test(
+          pathAndQuery
+        )
+      ) {
+        return false;
+      }
+      const explicitFormat = /format=(png|jpg|jpeg|webp|gif|mp4|webm|mov|m3u8)/.test(pathAndQuery);
+      if (!isVideo && !isImage && !explicitFormat) return false;
+      return imagineType === 'video'
+        ? isVideo || /format=(mp4|webm|mov|m3u8)/.test(pathAndQuery)
+        : isImage || isVideo || explicitFormat;
+    }
+    if (imagineType === 'video' && isVideo) {
+      return true;
+    }
+  } catch {
+    return false;
   }
-  if (isImage) return 90;
-  if (isVideo) return 20;
-  return 10;
+  return false;
 };
 
 const waitForMediaUrls = async (
@@ -289,29 +407,20 @@ const waitForMediaUrls = async (
   timeoutMs: number
 ): Promise<string[]> => {
   const started = Date.now();
-  let bestImageFallback: string[] = [];
   while (Date.now() - started < timeoutMs) {
     const urls = await readMediaUrls(target, reasonPrefix);
-    const ranked = urls
-      .map(url => ({ url, score: mediaUrlScore(url, imagineType) }))
-      .filter(entry => entry.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .map(entry => entry.url);
-    if (ranked.length > 0) {
+    const mediaUrls = urls.filter(url => isDeterministicGrokMediaUrl(url, imagineType));
+    if (mediaUrls.length > 0) {
       if (imagineType === 'video') {
-        const videos = ranked.filter(url => VIDEO_URL_RE.test(url));
+        const videos = mediaUrls.filter(url => VIDEO_URL_RE.test(url));
         if (videos.length > 0) return videos;
-        if (bestImageFallback.length === 0) {
-          bestImageFallback = ranked.filter(url => IMAGE_URL_RE.test(url)).slice(0, 3);
-        }
       } else {
-        return ranked;
+        return mediaUrls;
       }
     }
     await sleep(1200);
   }
-  // For video requests, returning image-only URLs causes false-positive "success".
-  return imagineType === 'video' ? [] : bestImageFallback;
+  return [];
 };
 
 const isUsableDownloadStreamId = (value: unknown): value is string => {
@@ -330,8 +439,8 @@ const normalizePathCandidate = (value: unknown): string => {
   const raw = (locationMatch?.[1] || value).trim();
   if (!raw) return '';
   return raw
-    .replace(/^[`"'(]+/, '')
-    .replace(/[)`"',.;:]+$/, '')
+    .replace(/^[`"']+/, '')
+    .replace(/[`"',.;:]+$/, '')
     .trim();
 };
 
@@ -345,12 +454,19 @@ const extractDownloadPathFromText = (value: unknown): string => {
 };
 
 const extractDownloadPath = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
   const directCandidates = [
     meta.filePath,
     meta.savedPath,
     meta.downloadPath,
     meta.path,
     meta.file_path,
+    nestedMeta?.filePath,
+    nestedMeta?.savedPath,
+    nestedMeta?.downloadPath,
+    nestedMeta?.path,
+    nestedMeta?.file_path,
   ];
   for (const candidate of directCandidates) {
     const parsed = normalizePathCandidate(candidate);
@@ -375,11 +491,17 @@ const extractStreamIdFromText = (value: unknown): string => {
 };
 
 const resolveDownloadStreamId = (meta: Record<string, unknown>): string => {
+  const nestedMeta =
+    meta._meta && typeof meta._meta === 'object' ? (meta._meta as Record<string, unknown>) : null;
   const directCandidates = [
     meta.downloadStreamId,
     meta.download_stream_id,
     meta.streamId,
     meta.stream_id,
+    nestedMeta?.downloadStreamId,
+    nestedMeta?.download_stream_id,
+    nestedMeta?.streamId,
+    nestedMeta?.stream_id,
   ];
   for (const candidate of directCandidates) {
     if (isUsableDownloadStreamId(candidate)) {
@@ -412,7 +534,11 @@ const waitForDownloadedFilePath = async (
       25_000
     ).catch(() => ({}) as Record<string, unknown>);
 
-    const status = toNonEmptyString(progress.status)?.toLowerCase() || '';
+    const nestedMeta =
+      progress._meta && typeof progress._meta === 'object'
+        ? (progress._meta as Record<string, unknown>)
+        : null;
+    const status = toNonEmptyString(progress.status ?? nestedMeta?.status)?.toLowerCase() || '';
     const pathCandidate = extractDownloadPath(progress);
     if (pathCandidate) {
       fallbackPath = pathCandidate;
@@ -427,6 +553,72 @@ const waitForDownloadedFilePath = async (
     await sleep(DOWNLOAD_POLL_INTERVAL_MS);
   }
   return fallbackPath && fs.existsSync(fallbackPath) ? fallbackPath : '';
+};
+
+const clickDownloadControl = async (target: Target, reasonPrefix: string): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const anyEl = el;
+          if (anyEl && typeof anyEl.disabled === 'boolean' && anyEl.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const controls = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+        const preferred = controls.find((node) => {
+          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return false;
+          const label = String(
+            node.getAttribute('aria-label') ||
+              node.textContent ||
+              node.getAttribute('title') ||
+              ''
+          ).toLowerCase();
+          if (!label) return false;
+          if (/\b(stop|generating|loading|cancel)\b/.test(label)) return false;
+          return /\b(download|save|export)\b/.test(label);
+        });
+        if (preferred instanceof HTMLElement) {
+          preferred.click();
+          return { clicked: true };
+        }
+        return { clicked: false };
+      })()`,
+      timeout: 10_000,
+    },
+    `${reasonPrefix}: click download control`,
+    15_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return result.clicked === true;
+};
+
+const tryDownloadFromPageControls = async (
+  target: Target,
+  reasonPrefix: string,
+  imagineType: 'image' | 'video',
+  timeoutMs: number
+): Promise<string[]> => {
+  const clicked = await clickDownloadControl(target, reasonPrefix);
+  if (!clicked) return [];
+  await sleep(1_500);
+  const rescanned = await readMediaUrls(target, `${reasonPrefix}: post-download-scan`);
+  const mediaUrls = rescanned.filter(url => isDeterministicGrokMediaUrl(url, imagineType));
+  if (mediaUrls.length === 0) return [];
+  return await downloadFirstUrls(target, mediaUrls, `${reasonPrefix}: post-download`, 1, timeoutMs);
 };
 
 const downloadFirstUrls = async (
@@ -452,7 +644,12 @@ const downloadFirstUrls = async (
       }
       const streamId = resolveDownloadStreamId(result);
       if (!streamId) continue;
-      const completedPath = await waitForDownloadedFilePath(target, streamId, reasonPrefix, timeoutMs);
+      const completedPath = await waitForDownloadedFilePath(
+        target,
+        streamId,
+        reasonPrefix,
+        timeoutMs
+      );
       if (completedPath && fs.existsSync(completedPath)) attachments.push(completedPath);
     } catch {
       // best effort
@@ -536,13 +733,33 @@ export const runImagineAction = async (
   });
 
   await submitPrompt(target, imaginePrompt, reasonPrefix);
-  const urls = await waitForMediaUrls(
-    target,
-    reasonPrefix,
-    imagineType,
-    uploaded.length > 0 ? 140_000 : 110_000
+  const generationTimeoutMs = parseBoundedMs(
+    context.input.generationTimeoutMs,
+    10_000,
+    120_000,
+    imagineType === 'video'
+      ? DEFAULT_VIDEO_GENERATION_TIMEOUT_MS
+      : DEFAULT_IMAGE_GENERATION_TIMEOUT_MS
   );
-  const attachments = urls.length > 0 ? await downloadFirstUrls(target, urls, reasonPrefix, 1) : [];
+  const downloadTimeoutMs = parseBoundedMs(
+    context.input.downloadResultTimeoutMs,
+    5_000,
+    90_000,
+    DEFAULT_DOWNLOAD_TIMEOUT_MS
+  );
+  const urls = await waitForMediaUrls(target, reasonPrefix, imagineType, generationTimeoutMs);
+  let attachments =
+    urls.length > 0
+      ? await downloadFirstUrls(target, urls, reasonPrefix, 1, downloadTimeoutMs)
+      : [];
+  if (attachments.length === 0) {
+    attachments = await tryDownloadFromPageControls(
+      target,
+      reasonPrefix,
+      imagineType,
+      downloadTimeoutMs
+    );
+  }
   if (attachments.length === 0) {
     return {
       success: false,
