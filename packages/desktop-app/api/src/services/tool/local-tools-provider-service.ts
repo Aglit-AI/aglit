@@ -366,7 +366,13 @@ const normalizeCustomPreviewField = (value: unknown): CustomPreviewField | null 
   if (!name || !type) {
     return null;
   }
-  if (type !== 'text' && type !== 'markdown' && type !== 'value' && type !== 'json' && type !== 'asset') {
+  if (
+    type !== 'text' &&
+    type !== 'markdown' &&
+    type !== 'value' &&
+    type !== 'json' &&
+    type !== 'asset'
+  ) {
     return null;
   }
   if (!Object.prototype.hasOwnProperty.call(record, 'value')) {
@@ -478,7 +484,13 @@ const normalizeCustomPreviewPresentationObject = (
   if (!name || !type) {
     return null;
   }
-  if (type !== 'text' && type !== 'markdown' && type !== 'value' && type !== 'json' && type !== 'asset') {
+  if (
+    type !== 'text' &&
+    type !== 'markdown' &&
+    type !== 'value' &&
+    type !== 'json' &&
+    type !== 'asset'
+  ) {
     return null;
   }
   if (!Object.prototype.hasOwnProperty.call(record, 'value')) {
@@ -488,7 +500,10 @@ const normalizeCustomPreviewPresentationObject = (
   const label = toOptionalString(record.label) ?? undefined;
   const assetKindRaw = toOptionalString(record.assetKind)?.toLowerCase();
   const assetKind =
-    assetKindRaw === 'image' || assetKindRaw === 'file' || assetKindRaw === 'audio' || assetKindRaw === 'video'
+    assetKindRaw === 'image' ||
+    assetKindRaw === 'file' ||
+    assetKindRaw === 'audio' ||
+    assetKindRaw === 'video'
       ? assetKindRaw
       : undefined;
   if (type === 'asset' && !assetKind) {
@@ -618,9 +633,7 @@ interface ActionToolMetadata {
   propertiesByAction?: Record<string, string[]>;
 }
 
-const normalizePropertiesByActionMap = (
-  value: unknown
-): Record<string, string[]> | undefined => {
+const normalizePropertiesByActionMap = (value: unknown): Record<string, string[]> | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined;
   }
@@ -631,30 +644,29 @@ const normalizePropertiesByActionMap = (
     if (!action) {
       continue;
     }
-    const names =
-      Array.isArray(rawValue)
-        ? rawValue
-            .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
-            .filter(Boolean)
-        : rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
-          ? (() => {
-              const properties =
-                (rawValue as { properties?: unknown }).properties &&
-                typeof (rawValue as { properties?: unknown }).properties === 'object' &&
-                !Array.isArray((rawValue as { properties?: unknown }).properties)
-                  ? ((rawValue as { properties: Record<string, unknown> }).properties as Record<
-                      string,
-                      unknown
-                    >)
-                  : null;
-              if (!properties) {
-                return [];
-              }
-              return Object.keys(properties)
-                .map(name => name.trim())
-                .filter(Boolean);
-            })()
-          : [];
+    const names = Array.isArray(rawValue)
+      ? rawValue
+          .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
+          .filter(Boolean)
+      : rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+        ? (() => {
+            const properties =
+              (rawValue as { properties?: unknown }).properties &&
+              typeof (rawValue as { properties?: unknown }).properties === 'object' &&
+              !Array.isArray((rawValue as { properties?: unknown }).properties)
+                ? ((rawValue as { properties: Record<string, unknown> }).properties as Record<
+                    string,
+                    unknown
+                  >)
+                : null;
+            if (!properties) {
+              return [];
+            }
+            return Object.keys(properties)
+              .map(name => name.trim())
+              .filter(Boolean);
+          })()
+        : [];
     const deduped = Array.from(new Set(names));
     if (deduped.length === 0) {
       continue;
@@ -882,7 +894,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return null;
   }
 
-  private resolveActionToolDescriptorPathForRoot(toolsRoot: string, toolDir: string): string | null {
+  private resolveActionToolDescriptorPathForRoot(
+    toolsRoot: string,
+    toolDir: string
+  ): string | null {
     return (
       this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir) ||
       this.resolveActionToolContractPathForRoot(toolsRoot, toolDir)
@@ -969,7 +984,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const searchRoots = Array.from(new Set(this.actionToolsRoots));
     for (const root of searchRoots) {
-      const candidate = this.resolveActionToolPreviewModulePathForDirectory(path.join(root, normalized));
+      const candidate = this.resolveActionToolPreviewModulePathForDirectory(
+        path.join(root, normalized)
+      );
       if (candidate) {
         return candidate;
       }
@@ -994,7 +1011,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return null;
     }
 
-    const previewModulePath = this.resolveActionToolPreviewModulePathForDirectory(actionToolDirectory);
+    const previewModulePath =
+      this.resolveActionToolPreviewModulePathForDirectory(actionToolDirectory);
     const resolvedPreviewModulePath =
       previewModulePath ?? this.resolveActionToolPreviewModulePathByToolId(toolId);
     if (!resolvedPreviewModulePath) {
@@ -1057,8 +1075,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const previewInput = extractCustomPreviewInput(args);
       previewDebugLog('Calling getPreviewPresentation', {
         toolId,
-        action:
-          typeof previewInput.action === 'string' ? previewInput.action : '(missing)',
+        action: typeof previewInput.action === 'string' ? previewInput.action : '(missing)',
         keys: Object.keys(previewInput).slice(0, 20),
       });
       const presentationResult = await previewFactory(previewInput);
@@ -1097,7 +1114,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     contractPath: string
   ): ActionToolMetadata | null {
     try {
-      const contractRaw = JSON.parse(fs.readFileSync(contractPath, 'utf-8')) as Record<string, unknown>;
+      const contractRaw = JSON.parse(fs.readFileSync(contractPath, 'utf-8')) as Record<
+        string,
+        unknown
+      >;
       const specPath = this.resolveActionToolSpecPathForDirectory(toolDirectory);
       const specRaw = specPath
         ? (JSON.parse(fs.readFileSync(specPath, 'utf-8')) as Record<string, unknown>)
@@ -1117,14 +1137,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         contractRaw.outputSchema && typeof contractRaw.outputSchema === 'object'
           ? (contractRaw.outputSchema as ExtendedJSONSchema)
           : ensureObjectSchema(undefined);
-      const propertiesByAction = normalizePropertiesByActionMap(
-        contractRaw.inputSchemasByAction
-      );
+      const propertiesByAction = normalizePropertiesByActionMap(contractRaw.inputSchemasByAction);
 
       const categories = Array.isArray(specRaw['x-tool-categories'])
-        ? specRaw['x-tool-categories']
-            .map((entry: unknown) => String(entry).trim())
-            .filter(Boolean)
+        ? specRaw['x-tool-categories'].map((entry: unknown) => String(entry).trim()).filter(Boolean)
         : ['Web'];
 
       const autoExecuteRaw = specRaw['x_aglit_ai_autoexecute'];
@@ -1132,9 +1148,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         typeof autoExecuteRaw === 'boolean'
           ? autoExecuteRaw
           : Array.isArray(autoExecuteRaw)
-            ? autoExecuteRaw
-                .map((entry: unknown) => String(entry).trim())
-                .filter(Boolean)
+            ? autoExecuteRaw.map((entry: unknown) => String(entry).trim()).filter(Boolean)
             : undefined;
 
       const entryPoint = fs.existsSync(path.join(toolDirectory, 'main.ts')) ? 'main.ts' : 'main.js';
@@ -1184,7 +1198,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
                       (entry as Record<string, unknown>).fixedInputs &&
                       typeof (entry as Record<string, unknown>).fixedInputs === 'object' &&
                       !Array.isArray((entry as Record<string, unknown>).fixedInputs)
-                        ? ((entry as Record<string, unknown>).fixedInputs as Record<string, unknown>)
+                        ? ((entry as Record<string, unknown>).fixedInputs as Record<
+                            string,
+                            unknown
+                          >)
                         : undefined;
                     return fixedInputs ? { utterance, fixedInputs } : { utterance };
                   }
@@ -1231,9 +1248,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       try {
         const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) as ActionToolMetadata;
         metadata.inputSchema = ensureCustomWebActionRequiredSchema(toolId, metadata.inputSchema);
-        metadata.propertiesByAction = normalizePropertiesByActionMap(
-          metadata.propertiesByAction
-        );
+        metadata.propertiesByAction = normalizePropertiesByActionMap(metadata.propertiesByAction);
         return { metadata, sourcePath: metadataPath };
       } catch (error) {
         console.warn(`[ACTION-TOOLS] Failed to parse metadata for ${toolId}:`, error);
@@ -1916,9 +1931,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ...(typeof metadata.oauthProviderId === 'string' && metadata.oauthProviderId.trim()
           ? { oauthProviderId: metadata.oauthProviderId.trim() }
           : {}),
-        ...(metadata.propertiesByAction
-          ? { propertiesByAction: metadata.propertiesByAction }
-          : {}),
+        ...(metadata.propertiesByAction ? { propertiesByAction: metadata.propertiesByAction } : {}),
         appId: metadata.appId,
         appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
         website: metadata.website,
@@ -2198,7 +2211,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       previewSources.length === 1 ? previewSources[0] : null;
     if (!explicitPreview) {
       await this.refreshActionToolsCacheIfStale();
-      explicitPreview = await this.buildActionToolPresentationPreview(normalizedToolName, topLevelArgs);
+      explicitPreview = await this.buildActionToolPresentationPreview(
+        normalizedToolName,
+        topLevelArgs
+      );
     }
     if (!explicitPreview) {
       previewDebugLog('No preview generated', {
@@ -2498,12 +2514,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           const DEFAULT_CUSTOM_TOOL_TIMEOUT_MS = 300000; // 5 minutes
           const MIN_CUSTOM_TOOL_TIMEOUT_MS = 60000; // 1 minute (align with TerminalService default)
           const isMeshyTool = execution.name === 'custom_web_meshy_ai';
-          const isSunoOrGrokTool =
-            execution.name === 'custom_web_suno' || execution.name === 'custom_web_grok';
+          const isMediaWebGenTool =
+            execution.name === 'custom_web_suno' ||
+            execution.name === 'custom_web_grok' ||
+            execution.name === 'custom_web_chatgpt';
           // Some web-automation tools legitimately need longer (generation queues, large downloads).
           // Keep this tightly scoped: longer timeouts increase the cost of stuck scripts.
-          const MAX_CUSTOM_TOOL_TIMEOUT_MS =
-            isMeshyTool || isSunoOrGrokTool ? 12 * 60 * 1000 : 600000; // 12 min for media-heavy tools, else 10 min
+          const MAX_CUSTOM_TOOL_TIMEOUT_MS = isMeshyTool
+            ? 12 * 60 * 1000
+            : isMediaWebGenTool
+              ? 6 * 60 * 1000
+              : 600000; // 6 min cap for web media generators, else 10 min
 
           const parseTimeout = (value: unknown): number | null => {
             if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
@@ -2546,11 +2567,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
                 })()
               : null;
 
-          const defaultForTool =
-            isMeshyTool
-              ? 4 * 60 * 1000
-              : isSunoOrGrokTool
-                ? 8 * 60 * 1000
+          const defaultForTool = isMeshyTool
+            ? 4 * 60 * 1000
+            : isMediaWebGenTool
+              ? 3 * 60 * 1000
               : DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
           const resolved = explicit ?? meshyDerived ?? defaultForTool;
           return Math.max(
@@ -2563,7 +2583,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const result = await TerminalService.executeCommand(command, executionOptions);
       const primaryOutput = result.output || result.error || 'Command executed with no output';
       const timeoutMs =
-        typeof executionOptions.timeoutMs === 'number' && Number.isFinite(executionOptions.timeoutMs)
+        typeof executionOptions.timeoutMs === 'number' &&
+        Number.isFinite(executionOptions.timeoutMs)
           ? executionOptions.timeoutMs
           : undefined;
       const likelyTimedOut =
@@ -2585,8 +2606,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           args?.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
             ? (args.payload as Record<string, unknown>)
             : undefined;
-        const tabId = toOptionalIdentifierString(args?.tabId) ?? toOptionalIdentifierString(payload?.tabId);
-        const windowId = toOptionalIdentifierString(args?.windowId) ?? toOptionalIdentifierString(payload?.windowId);
+        const tabId =
+          toOptionalIdentifierString(args?.tabId) ?? toOptionalIdentifierString(payload?.tabId);
+        const windowId =
+          toOptionalIdentifierString(args?.windowId) ??
+          toOptionalIdentifierString(payload?.windowId);
         const action = toOptionalString(args?.action) ?? toOptionalString(payload?.action);
         const targetHint = tabId
           ? `tabId="${tabId}"`
@@ -2605,7 +2629,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         result.exitCode !== 0 ? parseSuccessfulToolPayload(primaryOutput) : null;
       const recoveredFromNonZeroExit = successfulPayload !== null;
 
-      let toolResult: CallToolResult = {
+      const toolResult: CallToolResult = {
         content: [
           {
             type: 'text',
@@ -2779,9 +2803,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return deduped.join(path.delimiter);
   }
 
-  private resolveOAuthAccessTokenForTool(toolId: string):
-    | { providerId: string; accessToken: string }
-    | undefined {
+  private resolveOAuthAccessTokenForTool(
+    toolId: string
+  ): { providerId: string; accessToken: string } | undefined {
     const oauthProviderId = this.getOAuthProviderIdForTool(toolId);
     if (!oauthProviderId) {
       return undefined;

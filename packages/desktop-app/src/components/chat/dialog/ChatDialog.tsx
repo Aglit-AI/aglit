@@ -4460,6 +4460,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setStickyPendingApproval(null);
         setDismissedApprovalId(null);
       },
+      onApprovalResolved: (toolExecutionId, options) => {
+        acknowledgeApprovalResolution(toolExecutionId, {
+          sessionId: options?.sessionId ?? null,
+        });
+      },
     });
   const handleAutoApproveToggle = useCallback(
     async (enabled: boolean, source = 'unknown') => {
@@ -4484,11 +4489,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [trackChatInteraction]
   );
-  useEscapeToClose(
-    autopilotConfirmOpen,
-    () => handleAutopilotConfirmClose(false),
-    100016
-  );
+  useEscapeToClose(autopilotConfirmOpen, () => handleAutopilotConfirmClose(false), 100016);
 
   const handleTtsVolumeChange = useCallback(
     (value: number) => {
@@ -4603,7 +4604,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       console.log('[ChatDialog] Treating typed message as tool rejection', {
         sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
         approvalId: pendingApproval.id,
-        approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.presentation?.resolvedToolId,
+        approvalTool:
+          pendingApproval.tool?.name ?? pendingApproval.tool?.presentation?.resolvedToolId,
       });
       const followUpText = trimmedMessage;
       setMessage('');
@@ -6658,11 +6660,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
     const isBrowserTabPreview = Boolean(
       normalizedToolId.startsWith('p1_browser') &&
-        (stream?.tabId ||
-          stream?.tabName ||
-          (toolMeta as Record<string, unknown> | undefined)?.tabId ||
-          (toolMeta as Record<string, unknown> | undefined)?.targetTabId ||
-          (toolMeta as Record<string, unknown> | undefined)?.tabName)
+      (stream?.tabId ||
+        stream?.tabName ||
+        (toolMeta as Record<string, unknown> | undefined)?.tabId ||
+        (toolMeta as Record<string, unknown> | undefined)?.targetTabId ||
+        (toolMeta as Record<string, unknown> | undefined)?.tabName)
     );
     const websiteLabel =
       trimLabel((toolMeta as Record<string, unknown> | undefined)?.displayName) ??
@@ -6683,7 +6685,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               const primary =
                 websiteLabel && websiteLabel.toLowerCase() !== 'browser'
                   ? websiteLabel
-                  : trimLabel(stream.appName) ?? 'Browser';
+                  : (trimLabel(stream.appName) ?? 'Browser');
               if (tabTitle && tabTitle.toLowerCase() !== primary.toLowerCase()) {
                 return `${primary}\n${tabTitle}`;
               }
@@ -6782,7 +6784,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       typeof effectivePendingApproval.sessionId === 'string' &&
       effectivePendingApproval.sessionId.trim().length > 0
         ? effectivePendingApproval.sessionId.trim()
-        : typeof pendingMetadata?.sessionId === 'string' && pendingMetadata.sessionId.trim().length > 0
+        : typeof pendingMetadata?.sessionId === 'string' &&
+            pendingMetadata.sessionId.trim().length > 0
           ? pendingMetadata.sessionId.trim()
           : null;
     const toolName = toolId;
@@ -6793,7 +6796,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
         displayName: schemaDisplayName ?? 'Tool',
         actionLabel:
-          typeof pendingMetadata?.actionLabel === 'string' ? pendingMetadata.actionLabel : undefined,
+          typeof pendingMetadata?.actionLabel === 'string'
+            ? pendingMetadata.actionLabel
+            : undefined,
         appIcon: effectivePendingApproval?.appIcon,
         appId: effectivePendingApproval?.appId,
       });
@@ -6855,7 +6860,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             const approvalData = effectivePendingApproval;
             trackChatInteraction('chat_tool_approved', {
               approval_id: approvalId,
-              tool_name: approvalData.tool?.name ?? approvalData.tool?.presentation?.resolvedToolId ?? undefined,
+              tool_name:
+                approvalData.tool?.name ??
+                approvalData.tool?.presentation?.resolvedToolId ??
+                undefined,
             });
             // Close dialog immediately to prevent race conditions when new approvals arrive
             handleCloseApprovalDialog();
@@ -6871,7 +6879,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             const approvalData = effectivePendingApproval;
             trackChatInteraction('chat_tool_rejected', {
               approval_id: approvalData.id,
-              tool_name: approvalData.tool?.name ?? approvalData.tool?.presentation?.resolvedToolId ?? undefined,
+              tool_name:
+                approvalData.tool?.name ??
+                approvalData.tool?.presentation?.resolvedToolId ??
+                undefined,
             });
             handleCloseApprovalDialog();
             void requestToolRejection(approvalData.id, {

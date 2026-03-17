@@ -6,10 +6,26 @@ jest.mock('../../../analytics', () => ({
   },
 }));
 
+jest.mock('../../../hooks/internal/sessionEventsManager', () => ({
+  sessionEventsManager: {
+    registerSessionHandler: jest.fn(),
+    unregisterSessionHandler: jest.fn(),
+    addSessionEvent: jest.fn(),
+    getSessionEvents: jest.fn(() => []),
+    clearSessionEvents: jest.fn(),
+  },
+}));
+
+jest.mock('../../../utils/debugFlags', () => ({
+  ENABLE_SESSION_DEBUG_LOGS: false,
+  sessionDebugLog: jest.fn(),
+}));
+
 const {
   isTransientCapacityMessage,
   isTerminalCapacityMessage,
   resolveCompletionApprovalStatus,
+  isPendingApprovalExecution,
   hasAssistantThoughtAfterLastUser,
   isConversationHistoryFullyHydrated,
   getUnprocessedSessionEventStartIndex,
@@ -80,6 +96,40 @@ describe('resolveCompletionApprovalStatus', () => {
         isError: true,
       })
     ).toBe('approved');
+  });
+});
+
+describe('isPendingApprovalExecution', () => {
+  const buildExecution = (overrides = {}) => ({
+    id: 'tool-1',
+    toolName: 'custom_web_chatgpt',
+    arguments: {},
+    result: null,
+    isError: false,
+    timestamp: new Date(),
+    filePath: '',
+    metadata: {},
+    ...overrides,
+  });
+
+  it('does not treat resolved top-level approval as pending even if metadata is stale', () => {
+    const execution = buildExecution({
+      approvalStatus: 'approved',
+      metadata: {
+        approvalStatus: 'pending',
+      },
+    });
+    expect(isPendingApprovalExecution(execution)).toBe(false);
+  });
+
+  it('treats execution as pending when only metadata reports pending', () => {
+    const execution = buildExecution({
+      approvalStatus: undefined,
+      metadata: {
+        approvalStatus: 'pending',
+      },
+    });
+    expect(isPendingApprovalExecution(execution)).toBe(true);
   });
 });
 

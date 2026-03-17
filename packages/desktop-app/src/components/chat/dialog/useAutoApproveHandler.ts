@@ -15,6 +15,7 @@ interface AutoApproveHandlerOptions {
   pendingToolApproval?: SessionPausedAction | null;
   requireApproval?: (reason: string) => Promise<boolean>;
   onClearPendingApproval?: () => void;
+  onApprovalResolved?: (toolExecutionId: string, options?: { sessionId?: string | null }) => void;
 }
 
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
@@ -29,6 +30,7 @@ export const useAutoApproveHandler = ({
   pendingToolApproval,
   requireApproval,
   onClearPendingApproval,
+  onApprovalResolved,
 }: AutoApproveHandlerOptions) => {
   const approveVisiblePendingTool = useCallback(
     async (targetSessionId: string | null): Promise<boolean> => {
@@ -59,10 +61,11 @@ export const useAutoApproveHandler = ({
       }
 
       useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
+      onApprovalResolved?.(pendingToolApproval.id, { sessionId: targetSessionId });
       onClearPendingApproval?.();
       return true;
     },
-    [agentId, onClearPendingApproval, pendingToolApproval]
+    [agentId, onApprovalResolved, onClearPendingApproval, pendingToolApproval]
   );
 
   const handleAutoApproveChange = useCallback(

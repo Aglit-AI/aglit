@@ -67,6 +67,25 @@ describe('resolveToolApprovalSignal', () => {
     expect(signal?.isPendingApproval).toBe(false);
   });
 
+  it('does not infer pending from approval request metadata without explicit pending state', () => {
+    const signal = resolveToolApprovalSignal({
+      id: 'child-2',
+      toolName: 'custom_web_chatgpt',
+      requiresApproval: true,
+      metadata: {
+        requiresApproval: true,
+        x_aglit_ai_approval_request: 'Approve send message',
+      },
+      arguments: {
+        action: 'send_message',
+      },
+    });
+
+    expect(signal).not.toBeNull();
+    expect(signal?.hasApprovalRequest).toBe(true);
+    expect(signal?.isPendingApproval).toBe(false);
+  });
+
   it('marks pending when approvalStatus is explicitly pending', () => {
     const signal = resolveToolApprovalSignal({
       id: 'pending-1',
@@ -82,5 +101,42 @@ describe('resolveToolApprovalSignal', () => {
 
     expect(signal).not.toBeNull();
     expect(signal?.isPendingApproval).toBe(true);
+  });
+
+  it('does not mark execute_tools child calls as pending approval', () => {
+    const signal = resolveToolApprovalSignal({
+      id: 'child-pending-1',
+      toolName: 'custom_web_chatgpt',
+      requiresApproval: true,
+      metadata: {
+        approvalStatus: 'pending',
+        requiresApproval: true,
+        executeToolsParentExecutionId: 'wrapper-1',
+      },
+      arguments: {
+        action: 'send_message',
+      },
+    });
+
+    expect(signal).not.toBeNull();
+    expect(signal?.requiresApproval).toBe(false);
+    expect(signal?.isPendingApproval).toBe(false);
+  });
+
+  it('does not mark execute_tools child calls as pending approval when parentExecutionId is used', () => {
+    const signal = resolveToolApprovalSignal({
+      id: 'child-pending-2',
+      toolName: 'custom_web_grok',
+      metadata: {
+        pendingApproval: true,
+        parentExecutionId: 'wrapper-2',
+      },
+      arguments: {
+        action: 'imagine',
+      },
+    });
+
+    expect(signal).not.toBeNull();
+    expect(signal?.isPendingApproval).toBe(false);
   });
 });

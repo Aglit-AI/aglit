@@ -1,5 +1,9 @@
 /* eslint-disable max-lines */
-import { ActiveSessionSnapshot, createToolPresentation, SessionPausedAction } from '@aglit-ai/types';
+import {
+  ActiveSessionSnapshot,
+  createToolPresentation,
+  SessionPausedAction,
+} from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
@@ -36,6 +40,68 @@ const debugWarn = (...args: unknown[]): void => {
   if (isRemoteSessionDebugLoggingEnabled) {
     console.warn(...args);
   }
+};
+
+const toNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const normalizeApprovalStatus = (value: unknown): string | null => {
+  const normalized = toNonEmptyString(value);
+  return normalized ? normalized.toLowerCase() : null;
+};
+
+const resolveIsPendingToolApproval = ({
+  toolArgs,
+  toolMeta,
+}: {
+  toolArgs: Record<string, any> | null | undefined;
+  toolMeta: Record<string, any> | null | undefined;
+}): boolean => {
+  const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
+  const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
+  if (isUserInitiated) {
+    return false;
+  }
+
+  const executeToolsParentExecutionId =
+    toNonEmptyString(toolMeta?.executeToolsParentExecutionId) ??
+    toNonEmptyString(toolMeta?.parentExecutionId);
+  const isExecuteToolsChildCall =
+    executeToolsParentExecutionId !== null || toolMeta?.executeToolsChildCall === true;
+  if (isExecuteToolsChildCall) {
+    return false;
+  }
+
+  const approvalStatus = normalizeApprovalStatus(toolMeta?.approvalStatus);
+  if (approvalStatus === 'pending' || approvalStatus === 'awaiting_approval') {
+    return true;
+  }
+  if (
+    approvalStatus === 'approved' ||
+    approvalStatus === 'rejected' ||
+    approvalStatus === 'not_required'
+  ) {
+    return false;
+  }
+
+  if (toolMeta?.pendingApproval === true || toolMeta?.isPendingApproval === true) {
+    return true;
+  }
+
+  const requiresApproval =
+    toolMeta?.requiresApproval === true || toolMeta?.requiresApprovalConfigured === true;
+  // Back-compat for older events that omitted explicit pending status.
+  // Pending approvals are emitted with `isExecuting: false`; active child tool starts are true.
+  if (requiresApproval && toolMeta?.isExecuting === false) {
+    return true;
+  }
+
+  return false;
 };
 
 /**
@@ -1012,15 +1078,10 @@ class SSESubscriptionManager {
           const isHiddenFromConversation =
             toolMeta?.hiddenFromConversation === true ||
             toolMeta?.hidden_from_conversation === true;
-          const approvalStatus =
-            typeof toolMeta?.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
-          const requiresApproval =
-            (toolMeta?.requiresApprovalConfigured as boolean) === true ||
-            (toolMeta?.requiresApproval as boolean) === true;
-          const isPendingApproval =
-            !isUserInitiated &&
-            (approvalStatus === 'pending' ||
-              (requiresApproval && approvalStatus !== 'approved' && approvalStatus !== 'rejected'));
+          const isPendingApproval = resolveIsPendingToolApproval({
+            toolArgs,
+            toolMeta,
+          });
           const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
           const isRequestClarification =
             toolName === 'p1_system' && toolAction === 'request_clarification';
@@ -1040,25 +1101,16 @@ class SSESubscriptionManager {
           const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
           const { toolData, toolArgs, toolMeta, toolName, executionId } =
             resolvedToolData ?? resolveToolData(toolPayload);
-          const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
-          const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
-          const approvalStatus =
-            typeof toolMeta?.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
-          const requiresApproval =
-            (toolMeta?.requiresApprovalConfigured as boolean) === true ||
-            (toolMeta?.requiresApproval as boolean) === true;
-          const isPendingApproval =
-            !isUserInitiated &&
-            (approvalStatus === 'pending' ||
-              (requiresApproval && approvalStatus !== 'approved' && approvalStatus !== 'rejected'));
+          const isPendingApproval = resolveIsPendingToolApproval({
+            toolArgs,
+            toolMeta,
+          });
           if (isPendingApproval) {
             session.hasPendingApproval = true;
             session.messageStreamActive = false;
             if (executionId) {
               const resolvedToolName =
-                typeof toolName === 'string' && toolName.trim().length > 0
-                  ? toolName
-                  : 'tool';
+                typeof toolName === 'string' && toolName.trim().length > 0 ? toolName : 'tool';
               const displayNameCandidate =
                 (typeof toolData?.displayName === 'string' && toolData.displayName.trim()) ||
                 (typeof toolMeta?.displayName === 'string' && toolMeta.displayName.trim()) ||
@@ -1069,7 +1121,8 @@ class SSESubscriptionManager {
                 resolvedToolName;
               const appIconCandidate =
                 typeof toolMeta?.appIcon === 'string' ? toolMeta.appIcon : undefined;
-              const appIdCandidate = typeof toolMeta?.appId === 'string' ? toolMeta.appId : undefined;
+              const appIdCandidate =
+                typeof toolMeta?.appId === 'string' ? toolMeta.appId : undefined;
               const actionLabelCandidate =
                 typeof toolMeta?.actionLabel === 'string' ? toolMeta.actionLabel : undefined;
               const reasonCandidate =

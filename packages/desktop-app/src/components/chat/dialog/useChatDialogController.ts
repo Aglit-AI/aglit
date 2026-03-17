@@ -970,13 +970,21 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
   return execution;
 };
 
-const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => {
-  if (execution.approvalStatus === 'pending') {
+export const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => {
+  const normalizedExecutionStatus = normalizeApprovalStatus(execution.approvalStatus);
+  if (normalizedExecutionStatus && normalizedExecutionStatus !== 'pending') {
+    return false;
+  }
+  if (normalizedExecutionStatus === 'pending') {
     return true;
   }
   const metadataStatus =
     typeof execution.metadata?.approvalStatus === 'string' ? execution.metadata.approvalStatus : '';
-  if (metadataStatus === 'pending') {
+  const normalizedMetadataStatus = normalizeApprovalStatus(metadataStatus);
+  if (normalizedMetadataStatus && normalizedMetadataStatus !== 'pending') {
+    return false;
+  }
+  if (normalizedMetadataStatus === 'pending') {
     return true;
   }
   if (isPlaceholderResult(execution.result)) {
@@ -991,18 +999,26 @@ const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => 
       ? (resultRecord._meta as Record<string, unknown>)
       : null;
   const resultMetaApprovalStatus =
-    typeof resultMeta?.approvalStatus === 'string' ? resultMeta.approvalStatus.toLowerCase() : '';
-  if (resultMetaApprovalStatus === 'pending') {
+    typeof resultMeta?.approvalStatus === 'string' ? resultMeta.approvalStatus : null;
+  const normalizedResultMetaApprovalStatus = normalizeApprovalStatus(resultMetaApprovalStatus);
+  if (normalizedResultMetaApprovalStatus && normalizedResultMetaApprovalStatus !== 'pending') {
+    return false;
+  }
+  if (normalizedResultMetaApprovalStatus === 'pending') {
     return true;
   }
   const resultMetaStatus =
     resultMeta && resultMeta.result && typeof resultMeta.result === 'object'
       ? (resultMeta.result as Record<string, unknown>).status
       : null;
-  if (typeof resultMetaStatus === 'string' && resultMetaStatus.toLowerCase() === 'pending_approval') {
+  if (
+    typeof resultMetaStatus === 'string' &&
+    resultMetaStatus.toLowerCase() === 'pending_approval'
+  ) {
     return true;
   }
-  const resultStatus = typeof resultRecord?.status === 'string' ? resultRecord.status.toLowerCase() : '';
+  const resultStatus =
+    typeof resultRecord?.status === 'string' ? resultRecord.status.toLowerCase() : '';
   return resultStatus === 'pending_approval' || resultMeta?.approvalRequired === true;
 };
 
@@ -1014,7 +1030,8 @@ const isExecuteToolsWrapper = (
   const normalizedTool = normalizeToolIdentifier(toolNameOrId ?? '');
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
   const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
-  const resultRecord = result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+  const resultRecord =
+    result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
   const resultMeta =
     resultRecord?._meta && typeof resultRecord._meta === 'object'
       ? (resultRecord._meta as Record<string, unknown>)
@@ -1027,7 +1044,10 @@ const isExecuteToolsWrapper = (
     (Array.isArray(resultMetaResult?.childTools) && resultMetaResult.childTools.length > 0) ||
     (Array.isArray(resultRecord?.childTools) && resultRecord.childTools.length > 0) ||
     (Array.isArray(resultRecord?.results) && resultRecord.results.length > 0);
-  if (normalizedTool === 'system_execute_tools_internal' || normalizedTool === 'p1_system_execute_tools') {
+  if (
+    normalizedTool === 'system_execute_tools_internal' ||
+    normalizedTool === 'p1_system_execute_tools'
+  ) {
     return action === 'execute_tools' || hasNestedTools || hasResultChildren;
   }
   if (normalizedTool === 'p1_system' || normalizedTool.startsWith('p1_system_')) {
@@ -1058,10 +1078,7 @@ const isExecuteToolsPendingApproval = (
     pendingApproval.tool.arguments && typeof pendingApproval.tool.arguments === 'object'
       ? (pendingApproval.tool.arguments as Record<string, unknown>)
       : null;
-  return isExecuteToolsWrapper(
-    presentationResolvedToolId ?? pendingApproval.tool.name,
-    args
-  );
+  return isExecuteToolsWrapper(presentationResolvedToolId ?? pendingApproval.tool.name, args);
 };
 
 const isExecuteToolsPendingExecution = (execution: ToolExecutionRecord): boolean => {
@@ -1140,7 +1157,7 @@ const buildExecuteToolsPendingArguments = (
           ? record.toolName.trim()
           : typeof record.name === 'string' && record.name.trim().length > 0
             ? record.name.trim()
-          : null;
+            : null;
       if (!childToolName) {
         return null;
       }
@@ -1149,7 +1166,7 @@ const buildExecuteToolsPendingArguments = (
           ? record.toolExecutionId.trim()
           : typeof record.callId === 'string' && record.callId.trim().length > 0
             ? record.callId.trim()
-          : null;
+            : null;
       return {
         toolName: childToolName,
         toolExecutionId: childToolExecutionId,
@@ -1189,7 +1206,7 @@ const buildExecuteToolsPendingArguments = (
     ? [...(baseArgs.calls as Array<Record<string, unknown>>)]
     : Array.isArray(baseArgs.tools)
       ? [...(baseArgs.tools as Array<Record<string, unknown>>)]
-    : [];
+      : [];
   const mergedCount = Math.max(existingCalls.length, resultChildren.length);
   const mergedCalls = Array.from({ length: mergedCount }, (_, index) => {
     const child = resultChildren[index] ?? null;
@@ -1202,7 +1219,7 @@ const buildExecuteToolsPendingArguments = (
         ? { ...(existing.arguments as Record<string, unknown>) }
         : existing.parameters && typeof existing.parameters === 'object'
           ? { ...(existing.parameters as Record<string, unknown>) }
-        : {};
+          : {};
 
     const hasTopLevelApproval =
       typeof existing.x_aglit_ai_approval_request === 'string' &&
@@ -1225,41 +1242,28 @@ const buildExecuteToolsPendingArguments = (
           ? existing.name.trim()
           : typeof existing.toolName === 'string' && existing.toolName.trim().length > 0
             ? existing.toolName.trim()
-          : child.toolName) ?? child.toolName,
+            : child.toolName) ?? child.toolName,
       ...(child.toolExecutionId &&
-      !(
-        typeof existing.callId === 'string' && existing.callId.trim().length > 0
-      )
+      !(typeof existing.callId === 'string' && existing.callId.trim().length > 0)
         ? { callId: child.toolExecutionId }
         : {}),
       ...(child.displayName &&
-      !(
-        typeof existing.displayName === 'string' && existing.displayName.trim().length > 0
-      )
+      !(typeof existing.displayName === 'string' && existing.displayName.trim().length > 0)
         ? { displayName: child.displayName }
         : {}),
       ...(child.resolvedToolId &&
-      !(
-        typeof existing.resolvedToolId === 'string' && existing.resolvedToolId.trim().length > 0
-      )
+      !(typeof existing.resolvedToolId === 'string' && existing.resolvedToolId.trim().length > 0)
         ? { resolvedToolId: child.resolvedToolId }
         : {}),
       ...(child.actionLabel &&
-      !(
-        typeof existing.actionLabel === 'string' && existing.actionLabel.trim().length > 0
-      )
+      !(typeof existing.actionLabel === 'string' && existing.actionLabel.trim().length > 0)
         ? { actionLabel: child.actionLabel }
         : {}),
       ...(child.appIcon &&
-      !(
-        typeof existing.appIcon === 'string' && existing.appIcon.trim().length > 0
-      )
+      !(typeof existing.appIcon === 'string' && existing.appIcon.trim().length > 0)
         ? { appIcon: child.appIcon }
         : {}),
-      ...(child.appId &&
-      !(
-        typeof existing.appId === 'string' && existing.appId.trim().length > 0
-      )
+      ...(child.appId && !(typeof existing.appId === 'string' && existing.appId.trim().length > 0)
         ? { appId: child.appId }
         : {}),
       ...(child.approvalRequest && !hasTopLevelApproval && !hasArgumentsApproval
@@ -1312,7 +1316,8 @@ const buildPausedActionFromPendingExecution = ({
       : null) ??
     'tool';
   const displayName =
-    (typeof rawPresentation?.displayName === 'string' && rawPresentation.displayName.trim().length > 0
+    (typeof rawPresentation?.displayName === 'string' &&
+    rawPresentation.displayName.trim().length > 0
       ? rawPresentation.displayName.trim()
       : null) ??
     (typeof metadata.displayName === 'string' && metadata.displayName.trim().length > 0
@@ -2355,9 +2360,7 @@ const buildConversationFromEvents = (
           (payload.metadata?.toolId as string) ||
           toolName,
         displayName:
-          (payload.displayName as string) ||
-          (payload.metadata?.displayName as string) ||
-          toolName,
+          (payload.displayName as string) || (payload.metadata?.displayName as string) || toolName,
         actionLabel: payload.metadata?.actionLabel,
         appIcon: payload.metadata?.appIcon,
         appId: payload.metadata?.appId,
@@ -3845,11 +3848,7 @@ export function useChatDialogController({
   ]);
 
   useEffect(() => {
-    if (
-      !storeActiveSession?.isStreaming ||
-      hasPendingApprovalSignal ||
-      isStoppedSession
-    ) {
+    if (!storeActiveSession?.isStreaming || hasPendingApprovalSignal || isStoppedSession) {
       return;
     }
     const interval = window.setInterval(() => {
@@ -3861,11 +3860,7 @@ export function useChatDialogController({
   }, [hasPendingApprovalSignal, isStoppedSession, storeActiveSession?.isStreaming]);
 
   useEffect(() => {
-    if (
-      !storeSessionKey ||
-      !storeActiveSession?.isStreaming ||
-      hasPendingApprovalSignal
-    ) {
+    if (!storeSessionKey || !storeActiveSession?.isStreaming || hasPendingApprovalSignal) {
       return;
     }
     const streamingLastActivity =
@@ -7052,7 +7047,8 @@ export function useChatDialogController({
             prev[targetSessionId] ?? defaultHistoryPaginationState()
           ),
         }));
-        sharedConversationAdoptionSignatureRef.current[targetSessionId] = sharedConversationSignature;
+        sharedConversationAdoptionSignatureRef.current[targetSessionId] =
+          sharedConversationSignature;
       } else {
         logRecentChatDebug('shared snapshot unchanged; skipping re-adopt', {
           targetSessionId,
@@ -8383,9 +8379,7 @@ export function useChatDialogController({
         const isRequestClarification =
           isSystemTool && normalizedSystemAction === 'request_clarification';
         const executeToolsParentExecutionId = resolveExecuteToolsParentExecutionId(
-          toolMeta && typeof toolMeta === 'object'
-            ? (toolMeta as Record<string, unknown>)
-            : null
+          toolMeta && typeof toolMeta === 'object' ? (toolMeta as Record<string, unknown>) : null
         );
         const hasResolvedExecuteToolsParentApproval = Boolean(
           executeToolsParentExecutionId && wasResolvedApproval(executeToolsParentExecutionId)
@@ -8487,7 +8481,11 @@ export function useChatDialogController({
               sessionEndedRef.current = false;
             }
             setPendingToolApproval(prev => {
-              if (prev && prev.id === pendingApproval.id && prev.status === pendingApproval.status) {
+              if (
+                prev &&
+                prev.id === pendingApproval.id &&
+                prev.status === pendingApproval.status
+              ) {
                 return prev;
               }
               const previousIsExecuteToolsWrapper = isExecuteToolsPendingApproval(prev);
@@ -8759,7 +8757,8 @@ export function useChatDialogController({
           const nextPresentation = createToolPresentation({
             toolName: toolNameWithFallback,
             resolvedToolId: resolvedToolId || priorPresentation?.resolvedToolId,
-            displayName: displayNameWithFallback || priorPresentation?.displayName || toolNameWithFallback,
+            displayName:
+              displayNameWithFallback || priorPresentation?.displayName || toolNameWithFallback,
             actionLabel:
               (typeof metadata.actionLabel === 'string' ? metadata.actionLabel : undefined) ??
               priorPresentation?.actionLabel,
@@ -8973,8 +8972,9 @@ export function useChatDialogController({
             resolvedToolId: resolvedToolId || baseRecord.presentation.resolvedToolId,
             displayName: resolvedDisplayName || baseRecord.presentation.displayName,
             actionLabel:
-              (typeof mergedMetadata.actionLabel === 'string' ? mergedMetadata.actionLabel : undefined) ??
-              baseRecord.presentation.actionLabel,
+              (typeof mergedMetadata.actionLabel === 'string'
+                ? mergedMetadata.actionLabel
+                : undefined) ?? baseRecord.presentation.actionLabel,
             appIcon:
               (typeof mergedMetadata.appIcon === 'string' ? mergedMetadata.appIcon : undefined) ??
               baseRecord.presentation.appIcon,
@@ -8988,6 +8988,9 @@ export function useChatDialogController({
             previousApprovalStatus: baseRecord.approvalStatus ?? null,
             isError: nextIsError,
           });
+          if (nextApprovalStatus) {
+            mergedMetadata.approvalStatus = nextApprovalStatus;
+          }
           const nextToolStatus =
             nextApprovalStatus === 'pending' && !nextIsError ? ('pending' as const) : undefined;
 

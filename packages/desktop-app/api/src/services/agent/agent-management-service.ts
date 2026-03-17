@@ -475,7 +475,9 @@ const getGenericActionPresentation = (
   return null;
 };
 
-const getCodeActionPresentation = (args: Record<string, any>): ToolActionPresentationOverride | null => {
+const getCodeActionPresentation = (
+  args: Record<string, any>
+): ToolActionPresentationOverride | null => {
   const action = normalizeOptionalString(args.action)?.toLowerCase();
   if (action && action !== 'launch' && action !== 'run' && action !== 'start') {
     return null;
@@ -996,8 +998,8 @@ const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
 const GEMINI_MIN_TOOL_DURATION_MS = 2_000;
 const GEMINI_PRO_STATUS_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS = 8_000;
-const DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 120_000;
-const MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 180_000;
+const DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 75_000;
+const MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 105_000;
 
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
@@ -4210,12 +4212,11 @@ try {
       // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API).
       // Special-case execute_tools wrappers: when a chat session has an active provider,
       // enforce desktop approvals even if upstream metadata omitted the opt-in bit.
-      const forceDesktopApprovalsForExecuteTools =
-        this.isExecuteToolsWrapperAction({
-          toolName,
-          resolvedToolId: tool.id || tool.name || toolName,
-          args,
-        });
+      const forceDesktopApprovalsForExecuteTools = this.isExecuteToolsWrapperAction({
+        toolName,
+        resolvedToolId: tool.id || tool.name || toolName,
+        args,
+      });
       const enableDesktopApprovals =
         this.useDesktopApprovals(_meta) || forceDesktopApprovalsForExecuteTools;
       const toolApprovalMode = this.systemSettingsService
@@ -4230,17 +4231,10 @@ try {
       // Check both static agent config AND dynamic args for approval requirement
       const staticRequiresApproval = autoApproveSessionScopedFileRead
         ? false
-        : this.toolRequiresApproval(
-            agentConfig,
-            tool,
-            toolName,
-            toolApprovalMode,
-            args,
-            {
-              agentId,
-              requestSessionId,
-            }
-          );
+        : this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, args, {
+            agentId,
+            requestSessionId,
+          });
       const operation = this.getToolOperation(args)?.toLowerCase();
       const neverRequiresApproval =
         autoApproveSessionScopedFileRead ||
@@ -4581,9 +4575,9 @@ try {
               ? 'session_auto_approve'
               : executeToolsChildCall
                 ? 'execute_tools_child_call'
-              : !enableDesktopApprovals
-                ? 'desktop_disabled'
-                : null;
+                : !enableDesktopApprovals
+                  ? 'desktop_disabled'
+                  : null;
 
       const pauseState = requestSessionId ? getSessionPauseState(requestSessionId) : null;
       // Only block tools when the user explicitly stopped the session (clicked stop button),
@@ -4946,7 +4940,13 @@ try {
         };
 
         if (sessionPath) {
-          await this.logPendingApproval(agentId, toolName, argsWithPreview, pendingEntry, sessionPath);
+          await this.logPendingApproval(
+            agentId,
+            toolName,
+            argsWithPreview,
+            pendingEntry,
+            sessionPath
+          );
         }
 
         this.toolApprovalService.registerPendingApproval(pendingEntry);
@@ -7052,7 +7052,9 @@ try {
       override as Partial<AgentToolContext> | undefined,
       defaultOverride as Partial<AgentToolContext> | undefined
     );
-    const normalizedToolId = normalizeToolIdentifier(requestedToolName || tool.id || tool.name || '');
+    const normalizedToolId = normalizeToolIdentifier(
+      requestedToolName || tool.id || tool.name || ''
+    );
     return applyAlwaysAllowedActionsForTool(normalizedToolId, allowedActions);
   }
 
@@ -7160,7 +7162,14 @@ try {
     args: Record<string, any>;
     includePreview?: boolean;
   }): Promise<Record<string, any>> {
-    const { agentId, sessionId, agentConfig, toolApprovalMode, args, includePreview = true } = params;
+    const {
+      agentId,
+      sessionId,
+      agentConfig,
+      toolApprovalMode,
+      args,
+      includePreview = true,
+    } = params;
     const rawCalls = Array.isArray(args.calls) ? args.calls : null;
     if (!rawCalls || rawCalls.length === 0) {
       return args;
@@ -7213,12 +7222,10 @@ try {
             normalizeOptionalString(childTool?.name) ??
             normalizeOptionalString(childTool?.id) ??
             effectiveToolName;
-          childDisplayName =
-            normalizeOptionalString(childTool?.displayName) ?? childResolvedToolId;
+          childDisplayName = normalizeOptionalString(childTool?.displayName) ?? childResolvedToolId;
           childWebsite = normalizeOptionalString(childTool?.website);
           childAppIcon =
-            normalizeOptionalString(childTool?.appIcon) ??
-            resolveWebsiteFaviconUrl(childWebsite);
+            normalizeOptionalString(childTool?.appIcon) ?? resolveWebsiteFaviconUrl(childWebsite);
         } catch {
           childTool = null;
           childResolvedToolId = effectiveToolName;
@@ -7310,13 +7317,20 @@ try {
               )
             );
             let previewMeta: Record<string, unknown> | null = null;
-            customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:preview-candidates', {
-              effectiveToolName,
-              childResolvedToolId,
-              previewToolCandidates,
-            });
+            customToolPreviewDebugLog(
+              'enrichExecuteToolsBatchPreviewArgs child:preview-candidates',
+              {
+                effectiveToolName,
+                childResolvedToolId,
+                previewToolCandidates,
+              }
+            );
             for (const previewToolId of previewToolCandidates) {
-              previewMeta = await toolsProvider.getToolPreview(previewToolId, childArguments, sessionId);
+              previewMeta = await toolsProvider.getToolPreview(
+                previewToolId,
+                childArguments,
+                sessionId
+              );
               if (previewMeta) {
                 customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:preview-hit', {
                   effectiveToolName,
@@ -7449,7 +7463,11 @@ try {
 
         let previewMeta: Record<string, unknown> | null = null;
         for (const candidateToolId of toolCandidates) {
-          previewMeta = await toolsProvider.getToolPreview(candidateToolId, callArguments, sessionId);
+          previewMeta = await toolsProvider.getToolPreview(
+            candidateToolId,
+            callArguments,
+            sessionId
+          );
           if (previewMeta) {
             break;
           }
@@ -7465,8 +7483,7 @@ try {
             console.warn('[ToolApprovalPreview] Missing execute_tools child preview', {
               sessionId: sessionId ?? null,
               toolCandidates,
-              action:
-                typeof callArguments.action === 'string' ? callArguments.action : '(missing)',
+              action: typeof callArguments.action === 'string' ? callArguments.action : '(missing)',
               argumentKeys: Object.keys(callArguments).slice(0, 20),
             });
           }
@@ -7628,10 +7645,7 @@ try {
       for (const sessionRoot of approvedSessionRoots) {
         for (const normalizedCandidatePath of normalizedCandidatePaths) {
           const relativePath = path.relative(sessionRoot, normalizedCandidatePath);
-          if (
-            !relativePath.startsWith('..') &&
-            !path.isAbsolute(relativePath)
-          ) {
+          if (!relativePath.startsWith('..') && !path.isAbsolute(relativePath)) {
             return true;
           }
         }
@@ -7694,19 +7708,22 @@ try {
             .filter((name): name is string => Boolean(name))
         )
       );
-      const schemaToolName = candidateToolNames.find(
-        candidate => Boolean(getToolSchema(candidate)?.inputSchema)
+      const schemaToolName = candidateToolNames.find(candidate =>
+        Boolean(getToolSchema(candidate)?.inputSchema)
       );
       if (!schemaToolName) {
         continue;
       }
       const validation = validateToolInputArgs(schemaToolName, child.parameters);
       if (!validation.ok) {
-        console.warn('⚠️ [AgentManagementService] execute_tools wrapper preflight failed before approval', {
-          childIndex: index,
-          childToolName: schemaToolName,
-          error: validation.error,
-        });
+        console.warn(
+          '⚠️ [AgentManagementService] execute_tools wrapper preflight failed before approval',
+          {
+            childIndex: index,
+            childToolName: schemaToolName,
+            error: validation.error,
+          }
+        );
         return false;
       }
     }
@@ -7784,6 +7801,24 @@ try {
   }): Promise<boolean> {
     const { agentId, toolName } = params;
     const childArgs = params.args && typeof params.args === 'object' ? params.args : {};
+
+    if (params.sessionId) {
+      const inMemoryAutoApprove = getSessionAutoApproveTools(params.sessionId);
+      if (inMemoryAutoApprove === true) {
+        return false;
+      }
+
+      const sessionPath =
+        this.storageManager && typeof this.storageManager.getFullFilePath === 'function'
+          ? this.storageManager.getFullFilePath(['agents', agentId, 'sessions', params.sessionId], {
+              ensureDirectory: false,
+            })
+          : null;
+      const sessionConfig = sessionPath ? readSessionConfig(sessionPath) : null;
+      if (sessionConfig?.autoApproveTools === true) {
+        return false;
+      }
+    }
 
     const agentConfig = await this.getAgent(agentId);
     if (!agentConfig) {
@@ -8437,7 +8472,9 @@ try {
           ...(pendingEntry.presentation.actionLabel
             ? { actionLabel: pendingEntry.presentation.actionLabel }
             : {}),
-          ...(pendingEntry.presentation.appIcon ? { appIcon: pendingEntry.presentation.appIcon } : {}),
+          ...(pendingEntry.presentation.appIcon
+            ? { appIcon: pendingEntry.presentation.appIcon }
+            : {}),
           ...(pendingEntry.preview ? { preview: pendingEntry.preview } : {}),
         },
       };
@@ -8847,7 +8884,8 @@ try {
           normalizeOptionalString(tool?.displayName) ??
           resolvedToolId;
         approvedToolAppIcon =
-          normalizeOptionalString(entry.presentation.appIcon) ?? normalizeOptionalString(tool?.appIcon);
+          normalizeOptionalString(entry.presentation.appIcon) ??
+          normalizeOptionalString(tool?.appIcon);
         approvedToolAppId = normalizeOptionalString(entry.appId);
         approvedToolMetadata = {
           resolvedToolId,
@@ -8893,7 +8931,8 @@ try {
             args: cleanedToolArgs,
           })
         ) {
-          (approvedExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved = true;
+          (approvedExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved =
+            true;
         }
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
           id: toolExecutionId,
@@ -9231,7 +9270,8 @@ try {
             args: cleanedToolArgs,
           })
         ) {
-          (fallbackExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved = true;
+          (fallbackExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved =
+            true;
           if (
             typeof cleanedToolArgs.x_aglit_ai_approval_request !== 'string' ||
             cleanedToolArgs.x_aglit_ai_approval_request.trim().length === 0

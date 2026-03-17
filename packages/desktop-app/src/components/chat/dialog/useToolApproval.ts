@@ -110,15 +110,21 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
     approvalStatus === 'not_required';
   const hasApprovalRequest =
     resolveApprovalRequestText(payloadRecord, metadataRecord, argumentsRecord) !== null;
+  const executeToolsParentExecutionId =
+    toNonEmptyString(metadataRecord.executeToolsParentExecutionId) ??
+    toNonEmptyString(metadataRecord.parentExecutionId);
+  const isExecuteToolsChildCall =
+    executeToolsParentExecutionId !== null || metadataRecord.executeToolsChildCall === true;
   const requiresApproval =
-    payloadRecord.requiresApproval === true || metadataRecord.requiresApproval === true;
+    !isExecuteToolsChildCall &&
+    (payloadRecord.requiresApproval === true || metadataRecord.requiresApproval === true);
   const isPendingApproval =
-    hasExplicitPendingStatus ||
-    payloadRecord.pendingApproval === true ||
-    (payloadRecord as Record<string, unknown>).isPendingApproval === true ||
-    metadataRecord.pendingApproval === true ||
-    metadataRecord.isPendingApproval === true ||
-    (requiresApproval && hasApprovalRequest && !hasResolvedApprovalStatus);
+    !isExecuteToolsChildCall &&
+    (hasExplicitPendingStatus ||
+      payloadRecord.pendingApproval === true ||
+      (payloadRecord as Record<string, unknown>).isPendingApproval === true ||
+      metadataRecord.pendingApproval === true ||
+      metadataRecord.isPendingApproval === true);
 
   return {
     toolData: payloadRecord,
