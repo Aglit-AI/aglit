@@ -131,6 +131,7 @@ declare global {
       supported: boolean;
       screenRecording: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
       accessibility: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+      photos: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
       camera: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
       microphone: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
       appleEvents: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
@@ -144,6 +145,7 @@ declare global {
       permission:
         | 'screen-recording'
         | 'accessibility'
+        | 'photos'
         | 'camera'
         | 'microphone'
         | 'apple-events'
@@ -157,6 +159,7 @@ declare global {
       permission:
         | 'screen-recording'
         | 'accessibility'
+        | 'photos'
         | 'camera'
         | 'microphone'
         | 'apple-events'

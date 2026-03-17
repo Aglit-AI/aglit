@@ -362,6 +362,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     permission:
       | 'screen-recording'
       | 'accessibility'
+      | 'photos'
       | 'camera'
       | 'microphone'
       | 'apple-events'

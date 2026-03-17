@@ -463,6 +463,7 @@
       "extendInfo": {
         "NSCameraUsageDescription": "Aglit AI needs camera access to capture desktop video streams.",
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access to capture audio when recording the screen.",
+        "NSPhotoLibraryUsageDescription": "Aglit AI needs photo library access to show your photo suggestions and run photo workflows.",
         "NSAppleEventsUsageDescription": "Aglit AI needs to control other apps for desktop automation workflows.",
         "NSSystemAdministrationUsageDescription": "Aglit AI needs elevated automation permissions to control other applications.",
         "NSDesktopFolderUsageDescription": "Aglit AI accesses your Desktop folder only when you run a workflow that reads or writes files there.",

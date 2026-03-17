@@ -169,6 +169,8 @@ function openInteractiveLearningWindow(): void {
   }
 
   const preloadPath = path.join(__dirname, 'preload.js');
+  const disableBackgroundThrottling =
+    (process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING || '').trim() === '1';
   const { height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
   const windowWidth = 360;
   const windowHeight = Math.max(240, Math.round(screenHeight / 3));
@@ -189,7 +191,7 @@ function openInteractiveLearningWindow(): void {
       nodeIntegration: false,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      backgroundThrottling: false,
+      backgroundThrottling: !disableBackgroundThrottling,
     },
   });
 

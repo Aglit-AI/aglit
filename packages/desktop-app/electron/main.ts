@@ -3303,6 +3303,7 @@ const activeProviderInvocationStreams = new Map<
 type SetupPermissionKind =
   | 'screen-recording'
   | 'accessibility'
+  | 'photos'
   | 'camera'
   | 'microphone'
   | 'apple-events'
@@ -3317,6 +3318,7 @@ type SetupPermissionStatus = 'not-determined' | 'granted' | 'denied' | 'restrict
 const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
   'screen-recording',
   'accessibility',
+  'photos',
   'camera',
   'microphone',
   'apple-events',
@@ -3330,6 +3332,7 @@ const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
 const SETUP_PERMISSION_PRIVACY_ANCHORS: Partial<Record<SetupPermissionKind, string>> = {
   'screen-recording': 'Privacy_ScreenCapture',
   accessibility: 'Privacy_Accessibility',
+  photos: 'Privacy_Photos',
   camera: 'Privacy_Camera',
   microphone: 'Privacy_Microphone',
   'apple-events': 'Privacy_Automation',
@@ -3368,6 +3371,79 @@ const getMediaPermissionStatus = (mediaType: 'camera' | 'microphone'): SetupPerm
   }
 };
 
+const getPhotosLibraryPermissionStatus = async (): Promise<SetupPermissionStatus> => {
+  if (process.platform !== 'darwin') {
+    return 'unknown';
+  }
+
+  const candidates = [
+    path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary'),
+    path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary', 'originals'),
+    path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary', 'scopes'),
+  ];
+
+  let encounteredCandidate = false;
+  for (const candidate of candidates) {
+    try {
+      await fs.promises.access(candidate, fs.constants.F_OK);
+      encounteredCandidate = true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT') {
+        continue;
+      }
+      if (code === 'EPERM' || code === 'EACCES') {
+        return 'denied';
+      }
+      encounteredCandidate = true;
+      continue;
+    }
+
+    try {
+      await fs.promises.access(candidate, fs.constants.R_OK);
+      return 'granted';
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EPERM' || code === 'EACCES') {
+        return 'denied';
+      }
+    }
+  }
+
+  return encounteredCandidate ? 'not-determined' : 'unknown';
+};
+
+const getDesktopFolderPermissionStatus = async (): Promise<SetupPermissionStatus> => {
+  if (process.platform !== 'darwin') {
+    return 'unknown';
+  }
+
+  const desktopPath = path.join(os.homedir(), 'Desktop');
+  try {
+    await fs.promises.access(desktopPath, fs.constants.F_OK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ENOENT') {
+      return 'unknown';
+    }
+    if (code === 'EPERM' || code === 'EACCES') {
+      return 'denied';
+    }
+    return 'unknown';
+  }
+
+  try {
+    await fs.promises.access(desktopPath, fs.constants.R_OK);
+    return 'granted';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'EPERM' || code === 'EACCES') {
+      return 'denied';
+    }
+    return 'not-determined';
+  }
+};
+
 const openSetupPermissionSettings = async (permission: SetupPermissionKind): Promise<boolean> => {
   if (permission === 'screen-recording') {
     const { shell } = require('electron');
@@ -3397,6 +3473,7 @@ const getMacOSSetupPermissionStatus = async (): Promise<{
   supported: boolean;
   screenRecording: SetupPermissionStatus;
   accessibility: SetupPermissionStatus;
+  photos: SetupPermissionStatus;
   camera: SetupPermissionStatus;
   microphone: SetupPermissionStatus;
   appleEvents: SetupPermissionStatus;
@@ -3412,6 +3489,7 @@ const getMacOSSetupPermissionStatus = async (): Promise<{
       supported: false,
       screenRecording: 'unknown',
       accessibility: 'unknown',
+      photos: 'unknown',
       camera: 'unknown',
       microphone: 'unknown',
       appleEvents: 'unknown',
@@ -3431,12 +3509,13 @@ const getMacOSSetupPermissionStatus = async (): Promise<{
     accessibility: normalizeSetupPermissionStatus(
       await PermissionManager.checkAccessibilityStatus()
     ),
+    photos: normalizeSetupPermissionStatus(await getPhotosLibraryPermissionStatus()),
     camera: getMediaPermissionStatus('camera'),
     microphone: getMediaPermissionStatus('microphone'),
     appleEvents: 'not-determined',
     localNetwork: 'not-determined',
     bluetooth: 'not-determined',
-    filesAndFolders: 'not-determined',
+    filesAndFolders: normalizeSetupPermissionStatus(await getDesktopFolderPermissionStatus()),
     networkVolumes: 'not-determined',
     removableVolumes: 'not-determined',
   };
@@ -3526,6 +3605,72 @@ const requestMacOSSetupPermission = async (
       };
     }
 
+    if (permission === 'photos') {
+      const initialStatus = normalizeSetupPermissionStatus(
+        await getPhotosLibraryPermissionStatus()
+      );
+      if (initialStatus === 'granted') {
+        return {
+          supported: true,
+          permission,
+          granted: true,
+          openedSettings: false,
+          status: initialStatus,
+        };
+      }
+
+      const openedSettings = await openSetupPermissionSettings(permission);
+      const nextStatus = normalizeSetupPermissionStatus(await getPhotosLibraryPermissionStatus());
+
+      return {
+        supported: true,
+        permission,
+        granted: nextStatus === 'granted',
+        openedSettings,
+        status: nextStatus,
+      };
+    }
+
+    if (permission === 'files-and-folders') {
+      const desktopPath = path.join(os.homedir(), 'Desktop');
+      const initialStatus = normalizeSetupPermissionStatus(
+        await getDesktopFolderPermissionStatus()
+      );
+      if (initialStatus === 'granted') {
+        return {
+          supported: true,
+          permission,
+          granted: true,
+          openedSettings: false,
+          status: initialStatus,
+        };
+      }
+
+      let requestError: string | undefined;
+      try {
+        // Trigger Desktop folder TCC prompt on first access for packaged macOS app.
+        await fs.promises.readdir(desktopPath);
+      } catch (error) {
+        requestError = error instanceof Error ? error.message : String(error);
+      }
+
+      let nextStatus = normalizeSetupPermissionStatus(await getDesktopFolderPermissionStatus());
+      let openedSettings = false;
+      if (nextStatus !== 'granted') {
+        openedSettings = await openSetupPermissionSettings(permission);
+        nextStatus = normalizeSetupPermissionStatus(await getDesktopFolderPermissionStatus());
+      }
+
+      return {
+        supported: true,
+        permission,
+        granted: nextStatus === 'granted',
+        openedSettings,
+        status: nextStatus,
+        ...(requestError ? { error: requestError } : {}),
+      };
+    }
+
     if (permission === 'camera' || permission === 'microphone') {
       const mediaType = permission;
       const initialStatus = getMediaPermissionStatus(mediaType);
@@ -3591,6 +3736,65 @@ const requestMacOSSetupPermission = async (
       error: message,
     };
   }
+};
+
+const requestStartupMacOSPermissions = async (): Promise<void> => {
+  if (process.platform !== 'darwin') {
+    console.log('[Startup][Permissions] Skipping startup macOS permission checks (non-macOS).');
+    appendStartupProfile('startup_permissions_skipped', { reason: 'non_macos' });
+    return;
+  }
+
+  if (!app.isPackaged) {
+    console.log('[Startup][Permissions] Skipping startup macOS permission checks (not packaged).');
+    appendStartupProfile('startup_permissions_skipped', { reason: 'not_packaged' });
+    return;
+  }
+
+  const startupPermissions: SetupPermissionKind[] = ['photos', 'files-and-folders'];
+  console.log('[Startup][Permissions] Starting startup macOS permission checks.', {
+    permissions: startupPermissions,
+  });
+  appendStartupProfile('startup_permissions_start', {
+    permissions: startupPermissions.join(','),
+  });
+
+  for (const permission of startupPermissions) {
+    try {
+      const result = await requestMacOSSetupPermission(permission);
+      console.log('[Startup][Permissions] Requested macOS setup permission.', {
+        permission,
+        granted: result.granted,
+        status: result.status,
+        openedSettings: result.openedSettings,
+        error: result.error ?? null,
+      });
+      appendStartupProfile('startup_permissions_result', {
+        permission,
+        granted: result.granted,
+        status: result.status,
+        openedSettings: result.openedSettings,
+        error: result.error ?? null,
+      });
+    } catch (error) {
+      console.warn('[Startup][Permissions] Permission request failed:', {
+        permission,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      appendStartupProfile('startup_permissions_result', {
+        permission,
+        granted: false,
+        status: 'unknown',
+        openedSettings: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  console.log('[Startup][Permissions] Completed startup macOS permission checks.');
+  appendStartupProfile('startup_permissions_complete', {
+    permissionsChecked: startupPermissions.length,
+  });
 };
 
 /**
@@ -3667,6 +3871,7 @@ const registerAppLevelIpcHandlers = () => {
         supported: false,
         screenRecording: 'not-determined' as const,
         accessibility: 'unknown' as const,
+        photos: 'unknown' as const,
         camera: 'unknown' as const,
         microphone: 'unknown' as const,
         appleEvents: 'unknown' as const,
@@ -6817,6 +7022,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
   const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
+  const disableBackgroundThrottling = parseBoolEnv(
+    process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING,
+    false
+  );
 
   if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
     app.dock.show();
@@ -6867,8 +7076,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       experimentalFeatures: false,
       webviewTag: false, // Disable unless specifically needed
       nativeWindowOpen: false, // Prevent new window creation
-      // Keep wake word listener responsive while the app is minimized.
-      backgroundThrottling: false,
+      // Throttle hidden/minimized renderers so background mode stays low impact.
+      backgroundThrottling: !disableBackgroundThrottling,
       // Accept first mouse click when window is inactive (macOS)
       // Allows clicking from overlay to main window in one click
       acceptFirstMouse: true,
@@ -6882,21 +7091,52 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     bounds: mainWindow.getBounds(),
   });
 
+  const setMainWindowBackgroundThrottling = (throttle: boolean, reason: string) => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return;
+    }
+    if (disableBackgroundThrottling) {
+      return;
+    }
+    const desiredState = throttle;
+    const webContents = mainWindow.webContents as typeof mainWindow.webContents & {
+      setBackgroundThrottling?: (enabled: boolean) => void;
+    };
+    if (typeof webContents.setBackgroundThrottling === 'function') {
+      webContents.setBackgroundThrottling(desiredState);
+      console.log('[Performance] Main window background throttling updated.', {
+        enabled: desiredState,
+        reason,
+      });
+    }
+  };
+
   mainWindow.once('show', () => {
     appendStartupProfile('browserWindow_show');
     logMacDockState('mainWindow:show');
+    setMainWindowBackgroundThrottling(false, 'show');
   });
 
   mainWindow.on('hide', () => {
     logMacDockState('mainWindow:hide');
+    setMainWindowBackgroundThrottling(true, 'hide');
   });
 
   mainWindow.on('focus', () => {
     logMacDockState('mainWindow:focus');
+    setMainWindowBackgroundThrottling(false, 'focus');
   });
 
   mainWindow.on('blur', () => {
     logMacDockState('mainWindow:blur');
+  });
+
+  mainWindow.on('minimize', () => {
+    setMainWindowBackgroundThrottling(true, 'minimize');
+  });
+
+  mainWindow.on('restore', () => {
+    setMainWindowBackgroundThrottling(false, 'restore');
   });
 
   mainWindow.webContents.once('dom-ready', () => {
@@ -7623,7 +7863,7 @@ if (shouldStartElectronApp) {
         }
       })();
 
-      // Permission prompts are initiated from Unified Setup > Desktop permissions.
+      // Additional startup permission requests run after window creation in packaged macOS builds.
 
       // Dependencies managed through Settings → Dependencies dialog
       setupExternalUrlHandlers();
@@ -7741,6 +7981,8 @@ if (shouldStartElectronApp) {
         } catch (bridgeError) {
           console.warn('⚠️ [Bridge] Failed to start Electron bridge server:', bridgeError);
         }
+        console.log('[Startup][Permissions] Scheduling startup macOS permission checks.');
+        void requestStartupMacOSPermissions();
       } else {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }

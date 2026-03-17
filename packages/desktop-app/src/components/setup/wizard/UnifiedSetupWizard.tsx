@@ -8,8 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Provider } from '@aglit-ai/types';
 import { providerDisplayLabel } from '@aglit-ai/types';
 
-import { useProviderAuthFlow } from '../../../hooks/useProviderAuthFlow';
 import { usePendingBooleanOverride } from '../../../hooks/usePendingBooleanOverride';
+import { useProviderAuthFlow } from '../../../hooks/useProviderAuthFlow';
 import { type TaskTrigger, useTasks, useUpdateTask } from '../../../hooks/useTasks';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
@@ -63,6 +63,7 @@ type MacOSPermissionsStatus = {
   supported: boolean;
   accessibility: DesktopPermissionStatus;
   screenRecording: DesktopPermissionStatus;
+  photos: DesktopPermissionStatus;
   camera: DesktopPermissionStatus;
   microphone: DesktopPermissionStatus;
   appleEvents: DesktopPermissionStatus;
@@ -76,6 +77,7 @@ type MacOSPermissionsStatus = {
 type SetupPermissionKind =
   | 'screen-recording'
   | 'accessibility'
+  | 'photos'
   | 'camera'
   | 'microphone'
   | 'apple-events'
@@ -104,6 +106,7 @@ const DEFAULT_MACOS_PERMISSIONS_STATUS: MacOSPermissionsStatus = {
   supported: false,
   accessibility: 'unknown',
   screenRecording: 'unknown',
+  photos: 'unknown',
   camera: 'unknown',
   microphone: 'unknown',
   appleEvents: 'unknown',
@@ -163,6 +166,7 @@ export function UnifiedSetupWizard({
   >({
     accessibility: false,
     'screen-recording': false,
+    photos: false,
     camera: false,
     microphone: false,
     'apple-events': false,
@@ -519,6 +523,7 @@ export function UnifiedSetupWizard({
         supported: Boolean(response?.supported),
         accessibility: normalizePermissionStatus(response?.accessibility),
         screenRecording: normalizePermissionStatus(response?.screenRecording),
+        photos: normalizePermissionStatus(response?.photos),
         camera: normalizePermissionStatus(response?.camera),
         microphone: normalizePermissionStatus(response?.microphone),
         appleEvents: normalizePermissionStatus(response?.appleEvents),
@@ -634,6 +639,19 @@ export function UnifiedSetupWizard({
           void requestDesktopPermission('screen-recording');
         },
         required: true,
+      },
+      {
+        key: 'photos',
+        title: 'Photos Library',
+        description: 'Used to load New Chat photo suggestions and photo workflows.',
+        detail:
+          'Optional. If skipped now, photo suggestions can stay empty until access is granted.',
+        status: desktopPermissionsStatus.photos,
+        pending: desktopPermissionPending.photos,
+        requestLabel: 'Request photos access',
+        onRequest: () => {
+          void requestDesktopPermission('photos');
+        },
       },
       {
         key: 'camera',
