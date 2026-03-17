@@ -900,24 +900,57 @@ export const TERMINAL_TASK_TEXT = TERMINAL_UTILITY_TASKS.map(item => item.prompt
 const asNonEmptyString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
+const toLikelyFileUri = (value: string): string | null => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^file:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/session-assets/')) {
+    return null;
+  }
+  if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
+    return `file:///${trimmed.replace(/\\/g, '/')}`;
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('\\\\')) {
+    return `file://${trimmed}`;
+  }
+  return null;
+};
+
 const toSampledLibraryPhoto = (value: unknown): SampledLibraryPhoto | null => {
   if (!value || typeof value !== 'object') {
     return null;
   }
 
   const record = value as Record<string, unknown>;
-  const filePath = asNonEmptyString(record.filePath);
-  const assetUrl = asNonEmptyString(record.assetUrl);
-  if (!filePath || !assetUrl) {
+  const filePath = asNonEmptyString(record.filePath) ?? asNonEmptyString(record.file_path);
+  if (!filePath) {
     return null;
   }
+
+  const explicitAssetUrl =
+    asNonEmptyString(record.assetUrl) ??
+    asNonEmptyString(record.asset_url) ??
+    asNonEmptyString(record.thumbnailAssetUrl) ??
+    asNonEmptyString(record.thumbnail_asset_url);
+  const assetUrl = explicitAssetUrl ?? toLikelyFileUri(filePath) ?? filePath;
+  const fallbackAssetUrl =
+    explicitAssetUrl && explicitAssetUrl !== filePath
+      ? (toLikelyFileUri(filePath) ?? filePath)
+      : undefined;
+
   const location = asNonEmptyString(record.location);
-  const locationLabel = asNonEmptyString(record.locationLabel) ?? location;
+  const locationLabel =
+    asNonEmptyString(record.locationLabel) ?? asNonEmptyString(record.location_label) ?? location;
   const caption = asNonEmptyString(record.caption);
 
   return {
     filePath,
     assetUrl,
+    ...(fallbackAssetUrl ? { fallbackAssetUrl } : {}),
     ...(location ? { location } : {}),
     ...(locationLabel ? { locationLabel } : {}),
     ...(caption ? { caption } : {}),
@@ -955,17 +988,46 @@ const extractPhotoCandidatesFromToolData = (value: unknown): unknown[] => {
     return (nestedResult as Record<string, unknown>).photos as unknown[];
   }
 
+  if (
+    nestedResult &&
+    typeof nestedResult === 'object' &&
+    (nestedResult as Record<string, unknown>).data &&
+    typeof (nestedResult as Record<string, unknown>).data === 'object' &&
+    Array.isArray(
+      ((nestedResult as Record<string, unknown>).data as Record<string, unknown>).photos
+    )
+  ) {
+    return ((nestedResult as Record<string, unknown>).data as Record<string, unknown>)
+      .photos as unknown[];
+  }
+
   return [];
 };
 
 export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhoto[]> {
   const safeCount = Math.max(1, Math.min(Number(count) || 5, 20));
 
-  const mapCandidates = (value: unknown): SampledLibraryPhoto[] =>
-    extractPhotoCandidatesFromToolData(value)
+  const mapCandidates = (value: unknown, source: string): SampledLibraryPhoto[] => {
+    const candidates = extractPhotoCandidatesFromToolData(value);
+    const mapped = candidates
       .map(candidate => toSampledLibraryPhoto(candidate))
       .filter((photo): photo is SampledLibraryPhoto => Boolean(photo))
       .slice(0, safeCount);
+
+    if (candidates.length > 0 && mapped.length === 0) {
+      const firstCandidate =
+        candidates[0] && typeof candidates[0] === 'object'
+          ? (candidates[0] as Record<string, unknown>)
+          : null;
+      console.warn('[newChatSuggestions] Sampled photo candidates were unusable:', {
+        source,
+        candidateCount: candidates.length,
+        firstCandidateKeys: firstCandidate ? Object.keys(firstCandidate) : [],
+      });
+    }
+
+    return mapped;
+  };
 
   try {
     const thumbnailResult = await executeTool({
@@ -981,7 +1043,7 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     });
 
     if (thumbnailResult.success) {
-      const sampled = mapCandidates(thumbnailResult.data);
+      const sampled = mapCandidates(thumbnailResult.data, 'get_random_photos_thumbnails');
       if (sampled.length > 0) {
         return sampled;
       }
@@ -1012,7 +1074,7 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     });
 
     if (result.success) {
-      return mapCandidates(result.data);
+      return mapCandidates(result.data, 'get_random_photos');
     }
 
     if (typeof result.error === 'string' && result.error.trim().length > 0) {

@@ -706,7 +706,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const [personalizedGlintDailyChecked, setPersonalizedGlintDailyChecked] =
     usePendingBooleanOverride(personalizedGlintDailyEnabled, updateTaskMutation.isPending);
-  const useWorkspaceTaskRailOnly = selectedWorkspace.kind === 'reference';
+  const useWorkspaceTaskRailOnly =
+    selectedWorkspace.kind === 'reference' && isRemoteScopedLocation();
   const sessionApiConfig = React.useMemo(() => {
     if (!forcedReferenceId) {
       return undefined;
@@ -1096,6 +1097,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     try {
       const nextPhotoBatch = await sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT);
       const mergedPhotos = mergeSampledPhotoLists(sampledLibraryPhotosRef.current, nextPhotoBatch);
+      if (nextPhotoBatch.length === 0 && mergedPhotos.length === 0) {
+        console.warn('[NewChatPage] No sampled photos available while appending suggestions.', {
+          selectedWorkspaceId: selectedWorkspace.id,
+          selectedWorkspaceKind: selectedWorkspace.kind,
+          forcedReferenceId: forcedReferenceId ?? null,
+          remoteScoped: isRemoteScopedLocation(),
+        });
+      }
       setSampledLibraryPhotos(mergedPhotos);
       const nextItems = buildRandomSuggestionBatch(
         nextPhotoBatch.length > 0 ? nextPhotoBatch : mergedPhotos,
@@ -1107,7 +1116,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } finally {
       appendingSuggestionBatchRef.current = false;
     }
-  }, [buildRandomSuggestionBatch, nextSuggestionBatchKey, useWorkspaceTaskRailOnly]);
+  }, [
+    buildRandomSuggestionBatch,
+    forcedReferenceId,
+    nextSuggestionBatchKey,
+    selectedWorkspace.id,
+    selectedWorkspace.kind,
+    useWorkspaceTaskRailOnly,
+  ]);
   const refreshRandomSuggestions = React.useCallback(
     async (options?: { prioritizeLibraryPhotos?: boolean }) => {
       const prioritizeLibraryPhotos = options?.prioritizeLibraryPhotos === true;
@@ -1124,6 +1140,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
           return;
         }
         const firstMergedPhotos = mergeSampledPhotoLists(firstBatch);
+        if (firstBatch.length === 0 && firstMergedPhotos.length === 0) {
+          console.warn('[NewChatPage] No sampled photos available for suggestion refresh.', {
+            selectedWorkspaceId: selectedWorkspace.id,
+            selectedWorkspaceKind: selectedWorkspace.kind,
+            forcedReferenceId: forcedReferenceId ?? null,
+            remoteScoped: isRemoteScopedLocation(),
+          });
+        }
         setSampledLibraryPhotos(firstMergedPhotos);
         const firstItems =
           prioritizeLibraryPhotos === false
@@ -1177,7 +1201,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       appendingSuggestionBatchRef,
       buildRandomSuggestionBatch,
       buildSuggestionBatch,
+      forcedReferenceId,
       nextSuggestionBatchKey,
+      selectedWorkspace.id,
+      selectedWorkspace.kind,
       showError,
       suggestionRefreshRequestIdRef,
       useWorkspaceTaskRailOnly,

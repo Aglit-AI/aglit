@@ -51,8 +51,39 @@ describe('newChatSuggestions', () => {
       {
         filePath: 'C:\\photos\\city.jpg',
         assetUrl: 'data:image/jpeg;base64,AAA',
+        fallbackAssetUrl: 'file:///C:/photos/city.jpg',
         caption: 'City skyline',
         locationLabel: 'Seattle',
+      },
+    ]);
+  });
+
+  it('keeps photo suggestions when prod-shaped records omit assetUrl', async () => {
+    (executeTool as jest.Mock).mockResolvedValue({
+      success: true,
+      data: {
+        result: {
+          data: {
+            photos: [
+              {
+                file_path: 'C:\\photos\\forest.jpg',
+                location_label: 'Olympic National Park',
+                caption: 'Misty trees',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const sampled = await sampleLibraryPhotos(2);
+
+    expect(sampled).toEqual([
+      {
+        filePath: 'C:\\photos\\forest.jpg',
+        assetUrl: 'file:///C:/photos/forest.jpg',
+        locationLabel: 'Olympic National Park',
+        caption: 'Misty trees',
       },
     ]);
   });
