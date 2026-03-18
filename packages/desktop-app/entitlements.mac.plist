@@ -27,6 +27,10 @@
     <true/>
     <key>com.apple.security.personal-information.screen-recording</key>
     <true/>
+    <key>com.apple.security.personal-information.photos-library</key>
+    <true/>
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
 
     <!-- Allow audio capture during desktop streams -->
     <key>com.apple.security.device.microphone</key>
