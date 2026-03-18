@@ -150,7 +150,7 @@ export function setupProactiveLearningHandlers(): void {
   });
 }
 
-function openProactiveLearningWindow(): void {
+export function openProactiveLearningWindow(): void {
   const existing = getExistingProactiveWindow();
   if (existing) {
     proactiveLearningWindow = existing;

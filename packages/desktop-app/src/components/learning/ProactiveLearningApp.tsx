@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+
 import { typedApi } from '../../api/desktop-api';
 
 type ProactiveLearningFrame = {
@@ -124,9 +125,11 @@ export function ProactiveLearningApp() {
       return;
     }
 
-    setStatus('Preparing tool builder…');
+    setStatus('Preparing tool + skill builder…');
     const response = await invoke('proactive-learning:get-history', {});
-    const history = Array.isArray(response?.history) ? (response.history as ProactiveHistoryEntry[]) : [];
+    const history = Array.isArray(response?.history)
+      ? (response.history as ProactiveHistoryEntry[])
+      : [];
     if (history.length === 0) {
       setStatus('No actions captured yet.');
       window.setTimeout(() => setStatus(null), 1500);
@@ -134,9 +137,11 @@ export function ProactiveLearningApp() {
     }
 
     const prompt = [
-      'Build a custom tool that replays the user actions exactly in order.',
+      'Build a custom desktop tool from this action timeline and create a paired custom skill (1:1) that documents the tool.',
       'Use the full JSON history below. Each entry includes the action label and the desktop view payload.',
-      'Do not run tools. Only create or update the tool based on this sequence.',
+      'Preserve action order and use timeline notes as implementation hints.',
+      'Validate the tool end-to-end by replaying the recorded flow before you finish.',
+      'In the custom skill, explain intent, required inputs, and when to invoke the tool.',
       '',
       'JSON history:',
       JSON.stringify(history, null, 2),
@@ -166,7 +171,7 @@ export function ProactiveLearningApp() {
 
   const formatTime = (ts: number) => new Date(ts).toLocaleTimeString();
   const selectedActionLabel = selectedFrame
-    ? ACTION_LABELS[selectedFrame.action] ?? selectedFrame.action
+    ? (ACTION_LABELS[selectedFrame.action] ?? selectedFrame.action)
     : null;
   const visionTotalMs = selectedPayload?.payload?.visionTotalMs;
   const visionDisplayTimings = selectedPayload?.payload?.displays ?? [];
@@ -184,13 +189,13 @@ export function ProactiveLearningApp() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-semibold text-slate-100">
-                  Proactive Learning
-                </span>
+                <span className="text-[10px] font-semibold text-slate-100">Proactive Learning</span>
                 {status && <span className="text-[9px] text-amber-300">{status}</span>}
               </div>
               <div className="text-[8px] text-slate-500 truncate">
-                {selectedFrame ? `Selected: ${formatTime(selectedFrame.timestamp)}` : 'Waiting for actions…'}
+                {selectedFrame
+                  ? `Selected: ${formatTime(selectedFrame.timestamp)}`
+                  : 'Waiting for actions…'}
               </div>
             </div>
             <div className="flex items-center gap-2" style={noDragStyle}>
@@ -219,7 +224,7 @@ export function ProactiveLearningApp() {
                   onClick={handleCreateTool}
                   className="px-2 py-1 text-[10px] font-semibold rounded-md border border-emerald-500/40 text-emerald-200 bg-emerald-500/10 hover:border-emerald-400 hover:text-emerald-100"
                 >
-                  Create tool
+                  Create tool + skill
                 </button>
                 <button
                   onClick={handleOpenJson}
@@ -254,7 +259,9 @@ export function ProactiveLearningApp() {
                       {visionDisplayTimings.length > 0 &&
                         ` · ${visionDisplayTimings
                           .map(entry => {
-                            const label = entry.displayId ? `Display ${entry.displayId}` : 'Display';
+                            const label = entry.displayId
+                              ? `Display ${entry.displayId}`
+                              : 'Display';
                             return typeof entry.visionMs === 'number'
                               ? `${label} ${entry.visionMs}ms`
                               : label;
@@ -264,6 +271,9 @@ export function ProactiveLearningApp() {
                   )}
                   <div className="text-[10px] text-slate-400">
                     Frame JSON includes the full view payload for this action.
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    This recording can generate a custom tool and a paired custom skill.
                   </div>
                 </div>
               ) : (
@@ -298,9 +308,7 @@ export function ProactiveLearningApp() {
               </button>
             ))}
             {frames.length === 0 && (
-              <div className="text-[11px] text-slate-500">
-                Waiting for clicks or typing…
-              </div>
+              <div className="text-[11px] text-slate-500">Waiting for clicks or typing…</div>
             )}
           </div>
         </footer>

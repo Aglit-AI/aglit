@@ -2252,10 +2252,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <div className="min-w-0">
                 <AglitCardRail
                   items={displayedRailItems}
-                  animationSeconds={undefined}
-                  autoScrollPxPerSecond={undefined}
-                  autoScrollMode={undefined}
-                  autoScrollDirection={undefined}
+                  animationSeconds={useWorkspaceTaskRailOnly ? undefined : 220}
+                  autoScrollPxPerSecond={useWorkspaceTaskRailOnly ? undefined : 30}
+                  autoScrollMode={useWorkspaceTaskRailOnly ? undefined : 'loop'}
+                  autoScrollDirection={useWorkspaceTaskRailOnly ? undefined : 'right'}
                   scrollWithVerticalWheel={true}
                   centerTrack={true}
                   onNeedMoreItems={useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems}

@@ -467,6 +467,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const proactiveUILearningEnabled = providerSettingsStore(
     state => state.proactiveUILearningEnabled
   );
+  const [trayDesktopRecordingEnabled, setTrayDesktopRecordingEnabled] = useState(false);
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
   const setProactiveAgentModeEnabled = providerSettingsStore(
@@ -515,8 +516,26 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   }, [proactiveUILearningEnabled, isDesktop]);
 
   useEffect(() => {
+    if (!isDesktop || !window.electronAPI?.on) {
+      return;
+    }
+    const electronAPI = window.electronAPI;
+    const handleTrayRecordingChanged = (payload?: { enabled?: boolean }) => {
+      setTrayDesktopRecordingEnabled(payload?.enabled === true);
+    };
+    electronAPI.on?.('proactive-learning:tray-recording-changed', handleTrayRecordingChanged);
+    return () => {
+      electronAPI.removeListener?.(
+        'proactive-learning:tray-recording-changed',
+        handleTrayRecordingChanged
+      );
+    };
+  }, [isDesktop]);
+
+  useEffect(() => {
     if (!isDesktop || !window.electronAPI?.invoke) return;
-    if (!proactiveUILearningEnabled || isOverlayWindow) return;
+    const desktopActionRecordingEnabled = proactiveUILearningEnabled || trayDesktopRecordingEnabled;
+    if (!desktopActionRecordingEnabled || isOverlayWindow) return;
 
     let cancelled = false;
     type FrontmostInfo = {
@@ -742,7 +761,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
         proactiveTypingTimeoutRef.current = null;
       }
     };
-  }, [isDesktop, proactiveUILearningEnabled, isOverlayWindow]);
+  }, [isDesktop, proactiveUILearningEnabled, trayDesktopRecordingEnabled, isOverlayWindow]);
 
   // Handle agent import deep links (aglit-ai://agents/{agentId})
   useEffect(() => {

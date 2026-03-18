@@ -1692,6 +1692,8 @@ import {
 } from '../api/src';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
+import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
+import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-provider-service';
 
 import { ensureVisionRuntimeInBackground } from '../api/src/services/vision/vision-runtime-manager';
 import { getFetch } from '../api/src/utils/fetch';
@@ -2714,6 +2716,7 @@ let autoUpdaterService: AutoUpdaterService | null = null;
 let sleepBlockerId: number | null = null;
 let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
+let trayDesktopActionRecordingEnabled = false;
 let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
 let gracefulQuitRequestedFromSignal = false;
@@ -2895,20 +2898,39 @@ const showTrayNotification = (title: string, body: string) => {
   }
 };
 
+const broadcastTrayDesktopRecordingState = () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return;
+  }
+  try {
+    mainWindow.webContents.send('proactive-learning:tray-recording-changed', {
+      enabled: trayDesktopActionRecordingEnabled,
+    });
+  } catch (error) {
+    console.warn('⚠️ [Tray] Failed to broadcast desktop recording state:', error);
+  }
+};
+
 const getTrayIconImage = (): any => {
   if (!nativeImage) {
     return null;
   }
   try {
-    const iconPath = PathManager.getDesktopResourcesPath(
-      'assets',
-      'icons',
-      'aglit-trayTemplate.png'
-    );
-    const image = nativeImage.createFromPath(iconPath);
-    if (image && typeof image.isEmpty === 'function' && !image.isEmpty()) {
-      image.setTemplateImage(true);
-      return image;
+    const iconNames =
+      process.platform === 'darwin'
+        ? ['aglit-trayTemplate.png', 'icon-32x32.png']
+        : process.platform === 'win32'
+          ? ['icon.ico', 'icon-32x32.png']
+          : ['icon-32x32.png'];
+    for (const iconName of iconNames) {
+      const iconPath = PathManager.getDesktopResourcesPath('assets', 'icons', iconName);
+      const image = nativeImage.createFromPath(iconPath);
+      if (image && typeof image.isEmpty === 'function' && !image.isEmpty()) {
+        if (process.platform === 'darwin') {
+          image.setTemplateImage(true);
+        }
+        return image;
+      }
     }
     return null;
   } catch (error) {
@@ -3051,6 +3073,31 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
   }
 };
 
+const setTrayDesktopActionRecordingEnabled = async (enabled: boolean): Promise<void> => {
+  if (trayDesktopActionRecordingEnabled === enabled) {
+    return;
+  }
+  trayDesktopActionRecordingEnabled = enabled;
+  broadcastTrayDesktopRecordingState();
+  await refreshStatusTrayMenu();
+};
+
+const toggleTrayDesktopActionRecording = async (): Promise<void> => {
+  const targetEnabled = !trayDesktopActionRecordingEnabled;
+  try {
+    await setTrayDesktopActionRecordingEnabled(targetEnabled);
+    showTrayNotification(
+      'Aglit AI',
+      targetEnabled
+        ? 'Recording desktop actions in the background. This can create a custom tool and a 1:1 custom skill.'
+        : 'Stopped recording desktop actions.'
+    );
+  } catch (error) {
+    console.error('❌ [Tray] Failed to toggle desktop action recording from tray:', error);
+    showTrayNotification('Aglit AI', 'Failed to update desktop action recording state.');
+  }
+};
+
 const forceQuitAglitAiFromEscape = (): void => {
   console.warn('🛑 [Safety] Escape key pressed 10 times. Forcing app shutdown.');
   (app as any).isQuitting = true;
@@ -3140,6 +3187,20 @@ const refreshStatusTrayMenu = async () => {
             },
           }))
         : [{ label: 'No visible agents', enabled: false }],
+  });
+
+  template.push({ type: 'separator' });
+  template.push({
+    label: 'Record Desktop Actions',
+    type: 'checkbox',
+    checked: trayDesktopActionRecordingEnabled,
+    click: () => {
+      void toggleTrayDesktopActionRecording();
+    },
+  });
+  template.push({
+    label: 'Creates a custom tool + paired custom skill from captured actions',
+    enabled: false,
   });
 
   template.push({ type: 'separator' });
@@ -3259,7 +3320,7 @@ const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
 };
 
 const initializeStatusTray = async (): Promise<void> => {
-  if (process.platform !== 'darwin' || !Tray) {
+  if ((process.platform !== 'darwin' && process.platform !== 'win32') || !Tray) {
     return;
   }
   if (statusTray) {
@@ -4818,6 +4879,20 @@ async function initializeServices() {
       container.registerInstance(ProviderProcessManagerService, providerProcessManager);
       console.log('✅ Provider process manager service initialized and registered');
 
+      let stopActionToolsAutoUpdate = () => {};
+      try {
+        const localToolsProviderService =
+          container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
+        stopActionToolsAutoUpdate = startActionToolsBundleAutoUpdateJob({
+          storageManager,
+          localToolsProviderService,
+          toolsProviderService,
+        });
+        console.log('✅ Action-tools auto-update job initialized');
+      } catch (error) {
+        console.warn('⚠️ Failed to initialize action-tools auto-update job:', error);
+      }
+
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
         autoUpdaterService = new AutoUpdaterService();
@@ -5297,6 +5372,7 @@ async function initializeServices() {
           proactiveIdlePollInterval = null;
         }
         console.log('🛑 [App] Shutting down services...');
+        stopActionToolsAutoUpdate();
         taskScheduler.stop();
         try {
           const evalPublisher = container.resolve(
@@ -7226,6 +7302,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   mainWindow.webContents.once('did-finish-load', () => {
     appendStartupProfile('webContents_did_finish_load', { url: mainWindow?.webContents?.getURL() });
+    broadcastTrayDesktopRecordingState();
   });
 
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
@@ -7720,7 +7797,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // Hide to tray on close instead of quitting (macOS background mode)
   // User can still quit via Cmd+Q or tray menu
   mainWindow.on('close', (event: any) => {
-    if (process.platform === 'darwin' && !app.isQuitting) {
+    if (
+      (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
+      !app.isQuitting
+    ) {
       logMacDockState('mainWindow:close:before-hide');
       event.preventDefault();
       mainWindow?.hide();
