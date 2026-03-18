@@ -90,7 +90,7 @@ const copyDir = (source: string, target: string) => {
 };
 
 // Copy support/source files shipped with a tool (including TypeScript sources for recovery/debugging).
-// We intentionally do NOT copy tool-local shared/ here because shared/ is generated from shared-runtime.
+// Tool-local shared/ must be preserved because some tools ship custom runtime helpers there.
 const copyToolSupportFiles = (srcToolDir: string, distToolDir: string) => {
   if (!fs.existsSync(srcToolDir)) return;
   const entries = fs.readdirSync(srcToolDir, { withFileTypes: true });
@@ -102,8 +102,7 @@ const copyToolSupportFiles = (srcToolDir: string, distToolDir: string) => {
       name === 'spec.openapi.json' ||
       name === 'metadata.json' ||
       name === '.DS_Store' ||
-      name === '.npm' ||
-      name === 'shared'
+      name === '.npm'
     ) {
       continue;
     }
@@ -298,7 +297,49 @@ const buildMetadata = (params: {
   ...(params.oauthProviderId ? { oauthProviderId: params.oauthProviderId } : {}),
 });
 
-const transpileTsToJs = (inputPath: string, outputPath: string) => {
+const rewriteWebSdkImportPath = (importPath: string): string => {
+  if (!/web-sdk$/.test(importPath)) {
+    return importPath;
+  }
+  const segments = importPath.split('/');
+  const upLevels = segments.filter(segment => segment === '..').length;
+  if (upLevels < 2) {
+    return importPath;
+  }
+  const firstUpLevelIndex = segments.indexOf('..');
+  if (firstUpLevelIndex === -1) {
+    return importPath;
+  }
+  segments.splice(firstUpLevelIndex, 1);
+  return segments.join('/');
+};
+
+const resolveRelativeImportPath = (sourceFilePath: string, importPath: string): string => {
+  if (!importPath.startsWith('.') || importPath.endsWith('.js') || importPath.endsWith('.json')) {
+    return importPath;
+  }
+
+  const resolvedPath = path.resolve(path.dirname(sourceFilePath), importPath);
+  try {
+    if (fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isDirectory()) {
+      const hasIndexTs = fs.existsSync(path.join(resolvedPath, 'index.ts'));
+      const hasIndexJs = fs.existsSync(path.join(resolvedPath, 'index.js'));
+      if (hasIndexTs || hasIndexJs) {
+        return `${importPath}/index.js`;
+      }
+    }
+  } catch {
+    // Fall back to .js extension append below.
+  }
+
+  return `${importPath}.js`;
+};
+
+const transpileTsToJs = (
+  inputPath: string,
+  outputPath: string,
+  options?: { rewriteWebSdkImports?: boolean }
+) => {
   const source = fs.readFileSync(inputPath, 'utf-8');
   const hasShebang = source.startsWith('#!');
   const shebang = hasShebang ? source.split('\n')[0] : '';
@@ -319,19 +360,19 @@ const transpileTsToJs = (inputPath: string, outputPath: string) => {
   outputText = outputText.replace(
     /from\s+['"](\.[^'"]+)['"]/g,
     (match, importPath) => {
-      if (!importPath.endsWith('.js') && !importPath.endsWith('.json')) {
-        return `from '${importPath}.js'`;
-      }
-      return match;
+      const rewrittenImportPath = options?.rewriteWebSdkImports
+        ? rewriteWebSdkImportPath(importPath)
+        : importPath;
+      return `from '${resolveRelativeImportPath(inputPath, rewrittenImportPath)}'`;
     }
   );
   outputText = outputText.replace(
     /require\(['"](\.[^'"]+)['"]\)/g,
     (match, importPath) => {
-      if (!importPath.endsWith('.js') && !importPath.endsWith('.json')) {
-        return `require('${importPath}.js')`;
-      }
-      return match;
+      const rewrittenImportPath = options?.rewriteWebSdkImports
+        ? rewriteWebSdkImportPath(importPath)
+        : importPath;
+      return `require('${resolveRelativeImportPath(inputPath, rewrittenImportPath)}')`;
     }
   );
 
@@ -361,7 +402,7 @@ const transpileToolSupportTsFiles = (toolDir: string) => {
       if (/\.(e2e\.)?test\.ts$/i.test(entry.name)) continue;
 
       const outputPath = fullPath.replace(/\.ts$/, '.js');
-      transpileTsToJs(fullPath, outputPath);
+      transpileTsToJs(fullPath, outputPath, { rewriteWebSdkImports: true });
     }
   }
 };
@@ -384,6 +425,32 @@ const syncToolSharedRuntime = (targetDir: string) => {
   if (fs.existsSync(generatedTypesPath)) {
     fs.copyFileSync(generatedTypesPath, path.join(targetDir, 'action-tool-types.ts'));
   }
+};
+
+const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
+  if (toolPackage.id !== 'web-tools') {
+    return;
+  }
+
+  const bridgeTargetPath = path.join(toolPackage.distToolsRoot, 'web-sdk.js');
+  const webActionsSourcePath = path.join(packagesRoot, 'web-tools', 'src', 'web-sdk', 'web-actions.ts');
+  const webActionsTargetPath = path.join(toolPackage.distToolsRoot, 'web-actions.js');
+  const sharedRuntimeRoot = path.join(toolPackage.distToolsRoot, 'shared-runtime');
+
+  ensureDir(toolPackage.distToolsRoot);
+  copySharedWithJs(sharedRuntimeRoot);
+  if (fs.existsSync(webActionsSourcePath)) {
+    transpileTsToJs(webActionsSourcePath, webActionsTargetPath);
+  }
+
+  const bridgeContents = [
+    "export { resolveToolInput } from './shared-runtime/args.js';",
+    "export { finalizeWebToolOutput, resetWebToolRuntimeState, runTool, sleep, unwrapToolResult } from './shared-runtime/runtime.js';",
+    "export { runWebSdkAction } from './web-actions.js';",
+    '',
+  ].join('\n');
+
+  fs.writeFileSync(bridgeTargetPath, bridgeContents, 'utf-8');
 };
 
 const copySdkDist = (targetDir: string) => {
@@ -524,7 +591,7 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   let entryPoint = 'main.ts';
   let language = 'typescript';
   if (fs.existsSync(mainTsPath)) {
-    transpileTsToJs(mainTsPath, mainJsPath);
+    transpileTsToJs(mainTsPath, mainJsPath, { rewriteWebSdkImports: true });
     entryPoint = 'main.js';
     language = 'javascript';
   }
@@ -595,6 +662,8 @@ const run = () => {
         console.error(`Failed to sync ${specPath}:`, error);
       }
     }
+
+    ensureWebToolsRuntimeBridge(pkg);
   }
 
   console.log(`Synced ${synced.length} action tool spec(s): ${synced.join(', ')}`);
