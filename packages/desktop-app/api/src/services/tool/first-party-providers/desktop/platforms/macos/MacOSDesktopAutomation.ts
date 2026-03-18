@@ -38,7 +38,6 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private static readonly DISPLAY_CACHE_TTL = 30_000;
   private accessibilityGranted: boolean | null = null; // Cache accessibility status
   private accessibilityCheckTime = 0; // When we last checked (for TTL on failures)
-  private lastPermissionRequestTime = 0; // Debounce permission prompts
 
   async prewarm(): Promise<void> {
     if (process.platform !== 'darwin') {
@@ -50,20 +49,17 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     const task = async () => {
-      // Check and request accessibility permissions
+      // Check accessibility permissions. Permission requests are handled only
+      // when a permission-related failure occurs.
       const status = await this.checkAccessibilityStatus();
       if (status !== 'granted') {
         const errorMessage =
-          `Aglit AI requires Accessibility permissions to automate the desktop. ` +
-          `Please grant permission in System Settings > Privacy & Security > Accessibility. ` +
-          `Current status: ${status}.`;
+          status === 'denied'
+            ? `Accessibility permission denied. Aglit AI requires Accessibility permissions to automate the desktop. ` +
+              `Please grant permission in System Settings > Privacy & Security > Accessibility.`
+            : `Unable to verify Accessibility permission status. ` +
+              `Please check System Settings > Privacy & Security > Accessibility (current status: ${status}).`;
         console.error(`❌ [MacOSDesktopAutomation] ${errorMessage}`);
-        // Debounce permission prompts - only show once every 15 seconds
-        const now = Date.now();
-        if (now - this.lastPermissionRequestTime > 15_000) {
-          this.lastPermissionRequestTime = now;
-          void this.requestAccessibilityPermissions().catch(console.error);
-        }
         throw new Error(errorMessage);
       }
       this.accessibilityGranted = true;

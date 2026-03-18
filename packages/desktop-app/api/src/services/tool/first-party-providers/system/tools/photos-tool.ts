@@ -11,6 +11,7 @@ import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { getAppIconBase64 } from '../../../../core/window/window-management-service';
+import { PermissionManager } from '../../../../../utils/permission-manager';
 
 type PhotoCandidate = {
   filePath: string;
@@ -31,6 +32,9 @@ const MACOS_PHOTOS_APP_ID = 'com.apple.Photos';
 const WINDOWS_PHOTOS_APP_ID = 'Microsoft.Windows.Photos';
 
 export class PhotosTool extends BaseTool {
+  private static readonly PHOTOS_PERMISSION_REQUEST_COOLDOWN_MS = 15_000;
+  private lastPhotosPermissionRequestAt = 0;
+
   get id(): string {
     return 'p1_photos';
   }
@@ -58,7 +62,11 @@ export class PhotosTool extends BaseTool {
     if (process.platform === 'darwin') {
       const { AppleProvider } = await import('../../app/apple/apple-provider');
       const provider = container.resolve(AppleProvider);
-      const result = await provider.callTool('office_app_photos', args, context);
+      const rawResult = await provider.callTool('office_app_photos', args, context);
+      const result = await this.maybeRequestPhotosPermissionOnFailure({
+        action: String(args?.action ?? ''),
+        result: rawResult,
+      });
       const resultWithPresentation = await this.withPhotoPresentationMetadata({
         action: String(args?.action ?? ''),
         args,
@@ -93,6 +101,72 @@ export class PhotosTool extends BaseTool {
     }
 
     return this.createErrorResult('Photos tools are only available on macOS or Windows.');
+  }
+
+  private async maybeRequestPhotosPermissionOnFailure(params: {
+    action: string;
+    result: CallToolResult;
+  }): Promise<CallToolResult> {
+    if (process.platform !== 'darwin') {
+      return params.result;
+    }
+
+    const { action, result } = params;
+    const messageText = this.getFirstTextContent(result).toLowerCase();
+    const hasPermissionErrorSignature =
+      result.isError && this.looksLikePhotoLibraryPermissionError(messageText);
+    const hasNoPhotoResults =
+      !result.isError &&
+      PHOTO_ACTIONS_WITH_FILE_RESULTS.has(action) &&
+      this.extractPhotoCandidates(result).length === 0 &&
+      /no random photos found|no photos found/.test(messageText);
+
+    if (!hasPermissionErrorSignature && !hasNoPhotoResults) {
+      return result;
+    }
+
+    let status: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown' = 'unknown';
+    try {
+      status = await PermissionManager.getPhotosLibraryStatus();
+    } catch (error) {
+      console.warn('[PhotosTool] Failed to read photos library permission status:', error);
+    }
+
+    const shouldRequestAfterPermissionError = hasPermissionErrorSignature && status !== 'granted';
+    const shouldRequestAfterEmptyPhotoResult =
+      hasNoPhotoResults &&
+      (status === 'not-determined' ||
+        status === 'denied' ||
+        status === 'restricted' ||
+        status === 'unknown');
+
+    if (!shouldRequestAfterPermissionError && !shouldRequestAfterEmptyPhotoResult) {
+      return result;
+    }
+
+    const now = Date.now();
+    if (
+      now - this.lastPhotosPermissionRequestAt <
+      PhotosTool.PHOTOS_PERMISSION_REQUEST_COOLDOWN_MS
+    ) {
+      return result;
+    }
+    this.lastPhotosPermissionRequestAt = now;
+
+    try {
+      const requestResult = await PermissionManager.requestPhotosLibraryPermission({
+        triggerAccess: true,
+      });
+      console.log('[PhotosTool] Requested photos library permissions after tool failure:', {
+        action,
+        statusBeforeRequest: status,
+        requestResult,
+      });
+    } catch (error) {
+      console.warn('[PhotosTool] Failed to request photos library permissions:', error);
+    }
+
+    return result;
   }
 
   private async maybePublishPhotoFileStreams(params: {
@@ -210,13 +284,8 @@ export class PhotosTool extends BaseTool {
     const firstTextContent = contentEntries.find(
       entry => entry.type === 'text' && typeof entry.text === 'string'
     );
-    const errorText = firstTextContent?.text?.trim() ?? '';
-    const normalizedError = errorText.toLowerCase();
-    const looksLikePermissionError =
-      normalizedError.includes('photo library') ||
-      normalizedError.includes('photos access') ||
-      normalizedError.includes('not authorized') ||
-      normalizedError.includes('permission denied');
+    const normalizedError = this.getFirstTextContent(result).toLowerCase();
+    const looksLikePermissionError = this.looksLikePhotoLibraryPermissionError(normalizedError);
     if (!looksLikePermissionError) {
       return result;
     }
@@ -235,9 +304,7 @@ export class PhotosTool extends BaseTool {
       return {
         ...result,
         content: contentEntries.map(entry =>
-          entry === firstTextContent
-            ? { ...entry, text: `${entry.text}\n\n${hint}` }
-            : entry
+          entry === firstTextContent ? { ...entry, text: `${entry.text}\n\n${hint}` } : entry
         ),
       };
     }
@@ -245,6 +312,31 @@ export class PhotosTool extends BaseTool {
       ...result,
       content: [...contentEntries, { type: 'text', text: hint }],
     };
+  }
+
+  private looksLikePhotoLibraryPermissionError(errorText: string): boolean {
+    if (!errorText) {
+      return false;
+    }
+    return (
+      errorText.includes('photo library') ||
+      errorText.includes('photos access') ||
+      errorText.includes('not authorized') ||
+      errorText.includes('permission denied') ||
+      errorText.includes('access denied') ||
+      errorText.includes('operation not permitted') ||
+      errorText.includes('privacy')
+    );
+  }
+
+  private getFirstTextContent(result: CallToolResult): string {
+    const contentEntries = Array.isArray(result.content)
+      ? (result.content as Array<{ type?: string; text?: string }>)
+      : [];
+    const firstTextContent = contentEntries.find(
+      entry => entry.type === 'text' && typeof entry.text === 'string'
+    );
+    return firstTextContent?.text?.trim() ?? '';
   }
 
   private async withPhotoPresentationMetadata(params: {

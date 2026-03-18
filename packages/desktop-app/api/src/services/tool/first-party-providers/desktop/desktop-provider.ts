@@ -7,6 +7,7 @@ import { DesktopAppSecurityService } from '../../../core/desktop/desktop-app-sec
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
+import { PermissionManager } from '../../../../utils/permission-manager';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -96,12 +97,20 @@ const DESKTOP_SURFACE_TOOL_IDS = new Set<string>(['p1_desktop']);
 const shouldPrewarmVisionOnStartup = () =>
   String(process.env.AGLIT_PREWARM_VISION_ON_STARTUP || '').trim() === '1';
 
+type DesktopAvailabilityStatus = {
+  available: boolean;
+  reason?: 'permission_denied' | 'permission_unknown' | 'not_implemented' | 'platform_unsupported';
+  message?: string;
+};
+
 @singleton()
 export class DesktopProvider {
+  private static readonly ACCESSIBILITY_PERMISSION_REQUEST_COOLDOWN_MS = 15_000;
   name = 'desktop';
   requiresAuth = false;
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
+  private lastAccessibilityPermissionRequestAt = 0;
 
   constructor(
     @inject(DesktopService) desktopService: DesktopService,
@@ -199,33 +208,18 @@ export class DesktopProvider {
       }
 
       // Check detailed availability status including permission state
-      const availabilityStatus = await this.desktopService.getAvailabilityStatus();
+      const availabilityStatus =
+        (await this.desktopService.getAvailabilityStatus()) as DesktopAvailabilityStatus;
       if (!availabilityStatus.available) {
-        // If permissions are denied, try to request and wait for them
-        if (availabilityStatus.reason === 'permission_denied') {
-          logger.log('🔐 [DesktopProvider] Accessibility permissions not granted, requesting...');
-
-          // Request permissions and wait up to 60 seconds
-          const granted = await this.desktopService.requestAndWaitForPermissions({
-            timeoutMs: 60000,
-            pollIntervalMs: 2000,
-          });
-
-          if (!granted) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text:
-                    `❌ **Error**: ${availabilityStatus.message || 'Accessibility permissions are required.'}\n\n` +
-                    `Please grant Aglit AI accessibility permissions in **System Settings > Privacy & Security > Accessibility**, ` +
-                    `then try again.`,
-                },
-              ],
-              isError: true,
-            };
-          }
-          logger.log('✅ [DesktopProvider] Accessibility permissions granted!');
+        if (
+          availabilityStatus.reason === 'permission_denied' ||
+          availabilityStatus.reason === 'permission_unknown'
+        ) {
+          // Do not proactively open Settings here. We request permissions only when
+          // a tool action actually fails with a permission-related error signature.
+          logger.log(
+            'ℹ️ [DesktopProvider] Accessibility may be missing; deferring permission request until a permission error occurs.'
+          );
         } else {
           return {
             content: [
@@ -280,7 +274,7 @@ export class DesktopProvider {
       // Register/unregister app resources with profile service
       await this.handleResourceTracking(toolName, result, args, context);
 
-      return result;
+      return await this.maybeRequestAccessibilityPermissionOnFailure(result);
     } catch (error) {
       console.error(`❌ [DesktopProvider] Error in ${toolName}:`, error);
       return {
@@ -293,6 +287,100 @@ export class DesktopProvider {
         isError: true,
       };
     }
+  }
+
+  private async maybeRequestAccessibilityPermissionOnFailure(
+    result: CallToolResult
+  ): Promise<CallToolResult> {
+    if (process.platform !== 'darwin' || !result.isError) {
+      return result;
+    }
+
+    const errorText = this.getPrimaryResultText(result).toLowerCase();
+    const permissionTextMatch =
+      errorText.includes('accessibility permission') ||
+      errorText.includes('privacy & security > accessibility') ||
+      PermissionManager.isAccessibilityError(errorText);
+
+    if (!permissionTextMatch) {
+      return result;
+    }
+
+    const now = Date.now();
+    if (
+      now - this.lastAccessibilityPermissionRequestAt <
+      DesktopProvider.ACCESSIBILITY_PERMISSION_REQUEST_COOLDOWN_MS
+    ) {
+      return result;
+    }
+    this.lastAccessibilityPermissionRequestAt = now;
+
+    try {
+      await this.desktopService.requestAndWaitForPermissions({
+        timeoutMs: 1500,
+        pollIntervalMs: 500,
+      });
+    } catch (error) {
+      console.warn(
+        '⚠️ [DesktopProvider] Failed to trigger accessibility permission request:',
+        error
+      );
+    }
+
+    return this.withAccessibilityPermissionHint(result);
+  }
+
+  private withAccessibilityPermissionHint(result: CallToolResult): CallToolResult {
+    if (!result.isError) {
+      return result;
+    }
+
+    const contentEntries = Array.isArray(result.content)
+      ? (result.content as Array<{ type?: string; text?: string }>)
+      : [];
+    const firstTextContent = contentEntries.find(
+      entry => entry.type === 'text' && typeof entry.text === 'string'
+    );
+
+    const hint =
+      'Aglit AI requested macOS Accessibility permission because this action failed with a permission error. ' +
+      'If macOS did not grant access, enable Aglit AI in System Settings > Privacy & Security > Accessibility and retry.';
+
+    const normalizedCurrent = (firstTextContent?.text ?? '').toLowerCase();
+    if (
+      normalizedCurrent.includes('privacy & security > accessibility') &&
+      normalizedCurrent.includes('requested')
+    ) {
+      return result;
+    }
+
+    if (firstTextContent && typeof firstTextContent.text === 'string') {
+      return {
+        ...result,
+        content: contentEntries.map(entry =>
+          entry === firstTextContent ? { ...entry, text: `${entry.text}\n\n${hint}` } : entry
+        ),
+      };
+    }
+
+    return {
+      ...result,
+      content: [...contentEntries, { type: 'text', text: hint }],
+    };
+  }
+
+  private getPrimaryResultText(result: CallToolResult): string {
+    if (!Array.isArray(result.content)) {
+      return '';
+    }
+    const firstText = result.content.find(
+      entry =>
+        entry &&
+        typeof entry === 'object' &&
+        (entry as { type?: string }).type === 'text' &&
+        typeof (entry as { text?: string }).text === 'string'
+    ) as { text?: string } | undefined;
+    return firstText?.text?.trim() ?? '';
   }
 
   // ToolProvider interface implementation

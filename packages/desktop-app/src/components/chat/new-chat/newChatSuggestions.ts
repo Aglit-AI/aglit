@@ -384,6 +384,11 @@ const EVENT_SUGGESTIONS: EventSuggestionDefinition[] = [
   },
 ];
 
+const PHOTO_SAMPLING_BASE_BACKOFF_MS = 30_000;
+const PHOTO_SAMPLING_MAX_BACKOFF_MS = 10 * 60_000;
+let photoSamplingConsecutiveFailures = 0;
+let photoSamplingBackoffUntilMs = 0;
+
 const toDomainFaviconUrl = (domain: string): string =>
   `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
 
@@ -1006,6 +1011,10 @@ const extractPhotoCandidatesFromToolData = (value: unknown): unknown[] => {
 
 export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhoto[]> {
   const safeCount = Math.max(1, Math.min(Number(count) || 5, 20));
+  const now = Date.now();
+  if (photoSamplingBackoffUntilMs > now) {
+    return [];
+  }
 
   const mapCandidates = (value: unknown, source: string): SampledLibraryPhoto[] => {
     const candidates = extractPhotoCandidatesFromToolData(value);
@@ -1029,6 +1038,20 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     return mapped;
   };
 
+  const markSamplingFailure = (): void => {
+    photoSamplingConsecutiveFailures += 1;
+    const backoffMs = Math.min(
+      PHOTO_SAMPLING_BASE_BACKOFF_MS * 2 ** Math.max(0, photoSamplingConsecutiveFailures - 1),
+      PHOTO_SAMPLING_MAX_BACKOFF_MS
+    );
+    photoSamplingBackoffUntilMs = Date.now() + backoffMs;
+  };
+
+  const markSamplingSuccess = (): void => {
+    photoSamplingConsecutiveFailures = 0;
+    photoSamplingBackoffUntilMs = 0;
+  };
+
   try {
     const thumbnailResult = await executeTool({
       toolName: 'p1_photos',
@@ -1045,6 +1068,7 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     if (thumbnailResult.success) {
       const sampled = mapCandidates(thumbnailResult.data, 'get_random_photos_thumbnails');
       if (sampled.length > 0) {
+        markSamplingSuccess();
         return sampled;
       }
     } else if (
@@ -1074,14 +1098,22 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
     });
 
     if (result.success) {
-      return mapCandidates(result.data, 'get_random_photos');
+      const sampled = mapCandidates(result.data, 'get_random_photos');
+      if (sampled.length > 0) {
+        markSamplingSuccess();
+        return sampled;
+      }
+      markSamplingFailure();
+      return sampled;
     }
 
     if (typeof result.error === 'string' && result.error.trim().length > 0) {
       console.warn('[newChatSuggestions] p1_photos get_random_photos failed:', result.error);
     }
+    markSamplingFailure();
   } catch (error) {
     console.warn('[newChatSuggestions] p1_photos get_random_photos threw:', error);
+    markSamplingFailure();
   }
 
   return [];

@@ -97,6 +97,7 @@ const MAX_DEPTH = 8;
 const MAX_CANDIDATE_MULTIPLIER = 4;
 const ROOTS_CACHE_TTL_MS = 30 * 60 * 1000;
 const CANDIDATES_CACHE_TTL_MS = 5 * 60 * 1000;
+const EMPTY_CANDIDATES_CACHE_TTL_MS = 20 * 1000;
 const ASSET_PREVIEW_CACHE_TTL_MS = 30 * 60 * 1000;
 const ASSET_PREVIEW_CACHE_LIMIT = 64;
 const RECENCY_HALF_LIFE_DAYS = 45;
@@ -155,6 +156,69 @@ const directoryExists = async (directoryPath: string): Promise<boolean> => {
   }
 };
 
+const isPermissionDeniedError = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EPERM' || code === 'EACCES';
+};
+
+const normalizeSamplerPath = (targetPath: string): string =>
+  path.resolve(targetPath).replace(/\\/g, '/').toLowerCase();
+
+const isMacPhotosDataRootPath = (targetPath: string): boolean => {
+  const normalized = normalizeSamplerPath(targetPath);
+  return (
+    normalized.includes('/photos library.photoslibrary/originals') ||
+    normalized.includes('/photos library.photoslibrary/scopes') ||
+    normalized.includes('/photos library.photoslibrary/resources/derivatives/masters')
+  );
+};
+
+const inspectPhotoRootReadability = async (
+  roots: readonly string[]
+): Promise<{
+  existingRoots: string[];
+  readableRoots: string[];
+  deniedRoots: string[];
+}> => {
+  const existingRoots: string[] = [];
+  const readableRoots: string[] = [];
+  const deniedRoots: string[] = [];
+
+  for (const root of roots) {
+    const normalizedRoot = path.resolve(root);
+    let stat: import('fs').Stats;
+    try {
+      stat = await fs.stat(normalizedRoot);
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        deniedRoots.push(normalizedRoot);
+      }
+      continue;
+    }
+
+    if (!stat.isDirectory()) {
+      continue;
+    }
+
+    existingRoots.push(normalizedRoot);
+
+    try {
+      await fs.readdir(normalizedRoot);
+      readableRoots.push(normalizedRoot);
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        deniedRoots.push(normalizedRoot);
+      }
+    }
+  }
+
+  return {
+    existingRoots: uniquePaths(existingRoots),
+    readableRoots: uniquePaths(readableRoots),
+    deniedRoots: uniquePaths(deniedRoots),
+  };
+};
+
 const listDirectoriesByPrefix = async (parentPath: string, prefix: string): Promise<string[]> => {
   try {
     const entries = await fs.readdir(parentPath, { withFileTypes: true });
@@ -169,7 +233,9 @@ const listDirectoriesByPrefix = async (parentPath: string, prefix: string): Prom
 const listChildDirectories = async (parentPath: string): Promise<string[]> => {
   try {
     const entries = await fs.readdir(parentPath, { withFileTypes: true });
-    return entries.filter(entry => entry.isDirectory()).map(entry => path.join(parentPath, entry.name));
+    return entries
+      .filter(entry => entry.isDirectory())
+      .map(entry => path.join(parentPath, entry.name));
   } catch {
     return [];
   }
@@ -326,7 +392,14 @@ const buildPhotoRoots = async (): Promise<string[]> => {
     return uniquePaths([
       path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'originals'),
       path.join(home, 'Pictures'),
-      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'resources', 'derivatives', 'masters'),
+      path.join(
+        home,
+        'Pictures',
+        'Photos Library.photoslibrary',
+        'resources',
+        'derivatives',
+        'masters'
+      ),
       ...scopedOriginals,
       ...macGoogleRoots,
     ]);
@@ -514,8 +587,7 @@ const getPhotoRootsCached = async (): Promise<string[]> => {
 const buildCandidateCacheKey = (
   roots: readonly string[],
   options: { maxDirectoryVisits: number; maxCandidates: number }
-): string =>
-  `${options.maxDirectoryVisits}:${options.maxCandidates}:${roots.join('|')}`;
+): string => `${options.maxDirectoryVisits}:${options.maxCandidates}:${roots.join('|')}`;
 
 const getPhotoCandidatesCached = async (
   roots: readonly string[],
@@ -535,9 +607,10 @@ const getPhotoCandidatesCached = async (
 
   const collectionPromise = collectPhotoCandidates(roots, options)
     .then(candidates => {
+      const ttlMs = candidates.length > 0 ? CANDIDATES_CACHE_TTL_MS : EMPTY_CANDIDATES_CACHE_TTL_MS;
       candidateCache.set(cacheKey, {
         candidates,
-        expiresAt: Date.now() + CANDIDATES_CACHE_TTL_MS,
+        expiresAt: Date.now() + ttlMs,
       });
       return candidates;
     })
@@ -679,13 +752,21 @@ const toPreviewDataUrl = async (
 
 const buildAssetPreviewCacheKey = (
   filePath: string,
-  options: { mode: 'thumbnail' | 'full' | 'raw'; thumbnailMaxSize: number; thumbnailQuality: number }
+  options: {
+    mode: 'thumbnail' | 'full' | 'raw';
+    thumbnailMaxSize: number;
+    thumbnailQuality: number;
+  }
 ): string =>
   `${path.resolve(filePath)}::${options.mode}::${options.thumbnailMaxSize}::${options.thumbnailQuality}`;
 
 const getPreviewDataUrlCached = async (
   filePath: string,
-  options: { mode: 'thumbnail' | 'full' | 'raw'; thumbnailMaxSize: number; thumbnailQuality: number }
+  options: {
+    mode: 'thumbnail' | 'full' | 'raw';
+    thumbnailMaxSize: number;
+    thumbnailQuality: number;
+  }
 ): Promise<string | null> => {
   const cacheKey = buildAssetPreviewCacheKey(filePath, options);
   const now = Date.now();
@@ -728,12 +809,16 @@ const getPreviewDataUrlCached = async (
   return promise;
 };
 
-export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): Promise<RandomPhotoSample[]> {
+export async function sampleRandomPhotos(
+  options?: SampleRandomPhotosOptions
+): Promise<RandomPhotoSample[]> {
   const count = clamp(options?.count ?? 5, 1, 20);
   const includeAssetUrl = options?.includeAssetUrl !== false;
   const thumbnails = options?.thumbnails === true;
   const mode =
-    options?.assetMode === 'raw' || options?.assetMode === 'full' || options?.assetMode === 'thumbnail'
+    options?.assetMode === 'raw' ||
+    options?.assetMode === 'full' ||
+    options?.assetMode === 'thumbnail'
       ? options.assetMode
       : thumbnails
         ? 'thumbnail'
@@ -753,11 +838,7 @@ export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): P
     128,
     2048
   );
-  const thumbnailQuality = clamp(
-    options?.thumbnailQuality ?? DEFAULT_THUMBNAIL_QUALITY,
-    30,
-    95
-  );
+  const thumbnailQuality = clamp(options?.thumbnailQuality ?? DEFAULT_THUMBNAIL_QUALITY, 30, 95);
 
   const roots = await getPhotoRootsCached();
   const candidates = await getPhotoCandidatesCached(roots, {
@@ -765,6 +846,43 @@ export async function sampleRandomPhotos(options?: SampleRandomPhotosOptions): P
     maxCandidates: discoveryMaxCandidates,
   });
   if (candidates.length === 0) {
+    if (process.platform === 'darwin') {
+      const rootDiagnostics = await inspectPhotoRootReadability(roots);
+      const photosDataExistingRoots = rootDiagnostics.existingRoots.filter(isMacPhotosDataRootPath);
+      const photosDataReadableRoots = rootDiagnostics.readableRoots.filter(isMacPhotosDataRootPath);
+      const photosDataDeniedRoots = rootDiagnostics.deniedRoots.filter(isMacPhotosDataRootPath);
+      if (
+        photosDataExistingRoots.length > 0 &&
+        photosDataReadableRoots.length === 0 &&
+        photosDataDeniedRoots.length > 0
+      ) {
+        console.warn(
+          '[RandomPhotoSampler] macOS Photos data roots are unreadable (permission denied):',
+          {
+            deniedRoots: photosDataDeniedRoots,
+          }
+        );
+        throw new Error('Photo library permission denied while scanning local photo roots.');
+      }
+      if (
+        rootDiagnostics.existingRoots.length > 0 &&
+        rootDiagnostics.readableRoots.length === 0 &&
+        rootDiagnostics.deniedRoots.length > 0
+      ) {
+        console.warn(
+          '[RandomPhotoSampler] Photo roots exist but are unreadable (permission denied):',
+          {
+            deniedRoots: rootDiagnostics.deniedRoots,
+          }
+        );
+        throw new Error('Photo library permission denied while scanning local photo roots.');
+      }
+      if (rootDiagnostics.existingRoots.length === 0) {
+        console.warn('[RandomPhotoSampler] No existing photo roots detected on this machine.', {
+          scannedRootCount: roots.length,
+        });
+      }
+    }
     return [];
   }
 
@@ -821,11 +939,7 @@ export async function prewarmRandomPhotoSampler(options?: {
     40,
     MAX_DIRECTORY_VISITS
   );
-  const discoveryMaxCandidates = clamp(
-    options?.discoveryMaxCandidates ?? 120,
-    20,
-    MAX_CANDIDATES
-  );
+  const discoveryMaxCandidates = clamp(options?.discoveryMaxCandidates ?? 120, 20, MAX_CANDIDATES);
 
   const roots = await getPhotoRootsCached();
   await getPhotoCandidatesCached(roots, {

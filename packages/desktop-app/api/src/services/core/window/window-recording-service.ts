@@ -2513,12 +2513,12 @@ export class WindowRecordingService {
     // Don't throw immediately - the helper may still work even if Electron's check says denied.
     // Electron caches permission status and may not reflect recent permission grants.
     // Instead, log a warning and let the capture attempt proceed.
-    // If the helper also fails, throwPermissionAwareCaptureError will surface the permission issue.
+    // If the helper also fails, throwPermissionAwareCaptureError/createEmptyThumbnailError
+    // will surface the permission issue and trigger a permission request.
     console.warn(
       `⚠️ [WindowRecordingService] Electron reports screen recording permission as "${status}" for ${context}. ` +
         'Attempting capture anyway - helper may have access. If this fails, restart the app after granting permission.'
     );
-    void this.requestScreenRecordingPermission();
   }
 
   private throwPermissionAwareCaptureError(context: string, error: unknown): void {

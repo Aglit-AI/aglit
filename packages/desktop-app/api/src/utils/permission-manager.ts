@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { exec } from 'child_process';
 import { promisify } from 'util';
@@ -248,6 +249,188 @@ export class PermissionManager {
       console.warn('⚠️ [PermissionManager] Failed to open settings:', error);
       return false;
     }
+  }
+
+  // =========================================================================
+  // Photos Library Permission Methods
+  // =========================================================================
+
+  private static getPhotosLibraryCandidates(): string[] {
+    const home = os.homedir();
+    return [
+      path.join(home, 'Pictures', 'Photos Library.photoslibrary'),
+      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'originals'),
+      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'scopes'),
+      path.join(
+        home,
+        'Pictures',
+        'Photos Library.photoslibrary',
+        'resources',
+        'derivatives',
+        'masters'
+      ),
+    ];
+  }
+
+  private static normalizePhotosPath(candidate: string): string {
+    return path.resolve(candidate).replace(/\\/g, '/').toLowerCase();
+  }
+
+  private static isPhotosLibraryDataPath(candidate: string): boolean {
+    const normalized = this.normalizePhotosPath(candidate);
+    return (
+      normalized.includes('/photos library.photoslibrary/originals') ||
+      normalized.includes('/photos library.photoslibrary/scopes') ||
+      normalized.includes('/photos library.photoslibrary/resources/derivatives/masters')
+    );
+  }
+
+  static async getPhotosLibraryStatus(): Promise<
+    'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
+  > {
+    if (process.platform !== 'darwin') {
+      return 'unknown';
+    }
+
+    let encounteredCandidate = false;
+    let encounteredDataCandidate = false;
+    let readableDataCandidate = false;
+    let deniedCandidate = false;
+    let deniedDataCandidate = false;
+    for (const candidate of this.getPhotosLibraryCandidates()) {
+      const isDataCandidate = this.isPhotosLibraryDataPath(candidate);
+      try {
+        await fs.promises.access(candidate, fs.constants.F_OK);
+        encounteredCandidate = true;
+        if (isDataCandidate) {
+          encounteredDataCandidate = true;
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'ENOENT') {
+          continue;
+        }
+        if (code === 'EPERM' || code === 'EACCES') {
+          deniedCandidate = true;
+          if (isDataCandidate) {
+            deniedDataCandidate = true;
+          }
+          continue;
+        }
+        encounteredCandidate = true;
+        if (isDataCandidate) {
+          encounteredDataCandidate = true;
+        }
+        continue;
+      }
+
+      try {
+        // fs.access can report R_OK even when Photos/TCC prevents actual directory reads.
+        // Use readdir to validate effective read access.
+        await fs.promises.readdir(candidate);
+        if (isDataCandidate) {
+          readableDataCandidate = true;
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'EPERM' || code === 'EACCES') {
+          deniedCandidate = true;
+          if (isDataCandidate) {
+            deniedDataCandidate = true;
+          }
+          continue;
+        }
+        if (code === 'ENOENT') {
+          continue;
+        }
+      }
+    }
+
+    if (readableDataCandidate) {
+      return 'granted';
+    }
+    if (deniedDataCandidate) {
+      return 'denied';
+    }
+    if (encounteredDataCandidate) {
+      return 'not-determined';
+    }
+    if (deniedCandidate) {
+      return 'denied';
+    }
+    return encounteredCandidate ? 'not-determined' : 'unknown';
+  }
+
+  static async openPhotosSettings(shell?: any): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+
+    const settingsUrl = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Photos';
+    try {
+      if (shell?.openExternal) {
+        await shell.openExternal(settingsUrl);
+      } else {
+        await execAsync(`open "${settingsUrl}"`, { timeout: 5000 });
+      }
+      console.log('✅ [PermissionManager] Opened Photos privacy settings');
+      return true;
+    } catch (error) {
+      console.warn('⚠️ [PermissionManager] Failed to open Photos privacy settings:', error);
+      return false;
+    }
+  }
+
+  static async requestPhotosLibraryPermission(options?: {
+    shell?: any;
+    triggerAccess?: boolean;
+  }): Promise<{
+    granted: boolean;
+    openedSettings: boolean;
+    status: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    error?: string;
+  }> {
+    if (process.platform !== 'darwin') {
+      return { granted: false, openedSettings: false, status: 'unknown' };
+    }
+
+    const initialStatus = await this.getPhotosLibraryStatus();
+    if (initialStatus === 'granted') {
+      return { granted: true, openedSettings: false, status: initialStatus };
+    }
+
+    let accessError: string | undefined;
+    if (options?.triggerAccess !== false) {
+      for (const candidate of this.getPhotosLibraryCandidates()) {
+        try {
+          await fs.promises.readdir(candidate);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException | undefined)?.code;
+          if (code && code !== 'ENOENT') {
+            accessError = error instanceof Error ? error.message : String(error);
+          }
+        }
+      }
+    }
+
+    let nextStatus = await this.getPhotosLibraryStatus();
+    let openedSettings = false;
+
+    if (nextStatus !== 'granted') {
+      openedSettings = await this.openPhotosSettings(options?.shell);
+      if (openedSettings) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        nextStatus = await this.getPhotosLibraryStatus();
+      }
+    }
+
+    return {
+      granted: nextStatus === 'granted',
+      openedSettings,
+      status: nextStatus,
+      ...(accessError ? { error: accessError } : {}),
+    };
   }
 
   // =========================================================================
