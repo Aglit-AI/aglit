@@ -5,7 +5,7 @@ import { pathToFileURL } from 'url';
 import type { AgentConfig, AglitWidgetDefinition, Task, TaskStatus } from '@aglit-ai/types';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { resolveRemoteZipPackageRoots } from './remote-aglit-package-cache';
+import { resolveRemoteZipPackageRoots } from './remote-workspace-package-cache';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';

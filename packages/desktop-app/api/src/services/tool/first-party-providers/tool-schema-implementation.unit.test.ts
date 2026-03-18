@@ -27,7 +27,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_model', // consolidated model + provider management
 
   // System tools (20)
-  'p1_aglit', // package resources and publishing operations
+  'p1_workspaces', // package resources and publishing operations
   'p1_approvals', // approval requests
   'p1_agent', // agent management
   'p1_music', // music create/edit jobs with background auto-install

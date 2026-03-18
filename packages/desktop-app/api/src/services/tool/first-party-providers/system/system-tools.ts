@@ -848,7 +848,7 @@ export class SystemToolsProvider {
       case 'p1_widget':
         return this.widgetTool.execute(args, context);
 
-      case 'p1_aglit':
+      case 'p1_workspaces':
         return this.aglitTool.execute(args, context);
 
       case 'p1_system_public_chat':

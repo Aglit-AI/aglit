@@ -72,11 +72,11 @@ const pickDefined = <T extends Record<string, unknown>>(value: T): Record<string
 
 export class AglitTool extends BaseTool {
   get id(): string {
-    return 'p1_aglit';
+    return 'p1_workspaces';
   }
 
   get name(): string {
-    return 'p1_aglit';
+    return 'p1_workspaces';
   }
 
   get categories(): string[] {

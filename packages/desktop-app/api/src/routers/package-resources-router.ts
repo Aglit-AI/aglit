@@ -14,7 +14,7 @@ import { getManagedResourcesSnapshot } from '../services/package/managed-aglit-p
 import {
   createRemotePackageArtifactZip,
   resolveRemoteZipPackageRoots,
-} from '../services/package/remote-aglit-package-cache';
+} from '../services/package/remote-workspace-package-cache';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
@@ -4706,6 +4706,44 @@ type CompanyRolePayload = {
   role?: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
 };
 
+const ADMIN_ROLE_SET = new Set<NonNullable<CompanyRolePayload['role']>>([
+  'company_admin',
+  'organization_admin',
+  'team_admin',
+]);
+
+function isAglitEmployeeEmail(email?: string): boolean {
+  const normalized = toOptionalTrimmedString(email);
+  if (!normalized) {
+    return false;
+  }
+  return normalized.toLowerCase().endsWith(`@${AGLIT_COMPANY_DOMAIN}`);
+}
+
+function hasAdminRole(roles: CompanyRolePayload[]): boolean {
+  return roles.some(role => {
+    const normalizedRole = role.role;
+    return !!normalizedRole && ADMIN_ROLE_SET.has(normalizedRole);
+  });
+}
+
+function hasTeamAdminRoleForScope(roles: CompanyRolePayload[], scopeId: string): boolean {
+  const normalizedScopeId = normalizeScopeCriterion(scopeId);
+  if (!normalizedScopeId) {
+    return false;
+  }
+
+  return roles.some(role => {
+    if (role.role !== 'team_admin') {
+      return false;
+    }
+    const roleTeamId =
+      toOptionalTrimmedString(role.teamId) ||
+      (role.scopeType === 'team' ? toOptionalTrimmedString(role.scopeId) : undefined);
+    return normalizeScopeCriterion(roleTeamId) === normalizedScopeId;
+  });
+}
+
 async function fetchCurrentScopedCompanyRoles(
   storageManager: FileStorageManager
 ): Promise<CompanyRolePayload[]> {
@@ -4877,6 +4915,7 @@ async function publishReferenceToServer(
   if (!session.accessToken || !userEmail) {
     throw new Error('Sign in is required to publish package pointers.');
   }
+  const isAglitEmployee = isAglitEmployeeEmail(userEmail);
 
   const requestedSourceType =
     payload?.sourceType === 'local_path' ||
@@ -4956,6 +4995,22 @@ async function publishReferenceToServer(
   );
   if (!scopeId) {
     throw new Error(`A ${scopeType} scopeId is required to publish this package pointer.`);
+  }
+
+  if (!isAglitEmployee) {
+    if (scopeType !== 'team') {
+      throw new Error(
+        'Publishing package pointers is restricted to team-admin users on a team scope.'
+      );
+    }
+
+    const scopedRoles = await fetchCurrentScopedCompanyRoles(storageManager);
+    const hasTeamAdminScopeAccess = hasTeamAdminRoleForScope(scopedRoles, scopeId);
+    if (!hasTeamAdminScopeAccess) {
+      throw new Error(
+        `Publishing package pointers is restricted to team-admin users for team scope ${scopeId}.`
+      );
+    }
   }
 
   const metadata = {
@@ -5377,6 +5432,40 @@ export function createPackageResourcesRouter(
             })),
           },
           conflicts: snapshot.conflicts,
+        });
+      },
+    },
+    {
+      path: '/access',
+      method: 'GET',
+      handler: async (_req: Request, res: Response) => {
+        const session = await getCurrentOAuthSession(storageManager);
+        const userEmail = toOptionalTrimmedString(session.email);
+        const isAglitEmployee = isAglitEmployeeEmail(userEmail);
+
+        let scopedRoles: CompanyRolePayload[] = [];
+        if (session.accessToken) {
+          try {
+            scopedRoles = await fetchCurrentScopedCompanyRoles(storageManager);
+          } catch (error) {
+            console.warn(
+              '⚠️ [PackageResources] Failed to fetch scoped company roles for access check:',
+              error instanceof Error ? error.message : error
+            );
+          }
+        }
+
+        const hasScopedAdminRole = hasAdminRole(scopedRoles);
+        const hasTeamAdminRole = scopedRoles.some(role => role.role === 'team_admin');
+        const canAccessAglitsPage = isAglitEmployee || hasScopedAdminRole;
+
+        res.json({
+          success: true,
+          isAuthenticated: !!session.accessToken && !!userEmail,
+          isAglitEmployee,
+          hasScopedAdminRole,
+          hasTeamAdminRole,
+          canAccessAglitsPage,
         });
       },
     },
@@ -6158,7 +6247,9 @@ export function createPackageResourcesRouter(
           const lower = message.toLowerCase();
           const status = lower.includes('sign in is required')
             ? 401
-            : lower.includes('restricted to @aglit.ai')
+            : lower.includes('restricted to @aglit.ai') ||
+                lower.includes('restricted to team-admin') ||
+                lower.includes('restricted to team admin')
               ? 403
               : 400;
           res.status(status).json({

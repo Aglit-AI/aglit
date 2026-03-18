@@ -1,5 +1,5 @@
-p1_aglit:
-  displayName: Aglit
+p1_workspaces:
+  displayName: "Workspaces'"
   description: Manage Aglit package references, resources, publishing, and scoped API keys.
   x_aglit_ai_autoexecute:
     - status

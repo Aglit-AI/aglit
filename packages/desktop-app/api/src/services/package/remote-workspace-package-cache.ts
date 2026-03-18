@@ -169,7 +169,7 @@ export async function resolveRemoteZipPackageRoots(options: {
     const bodyText = await response.text().catch(() => '');
     throw new Error(
       bodyText ||
-        `Failed to download remote Aglit package ZIP (${response.status} ${response.statusText}).`
+        `Failed to download remote workspace package ZIP (${response.status} ${response.statusText}).`
     );
   }
 
@@ -183,7 +183,7 @@ export async function resolveRemoteZipPackageRoots(options: {
     await extractZipToDirectory(zipBuffer, tempDir);
     const roots = await findExtractedPackageRoots(tempDir);
     if (!roots) {
-      throw new Error('Remote Aglit package ZIP is missing defaults metadata.');
+      throw new Error('Remote workspace package ZIP is missing defaults metadata.');
     }
 
     await fs.writeFile(
@@ -207,7 +207,7 @@ export async function resolveRemoteZipPackageRoots(options: {
 
     const finalRoots = await findExtractedPackageRoots(baseDir);
     if (!finalRoots) {
-      throw new Error('Failed to resolve extracted remote Aglit package roots.');
+      throw new Error('Failed to resolve extracted remote workspace package roots.');
     }
 
     return {
