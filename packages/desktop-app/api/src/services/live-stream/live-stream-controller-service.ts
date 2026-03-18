@@ -316,10 +316,13 @@ export class LiveStreamControllerService implements LiveStreamController {
       appId?: string | null;
       type?: string | null;
       tabId?: string | number | null;
+      targetTabId?: string | number | null;
     }
   ): string | null {
     const normalizedStreamId = this.normalizeStreamIdentifierCandidate(streamId);
-    const normalizedTabId = this.normalizeStreamIdentifierCandidate(payload.tabId);
+    const normalizedTabId = this.normalizeStreamIdentifierCandidate(
+      payload.tabId ?? payload.targetTabId
+    );
     const normalizedType =
       typeof payload.type === 'string' && payload.type.trim().length > 0
         ? payload.type.trim().toLowerCase()
@@ -1581,7 +1584,14 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (!record) {
       return [];
     }
-    const candidateKeys = ['tabId', 'tabID', 'tabIdentifier', 'browserTabId'];
+    const candidateKeys = [
+      'tabId',
+      'tabID',
+      'tabIdentifier',
+      'browserTabId',
+      'targetTabId',
+      'target_tab_id',
+    ];
     const tabs = new Set<string>();
     for (const key of candidateKeys) {
       const value = (record as Record<string, unknown>)[key];
@@ -1766,8 +1776,14 @@ export class LiveStreamControllerService implements LiveStreamController {
         'browserID',
       ]) ?? null;
     const tabId =
-      this.pickFirstIdentifier(sources, ['tabId', 'tabID', 'tabIdentifier', 'browserTabId']) ??
-      null;
+      this.pickFirstIdentifier(sources, [
+        'tabId',
+        'tabID',
+        'tabIdentifier',
+        'browserTabId',
+        'targetTabId',
+        'target_tab_id',
+      ]) ?? null;
     const tabName =
       this.pickFirstString(sources, ['tabName', 'tabTitle', 'pageTitle', 'title']) ?? null;
     const windowName =
@@ -1880,9 +1896,6 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     const stream =
       this.findStreamMatchingHints(normalizedToolId, hints, streams) ??
-      (hints.streamId
-        ? (streams.find(entry => entry.streamId === hints.streamId) ?? null)
-        : null) ??
       this.pickLatestStreamForTool(normalizedToolId, streams, hints);
 
     const frame = this.extractLatestVisualFrame(stream);
@@ -1994,13 +2007,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     const streamIdFromArgs = hints.streamId ?? undefined;
-    if (streamIdFromArgs) {
-      const directByStreamId = streams.find(stream => stream.streamId === streamIdFromArgs);
-      if (directByStreamId) {
-        return directByStreamId;
-      }
-    }
-
     const windowIdHint = this.toIdentifierString(hints.windowId);
     const tabIdHint = this.toIdentifierString(hints.tabId);
     const appIdHint =
@@ -2014,6 +2020,9 @@ export class LiveStreamControllerService implements LiveStreamController {
       /(?:chrome|firefox|safari|edge|brave|opera)/i.test(appIdHint);
     const isBrowserToolHint =
       normalizedTool.includes('browser') || hints.streamType === 'browser' || isBrowserAppHint;
+    const directByStreamId = streamIdFromArgs
+      ? (streams.find(stream => stream.streamId === streamIdFromArgs) ?? null)
+      : null;
 
     const tabMatches: LiveStream[] = [];
     const windowMatches: LiveStream[] = [];
@@ -2042,6 +2051,21 @@ export class LiveStreamControllerService implements LiveStreamController {
     };
 
     const tabOrWindowMatch = pickLatest(tabMatches) ?? pickLatest(windowMatches);
+
+    if (tabIdHint) {
+      if (tabOrWindowMatch) {
+        return tabOrWindowMatch;
+      }
+      if (isBrowserToolHint) {
+        // Browser actions are tab-scoped; never fall back to stale window-level streamId.
+        return null;
+      }
+    }
+
+    if (directByStreamId) {
+      return directByStreamId;
+    }
+
     if (tabOrWindowMatch) {
       return tabOrWindowMatch;
     }

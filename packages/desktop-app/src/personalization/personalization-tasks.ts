@@ -119,6 +119,7 @@ Background contract:
 - At least 4 saved backgrounds must be images (mediaType="image") from downloadable generated outputs.
 - Personalization is mandatory: use concrete user photo file paths from the single photos call as source material for image generation/editing.
 - At least 3 saved image backgrounds must be clearly grounded in those user photos while preserving recognizable people/subjects.
+- For any saved background derived from a personal photo, include items[].originalPhotoFilePath in update_home_background and set it to the exact source photo path used.
 - Sensitive-photo exclusion is strict: never use funeral/memorial/gravesite/casket imagery, medical/hospital scenes, nudity/sexual content, private documents, or any clearly intimate/private album content.
 - If a candidate photo appears sensitive or ambiguous after inspection, skip it and choose another source photo.
 - Never use hidden/locked/private-album photos unless the user explicitly asks for them in this run.

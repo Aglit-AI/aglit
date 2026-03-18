@@ -47,6 +47,62 @@ describe('LiveStreamControllerService tabId stream matching', () => {
     expect(matched?.streamId).toBe('644907454');
   });
 
+  it('prioritizes tabId hints over stale streamId hints for browser actions', () => {
+    const streams = [
+      {
+        streamId: '644950797',
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        windowId: '644950797',
+        tabId: '644950797',
+        updatedAt: 100,
+      },
+      {
+        streamId: '644950973',
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        windowId: '644950797',
+        tabId: '644950973',
+        updatedAt: 200,
+      },
+    ];
+
+    const matched = findStreamMatchingHints(
+      'p1_browser_execute_javascript',
+      {
+        streamId: '644950797',
+        tabId: '644950973',
+        appId: 'com.google.Chrome',
+      },
+      streams
+    );
+    expect(matched?.streamId).toBe('644950973');
+  });
+
+  it('does not fall back to stale streamId when a browser tabId hint has no match', () => {
+    const streams = [
+      {
+        streamId: '644950797',
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        windowId: '644950797',
+        tabId: '644950797',
+        updatedAt: 100,
+      },
+    ];
+
+    const matched = findStreamMatchingHints(
+      'p1_browser_click',
+      {
+        streamId: '644950797',
+        tabId: 'missing-tab-id',
+        appId: 'com.google.Chrome',
+      },
+      streams
+    );
+    expect(matched).toBeNull();
+  });
+
   it('matches browser streams by appId + tabId when windowId is absent', () => {
     const streams = [
       {
@@ -166,7 +222,12 @@ describe('LiveStreamControllerService tabId stream matching', () => {
 describe('LiveStreamControllerService stream publish normalization', () => {
   const resolvePublishedStreamId = (
     streamId: unknown,
-    payload: { appId?: string | null; type?: string | null; tabId?: string | number | null }
+    payload: {
+      appId?: string | null;
+      type?: string | null;
+      tabId?: string | number | null;
+      targetTabId?: string | number | null;
+    }
   ): string | null =>
     (LiveStreamControllerService.prototype as any).resolvePublishedStreamId(streamId, payload);
 
@@ -186,5 +247,30 @@ describe('LiveStreamControllerService stream publish normalization', () => {
       tabId: '123',
     });
     expect(resolved).toBe('terminal-1');
+  });
+
+  it('uses targetTabId when tabId is absent for browser stream publication', () => {
+    const resolved = resolvePublishedStreamId('window-6449', {
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      targetTabId: '644950973',
+    });
+    expect(resolved).toBe('644950973');
+  });
+});
+
+describe('LiveStreamControllerService metadata hint extraction', () => {
+  const deriveHints = (
+    args?: Record<string, unknown>,
+    metadataSources?: Array<Record<string, unknown> | null | undefined>
+  ): Record<string, unknown> =>
+    (LiveStreamControllerService.prototype as any).deriveStreamIdentityHintsFromMetadata(
+      args,
+      metadataSources
+    );
+
+  it('extracts tabId from targetTabId metadata', () => {
+    const hints = deriveHints(undefined, [{ targetTabId: 644950973 }]);
+    expect(hints.tabId).toBe('644950973');
   });
 });

@@ -65,7 +65,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 27,
+  version: 28,
   shortDescription: 'Your personal artist and foodie',
   description: 'Your personal artist and foodie',
   hidden: false,
@@ -163,6 +163,8 @@ Inspect at least 3 candidate photos before generating and base prompts on visibl
 If usable personal photos exist, use them for all 5 backgrounds whenever possible.
 
 At least 2 backgrounds should come from emotionally meaningful photos.
+
+For any saved background derived from a personal photo, originalPhotoFilePath is required in p1_system action="update_home_background" items[] and must be the exact source photo path used.
 
 Ignore and exclude low-value or sensitive image sources, including nudity, sexual content, funerals, memorials, medical scenes, graphic injury, private/intimate photos, screenshots, memes, receipts, UI captures, random documents, photos of monitors, hidden/locked albums, or clearly confidential material. If uncertain, skip the image.
 
