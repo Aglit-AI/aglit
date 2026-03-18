@@ -355,25 +355,32 @@ export function setupScreenOverlayHandlers(): void {
   }
   state.handlersRegistered = true;
 
-  ipcMain.handle('screen-overlay:set-state', async (_event, nextState: ScreenOverlayState | null) => {
-    state.currentState = nextState;
-    log.info('[ScreenOverlay] set-state', nextState);
-    await ensureWindows();
-    broadcastOverlayState();
-    if (state.currentState) {
-      showAllWindows();
-    } else {
-      scheduleBorderIdleHide();
-      hideWindowsIfIdle();
+  ipcMain.handle(
+    'screen-overlay:set-state',
+    async (_event, nextState: ScreenOverlayState | null) => {
+      state.currentState = nextState;
+      log.info('[ScreenOverlay] set-state', nextState);
+      await ensureWindows();
+      broadcastOverlayState();
+      if (state.currentState) {
+        showAllWindows();
+      } else {
+        scheduleBorderIdleHide();
+        hideWindowsIfIdle();
+      }
+      return { success: true };
     }
-    return { success: true };
-  });
+  );
 
   ipcMain.handle('screen-overlay:clear-state', async () => {
     state.currentState = null;
     log.info('[ScreenOverlay] clear-state');
-    await ensureWindows();
-    broadcastOverlayState();
+    // Avoid eagerly creating transparent overlay windows when the app is just
+    // clearing state on startup. Only fan out if windows already exist.
+    if (state.windows.size > 0) {
+      await ensureWindows();
+      broadcastOverlayState();
+    }
     scheduleBorderIdleHide();
     hideWindowsIfIdle();
     return { success: true };

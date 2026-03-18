@@ -17,6 +17,13 @@ const FALLBACK_AUTO_SCROLL_PX_PER_SECOND = 1.2;
 const LOOP_COPY_COUNT = 3;
 const NEED_MORE_REQUEST_MIN_INTERVAL_MS = 1400;
 
+const isDocumentActive = (): boolean => {
+  if (typeof document === 'undefined') {
+    return true;
+  }
+  return !document.hidden && document.hasFocus();
+};
+
 const isInteractiveEventTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof Element)) {
     return false;
@@ -761,9 +768,11 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     () => items.filter(item => item.title.trim().length > 0),
     [items]
   );
+  const [isRailActive, setIsRailActive] = React.useState<boolean>(() => isDocumentActive());
   const isAnimatedCarousel = Boolean(
     (animationSeconds || autoScrollPxPerSecond) && visibleItems.length > 1
   );
+  const shouldRunAutoScroll = isAnimatedCarousel && isRailActive;
   const useLoopCopies =
     isAnimatedCarousel && autoScrollMode === 'loop' && typeof onNeedMoreItems !== 'function';
   const loopCopyCount = useLoopCopies ? LOOP_COPY_COUNT : 1;
@@ -798,6 +807,21 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   const [layoutVersion, setLayoutVersion] = React.useState(0);
 
   React.useEffect(() => {
+    const updateRailActivity = () => {
+      setIsRailActive(isDocumentActive());
+    };
+    updateRailActivity();
+    document.addEventListener('visibilitychange', updateRailActivity);
+    window.addEventListener('focus', updateRailActivity);
+    window.addEventListener('blur', updateRailActivity);
+    return () => {
+      document.removeEventListener('visibilitychange', updateRailActivity);
+      window.removeEventListener('focus', updateRailActivity);
+      window.removeEventListener('blur', updateRailActivity);
+    };
+  }, []);
+
+  React.useEffect(() => {
     const container = scrollRef.current;
     const track = trackRef.current;
     if (!container || !track || typeof ResizeObserver === 'undefined') {
@@ -819,7 +843,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   }, [renderedItemsSignature]);
 
   React.useEffect(() => {
-    if (!isAnimatedCarousel) {
+    if (!shouldRunAutoScroll) {
       return;
     }
     const container = scrollRef.current;
@@ -862,7 +886,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     let direction = forwardDirection;
     let virtualScrollLeft = container.scrollLeft;
     const maybeRequestMoreItems = (scrollLeft: number) => {
-      if (typeof onNeedMoreItems !== 'function') {
+      if (!isRailActive || typeof onNeedMoreItems !== 'function') {
         return;
       }
       const isNearBoundary =
@@ -960,13 +984,14 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     autoScrollDirection,
     autoScrollMode,
     autoScrollPxPerSecond,
-    isAnimatedCarousel,
+    isRailActive,
     layoutVersion,
     loopCopyCount,
     needMoreAheadPx,
     useLoopCopies,
     renderedItemsSignature,
     onNeedMoreItems,
+    shouldRunAutoScroll,
   ]);
   const beginInteraction = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {

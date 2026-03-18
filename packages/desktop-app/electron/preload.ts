@@ -356,6 +356,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showNotification: (args: { title?: string; body?: string; silent?: boolean }) =>
     ipcRenderer.invoke('showNotification', args),
   focusApp: () => ipcRenderer.invoke('app:focus'),
+  getRuntimeProfile: () => ipcRenderer.invoke('app:get-runtime-profile'),
   openSettings: (tab?: string) => ipcRenderer.invoke('app:open-settings', { tab }),
   getMacOSPermissionsStatus: () => ipcRenderer.invoke('app:macos-permissions-status'),
   requestMacOSPermission: (

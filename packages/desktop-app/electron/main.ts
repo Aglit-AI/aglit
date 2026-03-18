@@ -3837,6 +3837,88 @@ const registerAppLevelIpcHandlers = () => {
     }
   });
 
+  ipcMain.removeHandler('app:get-runtime-profile');
+  ipcMain.handle('app:get-runtime-profile', async () => {
+    try {
+      const cpuCoreCount = Math.max(1, os.cpus().length);
+      const rawAppMetrics: any[] =
+        process.versions?.electron && typeof app.getAppMetrics === 'function'
+          ? app.getAppMetrics()
+          : [];
+
+      const processMetrics = rawAppMetrics.map((metric: any) => {
+        const cpuPercentRaw =
+          typeof metric.cpu?.percentCPUUsage === 'number' ? metric.cpu.percentCPUUsage : 0;
+        const workingSetKb =
+          typeof metric.memory?.workingSetSize === 'number' ? metric.memory.workingSetSize : 0;
+        return {
+          pid: metric.pid,
+          type: metric.type,
+          cpuPercentRaw: Math.round(cpuPercentRaw * 10) / 10,
+          cpuPercentNormalized: Math.round((Math.max(0, cpuPercentRaw) / cpuCoreCount) * 10) / 10,
+          workingSetMB: Math.round((Math.max(0, workingSetKb) * 1024) / 1024 / 1024),
+          privateMB: Math.round(
+            ((typeof metric.memory?.privateBytes === 'number' ? metric.memory.privateBytes : 0) *
+              1024) /
+              1024 /
+              1024
+          ),
+          creationTime: metric.creationTime,
+        };
+      });
+
+      const totalCpuPercentRaw =
+        Math.round(
+          processMetrics.reduce((sum: number, metric: any) => sum + metric.cpuPercentRaw, 0) * 10
+        ) / 10;
+
+      const windows = BrowserWindow.getAllWindows().map((window: any) => {
+        const bounds = window.getBounds();
+        return {
+          id: window.id,
+          visible: window.isVisible(),
+          focused: window.isFocused(),
+          minimized: window.isMinimized(),
+          destroyed: window.isDestroyed(),
+          title: window.getTitle(),
+          bounds,
+          webContentsId: window.webContents.id,
+          url: window.webContents.getURL(),
+        };
+      });
+
+      const topProcesses = [...processMetrics]
+        .sort((a, b) => b.cpuPercentRaw - a.cpuPercentRaw)
+        .slice(0, 8);
+
+      return {
+        success: true,
+        data: {
+          timestamp: new Date().toISOString(),
+          cpuCoreCount,
+          totalCpuPercentRaw,
+          totalCpuPercentNormalized: Math.round((totalCpuPercentRaw / cpuCoreCount) * 10) / 10,
+          processMetrics,
+          topProcesses,
+          windows,
+          mainProcess: {
+            pid: process.pid,
+            memory: process.memoryUsage(),
+          },
+          systemIdleSeconds:
+            powerMonitor && typeof powerMonitor.getSystemIdleTime === 'function'
+              ? powerMonitor.getSystemIdleTime()
+              : null,
+        },
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
   ipcMain.removeHandler('app:open-settings');
   ipcMain.handle(
     'app:open-settings',

@@ -2960,8 +2960,13 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
 
   console.log('[SessionOverlay] IPC handlers registered (multi-window support with lazy sessions)');
 
-  // Start preloading immediately for fast first open
-  void preloadOverlayWindow();
+  // Keep startup thermals low in packaged builds: preload on demand instead.
+  // In dev, keep eager preload unless explicitly disabled for diagnostics.
+  const shouldPreloadOnStartup =
+    !app.isPackaged && process.env.AGLIT_DISABLE_SESSION_OVERLAY_PRELOAD !== '1';
+  if (shouldPreloadOnStartup) {
+    void preloadOverlayWindow();
+  }
 }
 
 export function broadcastOverlayFocusState(focused: boolean): void {

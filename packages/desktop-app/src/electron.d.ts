@@ -107,6 +107,56 @@ interface ElectronAPI {
     silent?: boolean;
   }) => Promise<{ success: boolean; message?: string; error?: string }>;
   focusApp: () => Promise<{ success: boolean; message?: string; error?: string }>;
+  getRuntimeProfile?: () => Promise<{
+    success: boolean;
+    data?: {
+      timestamp: string;
+      cpuCoreCount: number;
+      totalCpuPercentRaw: number;
+      totalCpuPercentNormalized: number;
+      processMetrics: Array<{
+        pid: number;
+        type: string;
+        cpuPercentRaw: number;
+        cpuPercentNormalized: number;
+        workingSetMB: number;
+        privateMB: number;
+        creationTime?: number;
+      }>;
+      topProcesses: Array<{
+        pid: number;
+        type: string;
+        cpuPercentRaw: number;
+        cpuPercentNormalized: number;
+        workingSetMB: number;
+        privateMB: number;
+        creationTime?: number;
+      }>;
+      windows: Array<{
+        id: number;
+        visible: boolean;
+        focused: boolean;
+        minimized: boolean;
+        destroyed: boolean;
+        title: string;
+        bounds: { x: number; y: number; width: number; height: number };
+        webContentsId: number;
+        url: string;
+      }>;
+      mainProcess: {
+        pid: number;
+        memory: {
+          rss: number;
+          heapTotal: number;
+          heapUsed: number;
+          external: number;
+          arrayBuffers: number;
+        };
+      };
+      systemIdleSeconds: number | null;
+    };
+    error?: string;
+  }>;
   openSettings?: (tab?: string) => Promise<{ success: boolean; message?: string; error?: string }>;
   getMacOSPermissionsStatus?: () => Promise<{
     supported: boolean;
