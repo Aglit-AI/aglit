@@ -29,6 +29,22 @@ import { BrowserSessionTool } from './tools/browser-session';
 export class BrowserProvider {
   name = 'browser';
   requiresAuth = false;
+  private static readonly TAB_SCOPED_ACTIONS_REQUIRING_TAB_ID = new Set([
+    'switch_tab',
+    'close_tab',
+    'click',
+    'type',
+    'type_text',
+    'scroll',
+    'query_dom',
+    'execute_javascript',
+    'view',
+    'view_logs',
+    'view_assets',
+    'select_file',
+    'download_file',
+    'check_download_progress',
+  ]);
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();
   private defaultBrowserIds: Map<string, string> = new Map();
@@ -92,6 +108,14 @@ export class BrowserProvider {
     }
     const parsed = Number(trimmed);
     return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+  }
+
+  private normalizeRequestedAction(value: unknown): string | undefined {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const normalized = value.trim().toLowerCase();
+    return normalized.length > 0 ? normalized : undefined;
   }
 
   private async resolveBrowserPreviewPageContext(
@@ -628,6 +652,7 @@ export class BrowserProvider {
           : typeof toolArgs.operation === 'string'
             ? toolArgs.operation
             : undefined;
+      const normalizedRequestedAction = this.normalizeRequestedAction(requestedAction);
       const isBrowserActionTool = this.isBrowserActionTool(toolName);
       if (isBrowserActionTool && requestedAction === 'start_recording_actions') {
         return await this.startActionRecording(toolArgs, context);
@@ -639,6 +664,29 @@ export class BrowserProvider {
       // Validate that agent ID is provided
       if (!context?.agentId) {
         throw new Error(`Browser tools require an agent ID. Please provide an agent context.`);
+      }
+
+      const suppliedTabIdRaw = toolArgs.tabId;
+      const suppliedTabIdText =
+        suppliedTabIdRaw === undefined || suppliedTabIdRaw === null
+          ? ''
+          : String(suppliedTabIdRaw).trim();
+      const hasSuppliedTabId = suppliedTabIdText.length > 0;
+      const parsedSuppliedTabId = hasSuppliedTabId
+        ? this.parseNumericTabId(suppliedTabIdRaw)
+        : null;
+      if (hasSuppliedTabId && parsedSuppliedTabId === null) {
+        throw new Error('tabId must be a number');
+      }
+      if (
+        isBrowserActionTool &&
+        normalizedRequestedAction &&
+        BrowserProvider.TAB_SCOPED_ACTIONS_REQUIRING_TAB_ID.has(normalizedRequestedAction) &&
+        !hasSuppliedTabId
+      ) {
+        throw new Error(
+          `tabId is required for p1_browser action "${normalizedRequestedAction}". Provide tabId explicitly.`
+        );
       }
 
       // Validate arguments using tool's validation method
@@ -708,16 +756,9 @@ export class BrowserProvider {
             : undefined;
       const suppliedBrowserId =
         trimmedInput && trimmedInput.toLowerCase() !== 'default' ? trimmedInput : undefined;
-      const suppliedTabId =
-        toolArgs.tabId !== undefined &&
-        toolArgs.tabId !== null &&
-        String(toolArgs.tabId).trim() !== '';
+      const suppliedTabId = hasSuppliedTabId;
       const suppliedTabTarget =
-        suppliedTabId && !Number.isNaN(Number(String(toolArgs.tabId).trim()))
-          ? String(Math.trunc(Number(String(toolArgs.tabId).trim())))
-          : suppliedTabId
-            ? String(toolArgs.tabId).trim()
-            : undefined;
+        parsedSuppliedTabId !== null ? String(parsedSuppliedTabId) : undefined;
       const syntheticWebToolBrowserId =
         typeof suppliedBrowserId === 'string' && suppliedBrowserId.startsWith('web-auto-');
       const isUntargetedNavigate = isNavigateOperation && !suppliedBrowserId && !suppliedTabId;
