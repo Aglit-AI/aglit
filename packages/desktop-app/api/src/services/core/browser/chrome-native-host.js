@@ -121,6 +121,8 @@ const UPLOAD_TOKEN_TTL_MS = 5 * 60 * 1000;
 
 const MAX_LOG_FILE_BYTES = 50 * 1024 * 1024; // 50MB
 const MAX_LOG_ENTRY_CHARS = 4096;
+const DESKTOP_API_REQUEST_TIMEOUT_MS = 30000;
+const DESKTOP_API_HEALTH_TIMEOUT_MS = 1200;
 
 function truncateForLog(text, maxChars = MAX_LOG_ENTRY_CHARS) {
   if (typeof text !== 'string') {
@@ -488,6 +490,381 @@ let stdinDisconnected = false;
 let shutdownTimer = null;
 let httpServer = null;
 
+function toSafeSlug(value) {
+  const normalized =
+    typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : '';
+  const compact = normalized
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 56);
+  return compact || `web-tool-${Date.now().toString(36)}`;
+}
+
+function truncateText(value, maxChars = 1800) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  if (value.length <= maxChars) {
+    return value;
+  }
+  return `${value.slice(0, maxChars)}...[truncated ${value.length - maxChars} chars]`;
+}
+
+function normalizeRecordingTimeline(recording) {
+  const events = Array.isArray(recording?.events) ? recording.events : [];
+  const normalizedEvents = events.slice(0, 500).map((event, index) => {
+    const details = event?.details && typeof event.details === 'object' ? event.details : {};
+    return {
+      sequence:
+        typeof event?.sequence === 'number' && Number.isFinite(event.sequence)
+          ? event.sequence
+          : index + 1,
+      timestampIso: typeof event?.timestampIso === 'string' ? event.timestampIso : null,
+      eventType: typeof event?.eventType === 'string' ? event.eventType : 'unknown',
+      tabId:
+        typeof event?.tabId === 'number' && Number.isFinite(event.tabId)
+          ? Math.trunc(event.tabId)
+          : null,
+      url: typeof event?.url === 'string' ? truncateText(event.url, 900) : '',
+      title: typeof event?.title === 'string' ? truncateText(event.title, 260) : '',
+      details:
+        details && typeof details === 'object'
+          ? JSON.parse(
+              JSON.stringify(details, (_key, value) =>
+                typeof value === 'string' ? truncateText(value, 1200) : value
+              )
+            )
+          : {},
+    };
+  });
+
+  return {
+    recordingId:
+      typeof recording?.recordingId === 'string' && recording.recordingId.trim().length > 0
+        ? recording.recordingId.trim()
+        : `recording-${Date.now().toString(36)}`,
+    recordingName:
+      typeof recording?.recordingName === 'string' && recording.recordingName.trim().length > 0
+        ? recording.recordingName.trim()
+        : 'browser-actions',
+    startedAt:
+      typeof recording?.startedAt === 'string' && recording.startedAt.trim().length > 0
+        ? recording.startedAt.trim()
+        : null,
+    endedAt:
+      typeof recording?.endedAt === 'string' && recording.endedAt.trim().length > 0
+        ? recording.endedAt.trim()
+        : null,
+    trackedTabIds: Array.isArray(recording?.trackedTabIds)
+      ? recording.trackedTabIds
+          .filter(tabId => Number.isInteger(tabId))
+          .map(tabId => Math.trunc(tabId))
+      : [],
+    events: normalizedEvents,
+  };
+}
+
+function buildCreateWebToolTaskMessage(options) {
+  const prompt = truncateText(options?.userPrompt || '', 2400);
+  const timeline = normalizeRecordingTimeline(options?.recording || {});
+  const slug = toSafeSlug(prompt);
+  const timelineJson = JSON.stringify(
+    {
+      recordingId: timeline.recordingId,
+      recordingName: timeline.recordingName,
+      startedAt: timeline.startedAt,
+      endedAt: timeline.endedAt,
+      trackedTabIds: timeline.trackedTabIds,
+      totalEvents: timeline.events.length,
+      events: timeline.events,
+    },
+    null,
+    2
+  );
+
+  return `Run this Create Web Tool task.
+
+User outcome:
+${prompt}
+
+Captured browser action timeline (raw CDP actions + notes):
+\`\`\`json
+${timelineJson}
+\`\`\`
+
+Execution requirements:
+1. Create and maintain a dedicated local git repo at ~/aglit-ai/custom-web-tools/${slug}. Initialize git if missing and keep all generated automation files in this repo.
+2. Build the automation as a custom web tool using the same schema/action contract patterns used by existing web tool actions (including predictable get_schema/action naming conventions).
+3. Convert the captured timeline into deterministic browser actions. Preserve "note" timeline entries as LLM hints/instructions while implementing.
+4. Validate the generated tool end-to-end against the recorded flow. Re-run and fix until the tool works reliably.
+5. Return:
+   - local repo path
+   - implemented schema/actions
+   - validation steps + result
+   - any blockers.
+
+Important:
+- Keep the run in a visible text chat with manual approvals enabled (no auto-approval).
+- Explicitly test that the generated tool/actions properly execute before finishing.`;
+}
+
+function collectDesktopApiBaseUrls() {
+  const explicitUrls = [];
+  if (
+    typeof process.env.AGLIT_API_URL === 'string' &&
+    process.env.AGLIT_API_URL.trim().length > 0
+  ) {
+    explicitUrls.push(process.env.AGLIT_API_URL.trim());
+  }
+
+  const portCandidates = [
+    process.env.SERVER_PORT,
+    process.env.AGLIT_SERVER_PORT,
+    '49117',
+    '49217',
+    '8081',
+  ];
+
+  for (const portValue of portCandidates) {
+    const parsed = Number.parseInt(String(portValue || '').trim(), 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      continue;
+    }
+    explicitUrls.push(`http://127.0.0.1:${parsed}`);
+    explicitUrls.push(`http://localhost:${parsed}`);
+  }
+
+  return Array.from(new Set(explicitUrls));
+}
+
+function httpJsonRequest(baseUrl, requestPath, options = {}) {
+  const method = options.method || 'GET';
+  const body = options.body ? JSON.stringify(options.body) : null;
+  const headers = {
+    Accept: 'application/json',
+    ...(body ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.headers || {}),
+  };
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+      ? Math.max(500, Math.floor(options.timeoutMs))
+      : DESKTOP_API_REQUEST_TIMEOUT_MS;
+
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(requestPath, baseUrl);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+
+    const req = http.request(
+      {
+        method,
+        hostname: parsed.hostname,
+        port: parsed.port || 80,
+        path: `${parsed.pathname}${parsed.search}`,
+        headers,
+      },
+      res => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = null;
+          }
+          resolve({
+            statusCode: res.statusCode || 0,
+            headers: res.headers || {},
+            text,
+            json,
+          });
+        });
+      }
+    );
+
+    req.on('error', reject);
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+    });
+
+    if (body) {
+      req.write(body);
+    }
+    req.end();
+  });
+}
+
+async function resolveDesktopApiBaseUrl() {
+  const candidates = collectDesktopApiBaseUrls();
+  for (const baseUrl of candidates) {
+    try {
+      const health = await httpJsonRequest(baseUrl, '/health', {
+        method: 'GET',
+        timeoutMs: DESKTOP_API_HEALTH_TIMEOUT_MS,
+      });
+      if (health.statusCode >= 200 && health.statusCode < 300) {
+        return baseUrl.replace(/\/+$/, '');
+      }
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return null;
+}
+
+async function fetchDesktopApiCsrfToken(baseUrl) {
+  const csrfResponse = await httpJsonRequest(baseUrl, '/csrf-token', {
+    method: 'GET',
+    timeoutMs: DESKTOP_API_REQUEST_TIMEOUT_MS,
+  }).catch(error => ({ error }));
+  if (csrfResponse?.error) {
+    return { ok: false, error: `Failed to fetch CSRF token: ${csrfResponse.error.message}` };
+  }
+  const csrfToken = csrfResponse?.json?.token;
+  if (typeof csrfToken !== 'string' || csrfToken.trim().length === 0) {
+    return { ok: false, error: 'Desktop API did not return a CSRF token.' };
+  }
+  return { ok: true, csrfToken: csrfToken.trim() };
+}
+
+async function initializeFocusedCreateWebToolSessionViaDesktopApi(baseUrl, csrfToken) {
+  const initResponse = await httpJsonRequest(baseUrl, '/agents/root-agent/sessions/init', {
+    method: 'POST',
+    body: {
+      focus: true,
+      userInitiated: true,
+    },
+    headers: {
+      'x-csrf-token': csrfToken,
+    },
+    timeoutMs: DESKTOP_API_REQUEST_TIMEOUT_MS,
+  }).catch(error => ({ error }));
+
+  if (initResponse?.error) {
+    return {
+      ok: false,
+      error: `Failed to initialize root-agent chat session: ${initResponse.error.message}`,
+    };
+  }
+  if (!(initResponse.statusCode >= 200 && initResponse.statusCode < 300)) {
+    const errorMessage =
+      initResponse?.json?.error?.message ||
+      initResponse?.json?.error ||
+      initResponse?.text ||
+      `Desktop API returned HTTP ${initResponse.statusCode}`;
+    return { ok: false, error: truncateText(String(errorMessage), 800) };
+  }
+
+  const responseBody = initResponse?.json || {};
+  const chatSessionId =
+    typeof responseBody?.sessionId === 'string' && responseBody.sessionId.trim().length > 0
+      ? responseBody.sessionId.trim()
+      : '';
+  if (!chatSessionId) {
+    return { ok: false, error: 'Desktop API did not return a sessionId for create web tool chat.' };
+  }
+
+  return {
+    ok: true,
+    chatSessionId,
+  };
+}
+
+async function dispatchCreateWebToolTaskViaDesktopApi(baseUrl, csrfToken, chatSessionId, message) {
+  const requestBody = {
+    jsonrpc: '2.0',
+    id: `ext-create-web-tool-${Date.now()}`,
+    params: {
+      name: 'p1_chat',
+      arguments: {
+        action: 'send_message',
+        agent_id: 'root-agent',
+        message: buildCreateWebToolTaskMessage(message),
+        session_id: chatSessionId,
+        focus: true,
+      },
+    },
+    context: {
+      sessionId: chatSessionId,
+      conversationSessionId: chatSessionId,
+      agentId: 'root-agent',
+      userHidden: false,
+    },
+    _meta: {
+      sessionId: chatSessionId,
+      conversationSessionId: chatSessionId,
+      stream: false,
+      source: 'chrome-extension-recording',
+      hiddenFromConversation: false,
+      useDesktopApprovals: true,
+    },
+  };
+
+  const executeResponse = await httpJsonRequest(baseUrl, '/agents/root-agent/tools/execute', {
+    method: 'POST',
+    body: requestBody,
+    headers: {
+      'x-csrf-token': csrfToken,
+    },
+    timeoutMs: DESKTOP_API_REQUEST_TIMEOUT_MS,
+  }).catch(error => ({ error }));
+
+  if (executeResponse?.error) {
+    return {
+      ok: false,
+      error: `Failed to run create web tool task: ${executeResponse.error.message}`,
+    };
+  }
+
+  if (!(executeResponse.statusCode >= 200 && executeResponse.statusCode < 300)) {
+    const errorMessage =
+      executeResponse?.json?.error?.message ||
+      executeResponse?.json?.error ||
+      executeResponse?.text ||
+      `Desktop API returned HTTP ${executeResponse.statusCode}`;
+    return { ok: false, error: truncateText(String(errorMessage), 800) };
+  }
+
+  return {
+    ok: true,
+    chatSessionId,
+    desktopApiBaseUrl: baseUrl,
+  };
+}
+
+async function initializeCreateWebToolTaskViaDesktopApi() {
+  const baseUrl = await resolveDesktopApiBaseUrl();
+  if (!baseUrl) {
+    return { ok: false, error: 'Desktop API is not reachable.' };
+  }
+
+  const csrfResult = await fetchDesktopApiCsrfToken(baseUrl);
+  if (!csrfResult.ok) {
+    return csrfResult;
+  }
+
+  const sessionResult = await initializeFocusedCreateWebToolSessionViaDesktopApi(
+    baseUrl,
+    csrfResult.csrfToken
+  );
+  if (!sessionResult.ok) {
+    return sessionResult;
+  }
+
+  return {
+    ok: true,
+    desktopApiBaseUrl: baseUrl,
+    csrfToken: csrfResult.csrfToken,
+    chatSessionId: sessionResult.chatSessionId,
+  };
+}
+
 function clampForwardedRequestTimeout(timeoutMs) {
   if (!(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
     return FORWARDED_REQUEST_TIMEOUT_DEFAULT_MS;
@@ -836,6 +1213,65 @@ function handleExtensionMessage(message) {
     const requestId = message.requestId;
     const sendResponse = payload => sendMessage({ requestId, ...payload });
     sendResponse(prepareUploadFiles(Array.isArray(message.files) ? message.files : []));
+    return;
+  }
+
+  if (message?.type === 'extension:createWebToolTask') {
+    const requestId = message.requestId;
+    if (!requestId || typeof requestId !== 'string') {
+      sendMessage({ ok: false, error: 'requestId is required for extension:createWebToolTask' });
+      return;
+    }
+    // Acknowledge immediately so the extension UI never waits on desktop API latency.
+    sendMessage({
+      requestId,
+      ok: true,
+      started: true,
+      queued: true,
+    });
+
+    initializeCreateWebToolTaskViaDesktopApi()
+      .then(initResult => {
+        if (!initResult?.ok) {
+          log(
+            `Create web tool task initialization failed: ${initResult?.error || 'unknown error'}`
+          );
+          return;
+        }
+
+        const chatSessionId = initResult.chatSessionId;
+        log(`Create web tool chat initialized (session=${chatSessionId})`);
+
+        // Dispatch task creation in the background after the chat is opened.
+        dispatchCreateWebToolTaskViaDesktopApi(
+          initResult.desktopApiBaseUrl,
+          initResult.csrfToken,
+          chatSessionId,
+          {
+            userPrompt: message.userPrompt,
+            recording: message.recording,
+          }
+        )
+          .then(payload => {
+            if (payload?.ok) {
+              log(
+                `Create web tool task dispatched (session=${payload.chatSessionId || chatSessionId}, baseUrl=${payload.desktopApiBaseUrl || initResult.desktopApiBaseUrl || 'unknown'})`
+              );
+              return;
+            }
+            log(
+              `Create web tool task dispatch failed (session=${chatSessionId}): ${payload?.error || 'unknown error'}`
+            );
+          })
+          .catch(error => {
+            log(
+              `Create web tool task dispatch threw (session=${chatSessionId}): ${error?.message || 'unknown error'}`
+            );
+          });
+      })
+      .catch(error => {
+        log(`Create web tool task initialization threw: ${error?.message || 'unknown error'}`);
+      });
     return;
   }
 

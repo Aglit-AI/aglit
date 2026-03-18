@@ -149,6 +149,28 @@ h1 {
   gap: 8px;
 }
 
+.scripts-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scripts-record {
+  padding-inline: 16px;
+}
+
+.scripts-refresh-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 14px;
+  line-height: 1;
+}
+
 .scripts-header h2 {
   margin: 0;
   font-size: 17px;
@@ -166,6 +188,7 @@ h1 {
 .pager-btn,
 .scripts-primary,
 .scripts-secondary,
+.recording-stop,
 .script-toggle,
 .script-delete,
 .script-edit {
@@ -194,6 +217,7 @@ h1 {
 .pager-btn:hover,
 .scripts-primary:hover,
 .scripts-secondary:hover,
+.recording-stop:hover,
 .script-toggle:hover,
 .script-delete:hover,
 .script-edit:hover {
@@ -219,6 +243,73 @@ h1 {
 
 .scripts-create.is-visible {
   display: flex;
+}
+
+.recording-panel {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(96, 165, 250, 0.42);
+  background: rgba(37, 99, 235, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.recording-panel.is-visible {
+  display: flex;
+}
+
+.recording-status {
+  font-size: 12px;
+  font-weight: 700;
+  color: #dbeafe;
+}
+
+.recording-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.recording-note {
+  padding-inline: 12px;
+}
+
+.recording-stop {
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.28);
+  color: #e2e8f0;
+  padding: 9px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.recording-compose {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.recording-compose.is-visible {
+  display: flex;
+}
+
+.recording-compose-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.recording-compose-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .scripts-create-header {

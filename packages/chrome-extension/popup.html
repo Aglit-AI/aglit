@@ -26,12 +26,25 @@
         <div class="scripts-card">
           <div class="scripts-header">
             <div>
-              <h2 id="scriptsTitle">User scripts</h2>
+              <div class="scripts-heading-row">
+                <h2 id="scriptsTitle">User scripts</h2>
+                <button
+                  class="scripts-refresh scripts-refresh-icon"
+                  id="scriptsRefresh"
+                  type="button"
+                  aria-label="Refresh"
+                  title="Refresh"
+                >
+                  &#x21bb;
+                </button>
+              </div>
               <p class="scripts-subtitle" id="scriptsSubtitle">Loading...</p>
             </div>
             <div class="scripts-header-actions">
               <button class="scripts-refresh" id="scriptsToggleAdd" type="button">Add</button>
-              <button class="scripts-refresh" id="scriptsRefresh" type="button">Refresh</button>
+              <button class="scripts-primary scripts-record" id="scriptsStartRecording" type="button">
+                Record
+              </button>
             </div>
           </div>
 
@@ -97,6 +110,33 @@
                   <button class="scripts-secondary" id="scriptsReset" type="button">Reset</button>
                   <button class="scripts-primary" id="scriptsAdd" type="button">Add</button>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="recording-panel" id="recordingPanel">
+            <div class="recording-status" id="recordingStatus">Aglit is recording your actions.</div>
+            <div class="recording-actions">
+              <button class="scripts-secondary recording-note" id="recordingAddNote" type="button">
+                Add Note
+              </button>
+              <button class="recording-stop" id="recordingStop" type="button">Stop</button>
+            </div>
+            <div class="recording-compose" id="recordingCompose">
+              <label class="recording-compose-label" for="recordingPrompt">
+                Describe what you want this tool to do
+              </label>
+              <textarea
+                id="recordingPrompt"
+                class="scripts-textarea"
+                rows="3"
+                placeholder="Example: Create a tool that logs into this site and exports weekly analytics."
+              ></textarea>
+              <div class="recording-compose-actions">
+                <span class="scripts-status" id="recordingPromptStatus"></span>
+                <button class="scripts-primary" id="recordingSubmit" type="button">
+                  Create Web Tool
+                </button>
               </div>
             </div>
           </div>

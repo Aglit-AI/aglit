@@ -20,6 +20,15 @@ const scriptsPage = document.getElementById('scriptsPage');
 const scriptsPrev = document.getElementById('scriptsPrev');
 const scriptsNext = document.getElementById('scriptsNext');
 const scriptsRefresh = document.getElementById('scriptsRefresh');
+const scriptsStartRecording = document.getElementById('scriptsStartRecording');
+const recordingPanel = document.getElementById('recordingPanel');
+const recordingStatus = document.getElementById('recordingStatus');
+const recordingAddNote = document.getElementById('recordingAddNote');
+const recordingStop = document.getElementById('recordingStop');
+const recordingCompose = document.getElementById('recordingCompose');
+const recordingPrompt = document.getElementById('recordingPrompt');
+const recordingPromptStatus = document.getElementById('recordingPromptStatus');
+const recordingSubmit = document.getElementById('recordingSubmit');
 const popupSubtitle = document.getElementById('popupSubtitle');
 const scriptsTitle = document.getElementById('scriptsTitle');
 const scriptsCreateHint = document.getElementById('scriptsCreateHint');
@@ -38,6 +47,13 @@ const SCRIPT_PAGE_SIZE = 5;
 let scriptItems = [];
 let currentPage = 1;
 let editingScriptId = null;
+let actionRecordingState = {
+  active: false,
+  recordingId: null,
+  count: 0,
+  trackedTabIds: [],
+};
+let stoppedRecordingPayload = null;
 
 const UI_STRINGS = {
   en: {
@@ -71,6 +87,12 @@ const UI_STRINGS = {
       'No scripts yet. Ask Aglit AI to change this page and it can save the result here for reuse.',
     prev: 'Prev',
     next: 'Next',
+    record: 'Record',
+    addNote: 'Add Note',
+    stop: 'Stop',
+    recordingActive: 'Aglit is recording your actions.',
+    recordingPromptLabel: 'Describe what you want this tool to do',
+    createWebTool: 'Create Web Tool',
   },
   zh: {
     popupSubtitle: '使用 Aglit AI 控制标签页、上传和页面脚本。',
@@ -529,7 +551,11 @@ function applyStaticTranslations() {
   if (scriptsTitle) scriptsTitle.textContent = t('scriptsTitle');
   if (scriptsSubtitle) scriptsSubtitle.textContent = t('loading');
   if (scriptsToggleAdd) scriptsToggleAdd.textContent = t('add');
-  if (scriptsRefresh) scriptsRefresh.textContent = t('refresh');
+  if (scriptsStartRecording) scriptsStartRecording.textContent = t('record');
+  if (scriptsRefresh) {
+    scriptsRefresh.setAttribute('aria-label', t('refresh'));
+    scriptsRefresh.setAttribute('title', t('refresh'));
+  }
   if (scriptsCreateTitle) scriptsCreateTitle.textContent = t('add');
   if (scriptsCreateHint) scriptsCreateHint.textContent = t('createHint');
   if (scriptsNameLabel) scriptsNameLabel.textContent = t('name');
@@ -543,6 +569,10 @@ function applyStaticTranslations() {
   if (scriptsCodeLabel) scriptsCodeLabel.textContent = t('code');
   if (scriptsReset) scriptsReset.textContent = t('reset');
   if (scriptsAdd) scriptsAdd.textContent = t('add');
+  if (recordingStatus) recordingStatus.textContent = t('recordingActive');
+  if (recordingAddNote) recordingAddNote.textContent = t('addNote');
+  if (recordingStop) recordingStop.textContent = t('stop');
+  if (recordingSubmit) recordingSubmit.textContent = t('createWebTool');
   if (scriptsEmpty) scriptsEmpty.textContent = t('empty');
   if (scriptsPrev) scriptsPrev.textContent = t('prev');
   if (scriptsNext) scriptsNext.textContent = t('next');
@@ -595,6 +625,61 @@ function setScriptsAddStatus(message, variant) {
   scriptsAddStatus.textContent = message || '';
 }
 
+function setRecordingPromptStatus(message, variant) {
+  if (!recordingPromptStatus) {
+    return;
+  }
+  recordingPromptStatus.classList.remove('success', 'error');
+  if (variant) {
+    recordingPromptStatus.classList.add(variant);
+  }
+  recordingPromptStatus.textContent = message || '';
+}
+
+function setRecordingComposeVisible(visible) {
+  if (!recordingCompose) {
+    return;
+  }
+  recordingCompose.classList.toggle('is-visible', visible);
+  if (!visible) {
+    if (recordingPrompt) {
+      recordingPrompt.value = '';
+    }
+    setRecordingPromptStatus('', null);
+  }
+}
+
+function updateRecordingPanel() {
+  if (!recordingPanel || !recordingStatus) {
+    return;
+  }
+  if (scriptsStartRecording) {
+    scriptsStartRecording.disabled = actionRecordingState.active;
+    scriptsStartRecording.textContent = actionRecordingState.active ? 'Recording' : t('record');
+  }
+  const shouldShow = actionRecordingState.active || !!stoppedRecordingPayload;
+  recordingPanel.classList.toggle('is-visible', shouldShow);
+  if (!shouldShow) {
+    setRecordingComposeVisible(false);
+    return;
+  }
+
+  if (actionRecordingState.active) {
+    const tabScope =
+      Array.isArray(actionRecordingState.trackedTabIds) &&
+      actionRecordingState.trackedTabIds.length > 0
+        ? ` (${actionRecordingState.trackedTabIds.length} tab${actionRecordingState.trackedTabIds.length === 1 ? '' : 's'})`
+        : '';
+    recordingStatus.textContent = `${t('recordingActive')}${tabScope}`;
+    if (recordingAddNote) recordingAddNote.disabled = false;
+    if (recordingStop) recordingStop.disabled = false;
+  } else {
+    recordingStatus.textContent = 'Recording stopped. Add a prompt to create the web tool.';
+    if (recordingAddNote) recordingAddNote.disabled = true;
+    if (recordingStop) recordingStop.disabled = true;
+  }
+}
+
 function splitPatterns(value) {
   if (!value) {
     return [];
@@ -629,6 +714,38 @@ function setCreateVisible(visible) {
   if (scriptsToggleAdd) {
     scriptsToggleAdd.textContent = visible ? t('closeEditor') : t('add');
   }
+}
+
+function hydrateRecordingStateFromPayload(payload) {
+  const active = payload?.actionRecordingActive === true || payload?.recordingActive === true;
+  const recordingId =
+    typeof payload?.actionRecordingId === 'string'
+      ? payload.actionRecordingId
+      : typeof payload?.recordingId === 'string'
+        ? payload.recordingId
+        : null;
+  const countCandidate =
+    typeof payload?.actionRecordingCount === 'number'
+      ? payload.actionRecordingCount
+      : typeof payload?.recordedActionCount === 'number'
+        ? payload.recordedActionCount
+        : 0;
+  const trackedTabIds = Array.isArray(payload?.actionRecordingTrackedTabIds)
+    ? payload.actionRecordingTrackedTabIds
+    : Array.isArray(payload?.trackedTabIds)
+      ? payload.trackedTabIds
+      : [];
+
+  actionRecordingState = {
+    active,
+    recordingId,
+    count: Number.isFinite(countCandidate) ? Math.max(0, Math.floor(countCandidate)) : 0,
+    trackedTabIds: trackedTabIds.filter(tabId => Number.isInteger(tabId)),
+  };
+  if (active) {
+    stoppedRecordingPayload = null;
+  }
+  updateRecordingPanel();
 }
 
 function setEditScript(script) {
@@ -793,6 +910,7 @@ async function loadScripts() {
     const scripts = Array.isArray(response.scripts) ? response.scripts : [];
 
     scriptItems = scripts.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    hydrateRecordingStateFromPayload(response);
     setScriptsHintVisible(
       response.userScriptsSupported === true && response.userScriptsConfigured === false
     );
@@ -907,6 +1025,168 @@ async function handleAddScript() {
   }
 }
 
+async function getPopupActiveTabId() {
+  return await new Promise(resolve => {
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          resolve(undefined);
+          return;
+        }
+        const tabId = tabs?.[0]?.id;
+        resolve(Number.isInteger(tabId) ? tabId : undefined);
+      });
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+async function handleStartRecording() {
+  if (!scriptsStartRecording) {
+    return;
+  }
+  scriptsStartRecording.disabled = true;
+  setRecordingPromptStatus('', null);
+  try {
+    const tabId = await getPopupActiveTabId();
+    const response = await sendMessage({
+      type: 'startActionRecording',
+      ...(Number.isInteger(tabId) ? { tabId } : {}),
+    });
+    if (!response?.ok) {
+      setRecordingPromptStatus(response?.error || 'Failed to start recording.', 'error');
+      return;
+    }
+    stoppedRecordingPayload = null;
+    hydrateRecordingStateFromPayload({
+      recordingActive: true,
+      recordingId: response.recordingId || null,
+      trackedTabIds: Array.isArray(response.trackedTabIds) ? response.trackedTabIds : [],
+      recordedActionCount: 0,
+    });
+    setRecordingComposeVisible(false);
+    setRecordingPromptStatus('Recording started.', 'success');
+  } catch (error) {
+    setRecordingPromptStatus(error?.message || 'Failed to start recording.', 'error');
+  } finally {
+    scriptsStartRecording.disabled = false;
+  }
+}
+
+async function handleAddRecordingNote() {
+  if (!actionRecordingState.active) {
+    setRecordingPromptStatus('Start recording first.', 'error');
+    return;
+  }
+  const note = window.prompt('Add note for the automation timeline');
+  if (typeof note !== 'string' || note.trim().length === 0) {
+    return;
+  }
+  const tabId = await getPopupActiveTabId();
+  const response = await sendMessage({
+    type: 'addActionRecordingNote',
+    note: note.trim(),
+    ...(Number.isInteger(tabId) ? { tabId } : {}),
+  });
+  if (!response?.ok) {
+    setRecordingPromptStatus(response?.error || 'Failed to add note.', 'error');
+    return;
+  }
+  const count =
+    typeof response.recordedActionCount === 'number'
+      ? response.recordedActionCount
+      : actionRecordingState.count;
+  hydrateRecordingStateFromPayload({
+    recordingActive: true,
+    actionRecordingId: actionRecordingState.recordingId,
+    actionRecordingCount: count,
+    actionRecordingTrackedTabIds: actionRecordingState.trackedTabIds,
+  });
+  setRecordingPromptStatus('Note added to timeline.', 'success');
+}
+
+async function handleStopRecording() {
+  if (!recordingStop) {
+    return;
+  }
+  recordingStop.disabled = true;
+  setRecordingPromptStatus('', null);
+  try {
+    const response = await sendMessage({ type: 'stopActionRecording' });
+    if (!response?.ok) {
+      setRecordingPromptStatus(response?.error || 'Failed to stop recording.', 'error');
+      return;
+    }
+    stoppedRecordingPayload = response;
+    hydrateRecordingStateFromPayload({
+      recordingActive: false,
+      recordingId: response.recordingId || null,
+      recordedActionCount: Array.isArray(response.events) ? response.events.length : 0,
+      trackedTabIds: Array.isArray(response.trackedTabIds) ? response.trackedTabIds : [],
+    });
+    setRecordingComposeVisible(true);
+    setRecordingPromptStatus(
+      `Captured ${Array.isArray(response.events) ? response.events.length : 0} timeline item(s).`,
+      'success'
+    );
+  } catch (error) {
+    setRecordingPromptStatus(error?.message || 'Failed to stop recording.', 'error');
+  } finally {
+    recordingStop.disabled = false;
+  }
+}
+
+async function handleCreateWebToolFromRecording() {
+  if (!recordingSubmit) {
+    return;
+  }
+  if (!stoppedRecordingPayload || !Array.isArray(stoppedRecordingPayload.events)) {
+    setRecordingPromptStatus(
+      'Stop a recording first so we can build the tool from timeline.',
+      'error'
+    );
+    return;
+  }
+  const userPrompt = recordingPrompt?.value?.trim() || '';
+  if (!userPrompt) {
+    setRecordingPromptStatus('Please describe what you want the tool to do.', 'error');
+    return;
+  }
+
+  recordingSubmit.disabled = true;
+  setRecordingPromptStatus('Starting create-web-tool task...', null);
+  try {
+    const response = await sendMessage({
+      type: 'createWebToolTask',
+      userPrompt,
+      recording: stoppedRecordingPayload,
+    });
+    if (!response?.ok) {
+      setRecordingPromptStatus(response?.error || 'Failed to start create-web-tool task.', 'error');
+      return;
+    }
+    const chatSessionId =
+      typeof response.chatSessionId === 'string' ? response.chatSessionId.trim() : '';
+    const sessionLabel = chatSessionId ? ` Session ${chatSessionId} opened by desktop.` : '';
+    setRecordingPromptStatus(`Create web tool task started.${sessionLabel}`, 'success');
+    setRecordingComposeVisible(false);
+    stoppedRecordingPayload = null;
+    actionRecordingState = {
+      active: false,
+      recordingId: null,
+      count: 0,
+      trackedTabIds: [],
+    };
+    updateRecordingPanel();
+  } catch (error) {
+    setRecordingPromptStatus(error?.message || 'Failed to start create-web-tool task.', 'error');
+  } finally {
+    recordingSubmit.disabled = false;
+  }
+}
+
 async function checkConnection() {
   try {
     const response = await sendMessage({ type: 'status' });
@@ -934,6 +1214,28 @@ async function checkConnection() {
         t('statusDisconnected'),
         'Extension loaded. Open the desktop app to enable live browser control.'
       );
+    }
+
+    try {
+      const recordingResponse = await sendMessage({ type: 'getActionRecordingStatus' });
+      if (recordingResponse?.ok) {
+        hydrateRecordingStateFromPayload({
+          actionRecordingActive: recordingResponse.recordingActive === true,
+          actionRecordingId:
+            typeof recordingResponse.recordingId === 'string'
+              ? recordingResponse.recordingId
+              : null,
+          actionRecordingCount:
+            typeof recordingResponse.recordedActionCount === 'number'
+              ? recordingResponse.recordedActionCount
+              : 0,
+          actionRecordingTrackedTabIds: Array.isArray(recordingResponse.trackedTabIds)
+            ? recordingResponse.trackedTabIds
+            : [],
+        });
+      }
+    } catch {
+      // Ignore background polling errors for recording status.
     }
   } catch (error) {
     updateStatus(
@@ -993,5 +1295,31 @@ if (scriptsReset) {
     resetScriptForm();
   });
 }
+
+if (scriptsStartRecording) {
+  scriptsStartRecording.addEventListener('click', () => {
+    handleStartRecording();
+  });
+}
+
+if (recordingAddNote) {
+  recordingAddNote.addEventListener('click', () => {
+    handleAddRecordingNote();
+  });
+}
+
+if (recordingStop) {
+  recordingStop.addEventListener('click', () => {
+    handleStopRecording();
+  });
+}
+
+if (recordingSubmit) {
+  recordingSubmit.addEventListener('click', () => {
+    handleCreateWebToolFromRecording();
+  });
+}
+
+updateRecordingPanel();
 
 setInterval(checkConnection, 5000);
