@@ -3850,6 +3850,48 @@ class VoiceWebSocketService {
     return [];
   }
 
+  private async resolveSessionChatProvider(
+    agentId: string,
+    chatSessionId: string
+  ): Promise<string | null> {
+    try {
+      const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+      const sessionPath = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', chatSessionId],
+        {
+          ensureParent: false,
+        }
+      );
+      const configPath = path.join(sessionPath, 'session-config.json');
+      if (!fs.existsSync(configPath)) {
+        return null;
+      }
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      const parsed = JSON.parse(raw) as {
+        provider?: string;
+        providerSettings?: { chatProvider?: string };
+      };
+      const provider =
+        typeof parsed.providerSettings?.chatProvider === 'string'
+          ? parsed.providerSettings.chatProvider
+          : typeof parsed.provider === 'string'
+            ? parsed.provider
+            : null;
+      return provider?.trim().toLowerCase() || null;
+    } catch (error) {
+      voiceLog(`⚠️ [VoiceWS] Failed to resolve session chat provider: ${error}`);
+      return null;
+    }
+  }
+
+  private async shouldUseVoiceFiller(agentId: string, chatSessionId: string): Promise<boolean> {
+    const provider = await this.resolveSessionChatProvider(agentId, chatSessionId);
+    if (provider?.includes('gemini')) {
+      return false;
+    }
+    return true;
+  }
+
   /**
    * Get queued message phrases for an agent - used when user sends a message while session is active.
    */
@@ -4403,7 +4445,8 @@ class VoiceWebSocketService {
     try {
       // Optionally send a filler phrase to reduce perceived latency (if agent has filler phrases configured)
       // The filler is both shown in dialog (llm_chunk) and spoken (TTS)
-      const fillerPhrases = await this.getFillerPhrases(agentId);
+      const canUseFiller = await this.shouldUseVoiceFiller(agentId, chatSessionId);
+      const fillerPhrases = canUseFiller ? await this.getFillerPhrases(agentId) : [];
       if (fillerPhrases.length > 0) {
         const filler = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
         voiceConsoleLog(
@@ -4427,7 +4470,11 @@ class VoiceWebSocketService {
         const fillerPromise = this.speakFiller(session, filler, session.config.language || 'en');
         fillerPromise.catch(err => console.error(`🗣️ [VoiceWS] FILLER TTS error:`, err));
       } else {
-        voiceLog(`🗣️ [VoiceWS] FILLER: No filler phrases configured, skipping`);
+        voiceLog(
+          canUseFiller
+            ? `🗣️ [VoiceWS] FILLER: No filler phrases configured, skipping`
+            : `🗣️ [VoiceWS] FILLER: disabled for Gemini provider session`
+        );
       }
 
       // Session is created lazily by invokeSession when the first message is sent

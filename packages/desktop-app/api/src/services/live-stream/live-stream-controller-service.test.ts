@@ -13,11 +13,12 @@ import { LiveStreamControllerService } from './live-stream-controller-service';
 
 describe('LiveStreamControllerService tabId stream matching', () => {
   const findStreamMatchingHints = (
+    normalizedToolId: string,
     hints: Record<string, unknown>,
     streams: Array<Record<string, unknown>>
   ): Record<string, unknown> | null =>
     (LiveStreamControllerService.prototype as any).findStreamMatchingHints(
-      'p1_browser_click',
+      normalizedToolId,
       hints,
       streams
     );
@@ -42,7 +43,7 @@ describe('LiveStreamControllerService tabId stream matching', () => {
       },
     ];
 
-    const matched = findStreamMatchingHints({ tabId: '644907454' }, streams);
+    const matched = findStreamMatchingHints('p1_browser_click', { tabId: '644907454' }, streams);
     expect(matched?.streamId).toBe('644907454');
   });
 
@@ -66,7 +67,11 @@ describe('LiveStreamControllerService tabId stream matching', () => {
       },
     ];
 
-    const matched = findStreamMatchingHints({ appId: 'com.google.Chrome', tabId: '200' }, streams);
+    const matched = findStreamMatchingHints(
+      'p1_browser_click',
+      { appId: 'com.google.Chrome', tabId: '200' },
+      streams
+    );
     expect(matched?.streamId).toBe('200');
   });
 
@@ -92,7 +97,11 @@ describe('LiveStreamControllerService tabId stream matching', () => {
       },
     ];
 
-    const matched = findStreamMatchingHints({ tabId: '300', windowId: '301' }, streams);
+    const matched = findStreamMatchingHints(
+      'p1_browser_click',
+      { tabId: '300', windowId: '301' },
+      streams
+    );
     expect(matched?.streamId).toBe('300');
   });
 
@@ -124,17 +133,33 @@ describe('LiveStreamControllerService tabId stream matching', () => {
       },
     ];
 
-    const tabMatch = findStreamMatchingHints({ tabId: '401', appId: 'com.google.Chrome' }, streams);
+    const tabMatch = findStreamMatchingHints(
+      'p1_browser_click',
+      { tabId: '401', appId: 'com.google.Chrome' },
+      streams
+    );
     expect(tabMatch?.streamId).toBe('401');
 
     const windowMatch = findStreamMatchingHints(
+      'p1_browser_click',
       { windowId: '402', appId: 'com.google.Chrome' },
       streams
     );
     expect(windowMatch?.streamId).toBe('402');
 
-    const appMatch = findStreamMatchingHints({ appId: 'com.google.Chrome' }, streams);
-    expect(appMatch?.streamId).toBe('401');
+    const browserAppMatch = findStreamMatchingHints(
+      'p1_browser_click',
+      { appId: 'com.google.Chrome' },
+      streams
+    );
+    expect(browserAppMatch).toBeNull();
+
+    const officeAppMatch = findStreamMatchingHints(
+      'p1_office_view_application',
+      { appId: 'com.google.Chrome' },
+      streams
+    );
+    expect(officeAppMatch).toBeNull();
   });
 });
 

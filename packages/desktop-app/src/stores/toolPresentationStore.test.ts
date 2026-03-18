@@ -2,7 +2,14 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 jest.mock('@aglit-ai/types', () => ({
   getToolSchema: () => undefined,
-  createToolPresentation: ({ toolName, resolvedToolId, displayName, actionLabel, appIcon, appId }: any) => ({
+  createToolPresentation: ({
+    toolName,
+    resolvedToolId,
+    displayName,
+    actionLabel,
+    appIcon,
+    appId,
+  }: any) => ({
     resolvedToolId: resolvedToolId ?? toolName ?? 'tool',
     displayName: displayName ?? resolvedToolId ?? toolName ?? 'tool',
     actionLabel: actionLabel ?? null,
@@ -14,8 +21,10 @@ jest.mock('@aglit-ai/types', () => ({
 jest.mock('../components/chat/shared/toolPresentationModel', () => ({
   doesExecutionMatchPendingApproval: () => false,
   ensureToolExecutionPresentation: (execution: any) => execution.presentation,
-  isTaskToolName: (name?: string | null) => Boolean(name && name.toLowerCase().startsWith('p1_task')),
-  isTodoToolName: (name?: string | null) => Boolean(name && name.toLowerCase().startsWith('p1_todo')),
+  isTaskToolName: (name?: string | null) =>
+    Boolean(name && name.toLowerCase().startsWith('p1_task')),
+  isTodoToolName: (name?: string | null) =>
+    Boolean(name && name.toLowerCase().startsWith('p1_todo')),
   resolveToolAppIcon: jest.fn(() => null),
 }));
 
@@ -29,7 +38,10 @@ jest.mock('../components/chat/utils/toolReason', () => ({
   resolveToolReason: () => null,
 }));
 
-import { buildExecutionFromPendingApprovalModel, resolveToolPresentationModel } from './toolPresentationStore';
+import {
+  buildExecutionFromPendingApprovalModel,
+  resolveToolPresentationModel,
+} from './toolPresentationStore';
 import { resolveToolAppIcon } from '../components/chat/shared/toolPresentationModel';
 
 const mockedResolveToolAppIcon = jest.mocked(resolveToolAppIcon);
@@ -79,11 +91,12 @@ describe('resolveToolPresentationModel wait glyph', () => {
       execution: {
         toolName: 'p1_system',
         toolId: 'p1_system',
-        arguments: { action: 'wait' },
+        arguments: { action: 'wait', seconds: 3 },
       } as any,
     });
 
     expect(presentation.glyph).toBe('⏳');
+    expect(presentation.label).toBe('Wait 3 secs');
   });
 
   it('uses hourglass glyph for p1_system wait_for_message action', () => {
@@ -96,6 +109,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
     });
 
     expect(presentation.glyph).toBe('⏳');
+    expect(presentation.label).toBe('Wait For Message');
   });
 
   it('keeps non-wait p1_system actions on the default glyph', () => {

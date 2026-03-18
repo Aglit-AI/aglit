@@ -137,7 +137,69 @@ const getAllFiles = (rootDir: string): string[] => {
 };
 
 const getAllJavaScriptFiles = (rootDir: string): string[] =>
-  getAllFiles(rootDir).filter(filePath => /\.m?js$/i.test(filePath));
+  getAllFiles(rootDir).filter(filePath => /\.(?:c|m)?js$/i.test(filePath));
+
+const IMPORT_SPECIFIER_PATTERNS = [
+  /(?:import\s+[^'"]*?\s+from\s+|export\s+[^'"]*?\s+from\s+)['"]([^'"]+)['"]/g,
+  /import\(\s*['"]([^'"]+)['"]\s*\)/g,
+  /require\(\s*['"]([^'"]+)['"]\s*\)/g,
+];
+
+const hasResolvableRelativeImportTarget = (basePath: string): boolean => {
+  const candidates = [
+    basePath,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    `${basePath}.cjs`,
+    `${basePath}.json`,
+    path.join(basePath, 'index.js'),
+    path.join(basePath, 'index.mjs'),
+    path.join(basePath, 'index.cjs'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return true;
+      }
+    } catch {
+      // Continue checking candidates.
+    }
+  }
+  return false;
+};
+
+const verifyRelativeImports = (rootDir: string, label: string): void => {
+  const jsFiles = getAllJavaScriptFiles(rootDir);
+  const missing: Array<{ importer: string; specifier: string }> = [];
+
+  for (const filePath of jsFiles) {
+    const source = fs.readFileSync(filePath, 'utf8');
+    for (const pattern of IMPORT_SPECIFIER_PATTERNS) {
+      for (const match of source.matchAll(pattern)) {
+        const specifier = (match[1] || '').trim();
+        if (!specifier.startsWith('.')) {
+          continue;
+        }
+        const resolvedBasePath = path.resolve(path.dirname(filePath), specifier);
+        if (!hasResolvableRelativeImportTarget(resolvedBasePath)) {
+          missing.push({
+            importer: path.relative(rootDir, filePath),
+            specifier,
+          });
+        }
+      }
+    }
+  }
+
+  if (missing.length > 0) {
+    const details = missing
+      .slice(0, 40)
+      .map(entry => `- ${entry.importer} -> ${entry.specifier}`)
+      .join('\n');
+    const suffix = missing.length > 40 ? `\n...and ${missing.length - 40} more.` : '';
+    throw new Error(`Unresolved relative imports in ${label}:\n${details}${suffix}`);
+  }
+};
 
 const hashFile = (filePath: string): string => {
   const content = fs.readFileSync(filePath);
@@ -211,6 +273,7 @@ const main = async () => {
 
     const packageWorkRoot = path.join(workDir, toolPackage.id);
     copyDirectory(toolPackage.sourceRoot, packageWorkRoot);
+    verifyRelativeImports(packageWorkRoot, toolPackage.id);
     await minifyAndObfuscate(packageWorkRoot, Boolean(args.skipObfuscation));
 
     const bundleFileName = `${toolPackage.id}.bundle.zip`;

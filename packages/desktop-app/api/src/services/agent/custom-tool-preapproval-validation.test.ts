@@ -705,6 +705,29 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('never requires approval for p1_custom get_schema', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        p1CustomTool,
+        'p1_custom',
+        'all',
+        {
+          action: 'get_schema',
+          x_aglit_tool_name: 'custom_web_google_sheets',
+        }
+      )
+    ).toBe(false);
+  });
+
   it('auto-approves session-scoped p1_file read/search actions inside the same session folder', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -1524,38 +1547,40 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       }
       return undefined;
     });
-    jest.spyOn(harness.toolsProviderService, 'getToolPreview').mockImplementation(async (_id, args) => {
-      const payload =
-        args && typeof args.payload === 'object' && args.payload !== null
-          ? (args.payload as Record<string, unknown>)
-          : {};
-      const action = typeof payload.action === 'string' ? payload.action : undefined;
-      if (!action) {
+    jest
+      .spyOn(harness.toolsProviderService, 'getToolPreview')
+      .mockImplementation(async (_id, args) => {
+        const payload =
+          args && typeof args.payload === 'object' && args.payload !== null
+            ? (args.payload as Record<string, unknown>)
+            : {};
+        const action = typeof payload.action === 'string' ? payload.action : undefined;
+        if (!action) {
+          return null;
+        }
+        if (action === 'send_message') {
+          return {
+            preview: {
+              kind: 'custom_tool',
+              action: 'send_message',
+              previewMode: 'message',
+              message: typeof payload.message === 'string' ? payload.message : '',
+              toolDisplayName: 'ChatGPT',
+            },
+          };
+        }
+        if (action === 'get_history') {
+          return {
+            preview: {
+              kind: 'custom_tool',
+              action: 'get_history',
+              previewMode: 'none',
+              toolDisplayName: 'ChatGPT',
+            },
+          };
+        }
         return null;
-      }
-      if (action === 'send_message') {
-        return {
-          preview: {
-            kind: 'custom_tool',
-            action: 'send_message',
-            previewMode: 'message',
-            message: typeof payload.message === 'string' ? payload.message : '',
-            toolDisplayName: 'ChatGPT',
-          },
-        };
-      }
-      if (action === 'get_history') {
-        return {
-          preview: {
-            kind: 'custom_tool',
-            action: 'get_history',
-            previewMode: 'none',
-            toolDisplayName: 'ChatGPT',
-          },
-        };
-      }
-      return null;
-    });
+      });
 
     const runRequest = async (payload: Record<string, unknown>, id: string) => {
       const req: any = {
@@ -1618,8 +1643,6 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       action: 'get_history',
       previewMode: 'none',
     });
-    expect((historyEntry?.preview as Record<string, unknown> | undefined)?.message).toBe(
-      undefined
-    );
+    expect((historyEntry?.preview as Record<string, unknown> | undefined)?.message).toBe(undefined);
   });
 });

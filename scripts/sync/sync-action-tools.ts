@@ -427,6 +427,37 @@ const syncToolSharedRuntime = (targetDir: string) => {
   }
 };
 
+const syncToolsSharedModules = (toolPackage: ToolPackage) => {
+  const sourceSharedDir = path.join(toolPackage.toolsRoot, 'shared');
+  if (!fs.existsSync(sourceSharedDir)) {
+    return;
+  }
+  const distSharedDir = path.join(toolPackage.distToolsRoot, 'shared');
+  ensureDir(distSharedDir);
+  copyToolSupportFiles(sourceSharedDir, distSharedDir);
+  transpileToolSupportTsFiles(distSharedDir);
+};
+
+const buildToolWebSdkBridgeContents = (toolPackageId: string): string => {
+  if (toolPackageId === 'web-tools') {
+    return "export * from '../web-sdk.js';\n";
+  }
+  return [
+    "export { resolveToolInput } from './shared/args.js';",
+    "export { finalizeWebToolOutput, resetWebToolRuntimeState, runTool, sleep, unwrapToolResult } from './shared/runtime.js';",
+    '',
+  ].join('\n');
+};
+
+const ensureToolWebSdkBridges = (toolPackage: ToolPackage, toolDirs: string[]) => {
+  const bridgeContents = buildToolWebSdkBridgeContents(toolPackage.id);
+  for (const toolId of toolDirs) {
+    const bridgeDir = path.join(toolPackage.distToolsRoot, toolId);
+    ensureDir(bridgeDir);
+    fs.writeFileSync(path.join(bridgeDir, 'web-sdk.js'), bridgeContents, 'utf-8');
+  }
+};
+
 const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
   if (toolPackage.id !== 'web-tools') {
     return;
@@ -466,6 +497,100 @@ const copySdkDist = (targetDir: string) => {
     JSON.stringify({ type: 'commonjs' }, null, 2) + '\n',
     'utf-8'
   );
+};
+
+const STATIC_IMPORT_SPECIFIER_PATTERNS = [
+  /(?:import\s+[^'"]*?\s+from\s+|export\s+[^'"]*?\s+from\s+)['"]([^'"]+)['"]/g,
+  /import\(\s*['"]([^'"]+)['"]\s*\)/g,
+  /require\(\s*['"]([^'"]+)['"]\s*\)/g,
+];
+
+const collectFilesRecursively = (
+  rootDir: string,
+  predicate: (filePath: string) => boolean
+): string[] => {
+  if (!fs.existsSync(rootDir)) {
+    return [];
+  }
+  const collected: string[] = [];
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+    const entries = fs.readdirSync(current, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+        continue;
+      }
+      if (entry.isFile() && predicate(fullPath)) {
+        collected.push(fullPath);
+      }
+    }
+  }
+  return collected;
+};
+
+const hasResolvableRelativeImportTarget = (basePath: string): boolean => {
+  const candidates = [
+    basePath,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    `${basePath}.cjs`,
+    `${basePath}.json`,
+    path.join(basePath, 'index.js'),
+    path.join(basePath, 'index.mjs'),
+    path.join(basePath, 'index.cjs'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return true;
+      }
+    } catch {
+      // Continue checking other candidates.
+    }
+  }
+  return false;
+};
+
+const verifyDistRelativeImports = (distToolsRoot: string, packageId: string) => {
+  const jsFiles = collectFilesRecursively(distToolsRoot, filePath =>
+    /\.(?:c|m)?js$/i.test(path.basename(filePath))
+  );
+  const missing: Array<{ importer: string; specifier: string }> = [];
+
+  for (const filePath of jsFiles) {
+    const source = fs.readFileSync(filePath, 'utf-8');
+    for (const pattern of STATIC_IMPORT_SPECIFIER_PATTERNS) {
+      for (const match of source.matchAll(pattern)) {
+        const specifier = (match[1] || '').trim();
+        if (!specifier.startsWith('.')) {
+          continue;
+        }
+        const resolvedBasePath = path.resolve(path.dirname(filePath), specifier);
+        if (!hasResolvableRelativeImportTarget(resolvedBasePath)) {
+          missing.push({
+            importer: path.relative(monorepoRoot, filePath),
+            specifier,
+          });
+        }
+      }
+    }
+  }
+
+  if (missing.length > 0) {
+    const details = missing
+      .slice(0, 30)
+      .map(entry => `- ${entry.importer} -> ${entry.specifier}`)
+      .join('\n');
+    const suffix =
+      missing.length > 30 ? `\n...and ${missing.length - 30} more unresolved imports.` : '';
+    throw new Error(
+      `Import sanity check failed for ${packageId} (${path.relative(monorepoRoot, distToolsRoot)}):\n${details}${suffix}`
+    );
+  }
 };
 
 const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
@@ -637,10 +762,13 @@ const run = () => {
 
   const synced: string[] = [];
   for (const pkg of activePackages) {
+    syncToolsSharedModules(pkg);
+
     const toolDirs = fs
       .readdirSync(pkg.toolsRoot, { withFileTypes: true })
       .filter(entry => entry.isDirectory())
       .map(entry => entry.name);
+    ensureToolWebSdkBridges(pkg, toolDirs);
 
     const specFiles: string[] = [];
     for (const toolDir of toolDirs) {
@@ -664,6 +792,7 @@ const run = () => {
     }
 
     ensureWebToolsRuntimeBridge(pkg);
+    verifyDistRelativeImports(pkg.distToolsRoot, pkg.id);
   }
 
   console.log(`Synced ${synced.length} action tool spec(s): ${synced.join(', ')}`);

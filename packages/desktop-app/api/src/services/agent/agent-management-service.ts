@@ -4427,6 +4427,8 @@ try {
         !userInitiated &&
         !hiddenToolCallRequested &&
         !isApprovalResolverTool &&
+        !sessionAutoApprove &&
+        !neverRequiresApproval &&
         !executeToolsChildCall
       ) {
         const sessionPendingApprovals =
@@ -7520,6 +7522,9 @@ try {
   private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     const normalizedOperation = (operation || '').toLowerCase();
+    if (normalizedToolId === 'p1_custom' && normalizedOperation === 'get_schema') {
+      return true;
+    }
     if (normalizedToolId === 'p1_system' && normalizedOperation === 'execute_tools') {
       return false;
     }

@@ -221,6 +221,34 @@ const isWaitSystemAction = (
   return false;
 };
 
+const resolveWaitActionLabel = (
+  toolName: string,
+  args: Record<string, unknown> | null | undefined
+): string | null => {
+  if (!isWaitSystemAction(toolName, args)) {
+    return null;
+  }
+
+  const normalizedToolName = toolName.trim().toLowerCase();
+  const action = normalizeOptionalString(args?.action)?.toLowerCase();
+  const isWaitForMessageAction =
+    normalizedToolName === 'p1_system_wait_for_message' || action === 'wait_for_message';
+  if (isWaitForMessageAction) {
+    return null;
+  }
+
+  const rawSeconds = Number(args?.seconds);
+  if (!Number.isFinite(rawSeconds) || rawSeconds <= 0) {
+    return null;
+  }
+
+  const normalizedSeconds = Math.round(rawSeconds * 10) / 10;
+  const secondsLabel = Number.isInteger(normalizedSeconds)
+    ? String(Math.trunc(normalizedSeconds))
+    : String(normalizedSeconds);
+  return `Wait ${secondsLabel} secs`;
+};
+
 const isViewAction = (
   toolName: string,
   args: Record<string, unknown> | null | undefined
@@ -339,6 +367,7 @@ export const resolveToolPresentationModel = ({
 
   const schemaActionPresentation = resolveSchemaActionPresentation(rawToolName, executionArgs);
   const todoActionLabel = resolveTodoActionLabel(rawToolName, executionArgs);
+  const waitActionLabel = resolveWaitActionLabel(rawToolName, executionArgs);
   const customToolName = resolveCustomToolDisplayName(normalizedExecution, pendingApproval);
   const basePresentation =
     normalizedExecution?.presentation ??
@@ -369,6 +398,7 @@ export const resolveToolPresentationModel = ({
 
   const operationLabel =
     todoActionLabel ??
+    waitActionLabel ??
     presentation.actionLabel ??
     schemaActionPresentation?.actionLabel ??
     (() => {
@@ -379,12 +409,11 @@ export const resolveToolPresentationModel = ({
   const actionTitle = operationLabel ?? displayName;
   const label = operationLabel ? actionTitle : displayName;
   const schemaRecord = toRecord(getToolSchema(rawToolName) as unknown);
-  const icon =
-    ensuredExecution
-      ? resolveToolAppIcon(ensuredExecution, pendingApproval)
-      : presentation.appIcon ??
-        schemaActionPresentation?.appIcon ??
-        normalizeOptionalString(schemaRecord?.appIcon);
+  const icon = ensuredExecution
+    ? resolveToolAppIcon(ensuredExecution, pendingApproval)
+    : (presentation.appIcon ??
+      schemaActionPresentation?.appIcon ??
+      normalizeOptionalString(schemaRecord?.appIcon));
 
   const actionGlyph = isWaitSystemAction(rawToolName, executionArgs)
     ? '⏳'
@@ -392,7 +421,8 @@ export const resolveToolPresentationModel = ({
       ? '👀'
       : null;
   const glyph =
-    actionGlyph ?? (icon ? null : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-white'));
+    actionGlyph ??
+    (icon ? null : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-white'));
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)

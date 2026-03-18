@@ -1985,7 +1985,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private findStreamMatchingHints(
-    _normalizedToolId: string,
+    normalizedToolId: string,
     hints: StreamIdentityHints,
     streams: LiveStream[]
   ): LiveStream | null {
@@ -2007,6 +2007,13 @@ export class LiveStreamControllerService implements LiveStreamController {
       typeof hints.appId === 'string' && hints.appId.trim().length > 0
         ? hints.appId.trim().toLowerCase()
         : undefined;
+    const normalizedTool = normalizedToolId.trim().toLowerCase();
+    const hasExplicitStreamIdentityHint = Boolean(streamIdFromArgs || tabIdHint || windowIdHint);
+    const isBrowserAppHint =
+      typeof appIdHint === 'string' &&
+      /(?:chrome|firefox|safari|edge|brave|opera)/i.test(appIdHint);
+    const isBrowserToolHint =
+      normalizedTool.includes('browser') || hints.streamType === 'browser' || isBrowserAppHint;
 
     const tabMatches: LiveStream[] = [];
     const windowMatches: LiveStream[] = [];
@@ -2034,7 +2041,16 @@ export class LiveStreamControllerService implements LiveStreamController {
       return candidates[0] ?? null;
     };
 
-    return pickLatest(tabMatches) ?? pickLatest(windowMatches) ?? pickLatest(appMatches) ?? null;
+    const tabOrWindowMatch = pickLatest(tabMatches) ?? pickLatest(windowMatches);
+    if (tabOrWindowMatch) {
+      return tabOrWindowMatch;
+    }
+
+    if (isBrowserToolHint && !hasExplicitStreamIdentityHint) {
+      return null;
+    }
+
+    return pickLatest(appMatches) ?? null;
   }
 
   private pickLatestStreamForTool(
