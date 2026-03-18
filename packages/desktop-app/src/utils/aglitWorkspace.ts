@@ -1,4 +1,4 @@
-import type { ActiveAglitAccess } from '@/stores/aglitAccessStore';
+import type { ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import type { Agent } from '@/stores/agentStore';
 import type { AglitReferenceSummary, AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 
@@ -145,7 +145,7 @@ const buildReferencesBySlug = (
 export const resolveManagedAgentSource = (
   agent: Agent,
   options?: {
-    activeAccess?: ActiveAglitAccess | null;
+    activeAccess?: ActiveWorkspaceAccess | null;
     referencesBySlug?: Map<string, AglitReferenceSummary>;
   }
 ): ManagedSource | null => {

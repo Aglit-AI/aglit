@@ -42,10 +42,10 @@ import { useAgents } from '../../hooks/useAgents';
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { useAglitAccessStore } from '../../stores/aglitAccessStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { useWorkspaceAccessStore } from '../../stores/workspaceAccessStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
@@ -1131,7 +1131,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const isMcpCategory = category === 'mcp';
   const isBuiltinCategory = category === 'builtin';
   const isCustomCategory = category === 'custom';
-  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const [tools, setTools] = useState<ExtendedToolListItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -1724,7 +1724,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const dedupedTools = useMemo(() => {
     const seen = new Set<string>();
     const result: ExtendedToolListItem[] = [];
-    const activeReferenceId = activeAglitAccess?.referenceId || null;
+    const activeReferenceId = activeWorkspaceAccess?.referenceId || null;
 
     for (const tool of tools) {
       if (isSystemTool(tool)) {
@@ -1743,7 +1743,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     return result;
-  }, [activeAglitAccess?.referenceId, tools]);
+  }, [activeWorkspaceAccess?.referenceId, tools]);
 
   const filteredTools = useMemo(() => {
     let filtered = [...dedupedTools];

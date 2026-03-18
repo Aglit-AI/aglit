@@ -9,11 +9,11 @@ import App from '../App';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import { getRemoteUserAuthHeaders, setDesktopDirectUrl } from '../config/api';
-import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import type { View } from '../stores/pageStore';
-import { useSelectedAglitStore } from '../stores/selectedAglitStore';
+import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
+import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 
-interface AglitAccessPayload {
+interface WorkspaceAccessPayload {
   referenceId: string;
   slug: string;
   displayName?: string;
@@ -29,7 +29,7 @@ interface AglitAccessPayload {
   apiKeyName?: string;
 }
 
-const getAglitReferenceIdFromUrl = (): string | null => {
+const getWorkspaceReferenceIdFromUrl = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
@@ -54,18 +54,18 @@ const getInitialRemoteViewFromUrl = (): View => {
   return normalized === 'home' ? 'home' : 'new-chat';
 };
 
-export function RemoteAglitPage() {
+export function RemoteWorkspacePage() {
   const { t } = useTypedTranslation();
-  const setActiveAglitAccess = useAglitAccessStore(state => state.setActiveAccess);
-  const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
-  const setSelectedAglitId = useSelectedAglitStore(state => state.setSelectedAglitId);
+  const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
+  const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
+  const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
 
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const aglitReferenceId = useMemo(() => getAglitReferenceIdFromUrl(), []);
+  const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
 
   const isPublicChatMode = useMemo(() => {
@@ -89,20 +89,20 @@ export function RemoteAglitPage() {
     return defaultApiBase;
   }, [isPublicChatMode]);
 
-  const applyAglitAccess = useCallback(
+  const applyWorkspaceAccess = useCallback(
     (value: unknown) => {
       if (!value || typeof value !== 'object') {
-        clearActiveAglitAccess();
+        clearActiveWorkspaceAccess();
         return;
       }
-      const payload = value as Partial<AglitAccessPayload>;
+      const payload = value as Partial<WorkspaceAccessPayload>;
       const referenceId = typeof payload.referenceId === 'string' ? payload.referenceId.trim() : '';
       const slug = typeof payload.slug === 'string' ? payload.slug.trim() : '';
       if (!referenceId || !slug) {
-        clearActiveAglitAccess();
+        clearActiveWorkspaceAccess();
         return;
       }
-      setActiveAglitAccess({
+      setActiveWorkspaceAccess({
         referenceId,
         slug,
         displayName: payload.displayName,
@@ -117,18 +117,18 @@ export function RemoteAglitPage() {
         apiKeyId: payload.apiKeyId,
         apiKeyName: payload.apiKeyName,
       });
-      setSelectedAglitId(referenceId);
+      setSelectedWorkspaceId(referenceId);
     },
-    [clearActiveAglitAccess, setActiveAglitAccess, setSelectedAglitId]
+    [clearActiveWorkspaceAccess, setActiveWorkspaceAccess, setSelectedWorkspaceId]
   );
 
   const runAuthCheck = useCallback(async () => {
-    if (!aglitReferenceId) {
-      setError('Missing aglitReferenceId in URL');
+    if (!workspaceReferenceId) {
+      setError('Missing workspace reference ID in URL');
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setIsInitializing(false);
-      clearActiveAglitAccess();
+      clearActiveWorkspaceAccess();
       return;
     }
 
@@ -141,7 +141,7 @@ export function RemoteAglitPage() {
         baseUrl: resolvedBaseUrl,
         endpoint: ChatApiEndpoint.CHECK_AUTH,
         params: {},
-        query: { aglitReferenceId },
+        query: { aglitReferenceId: workspaceReferenceId },
         context: isPublicChatMode ? 'public' : 'user',
         headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
         credentials: 'include',
@@ -156,7 +156,7 @@ export function RemoteAglitPage() {
       }
 
       if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
-        applyAglitAccess((payload as { aglitAccess?: unknown }).aglitAccess);
+        applyWorkspaceAccess((payload as { aglitAccess?: unknown }).aglitAccess);
       }
 
       if (response.ok && payload?.authenticated === true) {
@@ -178,10 +178,10 @@ export function RemoteAglitPage() {
       setError(
         typeof payload?.message === 'string'
           ? payload.message
-          : 'Unable to validate remote aglit access.'
+          : 'Unable to validate remote workspace access.'
       );
     } catch (authError) {
-      console.error('[RemoteAglitPage] Auth check failed:', authError);
+      console.error('[RemoteWorkspacePage] Auth check failed:', authError);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setError(t('dialogs.apiKeyLogin.connectionError'));
@@ -189,9 +189,9 @@ export function RemoteAglitPage() {
       setIsInitializing(false);
     }
   }, [
-    aglitReferenceId,
-    applyAglitAccess,
-    clearActiveAglitAccess,
+    workspaceReferenceId,
+    applyWorkspaceAccess,
+    clearActiveWorkspaceAccess,
     isPublicChatMode,
     remoteChatApiBasePath,
     t,
@@ -203,15 +203,15 @@ export function RemoteAglitPage() {
 
   useEffect(() => {
     return () => {
-      clearActiveAglitAccess();
+      clearActiveWorkspaceAccess();
     };
-  }, [clearActiveAglitAccess]);
+  }, [clearActiveWorkspaceAccess]);
 
   useEffect(() => {
-    if (isAuthenticated && aglitReferenceId) {
-      setSelectedAglitId(aglitReferenceId);
+    if (isAuthenticated && workspaceReferenceId) {
+      setSelectedWorkspaceId(workspaceReferenceId);
     }
-  }, [aglitReferenceId, isAuthenticated, setSelectedAglitId]);
+  }, [workspaceReferenceId, isAuthenticated, setSelectedWorkspaceId]);
 
   const handleLoginSuccess = useCallback(() => {
     setShowLoginDialog(false);

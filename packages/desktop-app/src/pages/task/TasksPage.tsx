@@ -52,8 +52,8 @@ import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAgentStore } from '../../stores/agentStore';
-import { useAglitAccessStore } from '../../stores/aglitAccessStore';
 import { usePageStore } from '../../stores/pageStore';
+import { useWorkspaceAccessStore } from '../../stores/workspaceAccessStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 
@@ -2132,19 +2132,19 @@ export function TasksPage() {
   const updateTaskMutation = useUpdateTask();
   const deleteTaskMutation = useDeleteTask();
   const toast = useToast();
-  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
 
   const tasks = useMemo(() => {
-    if (!activeAglitAccess?.referenceId) {
+    if (!activeWorkspaceAccess?.referenceId) {
       return visibleTasks;
     }
     return visibleTasks.filter(task => {
       const source = getManagedTaskSource(task);
-      return source?.referenceId === activeAglitAccess.referenceId;
+      return source?.referenceId === activeWorkspaceAccess.referenceId;
     });
-  }, [activeAglitAccess?.referenceId, visibleTasks]);
+  }, [activeWorkspaceAccess?.referenceId, visibleTasks]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');

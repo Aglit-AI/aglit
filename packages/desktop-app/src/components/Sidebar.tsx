@@ -73,6 +73,7 @@ interface SidebarProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   remoteScoped?: boolean;
+  canAccessAglitsPage?: boolean;
 }
 
 export const Sidebar = memo(function Sidebar({
@@ -82,6 +83,7 @@ export const Sidebar = memo(function Sidebar({
   collapsed = false,
   onToggleCollapse,
   remoteScoped = false,
+  canAccessAglitsPage = false,
 }: SidebarProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('Sidebar');
@@ -104,8 +106,7 @@ export const Sidebar = memo(function Sidebar({
     signInWithApple,
     signOut,
     checkAuth,
-  } =
-    useAuth();
+  } = useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
 
   // Use store for centralized agent status management
@@ -829,10 +830,18 @@ export const Sidebar = memo(function Sidebar({
       onClick: handleOpenAglitsPage,
     },
   ];
-  const visiblePrimaryPillItems = primaryPillItems.filter(
-    item =>
-      item.key === 'new-chat' || item.key === 'home' || (!remoteScoped && developerModeEnabled)
-  );
+  const visiblePrimaryPillItems = primaryPillItems.filter(item => {
+    if (item.key === 'new-chat' || item.key === 'home') {
+      return true;
+    }
+    if (remoteScoped) {
+      return false;
+    }
+    if (item.key === 'aglits') {
+      return canAccessAglitsPage;
+    }
+    return developerModeEnabled;
+  });
 
   return (
     <>
@@ -1107,13 +1116,13 @@ export const Sidebar = memo(function Sidebar({
 
       <SettingsLoginDialog
         isOpen={showSettingsLoginDialog}
-                    onClose={() => setShowSettingsLoginDialog(false)}
-                    isSigningIn={isSigningIn}
-                    onGoogleSignIn={handleGoogleSignIn}
-                    onXSignIn={handleXSignIn}
-                    onFacebookSignIn={handleFacebookSignIn}
-                    onAppleSignIn={handleAppleSignIn}
-                  />
+        onClose={() => setShowSettingsLoginDialog(false)}
+        isSigningIn={isSigningIn}
+        onGoogleSignIn={handleGoogleSignIn}
+        onXSignIn={handleXSignIn}
+        onFacebookSignIn={handleFacebookSignIn}
+        onAppleSignIn={handleAppleSignIn}
+      />
       <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
     </>
   );

@@ -13,11 +13,11 @@ import {
 } from '@/components/chat/sketch/sketchConstants';
 import { getScopedPackageResourceUrl } from '@/config/api';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
-import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
@@ -80,11 +80,11 @@ import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
 import { p1_todoTools } from '../generated/tool-client';
 import { useToast } from '../hooks/useToast';
 import { useAgentStore } from '../stores/agentStore';
-import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
+import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import {
   getChatLaunchError,
   getChatLaunchSessionId,
@@ -304,6 +304,7 @@ const BANNED_SUGGESTION_TASK_TITLE_PATTERNS = [
 
 const INITIAL_SUGGESTION_BATCH_COUNT = 2;
 const SUGGESTION_BATCH_PHOTO_COUNT = 4;
+const MAX_SUGGESTION_RAIL_ITEMS = 36;
 const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
 const MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS = 6;
 const MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS = 72;
@@ -353,6 +354,13 @@ const isVagueSuggestionTaskTitle = (value: string): boolean => {
       /\btask\b/,
     ].filter(pattern => pattern.test(normalized)).length >= 2
   );
+};
+
+const isUiActiveForSuggestionSampling = (): boolean => {
+  if (typeof document === 'undefined') {
+    return true;
+  }
+  return !document.hidden && document.hasFocus();
 };
 
 const toTaskSuggestionPrompt = (value: string): string | null => {
@@ -456,7 +464,7 @@ const resolveSampledPhotoFetchCandidates = (
 };
 
 const resolveWorkspaceTaskIconUrl = (
-  workspace: ReturnType<typeof useAglitWorkspace>['selectedWorkspace']
+  workspace: ReturnType<typeof useWorkspace>['selectedWorkspace']
 ): string | undefined => {
   if (workspace.kind !== 'reference') {
     return undefined;
@@ -514,9 +522,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agents = useAgentStore(state => state.agents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const forcedReferenceId = React.useMemo(() => {
-    const activeReferenceId = activeAglitAccess?.referenceId?.trim();
+    const activeReferenceId = activeWorkspaceAccess?.referenceId?.trim();
     if (activeReferenceId) {
       return activeReferenceId;
     }
@@ -527,7 +535,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return typeof queryValue === 'string' && queryValue.trim().length > 0
       ? queryValue.trim()
       : null;
-  }, [activeAglitAccess?.referenceId]);
+  }, [activeWorkspaceAccess?.referenceId]);
   const { data: tasks = [] } = useTasks();
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
@@ -539,7 +547,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaces,
     selectedWorkspace,
     setSelectedWorkspaceId,
-  } = useAglitWorkspace({ forcedReferenceId });
+  } = useWorkspace({ forcedReferenceId });
   const referencesBySlug = React.useMemo(() => createReferencesBySlug(references), [references]);
   const primaryAssistantId = React.useMemo(() => {
     if (selectedWorkspace.kind === 'reference') {
@@ -1090,7 +1098,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [taskRailItems]
   );
   const appendMoreSuggestionItems = React.useCallback(async () => {
-    if (useWorkspaceTaskRailOnly || appendingSuggestionBatchRef.current) {
+    if (
+      useWorkspaceTaskRailOnly ||
+      appendingSuggestionBatchRef.current ||
+      suggestionRailItems.length >= MAX_SUGGESTION_RAIL_ITEMS ||
+      !isUiActiveForSuggestionSampling()
+    ) {
       return;
     }
     appendingSuggestionBatchRef.current = true;
@@ -1110,7 +1123,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         nextPhotoBatch.length > 0 ? nextPhotoBatch : mergedPhotos,
         nextSuggestionBatchKey('scroll-random')
       );
-      setSuggestionRailItems(current => [...current, ...nextItems]);
+      setSuggestionRailItems(current => {
+        if (current.length >= MAX_SUGGESTION_RAIL_ITEMS) {
+          return current;
+        }
+        const remainingSlots = MAX_SUGGESTION_RAIL_ITEMS - current.length;
+        return [...current, ...nextItems.slice(0, remainingSlots)];
+      });
     } catch (error) {
       console.warn('[NewChatPage] Failed to append suggestion batch:', error);
     } finally {
@@ -1122,6 +1141,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     nextSuggestionBatchKey,
     selectedWorkspace.id,
     selectedWorkspace.kind,
+    suggestionRailItems.length,
     useWorkspaceTaskRailOnly,
   ]);
   const refreshRandomSuggestions = React.useCallback(
@@ -1159,7 +1179,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 firstBatch.length > 0 ? firstBatch : firstMergedPhotos,
                 nextSuggestionBatchKey('refresh-random-0')
               );
-        setSuggestionRailItems(firstItems);
+        setSuggestionRailItems(firstItems.slice(0, MAX_SUGGESTION_RAIL_ITEMS));
         setRefreshingSuggestedTasks(false);
 
         if (INITIAL_SUGGESTION_BATCH_COUNT <= 1) {
@@ -1183,7 +1203,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 nextSuggestionBatchKey(`refresh-random-${index + 1}`)
               )
             );
-            setSuggestionRailItems(current => [...current, ...extraItems]);
+            setSuggestionRailItems(current => {
+              if (current.length >= MAX_SUGGESTION_RAIL_ITEMS) {
+                return current;
+              }
+              const remainingSlots = MAX_SUGGESTION_RAIL_ITEMS - current.length;
+              return [...current, ...extraItems.slice(0, remainingSlots)];
+            });
           })
           .catch(error => {
             console.warn('[NewChatPage] Deferred suggestion batch failed:', error);
@@ -2226,10 +2252,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <div className="min-w-0">
                 <AglitCardRail
                   items={displayedRailItems}
-                  animationSeconds={useWorkspaceTaskRailOnly ? undefined : 220}
-                  autoScrollPxPerSecond={useWorkspaceTaskRailOnly ? undefined : 30}
-                  autoScrollMode={useWorkspaceTaskRailOnly ? undefined : 'loop'}
-                  autoScrollDirection={useWorkspaceTaskRailOnly ? undefined : 'right'}
+                  animationSeconds={undefined}
+                  autoScrollPxPerSecond={undefined}
+                  autoScrollMode={undefined}
+                  autoScrollDirection={undefined}
                   scrollWithVerticalWheel={true}
                   centerTrack={true}
                   onNeedMoreItems={useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems}

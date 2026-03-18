@@ -225,15 +225,15 @@ const isRemoteChatEnv = (): boolean => {
   const search = window.location?.search ?? '';
   const params = new URLSearchParams(search);
   const surfaceParam = params.get('surface');
-  const aglitReferenceIdParam = params.get('aglitReferenceId');
-  const hasAglitReferenceId =
-    typeof aglitReferenceIdParam === 'string' && aglitReferenceIdParam.trim().length > 0;
+  const workspaceReferenceIdParam = params.get('aglitReferenceId');
+  const hasWorkspaceReferenceId =
+    typeof workspaceReferenceIdParam === 'string' && workspaceReferenceIdParam.trim().length > 0;
   const chatMode = (window as any).__CHAT_MODE__;
   const pathname = window.location?.pathname ?? '';
   const remoteApiBasePath = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
   const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
-  const isScopedRemoteAglit =
-    hasAglitReferenceId &&
+  const isScopedRemoteWorkspace =
+    hasWorkspaceReferenceId &&
     (chatMode === 'public' ||
       chatMode === 'user' ||
       pathname.includes('/remote-access/') ||
@@ -242,7 +242,7 @@ const isRemoteChatEnv = (): boolean => {
   if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
     return false;
   }
-  if (isScopedRemoteAglit) {
+  if (isScopedRemoteWorkspace) {
     return true;
   }
   if (chatMode === 'public' || chatMode === 'user') {

@@ -9,7 +9,6 @@ import { HomeAgentCard } from '@/components/home/HomeAgentCard';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog';
 import { SecureImage } from '@/components/shared/SecureMedia';
-import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import {
   type Task as UITask,
@@ -20,6 +19,7 @@ import {
 } from '@/hooks/useTasks';
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
@@ -440,20 +440,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
     return null;
   }, []);
-  const isScopedRemoteAglit = forcedReferenceId !== null;
+  const isScopedRemoteWorkspace = forcedReferenceId !== null;
   const hideRemoteHomeExtras = isRemoteScopedLocation();
   const {
     canShowWorkspaceSelector,
-    references: availableAglitReferences,
+    references: availableWorkspaceReferences,
     refreshing: refreshingWorkspaces,
     refreshWorkspaces,
     workspaces,
     selectedWorkspace,
     setSelectedWorkspaceId,
-  } = useAglitWorkspace({ forcedReferenceId });
+  } = useWorkspace({ forcedReferenceId });
   const referencesBySlug = useMemo(
-    () => createReferencesBySlug(availableAglitReferences),
-    [availableAglitReferences]
+    () => createReferencesBySlug(availableWorkspaceReferences),
+    [availableWorkspaceReferences]
   );
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
@@ -477,7 +477,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     provider: Provider;
     model?: string;
   }> => {
-    if (isScopedRemoteAglit) {
+    if (isScopedRemoteWorkspace) {
       return {
         provider: preferredProviderRef.current,
         model: preferredModelRef.current,
@@ -506,7 +506,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         model: preferredModelRef.current,
       };
     }
-  }, [isScopedRemoteAglit]);
+  }, [isScopedRemoteWorkspace]);
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [, setSessionProvider] = useState<Provider>('codex');
@@ -753,7 +753,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   // Check remote configuration status for all agents using individual status endpoints
   // Use deferred execution to not block initial render
   useEffect(() => {
-    if (isScopedRemoteAglit || agents.length === 0) return;
+    if (isScopedRemoteWorkspace || agents.length === 0) return;
 
     // Use setTimeout to defer the status checks after the initial render
     const deferredCheck = () => {
@@ -821,7 +821,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       clearTimeout(initialCheckTimer);
       clearInterval(interval);
     };
-  }, [agents.length, isScopedRemoteAglit, scopedAgents]);
+  }, [agents.length, isScopedRemoteWorkspace, scopedAgents]);
 
   const featuredAgents = useMemo(
     () =>
@@ -943,7 +943,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     attachNativeHorizontalWheelInterceptors,
     homeTasks.length,
     featuredAgents.length,
-    isScopedRemoteAglit,
+    isScopedRemoteWorkspace,
   ]);
 
   useEffect(() => {
@@ -966,7 +966,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return;
     }
 
-    if (isScopedRemoteAglit && pendingNavigation.session?.id) {
+    if (isScopedRemoteWorkspace && pendingNavigation.session?.id) {
       setCurrentView('chat');
       navigateToRemoteScopedChatSession(pendingNavigation.session.id, { mode: 'text' });
       consumeNavigation();
@@ -989,7 +989,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [
     applyRootAgentContext,
     consumeNavigation,
-    isScopedRemoteAglit,
+    isScopedRemoteWorkspace,
     pendingNavigation,
     setCurrentView,
   ]);
@@ -1031,7 +1031,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           mode: 'session_dialog',
         });
 
-        if (isScopedRemoteAglit && !canUseWindowedOverlay) {
+        if (isScopedRemoteWorkspace && !canUseWindowedOverlay) {
           const launchResult = await chatAPI.initSession({
             agentId,
             aglitReferenceId: forcedReferenceId ?? undefined,
@@ -1129,7 +1129,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       enableWindowedOverlay,
       fetchPreferredProvider,
       forcedReferenceId,
-      isScopedRemoteAglit,
+      isScopedRemoteWorkspace,
       loadRecentConversations,
       preferredUIMode,
       sessionExampleTagFilter,

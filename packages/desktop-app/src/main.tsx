@@ -19,9 +19,9 @@ import { WakeWordSummonListener } from './components/voice/WakeWordSummonListene
 import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
-import { RemoteAglitPage } from './pages/RemoteAglitPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
+import { RemoteWorkspacePage } from './pages/RemoteWorkspacePage';
 import { useThemeStore } from './stores/themeStore';
 
 if (typeof window !== 'undefined') {
@@ -32,12 +32,12 @@ if (typeof window !== 'undefined') {
 let chatMode = (window as any).__CHAT_MODE__;
 const isTwoFactorMode = chatMode === 'two-factor';
 const startupSearchParams = new URLSearchParams(window.location.search);
-const hasAglitReferenceId = startupSearchParams.get('aglitReferenceId')?.trim().length
+const hasWorkspaceReferenceId = startupSearchParams.get('aglitReferenceId')?.trim().length
   ? true
   : false;
-const isRemoteAglitMode =
-  hasAglitReferenceId || startupSearchParams.get('surface')?.trim().toLowerCase() === 'home';
-if (hasAglitReferenceId && !chatMode) {
+const isRemoteWorkspaceMode =
+  hasWorkspaceReferenceId || startupSearchParams.get('surface')?.trim().toLowerCase() === 'home';
+if (hasWorkspaceReferenceId && !chatMode) {
   (window as any).__CHAT_MODE__ = 'public';
   chatMode = 'public';
 }
@@ -51,7 +51,8 @@ const isRemoteChatMode =
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
-const MIN_STARTUP_SCREEN_MS = isRemoteAglitMode || isRemoteChatMode || isAvatarTestMode ? 0 : 5000;
+const MIN_STARTUP_SCREEN_MS =
+  isRemoteWorkspaceMode || isRemoteChatMode || isAvatarTestMode ? 0 : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
@@ -144,10 +145,10 @@ root.render(
           <Route path="*" element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />} />
         </Routes>
       </BrowserRouter>
-    ) : isRemoteAglitMode ? (
+    ) : isRemoteWorkspaceMode ? (
       <BrowserRouter>
         <Routes>
-          <Route path="*" element={<RemoteAglitPage />} />
+          <Route path="*" element={<RemoteWorkspacePage />} />
         </Routes>
       </BrowserRouter>
     ) : isRemoteChatMode ? (
@@ -172,7 +173,7 @@ root.render(
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemoteAglitMode || isAvatarTestMode) {
+if (isRemoteWorkspaceMode || isAvatarTestMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

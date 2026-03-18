@@ -15,7 +15,7 @@ import {
   setPublicChatAuthSessionId,
 } from '../config/api';
 import { ApiKeyGenerator } from '../pages/agent/components/shared/ApiKeyGenerator';
-import { useAglitAccessStore } from '../stores/aglitAccessStore';
+import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
 import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
@@ -25,7 +25,7 @@ interface ApiKeyLoginDialogProps {
   onSuccess: () => void;
 }
 
-interface AglitAccessPayload {
+interface WorkspaceAccessPayload {
   referenceId: string;
   slug: string;
   displayName?: string;
@@ -62,8 +62,8 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   onSuccess,
 }: ApiKeyLoginDialogProps) {
   const { t } = useTypedTranslation();
-  const setActiveAglitAccess = useAglitAccessStore(state => state.setActiveAccess);
-  const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
+  const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
+  const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -250,9 +250,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               await storeApiKey(responseBody.sessionId, trimmedKey);
             }
           }
-          const aglitAccess = responseBody?.aglitAccess as AglitAccessPayload | null | undefined;
+          const aglitAccess = responseBody?.aglitAccess as
+            | WorkspaceAccessPayload
+            | null
+            | undefined;
           if (aglitAccess?.referenceId && aglitAccess?.slug) {
-            setActiveAglitAccess({
+            setActiveWorkspaceAccess({
               referenceId: aglitAccess.referenceId,
               slug: aglitAccess.slug,
               displayName: aglitAccess.displayName,
@@ -268,7 +271,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               apiKeyName: aglitAccess.apiKeyName,
             });
           } else {
-            clearActiveAglitAccess();
+            clearActiveWorkspaceAccess();
           }
           setPublicChatApiKey(trimmedKey);
           setApiKey('');
@@ -284,12 +287,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_key' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidKey'));
           clearPublicChatApiKey();
-          clearActiveAglitAccess();
+          clearActiveWorkspaceAccess();
         } else if (response.status === 400) {
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_format' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidFormat'));
           clearPublicChatApiKey();
-          clearActiveAglitAccess();
+          clearActiveWorkspaceAccess();
         } else {
           trackEvent('remote_chat_api_key_login_failed', {
             reason: 'session_error',
@@ -310,8 +313,8 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       remoteChatApiBasePath,
       t,
       trackEvent,
-      setActiveAglitAccess,
-      clearActiveAglitAccess,
+      setActiveWorkspaceAccess,
+      clearActiveWorkspaceAccess,
       isPublicChatMode,
     ]
   );

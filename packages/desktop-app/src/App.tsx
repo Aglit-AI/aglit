@@ -12,6 +12,7 @@ import {
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
 
+import type { ScreenOverlayState } from '../shared/screen-overlay';
 // Load debug tools
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
@@ -55,7 +56,6 @@ import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { WidgetsPage } from './pages/widgets/WidgetsPage';
 import { useAgentStore } from './stores/agentStore';
-import { useAglitAccessStore } from './stores/aglitAccessStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -63,11 +63,11 @@ import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
+import { useWorkspaceAccessStore } from './stores/workspaceAccessStore';
 import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
-import type { ScreenOverlayState } from '../shared/screen-overlay';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -175,7 +175,7 @@ const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFu
   return normalized.replace(/[-_]+/g, ' ');
 };
 
-const resolveAglitLogoSrc = (referenceId?: string, companyLogoUrl?: string): string | null => {
+const resolveWorkspaceLogoSrc = (referenceId?: string, companyLogoUrl?: string): string | null => {
   const rawLogo = typeof companyLogoUrl === 'string' ? companyLogoUrl.trim() : '';
   if (!rawLogo) {
     return null;
@@ -193,7 +193,6 @@ const resolveAglitLogoSrc = (referenceId?: string, companyLogoUrl?: string): str
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
 
 const DEVELOPER_ONLY_VIEWS: View[] = [
-  'aglits',
   'agents',
   'tasks',
   'tools-builtin',
@@ -213,6 +212,27 @@ const DEVELOPER_ONLY_VIEWS: View[] = [
 
 const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includes(view);
 
+type AglitWorkspaceAccessResponse = {
+  success?: boolean;
+  canAccessAglitsPage?: boolean;
+};
+
+const canAccessView = (
+  view: View,
+  options: {
+    developerModeEnabled: boolean;
+    canAccessAglitsPage: boolean;
+  }
+): boolean => {
+  if (view === 'aglits') {
+    return options.canAccessAglitsPage;
+  }
+  if (isDeveloperOnlyView(view)) {
+    return options.developerModeEnabled;
+  }
+  return true;
+};
+
 interface AppProps {
   remoteScoped?: boolean;
   initialView?: View;
@@ -224,8 +244,8 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
-  const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     if (typeof window === 'undefined') {
       return true;
@@ -432,6 +452,8 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     state => state.interactiveLearningEnabled
   );
   const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
+  const [hasAglitsAdminAccess, setHasAglitsAdminAccess] = useState(false);
+  const canAccessAglitsPage = developerModeEnabled || hasAglitsAdminAccess;
   const proactiveUILearningEnabled = providerSettingsStore(
     state => state.proactiveUILearningEnabled
   );
@@ -831,6 +853,15 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       }
 
       if (view === 'aglits') {
+        if (
+          !canAccessView('aglits', {
+            developerModeEnabled,
+            canAccessAglitsPage,
+          })
+        ) {
+          setCurrentView('new-chat');
+          return;
+        }
         usePageStore.getState().requestAglitNavigation({
           referenceId:
             typeof data.referenceId === 'string' && data.referenceId.trim().length > 0
@@ -900,7 +931,14 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     });
 
     return cleanup;
-  }, [isDesktop, isOverlayWindow, requestTaskNavigation, setCurrentView]);
+  }, [
+    canAccessAglitsPage,
+    developerModeEnabled,
+    isDesktop,
+    isOverlayWindow,
+    requestTaskNavigation,
+    setCurrentView,
+  ]);
 
   useEffect(() => {
     if (!isDesktop) return;
@@ -1020,12 +1058,12 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     const executingDesktopTool = Object.values(conversations).some(conversation =>
       (Array.isArray(conversation?.toolExecutions) ? conversation.toolExecutions : []).some(
         execution => {
-        const resolvedToolId = execution.toolExecutionContext?.resolvedToolId;
-        const toolName = execution.toolName;
-        const isDesktopTool =
-          (typeof resolvedToolId === 'string' && resolvedToolId.startsWith('p1_desktop')) ||
-          (typeof toolName === 'string' && toolName.startsWith('p1_desktop'));
-        return isDesktopTool && execution.toolExecutionContext?.status === 'executing';
+          const resolvedToolId = execution.toolExecutionContext?.resolvedToolId;
+          const toolName = execution.toolName;
+          const isDesktopTool =
+            (typeof resolvedToolId === 'string' && resolvedToolId.startsWith('p1_desktop')) ||
+            (typeof toolName === 'string' && toolName.startsWith('p1_desktop'));
+          return isDesktopTool && execution.toolExecutionContext?.status === 'executing';
         }
       )
     );
@@ -1747,6 +1785,38 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   }, [isAuthResolved, isAuthenticated, user]);
 
   useEffect(() => {
+    if (!isAuthResolved || !isAuthenticated || !user) {
+      setHasAglitsAdminAccess(false);
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await typedApi.call<AglitWorkspaceAccessResponse>({
+          method: 'GET',
+          path: '/system/package-resources/access',
+        });
+        if (!cancelled) {
+          setHasAglitsAdminAccess(response?.canAccessAglitsPage === true);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setHasAglitsAdminAccess(false);
+        }
+        console.warn(
+          '⚠️ [App] Failed to resolve Aglit workspace access:',
+          error instanceof Error ? error.message : error
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthResolved, isAuthenticated, user]);
+
+  useEffect(() => {
     if (isOverlayWindow) {
       return;
     }
@@ -2089,7 +2159,12 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
     (view: View) => {
-      if (!developerModeEnabled && isDeveloperOnlyView(view)) {
+      if (
+        !canAccessView(view, {
+          developerModeEnabled,
+          canAccessAglitsPage,
+        })
+      ) {
         setCurrentView('new-chat');
         return;
       }
@@ -2107,7 +2182,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       }
       setCurrentView(view);
     },
-    [currentView, developerModeEnabled, hasUnsavedChanges, setCurrentView]
+    [canAccessAglitsPage, currentView, developerModeEnabled, hasUnsavedChanges, setCurrentView]
   );
 
   const handleConfirmNavigation = useCallback(() => {
@@ -2115,7 +2190,12 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       return;
     }
 
-    if (!developerModeEnabled && isDeveloperOnlyView(pendingNavigationView)) {
+    if (
+      !canAccessView(pendingNavigationView, {
+        developerModeEnabled,
+        canAccessAglitsPage,
+      })
+    ) {
       setCurrentView('new-chat');
       setPendingNavigationView(null);
       return;
@@ -2126,13 +2206,18 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     }
     setCurrentView(pendingNavigationView);
     setPendingNavigationView(null);
-  }, [developerModeEnabled, pendingNavigationView, setCurrentView]);
+  }, [canAccessAglitsPage, developerModeEnabled, pendingNavigationView, setCurrentView]);
 
   useEffect(() => {
-    if (!developerModeEnabled && isDeveloperOnlyView(currentView)) {
+    if (
+      !canAccessView(currentView, {
+        developerModeEnabled,
+        canAccessAglitsPage,
+      })
+    ) {
       setCurrentView('new-chat');
     }
-  }, [currentView, developerModeEnabled, setCurrentView]);
+  }, [canAccessAglitsPage, currentView, developerModeEnabled, setCurrentView]);
 
   useEffect(() => {
     if (!remoteScoped) {
@@ -2168,19 +2253,23 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       // Ignore localStorage failures.
     }
   }, [sidebarCollapsed]);
-  const activeAglitBannerText = useMemo(() => {
-    if (!activeAglitAccess) {
+  const activeWorkspaceBannerText = useMemo(() => {
+    if (!activeWorkspaceAccess) {
       return null;
     }
-    const companyLabel = activeAglitAccess.companyName || activeAglitAccess.companyId;
+    const companyLabel = activeWorkspaceAccess.companyName || activeWorkspaceAccess.companyId;
     if (companyLabel) {
       return companyLabel;
     }
-    return activeAglitAccess.displayName || activeAglitAccess.slug;
-  }, [activeAglitAccess]);
-  const activeAglitLogoSrc = useMemo(
-    () => resolveAglitLogoSrc(activeAglitAccess?.referenceId, activeAglitAccess?.companyLogoUrl),
-    [activeAglitAccess?.companyLogoUrl, activeAglitAccess?.referenceId]
+    return activeWorkspaceAccess.displayName || activeWorkspaceAccess.slug;
+  }, [activeWorkspaceAccess]);
+  const activeWorkspaceLogoSrc = useMemo(
+    () =>
+      resolveWorkspaceLogoSrc(
+        activeWorkspaceAccess?.referenceId,
+        activeWorkspaceAccess?.companyLogoUrl
+      ),
+    [activeWorkspaceAccess?.companyLogoUrl, activeWorkspaceAccess?.referenceId]
   );
 
   const handleNavigateToAgents = useCallback(() => {
@@ -2268,6 +2357,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
             collapsed={sidebarCollapsed}
             onToggleCollapse={handleToggleSidebarCollapse}
             remoteScoped={remoteScoped}
+            canAccessAglitsPage={canAccessAglitsPage}
           />
 
           <main className="relative flex-1">
@@ -2331,7 +2421,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {activeAglitAccess && activeAglitBannerText ? (
+                    {activeWorkspaceAccess && activeWorkspaceBannerText ? (
                       <div
                         className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b px-5 py-2"
                         style={{
@@ -2341,10 +2431,10 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                         }}
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          {activeAglitLogoSrc ? (
+                          {activeWorkspaceLogoSrc ? (
                             <img
-                              src={activeAglitLogoSrc}
-                              alt={activeAglitBannerText}
+                              src={activeWorkspaceLogoSrc}
+                              alt={activeWorkspaceBannerText}
                               className="h-6 w-6 rounded border bg-slate-950 object-cover"
                               style={{
                                 borderColor:
@@ -2353,13 +2443,13 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                             />
                           ) : null}
                           <div className="truncate text-xs font-semibold uppercase tracking-wide text-cyan-100">
-                            {activeAglitBannerText}
+                            {activeWorkspaceBannerText}
                           </div>
                         </div>
                         {!remoteScoped ? (
                           <button
                             type="button"
-                            onClick={clearActiveAglitAccess}
+                            onClick={clearActiveWorkspaceAccess}
                             className="rounded-md border border-cyan-500/40 bg-slate-900/60 px-2.5 py-1 text-[11px] text-cyan-100 hover:bg-slate-900"
                           >
                             Exit scoped mode
@@ -2370,7 +2460,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'new-chat' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <NewChatPage />
@@ -2379,7 +2469,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'home' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <HomePage onNavigateToAgents={handleNavigateToAgents} />
@@ -2388,7 +2478,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'chat' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <RemoteChatPage embedded={true} />
@@ -2397,7 +2487,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'aglits' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <AglitsPage />
@@ -2406,7 +2496,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'agents' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <AgentsPage />
@@ -2415,7 +2505,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tasks' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <TasksPage />
@@ -2424,7 +2514,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tools-builtin' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <BuiltInToolsPage />
@@ -2433,7 +2523,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tools-custom' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <CustomToolsPage />
@@ -2442,7 +2532,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tools-mcp' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <McpToolsPage />
@@ -2451,7 +2541,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'skills' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <SkillsPage />
@@ -2460,7 +2550,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesPage />
@@ -2469,7 +2559,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices-tv' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesTvPage />
@@ -2478,7 +2568,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices-printers' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesPrintersPage />
@@ -2487,7 +2577,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices-smart-home' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesSmartHomePage />
@@ -2496,7 +2586,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'security-sessions' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <SecuritySessionsPage />
@@ -2505,7 +2595,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'widgets' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <WidgetsPage />
@@ -2514,7 +2604,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'apps' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <AppsPage />
@@ -2523,7 +2613,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'browser' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <BrowserPage />
@@ -2532,7 +2622,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'container' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeAglitAccess ? 'pt-10' : ''
+                          activeWorkspaceAccess ? 'pt-10' : ''
                         }`}
                       >
                         <ContainersPage />

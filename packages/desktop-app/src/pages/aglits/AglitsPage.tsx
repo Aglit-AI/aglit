@@ -31,7 +31,7 @@ import { DocsButton } from '../../components/DocsButton';
 import { SplitDiffPreview } from '../../components/chat/live-stream/SplitDiffPreview';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { ActionConfig, BaseListItem, TabConfig } from '../../components/layouts';
-import { p1_aglitTools } from '../../generated/tool-client';
+import { p1_workspacesTools } from '../../generated/tool-client';
 import { agentKeys } from '../../hooks/useAgents';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
@@ -39,7 +39,10 @@ import { useTypedTranslation } from '../../i18n';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
-import { type AglitSourceMode, useSelectedAglitStore } from '../../stores/selectedAglitStore';
+import {
+  type WorkspaceSourceMode,
+  useSelectedWorkspaceStore,
+} from '../../stores/selectedWorkspaceStore';
 import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
 
 type UpdatePreference = 'manual' | 'latest';
@@ -212,8 +215,8 @@ type ResourceRowsProps = {
 type DetailsTabProps = {
   item: AglitsListItem;
   canManageDevLive: boolean;
-  selectedSourceMode: AglitSourceMode;
-  onSelectedSourceModeChange: (mode: AglitSourceMode) => void;
+  selectedSourceMode: WorkspaceSourceMode;
+  onSelectedSourceModeChange: (mode: WorkspaceSourceMode) => void;
   refreshMessage: string | null;
   copySourcePointer: (pointer: string) => Promise<void>;
   downloadZipSource: (referenceId: string) => void;
@@ -707,7 +710,9 @@ function DetailsTab({
             </div>
             <select
               value={selectedSourceMode}
-              onChange={event => onSelectedSourceModeChange(event.target.value as AglitSourceMode)}
+              onChange={event =>
+                onSelectedSourceModeChange(event.target.value as WorkspaceSourceMode)
+              }
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500/60 focus:outline-none"
             >
               <option value="live">Live</option>
@@ -989,7 +994,7 @@ const buildReferenceScopeKey = (reference: TrackedReference): string =>
 
 const getReferenceSourceModeScore = (
   reference: TrackedReference,
-  sourceMode: AglitSourceMode
+  sourceMode: WorkspaceSourceMode
 ): number => {
   if (sourceMode === 'dev') {
     return (
@@ -1010,7 +1015,7 @@ const getReferenceSourceModeScore = (
 
 const dedupeReferencesByScope = (
   references: TrackedReference[],
-  sourceMode: AglitSourceMode
+  sourceMode: WorkspaceSourceMode
 ): TrackedReference[] => {
   const byKey = new Map<string, TrackedReference>();
   for (const reference of references) {
@@ -1181,8 +1186,8 @@ export function AglitsPage() {
   const pendingAglitNavigation = usePageStore(state => state.pendingAglitNavigation);
   const consumeAglitNavigation = usePageStore(state => state.consumeAglitNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
-  const selectedSourceMode = useSelectedAglitStore(state => state.sourceMode);
-  const setSelectedSourceMode = useSelectedAglitStore(state => state.setSourceMode);
+  const selectedSourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
+  const setSelectedSourceMode = useSelectedWorkspaceStore(state => state.setSourceMode);
 
   const [rawReferences, setRawReferences] = useState<TrackedReference[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -1323,21 +1328,22 @@ export function AglitsPage() {
     [demoAccountHash, demoOrigin]
   );
 
-  const executeAglitTool = useCallback(
+  const executeWorkspaceTool = useCallback(
     async <TData extends Record<string, unknown>>(
       args: Record<string, unknown>,
       reason: string
     ): Promise<TData> => {
-      const result = await p1_aglitTools.aglit(args as any, reason, {
+      const result = await p1_workspacesTools.workspaces(args as any, reason, {
         userHidden: true,
         hiddenFromConversation: true,
       });
       if (!result.success || !result.data) {
-        throw new Error(result.error || 'Aglit tool call failed.');
+        throw new Error(result.error || 'Workspace tool call failed.');
       }
       const payload = result.data as unknown as Record<string, unknown>;
       if (payload.success === false) {
-        const error = typeof payload.error === 'string' ? payload.error : 'Aglit tool call failed.';
+        const error =
+          typeof payload.error === 'string' ? payload.error : 'Workspace tool call failed.';
         throw new Error(error);
       }
       return payload as TData;
@@ -1350,7 +1356,7 @@ export function AglitsPage() {
     setError(null);
 
     try {
-      const response = await executeAglitTool<ReferencesListResponse>(
+      const response = await executeWorkspaceTool<ReferencesListResponse>(
         {
           action: 'list_references',
         },
@@ -1372,7 +1378,7 @@ export function AglitsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [executeAglitTool, toast, t]);
+  }, [executeWorkspaceTool, toast, t]);
 
   const loadReferenceResources = useCallback(
     async (referenceId: string) => {
@@ -1383,7 +1389,7 @@ export function AglitsPage() {
       }));
 
       try {
-        const response = await executeAglitTool<ReferenceResourcesResponse>(
+        const response = await executeWorkspaceTool<ReferenceResourcesResponse>(
           {
             action: 'get_resources',
             referenceId,
@@ -1412,7 +1418,7 @@ export function AglitsPage() {
         setResourceLoadingReferenceId(null);
       }
     },
-    [executeAglitTool, t]
+    [executeWorkspaceTool, t]
   );
 
   const loadReferenceHistory = useCallback(
@@ -1424,7 +1430,7 @@ export function AglitsPage() {
       }));
 
       try {
-        const response = await executeAglitTool<ReferenceHistoryResponse>(
+        const response = await executeWorkspaceTool<ReferenceHistoryResponse>(
           {
             action: 'get_history',
             referenceId,
@@ -1454,7 +1460,7 @@ export function AglitsPage() {
         setHistoryLoadingReferenceId(null);
       }
     },
-    [executeAglitTool]
+    [executeWorkspaceTool]
   );
 
   const loadReferenceApiKeys = useCallback(
@@ -1466,7 +1472,7 @@ export function AglitsPage() {
       }));
 
       try {
-        const response = await executeAglitTool<{
+        const response = await executeWorkspaceTool<{
           success: boolean;
           error?: string;
           apiKeys?: ReferenceApiKeySummary[];
@@ -1497,7 +1503,7 @@ export function AglitsPage() {
         setApiKeysLoadingReferenceId(current => (current === referenceId ? null : current));
       }
     },
-    [executeAglitTool]
+    [executeWorkspaceTool]
   );
 
   const loadCompanyRoles = useCallback(
@@ -1548,7 +1554,7 @@ export function AglitsPage() {
       }));
 
       try {
-        const response = await executeAglitTool<ReferenceDiffResponse>(
+        const response = await executeWorkspaceTool<ReferenceDiffResponse>(
           {
             action: 'get_diff',
             referenceId: normalizedReferenceId,
@@ -1577,7 +1583,7 @@ export function AglitsPage() {
         }));
       }
     },
-    [executeAglitTool]
+    [executeWorkspaceTool]
   );
 
   const cloneRepository = useCallback(
@@ -1589,7 +1595,7 @@ export function AglitsPage() {
 
       setCloningReferenceId(normalizedReferenceId);
       try {
-        const response = await executeAglitTool<{
+        const response = await executeWorkspaceTool<{
           success: boolean;
           error?: string;
           clonePath?: string;
@@ -1619,7 +1625,7 @@ export function AglitsPage() {
         setCloningReferenceId(current => (current === normalizedReferenceId ? null : current));
       }
     },
-    [cloningReferenceId, executeAglitTool, loadReferenceDiff, loadReferences, toast]
+    [cloningReferenceId, executeWorkspaceTool, loadReferenceDiff, loadReferences, toast]
   );
 
   const refreshState = useCallback(async () => {
@@ -1630,7 +1636,7 @@ export function AglitsPage() {
     setRefreshMessage(null);
 
     try {
-      await executeAglitTool<{ success?: boolean }>(
+      await executeWorkspaceTool<{ success?: boolean }>(
         {
           action: 'refresh_references',
           all: true,
@@ -1668,7 +1674,7 @@ export function AglitsPage() {
     loadReferences,
     rawReferences,
     selectedItemId,
-    executeAglitTool,
+    executeWorkspaceTool,
     toast,
   ]);
 
@@ -1677,7 +1683,7 @@ export function AglitsPage() {
       setApiKeysBusyReferenceId(referenceId);
       try {
         const normalizedDemoFor = (demoFor || '').trim();
-        const response = await executeAglitTool<{
+        const response = await executeWorkspaceTool<{
           success: boolean;
           error?: string;
           apiKey?: {
@@ -1721,7 +1727,7 @@ export function AglitsPage() {
         setApiKeysBusyReferenceId(null);
       }
     },
-    [buildDemoUrlForReference, executeAglitTool, loadReferenceApiKeys, t, toast]
+    [buildDemoUrlForReference, executeWorkspaceTool, loadReferenceApiKeys, t, toast]
   );
 
   const deleteDemoLink = useCallback(
@@ -1733,7 +1739,7 @@ export function AglitsPage() {
       }
 
       try {
-        const response = await executeAglitTool<{
+        const response = await executeWorkspaceTool<{
           success: boolean;
           error?: string;
         }>(
@@ -1757,7 +1763,7 @@ export function AglitsPage() {
         toast.error(message);
       }
     },
-    [executeAglitTool, loadReferenceApiKeys, toast]
+    [executeWorkspaceTool, loadReferenceApiKeys, toast]
   );
 
   const generateReferenceApiKey = useCallback(
@@ -1771,7 +1777,7 @@ export function AglitsPage() {
       createdAt: string;
       lastUsed?: string;
     }> => {
-      const response = await executeAglitTool<{
+      const response = await executeWorkspaceTool<{
         success: boolean;
         error?: string;
         apiKey?: {
@@ -1804,7 +1810,7 @@ export function AglitsPage() {
         lastUsed: response.apiKey.lastUsed,
       };
     },
-    [executeAglitTool, loadReferenceApiKeys, t]
+    [executeWorkspaceTool, loadReferenceApiKeys, t]
   );
 
   const importPackage = useCallback(
@@ -1823,7 +1829,7 @@ export function AglitsPage() {
 
       try {
         const response = options?.sourceType
-          ? await executeAglitTool<{
+          ? await executeWorkspaceTool<{
               success: boolean;
               error?: string;
               reference?: TrackedReference;
@@ -1839,7 +1845,7 @@ export function AglitsPage() {
               },
               'UI: Register Aglit package reference'
             )
-          : await executeAglitTool<ImportPackageResponse>(
+          : await executeWorkspaceTool<ImportPackageResponse>(
               {
                 action: 'import_local',
                 packagePath: normalizedPath,
@@ -1882,7 +1888,15 @@ export function AglitsPage() {
         setIsImporting(false);
       }
     },
-    [executeAglitTool, loadReferenceResources, loadReferences, packagePath, queryClient, t, toast]
+    [
+      executeWorkspaceTool,
+      loadReferenceResources,
+      loadReferences,
+      packagePath,
+      queryClient,
+      t,
+      toast,
+    ]
   );
 
   const openResource = useCallback(
@@ -2159,7 +2173,7 @@ export function AglitsPage() {
     (referenceId: string) => {
       void (async () => {
         try {
-          const response = await executeAglitTool<{ success: boolean; sourceZipUrl?: string }>(
+          const response = await executeWorkspaceTool<{ success: boolean; sourceZipUrl?: string }>(
             {
               action: 'get_source_zip_url',
               referenceId,
@@ -2182,7 +2196,7 @@ export function AglitsPage() {
         }
       })();
     },
-    [executeAglitTool, toast]
+    [executeWorkspaceTool, toast]
   );
 
   const detailTabs = useMemo<TabConfig[]>(() => {
@@ -2290,7 +2304,7 @@ export function AglitsPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const response = await executeAglitTool<{
+        const response = await executeWorkspaceTool<{
           success: boolean;
           available?: boolean;
           packageRoot?: string;
@@ -2317,7 +2331,7 @@ export function AglitsPage() {
     return () => {
       cancelled = true;
     };
-  }, [executeAglitTool, packagePath]);
+  }, [executeWorkspaceTool, packagePath]);
 
   useEffect(() => {
     const referenceId = selectedItem?.reference?.id;
@@ -2531,7 +2545,7 @@ export function AglitsPage() {
 
     setPublishingReferenceId(publishReferenceId);
     try {
-      const response = await executeAglitTool<{
+      const response = await executeWorkspaceTool<{
         success: boolean;
         error?: string;
         reference?: TrackedReference;
@@ -2570,7 +2584,7 @@ export function AglitsPage() {
       setPublishingReferenceId(current => (current === publishReferenceId ? null : current));
     }
   }, [
-    executeAglitTool,
+    executeWorkspaceTool,
     loadReferences,
     publishCompanyId,
     publishOrganizationId,

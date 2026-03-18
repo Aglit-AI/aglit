@@ -1,7 +1,7 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import type { ActiveAglitAccess } from '@/stores/aglitAccessStore';
+import type { ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import type { Agent } from '@/stores/agentStore';
-import { DEFAULT_AGLIT_WORKSPACE_ID } from '@/stores/selectedAglitStore';
+import { DEFAULT_WORKSPACE_ID } from '@/stores/selectedWorkspaceStore';
 import { matchesWorkspace, resolveManagedAgentSource } from '@/utils/aglitWorkspace';
 
 export type AglitWebsiteBrandingBackground = {
@@ -271,7 +271,7 @@ export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace 
   );
 
   return {
-    id: DEFAULT_AGLIT_WORKSPACE_ID,
+    id: DEFAULT_WORKSPACE_ID,
     kind: 'default',
     label: 'User (Default)',
     primaryAssistantAgentId: rootAgent?.id || ROOT_AGENT_ID,
@@ -301,7 +301,7 @@ const matchesPrimaryAssistantAgentId = (
   expectedAgentId: string,
   agent: Agent,
   options?: {
-    activeAccess?: ActiveAglitAccess | null;
+    activeAccess?: ActiveWorkspaceAccess | null;
     referencesBySlug?: Map<string, AglitReferenceSummary>;
   }
 ): boolean => {
@@ -333,7 +333,7 @@ const resolvePrimaryAssistant = (
   agents: readonly Agent[],
   rootAgent: Agent | null,
   options?: {
-    activeAccess?: ActiveAglitAccess | null;
+    activeAccess?: ActiveWorkspaceAccess | null;
     referencesBySlug?: Map<string, AglitReferenceSummary>;
   }
 ): Pick<
@@ -399,7 +399,7 @@ export const createReferenceWorkspaces = (
   agents: readonly Agent[],
   rootAgent: Agent | null,
   options?: {
-    activeAccess?: ActiveAglitAccess | null;
+    activeAccess?: ActiveWorkspaceAccess | null;
   }
 ): AglitWorkspace[] => {
   const referencesBySlug = buildReferencesBySlug(references);
@@ -465,7 +465,7 @@ export const buildAglitWorkspaces = (
   agents: readonly Agent[],
   rootAgent: Agent | null,
   options?: {
-    activeAccess?: ActiveAglitAccess | null;
+    activeAccess?: ActiveWorkspaceAccess | null;
   }
 ): AglitWorkspace[] => [
   createDefaultWorkspace(rootAgent),
@@ -487,5 +487,5 @@ export const getPreferredInitialAglitWorkspaceId = (
       return exactReferenceWorkspace.id;
     }
   }
-  return workspaces[0]?.id || DEFAULT_AGLIT_WORKSPACE_ID;
+  return workspaces[0]?.id || DEFAULT_WORKSPACE_ID;
 };

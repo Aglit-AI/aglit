@@ -8,8 +8,8 @@ import {
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
 import { getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
-import { useAglitAccessStore } from '@/stores/aglitAccessStore';
-import { DEFAULT_AGLIT_WORKSPACE_ID, useSelectedAglitStore } from '@/stores/selectedAglitStore';
+import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
+import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -241,11 +241,11 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   }
 
   const params = new URLSearchParams(window.location.search ?? '');
-  const aglitReferenceId = params.get('aglitReferenceId');
-  const hasAglitReferenceId =
-    typeof aglitReferenceId === 'string' && aglitReferenceId.trim().length > 0;
+  const workspaceReferenceId = params.get('aglitReferenceId');
+  const hasWorkspaceReferenceId =
+    typeof workspaceReferenceId === 'string' && workspaceReferenceId.trim().length > 0;
   const chatMode = (window as any).__CHAT_MODE__;
-  if (hasAglitReferenceId && (chatMode === 'public' || chatMode === 'user')) {
+  if (hasWorkspaceReferenceId && (chatMode === 'public' || chatMode === 'user')) {
     return true;
   }
   if (chatMode === 'user' || chatMode === 'two-factor') {
@@ -361,13 +361,13 @@ const syncDirectRemoteReferences = async (): Promise<boolean> => {
   return false;
 };
 
-export function useAglitWorkspace(options?: { forcedReferenceId?: string | null }) {
+export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
-  const activeAccess = useAglitAccessStore(state => state.activeAccess);
-  const selectedAglitId = useSelectedAglitStore(state => state.selectedAglitId);
-  const sourceMode = useSelectedAglitStore(state => state.sourceMode);
-  const setSelectedAglitId = useSelectedAglitStore(state => state.setSelectedAglitId);
+  const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const selectedWorkspaceId = useSelectedWorkspaceStore(state => state.selectedWorkspaceId);
+  const sourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
+  const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
   const [references, setReferences] = useState<AglitReferenceSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -395,7 +395,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
       if (shouldUseDirectRemoteReferenceFetch()) {
         const synced = await syncDirectRemoteReferences();
         if (!synced) {
-          throw new Error('Failed to sync remote Aglit workspaces.');
+          throw new Error('Failed to sync remote workspaces.');
         }
       } else {
         const localRefreshResponse = await typedApi.call<AglitReferenceSyncResponse>({
@@ -407,9 +407,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
           },
         });
         if (localRefreshResponse?.success === false) {
-          throw new Error(
-            localRefreshResponse.error || 'Failed to refresh local Aglit workspaces.'
-          );
+          throw new Error(localRefreshResponse.error || 'Failed to refresh local workspaces.');
         }
 
         const response = await typedApi.call<AglitReferenceSyncResponse>({
@@ -418,7 +416,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
           body: {},
         });
         if (!response?.success) {
-          throw new Error(response?.error || 'Failed to sync Aglit workspaces.');
+          throw new Error(response?.error || 'Failed to sync workspaces.');
         }
       }
 
@@ -435,13 +433,13 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
 
       if (agentsResult.status === 'rejected') {
         console.warn(
-          '[useAglitWorkspace] Failed to refresh agents after workspace sync:',
+          '[useWorkspace] Failed to refresh agents after workspace sync:',
           agentsResult.reason
         );
       }
     } catch (error) {
       console.warn(
-        '[useAglitWorkspace] Failed to refresh Aglit workspaces:',
+        '[useWorkspace] Failed to refresh workspaces:',
         error instanceof Error ? error.message : error
       );
 
@@ -516,10 +514,10 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
       );
     }
     return (
-      workspaces.find(workspace => workspace.id === selectedAglitId) ||
+      workspaces.find(workspace => workspace.id === selectedWorkspaceId) ||
       workspaces.find(workspace => workspace.id === preferredWorkspaceId) ||
       workspaces[0] || {
-        id: DEFAULT_AGLIT_WORKSPACE_ID,
+        id: DEFAULT_WORKSPACE_ID,
         kind: 'default',
         label: 'Default',
         primaryAssistantAgentId: ROOT_AGENT_ID,
@@ -528,23 +526,22 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
           'Your desktop AI assistant for work across apps, files, and the web.',
       }
     );
-  }, [forcedReferenceId, preferredWorkspaceId, selectedAglitId, workspaces]);
+  }, [forcedReferenceId, preferredWorkspaceId, selectedWorkspaceId, workspaces]);
 
   useEffect(() => {
     if (forcedReferenceId) {
       return;
     }
-    const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedAglitId);
+    const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedWorkspaceId);
     if (!hasSelectedWorkspace) {
-      setSelectedAglitId(preferredWorkspaceId, { selectionMode: 'auto' });
+      setSelectedWorkspaceId(preferredWorkspaceId, { selectionMode: 'auto' });
       return;
     }
-
   }, [
     forcedReferenceId,
     preferredWorkspaceId,
-    selectedAglitId,
-    setSelectedAglitId,
+    selectedWorkspaceId,
+    setSelectedWorkspaceId,
     workspaces,
   ]);
 
@@ -556,6 +553,6 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
     refreshWorkspaces,
     workspaces,
     selectedWorkspace,
-    setSelectedWorkspaceId: setSelectedAglitId,
+    setSelectedWorkspaceId: setSelectedWorkspaceId,
   };
 }

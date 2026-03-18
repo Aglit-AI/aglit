@@ -79,9 +79,9 @@ import type {
   AvatarTraitSource,
 } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
-import { useAglitAccessStore } from '../../stores/aglitAccessStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { useWorkspaceAccessStore } from '../../stores/workspaceAccessStore';
 import type { ApiAgent, ApiUpdateAgentRequest } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
@@ -929,7 +929,7 @@ export function AgentsPage() {
     setAgentTools,
     setAgentToolContext,
   } = useAgentStore();
-  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
 
   // Agent category tab state
   const [activeCategory, setActiveCategory] = useState<AgentCategoryTab>('all');
@@ -977,13 +977,13 @@ export function AgentsPage() {
         if (shouldHideAgent(agent)) {
           return false;
         }
-        if (!activeAglitAccess?.referenceId) {
+        if (!activeWorkspaceAccess?.referenceId) {
           return true;
         }
         const managedSource = getManagedSource(agent);
-        return managedSource?.referenceId === activeAglitAccess.referenceId;
+        return managedSource?.referenceId === activeWorkspaceAccess.referenceId;
       }),
-    [activeAglitAccess?.referenceId, backendAgents]
+    [activeWorkspaceAccess?.referenceId, backendAgents]
   );
   const current: ApiAgent | null =
     filteredBackendAgents.find(agent => agent.id === currentAgentId) ?? null;

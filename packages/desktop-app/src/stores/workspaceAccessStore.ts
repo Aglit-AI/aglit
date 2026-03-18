@@ -3,7 +3,7 @@ import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceMode
 
 const STORAGE_KEY = 'aglit-active-access';
 
-export interface ActiveAglitAccess {
+export interface ActiveWorkspaceAccess {
   referenceId: string;
   slug: string;
   displayName?: string;
@@ -20,15 +20,15 @@ export interface ActiveAglitAccess {
   activatedAt: number;
 }
 
-interface AglitAccessState {
-  activeAccess: ActiveAglitAccess | null;
+interface WorkspaceAccessState {
+  activeAccess: ActiveWorkspaceAccess | null;
   setActiveAccess: (
-    access: Omit<ActiveAglitAccess, 'activatedAt'> & { activatedAt?: number }
+    access: Omit<ActiveWorkspaceAccess, 'activatedAt'> & { activatedAt?: number }
   ) => void;
   clearActiveAccess: () => void;
 }
 
-const readInitialAccess = (): ActiveAglitAccess | null => {
+const readInitialAccess = (): ActiveWorkspaceAccess | null => {
   if (typeof window === 'undefined') {
     return null;
   }
@@ -37,7 +37,7 @@ const readInitialAccess = (): ActiveAglitAccess | null => {
     if (!raw) {
       return null;
     }
-    const parsed = JSON.parse(raw) as ActiveAglitAccess;
+    const parsed = JSON.parse(raw) as ActiveWorkspaceAccess;
     if (!parsed || typeof parsed !== 'object') {
       return null;
     }
@@ -53,7 +53,7 @@ const readInitialAccess = (): ActiveAglitAccess | null => {
   }
 };
 
-const persistAccess = (access: ActiveAglitAccess | null) => {
+const persistAccess = (access: ActiveWorkspaceAccess | null) => {
   if (typeof window === 'undefined') {
     return;
   }
@@ -68,11 +68,11 @@ const persistAccess = (access: ActiveAglitAccess | null) => {
   }
 };
 
-export const useAglitAccessStore = create<AglitAccessState>(set => ({
+export const useWorkspaceAccessStore = create<WorkspaceAccessState>(set => ({
   activeAccess: readInitialAccess(),
   setActiveAccess: access =>
     set(() => {
-      const normalized: ActiveAglitAccess = {
+      const normalized: ActiveWorkspaceAccess = {
         ...access,
         activatedAt: access.activatedAt ?? Date.now(),
       };

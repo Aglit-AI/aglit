@@ -153,7 +153,7 @@ const getRemoteDeviceId = (): string | null => {
   );
 };
 
-const getRemoteAglitReferenceId = (): string | null => {
+const getRemoteWorkspaceReferenceId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
@@ -183,7 +183,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
   }
   const agentId = getRemoteAgentId();
   const deviceId = getRemoteDeviceId();
-  const aglitReferenceId = getRemoteAglitReferenceId();
+  const aglitReferenceId = getRemoteWorkspaceReferenceId();
   if (!agentId && !deviceId && !aglitReferenceId) {
     return value;
   }
