@@ -109,6 +109,7 @@ export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'custom';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
 const CUSTOM_TOOL_STORAGE_DIR = 'tools';
 const ACTION_TOOLS_EDITABLE_STORAGE_DIR = 'action-tools';
+const ACTION_TOOLS_REMOTE_UPDATE_MARKER = '.aglit-remote-update-state.json';
 const ACTION_TOOL_PACKAGE_IDS = ['web-tools', 'app-tools', 'device-tools'] as const;
 type ActionToolPackageId = (typeof ACTION_TOOL_PACKAGE_IDS)[number];
 const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
@@ -1305,16 +1306,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private startActionToolsWatcher(): void {
-    if (this.actionToolsRoots.length === 0) {
-      return;
-    }
-
     const globalAny = globalThis as unknown as {
       [ACTION_TOOLS_WATCH_KEY]?: fs.FSWatcher[];
     };
 
     if (globalAny[ACTION_TOOLS_WATCH_KEY]) {
       globalAny[ACTION_TOOLS_WATCH_KEY]?.forEach(watcher => watcher.close());
+    }
+
+    if (this.actionToolsRoots.length === 0) {
+      globalAny[ACTION_TOOLS_WATCH_KEY] = [];
+      return;
     }
 
     const watchers: fs.FSWatcher[] = [];
@@ -1352,6 +1354,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     globalAny[ACTION_TOOLS_WATCH_KEY] = watchers;
+  }
+
+  public reloadActionToolRoots(reason: string = 'manual'): void {
+    this.actionToolsRoots = [];
+    this.initializeActionToolsPath();
+    this.startActionToolsWatcher();
+    this.invalidateActionToolsCache(`roots-reload:${reason}`);
   }
 
   /**
@@ -1411,6 +1420,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
 
     const projectRoot = findProjectRoot();
+    const preferEditableRoots = this.shouldPreferEditableActionToolsRoots();
     const editableDistPaths = this.prepareEditableActionToolsDistRoots();
     const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
     const sourcePaths = [
@@ -1548,13 +1558,15 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     );
     const canExecuteTypeScriptTools = Boolean(this.resolveTsxBinary());
     const shouldPrioritizeSourceRoots =
-      candidateSourceRoots.length > 0 && canExecuteTypeScriptTools;
+      !preferEditableRoots && candidateSourceRoots.length > 0 && canExecuteTypeScriptTools;
 
     const possiblePaths = shouldPrioritizeSourceRoots
       ? [...sourcePaths, ...editableDistPaths, ...distPaths]
-      : preferTypeScriptEntry
-        ? [...sourcePaths, ...editableDistPaths, ...distPaths]
-        : [...editableDistPaths, ...distPaths];
+      : preferEditableRoots
+        ? [...editableDistPaths, ...sourcePaths, ...distPaths]
+        : preferTypeScriptEntry
+          ? [...sourcePaths, ...editableDistPaths, ...distPaths]
+          : [...editableDistPaths, ...distPaths];
 
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
     console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
@@ -1563,6 +1575,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       console.log(
         `[ACTION-TOOLS] Prioritizing source tool roots (${candidateSourceRoots.length}) to keep runtime actions aligned with workspace code`
       );
+    } else if (preferEditableRoots) {
+      console.log('[ACTION-TOOLS] Prioritizing editable action-tools overlay roots');
     } else if (candidateSourceRoots.length > 0 && !canExecuteTypeScriptTools) {
       console.warn(
         '[ACTION-TOOLS] Source tool roots detected but tsx runtime is unavailable; falling back to dist/packaged tools'
@@ -2733,6 +2747,24 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       process.env.NODE_ENV === 'development' ||
       this.hasEditableActionToolsOverlay
     );
+  }
+
+  private shouldPreferEditableActionToolsRoots(): boolean {
+    const forcedPreference =
+      process.env.AGLIT_PREFER_EDITABLE_ACTION_TOOLS_ROOTS?.trim().toLowerCase();
+    if (forcedPreference === '1' || forcedPreference === 'true') {
+      return true;
+    }
+    if (forcedPreference === '0' || forcedPreference === 'false') {
+      return false;
+    }
+
+    try {
+      const markerPath = path.join(this.editableActionToolsRoot, ACTION_TOOLS_REMOTE_UPDATE_MARKER);
+      return fs.existsSync(markerPath);
+    } catch {
+      return false;
+    }
   }
 
   private getTypeScriptSiblingCandidates(entryPoint: string): string[] {

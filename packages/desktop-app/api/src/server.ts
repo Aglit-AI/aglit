@@ -58,6 +58,8 @@ import { LiveStreamEventStore } from './services/live-stream/live-stream-event-s
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
 import { BugReportService } from './services/bug/bug-report-service';
 import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
+import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
+import { startActionToolsBundleAutoUpdateJob } from './services/tool/action-tools-bundle-auto-update-service';
 
 const DEFAULT_SERVER_PORT = 49117;
 let processErrorTelemetryInstalled = false;
@@ -555,6 +557,12 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   const stopPackageReferencesAutoRefresh = startPackageReferencesAutoRefreshJob(
     services.storageManager
   );
+  const localToolsProviderService = container.resolve(LocalToolsProviderService);
+  const stopActionToolsAutoUpdate = startActionToolsBundleAutoUpdateJob({
+    storageManager: services.storageManager,
+    localToolsProviderService,
+    toolsProviderService: services.toolsProviderService,
+  });
 
   // Prewarm TTS/STT and provider caches in background (all in parallel)
   if (!skipWarmup) {
@@ -615,6 +623,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     console.log('[API Server] Shutting down...');
 
     stopPackageReferencesAutoRefresh();
+    stopActionToolsAutoUpdate();
 
     // Stop task scheduler
     services.taskScheduler.stop();
