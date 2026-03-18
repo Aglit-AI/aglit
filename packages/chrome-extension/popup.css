@@ -266,6 +266,12 @@ h1 {
   color: #dbeafe;
 }
 
+.recording-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(219, 234, 254, 0.86);
+}
+
 .recording-actions {
   display: flex;
   align-items: center;

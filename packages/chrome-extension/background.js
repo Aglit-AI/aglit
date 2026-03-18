@@ -566,6 +566,10 @@ const nativeHostDirectRequests = new Map();
 let sharedScriptsHydrated = false;
 let sharedScriptsHydrating = null;
 const UPLOAD_FETCH_TIMEOUT_MS = 30000;
+const ACTION_RECORDING_SCREENSHOT_MAX_TOTAL_CHARS = 500000;
+const ACTION_RECORDING_SCREENSHOT_MAX_EDGE_PX = 480;
+const ACTION_RECORDING_SCREENSHOT_JPEG_QUALITY = 35;
+const ACTION_RECORDING_SCREENSHOT_FLUSH_TIMEOUT_MS = 1500;
 
 function describeDebuggerException(details) {
   if (!details) {
@@ -1255,15 +1259,15 @@ function getActionRecordingTrackedTabIds(recording) {
 
 function appendActionRecordingEvent(recording, eventInput) {
   if (!recording?.active) {
-    return false;
+    return null;
   }
   if (recording.events.length >= recording.maxEvents) {
-    return false;
+    return null;
   }
 
   const tabId = Number(eventInput?.tabId);
   if (!Number.isInteger(tabId)) {
-    return false;
+    return null;
   }
 
   const now =
@@ -1280,7 +1284,7 @@ function appendActionRecordingEvent(recording, eventInput) {
   const title =
     typeof eventInput?.title === 'string' && eventInput.title.length > 0 ? eventInput.title : '';
 
-  recording.events.push({
+  const eventRecord = {
     sequence: recording.nextSequence++,
     timestamp: now,
     timestampIso: toIsoTimestamp(now),
@@ -1289,9 +1293,135 @@ function appendActionRecordingEvent(recording, eventInput) {
     url: clampRecordingString(url, 1000),
     title: clampRecordingString(title, 300),
     details: sanitizeRecordingValue(eventInput?.details || {}),
-  });
+  };
 
-  return true;
+  recording.events.push(eventRecord);
+  return eventRecord;
+}
+
+function canCaptureActionRecordingScreenshot(recording, eventRecord) {
+  if (!recording?.captureScreenshots || !eventRecord) {
+    return false;
+  }
+  const remainingChars =
+    (recording.screenshotMaxTotalChars || 0) - (recording.screenshotCharsUsed || 0);
+  return remainingChars > 2048;
+}
+
+async function captureActionRecordingScreenshotDataUrl(tabId) {
+  if (!Number.isInteger(tabId)) {
+    return null;
+  }
+
+  const activeOps = debuggerActiveOperationCounts.get(tabId) || 0;
+  const tabBusy =
+    activeOps > 0 || debuggerActionLocks.has(tabId) || fileInputOperationLocks.has(tabId);
+  if (tabBusy) {
+    return null;
+  }
+
+  try {
+    const result = await withTabDebuggerActionLock(tabId, () =>
+      withDebugger(tabId, async () => {
+        await sendDebuggerCommand(tabId, 'Page.enable');
+        const metrics = await sendDebuggerCommand(tabId, 'Page.getLayoutMetrics').catch(() => null);
+        const viewport = metrics?.cssLayoutViewport || null;
+
+        const captureParams = {
+          format: 'jpeg',
+          quality: ACTION_RECORDING_SCREENSHOT_JPEG_QUALITY,
+          fromSurface: true,
+        };
+
+        const viewportWidth = Number(viewport?.clientWidth);
+        const viewportHeight = Number(viewport?.clientHeight);
+        if (
+          Number.isFinite(viewportWidth) &&
+          viewportWidth > 2 &&
+          Number.isFinite(viewportHeight) &&
+          viewportHeight > 2
+        ) {
+          const maxEdge = Math.max(64, ACTION_RECORDING_SCREENSHOT_MAX_EDGE_PX);
+          const scale = Math.max(
+            0.1,
+            Math.min(1, maxEdge / Math.max(viewportWidth, viewportHeight))
+          );
+          captureParams.clip = {
+            x: 0,
+            y: 0,
+            width: Math.max(1, Math.floor(viewportWidth)),
+            height: Math.max(1, Math.floor(viewportHeight)),
+            scale,
+          };
+        }
+
+        return await sendDebuggerCommand(tabId, 'Page.captureScreenshot', captureParams);
+      })
+    );
+
+    if (typeof result?.data === 'string' && result.data.length > 0) {
+      return `data:image/jpeg;base64,${result.data}`;
+    }
+  } catch {
+    // Best-effort only.
+  }
+
+  return null;
+}
+
+function queueActionRecordingScreenshot(recording, eventRecord, tabId) {
+  if (!canCaptureActionRecordingScreenshot(recording, eventRecord)) {
+    return;
+  }
+
+  const task = (async () => {
+    const screenshotDataUrl = await captureActionRecordingScreenshotDataUrl(tabId);
+    if (!screenshotDataUrl) {
+      return;
+    }
+
+    const remainingChars =
+      (recording.screenshotMaxTotalChars || 0) - (recording.screenshotCharsUsed || 0);
+    if (screenshotDataUrl.length > remainingChars) {
+      recording.captureScreenshots = false;
+      return;
+    }
+
+    if (
+      !eventRecord.details ||
+      typeof eventRecord.details !== 'object' ||
+      Array.isArray(eventRecord.details)
+    ) {
+      eventRecord.details = {};
+    }
+    eventRecord.details.backgroundScreenshotDataUrl = screenshotDataUrl;
+    eventRecord.details.backgroundScreenshotCapturedAt = toIsoTimestamp(Date.now());
+    recording.screenshotCharsUsed = (recording.screenshotCharsUsed || 0) + screenshotDataUrl.length;
+  })();
+
+  if (recording.pendingScreenshotTasks instanceof Set) {
+    recording.pendingScreenshotTasks.add(task);
+    task
+      .finally(() => {
+        recording.pendingScreenshotTasks.delete(task);
+      })
+      .catch(() => undefined);
+  }
+}
+
+async function flushPendingActionRecordingScreenshots(recording) {
+  if (
+    !(recording?.pendingScreenshotTasks instanceof Set) ||
+    recording.pendingScreenshotTasks.size === 0
+  ) {
+    return;
+  }
+
+  const pending = Array.from(recording.pendingScreenshotTasks.values());
+  await Promise.race([
+    Promise.allSettled(pending),
+    new Promise(resolve => setTimeout(resolve, ACTION_RECORDING_SCREENSHOT_FLUSH_TIMEOUT_MS)),
+  ]);
 }
 
 function sendTabMessage(tabId, message) {
@@ -1610,6 +1740,10 @@ async function handleStartActionRecording(message) {
         },
       ],
     ]),
+    captureScreenshots: message?.captureScreenshots !== false,
+    screenshotCharsUsed: 0,
+    screenshotMaxTotalChars: ACTION_RECORDING_SCREENSHOT_MAX_TOTAL_CHARS,
+    pendingScreenshotTasks: new Set(),
   };
 
   const startResult = await startRecorderForTab(targetTab.id, recording);
@@ -1647,6 +1781,7 @@ async function handleStopActionRecording() {
     await stopRecorderForTab(tabId);
     await clearRecordingIndicatorForTab(tabId);
   }
+  await flushPendingActionRecordingScreenshots(recording);
   state.actionRecording = null;
 
   const endedAtMs = Date.now();
@@ -1746,7 +1881,7 @@ async function handleRecordActionEvent(message, sender) {
   if (rawCdpAction) {
     messageDetails.rawCdpAction = rawCdpAction;
   }
-  const appended = appendActionRecordingEvent(recording, {
+  const eventRecord = appendActionRecordingEvent(recording, {
     timestamp: Date.now(),
     eventType,
     tabId: senderTabId,
@@ -1754,9 +1889,10 @@ async function handleRecordActionEvent(message, sender) {
     title: String(sender?.tab?.title || message?.title || ''),
     details: messageDetails,
   });
-  if (!appended) {
+  if (!eventRecord) {
     return { ok: true, ignored: 'max-events-reached' };
   }
+  queueActionRecordingScreenshot(recording, eventRecord, senderTabId);
 
   return {
     ok: true,
@@ -1805,7 +1941,7 @@ async function handleAddActionRecordingNote(message) {
   }
 
   const tab = await getTabById(tabId).catch(() => null);
-  const appended = appendActionRecordingEvent(recording, {
+  const eventRecord = appendActionRecordingEvent(recording, {
     timestamp: Date.now(),
     eventType: 'note',
     tabId,
@@ -1823,9 +1959,10 @@ async function handleAddActionRecordingNote(message) {
     },
   });
 
-  if (!appended) {
+  if (!eventRecord) {
     return { ok: false, error: 'Recording timeline is full.' };
   }
+  queueActionRecordingScreenshot(recording, eventRecord, tabId);
 
   return {
     ok: true,

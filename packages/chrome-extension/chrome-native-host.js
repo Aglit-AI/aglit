@@ -530,9 +530,15 @@ function normalizeRecordingTimeline(recording) {
       details:
         details && typeof details === 'object'
           ? JSON.parse(
-              JSON.stringify(details, (_key, value) =>
-                typeof value === 'string' ? truncateText(value, 1200) : value
-              )
+              JSON.stringify(details, (key, value) => {
+                if (typeof value !== 'string') {
+                  return value;
+                }
+                if (key === 'backgroundScreenshotDataUrl') {
+                  return truncateText(value, 80000);
+                }
+                return truncateText(value, 1200);
+              })
             )
           : {},
     };
@@ -582,7 +588,7 @@ function buildCreateWebToolTaskMessage(options) {
     2
   );
 
-  return `Run this Create Web Tool task.
+  return `Run this Create Web Tool + Skill task.
 
 User outcome:
 ${prompt}
@@ -595,17 +601,20 @@ ${timelineJson}
 Execution requirements:
 1. Create and maintain a dedicated local git repo at ~/aglit-ai/custom-web-tools/${slug}. Initialize git if missing and keep all generated automation files in this repo.
 2. Build the automation as a custom web tool using the same schema/action contract patterns used by existing web tool actions (including predictable get_schema/action naming conventions).
-3. Convert the captured timeline into deterministic browser actions. Preserve "note" timeline entries as LLM hints/instructions while implementing.
-4. Validate the generated tool end-to-end against the recorded flow. Re-run and fix until the tool works reliably.
-5. Return:
+3. Create a paired custom skill for this tool (1:1). The skill should clearly describe intent, expected inputs, safety considerations, and when to use the tool.
+4. Convert the captured timeline into deterministic browser actions. Preserve "note" timeline entries as LLM hints/instructions while implementing.
+5. Validate the generated tool end-to-end against the recorded flow. Re-run and fix until the tool works reliably.
+6. Return:
    - local repo path
    - implemented schema/actions
+   - custom skill content/structure and how it maps to the tool
    - validation steps + result
    - any blockers.
 
 Important:
 - Keep the run in a visible text chat with manual approvals enabled (no auto-approval).
-- Explicitly test that the generated tool/actions properly execute before finishing.`;
+- Explicitly test that the generated tool/actions properly execute before finishing.
+- Ensure the custom skill gracefully captures and explains the created tool workflow.`;
 }
 
 function collectDesktopApiBaseUrls() {

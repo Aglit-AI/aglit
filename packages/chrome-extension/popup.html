@@ -116,6 +116,9 @@
 
           <div class="recording-panel" id="recordingPanel">
             <div class="recording-status" id="recordingStatus">Aglit is recording your actions.</div>
+            <div class="recording-hint" id="recordingHint">
+              This recording can create a custom web tool and a matching custom skill.
+            </div>
             <div class="recording-actions">
               <button class="scripts-secondary recording-note" id="recordingAddNote" type="button">
                 Add Note
@@ -123,8 +126,8 @@
               <button class="recording-stop" id="recordingStop" type="button">Stop</button>
             </div>
             <div class="recording-compose" id="recordingCompose">
-              <label class="recording-compose-label" for="recordingPrompt">
-                Describe what you want this tool to do
+              <label class="recording-compose-label" id="recordingPromptLabel" for="recordingPrompt">
+                Describe what you want this tool and skill to do
               </label>
               <textarea
                 id="recordingPrompt"

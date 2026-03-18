@@ -23,9 +23,11 @@ const scriptsRefresh = document.getElementById('scriptsRefresh');
 const scriptsStartRecording = document.getElementById('scriptsStartRecording');
 const recordingPanel = document.getElementById('recordingPanel');
 const recordingStatus = document.getElementById('recordingStatus');
+const recordingHint = document.getElementById('recordingHint');
 const recordingAddNote = document.getElementById('recordingAddNote');
 const recordingStop = document.getElementById('recordingStop');
 const recordingCompose = document.getElementById('recordingCompose');
+const recordingPromptLabel = document.getElementById('recordingPromptLabel');
 const recordingPrompt = document.getElementById('recordingPrompt');
 const recordingPromptStatus = document.getElementById('recordingPromptStatus');
 const recordingSubmit = document.getElementById('recordingSubmit');
@@ -91,7 +93,8 @@ const UI_STRINGS = {
     addNote: 'Add Note',
     stop: 'Stop',
     recordingActive: 'Aglit is recording your actions.',
-    recordingPromptLabel: 'Describe what you want this tool to do',
+    recordingHint: 'This recording can create a custom web tool and a matching custom skill (1:1).',
+    recordingPromptLabel: 'Describe what you want this tool and skill to do',
     createWebTool: 'Create Web Tool',
   },
   zh: {
@@ -570,8 +573,10 @@ function applyStaticTranslations() {
   if (scriptsReset) scriptsReset.textContent = t('reset');
   if (scriptsAdd) scriptsAdd.textContent = t('add');
   if (recordingStatus) recordingStatus.textContent = t('recordingActive');
+  if (recordingHint) recordingHint.textContent = t('recordingHint');
   if (recordingAddNote) recordingAddNote.textContent = t('addNote');
   if (recordingStop) recordingStop.textContent = t('stop');
+  if (recordingPromptLabel) recordingPromptLabel.textContent = t('recordingPromptLabel');
   if (recordingSubmit) recordingSubmit.textContent = t('createWebTool');
   if (scriptsEmpty) scriptsEmpty.textContent = t('empty');
   if (scriptsPrev) scriptsPrev.textContent = t('prev');
@@ -674,7 +679,8 @@ function updateRecordingPanel() {
     if (recordingAddNote) recordingAddNote.disabled = false;
     if (recordingStop) recordingStop.disabled = false;
   } else {
-    recordingStatus.textContent = 'Recording stopped. Add a prompt to create the web tool.';
+    recordingStatus.textContent =
+      'Recording stopped. Add a prompt to create the custom tool and matching skill.';
     if (recordingAddNote) recordingAddNote.disabled = true;
     if (recordingStop) recordingStop.disabled = true;
   }
