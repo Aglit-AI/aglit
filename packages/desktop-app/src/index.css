@@ -889,14 +889,14 @@ h6 {
   animation-play-state: paused !important;
 }
 
-.aglit-cooling-mode [class*='backdrop-blur'] {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-
-.aglit-cooling-mode [class*=' blur-'],
-.aglit-cooling-mode [class^='blur-'] {
-  filter: none !important;
+/* Freeze the renderer frame when cooled: pause all CSS animations and transitions,
+   including inline animation styles that don't use animate-* utility classes. */
+.aglit-cooling-mode *,
+.aglit-cooling-mode *::before,
+.aglit-cooling-mode *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
 }
 
 .chat-chrome-main-gradient {
