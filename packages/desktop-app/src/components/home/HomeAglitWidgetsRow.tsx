@@ -25,6 +25,7 @@ import {
 
 import { typedApi } from '../../api/desktop-api';
 import { getScopedPackageResourceUrl } from '../../config/api';
+import { useRendererCoolingMode } from '../../hooks/useRendererCoolingMode';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 
 type WidgetDataDocument = {
@@ -1044,6 +1045,7 @@ function WidgetDetailDialog({
 
 export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgetsScopeFilter }) {
   const { t } = useTranslation();
+  const { coolingActive } = useRendererCoolingMode(60_000);
 
   const [widgets, setWidgets] = useState<HomeWidgetItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -1170,8 +1172,8 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
   useEffect(() => {
     let refreshTimer: number | null = null;
     let cancelled = false;
-    const visibleIntervalMs = 5_000;
-    const hiddenIntervalMs = 30_000;
+    const activeIntervalMs = coolingActive ? 20_000 : 8_000;
+    const idleIntervalMs = 60_000;
 
     const scheduleNextRefresh = () => {
       if (cancelled) {
@@ -1184,7 +1186,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
             scheduleNextRefresh();
           });
         },
-        isHidden ? hiddenIntervalMs : visibleIntervalMs
+        isHidden || coolingActive ? idleIntervalMs : activeIntervalMs
       );
     };
 
@@ -1215,7 +1217,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         document.removeEventListener('visibilitychange', handleVisibilityRefresh);
       }
     };
-  }, [loadWidgets]);
+  }, [coolingActive, loadWidgets]);
 
   useEffect(() => {
     try {

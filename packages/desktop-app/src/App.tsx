@@ -35,6 +35,7 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
+import { useRendererCoolingMode } from './hooks/useRendererCoolingMode';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
@@ -242,6 +243,7 @@ interface AppProps {
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App({ remoteScoped = false, initialView }: AppProps = {}) {
   const { t } = useTypedTranslation();
+  const { coolingActive } = useRendererCoolingMode();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -267,6 +269,14 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       document.documentElement.classList.add(`platform-${platform}`);
     }
   }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('aglit-cooling-mode', coolingActive);
+    return () => {
+      root.classList.remove('aglit-cooling-mode');
+    };
+  }, [coolingActive]);
 
   const hasUnsavedChanges = useUnsavedChangesStore(state => state.hasUnsavedChanges());
   const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());

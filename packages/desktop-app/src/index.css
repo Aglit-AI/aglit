@@ -260,8 +260,7 @@ html {
   overflow: hidden;
   background:
     radial-gradient(circle at 18% 18%, rgba(56, 189, 248, 0.2), transparent 28%),
-    radial-gradient(circle at 82% 82%, rgba(37, 99, 235, 0.2), transparent 30%),
-    #071326;
+    radial-gradient(circle at 82% 82%, rgba(37, 99, 235, 0.2), transparent 30%), #071326;
   transition:
     opacity 540ms ease-out,
     transform 760ms ease-out;
@@ -884,6 +883,20 @@ h6 {
 
 .animate-pulse-inner {
   animation: pulse-inner 2.5s ease-in-out infinite;
+}
+
+.aglit-cooling-mode [class*='animate-'] {
+  animation-play-state: paused !important;
+}
+
+.aglit-cooling-mode [class*='backdrop-blur'] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.aglit-cooling-mode [class*=' blur-'],
+.aglit-cooling-mode [class^='blur-'] {
+  filter: none !important;
 }
 
 .chat-chrome-main-gradient {

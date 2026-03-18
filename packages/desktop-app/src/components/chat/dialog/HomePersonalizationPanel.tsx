@@ -1,5 +1,6 @@
 import { chatAPI } from '@/api/chat-api';
 import { AnchoredDialog, anchoredDialogTopSectionClassName } from '@/components/AnchoredDialog';
+import { useRendererCoolingMode } from '@/hooks/useRendererCoolingMode';
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { usePageStore } from '@/stores/pageStore';
@@ -172,6 +173,7 @@ export function HomePersonalizationPanel({
   onPersonalizationChange,
   personalization,
 }: HomePersonalizationPanelProps) {
+  const { coolingActive } = useRendererCoolingMode(45_000);
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
   const [isBackgroundDetailsOpen, setIsBackgroundDetailsOpen] = useState(false);
@@ -481,6 +483,18 @@ export function HomePersonalizationPanel({
     });
   };
 
+  const resolveBackgroundFallbackImage = (
+    layer: ResolvedBackgroundLayer | null
+  ): string | undefined => {
+    if (!layer) {
+      return undefined;
+    }
+    if (layer.originalPhotoAssetUrl) {
+      return layer.originalPhotoAssetUrl;
+    }
+    return layer.mediaType === 'image' ? layer.assetUrl : undefined;
+  };
+
   useEffect(() => {
     if (backgroundItems.length === 0) {
       setActiveBackgroundIndex(0);
@@ -501,7 +515,7 @@ export function HomePersonalizationPanel({
   }, [musicTracks.length]);
 
   useEffect(() => {
-    if (backgroundItems.length <= 1) {
+    if (backgroundItems.length <= 1 || coolingActive) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -510,7 +524,7 @@ export function HomePersonalizationPanel({
     return () => {
       window.clearInterval(timer);
     };
-  }, [backgroundItems.length]);
+  }, [backgroundItems.length, coolingActive]);
 
   useEffect(() => {
     if (!resolvedActiveBackground) {
@@ -919,7 +933,7 @@ export function HomePersonalizationPanel({
               transitionProperty: 'opacity, transform',
             }}
           >
-            {previousBackgroundLayer.mediaType === 'video' ? (
+            {previousBackgroundLayer.mediaType === 'video' && !coolingActive ? (
               <SecureVideo
                 src={previousBackgroundLayer.assetUrl}
                 className="h-full w-full object-cover opacity-38"
@@ -927,15 +941,18 @@ export function HomePersonalizationPanel({
                 autoPlay
                 loop
                 playsInline
+                preload="metadata"
                 onError={() => markBackgroundBroken(previousBackgroundLayer)}
               />
-            ) : (
+            ) : resolveBackgroundFallbackImage(previousBackgroundLayer) ? (
               <SecureImage
-                src={previousBackgroundLayer.assetUrl}
+                src={resolveBackgroundFallbackImage(previousBackgroundLayer)!}
                 className="h-full w-full object-cover opacity-34"
                 alt=""
                 onError={() => markBackgroundBroken(previousBackgroundLayer)}
               />
+            ) : (
+              <div className="h-full w-full bg-slate-950/70" />
             )}
           </div>
         ) : null}
@@ -949,7 +966,7 @@ export function HomePersonalizationPanel({
               transitionProperty: 'opacity, transform',
             }}
           >
-            {currentBackgroundLayer.mediaType === 'video' ? (
+            {currentBackgroundLayer.mediaType === 'video' && !coolingActive ? (
               <SecureVideo
                 src={currentBackgroundLayer.assetUrl}
                 className="h-full w-full object-cover opacity-48"
@@ -957,15 +974,18 @@ export function HomePersonalizationPanel({
                 autoPlay
                 loop
                 playsInline
+                preload="metadata"
                 onError={() => markBackgroundBroken(currentBackgroundLayer)}
               />
-            ) : (
+            ) : resolveBackgroundFallbackImage(currentBackgroundLayer) ? (
               <SecureImage
-                src={currentBackgroundLayer.assetUrl}
+                src={resolveBackgroundFallbackImage(currentBackgroundLayer)!}
                 className="h-full w-full object-cover opacity-42"
                 alt=""
                 onError={() => markBackgroundBroken(currentBackgroundLayer)}
               />
+            ) : (
+              <div className="h-full w-full bg-slate-950/78" />
             )}
           </div>
         ) : null}

@@ -3376,41 +3376,12 @@ const getPhotosLibraryPermissionStatus = async (): Promise<SetupPermissionStatus
     return 'unknown';
   }
 
-  const candidates = [
-    path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary'),
-    path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary', 'originals'),
-    path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary', 'scopes'),
-  ];
-
-  let encounteredCandidate = false;
-  for (const candidate of candidates) {
-    try {
-      await fs.promises.access(candidate, fs.constants.F_OK);
-      encounteredCandidate = true;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      if (code === 'ENOENT') {
-        continue;
-      }
-      if (code === 'EPERM' || code === 'EACCES') {
-        return 'denied';
-      }
-      encounteredCandidate = true;
-      continue;
-    }
-
-    try {
-      await fs.promises.access(candidate, fs.constants.R_OK);
-      return 'granted';
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      if (code === 'EPERM' || code === 'EACCES') {
-        return 'denied';
-      }
-    }
+  try {
+    return normalizeSetupPermissionStatus(await PermissionManager.getPhotosLibraryStatus());
+  } catch (error) {
+    console.warn('⚠️ [Permissions] Failed to get Photos library permission status:', error);
+    return 'unknown';
   }
-
-  return encounteredCandidate ? 'not-determined' : 'unknown';
 };
 
 const getDesktopFolderPermissionStatus = async (): Promise<SetupPermissionStatus> => {
@@ -3619,6 +3590,32 @@ const requestMacOSSetupPermission = async (
         };
       }
 
+      let requestError: string | undefined;
+      const photosCandidates = [
+        path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary'),
+        path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary', 'originals'),
+        path.join(os.homedir(), 'Pictures', 'Photos Library.photoslibrary', 'scopes'),
+        path.join(
+          os.homedir(),
+          'Pictures',
+          'Photos Library.photoslibrary',
+          'resources',
+          'derivatives',
+          'masters'
+        ),
+      ];
+      for (const candidate of photosCandidates) {
+        try {
+          await fs.promises.readdir(candidate);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException | undefined)?.code;
+          if (code && code !== 'ENOENT') {
+            requestError = error instanceof Error ? error.message : String(error);
+          }
+        }
+      }
+
       const openedSettings = await openSetupPermissionSettings(permission);
       const nextStatus = normalizeSetupPermissionStatus(await getPhotosLibraryPermissionStatus());
 
@@ -3628,6 +3625,7 @@ const requestMacOSSetupPermission = async (
         granted: nextStatus === 'granted',
         openedSettings,
         status: nextStatus,
+        ...(requestError ? { error: requestError } : {}),
       };
     }
 
@@ -7129,6 +7127,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   mainWindow.on('blur', () => {
     logMacDockState('mainWindow:blur');
+    setMainWindowBackgroundThrottling(true, 'blur');
   });
 
   mainWindow.on('minimize', () => {

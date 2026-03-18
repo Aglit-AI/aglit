@@ -1,3 +1,4 @@
+import { useRendererCoolingMode } from '@/hooks/useRendererCoolingMode';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 
@@ -91,12 +92,16 @@ type ComputerMetricsCardsProps = {
 
 export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMetricsCardsProps) {
   const { t } = useTypedTranslation();
+  const { coolingActive } = useRendererCoolingMode(60_000);
   const [metrics, setMetrics] = React.useState<ComputerMetricsToolResult | null>(null);
 
   React.useEffect(() => {
     let cancelled = false;
 
     const fetchComputerMetrics = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       try {
         const response = await executeTool({
           toolName: 'p1_system',
@@ -113,15 +118,18 @@ export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMe
     };
 
     void fetchComputerMetrics();
-    const interval = window.setInterval(() => {
-      void fetchComputerMetrics();
-    }, 5000);
+    const interval = window.setInterval(
+      () => {
+        void fetchComputerMetrics();
+      },
+      coolingActive ? 60_000 : 12_000
+    );
 
     return () => {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [coolingActive]);
 
   const memoryTotal =
     typeof metrics?.system.memoryUsedBytes === 'number' &&
