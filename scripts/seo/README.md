@@ -111,7 +111,7 @@ Notes:
 ## 3) Tool E2E test
 
 ```bash
-npx tsx packages/web-tools/src/tools/custom_web_google_search_console/custom_google_search_console.e2e.test.ts
+npx tsx packages/default-workspace/src/tools/custom_web_google_search_console/custom_google_search_console.e2e.test.ts
 ```
 
 Optional env for dry-run sitemap test:

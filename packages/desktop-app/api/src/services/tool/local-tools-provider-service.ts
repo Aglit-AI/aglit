@@ -110,7 +110,7 @@ export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_
 const CUSTOM_TOOL_STORAGE_DIR = 'tools';
 const ACTION_TOOLS_EDITABLE_STORAGE_DIR = 'action-tools';
 const ACTION_TOOLS_REMOTE_UPDATE_MARKER = '.aglit-remote-update-state.json';
-const ACTION_TOOL_PACKAGE_IDS = ['web-tools', 'app-tools', 'device-tools'] as const;
+const ACTION_TOOL_PACKAGE_IDS = ['tools', 'app-tools', 'device-tools'] as const;
 type ActionToolPackageId = (typeof ACTION_TOOL_PACKAGE_IDS)[number];
 const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
 const DEFAULT_TOOL_OAUTH_USER_ID = 'default-user';
@@ -610,7 +610,7 @@ type CustomToolPreviewPresentationFactory = (
   input: Record<string, unknown>
 ) => unknown | Promise<unknown>;
 
-/** Metadata structure for action tools from tool packages (web-tools, app-tools, device-tools) */
+/** Metadata structure for action tools from tool packages (tools, app-tools, device-tools) */
 interface ActionToolMetadata {
   name: string;
   description: string;
@@ -1100,13 +1100,27 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private inferActionToolSessionIdFromDirectory(toolDirectory: string): string {
     const normalized = path.normalize(toolDirectory);
-    if (normalized.includes(`${path.sep}packages${path.sep}app-tools${path.sep}`)) {
+    if (
+      normalized.includes(
+        `${path.sep}packages${path.sep}default-workspace${path.sep}src${path.sep}tools${path.sep}app-tools${path.sep}`
+      ) ||
+      normalized.includes(
+        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}tools${path.sep}app-tools${path.sep}`
+      )
+    ) {
       return 'app-tools';
     }
-    if (normalized.includes(`${path.sep}packages${path.sep}device-tools${path.sep}`)) {
+    if (
+      normalized.includes(
+        `${path.sep}packages${path.sep}default-workspace${path.sep}src${path.sep}tools${path.sep}device-tools${path.sep}`
+      ) ||
+      normalized.includes(
+        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}tools${path.sep}device-tools${path.sep}`
+      )
+    ) {
       return 'device-tools';
     }
-    return 'web-tools';
+    return 'tools';
   }
 
   private buildActionToolMetadataFromContracts(
@@ -1425,55 +1439,47 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
     const sourcePaths = [
       // From discovered project root
-      projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'src', 'tools') : null,
-      projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'src', 'tools') : null,
-      projectRoot ? path.join(projectRoot, 'packages', 'device-tools', 'src', 'tools') : null,
-      // Development: relative to desktop-app/api/src/services/tool
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-tools', 'src', 'tools'),
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'app-tools', 'src', 'tools'),
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'device-tools', 'src', 'tools'),
+      projectRoot ? path.join(projectRoot, 'packages', 'default-workspace', 'src', 'tools') : null,
+      projectRoot
+        ? path.join(
+            projectRoot,
+            'packages',
+            'default-workspace',
+            'src',
+            'tools',
+            'app-tools',
+            'tools'
+          )
+        : null,
+      projectRoot
+        ? path.join(
+            projectRoot,
+            'packages',
+            'default-workspace',
+            'src',
+            'tools',
+            'device-tools',
+            'tools'
+          )
+        : null,
       // Development: from process.cwd() (might be project root)
-      path.resolve(process.cwd(), 'packages', 'web-tools', 'src', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'app-tools', 'src', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'device-tools', 'src', 'tools'),
-      // Development: relative to desktop-app package
+      path.resolve(process.cwd(), 'packages', 'default-workspace', 'src', 'tools'),
       path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
+        process.cwd(),
         'packages',
-        'web-tools',
+        'default-workspace',
         'src',
-        'tools'
-      ),
-      path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        'packages',
+        'tools',
         'app-tools',
-        'src',
         'tools'
       ),
       path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
+        process.cwd(),
         'packages',
-        'device-tools',
+        'default-workspace',
         'src',
+        'tools',
+        'device-tools',
         'tools'
       ),
     ].filter(Boolean) as string[];
@@ -1482,7 +1488,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       // Packaged app: action tools are bundled into Resources/action-tools/**.
       ...(process.resourcesPath
         ? [
-            path.join(process.resourcesPath, 'action-tools', 'web-tools'),
+            path.join(process.resourcesPath, 'action-tools', 'tools'),
             path.join(process.resourcesPath, 'action-tools', 'app-tools'),
             path.join(process.resourcesPath, 'action-tools', 'device-tools'),
           ]
@@ -1491,7 +1497,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ...(() => {
         try {
           return [
-            PathManager.getDesktopResourcesPath('action-tools', 'web-tools'),
+            PathManager.getDesktopResourcesPath('action-tools', 'tools'),
             PathManager.getDesktopResourcesPath('action-tools', 'app-tools'),
             PathManager.getDesktopResourcesPath('action-tools', 'device-tools'),
           ];
@@ -1500,57 +1506,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         }
       })(),
       // From discovered project root
-      projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'dist', 'tools') : null,
-      projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'dist', 'tools') : null,
-      projectRoot ? path.join(projectRoot, 'packages', 'device-tools', 'dist', 'tools') : null,
-      // Development: relative to desktop-app/api/src/services/tool
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-tools', 'dist', 'tools'),
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'app-tools', 'dist', 'tools'),
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'device-tools', 'dist', 'tools'),
+      projectRoot ? path.join(projectRoot, 'packages', 'default-workspace', 'dist', 'tools') : null,
+      projectRoot
+        ? path.join(projectRoot, 'packages', 'default-workspace', 'dist', 'tools', 'app-tools')
+        : null,
+      projectRoot
+        ? path.join(projectRoot, 'packages', 'default-workspace', 'dist', 'tools', 'device-tools')
+        : null,
       // Development: from process.cwd() (might be project root)
-      path.resolve(process.cwd(), 'packages', 'web-tools', 'dist', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'app-tools', 'dist', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'device-tools', 'dist', 'tools'),
-      // Development: relative to desktop-app package
-      path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        'packages',
-        'web-tools',
-        'dist',
-        'tools'
-      ),
-      path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        'packages',
-        'app-tools',
-        'dist',
-        'tools'
-      ),
-      path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        'packages',
-        'device-tools',
-        'dist',
-        'tools'
-      ),
+      path.resolve(process.cwd(), 'packages', 'default-workspace', 'dist', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'default-workspace', 'dist', 'tools', 'app-tools'),
+      path.resolve(process.cwd(), 'packages', 'default-workspace', 'dist', 'tools', 'device-tools'),
     ].filter(Boolean) as string[];
 
     const candidateSourceRoots = sourcePaths.filter(
@@ -1602,10 +1568,15 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           continue;
         }
       }
-      if (fs.existsSync(toolsPath)) {
-        this.actionToolsRoots.push(toolsPath);
-        console.log(`[ACTION-TOOLS] Found action tools at: ${toolsPath}`);
+      if (!fs.existsSync(toolsPath)) {
+        continue;
       }
+      if (!this.hasLoadableActionToolMetadata(toolsPath)) {
+        console.warn(`[ACTION-TOOLS] Skipping root without loadable tool metadata: ${toolsPath}`);
+        continue;
+      }
+      this.actionToolsRoots.push(toolsPath);
+      console.log(`[ACTION-TOOLS] Found action tools at: ${toolsPath}`);
     }
 
     if (this.actionToolsRoots.length === 0) {
@@ -1615,7 +1586,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private getPackagedActionToolRootsByPackage(): Record<ActionToolPackageId, string[]> {
     const roots: Record<ActionToolPackageId, string[]> = {
-      'web-tools': [],
+      tools: [],
       'app-tools': [],
       'device-tools': [],
     };
@@ -1773,7 +1744,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   /**
-   * Load action tools from tool packages (web-tools, app-tools, device-tools)
+   * Load action tools from tool packages (tools, app-tools, device-tools)
    */
   private async loadActionTools(): Promise<void> {
     if (this.actionToolsInitialized || this.actionToolsRoots.length === 0) {
@@ -1782,10 +1753,21 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     this.actionToolsInitialized = true;
     for (const toolsRoot of this.actionToolsRoots) {
-      const toolDirs = fs
-        .readdirSync(toolsRoot, { withFileTypes: true })
-        .filter(entry => entry.isDirectory())
-        .map(entry => entry.name);
+      if (!fs.existsSync(toolsRoot)) {
+        console.warn(`[ACTION-TOOLS] Skipping missing tools root: ${toolsRoot}`);
+        continue;
+      }
+
+      let toolDirs: string[] = [];
+      try {
+        toolDirs = fs
+          .readdirSync(toolsRoot, { withFileTypes: true })
+          .filter(entry => entry.isDirectory())
+          .map(entry => entry.name);
+      } catch (error) {
+        console.warn(`[ACTION-TOOLS] Failed to read tools root ${toolsRoot}:`, error);
+        continue;
+      }
 
       for (const toolDir of toolDirs) {
         const toolDirectory = path.join(toolsRoot, toolDir);

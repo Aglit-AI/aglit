@@ -3,7 +3,7 @@
  * Generate Action Tool Types
  *
  * Generates TypeScript types from OpenAPI specs across all tool packages.
- * Output is written to packages/web-tools/src/generated/action-tool-types.ts
+ * Output is written to packages/default-workspace/src/tools/generated/action-tool-types.ts
  *
  * Run from monorepo root: node --experimental-strip-types scripts/generate-action-tool-types.ts
  */
@@ -12,13 +12,20 @@ const path = require('node:path');
 
 const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
-const outputPath = path.join(packagesRoot, 'web-tools', 'src', 'generated', 'action-tool-types.ts');
+const outputPath = path.join(
+  packagesRoot,
+  'default-workspace',
+  'src',
+  'tools',
+  'generated',
+  'action-tool-types.ts'
+);
 
 // Tool packages to scan for specs
 const toolPackagePaths = [
-  path.join(packagesRoot, 'web-tools', 'src', 'tools'),
-  path.join(packagesRoot, 'app-tools', 'src', 'tools'),
-  path.join(packagesRoot, 'device-tools', 'src', 'tools'),
+  path.join(packagesRoot, 'default-workspace', 'src', 'tools'),
+  path.join(packagesRoot, 'default-workspace', 'src', 'tools', 'app-tools', 'tools'),
+  path.join(packagesRoot, 'default-workspace', 'src', 'tools', 'device-tools', 'tools'),
 ];
 
 const readJson = (filePath: string) => JSON.parse(fs.readFileSync(filePath, 'utf-8'));

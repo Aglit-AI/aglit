@@ -4,10 +4,7 @@ const { spawnSync } = require('node:child_process');
 
 const DEFAULT_OWNER = process.env.AGLIT_ACTION_TOOLS_RELEASE_OWNER || 'Aglit-AI';
 const DEFAULT_REPOS = [
-  'desktop-app-release-action-tools',
-  'desktop-app-release-web-tools',
-  'desktop-app-release-app-tools',
-  'desktop-app-release-device-tools',
+  'aglit-default-workspace-release',
 ];
 
 type Args = {

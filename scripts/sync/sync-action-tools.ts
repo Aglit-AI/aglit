@@ -3,7 +3,7 @@
  * Sync Action Tools
  *
  * Generates metadata.json for action tools across all tool packages:
- * - web-tools
+ * - tools
  * - app-tools
  * - device-tools
  *
@@ -24,9 +24,16 @@ const ts = require('typescript');
 const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
 
-// Shared utilities and generated types are stored in web-tools
-const sharedRoot = path.join(packagesRoot, 'web-tools', 'src', 'shared-runtime');
-const generatedTypesPath = path.join(packagesRoot, 'web-tools', 'src', 'generated', 'action-tool-types.ts');
+const defaultWorkspaceToolsRoot = path.join(packagesRoot, 'default-workspace', 'src', 'tools');
+const defaultWorkspaceDistToolsRoot = path.join(packagesRoot, 'default-workspace', 'dist', 'tools');
+
+// Shared utilities and generated types are stored in default-workspace/src/tools
+const sharedRoot = path.join(defaultWorkspaceToolsRoot, 'shared-runtime');
+const generatedTypesPath = path.join(
+  defaultWorkspaceToolsRoot,
+  'generated',
+  'action-tool-types.ts'
+);
 const sdkDistRoot = path.join(packagesRoot, 'sdk', 'dist');
 const MCP_FLAT_MINIMAL_TOOL_IDS = new Set([
   'custom_web_chatgpt',
@@ -45,23 +52,23 @@ type ToolPackage = {
 
 const toolPackages: ToolPackage[] = [
   {
-    id: 'web-tools',
-    toolsRoot: path.join(packagesRoot, 'web-tools', 'src', 'tools'),
-    distToolsRoot: path.join(packagesRoot, 'web-tools', 'dist', 'tools'),
-    sessionId: 'web-tools',
-    storagePrefix: 'web-tools',
+    id: 'tools',
+    toolsRoot: defaultWorkspaceToolsRoot,
+    distToolsRoot: defaultWorkspaceDistToolsRoot,
+    sessionId: 'tools',
+    storagePrefix: 'tools',
   },
   {
     id: 'app-tools',
-    toolsRoot: path.join(packagesRoot, 'app-tools', 'src', 'tools'),
-    distToolsRoot: path.join(packagesRoot, 'app-tools', 'dist', 'tools'),
+    toolsRoot: path.join(defaultWorkspaceToolsRoot, 'app-tools', 'tools'),
+    distToolsRoot: path.join(defaultWorkspaceDistToolsRoot, 'app-tools', 'tools'),
     sessionId: 'app-tools',
     storagePrefix: 'app-tools',
   },
   {
     id: 'device-tools',
-    toolsRoot: path.join(packagesRoot, 'device-tools', 'src', 'tools'),
-    distToolsRoot: path.join(packagesRoot, 'device-tools', 'dist', 'tools'),
+    toolsRoot: path.join(defaultWorkspaceToolsRoot, 'device-tools', 'tools'),
+    distToolsRoot: path.join(defaultWorkspaceDistToolsRoot, 'device-tools', 'tools'),
     sessionId: 'device-tools',
     storagePrefix: 'device-tools',
   },
@@ -439,7 +446,7 @@ const syncToolsSharedModules = (toolPackage: ToolPackage) => {
 };
 
 const buildToolWebSdkBridgeContents = (toolPackageId: string): string => {
-  if (toolPackageId === 'web-tools') {
+  if (toolPackageId === 'tools') {
     return "export * from '../web-sdk.js';\n";
   }
   return [
@@ -459,16 +466,23 @@ const ensureToolWebSdkBridges = (toolPackage: ToolPackage, toolDirs: string[]) =
 };
 
 const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
-  if (toolPackage.id !== 'web-tools') {
+  if (toolPackage.id !== 'tools') {
     return;
   }
 
   const bridgeTargetPath = path.join(toolPackage.distToolsRoot, 'web-sdk.js');
-  const webActionsSourcePath = path.join(packagesRoot, 'web-tools', 'src', 'web-sdk', 'web-actions.ts');
+  const bridgeIndexDir = path.join(toolPackage.distToolsRoot, 'web-sdk');
+  const bridgeIndexPath = path.join(bridgeIndexDir, 'index.js');
+  const webActionsSourcePath = path.join(
+    defaultWorkspaceToolsRoot,
+    'web-sdk',
+    'web-actions.ts'
+  );
   const webActionsTargetPath = path.join(toolPackage.distToolsRoot, 'web-actions.js');
   const sharedRuntimeRoot = path.join(toolPackage.distToolsRoot, 'shared-runtime');
 
   ensureDir(toolPackage.distToolsRoot);
+  ensureDir(bridgeIndexDir);
   copySharedWithJs(sharedRuntimeRoot);
   if (fs.existsSync(webActionsSourcePath)) {
     transpileTsToJs(webActionsSourcePath, webActionsTargetPath);
@@ -482,6 +496,7 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
   ].join('\n');
 
   fs.writeFileSync(bridgeTargetPath, bridgeContents, 'utf-8');
+  fs.writeFileSync(bridgeIndexPath, "export * from '../web-sdk.js';\n", 'utf-8');
 };
 
 const copySdkDist = (targetDir: string) => {
@@ -501,6 +516,7 @@ const copySdkDist = (targetDir: string) => {
 
 const STATIC_IMPORT_SPECIFIER_PATTERNS = [
   /(?:import\s+[^'"]*?\s+from\s+|export\s+[^'"]*?\s+from\s+)['"]([^'"]+)['"]/g,
+  /import\s+['"]([^'"]+)['"]/g,
   /import\(\s*['"]([^'"]+)['"]\s*\)/g,
   /require\(\s*['"]([^'"]+)['"]\s*\)/g,
 ];

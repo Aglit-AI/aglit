@@ -1,0 +1,46 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const toolDir = path.resolve(
+  process.cwd(),
+  'packages/default-workspace/src/tools/custom_web_google_sheets'
+);
+const loadSpecSource = () => fs.readFileSync(path.join(toolDir, 'spec.openapi.json'), 'utf8');
+const loadMainSource = () => fs.readFileSync(path.join(toolDir, 'main.ts'), 'utf8');
+const loadActionSchemaSource = () =>
+  fs.readFileSync(path.join(toolDir, 'action-schemas.generated.json'), 'utf8');
+
+describe('custom_web_google_sheets spec', () => {
+  it('is generated from google discovery', () => {
+    const spec = loadSpecSource();
+
+    expect(spec).toContain('"x-aglit-action-contract-source": "google-discovery"');
+    expect(spec).toContain('"sheets.spreadsheets.create"');
+    expect(spec).toContain('"sheets.spreadsheets.batchUpdate"');
+    expect(spec).toContain('"sheets.spreadsheets.values.update"');
+  });
+
+  it('exposes verbatim per-action path/body schema from discovery', () => {
+    const actionSchemas = loadActionSchemaSource();
+
+    expect(actionSchemas).toMatch(
+      /"sheets\.spreadsheets\.values\.update"[\s\S]*?"pathParams"[\s\S]*?"required"[\s\S]*?"spreadsheetId"[\s\S]*?"range"/
+    );
+    expect(actionSchemas).toMatch(/"sheets\.spreadsheets\.values\.update"[\s\S]*?"body"/);
+  });
+
+  it('uses API-first implementation with live-view navigation output', () => {
+    const source = fs.readFileSync(path.join(toolDir, 'actions/generated/impl.ts'), 'utf8');
+
+    expect(source).toContain('executeGoogleWorkspaceApiAction');
+    expect(source).toContain('liveViewUrl');
+  });
+
+  it('does not include legacy row/chart actions in the entrypoint', () => {
+    const source = loadMainSource();
+    expect(source).not.toContain('append_rows');
+    expect(source).not.toContain('insert_rows');
+    expect(source).not.toContain('delete_rows');
+    expect(source).not.toContain('create_chart');
+  });
+});

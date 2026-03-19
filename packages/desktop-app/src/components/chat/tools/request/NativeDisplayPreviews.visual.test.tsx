@@ -1,17 +1,20 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
 
-import { describe, expect, it, jest } from '@jest/globals';
 import {
   ToolExecutionRecord,
   createToolPresentation,
   getAllToolIds,
   getToolSchema,
 } from '@aglit-ai/types';
-import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
+import { describe, expect, it, jest } from '@jest/globals';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { ToolDetailDialog } from '../../ToolDetailDialog';
+import { resolveToolAppIcon } from '../../shared/toolPresentationModel';
 
 const mockRootReactPath = path.resolve(__dirname, '../../../../../../../node_modules/react');
 jest.mock('react', () => jest.requireActual(mockRootReactPath));
@@ -36,9 +39,6 @@ jest.mock('three/addons/loaders/STLLoader.js', () => ({
 jest.mock('../../live-stream/ToolLiveStreamPreview', () => ({
   ToolLiveStreamPreview: () => <div data-testid="mock-tool-live-stream-preview" />,
 }));
-
-import { ToolDetailDialog } from '../../ToolDetailDialog';
-import { resolveToolAppIcon } from '../../shared/toolPresentationModel';
 
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -626,13 +626,15 @@ const buildExecution = (
   actionEntry: ActionSchemaEntry
 ): ToolExecutionRecord => {
   const now = new Date(`2026-03-14T19:${String(index).padStart(2, '0')}:00.000Z`);
-  const args = truncatePreviewValue(
-    buildSampleArguments(toolId, actionEntry)
-  ) as Record<string, any>;
+  const args = truncatePreviewValue(buildSampleArguments(toolId, actionEntry)) as Record<
+    string,
+    any
+  >;
   const metadata: Record<string, unknown> = {
     resolvedToolId: toolId,
     displayName:
-      getToolSchema(toolId)?.displayName ?? toolId.replace(/^p1_/, '').replace(/_/g, ' ').toUpperCase(),
+      getToolSchema(toolId)?.displayName ??
+      toolId.replace(/^p1_/, '').replace(/_/g, ' ').toUpperCase(),
   };
 
   if (toolId === 'p1_custom' && args.action === 'invoke') {
@@ -761,7 +763,9 @@ const formatCustomToolDisplayName = (customToolName: string): string => {
   }
   return normalized
     .split(/\s+/)
-    .map(token => (token.length <= 3 ? token.toUpperCase() : token[0].toUpperCase() + token.slice(1)))
+    .map(token =>
+      token.length <= 3 ? token.toUpperCase() : token[0].toUpperCase() + token.slice(1)
+    )
     .join(' ');
 };
 
@@ -892,7 +896,12 @@ const buildCustomToolPreviewFromPayload = (
   const resolveAsset = (value: unknown): Record<string, unknown> | null => {
     const direct = toOptionalString(value);
     if (direct) {
-      return { kind: /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)($|[?#])/i.test(direct) ? 'image' : 'file', url: direct };
+      return {
+        kind: /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)($|[?#])/i.test(direct)
+          ? 'image'
+          : 'file',
+        url: direct,
+      };
     }
     if (Array.isArray(value)) {
       for (const entry of value) {
@@ -920,7 +929,9 @@ const buildCustomToolPreviewFromPayload = (
       return null;
     }
     return {
-      kind: /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)($|[?#])/i.test(url) ? 'image' : 'file',
+      kind: /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)($|[?#])/i.test(url)
+        ? 'image'
+        : 'file',
       url,
       ...(toOptionalString(record.label) ? { label: toOptionalString(record.label) } : {}),
     };
@@ -949,10 +960,9 @@ const buildCustomToolPreviewFromPayload = (
 const getRepoCustomToolIds = (): string[] => {
   const toolRoots = Array.from(
     new Set([
-      path.resolve(process.cwd(), 'packages/web-tools/src/tools'),
-      path.resolve(process.cwd(), 'packages/app-tools/src/tools'),
-      path.resolve(process.cwd(), '../web-tools/src/tools'),
-      path.resolve(process.cwd(), '../app-tools/src/tools'),
+      path.resolve(process.cwd(), 'packages/default-workspace/src/tools'),
+      path.resolve(process.cwd(), 'packages/default-workspace/src/tools/app-tools/tools'),
+      path.resolve(process.cwd(), 'packages/default-workspace/src/tools/device-tools/tools'),
     ])
   );
   const customToolIds = new Set<string>();
@@ -988,8 +998,12 @@ const getRepoCustomToolIds = (): string[] => {
   }
   const prioritized = Array.from(customToolIds.values()).sort((a, b) => a.localeCompare(b));
   prioritized.sort((a, b) => {
-    const ai = ALWAYS_INCLUDE_CUSTOM_TOOL_IDS.indexOf(a as (typeof ALWAYS_INCLUDE_CUSTOM_TOOL_IDS)[number]);
-    const bi = ALWAYS_INCLUDE_CUSTOM_TOOL_IDS.indexOf(b as (typeof ALWAYS_INCLUDE_CUSTOM_TOOL_IDS)[number]);
+    const ai = ALWAYS_INCLUDE_CUSTOM_TOOL_IDS.indexOf(
+      a as (typeof ALWAYS_INCLUDE_CUSTOM_TOOL_IDS)[number]
+    );
+    const bi = ALWAYS_INCLUDE_CUSTOM_TOOL_IDS.indexOf(
+      b as (typeof ALWAYS_INCLUDE_CUSTOM_TOOL_IDS)[number]
+    );
     if (ai !== -1 && bi !== -1) return ai - bi;
     if (ai !== -1) return -1;
     if (bi !== -1) return 1;
@@ -1013,7 +1027,9 @@ const getRepoCustomToolIds = (): string[] => {
 };
 
 const getSchemaToolIdsForAudit = (): string[] => {
-  const all = getAllToolIds().slice().sort((a, b) => a.localeCompare(b));
+  const all = getAllToolIds()
+    .slice()
+    .sort((a, b) => a.localeCompare(b));
   const pinned = ALWAYS_INCLUDE_SCHEMA_TOOL_IDS.filter(toolId => all.includes(toolId));
   const remaining = all.filter(toolId => !ALWAYS_INCLUDE_SCHEMA_TOOL_IDS.includes(toolId as any));
   return [...pinned, ...remaining].slice(0, MAX_SCHEMA_TOOLS_IN_AUDIT);
@@ -1180,7 +1196,11 @@ describe('Native request preview visual gallery', () => {
         execution: sendExecution,
       });
       executionIndex += 1;
-      const historyExecution = buildCustomToolExecution(customToolId, 'get_history', executionIndex);
+      const historyExecution = buildCustomToolExecution(
+        customToolId,
+        'get_history',
+        executionIndex
+      );
       entries.push({
         key: `${customToolId}-get_history-${executionIndex}`,
         title: `${customToolId} / get_history`,
@@ -1227,7 +1247,11 @@ describe('Native request preview visual gallery', () => {
                         <div className="iconAuditHeader">Resolved Icon</div>
                         <div className="iconAuditBody">
                           {iconAudit.icon ? (
-                            <img className="iconAuditImage" src={iconAudit.icon} alt="resolved tool icon" />
+                            <img
+                              className="iconAuditImage"
+                              src={iconAudit.icon}
+                              alt="resolved tool icon"
+                            />
                           ) : (
                             <div className="iconAuditMissing">No app icon</div>
                           )}
@@ -1276,7 +1300,11 @@ describe('Native request preview visual gallery', () => {
                         <div className="iconAuditHeader">Resolved Icon</div>
                         <div className="iconAuditBody">
                           {iconAudit.icon ? (
-                            <img className="iconAuditImage" src={iconAudit.icon} alt="resolved tool icon" />
+                            <img
+                              className="iconAuditImage"
+                              src={iconAudit.icon}
+                              alt="resolved tool icon"
+                            />
                           ) : (
                             <div className="iconAuditMissing">No app icon</div>
                           )}
@@ -1600,7 +1628,10 @@ describe('Native request preview visual gallery', () => {
     <h1>Verbatim ToolDetailDialog Audit (All Tools + Custom Tools)</h1>
     <div class="toolbar" aria-label="Tool audit tabs">
       ${toolPages
-        .map(entry => `<a class="toolTabButton" href="./${entry.pageFileName}">${entry.toolId} (${entry.actionCount})</a>`)
+        .map(
+          entry =>
+            `<a class="toolTabButton" href="./${entry.pageFileName}">${entry.toolId} (${entry.actionCount})</a>`
+        )
         .join('\n')}
     </div>
     <div class="card">

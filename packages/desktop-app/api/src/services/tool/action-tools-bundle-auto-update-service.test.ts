@@ -9,9 +9,10 @@ import AdmZip from 'adm-zip';
 import {
   runActionToolsBundleAutoUpdateOnce,
   type ActionToolsAutoUpdateConfig,
+  verifyActionToolsPackageImports,
 } from './action-tools-bundle-auto-update-service';
 
-const PACKAGE_IDS = ['web-tools', 'app-tools', 'device-tools'] as const;
+const PACKAGE_IDS = ['tools', 'app-tools', 'device-tools'] as const;
 
 function sha256File(filePath: string): string {
   const content = fs.readFileSync(filePath);
@@ -153,18 +154,18 @@ describe('action-tools bundle auto-update service', () => {
   it('applies package bundle updates when manifest changes', async () => {
     const fixtureDir = await createTempDir('aglit-action-tools-fixture-');
     const userDataPath = await createTempDir('aglit-action-tools-userdata-');
-    const packageRoot = path.join(fixtureDir, 'web-tools');
-    const zipPathV1 = path.join(fixtureDir, 'web-tools-v1.zip');
-    const zipPathV2 = path.join(fixtureDir, 'web-tools-v2.zip');
+    const packageRoot = path.join(fixtureDir, 'tools');
+    const zipPathV1 = path.join(fixtureDir, 'tools-v1.zip');
+    const zipPathV2 = path.join(fixtureDir, 'tools-v2.zip');
     const manifestPath = path.join(fixtureDir, 'action-tools-manifest.json');
 
-    await createToolPackageDir(fixtureDir, 'web-tools', 'v1');
+    await createToolPackageDir(fixtureDir, 'tools', 'v1');
     buildSinglePackageZip({ packageRoot, outputZipPath: zipPathV1 });
 
     await writeJson(manifestPath, {
       version: '1.0.0',
       packages: {
-        'web-tools': {
+        tools: {
           url: asFileUrl(zipPathV1),
           sha256: sha256File(zipPathV1),
         },
@@ -183,17 +184,17 @@ describe('action-tools bundle auto-update service', () => {
       config,
     });
 
-    const installedToolRoot = path.join(userDataPath, 'action-tools', 'web-tools', 'custom_web_v1');
+    const installedToolRoot = path.join(userDataPath, 'action-tools', 'tools', 'custom_web_v1');
     expect(fs.existsSync(installedToolRoot)).toBe(true);
 
-    await fsPromises.rm(path.join(fixtureDir, 'web-tools'), { recursive: true, force: true });
-    await createToolPackageDir(fixtureDir, 'web-tools', 'v2');
+    await fsPromises.rm(path.join(fixtureDir, 'tools'), { recursive: true, force: true });
+    await createToolPackageDir(fixtureDir, 'tools', 'v2');
     buildSinglePackageZip({ packageRoot, outputZipPath: zipPathV2 });
 
     await writeJson(manifestPath, {
       version: '1.0.1',
       packages: {
-        'web-tools': {
+        tools: {
           url: asFileUrl(zipPathV2),
           sha256: sha256File(zipPathV2),
         },
@@ -208,7 +209,24 @@ describe('action-tools bundle auto-update service', () => {
     expect(secondRun.applied).toBe(true);
     expect(secondRun.version).toBe('1.0.1');
 
-    const v2Root = path.join(userDataPath, 'action-tools', 'web-tools', 'custom_web_v2');
+    const v2Root = path.join(userDataPath, 'action-tools', 'tools', 'custom_web_v2');
     expect(fs.existsSync(v2Root)).toBe(true);
+  });
+
+  it('fails import sanity check when package has unresolved relative imports', async () => {
+    const fixtureDir = await createTempDir('aglit-action-tools-fixture-');
+    const packageRoot = path.join(fixtureDir, 'tools');
+
+    await createToolPackageDir(fixtureDir, 'tools', 'broken');
+    const brokenMainPath = path.join(packageRoot, 'custom_web_broken', 'main.js');
+    await fsPromises.writeFile(
+      brokenMainPath,
+      "import '../definitely-missing-aglit-module.js';\nexport default 'broken';\n",
+      'utf8'
+    );
+
+    await expect(verifyActionToolsPackageImports(packageRoot, 'tools (bundle)')).rejects.toThrow(
+      'Action-tools import sanity check failed for tools (bundle)'
+    );
   });
 });

@@ -301,8 +301,8 @@
     ],
     "extraResources": [
       {
-        "from": "../../packages/web-tools/dist/tools",
-        "to": "action-tools/web-tools",
+        "from": "../../packages/default-workspace/dist/tools",
+        "to": "action-tools/tools",
         "filter": [
           "**/*",
           "!**/*.test.*",
@@ -313,7 +313,7 @@
         ]
       },
       {
-        "from": "../../packages/app-tools/dist/tools",
+        "from": "../../packages/default-workspace/dist/tools/app-tools",
         "to": "action-tools/app-tools",
         "filter": [
           "**/*",
@@ -326,7 +326,7 @@
         ]
       },
       {
-        "from": "../../packages/device-tools/dist/tools",
+        "from": "../../packages/default-workspace/dist/tools/device-tools",
         "to": "action-tools/device-tools",
         "filter": [
           "**/*",

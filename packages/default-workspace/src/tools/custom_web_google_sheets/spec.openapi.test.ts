@@ -1,0 +1,60 @@
+import fs from 'node:fs';
+
+const loadSpec = () => {
+  const specPath = new URL('./spec.openapi.json', import.meta.url);
+  const raw = fs.readFileSync(specPath, 'utf8');
+  return JSON.parse(raw) as any;
+};
+
+const loadMainSource = () => {
+  const mainPath = new URL('./main.ts', import.meta.url);
+  return fs.readFileSync(mainPath, 'utf8');
+};
+
+const loadActionSchemas = () => {
+  const actionSchemaPath = new URL('./action-schemas.generated.json', import.meta.url);
+  const raw = fs.readFileSync(actionSchemaPath, 'utf8');
+  return JSON.parse(raw) as any;
+};
+
+describe('custom_web_google_sheets spec', () => {
+  it('is generated from google discovery', () => {
+    const spec = loadSpec();
+    const actionEnum =
+      spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.enum ?? [];
+
+    expect(actionEnum).toEqual(
+      expect.arrayContaining([
+        'sheets.spreadsheets.create',
+        'sheets.spreadsheets.batchUpdate',
+        'sheets.spreadsheets.values.update',
+      ])
+    );
+    expect(spec?.['x-aglit-action-contract-source']).toBe('google-discovery');
+  });
+
+  it('exposes verbatim per-action path/body schema from discovery', () => {
+    const actionSchemas = loadActionSchemas();
+    const updateInput =
+      actionSchemas?.inputSchemasByAction?.['sheets.spreadsheets.values.update'] ?? {};
+
+    expect(updateInput?.properties?.pathParams?.required).toEqual(
+      expect.arrayContaining(['spreadsheetId', 'range'])
+    );
+    expect(updateInput?.properties?.body).toBeTruthy();
+  });
+
+  it('does not hardcode a fallback spreadsheet URL in runtime', () => {
+    const source = loadMainSource();
+    expect(source).not.toContain('DEFAULT_SHEET_URL');
+    expect(source).not.toContain('1jJUUnX8oL9asL7wt1S1lD-gOzL0krgRqkpRXGhEFA5I');
+  });
+
+  it('does not include legacy row/chart actions in the entrypoint', () => {
+    const source = loadMainSource();
+    expect(source).not.toContain('append_rows');
+    expect(source).not.toContain('insert_rows');
+    expect(source).not.toContain('delete_rows');
+    expect(source).not.toContain('create_chart');
+  });
+});

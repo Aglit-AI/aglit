@@ -24,9 +24,32 @@ const esbuild = safeRequire('esbuild');
 const JavaScriptObfuscator = safeRequire('javascript-obfuscator');
 
 const TOOL_PACKAGES = [
-  { id: 'web-tools', sourceRoot: path.join(repoRoot, 'packages', 'web-tools', 'dist', 'tools') },
-  { id: 'app-tools', sourceRoot: path.join(repoRoot, 'packages', 'app-tools', 'dist', 'tools') },
-  { id: 'device-tools', sourceRoot: path.join(repoRoot, 'packages', 'device-tools', 'dist', 'tools') },
+  {
+    id: 'tools',
+    sourceRoot: path.join(repoRoot, 'packages', 'default-workspace', 'dist', 'tools'),
+  },
+  {
+    id: 'app-tools',
+    sourceRoot: path.join(
+      repoRoot,
+      'packages',
+      'default-workspace',
+      'dist',
+      'tools',
+      'app-tools'
+    ),
+  },
+  {
+    id: 'device-tools',
+    sourceRoot: path.join(
+      repoRoot,
+      'packages',
+      'default-workspace',
+      'dist',
+      'tools',
+      'device-tools'
+    ),
+  },
 ] as const;
 
 const OBFUSCATION_CONFIG = {
@@ -141,6 +164,7 @@ const getAllJavaScriptFiles = (rootDir: string): string[] =>
 
 const IMPORT_SPECIFIER_PATTERNS = [
   /(?:import\s+[^'"]*?\s+from\s+|export\s+[^'"]*?\s+from\s+)['"]([^'"]+)['"]/g,
+  /import\s+['"]([^'"]+)['"]/g,
   /import\(\s*['"]([^'"]+)['"]\s*\)/g,
   /require\(\s*['"]([^'"]+)['"]\s*\)/g,
 ];
@@ -275,6 +299,7 @@ const main = async () => {
     copyDirectory(toolPackage.sourceRoot, packageWorkRoot);
     verifyRelativeImports(packageWorkRoot, toolPackage.id);
     await minifyAndObfuscate(packageWorkRoot, Boolean(args.skipObfuscation));
+    verifyRelativeImports(packageWorkRoot, `${toolPackage.id} (post-build)`);
 
     const bundleFileName = `${toolPackage.id}.bundle.zip`;
     const bundlePath = path.join(bundlesDir, bundleFileName);
@@ -293,6 +318,7 @@ const main = async () => {
   for (const toolPackage of TOOL_PACKAGES) {
     copyDirectory(path.join(workDir, toolPackage.id), path.join(aggregateWorkRoot, toolPackage.id));
   }
+  verifyRelativeImports(aggregateWorkRoot, 'action-tools aggregate');
 
   const aggregateBundleFileName = 'action-tools.bundle.zip';
   const aggregateBundlePath = path.join(bundlesDir, aggregateBundleFileName);

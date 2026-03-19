@@ -117,8 +117,9 @@ module.exports = [
   },
   {
     files: [
-      'packages/web-tools/src/tools/custom_*/main.ts',
-      'packages/app-tools/src/tools/custom_*/main.ts',
+      'packages/default-workspace/src/tools/custom_*/main.ts',
+      'packages/default-workspace/src/tools/app-tools/tools/custom_*/main.ts',
+      'packages/default-workspace/src/tools/device-tools/tools/custom_*/main.ts',
     ],
     rules: {
       'aglit/require-run-tool-reason': 'error',
@@ -130,8 +131,9 @@ module.exports = [
       'dist-electron/',
       'node_modules/',
       // Generated/minified custom-tool SDK bundles (not source-authored)
-      'packages/web-tools/src/tools/custom_*/shared/sdk/*.js',
-      'packages/app-tools/src/tools/custom_*/shared/sdk/*.js',
+      'packages/default-workspace/src/tools/custom_*/shared/sdk/*.js',
+      'packages/default-workspace/src/tools/app-tools/tools/custom_*/shared/sdk/*.js',
+      'packages/default-workspace/src/tools/device-tools/tools/custom_*/shared/sdk/*.js',
       '**/*.config.js',
       '**/*.config.ts',
       '**/build/',

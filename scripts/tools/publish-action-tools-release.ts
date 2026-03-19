@@ -5,7 +5,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
-const DEFAULT_REPO = process.env.AGLIT_ACTION_TOOLS_RELEASE_REPO || 'Aglit-AI/desktop-app-release-action-tools';
+const DEFAULT_REPO =
+  process.env.AGLIT_ACTION_TOOLS_RELEASE_REPO || 'Aglit-AI/aglit-default-workspace-release';
 
 type Args = {
   repo: string;

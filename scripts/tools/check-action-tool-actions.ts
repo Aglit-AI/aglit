@@ -12,9 +12,9 @@ const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
 
 const toolPackagePaths = [
-  path.join(packagesRoot, 'web-tools', 'src', 'tools'),
-  path.join(packagesRoot, 'app-tools', 'src', 'tools'),
-  path.join(packagesRoot, 'device-tools', 'src', 'tools'),
+  path.join(packagesRoot, 'default-workspace', 'src', 'tools'),
+  path.join(packagesRoot, 'default-workspace', 'src', 'tools', 'app-tools', 'tools'),
+  path.join(packagesRoot, 'default-workspace', 'src', 'tools', 'device-tools', 'tools'),
 ];
 
 const readJson = (filePath: string) => JSON.parse(fs.readFileSync(filePath, 'utf-8'));

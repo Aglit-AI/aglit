@@ -10,18 +10,25 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ToolsProviderService } from './tools-provider-service';
 
-const ACTION_TOOL_PACKAGE_IDS = ['web-tools', 'app-tools', 'device-tools'] as const;
+const ACTION_TOOL_PACKAGE_IDS = ['tools', 'app-tools', 'device-tools'] as const;
 type ActionToolPackageId = (typeof ACTION_TOOL_PACKAGE_IDS)[number];
 
 const ACTION_TOOLS_ROOT_DIR = 'action-tools';
 const UPDATE_STATE_DIR = '.remote-update';
 const UPDATE_STATE_FILE = 'state.json';
 const REMOTE_UPDATE_MARKER_FILE = '.aglit-remote-update-state.json';
+const DEFAULT_GITHUB_REPO = 'Aglit-AI/aglit-default-workspace-release';
 const DEFAULT_GITHUB_MANIFEST_ASSET = 'action-tools-manifest.json';
 const DEFAULT_UPDATE_INTERVAL_MS = 60 * 60 * 1000;
 const MIN_UPDATE_INTERVAL_MS = 60 * 1000;
 const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
+const STATIC_IMPORT_SPECIFIER_PATTERNS = [
+  /(?:import\s+[^'"]*?\s+from\s+|export\s+[^'"]*?\s+from\s+)['"]([^'"]+)['"]/g,
+  /import\s+['"]([^'"]+)['"]/g,
+  /import\(\s*['"]([^'"]+)['"]\s*\)/g,
+  /require\(\s*['"]([^'"]+)['"]\s*\)/g,
+];
 
 interface ActionToolsBundleEntry {
   packageId: ActionToolPackageId;
@@ -316,6 +323,109 @@ async function hasLoadableActionToolMetadata(toolsRoot: string): Promise<boolean
   }
 
   return false;
+}
+
+async function collectJavaScriptFiles(rootDir: string): Promise<string[]> {
+  const files: string[] = [];
+  const queue: string[] = [rootDir];
+
+  while (queue.length > 0) {
+    const currentDir = queue.shift();
+    if (!currentDir) {
+      continue;
+    }
+    let entries: Dirent[] = [];
+    try {
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        queue.push(fullPath);
+        continue;
+      }
+      if (entry.isFile() && /\.(?:c|m)?js$/i.test(entry.name)) {
+        files.push(fullPath);
+      }
+    }
+  }
+
+  return files;
+}
+
+async function isFilePath(targetPath: string): Promise<boolean> {
+  try {
+    const stats = await fs.stat(targetPath);
+    return stats.isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function hasResolvableRelativeImportTarget(basePath: string): Promise<boolean> {
+  const candidates = [
+    basePath,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    `${basePath}.cjs`,
+    `${basePath}.json`,
+    path.join(basePath, 'index.js'),
+    path.join(basePath, 'index.mjs'),
+    path.join(basePath, 'index.cjs'),
+  ];
+  for (const candidate of candidates) {
+    if (await isFilePath(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function verifyActionToolsPackageImports(
+  rootDir: string,
+  label: string
+): Promise<void> {
+  const jsFiles = await collectJavaScriptFiles(rootDir);
+  const missing: Array<{ importer: string; specifier: string }> = [];
+
+  for (const filePath of jsFiles) {
+    let source = '';
+    try {
+      source = await fs.readFile(filePath, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const pattern of STATIC_IMPORT_SPECIFIER_PATTERNS) {
+      for (const match of source.matchAll(pattern)) {
+        const specifier = (match[1] || '').trim();
+        if (!specifier.startsWith('.')) {
+          continue;
+        }
+        const resolvedBasePath = path.resolve(path.dirname(filePath), specifier);
+        if (!(await hasResolvableRelativeImportTarget(resolvedBasePath))) {
+          missing.push({
+            importer: path.relative(rootDir, filePath),
+            specifier,
+          });
+        }
+      }
+    }
+  }
+
+  if (missing.length === 0) {
+    return;
+  }
+
+  const details = missing
+    .slice(0, 40)
+    .map(entry => `- ${entry.importer} -> ${entry.specifier}`)
+    .join('\n');
+  const suffix = missing.length > 40 ? `\n...and ${missing.length - 40} more.` : '';
+  throw new Error(
+    `Action-tools import sanity check failed for ${label}. Unresolved relative imports:\n${details}${suffix}`
+  );
 }
 
 async function resolveExtractedPackageRoot(options: {
@@ -834,6 +944,7 @@ async function applyArchiveSource(options: {
       }
 
       const targetPackageRoot = path.join(actionToolsRoot, packageId);
+      await verifyActionToolsPackageImports(sourcePackageRoot, `${packageId} (archive)`);
       await replaceDirectoryAtomically(sourcePackageRoot, targetPackageRoot);
       appliedPackages.push(packageId);
     }
@@ -901,6 +1012,7 @@ async function applyBundleSources(options: {
       }
 
       const targetPackageRoot = path.join(actionToolsRoot, bundle.packageId);
+      await verifyActionToolsPackageImports(sourcePackageRoot, `${bundle.packageId} (bundle)`);
       await replaceDirectoryAtomically(sourcePackageRoot, targetPackageRoot);
       appliedPackages.push(bundle.packageId);
     } finally {
@@ -1036,14 +1148,11 @@ export function resolveActionToolsAutoUpdateConfigFromEnv(): ActionToolsAutoUpda
   const explicitEnabled = parseBooleanEnv(process.env.AGLIT_ACTION_TOOLS_AUTO_UPDATE_ENABLED);
   const manifestUrl = toOptionalTrimmedString(process.env.AGLIT_ACTION_TOOLS_UPDATE_MANIFEST_URL);
   const githubRepo = toOptionalTrimmedString(process.env.AGLIT_ACTION_TOOLS_UPDATE_GITHUB_REPO);
+  const githubRepoUrl = toOptionalTrimmedString(
+    process.env.AGLIT_ACTION_TOOLS_UPDATE_GITHUB_REPO_URL
+  );
 
-  const enabled =
-    explicitEnabled ??
-    Boolean(
-      manifestUrl ||
-      githubRepo ||
-      toOptionalTrimmedString(process.env.AGLIT_ACTION_TOOLS_UPDATE_GITHUB_REPO_URL)
-    );
+  const enabled = explicitEnabled ?? Boolean(manifestUrl || githubRepo || githubRepoUrl);
 
   const intervalMs = Math.max(
     MIN_UPDATE_INTERVAL_MS,
@@ -1059,8 +1168,7 @@ export function resolveActionToolsAutoUpdateConfigFromEnv(): ActionToolsAutoUpda
     enabled,
     intervalMs,
     manifestUrl,
-    githubRepo:
-      githubRepo || toOptionalTrimmedString(process.env.AGLIT_ACTION_TOOLS_UPDATE_GITHUB_REPO_URL),
+    githubRepo: githubRepo || githubRepoUrl || DEFAULT_GITHUB_REPO,
     githubManifestAssetName:
       toOptionalTrimmedString(process.env.AGLIT_ACTION_TOOLS_UPDATE_GITHUB_MANIFEST_ASSET) ||
       DEFAULT_GITHUB_MANIFEST_ASSET,

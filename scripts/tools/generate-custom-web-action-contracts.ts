@@ -15,7 +15,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const monorepoRoot = path.resolve(__dirname, '..', '..');
-const webToolsRoot = path.join(monorepoRoot, 'packages', 'web-tools', 'src', 'tools');
+const webToolsRoot = path.join(
+  monorepoRoot,
+  'packages',
+  'default-workspace',
+  'src',
+  'tools'
+);
 const aggregatedReportPath = path.join(
   webToolsRoot,
   'custom_web_action_schema_proposals.generated.md'
@@ -310,6 +316,13 @@ const run = () => {
     if (!fs.existsSync(specPath)) continue;
 
     const spec = readJson(specPath);
+    if (spec?.['x-aglit-action-contract-source'] === 'google-discovery') {
+      reportLines.push(`## ${path.basename(toolDir)}`);
+      reportLines.push('');
+      reportLines.push('- skipped: managed by google discovery contract generator');
+      reportLines.push('');
+      continue;
+    }
     const toolId = path.basename(toolDir);
     const inputPointer =
       typeof spec['x-tool-input-schema'] === 'string'

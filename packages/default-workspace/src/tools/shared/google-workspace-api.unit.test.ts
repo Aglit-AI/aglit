@@ -1,0 +1,99 @@
+import {
+  executeGoogleWorkspaceApiAction,
+  type GoogleWorkspaceMethodCatalog,
+} from './google-workspace-api';
+
+const asResponse = (status: number, body: unknown): Response =>
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(body),
+  }) as Response;
+
+describe('google-workspace-api', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('returns status=400 for unsupported actions', async () => {
+    const catalog: GoogleWorkspaceMethodCatalog = {
+      toolId: 'custom_web_google_docs',
+      appId: 'google_docs',
+      serviceName: 'docs',
+      serviceVersion: 'v1',
+      discoveryUrl: 'https://docs.googleapis.com/$discovery/rest?version=v1',
+      rootUrl: 'https://docs.googleapis.com/',
+      servicePath: '',
+      generatedAt: new Date().toISOString(),
+      methods: {},
+    };
+
+    const result = await executeGoogleWorkspaceApiAction({
+      context: {
+        toolId: 'custom_web_google_docs',
+        action: 'docs.documents.missing',
+        input: {},
+      },
+      appId: 'google_docs',
+      methodCatalog: catalog,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.status).toBe(400);
+    expect(result.reason).toBe('unsupported_action');
+  });
+
+  it('returns status=400 for missing required path params once token is valid', async () => {
+    global.fetch = jest.fn().mockResolvedValue(asResponse(200, { scope: '' })) as typeof fetch;
+
+    const catalog: GoogleWorkspaceMethodCatalog = {
+      toolId: 'custom_web_google_docs',
+      appId: 'google_docs',
+      serviceName: 'docs',
+      serviceVersion: 'v1',
+      discoveryUrl: 'https://docs.googleapis.com/$discovery/rest?version=v1',
+      rootUrl: 'https://docs.googleapis.com/',
+      servicePath: 'v1/',
+      generatedAt: new Date().toISOString(),
+      methods: {
+        'docs.documents.get': {
+          action: 'docs.documents.get',
+          httpMethod: 'GET',
+          pathTemplate: 'documents/{documentId}',
+          scopes: [],
+          parameters: {
+            path: {
+              properties: {
+                documentId: { type: 'string' },
+              },
+              required: ['documentId'],
+            },
+            query: {
+              properties: {},
+              required: [],
+            },
+          },
+        },
+      },
+    };
+
+    const result = await executeGoogleWorkspaceApiAction({
+      context: {
+        toolId: 'custom_web_google_docs',
+        action: 'docs.documents.get',
+        input: {
+          accessToken: 'fake-token',
+          pathParams: {},
+        },
+      },
+      appId: 'google_docs',
+      methodCatalog: catalog,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.status).toBe(400);
+    expect(result.reason).toBe('missing_required_path_params');
+  });
+});
