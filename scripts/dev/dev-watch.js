@@ -878,21 +878,21 @@ async function main() {
     await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
     await runCommand(
       'pnpm',
-      ['--filter', '@aglit-ai/template-aglit', 'run', 'build'],
+      ['--filter', '@aglit-ai/template-workspace', 'run', 'build'],
       ROOT_DIR,
       'TEMPLATE-AGLIT-BUILD'
     );
     await runCommand(
       'pnpm',
-      ['--filter', '@aglit-ai/aglit-aglit', 'run', 'build'],
+      ['--filter', '@aglit-ai/aglit-workspace', 'run', 'build'],
       ROOT_DIR,
       'AGLIT-AGLIT-BUILD'
     );
     await runCommand(
       'pnpm',
-      ['--filter', '@aglit-ai/published-agents', 'run', 'build'],
+      ['--filter', '@aglit-ai/default-workspace', 'run', 'build'],
       ROOT_DIR,
-      'PUBLISHED-AGENTS-BUILD'
+      'DEFAULT-WORKSPACE-BUILD'
     );
 
     log('Verifying native dependencies...', colors.yellow);
@@ -921,7 +921,7 @@ async function main() {
     watchers.push(
       runCommandBackground(
         'pnpm',
-        ['--filter', '@aglit-ai/template-aglit', 'run', 'watch'],
+        ['--filter', '@aglit-ai/template-workspace', 'run', 'watch'],
         ROOT_DIR,
         'TEMPLATE-AGLIT-WATCH'
       )
@@ -931,7 +931,7 @@ async function main() {
     watchers.push(
       runCommandBackground(
         'pnpm',
-        ['--filter', '@aglit-ai/aglit-aglit', 'run', 'watch'],
+        ['--filter', '@aglit-ai/aglit-workspace', 'run', 'watch'],
         ROOT_DIR,
         'AGLIT-AGLIT-WATCH'
       )
@@ -998,13 +998,13 @@ async function main() {
       )
     );
 
-    // Start published-agents watcher (auto-build + deploy to local store)
+    // Start default-workspace watcher (auto-build + deploy to local store)
     watchers.push(
       runCommandBackground(
         'pnpm',
-        ['--filter', '@aglit-ai/published-agents', 'run', 'dev'],
+        ['--filter', '@aglit-ai/default-workspace', 'run', 'dev'],
         ROOT_DIR,
-        'PUBLISHED-AGENTS',
+        'DEFAULT-WORKSPACE',
         { failOnExit: false }
       )
     );

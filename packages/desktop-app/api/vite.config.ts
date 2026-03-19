@@ -13,7 +13,7 @@ const externalModules = [
   // Workspace packages (pre-built as CommonJS)
   '@aglit-ai/crypto',
   '@aglit-ai/types',
-  '@aglit-ai/published-agents',
+  '@aglit-ai/default-workspace',
 
   // Electron (not used in standalone mode but may be imported)
   'electron',

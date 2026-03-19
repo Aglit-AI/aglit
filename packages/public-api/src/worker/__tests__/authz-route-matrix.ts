@@ -263,7 +263,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'GET',
-    path: '/me/published-agents',
+    path: '/me/default-workspace',
     authn: 'Bearer token via requireAuth.',
     authz: 'Authenticated user may list only archives published under their own internal user id.',
     coveredBy: ['authz-route-matrix.test.ts'],

@@ -17,6 +17,14 @@
       "@aglit-ai/types/*": ["../types/src/*"],
       "@aglit-ai/crypto": ["../crypto/src/index"],
       "@aglit-ai/crypto/*": ["../crypto/src/*"],
+      "@aglit-ai/default-workspace": [
+        "../default-workspace/dist/src/index",
+        "../default-workspace/src/index"
+      ],
+      "@aglit-ai/default-workspace/*": [
+        "../default-workspace/dist/src/*",
+        "../default-workspace/src/*"
+      ],
       "@modelcontextprotocol/sdk/server": [
         "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"
       ],

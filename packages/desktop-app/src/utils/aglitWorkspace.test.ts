@@ -68,16 +68,16 @@ describe('aglitWorkspace managed source identity', () => {
         importSource: {
           agentId: 'aglit-lucas-agent',
           importedAt: '2026-03-06T00:00:00.000Z',
-          sourceUrl: 'package:@aglit-ai/aglit-aglit',
+          sourceUrl: 'package:@aglit-ai/aglit-workspace',
         },
       } as any,
       {
         referencesBySlug: new Map([
           [
-            'aglit-aglit',
+            'aglit-workspace',
             {
               id: 'aglref_cf676e1914e9',
-              slug: 'aglit-aglit',
+              slug: 'aglit-workspace',
               companyId: 'aglit.ai',
             },
           ],
@@ -87,13 +87,13 @@ describe('aglitWorkspace managed source identity', () => {
 
     expect(source).toMatchObject({
       referenceId: 'aglref_cf676e1914e9',
-      slug: 'aglit-aglit',
+      slug: 'aglit-workspace',
       resourceType: 'agent',
       originalId: 'aglit-lucas-agent',
       resourceId: 'importcf676e1914_aglit-lucas-agent',
     });
     expect(buildManagedSourceStableKey(source, 'fallback-agent')).toBe(
-      'slug=aglit-aglit|company=aglit.ai|organization=|team=:agent:aglit-lucas-agent'
+      'slug=aglit-workspace|company=aglit.ai|organization=|team=:agent:aglit-lucas-agent'
     );
   });
 });

@@ -12,4 +12,4 @@ export {
   BASE_SYSTEM_PROMPT,
   OSWORLD_BENCHMARK_PROMPTS,
   OSWORLD_STATS,
-} from '@aglit-ai/published-agents';
+} from '@aglit-ai/default-workspace';

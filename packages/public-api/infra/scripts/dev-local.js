@@ -716,31 +716,31 @@ function startWorker(worker) {
   return child;
 }
 
-function deployPublishedAgents() {
+function deployDefaultWorkspace() {
   if (isProdMode) {
     // Skip in production mode - don't overwrite production data
     return;
   }
-  if (process.env.AGLIT_SKIP_PUBLISHED_AGENT_DEPLOY === '1') {
+  if (process.env.AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY === '1') {
     console.log(
-      `${YELLOW}Skipping published agents deploy (AGLIT_SKIP_PUBLISHED_AGENT_DEPLOY=1).${RESET}`
+      `${YELLOW}Skipping default-workspace deploy (AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY=1).${RESET}`
     );
     return;
   }
 
-  console.log(`${GREEN}Deploying published agents to local KV...${RESET}`);
-  const publishedAgentsDir = path.resolve(__dirname, '..', '..', '..', 'published-agents');
+  console.log(`${GREEN}Deploying default-workspace to local KV...${RESET}`);
+  const defaultWorkspaceDir = path.resolve(__dirname, '..', '..', '..', 'default-workspace');
 
   try {
-    // Build and deploy published agents
+    // Build and deploy default-workspace
     execSync('pnpm run build && pnpm run deploy:dev', {
-      cwd: publishedAgentsDir,
+      cwd: defaultWorkspaceDir,
       stdio: 'pipe',
     });
-    console.log(`${GREEN}✓ Published agents deployed to local KV${RESET}`);
+    console.log(`${GREEN}✓ Default-workspace deployed to local KV${RESET}`);
   } catch (error) {
-    console.log(`${YELLOW}Warning: Failed to deploy published agents: ${error.message}${RESET}`);
-    console.log(`${YELLOW}Run 'pnpm run deploy' in packages/published-agents manually${RESET}`);
+    console.log(`${YELLOW}Warning: Failed to deploy default-workspace: ${error.message}${RESET}`);
+    console.log(`${YELLOW}Run 'pnpm run deploy' in packages/default-workspace manually${RESET}`);
   }
 }
 
@@ -780,7 +780,7 @@ async function main() {
   const children = WORKERS.map(startWorker);
   if (!isProdMode) {
     console.log('');
-    deployPublishedAgents();
+    deployDefaultWorkspace();
     console.log('');
   }
 

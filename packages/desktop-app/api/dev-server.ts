@@ -31,7 +31,7 @@ import { PathManager } from './src/utils/path-manager';
 import {
   clearApiCache,
   clearApiCacheForPaths,
-  clearPublishedAgentsCache,
+  clearDefaultWorkspaceCache,
   clearApiCacheForProviderDirs,
 } from './hmr-cache';
 
@@ -45,7 +45,7 @@ const SERVER_HOST = process.env.SERVER_HOST || '0.0.0.0';
 // Disable container prewarming in HMR mode (no Podman required for API dev)
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 const API_SRC_DIR = path.resolve(__dirname, 'src');
-const PUBLISHED_AGENTS_SRC_DIR = path.resolve(__dirname, '../../published-agents/src');
+const DEFAULT_WORKSPACE_SRC_DIR = path.resolve(__dirname, '../../default-workspace/src');
 // Use PathManager for consistent path resolution
 const userDataPath = PathManager.getUserDataPath();
 console.log('[HMR Dev] userDataPath:', userDataPath);
@@ -220,9 +220,9 @@ async function startDevServer() {
     return;
   }
 
-  // Watch for changes in API src and published-agents
+  // Watch for changes in API src and default-workspace
   const isWindows = process.platform === 'win32';
-  const watcher = chokidar.watch([API_SRC_DIR, PUBLISHED_AGENTS_SRC_DIR], {
+  const watcher = chokidar.watch([API_SRC_DIR, DEFAULT_WORKSPACE_SRC_DIR], {
     ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
     persistent: true,
     // Native file watching is unreliable on Windows; fall back to polling
@@ -236,9 +236,9 @@ async function startDevServer() {
   const pendingChanges = new Set<string>();
 
   watcher.on('change', file => {
-    const isPublishedAgents = file.includes('published-agents/src');
-    const baseDir = isPublishedAgents ? PUBLISHED_AGENTS_SRC_DIR : API_SRC_DIR;
-    const prefix = isPublishedAgents ? 'published-agents/' : '';
+    const isDefaultWorkspace = file.includes('default-workspace/src');
+    const baseDir = isDefaultWorkspace ? DEFAULT_WORKSPACE_SRC_DIR : API_SRC_DIR;
+    const prefix = isDefaultWorkspace ? 'default-workspace/' : '';
     const relative = prefix + path.relative(baseDir, file);
     console.log(`[HMR] 🔄 ${relative}`);
     pendingChanges.add(file.replace(/\\/g, '/'));
@@ -252,7 +252,7 @@ async function startDevServer() {
     }, 100);
   });
 
-  console.log('[HMR Dev] ✅ Ready - edit api/src/* or published-agents/src/* for fast reload');
+  console.log('[HMR Dev] ✅ Ready - edit api/src/* or default-workspace/src/* for fast reload');
 }
 
 async function loadApp(isInitial: boolean = false) {
@@ -274,7 +274,7 @@ async function loadApp(isInitial: boolean = false) {
     // Initialize voice WebSocket
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
-    await reloadRemoteChatServerIfRunning('published agents reload');
+    await reloadRemoteChatServerIfRunning('default-workspace reload');
     await reloadRemoteChatServerIfRunning('services reload');
 
     if (isInitial) {
@@ -525,8 +525,8 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
   }
 }
 
-async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
-  const agentFiles = changedFiles.filter(file => file.includes('published-agents/src'));
+async function reloadDefaultWorkspace(changedFiles: string[]): Promise<boolean> {
+  const agentFiles = changedFiles.filter(file => file.includes('default-workspace/src'));
   if (!agentFiles.length) {
     return false;
   }
@@ -534,17 +534,17 @@ async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
   const startTime = Date.now();
   const skipWarmup = process.env.AGLIT_API_HMR_SKIP_WARMUP !== 'false';
   const relativeFiles = agentFiles.map(file =>
-    path.relative(PUBLISHED_AGENTS_SRC_DIR, file.replace(/\\/g, '/'))
+    path.relative(DEFAULT_WORKSPACE_SRC_DIR, file.replace(/\\/g, '/'))
   );
   console.log(
-    `[HMR] 🔄 Published agents changed (${agentFiles.length}) - rebuilding: ${relativeFiles.join(', ')}`
+    `[HMR] 🔄 default-workspace changed (${agentFiles.length}) - rebuilding: ${relativeFiles.join(', ')}`
   );
 
-  // Rebuild published-agents package first (TypeScript -> dist)
-  const publishedAgentsDir = path.resolve(__dirname, '../../published-agents');
+  // Rebuild default-workspace package first (TypeScript -> dist)
+  const defaultWorkspaceDir = path.resolve(__dirname, '../../default-workspace');
   try {
-    console.log('[HMR] Building @aglit-ai/published-agents...');
-    await execAsync('pnpm run build', { cwd: publishedAgentsDir });
+    console.log('[HMR] Building @aglit-ai/default-workspace...');
+    await execAsync('pnpm run build', { cwd: defaultWorkspaceDir });
     console.log('[HMR] ✅ Build complete');
   } catch (buildError: any) {
     console.error('[HMR] ❌ Build failed:', buildError.stderr || buildError.message);
@@ -555,10 +555,10 @@ async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
     cachedServices.taskScheduler.stop();
   }
 
-  // Clear both published-agents cache AND api/src cache
-  const agentCleared = clearPublishedAgentsCache();
+  // Clear both default-workspace cache AND api/src cache
+  const agentCleared = clearDefaultWorkspaceCache();
   const apiCleared = clearApiCache();
-  console.log(`[HMR] Cleared ${agentCleared} published-agents + ${apiCleared} api modules`);
+  console.log(`[HMR] Cleared ${agentCleared} default-workspace + ${apiCleared} api modules`);
 
   // Clear the resolved agent config cache to ensure fresh configs are loaded
   try {
@@ -582,10 +582,10 @@ async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
     // (prewarm creates new Gemini sessions which burns API quota)
 
     const duration = Date.now() - startTime;
-    console.log(`[HMR] ✅ Published agents reloaded in ${duration}ms`);
+    console.log(`[HMR] ✅ default-workspace reloaded in ${duration}ms`);
     return true;
   } catch (error) {
-    console.error('[HMR] ❌ Published agents reload failed:', error);
+    console.error('[HMR] ❌ default-workspace reload failed:', error);
     return false;
   }
 }
@@ -593,9 +593,9 @@ async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
 async function reloadFromChanges(changedFiles: string[]) {
   const startTime = Date.now();
 
-  // Check for published-agents changes first
-  const publishedAgentsHandled = await reloadPublishedAgents(changedFiles);
-  if (publishedAgentsHandled) {
+  // Check for default-workspace changes first
+  const defaultWorkspaceHandled = await reloadDefaultWorkspace(changedFiles);
+  if (defaultWorkspaceHandled) {
     return;
   }
 

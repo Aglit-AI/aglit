@@ -2,7 +2,7 @@
  * Tool ID and Name Validation
  *
  * Shared validation for tool identifiers following Go-like variable naming rules.
- * Used by desktop-app, public-api, and published-agents packages.
+ * Used by desktop-app, public-api, and default-workspace packages.
  */
 
 // Maximum lengths

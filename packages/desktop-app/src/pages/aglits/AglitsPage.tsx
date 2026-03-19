@@ -2476,7 +2476,7 @@ export function AglitsPage() {
         ''
       ).trim();
       if (!defaultSource) {
-        defaultSource = `package:@aglit-ai/${reference.slug || 'aglit-aglit'}`;
+        defaultSource = `package:@aglit-ai/${reference.slug || 'aglit-workspace'}`;
       } else if (reference.sourceType === 'package' && !defaultSource.startsWith('package:')) {
         defaultSource = `package:${defaultSource}`;
       }

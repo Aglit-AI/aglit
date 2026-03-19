@@ -52,7 +52,7 @@ module.exports = {
   moduleNameMapper: {
     // Map @aglit-ai packages to their TypeScript source so ts-jest can transform them
     '^@aglit-ai/types$': '<rootDir>/packages/types/src/index.ts',
-    '^@aglit-ai/published-agents$': '<rootDir>/packages/published-agents/src/index.ts',
+    '^@aglit-ai/default-workspace$': '<rootDir>/packages/default-workspace/src/index.ts',
     '^@aglit-ai/crypto$': '<rootDir>/packages/crypto/src/index.ts',
     '^@aglit-ai/sdk$': '<rootDir>/packages/sdk/src/index.ts',
     '^@aglit-ai/testing$': '<rootDir>/packages/testing/src/index.ts',

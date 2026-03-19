@@ -200,7 +200,7 @@ function findDeployablePackages() {
     '@aglit-ai/web-app',
     '@aglit-ai/mobile-app',
     '@aglit-ai/public-api',
-    '@aglit-ai/published-agents',
+    '@aglit-ai/default-workspace',
   ]);
 
   dirs.forEach(dir => {

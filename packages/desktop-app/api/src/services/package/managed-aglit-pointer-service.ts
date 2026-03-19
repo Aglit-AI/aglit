@@ -9,7 +9,7 @@ import { resolveRemoteZipPackageRoots } from './remote-workspace-package-cache';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
-const DEFAULT_PACKAGE_SLUG = 'aglit-aglit';
+const DEFAULT_PACKAGE_SLUG = 'default-workspace';
 const SNAPSHOT_CACHE_TTL_MS = 2_000;
 
 type SourceMode = 'manifest' | 'defaults';
@@ -95,7 +95,11 @@ function isPackageManifestExportCandidate(value: unknown): value is Record<strin
 function selectManifestExport(
   moduleExports: Record<string, unknown>
 ): Record<string, unknown> | undefined {
-  const preferredCandidates = [moduleExports.AGLIT_AGLIT_PACKAGE, moduleExports.default];
+  const preferredCandidates = [
+    moduleExports.DEFAULT_WORKSPACE_PACKAGE,
+    moduleExports.AGLIT_AGLIT_PACKAGE,
+    moduleExports.default,
+  ];
   for (const candidate of preferredCandidates) {
     if (isPackageManifestExportCandidate(candidate)) {
       return candidate;

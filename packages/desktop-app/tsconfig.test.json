@@ -27,6 +27,14 @@
       "@aglit-ai/testing/*": ["../testing/src/*"],
       "@aglit-ai/sdk": ["../sdk/src/index"],
       "@aglit-ai/sdk/*": ["../sdk/src/*"],
+      "@aglit-ai/default-workspace": [
+        "../default-workspace/dist/src/index",
+        "../default-workspace/src/index"
+      ],
+      "@aglit-ai/default-workspace/*": [
+        "../default-workspace/dist/src/*",
+        "../default-workspace/src/*"
+      ],
       "@/*": ["src/*"]
     }
   },

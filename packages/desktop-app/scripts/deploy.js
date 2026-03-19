@@ -2276,7 +2276,7 @@ async function runChecks() {
     // Use `pnpm exec` to avoid triggering the types prebuild hook (branding assets).
     run('pnpm --filter @aglit-ai/types exec tsc', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/sdk run build', { cwd: REPO_ROOT });
-    run('pnpm --filter @aglit-ai/published-agents run build', { cwd: REPO_ROOT });
+    run('pnpm --filter @aglit-ai/default-workspace run build', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/crypto run build', { cwd: REPO_ROOT });
     success('Workspace dependency builds completed');
   } catch (err) {

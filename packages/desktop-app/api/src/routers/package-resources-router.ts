@@ -19,7 +19,7 @@ import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
-const DEFAULT_PACKAGE_SLUG = 'aglit-aglit';
+const DEFAULT_PACKAGE_SLUG = 'default-workspace';
 const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
 const AGLIT_COMPANY_DOMAIN = 'aglit.ai';
 const AGLIT_COMPANY_NAME = 'Aglit AI';
@@ -127,7 +127,11 @@ function isPackageManifestExportCandidate(value: unknown): value is Record<strin
 function selectManifestExport(
   moduleExports: Record<string, unknown>
 ): Record<string, unknown> | undefined {
-  const preferredCandidates = [moduleExports.AGLIT_AGLIT_PACKAGE, moduleExports.default];
+  const preferredCandidates = [
+    moduleExports.DEFAULT_WORKSPACE_PACKAGE,
+    moduleExports.AGLIT_AGLIT_PACKAGE,
+    moduleExports.default,
+  ];
   for (const candidate of preferredCandidates) {
     if (isPackageManifestExportCandidate(candidate)) {
       return candidate;
@@ -755,10 +759,10 @@ async function pathExists(targetPath: string): Promise<boolean> {
 
 function getLegacySplitPackageRelativeCandidates(packageBasename: string): string[] {
   switch (packageBasename) {
-    case 'handshake-aglit':
-      return ['joinhandshake-aglit/packages/handshake-aglit'];
-    case 'meridian-aglit':
-      return ['meridian-ai-aglit/packages/meridian-aglit'];
+    case 'handshake-workspace':
+      return ['joinhandshake-workspace/packages/handshake-workspace'];
+    case 'meridian-workspace':
+      return ['meridian-ai-workspace/packages/meridian-workspace'];
     default:
       return [];
   }
@@ -869,17 +873,17 @@ async function resolvePackageRoots(
   }
 
   if (
-    typeof process.env.AGLIT_AGLIT_PACKAGE_PATH === 'string' &&
-    process.env.AGLIT_AGLIT_PACKAGE_PATH.trim().length > 0
+    typeof process.env.AGLIT_WORKSPACE_PACKAGE_PATH === 'string' &&
+    process.env.AGLIT_WORKSPACE_PACKAGE_PATH.trim().length > 0
   ) {
-    candidates.push(process.env.AGLIT_AGLIT_PACKAGE_PATH);
+    candidates.push(process.env.AGLIT_WORKSPACE_PACKAGE_PATH);
   }
 
-  candidates.push(path.join(process.cwd(), 'packages', 'aglit-aglit'));
+  candidates.push(path.join(process.cwd(), 'packages', 'default-workspace'));
 
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const resolvedPackageJson = require.resolve('@aglit-ai/aglit-aglit/package.json', {
+    const resolvedPackageJson = require.resolve('@aglit-ai/default-workspace/package.json', {
       paths: [process.cwd()],
     });
     candidates.push(path.dirname(resolvedPackageJson));
@@ -914,7 +918,7 @@ async function resolvePackageRootsFromPackageSource(
     return null;
   }
 
-  if (packageName === '@aglit-ai/aglit-aglit') {
+  if (packageName === '@aglit-ai/default-workspace') {
     return resolvePackageRoots();
   }
 
@@ -1016,9 +1020,8 @@ function isDiscoverableWorkspaceAglitPackageName(packageName: string): boolean {
   const normalizedPackageName = packageName.trim();
   return (
     normalizedPackageName.startsWith('@aglit-ai/') &&
-    normalizedPackageName.endsWith('-aglit') &&
-    normalizedPackageName !== '@aglit-ai/template-aglit' &&
-    normalizedPackageName !== '@aglit-ai/aglit-aglit'
+    normalizedPackageName.endsWith('-workspace') &&
+    normalizedPackageName !== '@aglit-ai/template-workspace'
   );
 }
 
@@ -5483,7 +5486,7 @@ export function createPackageResourcesRouter(
               success: true,
               available: false,
               reason:
-                'Could not locate @aglit-ai/aglit-aglit package defaults. Build the package or set packagePath.',
+                'Could not locate @aglit-ai/default-workspace package defaults. Build the package or set packagePath.',
             });
             return;
           }
@@ -5841,7 +5844,7 @@ export function createPackageResourcesRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate @aglit-ai/aglit-aglit package defaults. Build the package or provide packagePath.',
+              'Could not locate @aglit-ai/default-workspace package defaults. Build the package or provide packagePath.',
           });
           return;
         }
@@ -6110,7 +6113,7 @@ export function createPackageResourcesRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate @aglit-ai/aglit-aglit package defaults. Build the package or provide packagePath.',
+              'Could not locate @aglit-ai/default-workspace package defaults. Build the package or provide packagePath.',
           });
           return;
         }

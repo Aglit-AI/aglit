@@ -68,20 +68,20 @@ export function clearApiCacheForPaths(paths: string[]): number {
 }
 
 /**
- * Clear require cache for published-agents modules.
- * This includes both the published-agents dist modules AND
- * desktop-app modules that re-export from published-agents.
+ * Clear require cache for default-workspace modules.
+ * This includes both the default-workspace dist modules and
+ * desktop-app modules that re-export from default-workspace.
  */
-export function clearPublishedAgentsCache(): number {
+export function clearDefaultWorkspaceCache(): number {
   const toDelete: string[] = [];
 
   for (const key of Object.keys(require.cache)) {
     const nk = normalizePath(key);
     if (
-      nk.includes('@aglit-ai/published-agents') ||
-      nk.includes('published-agents/dist') ||
-      nk.includes('published-agents/src') ||
-      nk.includes('/packages/published-agents/')
+      nk.includes('@aglit-ai/default-workspace') ||
+      nk.includes('default-workspace/dist') ||
+      nk.includes('default-workspace/src') ||
+      nk.includes('/packages/default-workspace/')
     ) {
       toDelete.push(key);
     }

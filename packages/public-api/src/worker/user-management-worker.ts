@@ -3549,9 +3549,7 @@ app.post('/create-with-oauth', async c => {
       userEmail = facebookEmail;
       userId = facebookId;
       firstName =
-        facebookUserInfo?.first_name ||
-        facebookUserInfo?.name?.trim().split(/\s+/)[0] ||
-        undefined;
+        facebookUserInfo?.first_name || facebookUserInfo?.name?.trim().split(/\s+/)[0] || undefined;
       lastName = facebookUserInfo?.last_name;
       accessToken = tokenResult.accessToken;
       expiresIn = tokenResult.expiresIn;
@@ -4255,9 +4253,12 @@ app.post('/refresh-token', async c => {
     const authService = c.get('authService');
     const userService = c.get('userService');
 
-    let result:
-      | { accessToken: string; refreshToken?: string; expiresIn?: number; scopes?: string[] }
-      | null = null;
+    let result: {
+      accessToken: string;
+      refreshToken?: string;
+      expiresIn?: number;
+      scopes?: string[];
+    } | null = null;
 
     if (authProvider === 'apple') {
       // Apple token refresh requires client secret JWT
@@ -6034,12 +6035,12 @@ app.get('/me/devices', requireAuth, async c => {
 });
 
 /**
- * GET /me/published-agents
+ * GET /me/default-workspace
  * List all published agents for the authenticated user
  *
  * Returns metadata about all agent archives the user has published to the store.
  */
-app.get('/me/published-agents', requireAuth, async c => {
+app.get('/me/default-workspace', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.id) {

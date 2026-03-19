@@ -9,7 +9,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
   it('resolves an imported scoped assistant from primaryAssistantAgentId originalId', () => {
     const reference = {
       id: 'aglref_cf676e1914e9',
-      slug: 'aglit-aglit',
+      slug: 'aglit-workspace',
       displayName: 'Aglit',
       companyId: 'aglit.ai',
       companyName: 'Aglit AI',

@@ -48,19 +48,19 @@ else
   LOG_DIR="$HOME/.config/Aglit AI (Dev)/logs"
 fi
 
-# Ensure published agents are built before starting panes (desktop depends on the package)
+# Ensure default-workspace is built before starting panes (desktop depends on the package)
 cd "$PROJECT_ROOT"
-echo "🔨 Publishing @aglit-ai/published-agents to local store..."
-pnpm --filter @aglit-ai/published-agents run deploy:dev >/tmp/aglit-published-agents-build.log 2>&1 || {
-  echo "❌ Failed to publish published agents. See /tmp/aglit-published-agents-build.log"
-  cat /tmp/aglit-published-agents-build.log
+echo "🔨 Building @aglit-ai/default-workspace defaults..."
+pnpm --filter @aglit-ai/default-workspace run deploy:dev >/tmp/aglit-default-workspace-build.log 2>&1 || {
+  echo "❌ Failed to deploy default-workspace. See /tmp/aglit-default-workspace-build.log"
+  cat /tmp/aglit-default-workspace-build.log
   exit 1
 }
 
 mkdir -p "$LOG_DIR"
 
 # Background watchers removed for faster startup and lower memory usage
-# Run manually if needed: pnpm --filter @aglit-ai/published-agents run dev
+# Run manually if needed: pnpm --filter @aglit-ai/default-workspace run dev
 # Run manually if needed: pnpm --filter @aglit-ai/sdk run dev
 
 # Build SDK XPC binaries for local IPC stability (in parallel for faster startup)
@@ -115,8 +115,8 @@ pkill -9 -f "aglit-ai.*vite" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
 pkill -9 -f "Electron" 2>/dev/null || true
-pkill -9 -f "published-agents.*watch" 2>/dev/null || true
-pkill -9 -f "@aglit-ai/published-agents" 2>/dev/null || true
+pkill -9 -f "default-workspace.*watch" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/default-workspace" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk run dev" 2>/dev/null || true
 

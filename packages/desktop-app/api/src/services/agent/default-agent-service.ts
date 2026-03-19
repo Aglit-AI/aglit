@@ -8,7 +8,7 @@ let lastRootAgentCacheBustAt = 0;
 function maybeBustRootAgentRequireCache(): void {
   // In dev (especially desktop-only flows), root-agent prompt edits can land on disk
   // without a full API module cache clear. Periodically clear relevant require cache
-  // entries so dynamic require picks up the latest published-agents output.
+  // entries so dynamic require picks up the latest default-workspace output.
   if (process.env.NODE_ENV === 'production') {
     return;
   }
@@ -22,8 +22,8 @@ function maybeBustRootAgentRequireCache(): void {
     const normalized = key.replace(/\\/g, '/');
     if (
       normalized.includes('/services/agent/system/root-agent') ||
-      normalized.includes('/packages/published-agents/') ||
-      normalized.includes('/@aglit-ai/published-agents/')
+      normalized.includes('/packages/default-workspace/') ||
+      normalized.includes('/@aglit-ai/default-workspace/')
     ) {
       delete require.cache[key];
     }

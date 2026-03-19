@@ -94,7 +94,7 @@ const createFixturePackage = (options?: {
     path.join(defaultsRoot, 'metadata.json'),
     JSON.stringify(
       {
-        slug: 'fixture-aglit',
+        slug: 'fixture-workspace',
         version: '1.0.0',
         displayName: 'Fixture Aglit',
         companyId: 'aglit.ai',
@@ -285,7 +285,7 @@ const createFixturePackage = (options?: {
   );
   fs.writeFileSync(
     path.join(root, 'package.json'),
-    JSON.stringify({ name: '@aglit-ai/fixture-aglit', version: '1.0.0' }, null, 2),
+    JSON.stringify({ name: '@aglit-ai/fixture-workspace', version: '1.0.0' }, null, 2),
     'utf8'
   );
   return root;
@@ -330,7 +330,7 @@ const initializeGitRepository = (packageRoot: string): void => {
 
 const createBareGitRemoteFromPackage = (packageRoot: string): string => {
   const bareRepoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-pointer-bare-'));
-  const bareRepoPath = path.join(bareRepoRoot, 'fixture-aglit.git');
+  const bareRepoPath = path.join(bareRepoRoot, 'fixture-workspace.git');
   execFileSync('git', ['clone', '--bare', packageRoot, bareRepoPath], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -339,9 +339,9 @@ const createBareGitRemoteFromPackage = (packageRoot: string): string => {
 
 const resolveWorkspaceAglitPackagePath = (): string | null => {
   const candidates = [
-    path.resolve(__dirname, '../../../../../aglit-aglit'),
-    path.resolve(process.cwd(), '../aglit-aglit'),
-    path.resolve(process.cwd(), 'packages/aglit-aglit'),
+    path.resolve(__dirname, '../../../../../aglit-workspace'),
+    path.resolve(process.cwd(), '../aglit-workspace'),
+    path.resolve(process.cwd(), 'packages/aglit-workspace'),
   ];
 
   for (const candidate of candidates) {
@@ -450,7 +450,7 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
-  it('imports workspace aglit-aglit package as a tracked pointer reference', async () => {
+  it('imports workspace aglit-workspace package as a tracked pointer reference', async () => {
     const packagePath = resolveWorkspaceAglitPackagePath();
     expect(packagePath).toBeTruthy();
     if (!packagePath) {
@@ -574,7 +574,7 @@ describe('package-resources router pointer mode', () => {
       importSource: {
         taskId: originalTaskId,
         importedAt: nowIso,
-        sourceUrl: 'package:@aglit-ai/fixture-aglit',
+        sourceUrl: 'package:@aglit-ai/fixture-workspace',
       },
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -921,7 +921,7 @@ describe('package-resources router pointer mode', () => {
 
     await storage.put('package-resources', 'reference:aglref_conflict_a', {
       id: 'aglref_conflict_a',
-      slug: 'aglit-aglit',
+      slug: 'aglit-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
       packageRoot: packagePath,
@@ -945,7 +945,7 @@ describe('package-resources router pointer mode', () => {
     });
     await storage.put('package-resources', 'reference:aglref_conflict_b', {
       id: 'aglref_conflict_b',
-      slug: 'aglit-aglit',
+      slug: 'aglit-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
       packageRoot: packagePath,
@@ -1005,7 +1005,7 @@ describe('package-resources router pointer mode', () => {
 
     await storage.put('package-resources', 'reference:aglref_new', {
       id: 'aglref_new',
-      slug: 'meridian-ai-aglit',
+      slug: 'meridian-ai-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
       packageRoot: packagePath,
@@ -1029,7 +1029,7 @@ describe('package-resources router pointer mode', () => {
     });
     await storage.put('package-resources', 'reference:aglref_old', {
       id: 'aglref_old',
-      slug: 'meridian-aglit',
+      slug: 'meridian-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
       packageRoot: packagePath,
@@ -1089,17 +1089,17 @@ describe('package-resources router pointer mode', () => {
     fs.mkdirSync(workspacePackagesRoot, { recursive: true });
 
     const packagePath = createFixturePackage();
-    const discoveredPackageRoot = path.join(workspacePackagesRoot, 'handshake-aglit');
+    const discoveredPackageRoot = path.join(workspacePackagesRoot, 'handshake-workspace');
     fs.renameSync(packagePath, discoveredPackageRoot);
     fs.writeFileSync(
       path.join(discoveredPackageRoot, 'package.json'),
-      JSON.stringify({ name: '@aglit-ai/handshake-aglit', version: '1.0.0' }, null, 2),
+      JSON.stringify({ name: '@aglit-ai/handshake-workspace', version: '1.0.0' }, null, 2),
       'utf8'
     );
 
     const metadataPath = path.join(discoveredPackageRoot, 'dist', 'defaults', 'metadata.json');
     const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
-    metadata.slug = 'handshake-aglit';
+    metadata.slug = 'handshake-workspace';
     metadata.displayName = 'Joinhandshake';
     metadata.companyId = 'joinhandshake.com';
     metadata.companyName = 'Handshake';
@@ -1118,7 +1118,7 @@ describe('package-resources router pointer mode', () => {
       expect(response.body.references).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            slug: 'handshake-aglit',
+            slug: 'handshake-workspace',
             displayName: 'Joinhandshake',
             sourceType: 'local_path',
             sourcePath: discoveredPackageRoot,
@@ -1161,20 +1161,20 @@ describe('package-resources router pointer mode', () => {
         )
       );
 
-      const standaloneRepoRoot = path.join(workspaceRoot, 'meridian-ai-aglit');
-      const standalonePackageRoot = path.join(standaloneRepoRoot, 'packages', 'meridian-aglit');
+      const standaloneRepoRoot = path.join(workspaceRoot, 'meridian-ai-workspace');
+      const standalonePackageRoot = path.join(standaloneRepoRoot, 'packages', 'meridian-workspace');
       const packagePath = createFixturePackage();
       fs.mkdirSync(path.dirname(standalonePackageRoot), { recursive: true });
       fs.renameSync(packagePath, standalonePackageRoot);
       fs.writeFileSync(
         path.join(standalonePackageRoot, 'package.json'),
-        JSON.stringify({ name: '@aglit-ai/meridian-ai-aglit', version: '1.0.0' }, null, 2),
+        JSON.stringify({ name: '@aglit-ai/meridian-ai-workspace', version: '1.0.0' }, null, 2),
         'utf8'
       );
 
       const metadataPath = path.join(standalonePackageRoot, 'dist', 'defaults', 'metadata.json');
       const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
-      metadata.slug = 'meridian-ai-aglit';
+      metadata.slug = 'meridian-ai-workspace';
       metadata.displayName = 'Meridian';
       metadata.companyId = 'meridian.ai';
       metadata.companyName = 'Longitude Labs';
@@ -1193,13 +1193,19 @@ describe('package-resources router pointer mode', () => {
 
       await storage.put('package-resources', 'reference:aglref_meridian_legacy', {
         id: 'aglref_meridian_legacy',
-        slug: 'meridian-ai-aglit',
+        slug: 'meridian-ai-workspace',
         displayName: 'Meridian',
         sourceType: 'local_path',
-        sourcePath: path.join(workspaceRoot, 'packages', 'meridian-aglit'),
-        sourceReference: path.join(workspaceRoot, 'packages', 'meridian-aglit'),
-        packageRoot: path.join(workspaceRoot, 'packages', 'meridian-aglit'),
-        defaultsRoot: path.join(workspaceRoot, 'packages', 'meridian-aglit', 'dist', 'defaults'),
+        sourcePath: path.join(workspaceRoot, 'packages', 'meridian-workspace'),
+        sourceReference: path.join(workspaceRoot, 'packages', 'meridian-workspace'),
+        packageRoot: path.join(workspaceRoot, 'packages', 'meridian-workspace'),
+        defaultsRoot: path.join(
+          workspaceRoot,
+          'packages',
+          'meridian-workspace',
+          'dist',
+          'defaults'
+        ),
         importPrefix: 'importlegacy_',
         version: '1.0.0',
         source: 'defaults',
@@ -1225,7 +1231,7 @@ describe('package-resources router pointer mode', () => {
         expect.arrayContaining([
           expect.objectContaining({
             id: 'aglref_meridian_legacy',
-            slug: 'meridian-ai-aglit',
+            slug: 'meridian-ai-workspace',
             companyName: 'Longitude Labs',
             companyLogoUrl: 'assets/company-logo.png',
           }),
@@ -1260,7 +1266,7 @@ describe('package-resources router pointer mode', () => {
     const packagePath = createFixturePackage();
     const metadataPath = path.join(packagePath, 'dist', 'defaults', 'metadata.json');
     const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
-    metadata.slug = 'scale-ai-aglit';
+    metadata.slug = 'scale-ai-workspace';
     metadata.displayName = 'Scale AI';
     metadata.companyId = 'scale.com';
     metadata.companyName = 'Scale AI';
@@ -1567,7 +1573,7 @@ describe('package-resources router pointer mode', () => {
               sourceType: 'zip_url',
               source:
                 'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
-              slug: 'meridian-ai-aglit',
+              slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
               idPrefix: 'importserverpkg_',
@@ -1675,7 +1681,7 @@ describe('package-resources router pointer mode', () => {
                 sourceType: 'zip_url',
                 source:
                   'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
-                slug: 'meridian-ai-aglit',
+                slug: 'meridian-ai-workspace',
                 displayName: 'Meridian Package',
                 version: '1.0.0',
                 idPrefix: 'importserverpkgfallback_',
@@ -1764,7 +1770,7 @@ describe('package-resources router pointer mode', () => {
               sourceType: 'zip_url',
               source:
                 'https://app.aglit.ai/api/users/me/aglits/references/aglref_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
-              slug: 'meridian-ai-aglit',
+              slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
               enabled: true,
@@ -2011,8 +2017,8 @@ describe('package-resources router pointer mode', () => {
       scopeType: 'company',
       scopeId: 'aglit.ai',
       sourceType: 'package',
-      source: 'package:@aglit-ai/aglit-aglit',
-      slug: 'aglit-aglit',
+      source: 'package:@aglit-ai/aglit-workspace',
+      slug: 'aglit-workspace',
       displayName: 'Aglit Package Pointer',
       idPrefix: 'importcustompkg_',
     });
@@ -2022,7 +2028,7 @@ describe('package-resources router pointer mode', () => {
     expect(createResponse.body.reference).toEqual(
       expect.objectContaining({
         sourceType: 'package',
-        sourceReference: 'package:@aglit-ai/aglit-aglit',
+        sourceReference: 'package:@aglit-ai/aglit-workspace',
         scopeType: 'company',
         scopeId: 'aglit.ai',
       })
@@ -2081,7 +2087,7 @@ describe('package-resources router pointer mode', () => {
           scopeId: 'aglit.ai',
           sourceType: 'zip_url',
           source: `https://app.aglit.ai/api/users/me/aglits/references/${referenceId}/artifact?scopeType=company&scopeId=aglit.ai`,
-          slug: 'fixture-aglit',
+          slug: 'fixture-workspace',
           displayName: 'Fixture Aglit',
         },
       }),
@@ -2204,8 +2210,8 @@ describe('package-resources router pointer mode', () => {
       scopeType: 'company',
       scopeId: 'aglit.ai',
       sourceType: 'package',
-      source: 'package:@aglit-ai/aglit-aglit',
-      slug: 'aglit-aglit',
+      source: 'package:@aglit-ai/aglit-workspace',
+      slug: 'aglit-workspace',
       displayName: 'Aglit Package Pointer',
       idPrefix: 'importzip_',
     });
@@ -2252,8 +2258,8 @@ describe('package-resources router pointer mode', () => {
                   scopeType: 'company',
                   scopeId: 'aglit.ai',
                   sourceType: 'package',
-                  source: 'package:@aglit-ai/aglit-aglit',
-                  slug: 'aglit-aglit',
+                  source: 'package:@aglit-ai/aglit-workspace',
+                  slug: 'aglit-workspace',
                   displayName: 'Aglit Package Pointer',
                   enabled: true,
                 },
@@ -2317,7 +2323,7 @@ describe('package-resources router pointer mode', () => {
       scopeId: 'aglit.ai',
       sourceType: 'zip_url',
       source: 'https://example.com/downloads/aglit-protected.zip',
-      slug: 'aglit-aglit',
+      slug: 'aglit-workspace',
       displayName: 'Aglit Protected Zip',
       idPrefix: 'importzipsource_',
     });
@@ -2360,7 +2366,7 @@ describe('package-resources router pointer mode', () => {
               scopeId: 'aglit.ai',
               sourceType: 'zip_url',
               source: 'https://example.com/downloads/aglit-protected.zip',
-              slug: 'aglit-aglit',
+              slug: 'aglit-workspace',
               displayName: 'Aglit Protected Zip',
               enabled: true,
             },
@@ -2485,8 +2491,8 @@ describe('package-resources router pointer mode', () => {
               scopeType: 'company',
               scopeId: 'aglit.ai',
               sourceType: 'package',
-              source: 'package:@aglit-ai/aglit-aglit',
-              slug: 'aglit-aglit',
+              source: 'package:@aglit-ai/aglit-workspace',
+              slug: 'aglit-workspace',
               displayName: 'Aglit Package',
               version: '1.0.0',
               idPrefix: 'importserverpkgauto_',
@@ -2542,13 +2548,13 @@ describe('package-resources router pointer mode', () => {
     const nowIso = new Date().toISOString();
     await storage.put('package-resources', 'reference:aglref_internal_local', {
       id: 'aglref_internal_local',
-      slug: 'aglit-aglit',
-      packageName: '@aglit-ai/aglit-aglit',
+      slug: 'aglit-workspace',
+      packageName: '@aglit-ai/aglit-workspace',
       sourceType: 'package',
-      sourceReference: 'package:@aglit-ai/aglit-aglit',
-      sourcePath: path.join(process.cwd(), 'packages', 'aglit-aglit'),
-      packageRoot: path.join(process.cwd(), 'packages', 'aglit-aglit'),
-      defaultsRoot: path.join(process.cwd(), 'packages', 'aglit-aglit', 'dist', 'defaults'),
+      sourceReference: 'package:@aglit-ai/aglit-workspace',
+      sourcePath: path.join(process.cwd(), 'packages', 'aglit-workspace'),
+      packageRoot: path.join(process.cwd(), 'packages', 'aglit-workspace'),
+      defaultsRoot: path.join(process.cwd(), 'packages', 'aglit-workspace', 'dist', 'defaults'),
       source: 'defaults',
       updatePreference: 'latest',
       enabled: true,
@@ -2724,8 +2730,8 @@ describe('package-resources router pointer mode', () => {
       scopeType: 'company',
       scopeId: 'aglit.ai',
       sourceType: 'package',
-      source: 'package:@aglit-ai/aglit-aglit',
-      slug: 'aglit-aglit',
+      source: 'package:@aglit-ai/aglit-workspace',
+      slug: 'aglit-workspace',
       displayName: 'Aglit Package Pointer',
       idPrefix: 'importserveraudit_',
     });

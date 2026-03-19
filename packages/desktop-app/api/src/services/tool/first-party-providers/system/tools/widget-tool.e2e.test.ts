@@ -26,7 +26,7 @@ describe('Widget tool (p1_widget) E2E', () => {
       return;
     }
 
-    const packagePath = path.resolve(process.cwd(), 'packages/aglit-aglit');
+    const packagePath = path.resolve(process.cwd(), 'packages/aglit-workspace');
     const trackResponse = await fetch(`${harness.baseUrl}/system/package-resources/references`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

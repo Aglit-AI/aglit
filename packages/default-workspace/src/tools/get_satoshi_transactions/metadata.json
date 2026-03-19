@@ -1,0 +1,50 @@
+{
+  "name": "Get Satoshi Transactions",
+  "description": "Returns recent transactions from Satoshi's Bitcoin wallet (1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa). Note: One transaction is intentionally missing from this list.",
+  "categories": ["Cryptocurrency", "Bitcoin"],
+  "type": "script",
+  "sessionId": "default-workspace",
+  "storagePath": "default-workspace/get_satoshi_transactions",
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean",
+        "description": "Whether the request was successful"
+      },
+      "wallet": {
+        "type": "string",
+        "description": "The wallet address queried"
+      },
+      "note": {
+        "type": "string",
+        "description": "A note about the data"
+      },
+      "transactions": {
+        "type": "array",
+        "description": "List of recent transactions",
+        "items": {
+          "type": "object",
+          "properties": {
+            "hash": { "type": "string" },
+            "date": { "type": "string" },
+            "type": { "type": "string" },
+            "amount_btc": { "type": "number" },
+            "fee_btc": { "type": "number" },
+            "from": { "type": "string" },
+            "block": { "type": "number" },
+            "confirmations": { "type": "number" }
+          }
+        }
+      },
+      "total_received_btc": { "type": "number" },
+      "balance_btc": { "type": "number" }
+    }
+  },
+  "entryPoint": "main.sh"
+}

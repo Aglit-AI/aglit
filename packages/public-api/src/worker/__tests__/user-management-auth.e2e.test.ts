@@ -2025,8 +2025,8 @@ describe('User management auth routes', () => {
           scopeType: 'company',
           scopeId: 'aglit.ai',
           sourceType: 'package',
-          source: 'package:@aglit-ai/aglit-aglit',
-          slug: 'aglit-aglit',
+          source: 'package:@aglit-ai/aglit-workspace',
+          slug: 'aglit-workspace',
           displayName: 'Aglit Aglit',
         }),
       },
@@ -2068,8 +2068,8 @@ describe('User management auth routes', () => {
           scopeType: 'company',
           scopeId: 'aglit.ai',
           sourceType: 'package',
-          source: 'package:@aglit-ai/aglit-aglit',
-          slug: 'aglit-aglit',
+          source: 'package:@aglit-ai/aglit-workspace',
+          slug: 'aglit-workspace',
           displayName: 'Aglit Aglit',
           idPrefix: 'importcf676e1914_',
           version: '1.0.0',
@@ -2092,8 +2092,8 @@ describe('User management auth routes', () => {
     expect(createPayload.success).toBe(true);
     expect(createPayload.reference?.scopeType).toBe('company');
     expect(createPayload.reference?.scopeId).toBe('aglit.ai');
-    expect(createPayload.reference?.slug).toBe('aglit-aglit');
-    expect(createPayload.reference?.source).toBe('package:@aglit-ai/aglit-aglit');
+    expect(createPayload.reference?.slug).toBe('aglit-workspace');
+    expect(createPayload.reference?.source).toBe('package:@aglit-ai/aglit-workspace');
     expect(createPayload.reference?.id).toBeTruthy();
 
     const listResponse = await app.request(
@@ -2113,7 +2113,9 @@ describe('User management auth routes', () => {
       references?: Array<{ id: string; slug?: string; scopeType?: string; scopeId?: string }>;
     };
     expect(listPayload.success).toBe(true);
-    expect(listPayload.references?.some(reference => reference.slug === 'aglit-aglit')).toBe(true);
+    expect(listPayload.references?.some(reference => reference.slug === 'aglit-workspace')).toBe(
+      true
+    );
   });
 
   it('allows artifact uploads only for admins of the matching scope', async () => {
@@ -2874,8 +2876,8 @@ describe('User management auth routes', () => {
         scopeType: 'company',
         scopeId: 'aglit.ai',
         sourceType: 'package',
-        source: 'package:@aglit-ai/aglit-aglit',
-        slug: 'aglit-aglit',
+        source: 'package:@aglit-ai/aglit-workspace',
+        slug: 'aglit-workspace',
         displayName: 'Aglit Aglit',
         enabled: true,
         ownerUserId: 'google_301',
@@ -3113,7 +3115,7 @@ describe('User management auth routes', () => {
           scopeType: 'company',
           scopeId: 'aglit.ai',
           sourceType: 'package',
-          source: 'package:@aglit-ai/aglit-aglit',
+          source: 'package:@aglit-ai/aglit-workspace',
           slug: 'aglit-audit-pack',
           displayName: 'Aglit Audit Pack',
         }),
@@ -3198,7 +3200,7 @@ describe('User management auth routes', () => {
         scopeType: 'company',
         scopeId: 'aglit.ai',
         sourceType: 'package',
-        source: 'package:@aglit-ai/aglit-aglit',
+        source: 'package:@aglit-ai/aglit-workspace',
         slug: 'aglit-history-guard',
         displayName: 'Aglit History Guard',
         enabled: true,

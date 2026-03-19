@@ -6,7 +6,7 @@ module.exports = {
     '<rootDir>/packages/desktop-app/api/src/**/*.unit.test.ts',
     '<rootDir>/packages/desktop-app/src/**/*.unit.test.ts',
     '<rootDir>/packages/desktop-app/electron/**/*.unit.test.ts',
-    '<rootDir>/packages/published-agents/src/**/*.unit.test.ts',
+    '<rootDir>/packages/default-workspace/src/**/*.unit.test.ts',
     '<rootDir>/packages/chrome-extension/**/*.test.js',
   ],
   transform: {

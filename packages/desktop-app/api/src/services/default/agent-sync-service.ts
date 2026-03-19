@@ -29,7 +29,7 @@ import {
   buildSingleAgentArchive,
   serializeRecord,
   type AgentArchive,
-} from '@aglit-ai/published-agents';
+} from '@aglit-ai/default-workspace';
 
 import { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';

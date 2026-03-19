@@ -6,10 +6,11 @@
 
 import type { AgentConfig } from '@aglit-ai/types';
 import {
+  GIZMO_AGENT,
   MYRA_LINKED_GLOBAL_SKILL_IDS,
   MYRA_PERSONALIZATION_AGENT,
   MYRA_PERSONALIZATION_AGENT_ID,
-} from '@aglit-ai/published-agents';
+} from '@aglit-ai/default-workspace';
 
 export const VOICE_INTENT_CLASSIFIER_AGENT_ID = 'voice-intent-classifier';
 export const VISION_ANALYSIS_AGENT_ID = 'vision-analysis';
@@ -146,6 +147,7 @@ export function getSystemAgents(): AgentConfig[] {
     VOICE_INTENT_CLASSIFIER_AGENT,
     VISION_ANALYSIS_AGENT,
     APPROVAL_INTENT_CLASSIFIER_AGENT,
+    GIZMO_AGENT,
     MYRA_PERSONALIZATION_AGENT,
   ];
 }
