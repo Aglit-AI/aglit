@@ -286,3 +286,6 @@ Desktop.ini
 # Scratch/temp scripts
 tmp-*
 *.tmp-*
+
+# Local accidental root bundle output
+/main.js
