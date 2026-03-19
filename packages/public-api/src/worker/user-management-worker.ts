@@ -93,6 +93,11 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_CLIENT_SECRET: string;
   FACEBOOK_APP_ID?: string;
   FACEBOOK_APP_SECRET?: string;
+  // Dedicated Meta Graph API app credentials for web-tool/API OAuth flows.
+  META_API_FACEBOOK_APP_ID?: string;
+  META_API_FACEBOOK_APP_SECRET?: string;
+  FACEBOOK_API_APP_ID?: string;
+  FACEBOOK_API_APP_SECRET?: string;
   X_CONSUMER_KEY?: string;
   X_CONSUMER_SECRET?: string;
   X_CLIENT_ID?: string;
@@ -2772,6 +2777,40 @@ const isAllowedOauthRedirectUri = (redirectUri: string): boolean => {
   }
 };
 
+const resolveMetaGraphOauthCredentials = (
+  env: Env
+): {
+  appId: string;
+  appSecret: string;
+  source: 'meta_api' | 'facebook_default';
+} | null => {
+  const metaApiAppId = (env.META_API_FACEBOOK_APP_ID || env.FACEBOOK_API_APP_ID || '').trim();
+  const metaApiAppSecret = (
+    env.META_API_FACEBOOK_APP_SECRET ||
+    env.FACEBOOK_API_APP_SECRET ||
+    ''
+  ).trim();
+  if (metaApiAppId && metaApiAppSecret) {
+    return {
+      appId: metaApiAppId,
+      appSecret: metaApiAppSecret,
+      source: 'meta_api',
+    };
+  }
+
+  const defaultAppId = (env.FACEBOOK_APP_ID || '').trim();
+  const defaultAppSecret = (env.FACEBOOK_APP_SECRET || '').trim();
+  if (defaultAppId && defaultAppSecret) {
+    return {
+      appId: defaultAppId,
+      appSecret: defaultAppSecret,
+      source: 'facebook_default',
+    };
+  }
+
+  return null;
+};
+
 const buildSyntheticXEmail = (xId: string): string => `x_${xId}@users.x.aglit.local`;
 
 app.use('*', createDefaultDenyAuthMiddleware(USER_WORKER_PUBLIC_ROUTES, requireAuth));
@@ -3113,25 +3152,36 @@ app.post('/oauth/meta/exchange', async c => {
       );
     }
 
-    const appId = c.env.FACEBOOK_APP_ID?.trim();
-    const appSecret = c.env.FACEBOOK_APP_SECRET?.trim();
-    if (!appId || !appSecret) {
+    const credentials = resolveMetaGraphOauthCredentials(c.env);
+    if (!credentials) {
       return c.json(
         {
           error: 'Service Unavailable',
           message: 'Meta Graph OAuth is not configured',
           reason: 'public_api_facebook_oauth_not_configured',
-          requiredEnv: ['FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+          requiredEnv: [
+            'META_API_FACEBOOK_APP_ID',
+            'META_API_FACEBOOK_APP_SECRET',
+            'FACEBOOK_API_APP_ID',
+            'FACEBOOK_API_APP_SECRET',
+            'FACEBOOK_APP_ID',
+            'FACEBOOK_APP_SECRET',
+          ],
         },
         503
       );
     }
 
+    infoLog('Meta OAuth exchange credential source selected', {
+      source: credentials.source,
+      provider,
+    });
+
     const authService = c.get('authService');
     const result = await authService.exchangeFacebookAuthorizationCode(
       authorizationCode,
-      appId,
-      appSecret,
+      credentials.appId,
+      credentials.appSecret,
       redirectUri
     );
 
