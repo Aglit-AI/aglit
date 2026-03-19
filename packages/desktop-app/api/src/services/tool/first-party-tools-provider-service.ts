@@ -259,10 +259,18 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     });
 
     if (missingTools.length > 0) {
+      const missingMessage = `Missing tool implementations: ${missingTools.join(', ')}`;
+      const shouldFailFast = process.env.AGLIT_STRICT_TOOL_REGISTRATION === '1';
+      if (shouldFailFast) {
+        console.error(`❌ [FirstPartyTools] Schema-defined tools NOT registered:\n  ${missingTools.join('\n  ')}`);
+        throw new Error(missingMessage);
+      }
+
+      // Keep the first-party provider available with the tools that are present.
+      // A single missing/deprecated schema entry should not make all p1_* tools unavailable.
       console.error(
-        `❌ [FirstPartyTools] Schema-defined tools NOT registered:\n  ${missingTools.join('\n  ')}`
+        `⚠️ [FirstPartyTools] ${missingMessage}. Continuing with partial first-party tool registry.`
       );
-      throw new Error(`Missing tool implementations: ${missingTools.join(', ')}`);
     }
 
     console.log(`✅ [FirstPartyTools] All ${this.tools.size} schema tools registered`);

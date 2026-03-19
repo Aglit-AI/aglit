@@ -5703,11 +5703,18 @@ export function createPackageResourcesRouter(
             /expired google access token/i.test(message) ||
             /active oauth session/i.test(message) ||
             /sign in to sync server packages/i.test(message);
+          const transientNetworkError =
+            /fetch failed/i.test(message) ||
+            /enotfound/i.test(message) ||
+            /econnrefused/i.test(message) ||
+            /etimedout/i.test(message) ||
+            /network/i.test(message);
 
-          res.status(authError ? 200 : 400).json({
+          res.status(authError || transientNetworkError ? 200 : 400).json({
             success: false,
             error: message,
             ...(authError ? { needsAuthentication: true } : {}),
+            ...(transientNetworkError ? { transientFailure: true } : {}),
           });
         }
       },
