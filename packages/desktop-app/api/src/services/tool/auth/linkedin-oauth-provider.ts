@@ -64,12 +64,12 @@ const resolveFromEnvAndDotenv = (...keys: string[]): string => {
 };
 
 const resolveServerPort = (): string =>
-  String(resolveFromEnvAndDotenv('SERVER_PORT', 'PORT') || '49217').trim() || '49217';
+  String(resolveFromEnvAndDotenv('SERVER_PORT', 'PORT') || '49117').trim() || '49117';
 
 const resolveRedirectUri = (): string =>
   (
     resolveFromEnvAndDotenv('AGLIT_LINKEDIN_REDIRECT_URI', 'LINKEDIN_REDIRECT_URI') ||
-    `http://localhost:${resolveServerPort()}/user/oauth/linkedin/callback`
+    `http://127.0.0.1:${resolveServerPort()}/user/oauth/linkedin/callback`
   ).trim();
 
 const resolveScopes = (): string[] => {

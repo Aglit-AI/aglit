@@ -74,12 +74,12 @@ const resolveFromEnvAndDotenv = (...keys: string[]): string => {
 };
 
 const resolveServerPort = (): string =>
-  String(resolveFromEnvAndDotenv('SERVER_PORT', 'PORT') || '49217').trim() || '49217';
+  String(resolveFromEnvAndDotenv('SERVER_PORT', 'PORT') || '49117').trim() || '49117';
 
 const resolveRedirectUri = (): string =>
   (
     resolveFromEnvAndDotenv('AGLIT_FACEBOOK_REDIRECT_URI') ||
-    `http://localhost:${resolveServerPort()}/user/oauth/facebook/callback`
+    `http://127.0.0.1:${resolveServerPort()}/user/oauth/facebook/callback`
   ).trim();
 
 const resolveScopes = (): string[] => {
