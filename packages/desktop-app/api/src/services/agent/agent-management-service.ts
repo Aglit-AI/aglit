@@ -120,7 +120,7 @@ const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
 const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
-const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>(['p1_code' as ToolId]);
+const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
 const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'wait',
   'wait_for_message',
@@ -141,16 +141,6 @@ const LOCAL_CODING_PROVIDER_LABELS: Record<LocalCodingProvider, string> = {
   codex: 'Codex CLI',
   claude: 'Claude Code CLI',
   gemini: 'Gemini CLI',
-};
-const LOCAL_CODING_PROVIDER_ACTION_LABELS: Record<LocalCodingProvider, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
-  gemini: 'Gemini',
-};
-const LOCAL_CODING_PROVIDER_APP_ICONS: Record<LocalCodingProvider, string> = {
-  codex: '/chat-gpt.png',
-  claude: '/claude.png',
-  gemini: '/gemini.png',
 };
 const LOCAL_DEV_POTATO_WEBSITE_PROMPT_VARIANTS = [
   'Use {provider} to create a website about potatoes in a fresh local project folder, build a polished homepage with a hero section and potato fact cards, then launch the local dev server, open localhost in a browser, and keep it running so I can preview it.',
@@ -253,14 +243,6 @@ const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | 
   } catch {
     return null;
   }
-};
-
-const normalizeLocalCodingProvider = (value: unknown): LocalCodingProvider | null => {
-  const normalized = normalizeOptionalString(value)?.toLowerCase();
-  if (normalized === 'codex' || normalized === 'claude' || normalized === 'gemini') {
-    return normalized;
-  }
-  return null;
 };
 
 type ToolActionPresentationOverride = {
@@ -523,35 +505,11 @@ const getGenericActionPresentation = (
   return getActionPresentationFromInputSchema(inputSchema, args, platform);
 };
 
-const getCodeActionPresentation = (
-  args: Record<string, any>
-): ToolActionPresentationOverride | null => {
-  const action = normalizeOptionalString(args.action)?.toLowerCase();
-  if (action && action !== 'launch' && action !== 'run' && action !== 'start') {
-    return null;
-  }
-
-  const provider = normalizeLocalCodingProvider(args.provider);
-  const providerLabel = provider ? LOCAL_CODING_PROVIDER_ACTION_LABELS[provider] : null;
-  const appIcon = provider ? LOCAL_CODING_PROVIDER_APP_ICONS[provider] : undefined;
-
-  return {
-    displayName: 'Code',
-    resolvedToolId: 'p1_code',
-    actionLabel: providerLabel ? `Launch ${providerLabel} CLI` : 'Launch CLI',
-    ...(provider ? { appId: provider } : {}),
-    ...(appIcon ? { appIcon } : {}),
-  };
-};
-
 const getSchemaActionPresentation = (
   toolName: string,
   args: Record<string, any>,
   platform: NodeJS.Platform
 ): ToolActionPresentationOverride | null => {
-  if (toolName === 'p1_code') {
-    return getCodeActionPresentation(args);
-  }
   if (toolName === 'p1_office') {
     return getOfficeAppActionPresentation(args, platform);
   }

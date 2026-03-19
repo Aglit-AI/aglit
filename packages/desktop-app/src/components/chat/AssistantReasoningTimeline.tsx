@@ -646,7 +646,7 @@ export const AssistantReasoningTimeline = memo(
     if (rows.length === 0) {
       return (
         <div ref={setRefs} className={containerClassName}>
-          <div className="rounded-xl border border-slate-800/60 bg-slate-900/60 px-6 py-4 text-sm text-slate-300">
+          <div className="rounded-[18px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.44),rgba(2,6,23,0.42))] px-6 py-4 text-sm text-slate-200 shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-[18px]">
             No reasoning steps were captured for this session.
           </div>
         </div>
@@ -655,7 +655,8 @@ export const AssistantReasoningTimeline = memo(
 
     return (
       <div ref={setRefs} className={containerClassName}>
-        <div className="relative pl-4 sm:pl-5">
+        <div className="relative rounded-[18px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.34),rgba(2,6,23,0.34))] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[14px] sm:px-2.5 sm:py-2.5">
+          <div className="relative pl-4 sm:pl-5">
           {rows.map(row => {
             const isMessage = row.kind === 'message';
             const isFinalRow = isMessage ? row.isFinal : false;
@@ -668,11 +669,11 @@ export const AssistantReasoningTimeline = memo(
                       className={`h-2.5 w-2.5 rounded-full border-2 ${
                         isMessage && isFinalRow
                           ? 'border-emerald-400 bg-emerald-300'
-                          : 'border-sky-400 bg-slate-900'
+                          : 'border-sky-300/80 bg-slate-950/70'
                       }`}
                     />
                   </span>
-                  <div className="ml-6 flex flex-col gap-2 text-sm text-slate-100">
+                  <div className="ml-6 rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-sm text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px]">
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <MarkdownRenderer
@@ -721,6 +722,7 @@ export const AssistantReasoningTimeline = memo(
               />
             );
           })}
+          </div>
         </div>
       </div>
     );

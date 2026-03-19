@@ -77,8 +77,8 @@ const LazyPreview = ({
 
   return (
     <div ref={containerRef} className="w-full" style={{ minHeight }}>
-      <div className="h-full w-full rounded-xl border border-slate-800/50 bg-slate-900/40">
-        <div className="h-full w-full animate-pulse rounded-xl bg-slate-800/30" />
+      <div className="h-full w-full rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.34),rgba(2,6,23,0.28))] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px]">
+        <div className="h-full w-full animate-pulse rounded-[14px] bg-white/[0.04]" />
       </div>
     </div>
   );
@@ -121,7 +121,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 p-3">
+      <div className="w-full rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.4),rgba(2,6,23,0.35))] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[14px]">
         <FormattedToolRequestAndResponse
           execution={row.tool}
           showResponse={true}
@@ -129,14 +129,14 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
           resolveStreamById={resolveStreamById}
         />
         {canOpenStream && (
-          <div className="mt-2 border-t border-slate-700/40 pt-2">
+          <div className="mt-2 border-t border-white/10 pt-2">
             <button
               type="button"
               onClick={e => {
                 e.stopPropagation();
                 onStreamPreviewClick?.(row.streamId!, row.frameTimestamp);
               }}
-              className="flex items-center gap-1.5 text-xs text-sky-400 transition-colors hover:text-sky-300"
+              className="flex items-center gap-1.5 text-xs text-sky-300 transition-colors hover:text-sky-200"
             >
               <ExternalLink size={12} />
               View live stream
@@ -147,16 +147,16 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     </LazyPreview>
   ) : canOpenStream ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 p-3">
-        <div className="py-2 text-center text-xs text-slate-400">{row.toolDisplayName}</div>
-        <div className="mt-2 border-t border-slate-700/40 pt-2">
+      <div className="w-full rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.4),rgba(2,6,23,0.35))] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[14px]">
+        <div className="py-2 text-center text-xs text-slate-300">{row.toolDisplayName}</div>
+        <div className="mt-2 border-t border-white/10 pt-2">
           <button
             type="button"
             onClick={e => {
               e.stopPropagation();
               onStreamPreviewClick?.(row.streamId!, row.frameTimestamp);
             }}
-            className="flex items-center gap-1.5 text-xs text-sky-400 transition-colors hover:text-sky-300"
+            className="flex items-center gap-1.5 text-xs text-sky-300 transition-colors hover:text-sky-200"
           >
             <ExternalLink size={12} />
             View live stream
@@ -170,16 +170,16 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     ? 'border-red-400 bg-red-400/20'
     : row.timedOut
       ? 'border-amber-400 bg-amber-400/20'
-      : 'border-sky-400 bg-slate-900';
+      : 'border-sky-300/80 bg-slate-950/70';
 
   return (
     <div className="relative pb-6 pl-1 last:pb-2 sm:pl-1.5">
       <span className="pointer-events-none absolute left-0 top-3 inline-flex h-4 w-4 -translate-y-1/2 items-center justify-center">
         <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
       </span>
-      <div className="ml-6 flex flex-col gap-1.5 text-[11px] sm:text-xs text-slate-300">
+      <div className="ml-6 rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-[11px] text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px] sm:text-xs">
         <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 text-[11px] sm:text-xs leading-relaxed text-slate-400 italic">
+          <p className="min-w-0 flex-1 text-[11px] italic leading-relaxed text-slate-300 sm:text-xs">
             {row.text}
           </p>
           <span className="shrink-0 text-right text-[8px] text-slate-500 leading-tight">

@@ -48,7 +48,7 @@ export type RegisteredTool = ProviderTool & {
 
 @singleton()
 export class FirstPartyToolsProviderService implements ToolProviderAdapter {
-  private static readonly DISABLED_FIRST_PARTY_TOOL_IDS = new Set<string>(['p1_code']);
+  private static readonly DISABLED_FIRST_PARTY_TOOL_IDS = new Set<string>();
   private initialized = false;
   private initializing: Promise<void> | null = null;
   private tools = new Map<string, RegisteredTool>();
