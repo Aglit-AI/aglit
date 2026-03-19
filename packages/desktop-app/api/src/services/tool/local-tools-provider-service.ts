@@ -2874,6 +2874,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       // Keep tokens write-only in env and never emit them in tool output.
       setIfMissing('LINKEDIN_ACCESS_TOKEN', oauth.accessToken);
       setIfMissing('AGLIT_LINKEDIN_ACCESS_TOKEN', oauth.accessToken);
+      return;
+    }
+
+    if (oauth.providerId === 'microsoft') {
+      // Keep tokens write-only in env and never emit them in tool output.
+      setIfMissing('MICROSOFT_GRAPH_ACCESS_TOKEN', oauth.accessToken);
+      setIfMissing('M365_GRAPH_ACCESS_TOKEN', oauth.accessToken);
+      setIfMissing('MS_GRAPH_ACCESS_TOKEN', oauth.accessToken);
     }
   }
 

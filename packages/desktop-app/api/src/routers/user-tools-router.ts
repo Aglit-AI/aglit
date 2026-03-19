@@ -7,6 +7,7 @@ import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
 import { FacebookOAuthProvider } from '../services/tool/auth/facebook-oauth-provider';
 import { LinkedInOAuthProvider } from '../services/tool/auth/linkedin-oauth-provider';
+import { MicrosoftOAuthProvider } from '../services/tool/auth/microsoft-oauth-provider';
 import { ToolMetricsService } from '../services/tool/tool-metrics-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import {
@@ -32,9 +33,14 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       deps.oauthManager.registerProvider(new FacebookOAuthProvider());
     }
     if (deps.oauthManager.getProvider('linkedin')) {
+      // already registered
+    } else {
+      deps.oauthManager.registerProvider(new LinkedInOAuthProvider());
+    }
+    if (deps.oauthManager.getProvider('microsoft')) {
       return;
     }
-    deps.oauthManager.registerProvider(new LinkedInOAuthProvider());
+    deps.oauthManager.registerProvider(new MicrosoftOAuthProvider());
   };
 
   // Initialize services
@@ -389,6 +395,18 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         requiredEnv: ['AGLIT_LINKEDIN_CLIENT_ID', 'AGLIT_LINKEDIN_CLIENT_SECRET'],
       };
     }
+    if (
+      providerId === 'microsoft' &&
+      /missing client id|missing client secret|not configured|provider microsoft not found/i.test(
+        message || ''
+      )
+    ) {
+      return {
+        reason: 'microsoft_oauth_provider_not_configured',
+        hint: 'Set AGLIT_MICROSOFT_CLIENT_ID and AGLIT_MICROSOFT_CLIENT_SECRET in desktop API env, then retry OAuth.',
+        requiredEnv: ['AGLIT_MICROSOFT_CLIENT_ID', 'AGLIT_MICROSOFT_CLIENT_SECRET'],
+      };
+    }
     return undefined;
   };
 
@@ -502,7 +520,8 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       console.error('OAuth callback error:', callbackError);
       const message =
         callbackError instanceof Error ? callbackError.message : String(callbackError);
-      const setupHint = getOauthSetupHint('facebook', message);
+      const callbackProviderId = String(req.params?.providerId || '').trim();
+      const setupHint = getOauthSetupHint(callbackProviderId, message);
       const acceptsHtml = String(req.headers?.accept || '')
         .toLowerCase()
         .includes('text/html');
