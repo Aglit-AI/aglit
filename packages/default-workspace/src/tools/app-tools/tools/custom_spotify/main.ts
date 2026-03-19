@@ -537,12 +537,58 @@ type LocalSpotifyFileEntry = {
   size: number;
 };
 
-const getSpotifyLocalBaseDir = (): string =>
-  process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Application Support', 'Spotify')
+const resolveHostHomeDir = (): string => {
+  const origHome = process.env.ORIG_HOME;
+  if (typeof origHome === 'string' && origHome.trim().length > 0) {
+    const expanded = origHome.trim().replace(/^~(?=$|\/)/, os.homedir());
+    if (path.isAbsolute(expanded)) {
+      return expanded;
+    }
+  }
+
+  // Prefer system user info so session-scoped HOME overrides do not break local app data lookups.
+  try {
+    const userInfoHome = os.userInfo().homedir;
+    if (typeof userInfoHome === 'string' && userInfoHome.trim().length > 0) {
+      return userInfoHome.trim();
+    }
+  } catch {
+    // Fall through to env/home fallback.
+  }
+
+  const envHome = process.env.HOME;
+  if (typeof envHome === 'string' && envHome.trim().length > 0) {
+    const expanded = envHome.trim().replace(/^~(?=$|\/)/, os.homedir());
+    if (path.isAbsolute(expanded)) {
+      return expanded;
+    }
+  }
+
+  try {
+    const homedirValue = os.homedir();
+    if (typeof homedirValue === 'string' && homedirValue.trim().length > 0) {
+      return homedirValue.trim();
+    }
+  } catch {
+    // Fall through to cwd fallback.
+  }
+
+  const cwd = process.cwd();
+  if (typeof cwd === 'string' && cwd.trim().length > 0) {
+    return cwd.trim();
+  }
+
+  return '.';
+};
+
+const getSpotifyLocalBaseDir = (): string => {
+  const hostHomeDir = resolveHostHomeDir();
+  return process.platform === 'darwin'
+    ? path.join(hostHomeDir, 'Library', 'Application Support', 'Spotify')
     : process.platform === 'win32'
-      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Spotify')
-      : path.join(os.homedir(), '.config', 'spotify');
+      ? path.join(process.env.APPDATA || path.join(hostHomeDir, 'AppData', 'Roaming'), 'Spotify')
+      : path.join(hostHomeDir, '.config', 'spotify');
+};
 
 const gatherSpotifyLocalFiles = (): {
   sortedFiles: LocalSpotifyFileEntry[];
