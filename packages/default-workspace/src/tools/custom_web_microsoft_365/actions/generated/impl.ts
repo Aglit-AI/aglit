@@ -167,12 +167,17 @@ class MicrosoftAuthExperience {
 class Microsoft365WorkspaceTool {
   private readonly runtime = { runTool, sleep, unwrapToolResult };
   private readonly authExperience = new MicrosoftAuthExperience();
-  private target = resolveTargetFromInput(this.context.input);
-  private readonly waitMs = parseWaitMs(this.context.input, 1_000, 10_000);
-  private readonly navOverrides = resolveNavigationOverrides(this.context.input);
-  private readonly reasonPrefix = `${this.context.toolId}:${this.context.action}`;
+  private target: ReturnType<typeof resolveTargetFromInput>;
+  private readonly waitMs: number;
+  private readonly navOverrides: ReturnType<typeof resolveNavigationOverrides>;
+  private readonly reasonPrefix: string;
 
-  constructor(private readonly context: GeneratedActionContext) {}
+  constructor(private readonly context: GeneratedActionContext) {
+    this.target = resolveTargetFromInput(context.input);
+    this.waitMs = parseWaitMs(context.input, 1_000, 10_000);
+    this.navOverrides = resolveNavigationOverrides(context.input);
+    this.reasonPrefix = `${context.toolId}:${context.action}`;
+  }
 
   async run(): Promise<GeneratedActionResult> {
     if (this.context.action === 'microsoft_login_assist') {
