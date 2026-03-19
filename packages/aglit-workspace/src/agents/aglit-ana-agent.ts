@@ -25,9 +25,9 @@ export const AGLIT_ANA_AGENT: AgentConfig = {
   name: 'Ana',
   version: 1,
   shortDescription:
-    'Google Sheets-first data analyst for spreadsheet automation, SQL workflows, and BI reporting across Google Workspace, Microsoft 365, and Tableau.',
+    'Data analyst for SQL workflows, Microsoft 365 analytics, Tableau connectors, and cross-workspace reporting.',
   description:
-    'Use this agent for analytics execution, data connector setup, SQL analysis, and reporting workflows across Office/Google tools and Tableau.',
+    'Use this agent for analytics execution, data connector setup, SQL analysis, and reporting workflows across Microsoft 365, Google Workspace, and Tableau.',
   categories: ['Aglit', 'Data', 'Analytics'],
   toolIds: ANA_TOOL_IDS,
   startDirectory: '~/Projects/aglit-ai',

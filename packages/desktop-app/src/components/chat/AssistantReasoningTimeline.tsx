@@ -197,11 +197,11 @@ const dedupeFallbackTools = (tools: ToolExecutionRecord[]): ToolExecutionRecord[
       return;
     }
     const key =
-      (typeof tool.id === 'string' && tool.id.trim().length > 0
+      typeof tool.id === 'string' && tool.id.trim().length > 0
         ? `id:${tool.id.trim()}`
         : typeof tool.toolUseId === 'string' && tool.toolUseId.trim().length > 0
           ? `toolUseId:${tool.toolUseId.trim()}`
-          : `${tool.toolName ?? 'tool'}:${resolveToolTimelineTimestamp(tool)}:${index}`) ?? '';
+          : `${tool.toolName ?? 'tool'}:${resolveToolTimelineTimestamp(tool)}:${index}`;
     if (seen.has(key)) {
       return;
     }

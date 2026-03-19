@@ -36,9 +36,10 @@ export const AGLIT_GIZMO_AGENT: AgentConfig = {
   name: 'Gizmo',
   version: 1,
   hidden: false,
-  shortDescription: 'General software engineering and desktop/browser tool creation agent.',
+  shortDescription:
+    'General software engineering, tool creation, and Google Workspace automation agent.',
   description:
-    'Use this agent for general software engineering, desktop automation, and browser/custom tool implementation.',
+    'Use this agent for software engineering, desktop automation, browser/custom tool implementation, and Google Workspace automation flows.',
   categories: ['Aglit', 'Engineering', 'Development'],
   toolIds: GIZMO_TOOL_IDS,
   startDirectory: '~/Projects/aglit-ai',
