@@ -22,6 +22,7 @@ $defs:
           required:
             - filePath
             - mediaType
+            - originalPhotoFilePath
           properties:
             filePath:
               type: string
@@ -50,6 +51,7 @@ $defs:
               type: string
             originalPhotoFilePath:
               type: string
+              description: Required for photo-derived backgrounds; must be the exact source photo path.
   P1SystemUpdateHomeBackgroundOutput:
     type: object
     properties:

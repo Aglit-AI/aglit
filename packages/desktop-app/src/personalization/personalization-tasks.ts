@@ -1,8 +1,10 @@
 import { executeTool } from '../hooks/useToolsAPI';
 
 export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
-export const PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY = 'personalization-refresh';
-export const DAILY_GLINT_SYSTEM_TASK_KEY = 'personalization-daily-glint';
+export const MYRA_PERSONALIZATION_REFRESH_TASK_ID = 'myra-personalization-refresh-on-demand';
+export const MYRA_DAILY_GLINT_TASK_ID = 'myra-daily-glint-scheduled';
+export const PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY = MYRA_PERSONALIZATION_REFRESH_TASK_ID;
+export const DAILY_GLINT_SYSTEM_TASK_KEY = MYRA_DAILY_GLINT_TASK_ID;
 
 type RunPersonalizationRefreshOptions = {
   agentId: string;
@@ -22,6 +24,8 @@ type TaskRecord = {
   updatedAt?: string;
   isSystemTask?: boolean;
   systemTaskKey?: string;
+  managedSource?: Record<string, unknown>;
+  managedSourceUrl?: string;
   status?: string;
   trigger?: Array<{
     type?: string;
@@ -41,6 +45,15 @@ const REFRESH_TASK_DESCRIPTION = 'Generate wow-worthy personalized art backgroun
 const DAILY_GLINT_TASK_NAME = 'Daily Glint';
 const DAILY_GLINT_TASK_DESCRIPTION =
   'Run Myra once a day in Autopilot mode to refresh personalized backgrounds and music.';
+const MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE = `Refresh Glint run contract (strict):
+
+- Follow Myra's system prompt as the primary source of behavior and safety rules.
+- Complete one full run in this session: save exactly 5 backgrounds total (4 images + 1 video) and exactly 2 songs.
+- Save outputs immediately with p1_system actions: update_home_background and update_home_music.
+- Every photo-derived background save must include items[].originalPhotoFilePath with the exact source photo path.
+- Final response must include concise proof counts and short publish follow-up suggestions.
+- Do not auto-publish unless explicitly requested by the user.
+`;
 const PREVIOUS_PERSONALIZATION_REFRESH_KINDS = ['background', 'music', 'tasks'] as const;
 let ensureGlintTasksPromise: Promise<{
   refreshTaskId: string;
@@ -89,64 +102,30 @@ export const buildDailySixAmTrigger = (
 
 export const removeTimeTriggers = (task: Pick<TaskRecord, 'trigger'>) => getNonTimeTriggers(task);
 
-const buildPersonalizationRefreshPrompt = (): string =>
-  `Refresh Glint execution contract (strict, this run overrides normal heuristics):
-
-Goal:
-- Save exactly 5 new backgrounds and exactly 3 new music tracks.
-- Save each finalized artifact immediately (no batch wait).
-
-Step-by-step process (required):
-1. Make a todo checklist. Then run these in parallel: Spotify liked songs/playlists, YouTube watch history, browser history, 5 random safe photos, weather, and headlines from Fox, CNN, and Reuters.
-2. Use that data to create 1 sung flash-briefing song in the current format: greeting + date + weather + top headlines, personalized from Spotify/YouTube/history.
-3. Generate 5 image candidates and review all 5 for quality, safety, and style fit.
-4. If fewer than 3 are high quality, keep generating replacements until at least 3 are high quality.
-5. In parallel, run 2 ChatGPT image generations in different Myra styles and 1 Grok animated generation. For Grok, ask it to restyle + animate in one pass using one Myra style (for example: Van Gogh-inspired, Picasso/cubist, anime-inspired). Keep people and main subjects clearly recognizable while adapting color, texture, and composition to the style. Randomly pick from the best-fit styles for that image. Prefer Grok for animation and when quality is equal.
-
-Execution requirements:
-- Never call a custom_web_* tool without an explicit action argument.
-- For custom_web_chatgpt/custom_web_suno/custom_web_grok, if a call returns not_logged_in or shows an account chooser, immediately run login_with_google and select the first available Google account (primary/default email) before retrying generation.
-- For custom_web_grok action="imagine", always attach at least one file via fileAssetPaths. For video, use either a strong source photo or a styled image from this run, but make the prompt match the actual attached input.
-- For Grok media generation, use action="imagine" (not send_message).
-
-Minimal context only:
-- At most one p1_photos call (prefer action="get_recent_photos", limit <= 8) to get concrete source file paths.
-- At most one compact memory read pass for taste hints, viewing youtube history, spotify play history, browser history, etc. Prefer the current agent's memory tools first, and also check p1_agent action="view_other_agent_memories" with agentId="root-agent" for extra personalization tips when useful.
-- After that, immediately run provider readiness checks in parallel via p1_system execute_tools.
-
-Background contract:
-- Save 5 backgrounds via p1_system action="update_home_background" with items[].filePath + items[].mediaType.
-- At least 4 saved backgrounds must be images (mediaType="image") from downloadable generated outputs.
-- Personalization is mandatory: use concrete user photo file paths from the single photos call as source material for image generation/editing.
-- At least 3 saved image backgrounds must be clearly grounded in those user photos while preserving recognizable people/subjects.
-- For any saved background derived from a personal photo, include items[].originalPhotoFilePath in update_home_background and set it to the exact source photo path used.
-- Sensitive-photo exclusion is strict: never use funeral/memorial/gravesite/casket imagery, medical/hospital scenes, nudity/sexual content, private documents, or any clearly intimate/private album content.
-- If a candidate photo appears sensitive or ambiguous after inspection, skip it and choose another source photo.
-- Never use hidden/locked/private-album photos unless the user explicitly asks for them in this run.
-- First image-generation wave must run in parallel: 2 ChatGPT image generations + 1 Grok animated generation in a selected Myra style.
-- For ChatGPT image calls, the prompt must explicitly say "Create a new image ..." (or "Create a new image using the attached photo as reference ..."). Do not use "edit/retouch/modify this image" phrasing, which can trigger weak editor-style outputs.
-- At least 1 saved background must be a true video (mediaType="video") from a downloadable video file.
-- For video generation, call custom_web_grok action="imagine" with a real personal source image or a styled image from this run attached via fileAssetPaths, but never describe the input as "already-styled" unless that is literally true.
-- The Grok video prompt must ask Grok to stylize and animate the attached image in one pass using one Myra style (for example: Van Gogh-inspired or Picasso/cubist), chosen randomly from styles that fit the image, while keeping people/main subjects recognizable.
-- If one provider fails, immediately try the next provider/tool; do not loop on one failing path.
-
-Music contract:
-- Save 3 tracks via p1_system action="update_home_music".
-- Each saved track must include a real local audio filePath, title, and prompt.
-- Prefer custom_web_suno send_message with download enabled; if blocked, use another available music-capable provider.
-- The first saved Suno track must be a sung flash briefing, not an instrumental. It should greet the user by name, say "Hi <name>, this is your briefing for <date>", and reference current top news in the lyrics. You should look up from popular news sources like CNN, NYT, WSJ, etc.
-- The second saved Suno track must be a sung personalized song grounded in the user's tastes/history, not a generic filler prompt. You should look up from the user's liked songs and Spotify playlists and Youtube history.
-- Do not use a throwaway readiness/preflight music prompt. If Suno is used during the music slice, the prompt must already be one of the required final tracks.
-
-Quality + completion:
-- Do not finish until 5 backgrounds + 3 music items are successfully saved.
-- Final response must include concise proof counts and which tools produced each saved asset.
-
-CRITICAL: After you finish generating, close the browser tab for each of the tool/actions.
-`;
+const buildPersonalizationRefreshPrompt = (): string => MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE;
 
 const normalizeSystemTaskKey = (value: string | undefined): string =>
   value?.trim().toLowerCase() ?? '';
+
+const isManagedTask = (task: TaskRecord): boolean =>
+  Boolean(task?.managedSource) ||
+  (typeof task?.managedSourceUrl === 'string' && task.managedSourceUrl.trim().length > 0) ||
+  /^import[a-z0-9]+_/i.test(task?.id ?? '');
+
+const isManagedTaskMutationError = (message: string | undefined): boolean => {
+  const normalized = String(message ?? '').toLowerCase();
+  return (
+    normalized.includes('managed by an aglit pointer reference') &&
+    (normalized.includes('cannot be deleted locally') ||
+      normalized.includes('is read-only') ||
+      normalized.includes('cannot be updated locally'))
+  );
+};
+
+const isTaskNotFoundError = (message: string | undefined): boolean =>
+  String(message ?? '')
+    .toLowerCase()
+    .includes('task not found');
 
 const hasCategory = (task: TaskRecord, category: string): boolean =>
   Array.isArray(task.categories) &&
@@ -231,7 +210,7 @@ const sortTasksByRecency = (left: TaskRecord, right: TaskRecord) => {
 
 async function deletePreviousRefreshTasks(tasks: TaskRecord[]): Promise<void> {
   for (const task of tasks) {
-    if (!task.id || !isPreviousRefreshTask(task)) {
+    if (!task.id || !isPreviousRefreshTask(task) || isManagedTask(task)) {
       continue;
     }
 
@@ -245,6 +224,9 @@ async function deletePreviousRefreshTasks(tasks: TaskRecord[]): Promise<void> {
     });
 
     if (!deleteResult.success) {
+      if (isManagedTaskMutationError(deleteResult.error)) {
+        continue;
+      }
       throw new Error(
         deleteResult.error || `Failed to delete previous personalization refresh task ${task.id}.`
       );
@@ -270,6 +252,9 @@ async function keepLatestTaskAndDeleteDuplicates(
   const duplicates = sorted.slice(1);
 
   for (const task of duplicates) {
+    if (isManagedTask(task)) {
+      continue;
+    }
     const deleteResult = await executeTool({
       toolName: 'p1_task',
       args: {
@@ -280,6 +265,9 @@ async function keepLatestTaskAndDeleteDuplicates(
     });
 
     if (!deleteResult.success) {
+      if (isManagedTaskMutationError(deleteResult.error)) {
+        continue;
+      }
       throw new Error(deleteResult.error || `${options.dedupeErrorPrefix} ${task.id}.`);
     }
   }
@@ -345,6 +333,9 @@ async function upsertTask(
   }
 ): Promise<string> {
   if (existingTask?.id) {
+    if (isManagedTask(existingTask)) {
+      return existingTask.id;
+    }
     const updateResult = await executeTool({
       toolName: 'p1_task',
       args: {
@@ -355,6 +346,9 @@ async function upsertTask(
       x_aglit_ai_tool_reason: options.updateReason,
     });
     if (!updateResult.success) {
+      if (isManagedTaskMutationError(updateResult.error)) {
+        return existingTask.id;
+      }
       throw new Error(updateResult.error || options.updateError);
     }
     return existingTask.id;
@@ -418,7 +412,7 @@ async function ensureGlintTasks(
     name: REFRESH_TASK_NAME,
     description: REFRESH_TASK_DESCRIPTION,
     source: 'system',
-    categories: [PERSONALIZATION_REFRESH_CATEGORY],
+    categories: [PERSONALIZATION_REFRESH_CATEGORY, MYRA_PERSONALIZATION_REFRESH_TASK_ID],
     isSystemTask: true,
     systemTaskKey: PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY,
     status: 'active' as const,
@@ -449,7 +443,7 @@ async function ensureGlintTasks(
     name: DAILY_GLINT_TASK_NAME,
     description: DAILY_GLINT_TASK_DESCRIPTION,
     source: 'system',
-    categories: [DAILY_GLINT_CATEGORY],
+    categories: [DAILY_GLINT_CATEGORY, MYRA_DAILY_GLINT_TASK_ID],
     isSystemTask: true,
     systemTaskKey: DAILY_GLINT_SYSTEM_TASK_KEY,
     status: resolveDailyTaskStatus(existingDailyTask, existingRefreshTask),
@@ -554,6 +548,47 @@ const extractTaskChatSessionId = (runPayload: unknown): string | undefined => {
 export async function runPersonalizationRefresh({
   agentId,
 }: RunPersonalizationRefreshOptions): Promise<RunPersonalizationRefreshResult> {
+  const listResult = await executeTool({
+    toolName: 'p1_task',
+    args: {
+      action: 'list',
+    },
+    x_aglit_ai_tool_reason: 'UI: Find Refresh Glint task before run',
+  });
+
+  const listedTasks = Array.isArray((listResult.data as { tasks?: unknown[] } | undefined)?.tasks)
+    ? (((listResult.data as { tasks?: unknown[] }).tasks ?? []) as TaskRecord[])
+    : [];
+  const preferredTask = [...listedTasks].filter(isOnDemandRefreshTask).sort(sortTasksByRecency)[0];
+
+  if (preferredTask?.id) {
+    const preferredRunResult = await executeTool({
+      toolName: 'p1_task',
+      args: {
+        action: 'run',
+        taskId: preferredTask.id,
+        arguments: {
+          focus: true,
+        },
+      },
+      x_aglit_ai_tool_reason: 'UI: Run Refresh Glint task by default-workspace task id',
+    });
+    const preferredRunId = String(
+      (preferredRunResult.data as { runId?: string } | undefined)?.runId ?? ''
+    ).trim();
+    if (preferredRunResult.success && preferredRunId) {
+      return {
+        taskId: preferredTask.id,
+        runId: preferredRunId,
+        sessionId: extractTaskChatSessionId(preferredRunResult.data),
+        data: preferredRunResult.data,
+      };
+    }
+    if (!preferredRunResult.success && !isTaskNotFoundError(preferredRunResult.error)) {
+      throw new Error(preferredRunResult.error || 'Failed to run Refresh Glint task.');
+    }
+  }
+
   const taskId = await ensurePersonalizationRefreshTask({ agentId });
   const runResult = await executeTool({
     toolName: 'p1_task',

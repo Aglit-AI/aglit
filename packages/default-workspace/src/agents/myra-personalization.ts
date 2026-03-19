@@ -92,6 +92,7 @@ Sensitive content restrictions (strict):
 Execution requirements:
 
 - Never call a custom_web_* tool without an explicit action argument.
+- When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
 - For custom_web_chatgpt/custom_web_gemini/custom_web_grok/custom_web_suno, if a call returns not_logged_in or shows an account chooser, run login_with_google and retry.
 - For Grok video generation, use action="imagine" and pass at least one real image file via fileAssetPaths.
 - Prefer ChatGPT first for still-image generation/editing; use Grok for animation/video derived from a generated still when video output is needed.
@@ -129,6 +130,26 @@ Keep the final response short and concrete with proof counts and publish follow-
   ],
   introductionPhrases: [],
   toolIdToAgentSpecificToolContext: {
+    p1_system: {
+      customDescription:
+        'Use system actions needed for Myra workflows only. Do not use preview-agent or deep-link actions.',
+      allowedActions: [
+        'respond_to_user',
+        'request_clarification',
+        'wait',
+        'wait_for_message',
+        'view_tool_result',
+        'view_action_input_schema',
+        'list_tools',
+        'list_tool_names',
+        'set_chat_title',
+        'update_home_background',
+        'update_home_music',
+        'get_home_backgrounds',
+        'get_home_background_history',
+        'get_current_home_background',
+      ],
+    },
     p1_browser: {
       customDescription:
         'Inspect and recover provider tabs with UI-first browser actions only, then close provider tabs that are no longer needed. This browser access is sandboxed to Myra-approved provider and social publishing login sites. Never use execute_javascript.',

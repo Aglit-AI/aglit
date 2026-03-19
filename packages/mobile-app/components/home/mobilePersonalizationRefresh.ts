@@ -1,4 +1,7 @@
 export const MOBILE_MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
+export const MOBILE_MYRA_PERSONALIZATION_REFRESH_TASK_ID = 'myra-personalization-refresh-on-demand';
+const MOBILE_MYRA_PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY =
+  MOBILE_MYRA_PERSONALIZATION_REFRESH_TASK_ID;
 
 type ExecuteTaskTool = (
   args: Record<string, unknown>,
@@ -9,11 +12,14 @@ type TaskRecord = {
   id: string;
   name?: string;
   categories?: string[];
+  isSystemTask?: boolean;
+  systemTaskKey?: string;
+  managedSource?: Record<string, unknown>;
+  managedSourceUrl?: string;
 };
 
 const PERSONALIZATION_REFRESH_CATEGORY = 'personalization-refresh';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
-const LAMBDA_TASK_METADATA_KEY = 'lambdaTask';
 const REFRESH_TASK_NAME = 'Refresh personalization';
 const REFRESH_TASK_DESCRIPTION =
   'Ask Myra to generate wow-worthy personalized art backgrounds and music in one pass.';
@@ -36,24 +42,12 @@ const buildTodaySignificanceHint = (): string => {
 };
 
 const buildPersonalizationRefreshPrompt = (agentId: string): string =>
-  `Run one Myra personalization pass for agent "${agentId}" focused on wow-factor backgrounds and music. ` +
-  'Do not split the work into multiple runs. Do not change theme, fonts, or colors. ' +
-  'Output contract (strict): generate exactly 5 new home backgrounds and save each immediately via update_home_background; generate exactly 3 new home music items and save via update_home_music; do not create proactive tasks. ' +
-  'Do not send placeholder readiness chatter such as "Quick readiness check. Reply with READY only."; if a provider check is needed, combine it with the first real generation prompt. ' +
-  'Background goals: use 5 clearly different art styles, keep recognizable subjects when personal photos exist, and prioritize strong transformations over subtle filters. ' +
-  'Photo-source path hint: macOS -> ~/Pictures/Photos Library.photoslibrary/originals, ~/Pictures, ~/Pictures/Photos Library.photoslibrary/resources/derivatives/masters, then ~/Pictures/Photos Library.photoslibrary/resources/derivatives/cvt; Windows -> Pictures\\\\iCloud Photos\\\\Photos, Pictures\\\\Camera Roll, Pictures, OneDrive\\\\Pictures, Pictures\\\\iCloud Photos\\\\Downloads, Pictures\\\\iCloud Photos\\\\Shared, LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\PhotoStorage, and LocalAppData\\\\Packages\\\\Microsoft.YourPhone_8wekyb3d8bbwe\\\\LocalCache\\\\ImageCache. ' +
-  'Photo selection hint: randomize the sampled user-photo candidates and use exactly 5 source photos each run (you may weight toward recency, but avoid fixed deterministic index rules). ' +
-  'If random sampling returns no usable photos, fall back to targeted discovery in the hinted directories. ' +
-  'Represent video/news/show/sports interests as visual background concepts instead of task cards. ' +
-  'Represent food or restaurant ideas as playful/funny visual scenes (for example a stylized user-with-dish moment) instead of DoorDash/Yelp tasks. ' +
-  'Include at least one animated background/video variant when motion improves the concept. ' +
-  'Avoid text overlays, CTA copy, logos, and watermark-like artifacts. ' +
-  'Generally avoid opening new browser windows/tabs; prefer existing provider context first. ' +
-  'If you open a provider tab/window for generation, close it after assets are saved. ' +
-  'If a file-search result looks malformed (for example command text instead of absolute image paths), retry focused path searches in those hint directories and open at least 3 concrete files with p1_file action=\"view\" before marking personal photos unavailable. ' +
-  'Music goals: align with the user taste profile and current interests, with at least one timely concept track (for example EDM + a live game they follow). Save meaningful titles and metadata. ' +
-  buildTodaySignificanceHint() +
-  'Quality bar: reject and retry weak/blurry/incoherent results. Finish only after 5 successful background saves and 3 successful music saves.';
+  `Run one Myra personalization pass for agent \"${agentId}\". ` +
+  "Follow Myra's system prompt as the primary source of behavior and safety rules. " +
+  'Strict output contract for this run: save exactly 5 backgrounds total (4 images + 1 video) and exactly 2 songs; save each result immediately via update_home_background/update_home_music. ' +
+  'For every photo-derived background save, include items[].originalPhotoFilePath with the exact source photo path. ' +
+  'Do not auto-publish unless explicitly requested, and include concise publish follow-up suggestions in the final response. ' +
+  buildTodaySignificanceHint();
 
 const hasCategory = (task: TaskRecord, category: string): boolean =>
   Array.isArray(task.categories) &&
@@ -68,150 +62,62 @@ const isLegacyRefreshTask = (task: TaskRecord): boolean =>
 const isConsolidatedRefreshTask = (task: TaskRecord): boolean =>
   hasCategory(task, PERSONALIZATION_REFRESH_CATEGORY) && !isLegacyRefreshTask(task);
 
+const isManagedTask = (task: TaskRecord): boolean =>
+  Boolean(task?.managedSource) ||
+  (typeof task?.managedSourceUrl === 'string' && task.managedSourceUrl.trim().length > 0) ||
+  /^import[a-z0-9]+_/i.test(task?.id ?? '');
+
+const isManagedTaskMutationError = (message: string | undefined): boolean => {
+  const normalized = String(message ?? '').toLowerCase();
+  return (
+    normalized.includes('managed by an aglit pointer reference') &&
+    (normalized.includes('cannot be deleted locally') ||
+      normalized.includes('is read-only') ||
+      normalized.includes('cannot be updated locally'))
+  );
+};
+
+const isTaskNotFoundError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message.toLowerCase().includes('task not found');
+};
+
 const findExistingRefreshTask = (tasks: TaskRecord[]): TaskRecord | null =>
-  tasks.find(task => isConsolidatedRefreshTask(task)) ?? null;
+  tasks.find(task => task.id === MOBILE_MYRA_PERSONALIZATION_REFRESH_TASK_ID) ??
+  tasks.find(
+    task =>
+      task.isSystemTask === true &&
+      String(task.systemTaskKey ?? '')
+        .trim()
+        .toLowerCase() === MOBILE_MYRA_PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY
+  ) ??
+  tasks.find(task => isConsolidatedRefreshTask(task)) ??
+  null;
 
-const buildRefreshTaskLambdaCode = (agentId: string): string =>
-  `const personalizationAgentId = ${JSON.stringify(MOBILE_MYRA_PERSONALIZATION_AGENT_ID)};
-const targetAgentId = ${JSON.stringify(agentId)};
-const message = ${JSON.stringify(buildPersonalizationRefreshPrompt(agentId))};
-const summary = ${JSON.stringify(`${REFRESH_TASK_NAME} started.`)};
-
-const invokeApi = async (method, path, body) => {
-  if (!window?.electronAPI?.invoke) {
-    throw new Error('Electron IPC not available.');
-  }
-  return await window.electronAPI.invoke('api', {
-    method,
-    path,
-    body,
-  });
-};
-
-const executeRootTool = async (toolName, args, reason) => {
-  const requestId = 'lambda:' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-  const response = await invokeApi(
-    'POST',
-    '/agents/root-agent/tools/execute',
-    {
-      jsonrpc: '2.0',
-      id: requestId,
-      params: {
-        name: toolName,
-        arguments: {
-          ...(args || {}),
-          x_aglit_ai_tool_reason: reason,
-          __userInitiated: true,
-        },
-      },
-      context: {
-        sessionId: 'hidden',
-        agentId: 'root-agent',
-        userHidden: true,
-      },
-      _meta: {
-        sessionId: 'hidden',
-        conversationSessionId: 'hidden',
-        stream: false,
-        source: 'user',
-        hiddenFromConversation: true,
-      },
-    }
-  );
-  if (response?.error) {
-    throw new Error(response.error.message || 'Tool execution failed');
-  }
-  return response?.result?._meta?.result ?? response?.result?._meta ?? response?.result;
-};
-
-return (async () => {
-  const initResult = await invokeApi(
-    'POST',
-    '/agents/' + encodeURIComponent(personalizationAgentId) + '/sessions/init',
-    {
-      userInitiated: true,
-    }
-  );
-  const sessionId =
-    typeof initResult?.sessionId === 'string' && initResult.sessionId.trim().length > 0
-      ? initResult.sessionId.trim()
-      : null;
-  if (!sessionId) {
-    throw new Error('Failed to initialize Myra session.');
-  }
-
-  await executeRootTool(
-    'p1_chat',
-    {
-      action: 'set_agent_mode',
-      sessionId,
-      agentId: personalizationAgentId,
-      autoApproveTools: true,
-    },
-    'Enable autopilot for Myra personalization session'
-  );
-
-  const streamId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : 'personalization:' + Date.now().toString(36);
-
-  const executeOneShot = window?.electronAPI?.agentSessions?.executeOneShot;
-  if (typeof executeOneShot !== 'function') {
-    throw new Error('Provider invocation IPC is not available.');
-  }
-
-  if (window?.electronAPI?.avatarMode?.enable) {
-    void window.electronAPI.avatarMode.enable(personalizationAgentId, sessionId, 'text', {
-      skipMinimize: true,
-    });
-  }
-
-  void executeOneShot({
-    agentId: personalizationAgentId,
-    query: message,
-    sessionId,
-    streamId,
-    hidden: false,
-  }).catch(error => {
-    console.warn('[personalizationRefresh] Failed to launch Myra executeOneShot stream:', error);
-  });
-
-  return {
-    success: true,
-    sessionId,
-    agentId: personalizationAgentId,
-    targetAgentId,
-    summary,
-  };
-})()`;
-
-const buildRefreshTaskSequence = (agentId: string) => ({
+const buildRefreshTaskSequence = (requestedAgentId: string) => ({
   tool: {
-    id: 'personalization-refresh',
+    id: `task-node-${MOBILE_MYRA_PERSONALIZATION_REFRESH_TASK_ID}`,
     type: 'call-tool' as const,
     label: REFRESH_TASK_NAME,
     description: REFRESH_TASK_DESCRIPTION,
     config: {
-      toolId: 'p1_system',
+      toolId: 'p1_chat',
       arguments: {
-        action: 'execute_app_js',
-        code: buildRefreshTaskLambdaCode(agentId),
-        timeout: 12000,
+        action: 'send_message',
+        agent_id: MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
+        message: buildPersonalizationRefreshPrompt(requestedAgentId),
+        create_session_id: '{{workflow.runId}}',
+        await_response: false,
       },
       metadata: {
         [TASK_EXECUTION_METADATA_KEY]: {
           openWindowedChat: false,
           autoApproveTools: true,
         },
-        [LAMBDA_TASK_METADATA_KEY]: {
-          mode: 'inline',
-          inlineCode: buildRefreshTaskLambdaCode(agentId),
-          env: {},
-        },
         personalizationRefresh: {
-          agentId,
-          mode: 'full',
+          agentId: MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
+          requestedAgentId,
+          mode: 'chat',
           autopilot: true,
         },
       },
@@ -224,16 +130,23 @@ const deleteLegacyRefreshTasks = async (
   tasks: TaskRecord[]
 ): Promise<void> => {
   for (const task of tasks) {
-    if (!task.id || !isLegacyRefreshTask(task)) {
+    if (!task.id || !isLegacyRefreshTask(task) || isManagedTask(task)) {
       continue;
     }
-    await executeTaskTool(
+    const deleteResult = await executeTaskTool(
       {
         action: 'delete',
         taskId: task.id,
       },
       'UI: Delete legacy personalization refresh task'
     );
+    if (
+      typeof deleteResult?.success === 'boolean' &&
+      !deleteResult.success &&
+      isManagedTaskMutationError(String(deleteResult?.error ?? ''))
+    ) {
+      continue;
+    }
   }
 };
 
@@ -248,9 +161,11 @@ export const ensureMobilePersonalizationRefreshTask = async (
     'UI: Find existing personalization refresh task'
   );
 
-  const existingTasks = Array.isArray((listResult.tasks as unknown[]) ?? [])
-    ? (listResult.tasks as TaskRecord[])
-    : [];
+  const rawTasks =
+    (listResult.tasks as unknown[]) ??
+    (listResult.data as { tasks?: unknown[] } | undefined)?.tasks ??
+    [];
+  const existingTasks = Array.isArray(rawTasks) ? (rawTasks as TaskRecord[]) : [];
 
   await deleteLegacyRefreshTasks(executeTaskTool, existingTasks);
 
@@ -258,7 +173,10 @@ export const ensureMobilePersonalizationRefreshTask = async (
   const payload = {
     name: REFRESH_TASK_NAME,
     description: REFRESH_TASK_DESCRIPTION,
-    categories: [PERSONALIZATION_REFRESH_CATEGORY],
+    source: 'default-workspace',
+    categories: [PERSONALIZATION_REFRESH_CATEGORY, MOBILE_MYRA_PERSONALIZATION_REFRESH_TASK_ID],
+    isSystemTask: true,
+    systemTaskKey: MOBILE_MYRA_PERSONALIZATION_REFRESH_SYSTEM_TASK_KEY,
     status: 'active' as const,
     trigger: [
       {
@@ -270,7 +188,10 @@ export const ensureMobilePersonalizationRefreshTask = async (
   };
 
   if (existingTask?.id) {
-    await executeTaskTool(
+    if (isManagedTask(existingTask)) {
+      return existingTask.id;
+    }
+    const updateResult = await executeTaskTool(
       {
         action: 'update',
         taskId: existingTask.id,
@@ -278,6 +199,13 @@ export const ensureMobilePersonalizationRefreshTask = async (
       },
       'UI: Update personalization refresh task'
     );
+    if (
+      typeof updateResult?.success === 'boolean' &&
+      !updateResult.success &&
+      isManagedTaskMutationError(String(updateResult?.error ?? ''))
+    ) {
+      return existingTask.id;
+    }
     return existingTask.id;
   }
 
@@ -299,6 +227,39 @@ export const runMobilePersonalizationRefresh = async (
   executeTaskTool: ExecuteTaskTool,
   agentId: string
 ): Promise<void> => {
+  const listResult = await executeTaskTool(
+    {
+      action: 'list',
+    },
+    'UI: Find personalization refresh task before run'
+  );
+  const rawTasks =
+    (listResult.tasks as unknown[]) ??
+    (listResult.data as { tasks?: unknown[] } | undefined)?.tasks ??
+    [];
+  const existingTasks = Array.isArray(rawTasks) ? (rawTasks as TaskRecord[]) : [];
+
+  const existingTask = findExistingRefreshTask(existingTasks);
+  if (existingTask?.id) {
+    try {
+      const directRunResult = await executeTaskTool(
+        {
+          action: 'run',
+          taskId: existingTask.id,
+        },
+        'UI: Run personalization refresh task by default-workspace task id'
+      );
+      const directRunId = String((directRunResult.runId as string | undefined) ?? '').trim();
+      if (directRunId) {
+        return;
+      }
+    } catch (error) {
+      if (!isTaskNotFoundError(error)) {
+        throw error;
+      }
+    }
+  }
+
   const taskId = await ensureMobilePersonalizationRefreshTask(executeTaskTool, agentId);
   const runResult = await executeTaskTool(
     {

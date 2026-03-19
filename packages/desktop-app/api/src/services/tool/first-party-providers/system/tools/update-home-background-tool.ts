@@ -8,6 +8,36 @@ import { buildHomePersonalizationScopeId } from '../../../../../utils/home-perso
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
+const isPhotoDerivedBackgroundCandidate = (sourceValue: unknown, promptValue: unknown): boolean => {
+  const normalizedSource =
+    typeof sourceValue === 'string' && sourceValue.trim().length > 0
+      ? sourceValue.trim().toLowerCase()
+      : null;
+  if (
+    normalizedSource &&
+    (normalizedSource === 'photo_edit' || normalizedSource.includes('photo'))
+  ) {
+    return true;
+  }
+
+  const normalizedPrompt =
+    typeof promptValue === 'string' && promptValue.trim().length > 0
+      ? promptValue.trim().toLowerCase()
+      : null;
+  if (!normalizedPrompt) {
+    return false;
+  }
+
+  return (
+    normalizedPrompt.includes('from your photo') ||
+    normalizedPrompt.includes('attached photo') ||
+    normalizedPrompt.includes('using your photo') ||
+    normalizedPrompt.includes('using the photo') ||
+    normalizedPrompt.includes('reference photo') ||
+    normalizedPrompt.includes('source photo')
+  );
+};
+
 export class UpdateHomeBackgroundTool extends BaseTool {
   constructor(private readonly personalizationService: PersonalizationService) {
     super();
@@ -78,10 +108,10 @@ export class UpdateHomeBackgroundTool extends BaseTool {
               originalPhotoFilePath: {
                 type: 'string',
                 description:
-                  'Optional absolute file path to the original photo used for this edit.',
+                  'Absolute file path to the original photo used for photo-derived edits.',
               },
             },
-            required: ['filePath', 'mediaType'],
+            required: ['filePath', 'mediaType', 'originalPhotoFilePath'],
           },
         },
       },
@@ -113,6 +143,15 @@ export class UpdateHomeBackgroundTool extends BaseTool {
         }
         const candidate = item as Record<string, unknown>;
         const filePath = typeof candidate.filePath === 'string' ? candidate.filePath.trim() : '';
+        const prompt =
+          typeof candidate.prompt === 'string' && candidate.prompt.trim().length > 0
+            ? candidate.prompt.trim()
+            : null;
+        const originalPhotoFilePath =
+          typeof candidate.originalPhotoFilePath === 'string' &&
+          candidate.originalPhotoFilePath.trim().length > 0
+            ? candidate.originalPhotoFilePath.trim()
+            : null;
         const mediaTypeRaw = candidate.mediaType;
         if (!filePath) {
           throw new Error('Each background item requires filePath.');
@@ -121,12 +160,19 @@ export class UpdateHomeBackgroundTool extends BaseTool {
           throw new Error('Each background item requires mediaType "image" or "video".');
         }
         const mediaType = mediaTypeRaw === 'video' ? 'video' : 'image';
+        if (
+          mediaType === 'image' &&
+          isPhotoDerivedBackgroundCandidate(candidate.source, prompt) &&
+          !originalPhotoFilePath
+        ) {
+          throw new Error(
+            'Photo-derived background items require originalPhotoFilePath with the exact source photo path.'
+          );
+        }
         return {
           filePath,
           mediaType,
-          ...(typeof candidate.prompt === 'string' && candidate.prompt.trim().length > 0
-            ? { prompt: candidate.prompt.trim() }
-            : {}),
+          ...(prompt ? { prompt } : {}),
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
             : {}),
@@ -156,10 +202,7 @@ export class UpdateHomeBackgroundTool extends BaseTool {
           candidate.specialEventLabel.trim().length > 0
             ? { specialEventLabel: candidate.specialEventLabel.trim() }
             : {}),
-          ...(typeof candidate.originalPhotoFilePath === 'string' &&
-          candidate.originalPhotoFilePath.trim().length > 0
-            ? { originalPhotoFilePath: candidate.originalPhotoFilePath.trim() }
-            : {}),
+          ...(originalPhotoFilePath ? { originalPhotoFilePath } : {}),
         };
       });
       const personalization = await this.personalizationService.setHomeBackgrounds({
