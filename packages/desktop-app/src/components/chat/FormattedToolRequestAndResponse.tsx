@@ -79,7 +79,6 @@ import {
   CloseTerminalProfileResourcesResponse,
   CloseTerminalRequest,
   CloseTerminalResponse,
-  CodeLaunchRequest,
   CompareAgentVersionsRequest,
   CompareAgentVersionsResponse,
   ContactsRequest,
@@ -2218,14 +2217,6 @@ function FormattedToolRequestAndResponseComponent({
       }
       // For send_message/send_messages, use BaseToolPreview
       return null;
-    }
-
-    // Code tool
-    case 'p1_code': {
-      if (showResponse) {
-        return fallbackResponse;
-      }
-      return <CodeLaunchRequest args={args} />;
     }
 
     // System - Task (unified: create, update, delete, clone, list, get)

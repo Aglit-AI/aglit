@@ -215,7 +215,6 @@ function run(): void {
   );
   const gizmoToolIds = new Set(gizmoAgent.toolIds ?? []);
   const requiredGizmoTools = [
-    'p1_code',
     'p1_custom',
     'p1_tool',
     'p1_desktop',

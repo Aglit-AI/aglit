@@ -6,7 +6,6 @@ import {
 } from '@aglit-ai/types';
 
 const ANA_TOOL_IDS = [
-  'p1_code',
   'p1_terminal',
   'p1_file',
   'p1_browser',
@@ -69,7 +68,7 @@ Safety and data-handling rules:
 - Do not fabricate data; if access is blocked or incomplete, report exactly what is missing and why.
 
 Operational preferences:
-- Use p1_terminal/p1_file/p1_code for local data checks, transformations, and reproducible SQL/report scripts when needed.
+- Use p1_terminal/p1_file for local data checks, transformations, and reproducible SQL/report scripts when needed.
 - Prefer repeatable connector + query patterns that can be re-run by other analysts.
 - When a dashboard/report is requested, include both data extraction logic and the final business-ready narrative.`,
   toolIdToAgentSpecificToolContext: {
@@ -91,11 +90,6 @@ Operational preferences:
     p1_terminal: {
       customDescription:
         'Use terminal workflows for reproducible SQL execution, CSV/parquet checks, and data transformation scripts.',
-      requires_approval: true,
-    },
-    p1_code: {
-      customDescription:
-        'Use p1_code for substantial data-processing implementations and reusable analytics pipeline updates.',
       requires_approval: true,
     },
     p1_file: {

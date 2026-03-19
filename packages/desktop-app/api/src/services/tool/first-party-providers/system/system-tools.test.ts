@@ -806,8 +806,8 @@ describe('SystemToolsProvider voice helpers', () => {
         JSON.stringify(
           {
             request: {
-              toolName: 'p1_code',
-              arguments: { action: 'launch', provider: 'codex' },
+              toolName: 'p1_terminal',
+              arguments: { action: 'open', command: 'pnpm --version' },
             },
             response: {
               content: [
@@ -821,12 +821,8 @@ describe('SystemToolsProvider voice helpers', () => {
                 result: {
                   action: 'launch',
                   success: true,
-                  provider: 'codex',
-                  projectPath: '/tmp/project',
+                  command: 'pnpm --version',
                   terminalId: 'terminal-123',
-                  codeSessionId: 'session-tool-meta',
-                  oneshot: true,
-                  mode: 'oneshot',
                 },
               },
             },
@@ -848,16 +844,14 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(result.isError).toBe(false);
       const payload = JSON.parse((result.content?.[0] as any).text);
       expect(payload.action).toBe('view_tool_result');
-      expect(payload.toolName).toBe('p1_code');
+      expect(payload.toolName).toBe('p1_terminal');
       expect(payload.responsePayload).toEqual(
         expect.objectContaining({
           action: 'launch',
-          provider: 'codex',
           terminalId: 'terminal-123',
-          mode: 'oneshot',
         })
       );
-      expect(payload.responsePreview).toContain('Started codex code session');
+      expect(payload.responsePreview).toContain('terminal-123');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });

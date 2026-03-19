@@ -66,40 +66,6 @@ const formatOperationLabel = (operation: string): string => {
     .join(' ');
 };
 
-type CodeProvider = 'claude' | 'codex' | 'gemini';
-
-const normalizeCodeProvider = (value: unknown): CodeProvider | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (normalized === 'claude' || normalized === 'codex' || normalized === 'gemini') {
-    return normalized;
-  }
-  return null;
-};
-
-const resolveCodeProviderPresentation = (
-  args: Record<string, unknown> | null | undefined
-): { actionLabel: string; appIcon: string } | null => {
-  const provider = normalizeCodeProvider(args?.provider);
-  if (!provider) {
-    return null;
-  }
-  switch (provider) {
-    case 'claude':
-      return { actionLabel: 'Launch Claude CLI', appIcon: '/claude.png' };
-    case 'codex':
-      return { actionLabel: 'Launch Codex CLI', appIcon: '/openai-favicon.png' };
-    case 'gemini':
-      return { actionLabel: 'Launch Gemini CLI', appIcon: '/gemini.png' };
-    default: {
-      const exhaustiveCheck: never = provider;
-      return exhaustiveCheck;
-    }
-  }
-};
-
 const formatCustomToolName = (toolName: string): string => {
   const withoutPrefix = toolName.replace(/^custom_/, '');
   const rawWords = withoutPrefix.split('_').filter(Boolean);
@@ -201,15 +167,6 @@ export const resolveToolOperationLabel = (execution: ToolExecutionRecord): strin
     return null;
   }
 
-  const normalizedToolName = normalizeToolIdentifier(execution.toolName);
-  const normalizedResolvedToolId = normalizeToolIdentifier(execution.presentation?.resolvedToolId);
-  if (normalizedToolName === 'p1_code' || normalizedResolvedToolId === 'p1_code') {
-    const providerPresentation = resolveCodeProviderPresentation(args);
-    if (providerPresentation) {
-      return providerPresentation.actionLabel;
-    }
-  }
-
   if (
     execution.toolName === 'p1_custom' &&
     args.action === 'invoke' &&
@@ -275,7 +232,6 @@ export const resolveToolAppIcon = (
 ): string | null => {
   const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
   const args = toRecord(execution.arguments);
-  const pendingArgs = toRecord(pendingApproval?.tool?.arguments);
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
   const normalizedExecutionToolName = normalizeToolIdentifier(execution.toolName);
   const isUpdateHomeBackgroundAction =
@@ -289,14 +245,6 @@ export const resolveToolAppIcon = (
   }
   if (shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName)) {
     return null;
-  }
-
-  if (resolvedToolId === 'p1_code' || normalizedExecutionToolName === 'p1_code') {
-    const codeProviderPresentation =
-      resolveCodeProviderPresentation(args) ?? resolveCodeProviderPresentation(pendingArgs);
-    if (codeProviderPresentation) {
-      return codeProviderPresentation.appIcon;
-    }
   }
 
   const presentation = resolveExecutionPresentation(execution, pendingApproval);

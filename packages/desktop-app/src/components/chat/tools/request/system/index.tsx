@@ -210,58 +210,6 @@ const resolveUpdateHomeBackgroundPreview = ({
   };
 };
 
-const normalizeCodeProjectPath = (value: unknown): string | null => {
-  const pathValue = toNonEmptyString(value);
-  if (!pathValue) {
-    return null;
-  }
-
-  const macHome = pathValue.replace(/^\/Users\/[^/]+\//, '~/');
-  const windowsHome = macHome.replace(/^[A-Za-z]:\\Users\\[^\\]+\\/, '~\\');
-  return windowsHome;
-};
-
-const truncateMiddle = (value: string, maxLength = 56): string => {
-  if (value.length <= maxLength) {
-    return value;
-  }
-  const preserved = Math.max(10, Math.floor((maxLength - 1) / 2));
-  return `${value.slice(0, preserved)}...${value.slice(-preserved)}`;
-};
-
-/** Request preview for p1_code action=launch */
-export const CodeLaunchRequest = memo(({ args }: ToolRequestProps) => {
-  const projectPath =
-    normalizeCodeProjectPath(args.projectPath) ??
-    normalizeCodeProjectPath(args.project_path) ??
-    normalizeCodeProjectPath(args.cwd);
-  const task = toNonEmptyString(args.task) ?? toNonEmptyString(args.prompt);
-
-  if (!projectPath && !task) {
-    return null;
-  }
-
-  return (
-    <div className="space-y-1.5">
-      {projectPath ? (
-        <div className="space-y-0.5">
-          <div className="text-[9px] text-slate-500 uppercase tracking-wide">Project Path</div>
-          <div className="text-[10px] text-slate-200 font-mono truncate" title={projectPath}>
-            {truncateMiddle(projectPath)}
-          </div>
-        </div>
-      ) : null}
-      {task ? (
-        <div className="space-y-0.5">
-          <div className="text-[9px] text-slate-500 uppercase tracking-wide">Task</div>
-          <div className="text-[10px] text-slate-200 whitespace-pre-wrap break-words">{task}</div>
-        </div>
-      ) : null}
-    </div>
-  );
-});
-CodeLaunchRequest.displayName = 'CodeLaunchRequest';
-
 // p1_system respond_to_user
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();

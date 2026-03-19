@@ -179,7 +179,7 @@ describe('WaitTool', () => {
       toolFilePath,
       JSON.stringify(
         {
-          request: { toolName: 'p1_code', arguments: { action: 'launch' } },
+          request: { toolName: 'p1_terminal', arguments: { action: 'open' } },
           response: null,
           isError: false,
           timestamp: new Date().toISOString(),

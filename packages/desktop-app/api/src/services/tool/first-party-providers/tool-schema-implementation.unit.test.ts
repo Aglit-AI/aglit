@@ -34,7 +34,6 @@ const EXPECTED_TOOL_IDS = [
   'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
-  'p1_code', // coding agent launcher
   'p1_custom', // custom tools runner
   'p1_device', // device control (smart home/tv/printers)
   'p1_mcp', // MCP server management

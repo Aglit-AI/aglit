@@ -41,7 +41,6 @@ test('Gizmo includes required engineering and integration tools', () => {
   for (const toolId of requiredTools) {
     assert.ok(gizmoTools.has(toolId), `Missing required tool: ${toolId}`);
   }
-  assert.equal(gizmoTools.has('p1_code'), false, 'p1_code should remain disabled for Gizmo');
 });
 
 test('Gizmo prompt enforces reproduce-first and e2e validation requirements', () => {

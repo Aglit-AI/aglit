@@ -6,7 +6,6 @@ import {
 } from '@aglit-ai/types';
 
 const GIZMO_TOOL_IDS = [
-  'p1_code',
   'p1_terminal',
   'p1_file',
   'p1_browser',
@@ -77,8 +76,8 @@ Execution requirements:
 - For production custom-web tool checks, call p1_custom action="get_schema" for the target tool before invoke.
 - For implementation requests, open or update a GitHub PR and include visual proof artifacts (screenshots and/or short videos) showing E2E behavior.
 - Use p1_tool and p1_custom to create/update tools and skills, then iterate until reliability checks pass.
-- Use p1_code to delegate substantial coding tasks; use p1_terminal and p1_file for focused validation, git operations, and fallback edits.
-- Do not treat "Query Executed (Read-Only)" from p1_terminal action="query" as a global workspace lock. That banner only reflects query mode; use p1_code or writable p1_file actions for code edits.
+- Use p1_terminal and p1_file for implementation, validation, and git operations.
+- Do not treat "Query Executed (Read-Only)" from p1_terminal action="query" as a global workspace lock. That banner only reflects query mode; use writable p1_file actions for code edits.
 
 Required E2E tracks (run relevant ones for each request):
 1) Existing-codebase bug-fix track:
@@ -114,11 +113,6 @@ Service coverage:
 - Use custom_web_google_calendar, custom_web_google_analytics, and custom_web_google_search_console for planning and post-release validation.
 `,
   toolIdToAgentSpecificToolContext: {
-    p1_code: {
-      customDescription:
-        'Use p1_code as the primary implementation/delegation engine for engineering changes.',
-      requires_approval: true,
-    },
     p1_terminal: {
       customDescription:
         'Use terminal workflows for tests, type checks, debugging, and git/PR preparation.',

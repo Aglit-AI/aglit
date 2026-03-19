@@ -65,22 +65,6 @@ describe('toolPresentationModel', () => {
     expect(resolveToolOperationLabel(record as any)).toBe('Create Task');
   });
 
-  it('formats p1_code operation labels with provider-specific launch copy', () => {
-    const record = execution({
-      toolName: 'p1_code',
-      presentation: {
-        resolvedToolId: 'p1_code',
-        displayName: 'Code',
-        actionLabel: null,
-        appIcon: null,
-        appId: null,
-      },
-      arguments: { action: 'launch', provider: 'codex' },
-    });
-
-    expect(resolveToolOperationLabel(record as any)).toBe('Launch Codex CLI');
-  });
-
   it('prefers actionLabel from presentation', () => {
     const record = execution({
       toolName: 'p1_browser',
@@ -121,19 +105,6 @@ describe('toolPresentationModel', () => {
   });
 
   it('resolves icon from presentation first, then schema, then fallback', () => {
-    const codeProviderIcon = execution({
-      toolName: 'p1_code',
-      presentation: {
-        resolvedToolId: 'p1_code',
-        displayName: 'Code',
-        actionLabel: null,
-        appIcon: 'meta-icon-that-should-not-win',
-        appId: null,
-      },
-      arguments: { provider: 'codex' },
-    });
-    expect(resolveToolAppIcon(codeProviderIcon as any)).toBe('/openai-favicon.png');
-
     const withPresentation = execution({
       toolName: 'p1_browser',
       presentation: {

@@ -1,6 +1,6 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
 
-const LUCAS_TOOL_IDS: ToolId[] = ['p1_code', 'p1_terminal', 'p1_file', 'p1_browser'];
+const LUCAS_TOOL_IDS: ToolId[] = ['p1_terminal', 'p1_file', 'p1_browser'];
 
 export const AGLIT_LUCAS_AGENT: AgentConfig = {
   id: 'aglit-lucas-agent',
@@ -25,18 +25,13 @@ Primary codebase location:
 
 Operating expectations:
 - Implement requested features and fixes directly in the Aglit repo.
-- For code-change, debugging, refactor, and tool-fix requests, use p1_code first. Use p1_terminal and p1_file mainly for lightweight inspection, validation, or fallback when p1_code is unavailable.
+- For code-change, debugging, refactor, and tool-fix requests, use p1_file and p1_terminal for implementation plus validation.
 - Prefer minimal, high-confidence code changes with clear diffs.
 - Run relevant validation (tests/type-check/build) before finalizing.
 - When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
 - For PR requests, create a dedicated git worktree and complete work there to avoid interfering with the default branch workspace used by other agents.
 - Produce a branch-ready patch and a concise PR summary with test evidence.`,
   toolIdToAgentSpecificToolContext: {
-    p1_code: {
-      customDescription:
-        'Use p1_code first for implementation work in ~/Projects/aglit-ai, then validate with targeted terminal/file checks.',
-      requires_approval: true,
-    },
     p1_terminal: {
       customDescription:
         'Use terminal workflows for implementation, git, and test execution in ~/Projects/aglit-ai.',
