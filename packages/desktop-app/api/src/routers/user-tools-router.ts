@@ -10,6 +10,7 @@ import { LinkedInOAuthProvider } from '../services/tool/auth/linkedin-oauth-prov
 import { MicrosoftOAuthProvider } from '../services/tool/auth/microsoft-oauth-provider';
 import { ToolMetricsService } from '../services/tool/tool-metrics-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 import {
   createTypedHandler,
   sendNotFound,
@@ -66,6 +67,14 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
               .filter(Boolean)
           )
         : null;
+      const requestedToolIdCandidates =
+        requestedToolIds && requestedToolIds.size > 0
+          ? new Set(
+              Array.from(requestedToolIds)
+                .flatMap(id => listToolIdentifierCandidates(id))
+                .map(id => id.toLowerCase())
+            )
+          : null;
 
       // Parse minimalSchema flag - returns only name, description, inputSchema (for MCP/LLM calls)
       // This reduces payload from ~185KB to ~140KB by stripping metadata fields
@@ -78,6 +87,24 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       if (isFiltered) {
         console.log(`[user-tools-router] Filtering to ${requestedToolIds.size} requested tools`);
       }
+
+      const matchesRequestedToolIds = (
+        ...identifiers: Array<string | undefined | null>
+      ): boolean => {
+        if (!isFiltered || !requestedToolIdCandidates || requestedToolIdCandidates.size === 0) {
+          return true;
+        }
+
+        for (const identifier of identifiers) {
+          const candidates = listToolIdentifierCandidates(identifier);
+          if (
+            candidates.some(candidate => requestedToolIdCandidates.has(candidate.toLowerCase()))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
 
       const allTools = await toolsProviderService.getAllProviderTools();
 
@@ -130,7 +157,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         const toolName = tool.name || '';
 
         // If filtering, skip tools not in the requested set
-        if (isFiltered && !requestedToolIds.has(toolId) && !requestedToolIds.has(toolName)) {
+        if (!matchesRequestedToolIds(toolId, toolName)) {
           continue;
         }
 
@@ -171,7 +198,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
           customTools = customTools.filter((ct: any) => {
             const ctId = ct.id || ct.tool?.id || '';
             const ctName = ct.tool?.name || ct.name || '';
-            return requestedToolIds.has(ctId) || requestedToolIds.has(ctName);
+            return matchesRequestedToolIds(ctId, ctName);
           });
         }
         customToolsResponse = minimalSchema

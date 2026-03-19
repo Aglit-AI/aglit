@@ -33,6 +33,7 @@ import {
   filterInputSchemaByAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
+import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 import { McpStdioResponseSizeLimiter } from './mcp-stdio-response-size';
 
 // Configuration
@@ -51,12 +52,14 @@ const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
 
 const SHOULD_LOG_VERBATIM_TOOL_SCHEMAS = process.env.AGLIT_LOG_MCP_TOOL_SCHEMAS !== '0';
 
-const logVerbatimToolSchemas = (tools: Array<{
-  name: string;
-  description: string;
-  inputSchema: unknown;
-  metadata?: Record<string, unknown>;
-}>): void => {
+const logVerbatimToolSchemas = (
+  tools: Array<{
+    name: string;
+    description: string;
+    inputSchema: unknown;
+    metadata?: Record<string, unknown>;
+  }>
+): void => {
   if (!SHOULD_LOG_VERBATIM_TOOL_SCHEMAS) {
     return;
   }
@@ -490,14 +493,24 @@ const toolMetadataMatchesStableId = (toolMetadata: any, stableId: string): boole
   if (!toolMetadata || typeof toolMetadata !== 'object') {
     return false;
   }
-  if (toolMetadata.id === stableId || toolMetadata.name === stableId) {
-    return true;
-  }
-  return typeof toolMetadata.name === 'string' && toolMetadata.name.endsWith(`_${stableId}`);
+  const stableCandidates = new Set(
+    listToolIdentifierCandidates(stableId).map(candidate => candidate.toLowerCase())
+  );
+  const metadataCandidates = [
+    ...listToolIdentifierCandidates(
+      typeof toolMetadata.id === 'string' ? toolMetadata.id : undefined
+    ),
+    ...listToolIdentifierCandidates(
+      typeof toolMetadata.name === 'string' ? toolMetadata.name : undefined
+    ),
+  ].map(candidate => candidate.toLowerCase());
+  return metadataCandidates.some(candidate => stableCandidates.has(candidate));
 };
 
 const findMissingToolMetadataIds = (stableIds: string[], allTools: any[]): string[] => {
-  return stableIds.filter(stableId => !allTools.some(tool => toolMetadataMatchesStableId(tool, stableId)));
+  return stableIds.filter(
+    stableId => !allTools.some(tool => toolMetadataMatchesStableId(tool, stableId))
+  );
 };
 
 const normalizeToolsResponseForMcp = (response: any): any[] => {
@@ -538,10 +551,9 @@ function startToolsPrefetch() {
       const missing = findMissingToolMetadataIds(toolIds, prefetchedTools);
       if (missing.length > 0) {
         process.stderr.write(
-          `⚠️ [MCP Stdio] Pre-fetched tools are missing metadata for ${missing.length} configured IDs: ${missing.slice(
-            0,
-            8
-          ).join(', ')}${missing.length > 8 ? ', ...' : ''}\n`
+          `⚠️ [MCP Stdio] Pre-fetched tools are missing metadata for ${missing.length} configured IDs: ${missing
+            .slice(0, 8)
+            .join(', ')}${missing.length > 8 ? ', ...' : ''}\n`
         );
       }
       process.stderr.write(
@@ -794,7 +806,9 @@ function setupMCPHandlers(server: Server) {
               .join(', ')}${remainingMissingToolMetadataIds.length > 8 ? ', ...' : ''}\n`
           );
         } else {
-          process.stderr.write(`✅ [MCP Stdio] Tools registry refresh restored full metadata coverage\n`);
+          process.stderr.write(
+            `✅ [MCP Stdio] Tools registry refresh restored full metadata coverage\n`
+          );
         }
       }
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} total tools\n`);
@@ -809,9 +823,12 @@ function setupMCPHandlers(server: Server) {
           process.stderr.write(`⚠️  [MCP Stdio] No metadata found for tool: ${stableId}\n`);
         }
 
-        const normalizedStableId = typeof stableId === 'string' ? stableId.trim().toLowerCase() : '';
+        const normalizedStableId =
+          typeof stableId === 'string' ? stableId.trim().toLowerCase() : '';
         const shouldUseStableToolIdAsName = normalizedStableId.startsWith('custom_');
-        const fullToolName = shouldUseStableToolIdAsName ? stableId : toolMetadata?.name || stableId;
+        const fullToolName = shouldUseStableToolIdAsName
+          ? stableId
+          : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
         const requiresApprovalFlag = context?.requires_approval === true;
         toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);

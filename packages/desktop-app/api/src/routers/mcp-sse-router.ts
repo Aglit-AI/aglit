@@ -33,6 +33,7 @@ import {
   filterInputSchemaByAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
+import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 
 const router = Router();
 
@@ -152,15 +153,23 @@ function setupMCPHandlers(
 
       const tools = toolIds.map((stableId: string) => {
         const context: Partial<AgentToolContext> = toolContexts[stableId] || {};
+        const stableCandidates = new Set(
+          listToolIdentifierCandidates(stableId).map(candidate => candidate.toLowerCase())
+        );
         const toolMetadata = allTools.find((t: any) => {
-          if (t.id === stableId || t.name === stableId) return true;
-          if (t.name?.endsWith(`_${stableId}`)) return true;
-          return false;
+          const metadataCandidates = [
+            ...listToolIdentifierCandidates(typeof t?.id === 'string' ? t.id : undefined),
+            ...listToolIdentifierCandidates(typeof t?.name === 'string' ? t.name : undefined),
+          ].map(candidate => candidate.toLowerCase());
+          return metadataCandidates.some(candidate => stableCandidates.has(candidate));
         });
 
-        const normalizedStableId = typeof stableId === 'string' ? stableId.trim().toLowerCase() : '';
+        const normalizedStableId =
+          typeof stableId === 'string' ? stableId.trim().toLowerCase() : '';
         const shouldUseStableToolIdAsName = normalizedStableId.startsWith('custom_');
-        const fullToolName = shouldUseStableToolIdAsName ? stableId : toolMetadata?.name || stableId;
+        const fullToolName = shouldUseStableToolIdAsName
+          ? stableId
+          : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
         const requiresApprovalFlag = context?.requires_approval === true;
         toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);

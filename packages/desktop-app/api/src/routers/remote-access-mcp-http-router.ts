@@ -16,6 +16,7 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider.js';
 import { RemoteMcpSessionService } from '../services/remote/remote-mcp-session-service.js';
 import { ToolsProviderService } from '../services/tool/tools-provider-service.js';
+import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates.js';
 
 // Simple configuration interface
 export interface MCPRouterConfig {
@@ -692,8 +693,19 @@ export async function createRemoteAccessMCPHttpRouter(
 
           const canonicalAgentTools = new Set<string>();
           for (const toolId of agentTools) {
-            const resolved = await toolsProviderService.findTool(toolId);
-            canonicalAgentTools.add(resolved?.name ?? toolId);
+            let resolvedToolName: string | undefined;
+            const candidates = listToolIdentifierCandidates(toolId);
+            for (const candidate of candidates) {
+              const resolved = await toolsProviderService.findTool(candidate);
+              if (resolved?.name) {
+                resolvedToolName = resolved.name;
+                break;
+              }
+              if (!resolvedToolName && resolved?.id) {
+                resolvedToolName = resolved.id;
+              }
+            }
+            canonicalAgentTools.add(resolvedToolName ?? candidates[0] ?? toolId);
           }
           // Always include core tools that cannot be disabled (respond_to_user, todo tools)
           for (const alwaysEnabledToolId of ALWAYS_ENABLED_TOOL_IDS) {
@@ -882,22 +894,39 @@ export async function createRemoteAccessMCPHttpRouter(
               };
             }
 
-            const tool = await toolsProviderService.findTool(name);
+            let tool = await toolsProviderService.findTool(name);
+            let executionToolName = name;
+            if (!tool) {
+              const candidates = listToolIdentifierCandidates(name);
+              for (const candidate of candidates) {
+                const resolved = await toolsProviderService.findTool(candidate);
+                if (!resolved) {
+                  continue;
+                }
+                tool = resolved;
+                executionToolName = resolved.name || resolved.id || candidate;
+                break;
+              }
+            }
             if (!tool) {
               throw new Error(`Tool not found: ${name}`);
             }
 
-            const result = await toolsProviderService.executeTool(name, normalizedArgs || {}, {
-              id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-              sessionId: executionSessionId, // 👈 session id for Recent Conversations panel
-              agentId,
-            });
+            const result = await toolsProviderService.executeTool(
+              executionToolName,
+              normalizedArgs || {},
+              {
+                id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+                sessionId: executionSessionId, // 👈 session id for Recent Conversations panel
+                agentId,
+              }
+            );
 
             try {
               await agentService.recordRemoteMcpToolExecution({
                 agentId,
                 sessionId: executionSessionId,
-                toolName: name,
+                toolName: executionToolName,
                 args: normalizedArgs || {},
                 result,
               });
