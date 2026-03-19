@@ -24,6 +24,7 @@ test('Gizmo includes required engineering and integration tools', () => {
     'p1_desktop',
     'p1_custom',
     'p1_tool',
+    'p1_todo',
     'p1_chat',
     'p1_system',
     'custom_web_chatgpt',
@@ -53,4 +54,25 @@ test('Gizmo prompt enforces reproduce-first and e2e validation requirements', ()
 test('Gizmo prompt requires PR evidence including videos or screenshots', () => {
   assert.match(prompt, /Create\/update a GitHub PR/);
   assert.match(prompt, /Include screenshots and\/or short videos attached in the PR\./);
+});
+
+test('Gizmo prompt requires dedicated worktree isolation', () => {
+  assert.match(prompt, /Worktree isolation \(mandatory\):/);
+  assert.match(prompt, /Never implement in the main checkout\./);
+  assert.match(prompt, /Create and use a dedicated git worktree/);
+  assert.match(prompt, /Never create\/switch feature branches in the main checkout\./);
+});
+
+test('Gizmo prompt enforces ChatGPT image-editing-path validation for related regressions', () => {
+  assert.match(prompt, /ChatGPT custom tool regressions/);
+  assert.match(prompt, /image-editing workflow \(image upload\/edit path\)/);
+});
+
+test('Gizmo prompt requires todo gating for PR completion', () => {
+  assert.match(prompt, /Todo gating \(mandatory\):/);
+  assert.match(prompt, /Create\/update GitHub PR with attached screenshots\/videos/);
+  assert.match(
+    prompt,
+    /Never call p1_system action=\"respond_to_user\" while required todos are unresolved/
+  );
 });

@@ -1,4 +1,5 @@
 import type { GeneratedActionHandler } from './types';
+import { runOpenAction } from './open';
 import { runLoginAction } from './login';
 import { runGoogleLoginAssistAction } from './google-login-assist';
 import { runOpenAssetAction } from './open-asset';
@@ -11,6 +12,7 @@ import { runDownloadAllAssetsAction } from './download-all-assets';
 import { runRigHumanoidAction } from './rig-humanoid';
 
 export const GENERATED_ACTION_IDS = [
+  'open',
   'login',
   'google_login_assist',
   'open_asset',
@@ -24,6 +26,7 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
+  open: runOpenAction,
   login: runLoginAction,
   google_login_assist: runGoogleLoginAssistAction,
   open_asset: runOpenAssetAction,

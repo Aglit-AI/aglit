@@ -324,7 +324,9 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         useDesktopApprovals: true,
         executeToolsChildCall: options?.executeToolsChildCall === true,
         requestedToolExecutionId,
-        ...(options?.parentExecutionId ? { executeToolsParentExecutionId: options.parentExecutionId } : {}),
+        ...(options?.parentExecutionId
+          ? { executeToolsParentExecutionId: options.parentExecutionId }
+          : {}),
       },
     };
 
@@ -477,8 +479,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           index,
           toolName: normalizeOptionalString(rawToolRecord.name) ?? 'unknown',
           error: 'arguments must be an object.',
-          hint:
-            'Use the child shape { name: "p1_memory", arguments: { action: "search", query: "..." } }, where arguments is the same object you would send to p1_memory directly.',
+          hint: 'Use the child shape { name: "p1_memory", arguments: { action: "search", query: "..." } }, where arguments is the same object you would send to p1_memory directly.',
         },
       };
     }
@@ -491,14 +492,12 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           index,
           toolName: 'unknown',
           error: 'name is required.',
-          hint:
-            'Put the target tool id on each child, for example { name: "p1_memory", arguments: { action: "search", query: "..." } }.',
+          hint: 'Put the target tool id on each child, for example { name: "p1_memory", arguments: { action: "search", query: "..." } }.',
         },
       };
     }
 
-    const requestedToolExecutionId =
-      normalizeOptionalString(rawToolRecord.callId) ?? randomUUID();
+    const requestedToolExecutionId = normalizeOptionalString(rawToolRecord.callId) ?? randomUUID();
 
     const resolvedChildToolReason =
       normalizeOptionalString(parameters.x_aglit_ai_tool_reason) ??
@@ -537,7 +536,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   private async resolveToolIdentifier(
-    requestedToolName: string
+    requestedToolName: string,
+    parameters?: Record<string, any>
   ): Promise<{ resolvedToolName: string } | null> {
     const attemptResolve = async (candidate: string): Promise<ProviderTool | undefined> => {
       try {
@@ -550,7 +550,9 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     const direct = await attemptResolve(requestedToolName);
     if (direct) {
       const resolvedToolName =
-        normalizeOptionalString(direct.name) ?? normalizeOptionalString(direct.id) ?? requestedToolName;
+        normalizeOptionalString(direct.name) ??
+        normalizeOptionalString(direct.id) ??
+        requestedToolName;
       return { resolvedToolName };
     }
 
@@ -564,13 +566,128 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         const suffixTool = await attemptResolve(suffix);
         if (suffixTool) {
           const resolvedToolName =
-            normalizeOptionalString(suffixTool.name) ?? normalizeOptionalString(suffixTool.id) ?? suffix;
+            normalizeOptionalString(suffixTool.name) ??
+            normalizeOptionalString(suffixTool.id) ??
+            suffix;
           return { resolvedToolName };
         }
       }
     }
 
+    const providerPrefixTool = await this.resolveMcpProviderPrefixTool(
+      requestedToolName,
+      parameters
+    );
+    if (providerPrefixTool) {
+      const resolvedToolName =
+        normalizeOptionalString(providerPrefixTool.name) ??
+        normalizeOptionalString(providerPrefixTool.id) ??
+        requestedToolName;
+      return { resolvedToolName };
+    }
+
     return null;
+  }
+
+  private inputSchemaSupportsAction(inputSchema: unknown, action: string): boolean {
+    const normalizedAction = normalizeOptionalString(action)?.toLowerCase();
+    if (!normalizedAction) {
+      return true;
+    }
+
+    const supportsFromSchema = (schema: Record<string, any>): boolean => {
+      const properties = isRecord(schema.properties) ? schema.properties : null;
+      const actionSchema =
+        properties && isRecord(properties.action)
+          ? (properties.action as Record<string, any>)
+          : null;
+      if (!actionSchema) {
+        return true;
+      }
+      const actionConst =
+        typeof actionSchema.const === 'string' ? actionSchema.const.trim().toLowerCase() : '';
+      if (actionConst) {
+        return actionConst === normalizedAction;
+      }
+      if (Array.isArray(actionSchema.enum) && actionSchema.enum.length > 0) {
+        return actionSchema.enum.some(
+          (entry: unknown) =>
+            typeof entry === 'string' && entry.trim().toLowerCase() === normalizedAction
+        );
+      }
+      return true;
+    };
+
+    if (!isRecord(inputSchema)) {
+      return true;
+    }
+
+    if (Array.isArray(inputSchema.oneOf) && inputSchema.oneOf.length > 0) {
+      return inputSchema.oneOf.some(
+        variant => isRecord(variant) && supportsFromSchema(variant as Record<string, any>)
+      );
+    }
+
+    return supportsFromSchema(inputSchema as Record<string, any>);
+  }
+
+  private async resolveMcpProviderPrefixTool(
+    requestedToolName: string,
+    parameters?: Record<string, any>
+  ): Promise<ProviderTool | undefined> {
+    const toolsProvider = this.toolsProviderService;
+    if (!toolsProvider) {
+      return undefined;
+    }
+
+    const normalizedRequested = normalizeOptionalString(requestedToolName)?.toLowerCase();
+    if (!normalizedRequested || !normalizedRequested.startsWith('mcp__')) {
+      return undefined;
+    }
+
+    const segments = normalizedRequested.split('__').filter(Boolean);
+    if (segments.length !== 2) {
+      return undefined;
+    }
+
+    let allTools: ProviderTool[] = [];
+    try {
+      allTools = await toolsProvider.getAllProviderTools();
+    } catch {
+      return undefined;
+    }
+
+    const prefix = `${normalizedRequested}__`;
+    let candidates = allTools.filter(tool => {
+      const toolName = normalizeOptionalString(tool.name)?.toLowerCase();
+      const toolId = normalizeOptionalString(tool.id)?.toLowerCase();
+      return Boolean(
+        (toolName && toolName.startsWith(prefix)) || (toolId && toolId.startsWith(prefix))
+      );
+    });
+
+    if (candidates.length === 0) {
+      return undefined;
+    }
+
+    const requestedAction = normalizeOptionalString(parameters?.action)?.toLowerCase();
+    if (requestedAction) {
+      const actionCandidates = candidates.filter(candidate =>
+        this.inputSchemaSupportsAction(candidate.inputSchema, requestedAction)
+      );
+      if (actionCandidates.length === 1) {
+        return actionCandidates[0];
+      }
+      if (actionCandidates.length > 0) {
+        candidates = actionCandidates;
+      }
+    }
+
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+
+    return undefined;
   }
 
   private createPreflightFailureResult(failures: PreflightFailure[]): CallToolResult {
@@ -715,15 +832,14 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
         parameters,
         requestedToolExecutionId,
       } = normalized.value;
-      const resolvedTool = await this.resolveToolIdentifier(requestedToolName);
+      const resolvedTool = await this.resolveToolIdentifier(requestedToolName, parameters);
       if (!resolvedTool && this.toolsProviderService) {
         failures.push({
           index,
           toolName: requestedToolName,
           requestedToolName,
           error: `Tool not found: ${requestedToolName}.`,
-          hint:
-            'Call p1_system action="list_tools" and use one of the registered tool ids exactly. For MCP-style ids (mcp__...__tool), keep the full name in child.name.',
+          hint: 'Call p1_system action="list_tools" and use one of the registered tool ids exactly. For MCP-style ids (mcp__...__tool), keep the full name in child.name.',
         });
         continue;
       }
@@ -736,8 +852,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           toolName: resolvedToolName,
           requestedToolName,
           error: validation.error,
-          hint:
-            'Check the child action name and required fields. If needed, call p1_system action="view_action_input_schema" for that tool/action before retrying.',
+          hint: 'Check the child action name and required fields. If needed, call p1_system action="view_action_input_schema" for that tool/action before retrying.',
         });
         continue;
       }
@@ -799,11 +914,13 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       const sessionId = context?.sessionId || `execute-tools-${Date.now()}`;
       const agentId = context?.agentId || 'root-agent';
       const parentExecutionId =
-        typeof context?.id === 'string' && context.id.trim().length > 0 ? context.id.trim() : undefined;
+        typeof context?.id === 'string' && context.id.trim().length > 0
+          ? context.id.trim()
+          : undefined;
       const wrapperApproved = Boolean(
         context?.toolContext &&
-          typeof context.toolContext === 'object' &&
-          (context.toolContext as Record<string, unknown>).executeToolsWrapperApproved === true
+        typeof context.toolContext === 'object' &&
+        (context.toolContext as Record<string, unknown>).executeToolsWrapperApproved === true
       );
       const waitForResults = args.waitForResults !== false && args.wait_for_results !== false;
       const parentToolReason = normalizeOptionalString(args?.x_aglit_ai_tool_reason);
@@ -813,7 +930,9 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
 
       this.logExecution('Dispatching tools in parallel', {
         toolCount: calls.length,
-        toolNames: calls.map((t: ToolCall) => normalizeOptionalString((t as any)?.name) ?? 'unknown'),
+        toolNames: calls.map(
+          (t: ToolCall) => normalizeOptionalString((t as any)?.name) ?? 'unknown'
+        ),
         agentId,
         sessionId,
         parentExecutionId,

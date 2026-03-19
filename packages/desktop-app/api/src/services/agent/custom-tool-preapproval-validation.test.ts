@@ -1352,6 +1352,107 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(findToolSpy).toHaveBeenCalledWith('custom_web_chatgpt');
   });
 
+  it('enriches MCP provider-prefix execute_tools child calls by resolving the concrete tool id', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const canonicalChatgptTool = {
+      id: 'custom_web_chatgpt',
+      name: 'custom_web_chatgpt',
+      providerId: 'local',
+      providerName: 'browser',
+      providerType: 'local',
+      displayName: 'ChatGPT',
+      website: 'chatgpt.com',
+      appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
+      inputSchema: { type: 'object', properties: { action: { type: 'string' } } },
+    } as unknown as ProviderTool;
+
+    const mcpConcreteTool = {
+      id: 'mcp__aglit-importabc123__custom_web_chatgpt',
+      name: 'mcp__aglit-importabc123__custom_web_chatgpt',
+      providerId: 'mcp-3p:aglit-importabc123',
+      providerName: 'mcp',
+      providerType: 'third-party',
+      displayName: 'ChatGPT',
+      inputSchema: {
+        type: 'object',
+        properties: { action: { type: 'string', const: 'send_message' } },
+      },
+    } as unknown as ProviderTool;
+
+    const findToolSpy = jest
+      .spyOn(harness.toolsProviderService, 'findTool')
+      .mockImplementation(async (identifier: string) => {
+        if (identifier === 'custom_web_chatgpt') {
+          return canonicalChatgptTool;
+        }
+        return undefined;
+      });
+
+    const getAllProviderToolsSpy = jest
+      .spyOn(harness.toolsProviderService, 'getAllProviderTools')
+      .mockResolvedValue([mcpConcreteTool]);
+
+    const getToolPreviewSpy = jest
+      .spyOn(harness.toolsProviderService, 'getToolPreview')
+      .mockImplementation(async (toolId: string) => {
+        if (toolId !== 'custom_web_chatgpt') {
+          return null;
+        }
+        return {
+          preview: {
+            kind: 'custom_tool',
+            previewMode: 'message',
+            toolName: 'custom_web_chatgpt',
+            action: 'send_message',
+            text: 'hello from preview',
+          },
+        };
+      });
+
+    const enriched = await service.enrichExecuteToolsBatchPreviewArgs({
+      agentId: 'root-agent',
+      sessionId: 'test-session',
+      agentConfig: {
+        id: 'root-agent',
+        toolIdToAgentSpecificToolContext: {},
+      },
+      toolApprovalMode: 'all',
+      args: {
+        action: 'execute_tools',
+        calls: [
+          {
+            name: 'mcp__aglit-importabc123',
+            arguments: {
+              action: 'send_message',
+              prompt: 'Hello world',
+            },
+          },
+        ],
+      },
+      includePreview: true,
+    });
+
+    const call = Array.isArray(enriched.calls) ? enriched.calls[0] : null;
+    expect(call).toBeTruthy();
+    expect(call.name).toBe('mcp__aglit-importabc123');
+    expect(call.displayName).toBe('ChatGPT');
+    expect(call.resolvedToolId).toBe('custom_web_chatgpt');
+    expect(call.preview).toBeTruthy();
+    expect((call.preview as Record<string, unknown>).toolName).toBe('custom_web_chatgpt');
+    expect(getAllProviderToolsSpy).toHaveBeenCalledTimes(1);
+    expect(getToolPreviewSpy).toHaveBeenCalledWith(
+      'custom_web_chatgpt',
+      expect.objectContaining({
+        action: 'send_message',
+        prompt: 'Hello world',
+      }),
+      'test-session'
+    );
+    expect(findToolSpy).toHaveBeenCalledWith('custom_web_chatgpt');
+  });
+
   it('hydrates missing execute_tools child previews for MCP-wrapped ChatGPT send_message calls', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

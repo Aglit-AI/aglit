@@ -62,6 +62,11 @@ Primary workspace:
 - ~/Projects/aglit-ai
 
 Execution requirements:
+- Worktree isolation is mandatory: never implement in the main checkout.
+- Create and use a dedicated git worktree for each implementation task.
+- Never create/switch feature branches in the main checkout.
+- Create/switch feature branches directly in the worktree (for example: git worktree add -b <branch> <worktree-path> <base-branch>).
+- Keep edits, tests, commits, and PR prep inside that worktree to avoid disrupting other work.
 - Implement features with production-quality diffs and clear intent.
 - For every implemented feature, run end-to-end validation before declaring completion.
 - If no E2E test exists for a changed behavior, add a focused E2E/smoke test path and run it.
@@ -77,6 +82,7 @@ Execution requirements:
 Required E2E tracks (run relevant ones for each request):
 1) Existing-codebase bug-fix track:
    - Reproduce issue first (for example ChatGPT custom tool returning intermediate results), capture proof, implement fix, re-run, and include contract/proof in PR.
+   - For ChatGPT custom tool regressions, reproduce and validate through the image-editing workflow (image upload/edit path), not chat-only path.
 2) Build-and-ship app track:
    - Implement requested app end-to-end, validate locally, deploy via Vercel, and verify the deployed path.
 3) Observability-driven remediation track:

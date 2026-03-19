@@ -20,6 +20,7 @@ import { ApiKeyService } from './services/auth/api-key-service';
 import { OAuthManager } from './services/tool/auth/oauth-manager';
 import { FacebookOAuthProvider } from './services/tool/auth/facebook-oauth-provider';
 import { LinkedInOAuthProvider } from './services/tool/auth/linkedin-oauth-provider';
+import { MicrosoftOAuthProvider } from './services/tool/auth/microsoft-oauth-provider';
 import { OAuthCredentialService } from './services/remote/oauth-credential-service';
 import { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 import { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
@@ -262,6 +263,19 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     }
   } catch (error) {
     console.warn('[Bootstrap] Failed to initialize LinkedIn OAuth provider:', error);
+  }
+  try {
+    const microsoftOAuthProvider = new MicrosoftOAuthProvider();
+    oauthManager.registerProvider(microsoftOAuthProvider);
+    if (microsoftOAuthProvider.isConfigured()) {
+      console.log('[Bootstrap] Registered Microsoft OAuth provider for tools');
+    } else {
+      console.log(
+        '[Bootstrap] Registered Microsoft OAuth provider in setup-required mode (missing client id or client secret)'
+      );
+    }
+  } catch (error) {
+    console.warn('[Bootstrap] Failed to initialize Microsoft OAuth provider:', error);
   }
   container.registerInstance('TerminalProfileService', terminalProfileService);
   container.registerInstance('TerminalService', terminalService);

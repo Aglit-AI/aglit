@@ -37,20 +37,15 @@ export const useAutoApproveHandler = ({
       if (!pendingToolApproval?.id || !targetSessionId) {
         return false;
       }
-      const targetAgentId = pendingToolApproval.agentId ?? agentId ?? null;
-      if (!targetAgentId) {
-        return false;
-      }
 
       const approveResult = await executeTool({
-        toolName: 'p1_system',
+        toolName: 'p1_approvals',
         args: {
           action: 'approve',
           toolExecutionId: pendingToolApproval.id,
-          tool: pendingToolApproval.tool,
-          targetSessionId,
+          sessionId: targetSessionId,
         },
-        agentId: targetAgentId,
+        agentId: 'root-agent',
         sessionId: targetSessionId,
         x_aglit_ai_tool_reason: 'UI: Approve visible pending tool',
       });
@@ -65,7 +60,7 @@ export const useAutoApproveHandler = ({
       onClearPendingApproval?.();
       return true;
     },
-    [agentId, onApprovalResolved, onClearPendingApproval, pendingToolApproval]
+    [onApprovalResolved, onClearPendingApproval, pendingToolApproval]
   );
 
   const handleAutoApproveChange = useCallback(

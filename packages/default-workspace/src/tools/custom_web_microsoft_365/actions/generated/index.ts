@@ -1,5 +1,11 @@
 import type { GeneratedActionHandler } from './types';
-import { runToolAction } from './impl';
+import { runOpenAction } from './open';
+import { runSearchAction } from './search';
+import { runOpenItemAction } from './open-item';
+import { runCreateDocumentAction } from './create-document';
+import { runSendEmailAction } from './send-email';
+import { runScheduleMeetingAction } from './schedule-meeting';
+import { runMicrosoftLoginAssistAction } from './microsoft-login-assist';
 
 export const GENERATED_ACTION_IDS = [
   'open',
@@ -12,11 +18,11 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  open: runToolAction,
-  search: runToolAction,
-  open_item: runToolAction,
-  create_document: runToolAction,
-  send_email: runToolAction,
-  schedule_meeting: runToolAction,
-  microsoft_login_assist: runToolAction,
+  open: runOpenAction,
+  search: runSearchAction,
+  open_item: runOpenItemAction,
+  create_document: runCreateDocumentAction,
+  send_email: runSendEmailAction,
+  schedule_meeting: runScheduleMeetingAction,
+  microsoft_login_assist: runMicrosoftLoginAssistAction,
 };

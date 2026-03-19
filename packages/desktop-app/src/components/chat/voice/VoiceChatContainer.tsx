@@ -1233,7 +1233,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       ? Boolean(getApprovalHandlers(approvalSessionId))
       : false;
     const shouldUseFallback = isOverlayWindow() || !handlersAvailable;
-    const approvalAgentId = agentId ?? effectivePendingApproval?.agentId ?? null;
     suppressFillerAfterApproval();
     if (effectivePendingApproval?.id && resolvedSessionId) {
       setDismissedApproval({ id: effectivePendingApproval.id, ts: Date.now() });
@@ -1244,7 +1243,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       onApprovePendingTool?.();
       return;
     }
-    if (!effectivePendingApproval || !approvalSessionId || !approvalAgentId) {
+    if (!effectivePendingApproval || !approvalSessionId) {
       return;
     }
     const manualActionId =
@@ -1254,15 +1253,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     void (async () => {
       try {
         const approveResult = await executeTool({
-          toolName: 'p1_system',
+          toolName: 'p1_approvals',
           args: {
             action: 'approve',
             toolExecutionId: effectivePendingApproval.id,
-            tool: effectivePendingApproval.tool,
-            targetSessionId: approvalSessionId,
+            sessionId: approvalSessionId,
             ...(manualActionId ? { manualActionId } : {}),
           },
-          agentId: approvalAgentId,
+          agentId: 'root-agent',
+          sessionId: approvalSessionId,
           x_aglit_ai_tool_reason: 'UI: Approve pending tool (voice fallback)',
         });
         if (!approveResult.success || approveResult.isError) {
@@ -1278,7 +1277,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
     })();
   }, [
-    agentId,
     effectivePendingApproval?.id,
     effectivePendingApproval,
     onApprovePendingTool,
@@ -1293,7 +1291,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       ? Boolean(getApprovalHandlers(approvalSessionId))
       : false;
     const shouldUseFallback = isOverlayWindow() || !handlersAvailable;
-    const approvalAgentId = agentId ?? effectivePendingApproval?.agentId ?? null;
     if (isManualApproval) {
       suppressFillerAfterApproval();
     }
@@ -1306,7 +1303,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       onRejectPendingTool?.();
       return;
     }
-    if (!effectivePendingApproval || !approvalSessionId || !approvalAgentId) {
+    if (!effectivePendingApproval || !approvalSessionId) {
       return;
     }
     const manualActionId =
@@ -1315,21 +1312,27 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           effectivePendingApproval.manualActions?.[0]?.id ??
           undefined)
         : undefined;
+    const approvalArgs =
+      effectivePendingApproval.type === 'manual'
+        ? {
+            action: 'approve' as const,
+            toolExecutionId: effectivePendingApproval.id,
+            sessionId: approvalSessionId,
+            ...(manualActionId ? { manualActionId } : {}),
+          }
+        : {
+            action: 'reject' as const,
+            toolExecutionId: effectivePendingApproval.id,
+            sessionId: approvalSessionId,
+            reason: 'User rejected in voice overlay',
+          };
     void (async () => {
       try {
         const rejectResult = await executeTool({
-          toolName: 'p1_system',
-          args: {
-            action: effectivePendingApproval.type === 'manual' ? 'approve' : 'reject',
-            toolExecutionId: effectivePendingApproval.id,
-            tool: effectivePendingApproval.tool,
-            targetSessionId: approvalSessionId,
-            ...(manualActionId ? { manualActionId } : {}),
-            ...(effectivePendingApproval.type === 'manual'
-              ? {}
-              : { reason: 'User rejected in voice overlay' }),
-          },
-          agentId: approvalAgentId,
+          toolName: 'p1_approvals',
+          args: approvalArgs,
+          agentId: 'root-agent',
+          sessionId: approvalSessionId,
           x_aglit_ai_tool_reason:
             effectivePendingApproval.type === 'manual'
               ? 'UI: Resolve manual action (voice fallback)'
@@ -1348,7 +1351,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
     })();
   }, [
-    agentId,
     effectivePendingApproval?.id,
     effectivePendingApproval,
     isManualApproval,

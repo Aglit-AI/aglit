@@ -113,6 +113,8 @@ import {
   // Desktop
   DesktopWindowRequest,
   DesktopWindowResponse,
+  ExecuteToolsRequest,
+  ExecuteToolsResponse,
   FileAnnotateRequest,
   FileAnnotateResponse,
   // File
@@ -1478,6 +1480,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <WaitRequest args={args} />;
+        case 'execute_tools':
+          if (showResponse) {
+            return (
+              <ExecuteToolsResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <ExecuteToolsRequest args={args} _meta={previewMeta} />;
         case 'finalize':
         case 'respond_to_user':
           if (showResponse) {

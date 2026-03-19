@@ -1,4 +1,5 @@
 import type { GeneratedActionHandler } from './types';
+import { runOpenAction } from './open';
 import { runCheckLoginAction } from './check-login';
 import { runMetaLoginAssistAction } from './meta-login-assist';
 import { runViewTimelineAction } from './view-timeline';
@@ -11,6 +12,7 @@ import { runViewMessagesAction } from './view-messages';
 import { runSendMessageAction } from './send-message';
 
 export const GENERATED_ACTION_IDS = [
+  'open',
   'check_login',
   'meta_login_assist',
   'view_timeline',
@@ -24,6 +26,7 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
+  open: runOpenAction,
   check_login: runCheckLoginAction,
   meta_login_assist: runMetaLoginAssistAction,
   view_timeline: runViewTimelineAction,

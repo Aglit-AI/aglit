@@ -28,6 +28,7 @@ interface ApproveInput {
   toolExecutionId?: string;
   reason?: string;
   sessionId?: string;
+  manualActionId?: string;
 }
 
 interface RejectInput {
@@ -100,7 +101,13 @@ export class ApprovalsTool extends BaseTool {
       case 'list':
         return this.listPendingApprovals(sessionId);
       case 'approve':
-        return this.approveTool(sessionId, args.toolExecutionId, args.reason, context);
+        return this.approveTool(
+          sessionId,
+          args.toolExecutionId,
+          args.reason,
+          args.manualActionId,
+          context
+        );
       case 'reject':
         return this.rejectTool(sessionId, args.toolExecutionId, args.reason, context);
       case 'approve_all':
@@ -159,6 +166,7 @@ export class ApprovalsTool extends BaseTool {
     sessionId: string,
     toolExecutionId: string | undefined,
     reason: string | undefined,
+    manualActionId: string | undefined,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
@@ -209,13 +217,15 @@ export class ApprovalsTool extends BaseTool {
           toolName: targetApproval.presentation.resolvedToolId || targetApproval.toolName,
           arguments: targetApproval.arguments,
           sessionId,
-        }
+        },
+        manualActionId
       );
 
       this.logExecution('approve', {
         toolExecutionId: targetApproval.id,
         toolName: targetApproval.presentation.displayName || targetApproval.toolName,
         reason,
+        manualActionId,
       });
 
       return this.createSuccessResult(
@@ -461,7 +471,9 @@ export class ApprovalsTool extends BaseTool {
           await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
         }
         agentModeEnabled = true;
-        console.log(`[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`);
+        console.log(
+          `[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
+        );
       } catch (err) {
         console.warn(`[ApprovalsTool] Failed to enable autopilot: ${err}`);
       }
@@ -470,7 +482,9 @@ export class ApprovalsTool extends BaseTool {
       // synchronously/asynchronously produce another pending entry in the same session.
       const MAX_APPROVE_ALL_PASSES = 6;
       for (let pass = 0; pass < MAX_APPROVE_ALL_PASSES; pass += 1) {
-        const pendingBatch = resolvePendingBatch().filter(entry => !attemptedApprovalIds.has(entry.id));
+        const pendingBatch = resolvePendingBatch().filter(
+          entry => !attemptedApprovalIds.has(entry.id)
+        );
         if (pendingBatch.length === 0) {
           break;
         }

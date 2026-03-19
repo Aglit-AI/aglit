@@ -1,8 +1,13 @@
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
-import { runToolAction } from './impl';
 
 export const runPlayAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  return await runToolAction(context);
+  void context;
+  return {
+    success: false,
+    needsUserAction: true,
+    reason: 'not_implemented',
+    error: 'custom_web_netflix:play is not implemented yet.',
+  };
 };

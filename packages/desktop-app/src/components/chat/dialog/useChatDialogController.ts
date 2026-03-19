@@ -90,7 +90,6 @@ import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 
-const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 const LIVE_STREAM_HYDRATION_TAIL = 120;
 const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
 const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
@@ -476,11 +475,45 @@ const hasAssistantDisplayableContent = (message: {
   metadata?: unknown;
   content?: unknown;
 }): boolean => {
+  const extractTextFromContent = (content: unknown, depth = 0): string => {
+    if (depth > 3 || content == null) {
+      return '';
+    }
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content.map(item => extractTextFromContent(item, depth + 1)).join('\n');
+    }
+    if (typeof content === 'object') {
+      const record = content as Record<string, unknown>;
+      if (typeof record.text === 'string') {
+        return record.text;
+      }
+      if (typeof record.value === 'string') {
+        return record.value;
+      }
+      if (typeof record.output_text === 'string') {
+        return record.output_text;
+      }
+      if (typeof record.outputText === 'string') {
+        return record.outputText;
+      }
+      if (typeof record.content === 'string' || Array.isArray(record.content)) {
+        return extractTextFromContent(record.content, depth + 1);
+      }
+      if (Array.isArray(record.parts)) {
+        return extractTextFromContent(record.parts, depth + 1);
+      }
+    }
+    return '';
+  };
+
   const metadata =
     message.metadata && typeof message.metadata === 'object'
       ? (message.metadata as Record<string, unknown>)
       : null;
-  const text = typeof message.content === 'string' ? message.content.trim() : '';
+  const text = extractTextFromContent(message.content).trim();
   const metadataMessageType =
     typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
   return (
@@ -4930,71 +4963,18 @@ export function useChatDialogController({
       }
 
       const forceRefresh = options.force === true;
-      const now = Date.now();
       const hydrationState = liveStreamHydrationStateRef.current[targetSessionId];
       const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
       const storeEntries = storeStreams ? Object.values(storeStreams) : [];
-      const storeHasRunningStream = storeEntries.some(entry => entry.status === 'running');
-      const storeHasFrames = storeEntries.some(entry => (entry.frames?.length ?? 0) > 0);
-      const storeHasVisualFrames = storeEntries.some(entry =>
-        (entry.frames ?? []).some(frame => frame.type === 'visual')
-      );
-      const storeHasVisualCandidates = storeEntries.some(entry => {
-        const appId = (entry.appId || '').toLowerCase();
-        if (!appId) {
-          return false;
-        }
-        if (appId === WELL_KNOWN_APP_IDS.TERMINAL || appId === WELL_KNOWN_APP_IDS.FILE) {
-          return false;
-        }
-        return true;
-      });
-      const storeLooksHealthy =
-        storeEntries.length > 0 &&
-        (storeHasRunningStream ||
-          storeHasVisualFrames ||
-          (!storeHasVisualCandidates && storeHasFrames));
-
-      if (
-        forceRefresh &&
-        hydrationState?.hydratedOnce &&
-        hydrationState.lastHydratedAt &&
-        now - hydrationState.lastHydratedAt < FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS
-      ) {
-        return;
-      }
 
       if (!forceRefresh && hydrationState?.inflight) {
         return;
-      }
-
-      if (
-        !forceRefresh &&
-        hydrationState?.lastHydratedAt &&
-        now - hydrationState.lastHydratedAt < 1500
-      ) {
-        return;
-      }
-
-      const hasHydratedOnce = hydrationState?.hydratedOnce === true;
-      const lastHydrationHadVisualFrames = hydrationState?.hasVisualFrames === true;
-      const lastHydrationHadVisualCandidates = hydrationState?.hasVisualCandidates === true;
-
-      if (!forceRefresh && hasHydratedOnce) {
-        const haveVisualCoverage =
-          storeHasVisualFrames || lastHydrationHadVisualFrames || !lastHydrationHadVisualCandidates;
-        if (storeLooksHealthy && haveVisualCoverage) {
-          // Skip only when we already have running streams or confirmed visual coverage.
-          return;
-        }
       }
 
       liveStreamHydrationStateRef.current[targetSessionId] = {
         inflight: true,
         lastHydratedAt: hydrationState?.lastHydratedAt ?? 0,
         hydratedOnce: hydrationState?.hydratedOnce ?? false,
-        hasVisualFrames: hydrationState?.hasVisualFrames ?? storeHasVisualFrames,
-        hasVisualCandidates: hydrationState?.hasVisualCandidates ?? storeHasVisualCandidates,
       };
 
       debugLogToMain('hydrateSessionLiveStreams:start', {
@@ -5002,301 +4982,122 @@ export function useChatDialogController({
         agentId: targetAgentId,
         force: forceRefresh,
         storeEntries: storeEntries.length,
-        storeHasRunningStream,
-        storeHasFrames,
-        storeHasVisualFrames,
-        storeHasVisualCandidates,
-        storeLooksHealthy,
       });
 
       let hydrationSucceeded = false;
-      let hydrationHasVisualFrames = false;
-      let hydrationHasVisualCandidates = false;
-      let resolvedHydrationAgentId = targetAgentId;
       try {
-        // Use chatAPI for context-aware routing (handles public chat without agentId)
-        const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, targetAgentId, {
-          tail: LIVE_STREAM_HYDRATION_TAIL,
-          includeSnapshots: true,
-        });
-
-        let events: LiveStream[] = Array.isArray(response?.events)
-          ? response.events.map(event => event as unknown as LiveStream)
-          : [];
-        let snapshotValues: LiveStream[] =
-          response?.snapshots && typeof response.snapshots === 'object'
-            ? Object.values(response.snapshots).map(snapshot => snapshot as unknown as LiveStream)
-            : [];
-
-        let snapshotEntries = snapshotValues
-          .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId))
-          .filter((entry): entry is LiveStream => Boolean(entry));
-
-        const countVisualFrames = (entries: LiveStream[], eventEntries: LiveStream[]): number => {
-          const entryCount = entries.reduce((count, entry) => {
-            return count + (entry.frames ?? []).filter(frame => frame.type === 'visual').length;
-          }, 0);
-          const eventCount = eventEntries.reduce((count, entry) => {
-            return count + (entry.frames ?? []).filter(frame => frame.type === 'visual').length;
-          }, 0);
-          return entryCount + eventCount;
-        };
-
-        const countTotalFrames = (entries: LiveStream[], eventEntries: LiveStream[]): number => {
-          const entryCount = entries.reduce(
-            (count, entry) => count + (entry.frames?.length ?? 0),
-            0
-          );
-          const eventCount = eventEntries.reduce(
-            (count, entry) => count + (entry.frames?.length ?? 0),
-            0
-          );
-          return entryCount + eventCount;
-        };
-
-        const candidateAgentIds = Array.from(
+        const requestedAgentIds = Array.from(
           new Set(
             [
+              targetAgentId,
               currentSession?.agentId,
               resolvedAgent?.id,
               agentId,
               ...useAgentStore.getState().agents.map(entry => entry.id),
             ].filter(
               (candidate): candidate is string =>
-                typeof candidate === 'string' &&
-                candidate.trim().length > 0 &&
-                candidate !== targetAgentId
+                typeof candidate === 'string' && candidate.trim().length > 0 && candidate.length > 0
             )
           )
         );
 
-        const initialVisualFrames = countVisualFrames(snapshotEntries, events);
-        const initialTotalFrames = countTotalFrames(snapshotEntries, events);
-        const initialTotalStreams = snapshotEntries.length + events.length;
-        const shouldProbeFallbackAgents =
-          (events.length === 0 && snapshotEntries.length === 0) ||
-          (candidateAgentIds.length > 0 &&
-            initialVisualFrames <= 2 &&
-            initialTotalFrames <= 4 &&
-            initialTotalStreams <= 4);
-
-        if (shouldProbeFallbackAgents && candidateAgentIds.length > 0) {
-          let bestAgentId = targetAgentId;
-          let bestEvents = events;
-          let bestSnapshotEntries = snapshotEntries;
-          let bestVisualFrames = initialVisualFrames;
-          let bestTotalFrames = initialTotalFrames;
-
-          for (const candidateAgentId of candidateAgentIds) {
-            try {
-              const candidateResponse = await chatAPI.getLiveStreamSnapshots(
-                targetSessionId,
-                candidateAgentId,
-                {
-                  tail: LIVE_STREAM_HYDRATION_TAIL,
-                  includeSnapshots: true,
-                }
-              );
-
-              const candidateEvents: LiveStream[] = Array.isArray(candidateResponse?.events)
-                ? candidateResponse.events.map(event => event as unknown as LiveStream)
-                : [];
-              let candidateSnapshotEntries: LiveStream[] =
-                candidateResponse?.snapshots && typeof candidateResponse.snapshots === 'object'
-                  ? Object.values(candidateResponse.snapshots)
-                      .map(snapshot =>
-                        snapshotToLiveStreamEvent(
-                          snapshot as unknown as LiveStream,
-                          targetSessionId,
-                          candidateAgentId
-                        )
-                      )
-                      .filter((entry): entry is LiveStream => Boolean(entry))
-                  : [];
-
-              if (candidateEvents.length === 0 && candidateSnapshotEntries.length === 0) {
-                const candidateState = await chatAPI.getLiveStreamState(
-                  targetSessionId,
-                  candidateAgentId
-                );
-                if (candidateState) {
-                  candidateSnapshotEntries = Object.values(candidateState)
-                    .map(snapshot =>
-                      snapshotToLiveStreamEvent(
-                        snapshot as LiveStream,
-                        targetSessionId,
-                        candidateAgentId
-                      )
-                    )
-                    .filter((entry): entry is LiveStream => Boolean(entry));
-                }
+        const snapshotFetchResults = await Promise.allSettled(
+          requestedAgentIds.map(async candidateAgentId => {
+            const response = await chatAPI.getLiveStreamSnapshots(
+              targetSessionId,
+              candidateAgentId,
+              {
+                tail: LIVE_STREAM_HYDRATION_TAIL,
+                includeSnapshots: true,
               }
+            );
+            return { candidateAgentId, response };
+          })
+        );
 
-              const candidateVisualFrames = countVisualFrames(
-                candidateSnapshotEntries,
-                candidateEvents
-              );
-              const candidateTotalFrames = countTotalFrames(
-                candidateSnapshotEntries,
-                candidateEvents
-              );
-              const shouldReplaceBest =
-                candidateVisualFrames > bestVisualFrames ||
-                (candidateVisualFrames === bestVisualFrames &&
-                  candidateTotalFrames > bestTotalFrames);
-              if (!shouldReplaceBest) {
-                continue;
+        const discoveredAgentIds = new Set<string>(requestedAgentIds);
+        const events: LiveStream[] = [];
+        let snapshotEntries: LiveStream[] = [];
+
+        for (const result of snapshotFetchResults) {
+          if (result.status !== 'fulfilled') {
+            continue;
+          }
+          const { candidateAgentId, response } = result.value;
+          if (!response) {
+            continue;
+          }
+          discoveredAgentIds.add(candidateAgentId);
+
+          const responseAgentIds = (response as any)?.sourceAgentIds;
+          if (Array.isArray(responseAgentIds)) {
+            for (const sourceAgentId of responseAgentIds) {
+              if (typeof sourceAgentId === 'string' && sourceAgentId.trim().length > 0) {
+                discoveredAgentIds.add(sourceAgentId.trim());
               }
-
-              bestAgentId = candidateAgentId;
-              bestEvents = candidateEvents;
-              bestSnapshotEntries = candidateSnapshotEntries;
-              bestVisualFrames = candidateVisualFrames;
-              bestTotalFrames = candidateTotalFrames;
-            } catch {
-              // Best-effort fallback across agents; ignore per-agent failures.
             }
           }
 
-          if (bestAgentId !== targetAgentId) {
-            resolvedHydrationAgentId = bestAgentId;
-            events = bestEvents;
-            snapshotEntries = bestSnapshotEntries;
-            debugLogToMain('hydrateSessionLiveStreams:fallback-agent-hit', {
-              sessionId: targetSessionId,
-              requestedAgentId: targetAgentId,
-              fallbackAgentId: bestAgentId,
-              events: bestEvents.length,
-              snapshots: bestSnapshotEntries.length,
-              visualFrames: bestVisualFrames,
-            });
+          if (Array.isArray(response.events)) {
+            for (const event of response.events) {
+              const normalized = event as unknown as LiveStream;
+              events.push({
+                ...normalized,
+                sessionId: normalized.sessionId || targetSessionId,
+                agentId: normalized.agentId || candidateAgentId,
+              });
+            }
+          }
+
+          if (response.snapshots && typeof response.snapshots === 'object') {
+            const entries = Object.values(response.snapshots)
+              .map(snapshot =>
+                snapshotToLiveStreamEvent(
+                  snapshot as unknown as LiveStream,
+                  targetSessionId,
+                  candidateAgentId
+                )
+              )
+              .filter((entry): entry is LiveStream => Boolean(entry));
+            if (entries.length > 0) {
+              snapshotEntries = snapshotEntries.concat(entries);
+            }
           }
         }
 
         debugLogToMain('hydrateSessionLiveStreams:response', {
           sessionId: targetSessionId,
           agentId: targetAgentId,
-          sourceAgentIds: Array.isArray((response as any)?.sourceAgentIds)
-            ? (response as any).sourceAgentIds
-            : [],
+          sourceAgentIds: Array.from(discoveredAgentIds),
+          requestedAgentIds,
           events: events.length,
-          snapshots: snapshotValues.length,
+          snapshots: snapshotEntries.length,
           snapshotEntries: snapshotEntries.length,
         });
 
-        // Always merge persisted state.json snapshots to recover ended streams
-        // (handles cases where backend returns no snapshots).
-        try {
-          // Use chatAPI.getLiveStreamState for proper request signing when 2FA is enabled
-          const json = await chatAPI.getLiveStreamState(targetSessionId, resolvedHydrationAgentId);
-          if (json) {
-            const fallbackSnapshots = Object.values(json) as LiveStream[];
-            if (fallbackSnapshots.length > 0) {
-              const fallbackEntries = fallbackSnapshots
-                .map(snapshot =>
-                  snapshotToLiveStreamEvent(snapshot, targetSessionId, resolvedHydrationAgentId)
-                )
-                .filter((entry): entry is LiveStream => Boolean(entry));
-              if (fallbackEntries.length > 0) {
-                // Merge by streamId, combining fields from both sources
-                // Prefer non-empty identity fields (windowName, appName) regardless of timestamp
-                const mergedMap = new Map<string, LiveStream>();
-                snapshotEntries.forEach(entry => mergedMap.set(entry.streamId, entry));
-                fallbackEntries.forEach(entry => {
-                  const existing = mergedMap.get(entry.streamId);
-                  if (!existing) {
-                    mergedMap.set(entry.streamId, entry);
-                  } else {
-                    // Field-level merge: prefer non-empty/non-placeholder values
-                    const preferValue = (
-                      a: string | null | undefined,
-                      b: string | null | undefined,
-                      placeholders: string[] = []
-                    ): string | null | undefined => {
-                      const isPlaceholder = (v: string | null | undefined) =>
-                        !v || placeholders.some(p => p.toLowerCase() === v.toLowerCase());
-                      if (a && !isPlaceholder(a)) return a;
-                      if (b && !isPlaceholder(b)) return b;
-                      return a ?? b;
-                    };
+        const allAgentIds = Array.from(discoveredAgentIds);
+        const stateFetchResults = await Promise.allSettled(
+          allAgentIds.map(async candidateAgentId => {
+            const state = await chatAPI.getLiveStreamState(targetSessionId, candidateAgentId);
+            return { candidateAgentId, state };
+          })
+        );
 
-                    // Merge frames - combine unique frames by timestamp
-                    const mergedFrames = [...(existing.frames ?? [])];
-                    const existingTimestamps = new Set(mergedFrames.map(f => f.timestamp));
-                    (entry.frames ?? []).forEach(f => {
-                      if (!existingTimestamps.has(f.timestamp)) {
-                        mergedFrames.push(f);
-                      }
-                    });
-                    mergedFrames.sort((a, b) => a.timestamp - b.timestamp);
-
-                    mergedMap.set(entry.streamId, {
-                      ...existing,
-                      // Prefer non-placeholder identity values
-                      windowName:
-                        preferValue(existing.windowName, entry.windowName, ['window']) ?? '',
-                      windowId: preferValue(existing.windowId, entry.windowId) ?? '',
-                      tabId: preferValue(existing.tabId, entry.tabId) ?? undefined,
-                      tabName: preferValue(existing.tabName, entry.tabName) ?? undefined,
-                      appName: preferValue(existing.appName, entry.appName, ['app']) ?? '',
-                      appIcon: existing.appIcon || entry.appIcon,
-                      // Use newer timestamp/status
-                      updatedAt: Math.max(existing.updatedAt ?? 0, entry.updatedAt ?? 0),
-                      timestamp: Math.max(existing.timestamp ?? 0, entry.timestamp ?? 0),
-                      status:
-                        (existing.updatedAt ?? 0) >= (entry.updatedAt ?? 0)
-                          ? existing.status
-                          : entry.status,
-                      // Merge frames
-                      frames: mergedFrames,
-                      // Merge annotations
-                      annotations: [...(existing.annotations ?? []), ...(entry.annotations ?? [])]
-                        .filter(
-                          (a, i, arr) => arr.findIndex(x => x.timestamp === a.timestamp) === i
-                        )
-                        .sort((a, b) => a.timestamp - b.timestamp),
-                    });
-                  }
-                });
-                snapshotEntries = Array.from(mergedMap.values());
-              }
-            }
+        for (const result of stateFetchResults) {
+          if (result.status !== 'fulfilled') {
+            continue;
           }
-        } catch (fallbackError) {
-          if (ENABLE_SESSION_DEBUG_LOGS) {
-            console.warn(
-              `[ChatDialog] Fallback snapshot merge failed for ${targetSessionId}:`,
-              fallbackError
-            );
+          const { candidateAgentId, state } = result.value;
+          if (!state || typeof state !== 'object') {
+            continue;
           }
-        }
-
-        // If backend returned no snapshots, try loading persisted state.json directly
-        if (snapshotEntries.length === 0) {
-          try {
-            // Use chatAPI.getLiveStreamState for proper request signing when 2FA is enabled
-            const json = await chatAPI.getLiveStreamState(
-              targetSessionId,
-              resolvedHydrationAgentId
-            );
-            if (json) {
-              const fallbackSnapshots = Object.values(json) as LiveStream[];
-              if (fallbackSnapshots.length > 0) {
-                snapshotValues = fallbackSnapshots;
-                snapshotEntries = fallbackSnapshots
-                  .map(snapshot =>
-                    snapshotToLiveStreamEvent(snapshot, targetSessionId, resolvedHydrationAgentId)
-                  )
-                  .filter((entry): entry is LiveStream => Boolean(entry));
-              }
-            }
-          } catch (fallbackError) {
-            if (ENABLE_SESSION_DEBUG_LOGS) {
-              console.warn(
-                `[ChatDialog] Fallback snapshot load failed for ${targetSessionId}:`,
-                fallbackError
-              );
-            }
+          const stateEntries = Object.values(state)
+            .map(snapshot =>
+              snapshotToLiveStreamEvent(snapshot as LiveStream, targetSessionId, candidateAgentId)
+            )
+            .filter((entry): entry is LiveStream => Boolean(entry));
+          if (stateEntries.length > 0) {
+            snapshotEntries = snapshotEntries.concat(stateEntries);
           }
         }
 
@@ -5321,27 +5122,12 @@ export function useChatDialogController({
         });
 
         if (snapshotEntries.length > 0) {
-          hydrationHasVisualFrames =
-            hydrationHasVisualFrames ||
-            snapshotEntries.some(entry =>
-              (entry.frames ?? []).some(frame => frame.type === 'visual')
-            );
-          hydrationHasVisualCandidates =
-            hydrationHasVisualCandidates ||
-            snapshotEntries.some(entry => {
-              const appId = (entry.appId || '').toLowerCase();
-              if (!appId) return false;
-              return appId !== WELL_KNOWN_APP_IDS.TERMINAL && appId !== WELL_KNOWN_APP_IDS.FILE;
-            });
-
           const hasRunningEntry = snapshotEntries.some(
             entry => entry.status !== 'ended' && entry.status !== 'error'
           );
 
           snapshotEntries.forEach(entry => {
-            useLiveStreamStore
-              .getState()
-              .updateStream(targetSessionId, entry, resolvedHydrationAgentId);
+            useLiveStreamStore.getState().updateStream(targetSessionId, entry, entry.agentId);
           });
           hydrationSucceeded = true;
 
@@ -5363,17 +5149,6 @@ export function useChatDialogController({
         }
 
         if (events.length > 0) {
-          hydrationHasVisualFrames =
-            hydrationHasVisualFrames ||
-            events.some(ev => (ev.frames ?? []).some(frame => frame.type === 'visual'));
-          hydrationHasVisualCandidates =
-            hydrationHasVisualCandidates ||
-            events.some(ev => {
-              const appId = (ev.appId || '').toLowerCase();
-              if (!appId) return false;
-              return appId !== WELL_KNOWN_APP_IDS.TERMINAL && appId !== WELL_KNOWN_APP_IDS.FILE;
-            });
-
           // Sort events by timestamp and filter valid ones
           const sortedEvents = events
             .filter(event => event && typeof event.streamId === 'string' && event.streamId.trim())
@@ -5386,9 +5161,7 @@ export function useChatDialogController({
           // Use batch hydration instead of individual ingestEvent calls
           // This is much faster for large sessions (e.g., 312 events -> 1 state update vs 312)
           if (sortedEvents.length > 0) {
-            useLiveStreamStore
-              .getState()
-              .hydrateStreams(targetSessionId, sortedEvents, resolvedHydrationAgentId);
+            useLiveStreamStore.getState().hydrateStreams(targetSessionId, sortedEvents);
           }
           hydrationSucceeded = true;
         }
@@ -5423,14 +5196,8 @@ export function useChatDialogController({
           inflight: false,
           lastHydratedAt: Date.now(),
           hydratedOnce: hydrationState?.hydratedOnce === true || Boolean(hydrationSucceeded),
-          hasVisualFrames:
-            hydrationState?.hasVisualFrames === true ||
-            hydrationHasVisualFrames ||
-            postHasVisualFrames,
-          hasVisualCandidates:
-            hydrationState?.hasVisualCandidates === true ||
-            hydrationHasVisualCandidates ||
-            postHasVisualCandidates,
+          hasVisualFrames: postHasVisualFrames,
+          hasVisualCandidates: postHasVisualCandidates,
         };
       }
     },
@@ -7196,7 +6963,7 @@ export function useChatDialogController({
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
-        // macOS approvals are now enforced server-side in p1_system action=approve so
+        // Approvals are enforced server-side via p1_approvals so
         // voice fallback and direct tool approvals use one consistent auth gate.
         const shouldPromptClientBiometric =
           biometricToolApprovalEnabled &&
@@ -7236,18 +7003,16 @@ export function useChatDialogController({
             prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' as const } : prev;
           return next;
         });
-        // Include tool info in body as fallback for cases where pending approval
-        // entry is not found (e.g., after app restart or race condition)
         const approveResult = await executeTool({
-          toolName: 'p1_system',
+          toolName: 'p1_approvals',
           args: {
             action: 'approve',
             toolExecutionId,
-            tool: approval.tool,
-            targetSessionId: approval.sessionId ?? currentSession?.id,
+            sessionId: approval.sessionId ?? currentSession?.id,
             ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
           },
-          agentId,
+          agentId: 'root-agent',
+          sessionId: approval.sessionId ?? currentSession?.id ?? storeSessionKey ?? undefined,
           x_aglit_ai_tool_reason: 'UI: Approve pending tool',
         });
         if (!approveResult.success || approveResult.isError) {
@@ -7335,17 +7100,15 @@ export function useChatDialogController({
       setRejectingToolId(toolExecutionId);
       try {
         const rejectResult = await executeTool({
-          toolName: 'p1_system',
+          toolName: 'p1_approvals',
           args: {
             action: 'reject',
             toolExecutionId,
-            reason: reason?.trim() || undefined,
-            // Include tool info as fallback for cases where pending approval
-            // entry is not found (e.g., after app restart)
-            tool: approval.tool,
-            targetSessionId: approval.sessionId ?? currentSession?.id,
+            reason: reason?.trim() || 'Rejected by user',
+            sessionId: approval.sessionId ?? currentSession?.id,
           },
-          agentId,
+          agentId: 'root-agent',
+          sessionId: approval.sessionId ?? currentSession?.id ?? storeSessionKey ?? undefined,
           x_aglit_ai_tool_reason: 'UI: Reject pending tool',
         });
         if (!rejectResult.success || rejectResult.isError) {

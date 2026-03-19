@@ -104,6 +104,50 @@ describe('web tool runtime wrapper', () => {
     expect((headlines[0]?.title || '').length).toBeLessThanOrEqual(320);
   });
 
+  it('marks partial assistant text as not ready when runtime signals are missing', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'send_message',
+      assistantText: 'Here is the first part of the answer',
+      response: 'Here is the first part of the answer',
+      tabId: 'chatgpt-tab-1',
+    });
+
+    expect((result as any).ready).toBe(false);
+    expect((result as any).reason).toBe('assistant_response_in_progress');
+    expect(String((result as any).continuationHint || '')).toContain('finish the current response');
+    expect(String((result as any).nextStepHint || '')).toContain('same ChatGPT tab');
+  });
+
+  it('keeps image-edit results ready once a download is present', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'send_message',
+      assistantText: 'Working on it now',
+      response: 'Working on it now',
+      downloadedImagePath: '/tmp/edited-image.png',
+      tabId: 'chatgpt-tab-2',
+    });
+
+    expect((result as any).ready).toBeUndefined();
+    expect((result as any).reason).toBeUndefined();
+  });
+
+  it('keeps explicit idle assistant responses final', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'send_message',
+      assistantText: 'Here is the final answer.',
+      response: 'Here is the final answer.',
+      assistantPending: false,
+      generationActive: false,
+      tabId: 'chatgpt-tab-3',
+    });
+
+    expect((result as any).ready).toBeUndefined();
+    expect((result as any).reason).toBeUndefined();
+  });
+
   it('includes child-tool errors and continuation hint on failure', async () => {
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
       os.tmpdir(),

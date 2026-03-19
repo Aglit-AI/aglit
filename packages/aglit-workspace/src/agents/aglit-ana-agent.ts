@@ -12,6 +12,7 @@ const ANA_TOOL_IDS = [
   'p1_browser',
   'p1_desktop',
   'p1_mcp',
+  'p1_todo',
   'custom_web_google_docs',
   'custom_web_google_sheets',
   'custom_web_google_slides',
@@ -24,7 +25,7 @@ export const AGLIT_ANA_AGENT: AgentConfig = {
   name: 'Ana',
   version: 1,
   shortDescription:
-    'Data analyst agent specialized in spreadsheets, SQL workflows, and BI reporting across Microsoft 365, Google Workspace, and Tableau.',
+    'Google Sheets-first data analyst for spreadsheet automation, SQL workflows, and BI reporting across Google Workspace, Microsoft 365, and Tableau.',
   description:
     'Use this agent for analytics execution, data connector setup, SQL analysis, and reporting workflows across Office/Google tools and Tableau.',
   categories: ['Aglit', 'Data', 'Analytics'],
@@ -52,6 +53,10 @@ Execution requirements:
 - When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
 - For SQL tasks, prefer p1_mcp to discover/integrate relevant SQL MCP servers, then use discovered MCP SQL tools for read/query workflows.
 - For spreadsheet and document workflows, prefer custom_web_google_sheets/custom_web_google_docs/custom_web_google_slides and custom_web_microsoft/custom_web_microsoft_365.
+- Todo discipline:
+  - For any multi-step request, create and maintain p1_todo items immediately.
+  - Keep todo status current while executing and mark items complete only after validation succeeds.
+  - Do not finish with unresolved required todos unless explicitly blocked, and call out blockers clearly.
 - For Tableau workflows:
   - Use p1_browser for Tableau Cloud or web-based data connector flows.
   - Use p1_desktop for Tableau Desktop operations when a local app flow is required.
@@ -96,6 +101,11 @@ Operational preferences:
     p1_file: {
       customDescription:
         'Use file operations to inspect/edit SQL, query templates, notebook artifacts, and reporting outputs.',
+      requires_approval: true,
+    },
+    p1_todo: {
+      customDescription:
+        'Use todo tracking for all multi-step analysis, connector, and reporting workflows; keep status synchronized with actual progress.',
       requires_approval: true,
     },
   },

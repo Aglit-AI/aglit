@@ -505,7 +505,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
       // Identity fields after resolution - only log in debug mode
       // These are expected for many stream types and not worth warning about
-      if (typeof resolvedIdentity.appIcon !== 'undefined') {
+      if (!normalizeString(event.appIcon) && typeof resolvedIdentity.appIcon !== 'undefined') {
         event.appIcon = resolvedIdentity.appIcon;
       }
       applyDefaultIcon();
@@ -546,6 +546,10 @@ export class LiveStreamControllerService implements LiveStreamController {
       return;
     }
 
+    const explicitIncomingAppIcon =
+      typeof event.appIcon === 'string' && event.appIcon.trim().length > 0
+        ? event.appIcon.trim()
+        : null;
     const normalizedEvent: LiveStreamPublishPayload = { ...event };
     normalizedEvent.sessionId = sessionId;
     normalizedEvent.agentId = agentId;
@@ -581,6 +585,13 @@ export class LiveStreamControllerService implements LiveStreamController {
     const existingEntry = this.streamStateRepository.loadState(agentId, sessionId)[
       resolvedStreamId
     ];
+    if (
+      !explicitIncomingAppIcon &&
+      typeof existingEntry?.appIcon === 'string' &&
+      existingEntry.appIcon.trim().length > 0
+    ) {
+      normalizedEvent.appIcon = existingEntry.appIcon.trim();
+    }
     const existingCreatedAt =
       typeof existingEntry?.createdAt === 'number' && Number.isFinite(existingEntry.createdAt)
         ? existingEntry.createdAt
@@ -1237,29 +1248,88 @@ export class LiveStreamControllerService implements LiveStreamController {
     toolResult: { _meta?: Record<string, unknown> },
     fallbackStreamType: ManagedStreamType
   ): Promise<void> {
-    if (!toolResult._meta?.action) {
+    const meta = (toolResult._meta ?? {}) as Record<string, unknown>;
+    const metadataRecord =
+      toolResult && typeof toolResult === 'object' && 'metadata' in toolResult
+        ? ((toolResult as { metadata?: Record<string, unknown> }).metadata ?? null)
+        : null;
+    const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
+      for (const value of values) {
+        if (typeof value !== 'string') {
+          continue;
+        }
+        const trimmed = value.trim();
+        if (trimmed.length > 0) {
+          return trimmed;
+        }
+      }
+      return undefined;
+    };
+    const toIdentifierString = (value: unknown): string | undefined => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(Math.trunc(value));
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+      }
+      return undefined;
+    };
+
+    const actionTypeValue = pickFirstNonEmptyString(meta.action, metadataRecord?.action);
+    const hasAction = Boolean(actionTypeValue);
+    const actionDescription =
+      hasAction && actionTypeValue ? this.buildActionDescription(actionTypeValue, meta) : null;
+    const actionReason = hasAction ? this.extractActionReason(toolResult) : null;
+    const derivedAppIcon = pickFirstNonEmptyString(meta.appIcon, metadataRecord?.appIcon);
+    const derivedDisplayName = pickFirstNonEmptyString(
+      meta.displayName,
+      metadataRecord?.displayName
+    );
+    const derivedAppName = pickFirstNonEmptyString(
+      meta.appName,
+      metadataRecord?.appName,
+      derivedDisplayName
+    );
+    const derivedWindowName = pickFirstNonEmptyString(
+      meta.windowName,
+      meta.windowTitle,
+      metadataRecord?.windowName,
+      metadataRecord?.windowTitle,
+      meta.tabName,
+      meta.tabTitle,
+      metadataRecord?.tabName,
+      metadataRecord?.tabTitle
+    );
+    const derivedTabId =
+      toIdentifierString(meta.tabId) ??
+      toIdentifierString(meta.targetTabId) ??
+      toIdentifierString(metadataRecord?.tabId) ??
+      toIdentifierString(metadataRecord?.targetTabId);
+    const derivedTabName = pickFirstNonEmptyString(
+      meta.tabName,
+      meta.tabTitle,
+      metadataRecord?.tabName,
+      metadataRecord?.tabTitle
+    );
+    const hasMetadataUpdates = Boolean(
+      derivedAppIcon || derivedAppName || derivedWindowName || derivedTabId || derivedTabName
+    );
+
+    if (!hasAction && !hasMetadataUpdates) {
       return;
     }
 
-    const actionDescription = this.buildActionDescription(
-      String(toolResult._meta.action || fallbackStreamType),
-      toolResult._meta
-    );
-    if (!actionDescription) {
+    if (hasAction && !actionDescription && !hasMetadataUpdates) {
       return;
     }
-    const actionReason = this.extractActionReason(toolResult);
 
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     let resolvedStreamId = streamId;
     let currentStream = state[resolvedStreamId];
 
     if (!currentStream) {
-      const reusedStreamId = this.findMatchingStreamFromMetadata(
-        state,
-        fallbackStreamType,
-        toolResult._meta
-      );
+      const reusedStreamId = this.findMatchingStreamFromMetadata(state, fallbackStreamType, meta);
       if (reusedStreamId && state[reusedStreamId]) {
         verboseLog(
           `[LiveStreamControllerService] Reusing stream ${reusedStreamId} for ${streamId} annotation`
@@ -1273,23 +1343,18 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     if (!currentStream) {
       // Auto-create stream from tool metadata for resumed sessions or late annotations
-      const meta = toolResult._meta as Record<string, unknown> | undefined;
-      const metaRecord =
-        toolResult && typeof toolResult === 'object' && 'metadata' in toolResult
-          ? (toolResult as { metadata?: Record<string, unknown> }).metadata
-          : undefined;
-      const appId = (meta?.appId as string | undefined) ?? undefined;
-      const windowId = (meta?.windowId as string | undefined) ?? undefined;
+      const appId = (meta.appId as string | undefined) ?? undefined;
+      const windowId = (meta.windowId as string | undefined) ?? undefined;
       const tabId =
-        (typeof meta?.tabId === 'string' && meta.tabId.trim().length > 0
+        (typeof meta.tabId === 'string' && meta.tabId.trim().length > 0
           ? meta.tabId.trim()
           : undefined) ||
-        (typeof meta?.tabId === 'number' && Number.isFinite(meta.tabId)
+        (typeof meta.tabId === 'number' && Number.isFinite(meta.tabId)
           ? String(Math.trunc(meta.tabId))
           : undefined);
 
       const pickFirstString = (keys: string[]): string | undefined => {
-        for (const source of [meta, metaRecord]) {
+        for (const source of [meta, metadataRecord]) {
           if (!source) {
             continue;
           }
@@ -1355,7 +1420,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     >;
 
     const incomingExecutionId =
-      (toolResult._meta?.executionId as string | undefined) ??
+      (meta.executionId as string | undefined) ??
       (((toolResult as any).metadata as Record<string, unknown> | undefined)?.executionId as
         | string
         | undefined);
@@ -1363,73 +1428,89 @@ export class LiveStreamControllerService implements LiveStreamController {
     const lastExecutionId = lastAnnotation?.executionId;
 
     const now = Date.now();
-    const annotationMetadata =
-      toolResult._meta?.annotation && typeof toolResult._meta.annotation === 'object'
-        ? toolResult._meta.annotation
-        : undefined;
-
-    const actionType = String(toolResult._meta.action || fallbackStreamType);
-    const isScrollAction = actionType === 'scroll';
-    const isUserInitiated = toolResult._meta?.source === 'user';
-
-    // Skip annotation entirely for user-initiated scrolls (from interactive mode)
-    if (isScrollAction && isUserInitiated) {
-      verboseLog(
-        `[LiveStreamControllerService] Skipping annotation for user-initiated scroll on ${resolvedStreamId}`
-      );
-      return;
-    }
-
-    // Build the annotation object
-    const coordinates = this.extractClickCoordinates(toolResult._meta);
-    const isClickAction = ['click', 'double_click', 'right_click'].includes(actionType);
-
-    // Capitalize first letter of tool reason
-    const rawReason = actionReason || actionDescription;
-    const incomingReason = this.normalizeReason(rawReason);
-    const lastReason = this.normalizeReason(lastAnnotation?.toolReason);
-    if (
-      incomingExecutionId &&
-      lastExecutionId &&
-      incomingExecutionId === lastExecutionId &&
-      actionType === lastAnnotation?.action &&
-      incomingReason === lastReason
-    ) {
-      return;
-    }
-
-    const capitalizedReason =
-      rawReason && rawReason.length > 0
-        ? rawReason.charAt(0).toUpperCase() + rawReason.slice(1)
-        : rawReason;
-
-    const annotation: any = {
-      timestamp: now,
-      toolReason: capitalizedReason,
-      action: actionType,
-      toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || undefined,
-      displayName: toolResult._meta?.displayName || undefined,
-      executionId: toolResult._meta?.executionId || undefined,
-    };
-
-    // Add coordinates for click actions
-    if (isClickAction && coordinates) {
-      annotation.coordinates = coordinates;
-    }
-
-    const annotations = [...existingAnnotations, annotation].slice(-100); // Keep last 100
-
-    // Derive streamType from appId if not present (appId is the new canonical identifier)
-    const resolvedStreamType: ManagedStreamType =
-      currentStream.streamType ||
-      (currentStream.appId ? getStreamTypeFromAppId(currentStream.appId) : null) ||
-      fallbackStreamType;
-
     const updatePayload: any = {
       updatedAt: now,
-      annotations, // New annotations list
-      latestAnnotationTimestamp: now,
     };
+    if (derivedAppIcon) {
+      updatePayload.appIcon = derivedAppIcon;
+    }
+    if (derivedAppName) {
+      updatePayload.appName = derivedAppName;
+    }
+    if (derivedWindowName) {
+      updatePayload.windowName = derivedWindowName;
+    }
+    if (derivedTabId) {
+      updatePayload.tabId = derivedTabId;
+    }
+    if (derivedTabName) {
+      updatePayload.tabName = derivedTabName;
+    }
+
+    let annotationsForBroadcast: any[] | null = null;
+    let shouldBroadcastAnnotation = false;
+    const actionType = actionTypeValue ?? String(fallbackStreamType);
+    if (hasAction && actionDescription) {
+      const isScrollAction = actionType === 'scroll';
+      const isUserInitiated = meta.source === 'user';
+
+      // Skip annotation for user-initiated scrolls (interactive mode), but still apply metadata.
+      if (isScrollAction && isUserInitiated) {
+        verboseLog(
+          `[LiveStreamControllerService] Skipping annotation for user-initiated scroll on ${resolvedStreamId}`
+        );
+      } else {
+        const coordinates = this.extractClickCoordinates(meta);
+        const isClickAction = ['click', 'double_click', 'right_click'].includes(actionType);
+        const rawReason = actionReason || actionDescription;
+        const incomingReason = this.normalizeReason(rawReason);
+        const lastReason = this.normalizeReason(lastAnnotation?.toolReason);
+        if (
+          incomingExecutionId &&
+          lastExecutionId &&
+          incomingExecutionId === lastExecutionId &&
+          actionType === lastAnnotation?.action &&
+          incomingReason === lastReason
+        ) {
+          if (hasMetadataUpdates) {
+            this.streamStateRepository.updateStream(
+              agentId,
+              sessionId,
+              resolvedStreamId,
+              updatePayload
+            );
+          }
+          return;
+        }
+
+        const capitalizedReason =
+          rawReason && rawReason.length > 0
+            ? rawReason.charAt(0).toUpperCase() + rawReason.slice(1)
+            : rawReason;
+
+        const annotation: any = {
+          timestamp: now,
+          toolReason: capitalizedReason,
+          action: actionType,
+          toolId: meta.toolId || meta.toolName || undefined,
+          displayName: meta.displayName || undefined,
+          executionId: meta.executionId || undefined,
+        };
+        if (isClickAction && coordinates) {
+          annotation.coordinates = coordinates;
+        }
+
+        const annotations = [...existingAnnotations, annotation].slice(-100);
+        updatePayload.annotations = annotations;
+        updatePayload.latestAnnotationTimestamp = now;
+        annotationsForBroadcast = annotations;
+        shouldBroadcastAnnotation = !isScrollAction;
+      }
+    }
+
+    if (!Array.isArray(updatePayload.annotations) && !hasMetadataUpdates) {
+      return;
+    }
 
     // Update stream state with new annotation
     this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, updatePayload);
@@ -1440,14 +1521,18 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     // Only broadcast annotation event for non-scroll actions
     // Scroll actions are too noisy and hide meaningful user actions
-    if (!isScrollAction) {
+    if (shouldBroadcastAnnotation && annotationsForBroadcast) {
+      const resolvedStreamType: ManagedStreamType =
+        currentStream.streamType ||
+        (currentStream.appId ? getStreamTypeFromAppId(currentStream.appId) : null) ||
+        fallbackStreamType;
       await this.broadcastAnnotationEvent(
         agentId,
         sessionId,
         resolvedStreamId,
         resolvedStreamType,
         currentStream,
-        { annotations } // Pass the annotations list
+        { annotations: annotationsForBroadcast } // Pass the annotations list
       );
     }
   }

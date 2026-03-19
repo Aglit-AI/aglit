@@ -157,6 +157,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
 
   it('resolves extension stream using tabId-only browser args', async () => {
     (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
+    (browserService.resolveExtensionStreamWindowId as jest.Mock).mockReturnValue('100');
     (liveStreamController.getStreamState as jest.Mock).mockReturnValue({
       '789': {
         frames: [{ type: 'visual', path: 'asset://before-tab.png', timestamp: 222 }],
@@ -174,7 +175,12 @@ describe('ToolExecutionStreamingInterceptor', () => {
       '789',
       '789'
     );
-    expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
+    expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledWith(
+      'session-1',
+      'agent-1',
+      '789',
+      'ToolExecutionStreamingInterceptor'
+    );
   });
 
   it('extracts browser streaming target from result tabId when windowId is missing', () => {

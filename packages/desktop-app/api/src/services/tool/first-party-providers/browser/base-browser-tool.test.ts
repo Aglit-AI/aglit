@@ -204,6 +204,62 @@ describe('BaseBrowserTool extension stream metadata', () => {
     }
   });
 
+  it('prefers tab-id stream identity when extension window id differs', async () => {
+    const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
+    const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });
+    const ensureDesktopStreamStarted = jest.fn().mockResolvedValue(undefined);
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation(token => {
+      if (token === LiveStreamControllerService) {
+        return {
+          annotateStreamAction,
+          getLatestVisualFrameForIdentity,
+        } as unknown as LiveStreamControllerService;
+      }
+      if (token === DesktopService) {
+        return { ensureDesktopStreamStarted } as unknown as DesktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const browserService = {
+      isExtensionSession: jest.fn(() => true),
+      resolveExtensionStreamWindowId: jest.fn(() => '100'),
+      getExtensionStreamId: jest.fn((windowId: string) => windowId),
+      getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
+      getSession: jest.fn(() => undefined),
+      toSharedPath: jest.fn(),
+      triggerBackgroundCapture: jest.fn(),
+      captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
+    } as unknown as BrowserService;
+
+    const tool = new TestBrowserTool(browserService);
+    const context = { agentId: 'agent-1', sessionId: 'session-1' } as ToolExecutionContext;
+
+    try {
+      (getAppIconBase64 as jest.Mock).mockResolvedValue('chrome-icon-data');
+      await tool.execute(
+        { agentId: 'agent-1', windowId: 'ext-session', tabId: 644907453 },
+        context
+      );
+
+      expect(annotateStreamAction).toHaveBeenCalledTimes(1);
+      const payload = annotateStreamAction.mock.calls[0]?.[0] as {
+        streamId: string;
+        toolResult: CallToolResult;
+      };
+
+      expect(payload.streamId).toBe('644907453');
+      expect(payload.toolResult._meta?.streamId).toBe('644907453');
+      expect(payload.toolResult._meta?.windowId).toBe('100');
+      expect(payload.toolResult._meta?.tabId).toBe('644907453');
+      expect(payload.toolResult.metadata?.streamId).toBe('644907453');
+      expect(payload.toolResult.metadata?.windowId).toBe('100');
+      expect(payload.toolResult.metadata?.tabId).toBe('644907453');
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+
   it('uses website favicon for tab-targeted website actions', async () => {
     const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
     const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });

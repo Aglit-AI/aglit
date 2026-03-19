@@ -14,13 +14,13 @@ type PublicApiMetaExchangeResponse = {
 };
 
 const DEFAULT_SCOPES = [
-  'pages_manage_posts',
+  'business_management',
   'pages_read_engagement',
-  'pages_messaging',
   'pages_show_list',
-  'instagram_basic',
-  'instagram_manage_messages',
-  'instagram_content_publish',
+  'pages_manage_metadata',
+  'instagram_business_basic',
+  'instagram_business_content_publish',
+  'instagram_business_manage_messages',
 ];
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const DEFAULT_PUBLIC_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
@@ -127,15 +127,15 @@ export class FacebookOAuthProvider implements AuthProvider {
   }
 
   private resolveConfig(): OAuthConfig {
-    const clientId = resolveFromEnvAndDotenv(
+    const apiClientId = resolveFromEnvAndDotenv(
       'AGLIT_FACEBOOK_API_APP_ID',
       'AGLIT_META_API_FACEBOOK_APP_ID',
       'FACEBOOK_API_APP_ID',
-      'META_API_FACEBOOK_APP_ID',
-      'AGLIT_FACEBOOK_APP_ID',
-      'FACEBOOK_APP_ID',
-      'META_APP_ID'
+      'META_API_FACEBOOK_APP_ID'
     );
+    const clientId =
+      apiClientId ||
+      resolveFromEnvAndDotenv('AGLIT_FACEBOOK_APP_ID', 'FACEBOOK_APP_ID', 'META_APP_ID');
 
     const config: OAuthConfig = {
       clientId: clientId.trim(),

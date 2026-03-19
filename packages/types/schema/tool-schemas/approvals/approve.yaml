@@ -15,6 +15,9 @@ $defs:
       reason:
         type: string
         description: Optional reason extracted from user's voice.
+      manualActionId:
+        type: string
+        description: Optional manual action choice ID for user-input approvals.
       sessionId:
         type: string
         description: Session ID where the tool is.

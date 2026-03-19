@@ -6898,6 +6898,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isOpen={true}
         onClose={handleCloseAssistantReasoning}
         messages={assistantReasoningMessages}
+        fallbackToolExecutions={sessionForTimeline?.toolExecutions ?? []}
         formatTimestamp={formatTimestamp}
         liveStreams={liveStreams}
         resolveStreamById={timelineStreamResolver ?? undefined}

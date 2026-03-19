@@ -1397,8 +1397,7 @@ export const collapseAssistantTimelineItems = (
     const preferredDisplaySnapshot =
       [...chainSnapshots]
         .reverse()
-        .find(candidate => isAssistantFinalMessage(candidate as SessionMessage)) ??
-      latestSnapshot;
+        .find(candidate => isAssistantFinalMessage(candidate as SessionMessage)) ?? latestSnapshot;
     if (preferredDisplaySnapshot) {
       const mergedTools = mergeChainTools(chainSnapshots);
       const decoratedMessage: AssistantMessageWithChain = {
@@ -1820,7 +1819,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     };
     const isBrowserTabPreview = Boolean(
       normalizedToolId.startsWith('p1_browser') &&
-        (stream?.tabId || stream?.tabName || previewMeta?.tabId || previewMeta?.tabName)
+      (stream?.tabId || stream?.tabName || previewMeta?.tabId || previewMeta?.tabName)
     );
     const websiteLabelCandidate = trimmed(previewMeta?.displayName);
     const streamTabTitle =
@@ -1832,9 +1831,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const streamLabel =
       stream && isBrowserTabPreview
         ? (() => {
-            const primary = websiteLabelCandidate && websiteLabelCandidate.toLowerCase() !== 'browser'
-              ? websiteLabelCandidate
-              : trimmed(stream.appName) ?? 'Browser';
+            const primary =
+              websiteLabelCandidate && websiteLabelCandidate.toLowerCase() !== 'browser'
+                ? websiteLabelCandidate
+                : (trimmed(stream.appName) ?? 'Browser');
             if (streamTabTitle && streamTabTitle.toLowerCase() !== primary.toLowerCase()) {
               return `${primary}\n${streamTabTitle}`;
             }
@@ -1844,7 +1844,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ? deriveStreamTitle(stream.appName, stream.windowName, stream.tabName)
           : metadataLabel;
     const resolvedStreamIcon =
-      isBrowserTabPreview && trimmed(previewMeta?.appIcon) ? trimmed(previewMeta?.appIcon) : streamIcon;
+      isBrowserTabPreview && trimmed(previewMeta?.appIcon)
+        ? trimmed(previewMeta?.appIcon)
+        : streamIcon;
     if (!frame) {
       return {
         frameSrc: null,
@@ -2326,11 +2328,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         if (!conversation || !Array.isArray(conversation.toolExecutions)) {
           return null;
         }
-        const byId = conversation.toolExecutions.find(
-          candidate =>
-            typeof candidate.id === 'string' && candidate.id.trim().length > 0
-              ? candidate.id.trim() === toolExecutionId
-              : false
+        const byId = conversation.toolExecutions.find(candidate =>
+          typeof candidate.id === 'string' && candidate.id.trim().length > 0
+            ? candidate.id.trim() === toolExecutionId
+            : false
         );
         if (byId) {
           return byId;
@@ -2378,7 +2379,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         if (offset !== null) {
           const result = await fetchToolWindow(1, offset);
           if (result.success && result.data) {
-            fetchedConversation = ((result.data as any).conversation as SessionConversation) ?? null;
+            fetchedConversation =
+              ((result.data as any).conversation as SessionConversation) ?? null;
           }
         }
 
@@ -2407,11 +2409,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         if (!storedConversation || !Array.isArray(storedConversation.toolExecutions)) {
           return;
         }
-        const replaceIndex = storedConversation.toolExecutions.findIndex(
-          candidate =>
-            typeof candidate.id === 'string' && candidate.id.trim().length > 0
-              ? candidate.id.trim() === toolExecutionId
-              : false
+        const replaceIndex = storedConversation.toolExecutions.findIndex(candidate =>
+          typeof candidate.id === 'string' && candidate.id.trim().length > 0
+            ? candidate.id.trim() === toolExecutionId
+            : false
         );
         if (replaceIndex < 0) {
           return;
@@ -2819,12 +2820,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return null;
   }, [displayItems]);
-  const latestRenderedAssistantIsThought = Boolean(
-    latestRenderedAssistantMessage &&
-    isAssistantThoughtMessage(latestRenderedAssistantMessage as SessionMessage)
-  );
   const shouldHideSyntheticStreamingPreview =
-    isStreamingTextSyntheticFiller && latestRenderedAssistantIsThought;
+    isStreamingTextSyntheticFiller && hasAssistantAfterLastUser;
   const streamingPreviewVisible = Boolean(
     hasStreamingText && cleanStreamingText && !shouldHideSyntheticStreamingPreview
   );
@@ -3266,6 +3263,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           isOpen={true}
           onClose={closeAssistantDialog}
           messages={assistantDialogPayload.messages}
+          fallbackToolExecutions={session.toolExecutions ?? []}
           formatTimestamp={formatTimestamp}
           liveStreams={liveStreams}
           resolveStreamById={resolveStreamById}

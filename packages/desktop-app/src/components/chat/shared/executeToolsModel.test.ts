@@ -52,7 +52,9 @@ describe('filterExecuteToolsChildExecutions', () => {
       toolId: 'p1_system',
       arguments: {
         action: 'execute_tools',
-        tools: [{ toolName: 'p1_file', parameters: { action: 'view', file_path: '/tmp/AGENTS.md' } }],
+        tools: [
+          { toolName: 'p1_file', parameters: { action: 'view', file_path: '/tmp/AGENTS.md' } },
+        ],
       },
     } as ToolExecutionRecord;
 
@@ -69,9 +71,9 @@ describe('filterExecuteToolsChildExecutions', () => {
       },
     } as ToolExecutionRecord;
 
-    expect(filterExecuteToolsChildExecutions([wrapper, childWithParentPointer], Date.now())).toEqual([
-      wrapper,
-    ]);
+    expect(
+      filterExecuteToolsChildExecutions([wrapper, childWithParentPointer], Date.now())
+    ).toEqual([wrapper]);
   });
 
   it('filters synthetic child executions even when wrapper has no explicit execution id', () => {
@@ -210,6 +212,46 @@ describe('buildExecuteToolsChildren', () => {
     const children = buildExecuteToolsChildren(wrapper, 0, Date.now());
     expect(children).toHaveLength(1);
     expect(children[0]?.metadata?.nestedExecutionId).toBe('photos-child-from-results');
+    expect(children[0]?.metadata?.appIcon).toBe('/icons/photos-app-macos.png');
+    expect(children[0]?.presentation?.appIcon).toBe('/icons/photos-app-macos.png');
+    expect(children[0]?.presentation?.actionLabel).toBe('View Recent Photos');
+  });
+
+  it('hydrates child presentation metadata from wrapper result._meta.result.results[] entries', () => {
+    const wrapper = {
+      id: 'wrapper-with-meta-results-array',
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: {
+        action: 'execute_tools',
+      },
+      result: {
+        _meta: {
+          result: {
+            results: [
+              {
+                index: 0,
+                toolExecutionId: 'meta-photos-child-1',
+                toolName: 'p1_photos',
+                result: {
+                  metadata: {
+                    displayName: 'Photos',
+                    resolvedToolId: 'p1_photos',
+                    actionLabel: 'View Recent Photos',
+                    appIcon: '/icons/photos-app-macos.png',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    } as ToolExecutionRecord;
+
+    const children = buildExecuteToolsChildren(wrapper, 0, Date.now());
+    expect(children).toHaveLength(1);
+    expect(children[0]?.toolName).toBe('p1_photos');
+    expect(children[0]?.metadata?.nestedExecutionId).toBe('meta-photos-child-1');
     expect(children[0]?.metadata?.appIcon).toBe('/icons/photos-app-macos.png');
     expect(children[0]?.presentation?.appIcon).toBe('/icons/photos-app-macos.png');
     expect(children[0]?.presentation?.actionLabel).toBe('View Recent Photos');
@@ -413,7 +455,9 @@ describe('buildToolPillExecutions', () => {
       toolId: 'p1_system',
       arguments: {
         action: 'execute_tools',
-        tools: [{ toolName: 'p1_file', parameters: { action: 'view', file_path: '/tmp/AGENTS.md' } }],
+        tools: [
+          { toolName: 'p1_file', parameters: { action: 'view', file_path: '/tmp/AGENTS.md' } },
+        ],
       },
     } as ToolExecutionRecord;
 

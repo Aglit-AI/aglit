@@ -389,7 +389,10 @@ const isRenderablePreviewFramePath = (value?: string | null): boolean => {
       const decodedHostFilePath = hostFileMatch?.[1]
         ? decodeURIComponent(hostFileMatch[1]).trim()
         : '';
-      if (decodedHostFilePath && PREVIEW_IMAGE_EXTENSION_REGEX.test(decodedHostFilePath.toLowerCase())) {
+      if (
+        decodedHostFilePath &&
+        PREVIEW_IMAGE_EXTENSION_REGEX.test(decodedHostFilePath.toLowerCase())
+      ) {
         return true;
       }
     }
@@ -2015,21 +2018,28 @@ function ApprovalDialog({
 
     const results = await Promise.allSettled(
       rows.map(async row => {
-        const { agentId, pausedAction } = row;
+        const { pausedAction } = row;
         const toolExecutionId = pausedAction.id;
 
         if (action === 'approve') {
           await executeTool({
-            toolName: 'p1_system',
-            args: { action: 'approve', toolExecutionId },
-            agentId,
+            toolName: 'p1_approvals',
+            args: { action: 'approve', toolExecutionId, sessionId: row.sessionId },
+            agentId: 'root-agent',
+            sessionId: row.sessionId,
             x_aglit_ai_tool_reason: 'UI: Approve pending tool from Recent Conversations',
           });
         } else {
           await executeTool({
-            toolName: 'p1_system',
-            args: { action: 'reject', toolExecutionId, reason },
-            agentId,
+            toolName: 'p1_approvals',
+            args: {
+              action: 'reject',
+              toolExecutionId,
+              reason: reason?.trim() || 'Rejected from Recent Conversations',
+              sessionId: row.sessionId,
+            },
+            agentId: 'root-agent',
+            sessionId: row.sessionId,
             x_aglit_ai_tool_reason: 'UI: Reject pending tool from Recent Conversations',
           });
         }

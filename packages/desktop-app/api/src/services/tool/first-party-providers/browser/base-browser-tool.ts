@@ -1355,9 +1355,10 @@ export abstract class BaseBrowserTool extends BaseTool {
         );
       }
 
+      const extensionStreamIdentity = metadataTabId ?? extensionStreamWindowId;
       const streamId = isExtensionSession
-        ? extensionStreamWindowId
-          ? this.browserService.getExtensionStreamId(extensionStreamWindowId)
+        ? extensionStreamIdentity
+          ? this.browserService.getExtensionStreamId(extensionStreamIdentity)
           : undefined
         : windowId;
 

@@ -1848,11 +1848,15 @@ export interface OpenEvidenceToolOutput {
 
 export interface RedditToolInput {
   /** Action to perform on Reddit. */
-  action: 'open' | 'search' | 'open_subreddit' | 'view_popular';
+  action: 'open' | 'search' | 'open_subreddit' | 'view_popular' | 'create_post';
   /** Query string for search actions. */
   query?: string;
   /** Subreddit name for open_subreddit (with or without r/ prefix). */
   subreddit?: string;
+  /** Post title for create_post. */
+  postTitle?: string;
+  /** Optional body text for create_post. */
+  postBody?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Optional browser tab ID to target a specific tab. When provided with windowId, both are used to preserve exact tab context. */
@@ -1872,6 +1876,8 @@ export interface RedditToolOutput {
   action?: string;
   query?: string;
   subreddit?: string;
+  postTitle?: string;
+  postBody?: string;
   url?: string;
   title?: string;
   windowId?: string;
@@ -1880,6 +1886,11 @@ export interface RedditToolOutput {
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
+  drafted?: boolean;
+  needsUserAction?: boolean;
+  ready?: boolean;
+  reason?: string;
+  data?: Record<string, unknown>;
   view?: {
     indexPath?: string;
     indexUri?: string;

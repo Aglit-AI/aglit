@@ -302,6 +302,16 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     }
 
     try {
+      if (this.browserService.isExtensionSession(sessionId, agentId, windowId)) {
+        await this.browserService.captureBrowserLiveFrameNow(
+          sessionId,
+          agentId,
+          windowId,
+          'BrowserExecuteJavaScript'
+        );
+        return;
+      }
+
       // Look up window info to get appId
       const windowInfo = await getWindowById(windowId);
       if (!windowInfo?.appId) {

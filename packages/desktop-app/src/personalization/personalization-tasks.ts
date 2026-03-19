@@ -48,6 +48,7 @@ const DAILY_GLINT_TASK_DESCRIPTION =
 const MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE = `Refresh Glint run contract (strict):
 
 - Follow Myra's system prompt as the primary source of behavior and safety rules.
+- Source photo selection must start from random user photos (use p1_photos get_random_photos_thumbnails/get_random_photos; only fall back to recents if random sampling fails).
 - Complete one full run in this session: save exactly 5 backgrounds total (4 images + 1 video) and exactly 2 songs.
 - Save outputs immediately with p1_system actions: update_home_background and update_home_music.
 - Every photo-derived background save must include items[].originalPhotoFilePath with the exact source photo path.

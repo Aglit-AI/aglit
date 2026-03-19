@@ -136,7 +136,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
-    const resolvedTabId = this.getTabId(args);
+    const resolvedTabId = this.getTabId(args) ?? ensured.tabId;
 
     const sanitizedWindowId = sanitizeWindowIdForPath(resolvedWindowId);
     const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);

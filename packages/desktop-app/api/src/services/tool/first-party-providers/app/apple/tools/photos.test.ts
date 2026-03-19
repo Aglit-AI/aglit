@@ -84,6 +84,49 @@ describe('PhotosTool', () => {
     expect(searchSpy).toHaveBeenCalledWith('beach', 'all', 9);
   });
 
+  it('builds native search terms as phrase plus OR tokens', () => {
+    const tool = new PhotosTool();
+    const terms = (tool as any).buildNativeSearchTerms(
+      'portrait selfie outdoors landscape travel city nature'
+    );
+    expect(terms).toEqual([
+      'portrait selfie outdoors landscape travel city nature',
+      'portrait',
+      'selfie',
+      'outdoors',
+      'landscape',
+      'travel',
+      'city',
+      'nature',
+    ]);
+  });
+
+  it('search script avoids full-library fallback scan', async () => {
+    const tool = new PhotosTool();
+    jest.spyOn(tool as any, 'checkMacOSCompatibility').mockImplementation(() => {});
+    const execSpy = jest
+      .spyOn(tool as any, 'executeAppleScriptWithTimeoutRetry')
+      .mockResolvedValue({
+        success: true,
+        output: 'No photos found matching: portrait',
+      });
+
+    const result = await tool.execute({
+      action: 'search',
+      query: 'portrait selfie outdoors landscape travel city nature',
+      date_range: 'all',
+      limit: 20,
+    } as any);
+
+    expect(result.isError).toBe(false);
+    const context = execSpy.mock.calls[0]?.[0];
+    const script = String(context?.script ?? '');
+    expect(script).toContain('set searchTerms to');
+    expect(script).toContain('"portrait"');
+    expect(script).toContain('"selfie"');
+    expect(script).not.toContain('repeat with currentPhoto in allPhotos');
+  });
+
   it('returns an error for unsupported list sort value', async () => {
     const tool = new PhotosTool();
     jest.spyOn(tool as any, 'checkMacOSCompatibility').mockImplementation(() => {});

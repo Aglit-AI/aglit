@@ -1396,58 +1396,18 @@ const listLikedSongsFromLocalCache = async (
       .map(ms => Math.floor(ms / 1000))
   );
   const recencyAvailable = directCollection.supportsTrueRecency && recentTimestampKeys.size >= 3;
-
-  if (requestedSortBy === 'recent' && !recencyAvailable) {
-    return {
-      songs: [],
-      diagnostics: {
-        needsLogin: false,
-        isEmptyLibrary: defaultRanked.length === 0,
-        lowConfidence: true,
-        reason: 'recent_liked_sort_not_supported_locally',
-        requestedSortBy,
-        effectiveSortBy: 'recent',
-        sortFallbackReason: 'none_hard_fail',
-        randomSeed: undefined,
-        currentUrl: undefined,
-        pageTitle: undefined,
-        extractedRows: 0,
-        scannedFiles: sortedFiles.length,
-        totalCandidates: defaultRanked.length,
-        primaryCollectionHitCount,
-        contextCollectionBoostCount,
-        collectionTrackKeyspace: effectiveCollectionKeyspace,
-        trkCollectionCandidates: directCollection.trkCount,
-        albtrkCollectionCandidates: directCollection.albtrkCount,
-        likedCitCollectionCandidates: directCollection.likedCitCount,
-        directCollectionParser: directCollection.parser,
-        directCollectionRecencySupported: directCollection.supportsTrueRecency,
-        directCollectionLevelDbFilesScanned: directCollection.levelDbFilesScanned,
-        directCollectionLevelDbLogFilesScanned: directCollection.levelDbLogFilesScanned,
-        directCollectionLevelDbParseErrors: directCollection.levelDbParseErrors,
-        recentWindowCollectionCandidates: recentCollectionTracks.size,
-        recentWindowCollectionMarkerHits: recentWindowCollection.markerHits,
-        recentWindowCollectionScannedFiles: recentWindowCollection.scannedRecentFiles,
-        directCollectionCandidates: directCollectionTracks.size,
-        collectionOverlapCandidates: overlappingCollectionTracks,
-        collectionOverlapRatioVsRecent: Number(overlapRatioVsRecent.toFixed(3)),
-        collectionOverlapRatioVsDirect: Number(overlapRatioVsDirect.toFixed(3)),
-        conflictingCollectionSignals: hasConflictingCollectionSignals,
-        usingRecentWindowCollection: useRecentWindowCollection,
-        source:
-          directCollection.parser === 'leveldb' ? 'spotify-local-leveldb' : 'spotify-local-cache',
-      },
-    };
-  }
-
-  const effectiveSortBy: LikedSongsSort = requestedSortBy;
-  let sortFallbackReason: string | undefined;
+  const effectiveSortBy: LikedSongsSort =
+    requestedSortBy === 'recent' && !recencyAvailable ? 'default' : requestedSortBy;
+  const sortFallbackReason: string | undefined =
+    requestedSortBy === 'recent' && effectiveSortBy !== 'recent'
+      ? 'recent_not_supported_local_cache'
+      : undefined;
   let ranked = defaultRanked;
-  if (requestedSortBy === 'recent') {
+  if (effectiveSortBy === 'recent') {
     ranked = [...defaultRanked].sort(
       (a, b) => b.latestSeenMs - a.latestSeenMs || b.score - a.score || b.count - a.count
     );
-  } else if (requestedSortBy === 'random') {
+  } else if (effectiveSortBy === 'random') {
     ranked = [...defaultRanked].sort((a, b) => {
       const aHash = fnv1aHash(`${a.uri}:${resolvedRandomSeed}`);
       const bHash = fnv1aHash(`${b.uri}:${resolvedRandomSeed}`);

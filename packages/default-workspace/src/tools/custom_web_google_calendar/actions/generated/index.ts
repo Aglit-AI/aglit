@@ -1,5 +1,5 @@
 import type { GeneratedActionHandler } from './types';
-import { runOpenAction } from './open';
+import { runViewCalendarAction } from './view-calendar';
 import { runViewDayAction } from './view-day';
 import { runViewWeekAction } from './view-week';
 import { runViewMonthAction } from './view-month';
@@ -18,7 +18,7 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  view_calendar: runOpenAction,
+  view_calendar: runViewCalendarAction,
   view_day: runViewDayAction,
   view_week: runViewWeekAction,
   view_month: runViewMonthAction,

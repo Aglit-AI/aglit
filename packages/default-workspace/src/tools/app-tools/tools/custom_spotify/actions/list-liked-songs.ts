@@ -22,15 +22,11 @@ export const runListLikedSongsAction = async ({
 }: ListLikedSongsActionArgs): Promise<Record<string, unknown>> => {
   const safePage = page && page > 0 ? Math.floor(page) : 1;
   const result = await listLikedSongsFromLocalCache(safePage, limit, { sortBy, randomSeed });
-  const diagnosticsReason =
-    result.diagnostics && typeof result.diagnostics.reason === 'string'
-      ? result.diagnostics.reason
-      : undefined;
-  const hardFailure = diagnosticsReason === 'recent_liked_sort_not_supported_locally';
   const diagnosticsSource =
     result.diagnostics && typeof result.diagnostics.source === 'string'
       ? result.diagnostics.source
       : undefined;
+  const needsLogin = result.diagnostics && result.diagnostics.needsLogin === true ? true : false;
   const songs = result.songs;
   const normalizedSongs = songs.map(song => {
     const name = typeof song.name === 'string' ? song.name : undefined;
@@ -59,20 +55,8 @@ export const runListLikedSongsAction = async ({
     songCount: normalizedSongs.length,
     songsJson: JSON.stringify(normalizedSongs),
     diagnostics: result.diagnostics,
-    failed: hardFailure,
-    failureMessage: hardFailure
-      ? 'Recent liked songs ordering is not available from local Spotify cache data.'
-      : undefined,
-    needsUserAction:
-      hardFailure ||
-      result.diagnostics?.needsLogin === true ||
-      result.diagnostics?.lowConfidence === true,
-    userActionReason: hardFailure
-      ? 'spotify_recent_liked_songs_not_supported_locally'
-      : result.diagnostics?.needsLogin === true
-        ? 'spotify_login_required_for_liked_songs'
-        : result.diagnostics?.lowConfidence === true
-          ? 'spotify_liked_songs_local_cache_unreliable'
-          : undefined,
+    failed: false,
+    needsUserAction: needsLogin,
+    userActionReason: needsLogin ? 'spotify_login_required_for_liked_songs' : undefined,
   };
 };

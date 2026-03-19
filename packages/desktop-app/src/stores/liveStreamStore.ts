@@ -1091,6 +1091,23 @@ export const hasUniqueStreamTargetTuple = (hints: StreamTargetHints): boolean =>
   return normalizedAppId.length > 0 && (Boolean(normalizedWindowId) || Boolean(normalizedTabId));
 };
 
+const isBrowserLikeAppId = (appId?: string | null): boolean => {
+  if (typeof appId !== 'string') {
+    return false;
+  }
+  const normalized = appId.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized === 'browser' ||
+    normalized.includes('chrome') ||
+    normalized.includes('safari') ||
+    normalized.includes('firefox') ||
+    normalized.includes('edge')
+  );
+};
+
 export const streamMatchesTargetTuple = (stream: LiveStream, hints: StreamTargetHints): boolean => {
   if (!hasUniqueStreamTargetTuple(hints)) {
     return false;
@@ -1105,11 +1122,22 @@ export const streamMatchesTargetTuple = (stream: LiveStream, hints: StreamTarget
   const normalizedHintTabId = normalizeTabOrWindowId(hints.tabId);
   const normalizedStreamWindowId = normalizeTabOrWindowId(toIdentifierString(stream.windowId));
   const normalizedStreamTabId = normalizeTabOrWindowId(toIdentifierString(stream.tabId));
+  const browserLikeApp = isBrowserLikeAppId(stream.appId);
 
-  if (normalizedHintWindowId && normalizedStreamWindowId !== normalizedHintWindowId) {
-    return false;
-  }
-  if (normalizedHintTabId && normalizedStreamTabId !== normalizedHintTabId) {
+  const windowMatches = normalizedHintWindowId
+    ? browserLikeApp
+      ? normalizedStreamWindowId === normalizedHintWindowId ||
+        normalizedStreamTabId === normalizedHintWindowId
+      : normalizedStreamWindowId === normalizedHintWindowId
+    : true;
+  const tabMatches = normalizedHintTabId
+    ? browserLikeApp
+      ? normalizedStreamTabId === normalizedHintTabId ||
+        normalizedStreamWindowId === normalizedHintTabId
+      : normalizedStreamTabId === normalizedHintTabId
+    : true;
+
+  if (!windowMatches || !tabMatches) {
     return false;
   }
 

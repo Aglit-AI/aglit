@@ -952,6 +952,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
   const tools = args.tools as unknown[] | undefined;
   const count = Array.isArray(tools) ? tools.length : 0;
   const output = extractTypedOutput<{
+    mode?: string;
     results?: unknown[];
     successCount?: number;
     failureCount?: number;
@@ -959,6 +960,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
     isError?: boolean;
     _meta?: Record<string, unknown>;
   }>(result, _meta);
+  const mode = typeof output?.mode === 'string' ? output.mode : undefined;
   const results = Array.isArray(output?.results) ? output?.results : [];
   const resultJson = formatJsonBlock(results, 900);
   const successCount = output?.successCount ?? 0;
@@ -969,7 +971,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
       ? (output._meta.windowId as string)
       : undefined;
   const hasError = output?.isError === true || isError;
-  const displayResults = resultJson || contentText;
+  const displayResults = mode === 'await_results' ? null : resultJson || contentText;
   return (
     <div className="space-y-1.5 rounded border border-blue-900/40 bg-blue-950/20 p-3">
       <div
@@ -984,6 +986,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
       </div>
       <KeyValueGrid
         rows={[
+          { label: t('toolResponse.labels.mode'), value: mode },
           { label: t('toolResponse.labels.success'), value: successCount },
           { label: t('toolResponse.labels.failure'), value: failureCount },
           { label: t('toolResponse.labels.results'), value: results.length },

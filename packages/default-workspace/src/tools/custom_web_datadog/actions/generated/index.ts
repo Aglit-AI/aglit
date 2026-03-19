@@ -1,4 +1,5 @@
 import type { GeneratedActionHandler } from './types';
+import { runOpenAction } from './open';
 import { runOpenUrlAction } from './open-url';
 import { runViewDashboardsAction } from './view-dashboards';
 import { runViewErrorMetricsAction } from './view-error-metrics';
@@ -24,6 +25,7 @@ import { runViewIncidentsAction } from './view-incidents';
 import { runSearchLogsAction } from './search-logs';
 
 export const GENERATED_ACTION_IDS = [
+  'open',
   'open_url',
   'view_dashboards',
   'view_error_metrics',
@@ -50,6 +52,7 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
+  open: runOpenAction,
   open_url: runOpenUrlAction,
   view_dashboards: runViewDashboardsAction,
   view_error_metrics: runViewErrorMetricsAction,

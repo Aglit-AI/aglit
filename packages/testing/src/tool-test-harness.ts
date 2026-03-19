@@ -1050,21 +1050,16 @@ export class TestHarness {
     sessionId?: string;
     manualActionId?: string;
   }): Promise<any> {
-    // Use p1_system tool with approve action
+    // Use p1_approvals tool with approve action
     const result = await sdkExecuteTool({
-      agentId: params.agentId,
+      agentId: 'root-agent',
       request: {
         params: {
-          name: 'p1_system',
+          name: 'p1_approvals',
           arguments: {
             action: 'approve',
             toolExecutionId: params.toolExecutionId,
-            tool: {
-              name: params.toolName,
-              resolvedId: params.toolName,
-              arguments: params.arguments ?? {},
-            },
-            targetSessionId: params.sessionId,
+            sessionId: params.sessionId,
             ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
             x_aglit_ai_tool_reason: 'Test: Approve pending tool',
           },

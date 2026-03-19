@@ -291,4 +291,19 @@ describe('assistant text detection', () => {
     expect(hasAnyAssistantMessage(messages)).toBe(true);
     expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
   });
+
+  it('treats structured assistant content as a real message', () => {
+    const messages = [
+      { role: 'user', content: 'hello' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Structured final response' },
+          { type: 'tool_result', content: 'ignored for detection' },
+        ],
+      },
+    ];
+    expect(hasAnyAssistantMessage(messages)).toBe(true);
+    expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
+  });
 });

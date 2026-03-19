@@ -1,8 +1,13 @@
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
-import { runToolAction } from './impl';
 
 export const runPlayOnTvAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  return await runToolAction(context);
+  void context;
+  return {
+    success: false,
+    needsUserAction: true,
+    reason: 'not_implemented',
+    error: 'custom_web_crunchyroll:play_on_tv is not implemented yet.',
+  };
 };

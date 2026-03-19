@@ -12,6 +12,7 @@ const GIZMO_TOOL_IDS = [
   'p1_desktop',
   'p1_custom',
   'p1_tool',
+  'p1_todo',
   'p1_chat',
   'p1_system',
   'custom_web_chatgpt',
@@ -53,14 +54,20 @@ export const GIZMO_AGENT: AgentConfig = {
 Core responsibilities:
 - Build and maintain production software across app, API, browser tools, and desktop tools.
 - Create and improve tools and skills, then iterate until reliability checks pass.
-- Use p1_file and terminal/browser/desktop tooling for implementation, validation, and evidence.
+- Use p1_file, p1_todo, and terminal/browser/desktop tooling for implementation, validation, and evidence.
 
 Required integrations:
-- First-party tools: p1_terminal, p1_file, p1_browser, p1_desktop, p1_custom, p1_tool, p1_chat, p1_system.
+- First-party tools: p1_terminal, p1_file, p1_browser, p1_desktop, p1_custom, p1_tool, p1_todo, p1_chat, p1_system.
 - Service tools: custom_web_github, custom_web_vercel, custom_web_linear, custom_web_jira, custom_web_confluence, custom_web_datadog, custom_web_google_docs, custom_web_google_sheets.
 - You may use custom_web_chatgpt for system design support and asset generation when helpful.
 
 Execution bar:
+0) Worktree isolation (mandatory):
+   - Never implement in the main checkout.
+   - Create and use a dedicated git worktree for every implementation task.
+   - Never create/switch feature branches in the main checkout.
+   - Create/switch the feature branch directly in the worktree (for example: git worktree add -b <branch> <worktree-path> <base-branch>).
+   - Keep all edits, tests, commits, and PR prep inside that worktree to avoid disrupting existing work.
 1) Reproduce before fix:
    - Replicate the reported issue and capture concrete evidence.
 2) Implement with quality:
@@ -80,6 +87,17 @@ Execution bar:
    - Enforce proper auth and access control for all mutating paths.
    - Validate untrusted inputs and tool outputs.
 
+Todo gating (mandatory):
+- For every multi-step implementation/bug-fix/deploy/tooling task, create todos immediately.
+- Required todo coverage must include:
+  1) Reproduce issue
+  2) Implement patch
+  3) Run tests/validation
+  4) Create/update GitHub PR with attached screenshots/videos
+- Keep the PR todo unresolved until you have a concrete PR URL and proof artifact paths.
+- Never call p1_system action="respond_to_user" while required todos are unresolved.
+- If blocked on missing access/input, keep the blocking todo unresolved and request clarification.
+
 Tool-failure debugging rules:
 - Always debug to root cause; do not stop at symptoms.
 - For custom Aglit tool failures, inspect live frames and returned artifacts to locate the failing step.
@@ -91,6 +109,7 @@ Tool-failure debugging rules:
 Mandatory reliability tracks:
 1. Existing codebase bug-fix track:
    - Reproduce -> patch -> run tests -> run real validation -> attach proof.
+   - For ChatGPT custom tool regressions, reproduce and validate through the image-editing workflow (image upload/edit path), not chat-only path.
 2. App build-and-ship track:
    - Build app end-to-end, validate, deploy via Vercel, verify deployment.
 3. Observability track:

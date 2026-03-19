@@ -1,0 +1,89 @@
+/// <reference types="jest" />
+import { ToolExecutionContext } from '../../../tool-provider-types';
+
+jest.mock('../../../../core/browser/browser-automation-service', () => {
+  class BrowserService {}
+  return { BrowserService };
+});
+
+jest.mock('../../../../live-stream/live-stream-controller-service', () => {
+  class LiveStreamControllerService {}
+  return { LiveStreamControllerService };
+});
+
+jest.mock('../../../../core/desktop-automation-service', () => {
+  class DesktopService {
+    ensureDesktopStreamStarted = jest.fn();
+  }
+  return { DesktopService };
+});
+
+jest.mock('../../../../core/window/window-management-service', () => ({
+  getWindowById: jest.fn(),
+}));
+
+jest.mock('../../common/capture-analysis-helper', () => ({
+  prepareImageAttachment: jest.fn(),
+}));
+
+let BrowserViewTool: typeof import('./view').BrowserViewTool;
+
+beforeAll(() => {
+  jest.isolateModules(() => {
+    BrowserViewTool = require('./view').BrowserViewTool;
+  });
+});
+
+describe('BrowserViewTool', () => {
+  it('reuses ensured tabId when args.tabId is missing for extension sessions', async () => {
+    const browserService = {
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        windowId: 'ext-session-1',
+        tabId: 644951655,
+      }),
+      screenshot: jest.fn().mockResolvedValue({
+        success: true,
+        screenshotPath: '/tmp/browser-view.png',
+      }),
+      toSharedPath: jest.fn().mockReturnValue('asset://browser-view.png'),
+      isExtensionSession: jest.fn().mockReturnValue(true),
+      resolveExtensionStreamWindowId: jest.fn(
+        (_sessionId: string, _windowId?: string, tabId?: number) =>
+          typeof tabId === 'number' ? String(tabId) : undefined
+      ),
+      getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
+      getExtensionStreamId: jest.fn((windowId: string) => windowId),
+      getPageInfo: jest.fn().mockResolvedValue({
+        url: 'https://github.com',
+        title: 'GitHub',
+      }),
+      getSession: jest.fn(),
+    };
+    const sessionManager = {
+      getSessionPath: jest.fn().mockReturnValue('/tmp/aglit-session'),
+    };
+    const tool = new BrowserViewTool(browserService as any, sessionManager as any);
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        action: 'view',
+        windowId: 'ext-session-1',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.screenshot).toHaveBeenCalledWith(
+      'session-1',
+      expect.stringContaining('/tmp/aglit-session/browsers/ext-session-1/screenshots/view-'),
+      expect.objectContaining({
+        tabId: 644951655,
+        allowFocus: true,
+      })
+    );
+    expect(runResult.result._meta?.tabId).toBe(644951655);
+    expect(runResult.result._meta?.windowId).toBe('644951655');
+    expect(runResult.result._meta?.streamId).toBe('644951655');
+  });
+});

@@ -81,6 +81,10 @@ function run(): void {
     'Ana data analyst agent should include Google and Microsoft workflow guidance.'
   );
   assert(
+    /p1_todo/i.test(anaAgent.systemPrompt ?? ''),
+    'Ana data analyst agent should require p1_todo usage for multi-step workflows.'
+  );
+  assert(
     /~\/Projects\/aglit-ai/.test(agleAgent.description ?? ''),
     'Agle principal engineering agent should describe the aglit-ai codebase location.'
   );
@@ -157,6 +161,7 @@ function run(): void {
   const anaToolIds = new Set(anaAgent.toolIds ?? []);
   const requiredAnaTools = [
     'p1_mcp',
+    'p1_todo',
     'p1_terminal',
     'p1_browser',
     'p1_desktop',

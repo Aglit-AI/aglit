@@ -268,6 +268,26 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     (sessions: any[], reason: ActiveSessionsChangeReason) => void
   >();
 
+  const hasLiveStreamDataForSession = (sessionDir: string): boolean => {
+    const candidates = [
+      path.join(sessionDir, 'live-streams', 'state.json'),
+      path.join(sessionDir, 'live-streams', 'events.jsonl'),
+      path.join(sessionDir, 'live-stream', 'state.json'),
+      path.join(sessionDir, 'live-stream', 'events.jsonl'),
+    ];
+    for (const candidatePath of candidates) {
+      try {
+        const stats = fs.statSync(candidatePath);
+        if (stats.isFile() && stats.size > 0) {
+          return true;
+        }
+      } catch {
+        // Ignore missing candidate files and continue.
+      }
+    }
+    return false;
+  };
+
   const resolveAgentIdForSession = (
     sessionId: string,
     explicitAgentId: string | undefined,
@@ -299,12 +319,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         .readdirSync(agentsRoot)
         .filter(entry => entry && !entry.startsWith('.'));
 
+      let fallbackAgentId: string | null = null;
       for (const candidate of candidateAgents) {
         const sessionDir = path.join(agentsRoot, candidate, 'sessions', sessionId);
         if (fs.existsSync(sessionDir)) {
-          return candidate;
+          if (hasLiveStreamDataForSession(sessionDir)) {
+            return candidate;
+          }
+          if (!fallbackAgentId) {
+            fallbackAgentId = candidate;
+          }
         }
       }
+      return fallbackAgentId;
     } catch (error) {
       console.warn(`⚠️ [ChatsRouter] Failed to infer agent for session ${sessionId}:`, error);
     }

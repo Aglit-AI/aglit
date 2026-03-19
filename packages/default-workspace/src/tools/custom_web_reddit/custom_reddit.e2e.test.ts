@@ -74,14 +74,28 @@ async function invokeTool(payload: Record<string, unknown>) {
     throw new Error(result.error || 'Invoke failed');
   }
 
-  const parsed = normalizeParsedResult(parseToolResultJson(result));
-  const parsedResult = unwrapNestedResult(parsed);
+  const parsedResult = unwrapNestedResult(normalizeParsedResult(parseToolResultJson(result)));
   if (parsedResult?.success === false) {
     const errorText =
       typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
     throw new Error(errorText);
   }
   return parsedResult;
+}
+
+async function invokeToolRaw(payload: Record<string, unknown>) {
+  const result = await harness.executeCustomTool(
+    'p1_custom',
+    { action: 'invoke', x_aglit_tool_name: 'custom_web_reddit', payload },
+    'root-agent',
+    { timeout: TOOL_TIMEOUT_MS }
+  );
+
+  if (!result.success) {
+    throw new Error(result.error || 'Invoke failed');
+  }
+
+  return unwrapNestedResult(normalizeParsedResult(parseToolResultJson(result)));
 }
 
 async function main() {
@@ -110,6 +124,34 @@ async function main() {
   } catch (error) {
     console.error('❌ view_popular threw:', error);
     results.push({ name: 'view_popular', passed: false });
+  }
+
+  try {
+    const result = await invokeToolRaw({
+      action: 'create_post',
+      subreddit: 'testingground4bots',
+      postTitle: 'Aglit draft validation',
+      postBody: 'Draft-only validation from custom_web_reddit e2e.',
+      waitMs: 0,
+    });
+    const ok =
+      typeof result?.url === 'string' &&
+      /reddit\.com\/r\/[^/]+\/submit|reddit\.com\/submit/i.test(result.url) &&
+      ((result?.success === true &&
+        result?.drafted === true &&
+        result?.needsUserAction === true &&
+        result?.ready === false) ||
+        (result?.success === false &&
+          result?.needsUserAction === true &&
+          (result?.reason === 'sign_in_required' || result?.reason === 'compose_form_not_ready')));
+    results.push({ name: 'create_post draft flow', passed: ok });
+    console.log(ok ? '✅ create_post draft flow' : '❌ create_post draft flow');
+    if (!ok) {
+      console.log('❌ create_post draft flow result:', result);
+    }
+  } catch (error) {
+    console.error('❌ create_post draft flow threw:', error);
+    results.push({ name: 'create_post draft flow', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

@@ -1,8 +1,8 @@
 import type { GeneratedActionHandler } from './types';
-import { runOpenInboxAction } from './open-inbox';
-import { runOpenSentAction } from './open-sent';
-import { runOpenDraftsAction } from './open-drafts';
-import { runOpenStarredAction } from './open-starred';
+import { runViewInboxAction } from './view-inbox';
+import { runViewSentAction } from './view-sent';
+import { runViewDraftsAction } from './view-drafts';
+import { runViewStarredAction } from './view-starred';
 import { runComposeAction } from './compose';
 import { runComposeEmailAction } from './compose-email';
 import { runSendEmailAction } from './send-email';
@@ -34,10 +34,10 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  view_inbox: runOpenInboxAction,
-  view_sent: runOpenSentAction,
-  view_drafts: runOpenDraftsAction,
-  view_starred: runOpenStarredAction,
+  view_inbox: runViewInboxAction,
+  view_sent: runViewSentAction,
+  view_drafts: runViewDraftsAction,
+  view_starred: runViewStarredAction,
   compose: runComposeAction,
   compose_email: runComposeEmailAction,
   send_email: runSendEmailAction,

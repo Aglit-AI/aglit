@@ -412,6 +412,48 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('hides synthetic filler text when a final assistant message is already visible', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'help',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Here is the answer.',
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+          messageType: 'message',
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        sessionProp={session as any}
+        isRequestInFlight={true}
+        streamingText="Give me a second..."
+        isStreamingTextSyntheticFiller={true}
+      />
+    );
+
+    expect(host.textContent).toContain('Here is the answer.');
+    expect(host.textContent).not.toContain('Give me a second...');
+
+    await cleanup();
+  });
+
   it('keeps the latest assistant thought expanded and glowing while the turn is still active', async () => {
     const session = {
       id: 'session-1',

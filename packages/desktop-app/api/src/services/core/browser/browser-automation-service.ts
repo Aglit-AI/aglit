@@ -888,7 +888,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (agentId && record.agentId !== agentId) {
       return false;
     }
-    if (windowId && record.windowId !== windowId) {
+    if (windowId) {
+      const trimmedWindowId = windowId.trim();
+      if (trimmedWindowId.length === 0) {
+        return true;
+      }
+      if (record.windowId === trimmedWindowId) {
+        return true;
+      }
+      const matchedByTarget = this.getExtensionSessionByTargetId(trimmedWindowId);
+      if (matchedByTarget?.sessionId === sessionId) {
+        return true;
+      }
+      const parsedNumericTarget = this.parseExtensionTargetTabId(trimmedWindowId);
+      if (
+        typeof parsedNumericTarget === 'number' &&
+        (record.tabId === parsedNumericTarget || record.browserWindowId === parsedNumericTarget)
+      ) {
+        return true;
+      }
       return false;
     }
     return true;
@@ -2984,6 +3002,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             tabId: requestedTabId,
             runtime: 'extension',
           };
+        }
+
+        if (typeof requestedTabId === 'number') {
+          throw new Error(
+            `ensureSessionForAgent could not resolve requested tab ${requestedTabId} for session ${sessionId}; refusing fallback to tracked targets.`
+          );
         }
 
         console.warn(

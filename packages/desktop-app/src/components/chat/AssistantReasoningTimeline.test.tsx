@@ -1,7 +1,10 @@
-import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
-import { createRoot } from 'react-dom/client';
 import type { ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+import { AssistantReasoningTimeline } from './AssistantReasoningTimeline';
 
 jest.mock('../MarkdownRenderer', () => ({
   __esModule: true,
@@ -10,6 +13,10 @@ jest.mock('../MarkdownRenderer', () => ({
 
 jest.mock('../../utils/sessionAssetUtils', () => ({
   resolveSessionAssetSrc: (paths: string[]) => (paths.length > 0 ? paths[0] : null),
+}));
+
+jest.mock('../../utils/debugFlags', () => ({
+  ENABLE_TOOL_APPROVAL_DEBUG_LOGS: false,
 }));
 
 jest.mock('./FormattedToolRequestAndResponse', () => ({
@@ -30,8 +37,6 @@ const setupRaf = () => {
     global.cancelAnimationFrame = originalCancel;
   };
 };
-
-import { AssistantReasoningTimeline } from './AssistantReasoningTimeline';
 
 const renderTimeline = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -219,6 +224,46 @@ describe('AssistantReasoningTimeline', () => {
     });
 
     expect(container.scrollTop).toBe(0);
+
+    await cleanup();
+  });
+
+  it('assigns fallback tool executions to assistant messages when message.tools are missing', async () => {
+    const { host, cleanup } = await renderTimeline(
+      <AssistantReasoningTimeline
+        messages={[
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: 'Planning',
+            timestamp: new Date('2024-01-01T00:00:00.000Z'),
+          } as any,
+          {
+            id: 'a2',
+            role: 'assistant',
+            content: 'Executing',
+            timestamp: new Date('2024-01-01T00:00:10.000Z'),
+          } as any,
+        ]}
+        fallbackToolExecutions={[
+          {
+            id: 'tool-1',
+            toolName: 'p1_file',
+            toolId: 'p1_file',
+            timestamp: new Date('2024-01-01T00:00:05.000Z'),
+            arguments: {
+              action: 'view',
+              file_path: '/tmp/demo.txt',
+              x_aglit_ai_tool_reason: 'fallback assignment check',
+            },
+          } as any,
+        ]}
+        formatTimestamp={date => date.toISOString()}
+        liveStreams={[]}
+      />
+    );
+
+    expect(host.textContent).toContain('fallback assignment check');
 
     await cleanup();
   });

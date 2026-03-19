@@ -1,4 +1,5 @@
 import type { GeneratedActionHandler } from './types';
+import { runOpenAction } from './open';
 import { runViewDomainsAction } from './view-domains';
 import { runRegisterDomainAction } from './register-domain';
 import { runViewDnsAction } from './view-dns';
@@ -13,6 +14,7 @@ import { runViewR2Action } from './view-r2';
 import { runViewZeroTrustAction } from './view-zero-trust';
 
 export const GENERATED_ACTION_IDS = [
+  'open',
   'view_domains',
   'register_domain',
   'view_dns',
@@ -28,6 +30,7 @@ export const GENERATED_ACTION_IDS = [
 ] as const;
 
 export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
+  open: runOpenAction,
   view_domains: runViewDomainsAction,
   register_domain: runRegisterDomainAction,
   view_dns: runViewDnsAction,

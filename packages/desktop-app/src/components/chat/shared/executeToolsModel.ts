@@ -91,7 +91,11 @@ const getWrapperResultChildrenByIndex = (
     byIndex.set(index, record);
   });
 
-  const childResults = Array.isArray(resultRecord.results) ? resultRecord.results : [];
+  const childResults = Array.isArray(resultRecord.results)
+    ? resultRecord.results
+    : Array.isArray(resultMetaResult?.results)
+      ? resultMetaResult.results
+      : [];
   childResults.forEach((entry, fallbackIndex) => {
     const record = toRecord(entry);
     if (!record) {
@@ -195,6 +199,9 @@ const hasExecuteToolsResultChildren = (tool: ToolExecutionRecord): boolean => {
   if (Array.isArray(resultRecord.childTools) && resultRecord.childTools.length > 0) {
     return true;
   }
+  if (Array.isArray(resultMetaResult?.results) && resultMetaResult.results.length > 0) {
+    return true;
+  }
   return Array.isArray(resultRecord.results) && resultRecord.results.length > 0;
 };
 
@@ -259,7 +266,7 @@ export const buildExecuteToolsChildren = (
     ? (toolArgs.calls as Array<Record<string, unknown>>)
     : Array.isArray(toolArgs?.tools)
       ? (toolArgs.tools as Array<Record<string, unknown>>)
-    : [];
+      : [];
   const nestedTools: Array<Record<string, unknown>> =
     nestedToolsFromArgs.length > 0
       ? nestedToolsFromArgs
@@ -345,34 +352,36 @@ export const buildExecuteToolsChildren = (
         ? nested.callId.trim()
         : typeof nested?.toolExecutionId === 'string' && nested.toolExecutionId.trim().length > 0
           ? nested.toolExecutionId.trim()
-        : typeof nested?.tool_execution_id === 'string' &&
-            nested.tool_execution_id.trim().length > 0
-          ? nested.tool_execution_id.trim()
-          : typeof nestedArguments?.callId === 'string' && nestedArguments.callId.trim().length > 0
-            ? nestedArguments.callId.trim()
-            : typeof nestedParameters?.callId === 'string' && nestedParameters.callId.trim().length > 0
-              ? nestedParameters.callId.trim()
-          : typeof nestedParameters?.toolExecutionId === 'string' &&
-              nestedParameters.toolExecutionId.trim().length > 0
-            ? nestedParameters.toolExecutionId.trim()
-            : typeof nestedArguments?.toolExecutionId === 'string' &&
-                nestedArguments.toolExecutionId.trim().length > 0
-              ? nestedArguments.toolExecutionId.trim()
-              : getToolExecutionIdFromRecord(resultChild);
+          : typeof nested?.tool_execution_id === 'string' &&
+              nested.tool_execution_id.trim().length > 0
+            ? nested.tool_execution_id.trim()
+            : typeof nestedArguments?.callId === 'string' &&
+                nestedArguments.callId.trim().length > 0
+              ? nestedArguments.callId.trim()
+              : typeof nestedParameters?.callId === 'string' &&
+                  nestedParameters.callId.trim().length > 0
+                ? nestedParameters.callId.trim()
+                : typeof nestedParameters?.toolExecutionId === 'string' &&
+                    nestedParameters.toolExecutionId.trim().length > 0
+                  ? nestedParameters.toolExecutionId.trim()
+                  : typeof nestedArguments?.toolExecutionId === 'string' &&
+                      nestedArguments.toolExecutionId.trim().length > 0
+                    ? nestedArguments.toolExecutionId.trim()
+                    : getToolExecutionIdFromRecord(resultChild);
     const nestedDisplayName =
       typeof nested?.displayName === 'string' && nested.displayName.trim().length > 0
         ? nested.displayName.trim()
         : typeof nestedParameters?.displayName === 'string' &&
             nestedParameters.displayName.trim().length > 0
           ? nestedParameters.displayName.trim()
-          : getNormalizedString(resultChild?.displayName) ?? nestedToolName;
+          : (getNormalizedString(resultChild?.displayName) ?? nestedToolName);
     const nestedResolvedToolId =
       typeof nested?.resolvedToolId === 'string' && nested.resolvedToolId.trim().length > 0
         ? nested.resolvedToolId.trim()
         : typeof nestedParameters?.resolvedToolId === 'string' &&
             nestedParameters.resolvedToolId.trim().length > 0
           ? nestedParameters.resolvedToolId.trim()
-          : getNormalizedString(resultChild?.resolvedToolId) ?? nestedToolName;
+          : (getNormalizedString(resultChild?.resolvedToolId) ?? nestedToolName);
     const nestedActionLabel =
       typeof nested?.actionLabel === 'string' && nested.actionLabel.trim().length > 0
         ? nested.actionLabel.trim()
@@ -383,7 +392,8 @@ export const buildExecuteToolsChildren = (
     const nestedAppIcon =
       typeof nested?.appIcon === 'string' && nested.appIcon.trim().length > 0
         ? nested.appIcon.trim()
-        : typeof nestedParameters?.appIcon === 'string' && nestedParameters.appIcon.trim().length > 0
+        : typeof nestedParameters?.appIcon === 'string' &&
+            nestedParameters.appIcon.trim().length > 0
           ? nestedParameters.appIcon.trim()
           : getNormalizedString(resultChild?.appIcon);
     const nestedAppId =
@@ -449,8 +459,8 @@ export const buildExecuteToolsChildren = (
         ? resultChildRecord.isError
         : Boolean(
             nestedStatus === 'failed' ||
-              nestedStatus === 'error' ||
-              (toRecord(nestedResult)?.isError as boolean | undefined) === true
+            nestedStatus === 'error' ||
+            (toRecord(nestedResult)?.isError as boolean | undefined) === true
           );
     const nestedExecutionStatus: 'pending' | 'executing' | 'completed' | 'error' =
       nestedStatus === 'completed' || nestedStatus === 'succeeded' || nestedStatus === 'success'
@@ -459,7 +469,9 @@ export const buildExecuteToolsChildren = (
           ? 'error'
           : nestedStatus === 'pending' || nestedStatus === 'queued'
             ? 'pending'
-            : nestedStatus === 'running' || nestedStatus === 'executing' || nestedStatus === 'in_progress'
+            : nestedStatus === 'running' ||
+                nestedStatus === 'executing' ||
+                nestedStatus === 'in_progress'
               ? 'executing'
               : nestedResult
                 ? nestedIsError

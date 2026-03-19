@@ -1,6 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { BaseAppleTool } from '../base-apple-tool';
-import { AppleScriptContext } from '../types';
+import { AppleScriptContext, AppleScriptResult } from '../types';
 import { EXECUTION_TIMEOUTS } from '../constants';
 import { sampleRandomPhotos } from '../../shared/random-photo-sampler';
 
@@ -138,77 +141,28 @@ export class PhotosTool extends BaseAppleTool {
       return this.formatErrorResult('Search query is required for search_photos action');
     }
 
-    const escapedQuery = this.escapeAppleScriptString(query);
+    const normalizedQuery = query.trim();
+    const escapedQuery = this.escapeAppleScriptString(normalizedQuery);
     const safeLimit = Math.max(1, Math.min(limit, 100));
     const dateFilter = this.getDateRangeScript(dateRange);
     const useDateFilter = dateRange !== 'all';
+    const searchTerms = this.buildNativeSearchTerms(normalizedQuery);
+    const escapedSearchTerms = searchTerms
+      .map(term => `"${this.escapeAppleScriptString(term)}"`)
+      .join(', ');
 
     const script = `
       tell application "Photos"
         ${dateFilter}
-
-        set matchedItems to search for "${escapedQuery}"
-        set allPhotos to media items
+        set searchTerms to {${escapedSearchTerms}}
         set searchResults to {}
         set seenIds to {}
         set resultCount to 0
 
-        repeat with currentPhoto in matchedItems
+        repeat with searchTerm in searchTerms
           if resultCount >= ${safeLimit} then exit repeat
-
-          try
-            set photoDate to date of currentPhoto
-            set matchesDate to true
-            if ${useDateFilter} then
-              if photoDate < startDate or photoDate > endDate then
-                set matchesDate to false
-              end if
-            end if
-
-            if matchesDate then
-              set photoId to id of currentPhoto
-              if seenIds does not contain photoId then
-                set end of seenIds to photoId
-                set resultCount to resultCount + 1
-
-                set photoFilename to ""
-                try
-                  set photoFilename to filename of currentPhoto
-                end try
-
-                set photoName to ""
-                try
-                  set photoName to name of currentPhoto
-                end try
-
-                set displayName to photoName
-                if displayName is missing value or displayName is "" then
-                  if photoFilename is not missing value and photoFilename is not "" then
-                    set displayName to photoFilename
-                  else
-                    set displayName to "Untitled"
-                  end if
-                end if
-
-                set photoInfo to displayName & " (" & (photoDate as string) & ")"
-
-                try
-                  set photoKeywords to keywords of currentPhoto
-                  if photoKeywords is not {} then
-                    set photoInfo to photoInfo & " [Keywords: " & (photoKeywords as string) & "]"
-                  end if
-                end try
-
-                set end of searchResults to photoInfo & " [Match: native search]"
-              end if
-            end if
-          on error
-            -- Skip photos that can't be processed
-          end try
-        end repeat
-
-        if resultCount < ${safeLimit} then
-          repeat with currentPhoto in allPhotos
+          set matchedItems to search for (searchTerm as string)
+          repeat with currentPhoto in matchedItems
             if resultCount >= ${safeLimit} then exit repeat
 
             try
@@ -244,39 +198,37 @@ export class PhotosTool extends BaseAppleTool {
                   end if
                 end try
 
-                if (photoName contains "${escapedQuery}") or (photoFilename contains "${escapedQuery}") or (photoDescription contains "${escapedQuery}") or (keywordText contains "${escapedQuery}") then
-                  set photoId to id of currentPhoto
-                  if seenIds does not contain photoId then
-                    set end of seenIds to photoId
-                    set resultCount to resultCount + 1
+                set photoId to id of currentPhoto
+                if seenIds does not contain photoId then
+                  set end of seenIds to photoId
+                  set resultCount to resultCount + 1
 
-                    set displayName to photoName
-                    if displayName is missing value or displayName is "" then
-                      if photoFilename is not missing value and photoFilename is not "" then
-                        set displayName to photoFilename
-                      else
-                        set displayName to "Untitled"
-                      end if
+                  set displayName to photoName
+                  if displayName is missing value or displayName is "" then
+                    if photoFilename is not missing value and photoFilename is not "" then
+                      set displayName to photoFilename
+                    else
+                      set displayName to "Untitled"
                     end if
-
-                    set photoInfo to displayName & " (" & (photoDate as string) & ")"
-                    if keywordText is not "" then
-                      set photoInfo to photoInfo & " [Keywords: " & keywordText & "]"
-                    end if
-                    set end of searchResults to photoInfo & " [Match: filename/metadata]"
                   end if
+
+                  set photoInfo to displayName & " (" & (photoDate as string) & ")"
+                  if keywordText is not "" then
+                    set photoInfo to photoInfo & " [Keywords: " & keywordText & "]"
+                  end if
+                  set end of searchResults to photoInfo & " [Match: native search '" & (searchTerm as string) & "']"
                 end if
               end if
             on error
               -- Skip photos that can't be processed
             end try
           end repeat
-        end if
+        end repeat
 
         if searchResults is {} then
           return "No photos found matching: ${escapedQuery}"
         else
-          return "Found " & (count of searchResults) & " photos matching '${escapedQuery}' (native + filename/metadata):" & return & (searchResults as string)
+          return "Found " & (count of searchResults) & " photos matching '${escapedQuery}' (native search):" & return & (searchResults as string)
         end if
       end tell
     `;
@@ -286,13 +238,42 @@ export class PhotosTool extends BaseAppleTool {
       returnType: 'string',
       timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 2,
     };
-    const result = await this.executeAppleScript(context);
+    const result = await this.executeAppleScriptWithTimeoutRetry(context);
 
     if (!result.success) {
       return this.formatErrorResult(result.error || 'Failed to search photos');
     }
 
     return this.formatSuccessResult(`**Photo Search Results**\n\n${result.output}`);
+  }
+
+  private buildNativeSearchTerms(query: string): string[] {
+    const normalized = String(query || '').trim();
+    if (!normalized) {
+      return [];
+    }
+
+    const terms: string[] = [normalized];
+    const tokenPattern = /[,\s]+/;
+    const rawTokens = normalized.split(tokenPattern).map(token => token.trim());
+    const seen = new Set<string>([normalized.toLowerCase()]);
+
+    for (const token of rawTokens) {
+      if (token.length < 2) {
+        continue;
+      }
+      const key = token.toLowerCase();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      terms.push(token);
+      if (terms.length >= 8) {
+        break;
+      }
+    }
+
+    return terms;
   }
 
   private async listAlbums(): Promise<CallToolResult> {
@@ -673,17 +654,47 @@ export class PhotosTool extends BaseAppleTool {
       return this.formatErrorResult('Photo name is required for get_photo_info action');
     }
 
+    const localDerivativeInfo = this.resolveLocalDerivativePhotoInfo(photoName);
+    if (localDerivativeInfo) {
+      const infoText = [
+        '📸 Photo Information',
+        `Name: ${localDerivativeInfo.name}`,
+        `Date: ${new Date(localDerivativeInfo.modifiedAt).toString()}`,
+        `Local Path: ${localDerivativeInfo.filePath}`,
+        `Size: ${localDerivativeInfo.sizeBytes} bytes`,
+      ].join('\n');
+      return this.formatSuccessResult(`📸 **Photo Information**\n\n${infoText}`, {
+        source: 'photos_local_derivative_lookup',
+        ...localDerivativeInfo,
+      });
+    }
+
     const script = `
       tell application "Photos"
+        set targetPhoto to "${this.escapeAppleScriptString(photoName)}"
         set allPhotos to media items
         set photoFound to false
 
         repeat with currentPhoto in allPhotos
           try
-            if name of currentPhoto is "${this.escapeAppleScriptString(photoName)}" then
+            set photoNameValue to ""
+            try
+              set photoNameValue to name of currentPhoto
+            end try
+
+            set photoFilenameValue to ""
+            try
+              set photoFilenameValue to filename of currentPhoto
+            end try
+
+            if photoNameValue is targetPhoto or photoFilenameValue is targetPhoto then
               set photoFound to true
               set photoInfo to "📸 Photo Information\\n"
-              set photoInfo to photoInfo & "Name: " & (name of currentPhoto) & "\\n"
+              set displayName to photoNameValue
+              if displayName is missing value or displayName is "" then
+                set displayName to photoFilenameValue
+              end if
+              set photoInfo to photoInfo & "Name: " & displayName & "\\n"
               set photoInfo to photoInfo & "Date: " & (date of currentPhoto as string) & "\\n"
 
               try
@@ -723,16 +734,97 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 2,
     };
 
-    const result = await this.executeAppleScript(context);
+    const result = await this.executeAppleScriptWithTimeoutRetry(context);
 
     if (!result.success) {
       return this.formatErrorResult(result.error || 'Failed to get photo info');
     }
 
     return this.formatSuccessResult(`📸 **Photo Information**\n\n${result.output}`);
+  }
+
+  private resolveLocalDerivativePhotoInfo(photoName: string): {
+    name: string;
+    filePath: string;
+    modifiedAt: string;
+    sizeBytes: number;
+  } | null {
+    const trimmed = String(photoName || '').trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const filename = path.basename(trimmed);
+    if (!filename) {
+      return null;
+    }
+
+    const candidates = new Set<string>();
+    if (path.isAbsolute(trimmed)) {
+      candidates.add(trimmed);
+    }
+
+    const firstChar = filename.charAt(0);
+    if (firstChar) {
+      const derivativesRoot = path.join(
+        os.homedir(),
+        'Pictures',
+        'Photos Library.photoslibrary',
+        'resources',
+        'derivatives',
+        'masters'
+      );
+      for (const dirName of [firstChar, firstChar.toUpperCase(), firstChar.toLowerCase()]) {
+        candidates.add(path.join(derivativesRoot, dirName, filename));
+      }
+    }
+
+    for (const candidate of candidates) {
+      try {
+        if (!fs.existsSync(candidate)) {
+          continue;
+        }
+        const stat = fs.statSync(candidate);
+        if (!stat.isFile()) {
+          continue;
+        }
+        return {
+          name: filename,
+          filePath: candidate,
+          modifiedAt: new Date(stat.mtimeMs).toISOString(),
+          sizeBytes: stat.size,
+        };
+      } catch {
+        // Ignore candidate resolution errors.
+      }
+    }
+
+    return null;
+  }
+
+  private async executeAppleScriptWithTimeoutRetry(
+    context: AppleScriptContext
+  ): Promise<AppleScriptResult> {
+    const firstAttempt = await this.executeAppleScript(context);
+    if (firstAttempt.success) {
+      return firstAttempt;
+    }
+
+    const errorText = String(firstAttempt.error || '').toLowerCase();
+    if (!errorText.includes('timed out')) {
+      return firstAttempt;
+    }
+
+    const baseTimeout =
+      typeof context.timeout === 'number' && Number.isFinite(context.timeout) && context.timeout > 0
+        ? context.timeout
+        : EXECUTION_TIMEOUTS.GENERIC_SCRIPT;
+
+    const retryTimeout = Math.min(baseTimeout * 2, EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 8);
+    return this.executeAppleScript({ ...context, timeout: retryTimeout });
   }
 
   private getDateRangeScript(dateRange: string): string {

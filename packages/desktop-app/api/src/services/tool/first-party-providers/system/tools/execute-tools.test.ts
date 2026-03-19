@@ -165,9 +165,7 @@ describe('ExecuteToolsTool', () => {
     expect(call?.body?.params?.arguments?.action).toBe('navigate');
     expect(call?.body?.params?.arguments?.url).toBe('https://example.com/account');
     expect(call?.body?.params?.arguments?.x_aglit_ai_tool_reason).toBe('open settings');
-    expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe(
-      'Can I open settings?'
-    );
+    expect(call?.body?.params?.arguments?.x_aglit_ai_approval_request).toBe('Can I open settings?');
     expect(call?.body?.params?.arguments?.name).toBeUndefined();
     expect(call?.body?.params?.arguments?.toolName).toBeUndefined();
   });
@@ -305,12 +303,9 @@ describe('ExecuteToolsTool', () => {
     const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
 
     const tool = new ExecuteToolsTool();
-    tool.setDependencies(
-      undefined,
-      {
-        executeToolsChildAllowedActions: jest.fn().mockResolvedValue(['view']),
-      } as any
-    );
+    tool.setDependencies(undefined, {
+      executeToolsChildAllowedActions: jest.fn().mockResolvedValue(['view']),
+    } as any);
 
     const result = await tool.execute(
       {
@@ -394,12 +389,9 @@ describe('ExecuteToolsTool', () => {
   it('returns wrapper-level pending_approval when a child needs approval and wrapper is not approved', async () => {
     const handleApiRequestSpy = jest.spyOn(BaseRouter, 'handleApiRequest');
     const tool = new ExecuteToolsTool();
-    tool.setDependencies(
-      undefined,
-      {
-        executeToolsChildRequiresApproval: jest.fn().mockResolvedValue(true),
-      } as any
-    );
+    tool.setDependencies(undefined, {
+      executeToolsChildRequiresApproval: jest.fn().mockResolvedValue(true),
+    } as any);
 
     const result = await tool.execute(
       {
@@ -425,12 +417,9 @@ describe('ExecuteToolsTool', () => {
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
     const tool = new ExecuteToolsTool();
-    tool.setDependencies(
-      undefined,
-      {
-        executeToolsChildRequiresApproval: jest.fn().mockResolvedValue(true),
-      } as any
-    );
+    tool.setDependencies(undefined, {
+      executeToolsChildRequiresApproval: jest.fn().mockResolvedValue(true),
+    } as any);
 
     const result = await tool.execute(
       {
@@ -509,18 +498,20 @@ describe('ExecuteToolsTool', () => {
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
 
     const tool = new ExecuteToolsTool();
-    const findToolSpy = jest.spyOn(tool as any, 'findTool').mockImplementation(async (identifier: string) => {
-      if (identifier === 'mcp__test-provider__p1_memory' || identifier === 'p1_memory') {
-        return {
-          id: 'p1_memory',
-          name: 'p1_memory',
-          providerId: 'test',
-          providerName: 'Test',
-          providerType: 'test',
-        };
-      }
-      return undefined;
-    });
+    const findToolSpy = jest
+      .spyOn(tool as any, 'findTool')
+      .mockImplementation(async (identifier: string) => {
+        if (identifier === 'mcp__test-provider__p1_memory' || identifier === 'p1_memory') {
+          return {
+            id: 'p1_memory',
+            name: 'p1_memory',
+            providerId: 'test',
+            providerName: 'Test',
+            providerType: 'test',
+          };
+        }
+        return undefined;
+      });
 
     const result = await tool.execute(
       {
@@ -539,6 +530,53 @@ describe('ExecuteToolsTool', () => {
     const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
     expect(call?.body?.params?.name).toBe('p1_memory');
     expect(findToolSpy).toHaveBeenCalledWith('mcp__test-provider__p1_memory');
+  });
+
+  it('resolves MCP provider-prefix child names to a concrete tool id during preflight', async () => {
+    const handleApiRequestSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
+
+    const tool = new ExecuteToolsTool();
+    const toolsProviderStub = {
+      findTool: jest.fn().mockResolvedValue(undefined),
+      getAllProviderTools: jest.fn().mockResolvedValue([
+        {
+          id: 'mcp__aglit-importabc123__custom_web_chatgpt',
+          name: 'mcp__aglit-importabc123__custom_web_chatgpt',
+          providerId: 'mcp-3p:aglit-importabc123',
+          providerName: 'mcp',
+          providerType: 'third-party',
+          displayName: 'ChatGPT',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', const: 'send_message' },
+              prompt: { type: 'string' },
+            },
+          },
+        },
+      ]),
+    };
+    tool.setDependencies(toolsProviderStub as any);
+
+    const result = await tool.execute(
+      {
+        calls: [
+          {
+            name: 'mcp__aglit-importabc123',
+            arguments: { action: 'send_message', prompt: 'schema probe' },
+          },
+        ],
+      },
+      { agentId: 'agent-1', sessionId: 'session-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(handleApiRequestSpy).toHaveBeenCalledTimes(1);
+    const call = handleApiRequestSpy.mock.calls[0]?.[0] as any;
+    expect(call?.body?.params?.name).toBe('mcp__aglit-importabc123__custom_web_chatgpt');
+    expect(toolsProviderStub.getAllProviderTools).toHaveBeenCalledTimes(1);
   });
 
   it('rejects legacy execute_tools child shape that uses tools/toolName/parameters', async () => {
@@ -588,7 +626,9 @@ describe('ExecuteToolsTool', () => {
     const result = await tool.execute(
       {
         wait_for_results: false,
-        calls: [{ name: 'p1_file', arguments: { action: 'search_paths', file_pattern: 'AGENTS.md' } }],
+        calls: [
+          { name: 'p1_file', arguments: { action: 'search_paths', file_pattern: 'AGENTS.md' } },
+        ],
       } as any,
       { agentId: 'agent-1', sessionId: 'session-1' } as any
     );

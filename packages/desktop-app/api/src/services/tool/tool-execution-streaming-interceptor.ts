@@ -417,14 +417,15 @@ export class ToolExecutionStreamingInterceptor {
           extensionLookupWindowId,
           normalizedTabId
         );
-        if (!extensionStreamWindowId) {
+        const extensionStreamIdSource = normalizedTabId ?? extensionStreamWindowId;
+        if (!extensionStreamIdSource) {
           return null;
         }
         return {
           appId: this.browserService.getExtensionAppId(),
-          windowId: extensionStreamWindowId,
-          tabId: normalizedTabId ?? extensionStreamWindowId,
-          streamId: this.browserService.getExtensionStreamId(extensionStreamWindowId),
+          windowId: extensionStreamIdSource,
+          tabId: normalizedTabId ?? extensionStreamIdSource,
+          streamId: this.browserService.getExtensionStreamId(extensionStreamIdSource),
           browserAutomation: true,
         };
       }

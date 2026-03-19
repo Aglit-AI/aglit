@@ -7307,6 +7307,108 @@ try {
     return operation === 'execute_tools';
   }
 
+  private doesToolInputSchemaSupportAction(inputSchema: unknown, action: string | null): boolean {
+    const normalizedAction = normalizeOptionalString(action)?.toLowerCase();
+    if (!normalizedAction) {
+      return true;
+    }
+
+    const supportsFromSchema = (schema: Record<string, unknown>): boolean => {
+      const properties = isRecord(schema.properties) ? schema.properties : null;
+      const actionSchema =
+        properties && isRecord(properties.action)
+          ? (properties.action as Record<string, unknown>)
+          : null;
+      if (!actionSchema) {
+        return true;
+      }
+
+      const actionConst =
+        typeof actionSchema.const === 'string' ? actionSchema.const.trim().toLowerCase() : '';
+      if (actionConst) {
+        return actionConst === normalizedAction;
+      }
+
+      const actionEnum = Array.isArray(actionSchema.enum)
+        ? actionSchema.enum.filter(
+            (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0
+          )
+        : [];
+      if (actionEnum.length > 0) {
+        return actionEnum.some(entry => entry.trim().toLowerCase() === normalizedAction);
+      }
+
+      return true;
+    };
+
+    if (!isRecord(inputSchema)) {
+      return true;
+    }
+
+    if (Array.isArray(inputSchema.oneOf) && inputSchema.oneOf.length > 0) {
+      return inputSchema.oneOf.some(
+        variant => isRecord(variant) && supportsFromSchema(variant as Record<string, unknown>)
+      );
+    }
+
+    return supportsFromSchema(inputSchema);
+  }
+
+  private async resolveMcpProviderPrefixTool(params: {
+    toolsProvider: ToolsProviderService;
+    requestedToolName: string;
+    args?: Record<string, any>;
+  }): Promise<ProviderTool | null> {
+    const normalizedRequested = normalizeOptionalString(params.requestedToolName)?.toLowerCase();
+    if (!normalizedRequested || !normalizedRequested.startsWith('mcp__')) {
+      return null;
+    }
+
+    const segments = normalizedRequested.split('__').filter(Boolean);
+    if (segments.length !== 2) {
+      return null;
+    }
+
+    let allTools: ProviderTool[] = [];
+    try {
+      allTools = await params.toolsProvider.getAllProviderTools();
+    } catch {
+      return null;
+    }
+
+    const prefix = `${normalizedRequested}__`;
+    let candidates = allTools.filter(tool => {
+      const toolName = normalizeOptionalString(tool.name)?.toLowerCase();
+      const toolId = normalizeOptionalString(tool.id)?.toLowerCase();
+      return Boolean(
+        (toolName && toolName.startsWith(prefix)) || (toolId && toolId.startsWith(prefix))
+      );
+    });
+
+    if (candidates.length === 0) {
+      return null;
+    }
+
+    const requestedAction = normalizeOptionalString(params.args?.action);
+    if (requestedAction) {
+      const actionCandidates = candidates.filter(candidate =>
+        this.doesToolInputSchemaSupportAction(candidate.inputSchema, requestedAction)
+      );
+      if (actionCandidates.length === 1) {
+        return actionCandidates[0];
+      }
+      if (actionCandidates.length > 0) {
+        candidates = actionCandidates;
+      }
+    }
+
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+
+    return null;
+  }
+
   private async enrichExecuteToolsBatchPreviewArgs(params: {
     agentId: string;
     sessionId?: string;
@@ -7385,24 +7487,57 @@ try {
           childDisplayName = effectiveToolName;
         }
 
-        if (normalizedEffectiveToolId && effectiveToolName.includes('__')) {
+        if (!childTool) {
+          const providerPrefixTool = await this.resolveMcpProviderPrefixTool({
+            toolsProvider,
+            requestedToolName: effectiveToolName,
+            args: argumentsRecord,
+          });
+          if (providerPrefixTool) {
+            childTool = providerPrefixTool;
+            childResolvedToolId =
+              normalizeOptionalString(providerPrefixTool.name) ??
+              normalizeOptionalString(providerPrefixTool.id) ??
+              childResolvedToolId;
+            childDisplayName =
+              normalizeOptionalString(providerPrefixTool.displayName) ??
+              normalizeOptionalString(providerPrefixTool.name) ??
+              childDisplayName;
+            childWebsite = normalizeOptionalString(providerPrefixTool.website) ?? childWebsite;
+            childAppIcon =
+              normalizeOptionalString(providerPrefixTool.appIcon) ??
+              resolveWebsiteFaviconUrl(childWebsite) ??
+              childAppIcon;
+          }
+        }
+
+        const canonicalToolCandidates = Array.from(
+          new Set(
+            [normalizedEffectiveToolId, normalizeToolIdentifier(childResolvedToolId)]
+              .map(value => normalizeOptionalString(value))
+              .filter((value): value is string => Boolean(value))
+          )
+        );
+        for (const canonicalCandidate of canonicalToolCandidates) {
           try {
-            const canonicalTool = (await toolsProvider.findTool(normalizedEffectiveToolId)) ?? null;
-            if (canonicalTool) {
-              childResolvedToolId =
-                normalizeOptionalString(canonicalTool.name) ??
-                normalizeOptionalString(canonicalTool.id) ??
-                normalizedEffectiveToolId;
-              childDisplayName =
-                normalizeOptionalString(canonicalTool.displayName) ??
-                normalizeOptionalString(canonicalTool.name) ??
-                childDisplayName;
-              childWebsite = normalizeOptionalString(canonicalTool.website) ?? childWebsite;
-              childAppIcon =
-                normalizeOptionalString(canonicalTool.appIcon) ??
-                resolveWebsiteFaviconUrl(childWebsite) ??
-                childAppIcon;
+            const canonicalTool = (await toolsProvider.findTool(canonicalCandidate)) ?? null;
+            if (!canonicalTool) {
+              continue;
             }
+            childResolvedToolId =
+              normalizeOptionalString(canonicalTool.name) ??
+              normalizeOptionalString(canonicalTool.id) ??
+              canonicalCandidate;
+            childDisplayName =
+              normalizeOptionalString(canonicalTool.displayName) ??
+              normalizeOptionalString(canonicalTool.name) ??
+              childDisplayName;
+            childWebsite = normalizeOptionalString(canonicalTool.website) ?? childWebsite;
+            childAppIcon =
+              normalizeOptionalString(canonicalTool.appIcon) ??
+              resolveWebsiteFaviconUrl(childWebsite) ??
+              childAppIcon;
+            break;
           } catch {
             // Canonical tool resolution is best-effort only.
           }
@@ -7417,7 +7552,7 @@ try {
         }
 
         const childPresentation = await this.applySchemaActionPresentation({
-          toolName: effectiveToolName,
+          toolName: childResolvedToolId,
           args: argumentsRecord,
           displayName: childDisplayName,
           resolvedToolId: childResolvedToolId,

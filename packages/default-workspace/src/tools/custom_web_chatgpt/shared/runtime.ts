@@ -4,6 +4,10 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  resolveAssistantRuntimeState,
+  shouldTreatAssistantResponseAsFinal,
+} from '../status-heuristics';
 import { resolveToolInput } from './args';
 
 // Minimal Local SDK IPC client for action-tools.
@@ -1387,6 +1391,106 @@ const toCompactToolOutput = (
   return compact;
 };
 
+const readBooleanSignal = (
+  normalized: Record<string, unknown>,
+  key: string
+): boolean | undefined => {
+  const direct = normalized[key];
+  if (typeof direct === 'boolean') {
+    return direct;
+  }
+  const nested =
+    normalized.data && typeof normalized.data === 'object'
+      ? (normalized.data as Record<string, unknown>)[key]
+      : undefined;
+  return typeof nested === 'boolean' ? nested : undefined;
+};
+
+const readAssistantText = (normalized: Record<string, unknown>): string | undefined => {
+  const direct = toNonEmptyString(normalized.assistantText);
+  if (direct) {
+    return direct;
+  }
+  if (normalized.data && typeof normalized.data === 'object') {
+    return toNonEmptyString((normalized.data as Record<string, unknown>).assistantText);
+  }
+  return undefined;
+};
+
+const hasDownloadedArtifact = (normalized: Record<string, unknown>): boolean => {
+  if (
+    toNonEmptyString(normalized.downloadedImagePath) ||
+    toNonEmptyString(normalized.downloadedVideoPath) ||
+    toNonEmptyString(normalized.downloadedAudioPath) ||
+    toNonEmptyString(normalized.downloadedMusicPath) ||
+    toNonEmptyString((normalized as { downloadedFilePath?: string }).downloadedFilePath)
+  ) {
+    return true;
+  }
+  if (Array.isArray(normalized.attachments) && normalized.attachments.length > 0) {
+    return true;
+  }
+  if (normalized.data && typeof normalized.data === 'object') {
+    const dataRecord = normalized.data as Record<string, unknown>;
+    if (
+      toNonEmptyString(dataRecord.downloadedImagePath) ||
+      toNonEmptyString(dataRecord.downloadedVideoPath) ||
+      toNonEmptyString(dataRecord.downloadedAudioPath) ||
+      toNonEmptyString(dataRecord.downloadedMusicPath)
+    ) {
+      return true;
+    }
+    const downloadedResult =
+      dataRecord.downloadedResult && typeof dataRecord.downloadedResult === 'object'
+        ? (dataRecord.downloadedResult as Record<string, unknown>)
+        : undefined;
+    if (toNonEmptyString(downloadedResult?.filePath)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const applyAssistantResultGuards = (
+  normalized: Record<string, unknown>,
+  resolvedTabId?: string
+): void => {
+  const assistantText = readAssistantText(normalized);
+  if (!assistantText || hasDownloadedArtifact(normalized)) {
+    return;
+  }
+
+  const runtimeState = resolveAssistantRuntimeState({
+    assistantText,
+    assistantPending: readBooleanSignal(normalized, 'assistantPending'),
+    generationActive: readBooleanSignal(normalized, 'generationActive'),
+  });
+  const responseIsFinal = shouldTreatAssistantResponseAsFinal({
+    assistantText,
+    assistantPending: runtimeState.assistantPending,
+    generationActive: runtimeState.generationActive,
+  });
+  if (responseIsFinal) {
+    return;
+  }
+
+  normalized.ready = false;
+  if (!toNonEmptyString(normalized.reason)) {
+    normalized.reason = 'assistant_response_in_progress';
+  }
+  if (!toNonEmptyString(normalized.continuationHint)) {
+    normalized.continuationHint =
+      'Wait for ChatGPT to finish the current response before using this result.';
+  }
+  if (!toNonEmptyString(normalized.browserFallbackHint)) {
+    normalized.browserFallbackHint = buildBrowserFallbackHint(undefined, resolvedTabId);
+  }
+  if (!toNonEmptyString(normalized.nextStepHint)) {
+    normalized.nextStepHint =
+      'Stay on the same ChatGPT tab, let the current response finish, then download or continue from that tab.';
+  }
+};
+
 export const finalizeWebToolOutput = <T extends object>(
   output: T
 ): T & {
@@ -1455,6 +1559,10 @@ export const finalizeWebToolOutput = <T extends object>(
     if (!toNonEmptyString(normalized.nextStepHint)) {
       normalized.nextStepHint = normalized.browserFallbackHint;
     }
+  }
+
+  if (!hasFailureSignal && normalized.needsUserAction !== true) {
+    applyAssistantResultGuards(normalized, resolvedTabId);
   }
 
   const shouldPersistRecoveryContext =
