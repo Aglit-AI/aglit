@@ -35,6 +35,7 @@ const GOOGLE_LOGIN_SCOPES = [
 ];
 const GOOGLE_ADDITIONAL_TOOL_SCOPES = [
   'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/documents',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/presentations',
@@ -43,14 +44,14 @@ const GOOGLE_ADDITIONAL_TOOL_SCOPES = [
 ];
 const GOOGLE_WORKSPACE_SCOPES = [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES];
 const GOOGLE_SCOPE_ALIAS_MAP = new Map<string, string>(
-  [
-    ...GOOGLE_LOGIN_SCOPES,
-    ...GOOGLE_ADDITIONAL_TOOL_SCOPES,
-  ].flatMap(scope => {
+  [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES].flatMap(scope => {
     const alias = scope.startsWith('https://www.googleapis.com/auth/')
       ? scope.slice('https://www.googleapis.com/auth/'.length)
       : scope;
-    return [[alias, scope], [scope, scope]] as const;
+    return [
+      [alias, scope],
+      [scope, scope],
+    ] as const;
   })
 );
 const FACEBOOK_LOGIN_SCOPES = ['email', 'public_profile'];
@@ -108,10 +109,24 @@ type SpoofState = {
   activatedAt: string;
 };
 
+type LocalGoogleExchangeResult = {
+  user: {
+    id: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+  };
+  accessToken: string;
+  refreshToken?: string;
+  expiresIn?: number;
+  scopes: string[];
+};
+
 const BUILTIN_COMPANY_DOMAIN = 'aglit.ai';
 const BUILTIN_COMPANY_NAME = 'Aglit AI, Inc.';
 const getDefaultDesktopAppScheme = (): string =>
-  process.env.AGLIT_APP_SCHEME || (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
+  process.env.AGLIT_APP_SCHEME ||
+  (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
 
 const buildFacebookDesktopOAuthState = (): string => {
   const nonce = Math.random().toString(36).substring(7);
@@ -154,8 +169,13 @@ export class UserOAuthRouter {
   private static readonly GOOGLE_CLIENT_ID =
     process.env.GOOGLE_WEB_CLIENT_ID ||
     '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+  private static readonly GOOGLE_CLIENT_SECRET =
+    process.env.GOOGLE_WEB_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET || '';
   private static readonly FACEBOOK_APP_ID =
-    process.env.AGLIT_FACEBOOK_APP_ID || process.env.FACEBOOK_APP_ID || process.env.META_APP_ID || '';
+    process.env.AGLIT_FACEBOOK_APP_ID ||
+    process.env.FACEBOOK_APP_ID ||
+    process.env.META_APP_ID ||
+    '';
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
   private static readonly REQUEST_SESSION_STORAGE_KEY = 'requestSessions';
@@ -220,10 +240,176 @@ export class UserOAuthRouter {
     }
 
     const resolved = parts
-      .map(value => GOOGLE_SCOPE_ALIAS_MAP.get(value))
+      .map(value => {
+        const mapped = GOOGLE_SCOPE_ALIAS_MAP.get(value);
+        if (mapped) return mapped;
+        // Allow explicit Google OAuth scope URLs passed by workspace tools.
+        if (value === 'openid' || value.startsWith('https://www.googleapis.com/auth/')) {
+          return value;
+        }
+        return '';
+      })
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
 
     return normalizeScopeList(resolved, GOOGLE_LOGIN_SCOPES);
+  }
+
+  private async ensureUnifiedStorageLoaded(): Promise<void> {
+    if (!this.unifiedStorage) {
+      await this.loadUnifiedStorage();
+    }
+  }
+
+  private createGoogleUserSession(params: {
+    user: {
+      id: string;
+      userId?: string;
+      email: string;
+      firstName?: string;
+      lastName?: string;
+    };
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    scopes?: unknown;
+    requestedScopes?: string[];
+    publicApiSession?: {
+      sessionId?: string;
+      csrfToken?: string;
+    };
+  }): UserOAuthSession {
+    const sessionId = Math.random().toString(36).substring(7);
+    const now = new Date();
+    const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const tokenExpiresIn =
+      typeof params.expiresIn === 'number' && params.expiresIn > 0 ? params.expiresIn : 3600;
+    const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
+
+    return {
+      sessionId,
+      user: {
+        id: params.user.id,
+        userId: params.user.userId || params.user.id,
+        email: params.user.email,
+        firstName: params.user.firstName || '',
+        lastName: params.user.lastName || '',
+        provider: 'google',
+        providerId: params.user.id,
+      },
+      tokens: {
+        accessToken: params.accessToken,
+        refreshToken: params.refreshToken,
+        tokenType: 'Bearer',
+        expiresAt: tokenExpiry.toISOString(),
+        scopes: normalizeScopeList(params.scopes, params.requestedScopes ?? GOOGLE_LOGIN_SCOPES),
+      },
+      publicApiSession:
+        typeof params.publicApiSession?.sessionId === 'string' &&
+        params.publicApiSession.sessionId.trim().length > 0
+          ? {
+              sessionId: params.publicApiSession.sessionId,
+              csrfToken:
+                typeof params.publicApiSession.csrfToken === 'string' &&
+                params.publicApiSession.csrfToken.trim().length > 0
+                  ? params.publicApiSession.csrfToken
+                  : undefined,
+            }
+          : undefined,
+      session: {
+        createdAt: now.toISOString(),
+        lastActivity: now.toISOString(),
+        expiresAt: sessionExpiry.toISOString(),
+        isActive: true,
+      },
+    };
+  }
+
+  private async exchangeGoogleCodeLocally(
+    authorizationCode: string
+  ): Promise<LocalGoogleExchangeResult> {
+    if (!UserOAuthRouter.GOOGLE_CLIENT_SECRET) {
+      throw new Error('Google OAuth client secret is not configured locally');
+    }
+
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        code: authorizationCode,
+        client_id: UserOAuthRouter.GOOGLE_CLIENT_ID,
+        client_secret: UserOAuthRouter.GOOGLE_CLIENT_SECRET,
+        redirect_uri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+        grant_type: 'authorization_code',
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!tokenResponse.ok) {
+      const errorText = await tokenResponse.text();
+      throw new Error(`Google token exchange failed (${tokenResponse.status}): ${errorText}`);
+    }
+
+    const tokenData = (await tokenResponse.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+    };
+
+    const accessToken = tokenData.access_token?.trim();
+    if (!accessToken) {
+      throw new Error('Google token exchange returned no access token');
+    }
+
+    const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!userInfoResponse.ok) {
+      const errorText = await userInfoResponse.text();
+      throw new Error(`Google userinfo failed (${userInfoResponse.status}): ${errorText}`);
+    }
+
+    const userInfo = (await userInfoResponse.json()) as {
+      id?: string;
+      sub?: string;
+      email?: string;
+      given_name?: string;
+      family_name?: string;
+      name?: string;
+    };
+
+    const providerId = (userInfo.id || userInfo.sub || '').trim();
+    const email = (userInfo.email || '').trim();
+    if (!providerId || !email) {
+      throw new Error('Google userinfo response missing id or email');
+    }
+
+    const fullNameParts = (userInfo.name || '').trim().split(/\s+/).filter(Boolean);
+    const firstName = (userInfo.given_name || fullNameParts[0] || '').trim();
+    const lastName = (userInfo.family_name || fullNameParts.slice(1).join(' ') || '').trim();
+    const scopes = String(tokenData.scope || '')
+      .split(/\s+/)
+      .map(scope => scope.trim())
+      .filter(Boolean);
+
+    return {
+      user: {
+        id: providerId,
+        email,
+        firstName,
+        lastName,
+      },
+      accessToken,
+      refreshToken: tokenData.refresh_token,
+      expiresIn: tokenData.expires_in,
+      scopes,
+    };
   }
 
   /**
@@ -682,7 +868,7 @@ export class UserOAuthRouter {
         });
       }
 
-      // Use the authorization code to get user info and tokens via Cloudflare Worker
+      // Use Cloudflare worker first; if unreachable, fall back to local Google exchange.
       const requestPayload = {
         provider: 'google',
         authorizationCode: code as string,
@@ -692,113 +878,106 @@ export class UserOAuthRouter {
       const managementApiBase = getManagementApiBase();
       const workerUrl = `${managementApiBase}/users/create-with-oauth`;
 
+      let userSession: UserOAuthSession | null = null;
+      let workerErrorMessage = '';
+
       try {
-        // Call Cloudflare Worker with authorization code - it will handle token exchange
         const workerResponse = await fetch(workerUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(requestPayload),
+          signal: AbortSignal.timeout(10000),
         });
 
         if (!workerResponse.ok) {
           const errorText = await workerResponse.text();
-          console.error('❌ [UserOAuth] Cloudflare Worker failed:', {
-            status: workerResponse.status,
-            statusText: workerResponse.statusText,
-            headers: Object.fromEntries(workerResponse.headers.entries()),
-            body: errorText,
-          });
-
-          // Try to parse as JSON for better error details
-          let errorDetails;
-          try {
-            errorDetails = JSON.parse(errorText);
-            console.error('❌ [UserOAuth] Parsed error details:', errorDetails);
-          } catch (e) {
-            console.error('❌ [UserOAuth] Raw error text:', errorText);
-          }
-
           throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
         }
 
         const workerData = await workerResponse.json();
-
-        // Extract user and token data
         const user = workerData.user;
         if (!user) {
           throw new Error('No user data returned from Cloudflare Worker');
         }
 
-        // Create unified session with user data and tokens from Cloudflare Worker
-        const sessionId = Math.random().toString(36).substring(7);
-        const now = new Date();
-        const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 hours
-
-        // Use actual token expiry from Cloudflare Worker response, not a fixed 1-hour from now
-        const tokenExpiresIn = workerData.expiresIn || 3600; // Default to 3600 seconds if not provided
-        const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
-
-        const userSession: UserOAuthSession = {
-          sessionId,
+        userSession = this.createGoogleUserSession({
           user: {
             id: user.id,
             userId: user.userId,
             email: user.email,
-            firstName: user.firstName || '',
-            lastName: user.lastName || '',
-            provider: 'google',
-            providerId: user.id,
+            firstName: user.firstName,
+            lastName: user.lastName,
           },
-          tokens: {
-            accessToken: workerData.accessToken || '',
-            refreshToken: workerData.refreshToken,
-            tokenType: 'Bearer',
-            expiresAt: tokenExpiry.toISOString(),
-            scopes: normalizeScopeList(workerData.scopes, session.requestedScopes),
+          accessToken: workerData.accessToken || '',
+          refreshToken: workerData.refreshToken,
+          expiresIn: workerData.expiresIn,
+          scopes: workerData.scopes,
+          requestedScopes: session.requestedScopes,
+          publicApiSession: {
+            sessionId: workerData.sessionId,
+            csrfToken: workerData.csrfToken,
           },
-          publicApiSession:
-            typeof workerData.sessionId === 'string' && workerData.sessionId.trim().length > 0
-              ? {
-                  sessionId: workerData.sessionId,
-                  csrfToken:
-                    typeof workerData.csrfToken === 'string' && workerData.csrfToken.trim().length > 0
-                      ? workerData.csrfToken
-                      : undefined,
-                }
-              : undefined,
-          session: {
-            createdAt: now.toISOString(),
-            lastActivity: now.toISOString(),
-            expiresAt: sessionExpiry.toISOString(),
-            isActive: true,
-          },
-        };
-
-        // Add to unified storage
-        if (this.unifiedStorage) {
-          this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
-          await this.persistUnifiedStorage();
-        }
-
-        // Clean up OAuth session
-        await this.removeOAuthRequestSession(state as string);
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        const errorStack = error instanceof Error ? error.stack : undefined;
-        console.error('❌ [UserOAuth] OAuth callback error:', {
-          message: errorMessage,
-          stack: errorStack,
-          redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
-          serverPort: process.env.SERVER_PORT,
         });
-        return res.status(500).json({
-          error: 'Authentication failed',
-          message: 'Failed to complete OAuth authentication',
-          details: errorMessage,
+      } catch (workerError) {
+        workerErrorMessage =
+          workerError instanceof Error ? workerError.message : String(workerError);
+        console.warn('⚠️ [UserOAuth] Worker Google OAuth exchange failed, trying local fallback', {
+          message: workerErrorMessage,
         });
       }
+
+      if (!userSession) {
+        try {
+          const localExchange = await this.exchangeGoogleCodeLocally(code as string);
+          userSession = this.createGoogleUserSession({
+            user: {
+              id: localExchange.user.id,
+              email: localExchange.user.email,
+              firstName: localExchange.user.firstName,
+              lastName: localExchange.user.lastName,
+            },
+            accessToken: localExchange.accessToken,
+            refreshToken: localExchange.refreshToken,
+            expiresIn: localExchange.expiresIn,
+            scopes: localExchange.scopes,
+            requestedScopes: session.requestedScopes,
+          });
+        } catch (localError) {
+          const localErrorMessage =
+            localError instanceof Error ? localError.message : String(localError);
+          const errorStack = localError instanceof Error ? localError.stack : undefined;
+          const details = workerErrorMessage
+            ? `worker: ${workerErrorMessage}; local: ${localErrorMessage}`
+            : localErrorMessage;
+          console.error('❌ [UserOAuth] OAuth callback error:', {
+            message: details,
+            stack: errorStack,
+            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+            serverPort: process.env.SERVER_PORT,
+          });
+          return res.status(500).json({
+            error: 'Authentication failed',
+            message: 'Failed to complete OAuth authentication',
+            details,
+          });
+        }
+      }
+
+      await this.ensureUnifiedStorageLoaded();
+      if (!this.unifiedStorage) {
+        return res.status(500).json({
+          error: 'Authentication failed',
+          message: 'Failed to initialize OAuth session storage',
+        });
+      }
+
+      this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
+      await this.persistUnifiedStorage();
+
+      // Clean up OAuth session
+      await this.removeOAuthRequestSession(state as string);
 
       // Return authentication successful HTML page using standardized template
       const authSuccessHtml = SuccessTemplates.oauth(code as string, state as string);
@@ -969,8 +1148,7 @@ export class UserOAuthRouter {
       };
       await this.storeOAuthRequestSession(session);
 
-      const maxAgeMs =
-        process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
+      const maxAgeMs = process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
       await this.pruneOAuthRequestSessions(maxAgeMs);
 
       res.json({ authUrl });
@@ -1100,10 +1278,7 @@ export class UserOAuthRouter {
 
       await this.removeOAuthRequestSession(oauthToken as string);
 
-      const authSuccessHtml = SuccessTemplates.oauth(
-        oauthToken as string,
-        oauthVerifier as string
-      );
+      const authSuccessHtml = SuccessTemplates.oauth(oauthToken as string, oauthVerifier as string);
       res.setHeader('Content-Type', 'text/html');
       res.send(authSuccessHtml);
     } catch (error) {

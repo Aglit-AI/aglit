@@ -7,6 +7,7 @@ import { FileStorageManager } from '../../core/file-storage-manager';
 @singleton()
 export class OAuthManager extends EventEmitter {
   private authStates: Map<string, AuthState> = new Map();
+  private authStateAliases: Map<string, string> = new Map();
   private userConnections: Map<string, UserConnection[]> = new Map();
   private providers: Map<string, AuthProvider> = new Map();
   private readonly DATABASE_KEY = 'auth';
@@ -52,7 +53,12 @@ export class OAuthManager extends EventEmitter {
     };
 
     this.authStates.set(state, authState);
-    return provider.getAuthUrl(state);
+    const authUrl = provider.getAuthUrl(state);
+    const returnedState = this.extractStateFromAuthUrl(authUrl);
+    if (returnedState && returnedState !== state) {
+      this.authStateAliases.set(returnedState, state);
+    }
+    return authUrl;
   }
 
   async handleCallback(state: string, code: string, error?: string): Promise<UserConnection> {
@@ -60,13 +66,14 @@ export class OAuthManager extends EventEmitter {
       throw new Error(`OAuth error: ${error}`);
     }
 
-    const authState = this.authStates.get(state);
+    const internalState = this.resolveInternalState(state);
+    const authState = this.authStates.get(internalState);
     if (!authState) {
       throw new Error('Invalid or expired auth state');
     }
 
     if (authState.expiresAt < new Date()) {
-      this.authStates.delete(state);
+      this.clearAuthState(internalState);
       throw new Error('Auth state expired');
     }
 
@@ -102,7 +109,7 @@ export class OAuthManager extends EventEmitter {
       this.saveConnections();
 
       // Clean up auth state
-      this.authStates.delete(state);
+      this.clearAuthState(internalState);
 
       this.emit('connection:created', connection);
       console.log(
@@ -111,7 +118,7 @@ export class OAuthManager extends EventEmitter {
 
       return connection;
     } catch (error) {
-      this.authStates.delete(state);
+      this.clearAuthState(internalState);
       throw new Error(`Failed to exchange code for token: ${error}`);
     }
   }
@@ -161,8 +168,35 @@ export class OAuthManager extends EventEmitter {
     const now = new Date();
     for (const [state, authState] of this.authStates) {
       if (authState.expiresAt < now) {
-        this.authStates.delete(state);
+        this.clearAuthState(state);
       }
+    }
+  }
+
+  private resolveInternalState(state: string): string {
+    return this.authStateAliases.get(state) ?? state;
+  }
+
+  private clearAuthState(internalState: string): void {
+    this.authStates.delete(internalState);
+    for (const [externalState, mappedState] of this.authStateAliases.entries()) {
+      if (mappedState === internalState) {
+        this.authStateAliases.delete(externalState);
+      }
+    }
+  }
+
+  private extractStateFromAuthUrl(authUrl: string): string | undefined {
+    try {
+      const parsed = new URL(authUrl);
+      const value = parsed.searchParams.get('state');
+      if (!value) {
+        return undefined;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    } catch {
+      return undefined;
     }
   }
 

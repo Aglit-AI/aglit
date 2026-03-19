@@ -83,6 +83,24 @@ const getFacebookDesktopCallbackPort = (state: string): string => {
   return /^\d+$/.test(port) ? port : '49217';
 };
 
+const getFacebookDesktopCallbackPath = (state: string): string => {
+  const markerIndex = state.indexOf(FACEBOOK_DESKTOP_STATE_MARKER);
+  if (markerIndex === -1) {
+    return '/oauth/facebook/callback';
+  }
+  const encodedConfig = state.slice(markerIndex + FACEBOOK_DESKTOP_STATE_MARKER.length).trim();
+  const encodedPath = encodedConfig.split('::')[2]?.trim() ?? '';
+  if (!encodedPath) {
+    return '/oauth/facebook/callback';
+  }
+  try {
+    const decoded = decodeURIComponent(encodedPath);
+    return decoded.startsWith('/') ? decoded : '/oauth/facebook/callback';
+  } catch {
+    return '/oauth/facebook/callback';
+  }
+};
+
 type ShowcaseImageSlide = {
   id: string;
   titleKey: TranslationKey;
@@ -315,6 +333,10 @@ function MarketingHomePage() {
       ) => {
         const callbackPort =
           typeof state === 'string' ? getFacebookDesktopCallbackPort(state) : '49217';
+        const callbackPath =
+          typeof state === 'string'
+            ? getFacebookDesktopCallbackPath(state)
+            : '/oauth/facebook/callback';
         const deepLinkParams = new URLSearchParams();
         Object.entries(nextParams).forEach(([key, value]) => {
           if (typeof value === 'string' && value.length > 0) {
@@ -322,7 +344,7 @@ function MarketingHomePage() {
           }
         });
         openAppRedirect(
-          `http://localhost:${callbackPort}/oauth/facebook/callback?${deepLinkParams.toString()}`
+          `http://localhost:${callbackPort}${callbackPath}?${deepLinkParams.toString()}`
         );
       };
 

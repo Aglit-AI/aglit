@@ -22,6 +22,9 @@ const DEFAULT_SCOPES = [
   'instagram_manage_messages',
   'instagram_content_publish',
 ];
+const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
+const DEFAULT_PUBLIC_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
+const DEFAULT_DESKTOP_CALLBACK_PATH = '/user/oauth/facebook/callback';
 
 const parseDotenv = (filePath: string): Map<string, string> => {
   const entries = new Map<string, string>();
@@ -76,11 +79,31 @@ const resolveFromEnvAndDotenv = (...keys: string[]): string => {
 const resolveServerPort = (): string =>
   String(resolveFromEnvAndDotenv('SERVER_PORT', 'PORT') || '49117').trim() || '49117';
 
+const resolveDesktopAppScheme = (): string =>
+  (
+    resolveFromEnvAndDotenv('AGLIT_APP_SCHEME') ||
+    (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai')
+  ).trim();
+
+const resolveDesktopCallbackPath = (): string => {
+  const configured = (
+    resolveFromEnvAndDotenv('AGLIT_FACEBOOK_TOOL_CALLBACK_PATH') || DEFAULT_DESKTOP_CALLBACK_PATH
+  ).trim();
+  return configured.startsWith('/') ? configured : DEFAULT_DESKTOP_CALLBACK_PATH;
+};
+
 const resolveRedirectUri = (): string =>
   (
-    resolveFromEnvAndDotenv('AGLIT_FACEBOOK_REDIRECT_URI') ||
-    `http://127.0.0.1:${resolveServerPort()}/user/oauth/facebook/callback`
+    resolveFromEnvAndDotenv('AGLIT_FACEBOOK_OAUTH_REDIRECT_URI', 'AGLIT_FACEBOOK_REDIRECT_URI') ||
+    DEFAULT_PUBLIC_REDIRECT_URI
   ).trim();
+
+const decorateStateForDesktopBridge = (state: string): string => {
+  const scheme = resolveDesktopAppScheme();
+  const port = resolveServerPort();
+  const callbackPath = encodeURIComponent(resolveDesktopCallbackPath());
+  return `${state}${FACEBOOK_DESKTOP_STATE_MARKER}${scheme}::${port}::${callbackPath}`;
+};
 
 const resolveScopes = (): string[] => {
   const configured = resolveFromEnvAndDotenv('AGLIT_FACEBOOK_SCOPES');
@@ -135,7 +158,7 @@ export class FacebookOAuthProvider implements AuthProvider {
     const params = new URLSearchParams({
       client_id: config.clientId,
       redirect_uri: config.redirectUri,
-      state,
+      state: decorateStateForDesktopBridge(state),
       response_type: 'code',
       scope: config.scopes.join(','),
     });
