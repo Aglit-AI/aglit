@@ -48,6 +48,7 @@ export type RegisteredTool = ProviderTool & {
 
 @singleton()
 export class FirstPartyToolsProviderService implements ToolProviderAdapter {
+  private static readonly DISABLED_FIRST_PARTY_TOOL_IDS = new Set<string>(['p1_code']);
   private initialized = false;
   private initializing: Promise<void> | null = null;
   private tools = new Map<string, RegisteredTool>();
@@ -249,6 +250,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const validToolIds = getAllToolIds();
     const missingTools = validToolIds.filter((id: string) => {
       if (!id.startsWith('p1_')) return false;
+      if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(id)) return false;
       if (this.tools.has(id)) return false;
       // Skip remote-MCP-only tools - they're handled by the remote MCP router, not first-party providers
       const schema = getToolSchema(id);
@@ -326,6 +328,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
       if (!toolId.startsWith('p1_')) {
         throw new Error(`First-party tool ids must start with 'p1_': ${toolId}`);
+      }
+
+      if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolId)) {
+        console.log(`🚫 [FirstPartyTools] Skipping disabled tool ${toolId}`);
+        continue;
       }
 
       if (this.tools.has(toolId)) {
@@ -566,6 +573,10 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
     if (!toolName.startsWith('p1_')) {
       throw new Error(`Unsupported first-party tool id: ${toolName}`);
+    }
+
+    if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolName)) {
+      throw new Error(`Tool ${toolName} is disabled`);
     }
 
     const tool = this.tools.get(toolName);

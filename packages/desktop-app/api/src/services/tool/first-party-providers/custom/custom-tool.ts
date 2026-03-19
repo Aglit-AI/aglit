@@ -145,6 +145,7 @@ const pickCompactResultFields = (result: unknown): Record<string, unknown> | nul
     'ready',
     'needsUserAction',
     'reason',
+    'response',
     'message',
     'error',
     'tabId',
@@ -781,6 +782,8 @@ export class CustomTool {
         isError: invokeFailed,
         _meta: {
           ...result._meta,
+          // Preserve full invoke output for UI rendering while keeping content compact for the LLM.
+          customToolOutput: invokeOutput,
           displayName: toolDisplayName,
           ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           resolvedToolId: toolName,

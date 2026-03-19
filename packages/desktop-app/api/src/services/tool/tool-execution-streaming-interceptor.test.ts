@@ -125,6 +125,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
           streamId: '123',
           appId: 'com.google.Chrome',
           windowId: '123',
+          tabId: '123',
         },
       },
       { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-1' }
@@ -147,7 +148,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
 
     await interceptor.onBeforeToolExecution(
       'p1_browser_click',
-      { windowId: '123' },
+      { windowId: '123', tabId: 123 },
       { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-1' }
     );
 
@@ -221,7 +222,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
     expect((result as any)._meta?.afterFrame).toBeUndefined();
   });
 
-  it('does not skip untitled navigate results when URL is not download-like', async () => {
+  it('skips browser stream extraction when navigate result has no tabId', async () => {
     (windowManager.resolveWindow as jest.Mock).mockResolvedValue({
       appId: 'com.google.Chrome',
       id: 1444,
@@ -248,6 +249,6 @@ describe('ToolExecutionStreamingInterceptor', () => {
 
     expect(windowManager.resolveWindow).not.toHaveBeenCalled();
     expect(desktopService.ensureDesktopStreamStarted).not.toHaveBeenCalled();
-    expect((interceptor as any).activeStreamKeys.has('1444')).toBe(true);
+    expect((interceptor as any).activeStreamKeys.has('1444')).toBe(false);
   });
 });

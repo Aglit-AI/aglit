@@ -870,5 +870,5 @@ export function providerDisplayLabel(provider: Provider | null | undefined): str
 }
 
 export function normalizeSessionProvider(value?: string | null): Provider {
-  return normalizeProviderInput(value) ?? 'gemini';
+  return normalizeProviderInput(value) ?? 'codex';
 }

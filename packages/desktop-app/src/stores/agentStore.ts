@@ -3,6 +3,7 @@ import {
   type AgentToolContext as ToolAgentToolContext,
   type AvatarTraitItem as ApiAvatarTraitItem,
 } from '@aglit-ai/types';
+import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/root-agent';
 import { create } from 'zustand';
 
 import { executeTool } from '../hooks/useToolsAPI';
@@ -95,6 +96,15 @@ const normalizeIntroductionPhrases = (phrases: unknown): string[] => {
   return phrases
     .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
     .filter(Boolean);
+};
+
+const DEFAULT_FILLER_PHRASES = ROOT_AGENT_FILLER_PHRASES.map(phrase => phrase.trim()).filter(
+  phrase => phrase.length > 0
+);
+
+const normalizeFillerPhrases = (phrases: unknown): string[] => {
+  const configured = normalizeIntroductionPhrases(phrases);
+  return configured.length > 0 ? configured : [...DEFAULT_FILLER_PHRASES];
 };
 
 const normalizeAvatarTraits = (traits: unknown): ApiAvatarTraitItem[] => {
@@ -399,9 +409,7 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
     introductionPhrases: normalizeIntroductionPhrases(
       (agent as { introductionPhrases?: unknown }).introductionPhrases
     ),
-    fillerPhrases: normalizeIntroductionPhrases(
-      (agent as { fillerPhrases?: unknown }).fillerPhrases
-    ),
+    fillerPhrases: normalizeFillerPhrases((agent as { fillerPhrases?: unknown }).fillerPhrases),
     wakeWords: normalizeIntroductionPhrases((agent as { wakeWords?: unknown }).wakeWords),
     assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
     avatarEmotions: normalizeAvatarTraits((agent as { avatarEmotions?: unknown }).avatarEmotions),
@@ -447,7 +455,7 @@ export const useAgentStore = create<AgentState>()(
         toolIdToAgentSpecificToolContext: {},
         examplePhrases: [],
         introductionPhrases: [],
-        fillerPhrases: [],
+        fillerPhrases: [...DEFAULT_FILLER_PHRASES],
         assets: [],
         avatarEmotions: [],
         avatarActions: [],

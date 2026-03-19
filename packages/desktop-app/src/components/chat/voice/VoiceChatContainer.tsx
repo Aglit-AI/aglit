@@ -20,6 +20,7 @@ import { getAssetPath } from '@/utils/assets';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/root-agent';
 import {
   AVATAR_MODELS,
   DEFAULT_NEW_AGENT_AVATAR_ID,
@@ -433,7 +434,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     () => agent?.introductionPhrases ?? [],
     [agent?.introductionPhrases]
   );
-  const fillerPhrases = useMemo(() => agent?.fillerPhrases ?? [], [agent?.fillerPhrases]);
+  const fillerPhrases = useMemo(() => {
+    const configured = Array.isArray(agent?.fillerPhrases)
+      ? agent.fillerPhrases.filter((value): value is string => typeof value === 'string')
+      : [];
+    return configured.length > 0 ? configured : ROOT_AGENT_FILLER_PHRASES;
+  }, [agent?.fillerPhrases]);
   // Voice mode doesn't show example phrases - they're only shown in chat mode
   // This is intentionally empty to match desktop app behavior
   const suggestedFollowUps: string[] = [];

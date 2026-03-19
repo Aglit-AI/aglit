@@ -145,7 +145,7 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
   ]);
 
   const save = useCallback(async () => {
-    const finalProvider = providerSelection ?? 'gemini';
+    const finalProvider = providerSelection ?? 'codex';
 
     setIsSaving(true);
     try {

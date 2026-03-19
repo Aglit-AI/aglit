@@ -635,7 +635,7 @@ class VoiceTTSService {
 
   /**
    * Get filler phrases for an agent.
-   * Returns empty array if agent has no filler phrases configured.
+   * Falls back to root-agent default phrases when unset.
    */
   async getFillerPhrases(agentId: string): Promise<string[]> {
     try {
@@ -643,11 +643,17 @@ class VoiceTTSService {
         getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
       };
       const agent = await AgentManagementService.getAgent(agentId);
-      return agent?.fillerPhrases ?? [];
+      const configured = Array.isArray(agent?.fillerPhrases)
+        ? agent.fillerPhrases
+            .filter((phrase): phrase is string => typeof phrase === 'string')
+            .map(phrase => phrase.trim())
+            .filter(phrase => phrase.length > 0)
+        : [];
+      return configured.length > 0 ? configured : ROOT_AGENT_FILLER_PHRASES;
     } catch (error) {
       ttsLog(`⚠️ [TTS] Failed to get agent filler phrases: ${error}`);
     }
-    return [];
+    return ROOT_AGENT_FILLER_PHRASES;
   }
 
   /**

@@ -228,6 +228,11 @@ export default defineConfig(async ({ mode }) => {
         'highlight.js': highlightJsPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
+        '@aglit-ai/default-workspace/agents/root-agent': path.resolve(
+          __dirname,
+          '../default-workspace/src/agents/root-agent.ts'
+        ),
+        '@aglit-ai/default-workspace': path.resolve(__dirname, '../default-workspace/src/index.ts'),
         // Types package: resolve subpaths before main entry for generated modules
         '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),

@@ -2641,20 +2641,6 @@ export class SystemToolsProvider {
       }
 
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
-      const followUpProvided =
-        Object.prototype.hasOwnProperty.call(args, 'followUpSuggestions') ||
-        Object.prototype.hasOwnProperty.call(args, 'follow_up_suggestions');
-      if (!followUpProvided || followUpSuggestions.length === 0) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'followUpSuggestions is required and must contain at least one non-empty string',
-            },
-          ],
-          isError: true,
-        };
-      }
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
       const globalMemoryUpdatesInput =
         camelGlobalMemoryUpdatesInput ?? (legacyGlobalMemoryUpdatesInput as unknown);

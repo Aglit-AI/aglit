@@ -82,6 +82,7 @@ const READ_ONLY_BASE_COMMANDS = new Set([
   'sort',
   'uniq',
   'cut',
+  'sed',
   'tr',
   'column',
   'nl',
@@ -843,7 +844,7 @@ The command was rejected because it is not a safe read-only operation.
 - Search: grep, findstr, rg, ag, ack
 - File info: file, stat, wc, du, df, which, where
 - Git read-only: git status, git log, git diff, git show, git blame, git branch, git ls-files
-- Text processing: sort, uniq, cut, tr, jq, yq
+- Text processing: sort, uniq, cut, sed, tr, jq, yq
 - Pipes between read-only commands are allowed
 
 **Not allowed:**
@@ -858,7 +859,8 @@ The command was rejected because it is not a safe read-only operation.
 - Stderr to /dev/null: \`2>/dev/null\`
 - Stderr to stdout: \`2>&1\`
 
-Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`,
+For file edits, prefer \`p1_file\` with \`action: "write"\` or \`action: "update"\`.
+Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands that require approval (for example git/worktree/npm).`,
             },
           ],
           isError: true,
@@ -1237,17 +1239,15 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
     const profileSettings = (context as Record<string, unknown>)?.terminalProfileSettings as
       | Record<string, unknown>
       | undefined;
-    let securitySettings = profileSettings?.securitySettings as
-      | Record<string, unknown>
-      | undefined;
+    let securitySettings = profileSettings?.securitySettings as Record<string, unknown> | undefined;
 
     if (!securitySettings && securityOptions.profileId) {
       try {
-        const terminalProfileService = container.resolve<TerminalProfileService>(
-          TerminalProfileService
-        );
+        const terminalProfileService =
+          container.resolve<TerminalProfileService>(TerminalProfileService);
         const profile = await terminalProfileService.getProfile(securityOptions.profileId);
-        securitySettings = (profile?.settings?.securitySettings as Record<string, unknown>) || undefined;
+        securitySettings =
+          (profile?.settings?.securitySettings as Record<string, unknown>) || undefined;
       } catch (error) {
         console.warn(
           `⚠️ [QueryTool] Failed to load terminal profile ${securityOptions.profileId}:`,

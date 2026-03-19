@@ -951,6 +951,21 @@ export abstract class BaseBrowserTool extends BaseTool {
           : typeof rawArgsWindowId === 'number'
             ? String(rawArgsWindowId)
             : undefined);
+      const requestedTabId = this.getTabId(args, context, {
+        includeWindowFallback: false,
+      });
+      const tabId =
+        (typeof meta?.targetTabId === 'string'
+          ? meta.targetTabId.trim() || undefined
+          : typeof meta?.targetTabId === 'number' && Number.isFinite(meta.targetTabId)
+            ? String(Math.trunc(meta.targetTabId))
+            : undefined) ??
+        (typeof meta?.tabId === 'string'
+          ? meta.tabId.trim() || undefined
+          : typeof meta?.tabId === 'number' && Number.isFinite(meta.tabId)
+            ? String(Math.trunc(meta.tabId))
+            : undefined) ??
+        (requestedTabId !== undefined ? String(Math.trunc(requestedTabId)) : undefined);
 
       if (!windowId) {
         console.log(`[BaseBrowserTool] Cannot start stream - missing windowId`);
@@ -958,6 +973,13 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
       if (isElectronAutomationWindowId(windowId)) {
         // Logical CDP targets (electron-automation:*) are not browser windows.
+        return;
+      }
+      if (!tabId) {
+        console.log('[BaseBrowserTool] Skipping browser stream start - missing tabId', {
+          sessionId: browserSessionId,
+          windowId,
+        });
         return;
       }
 
@@ -988,12 +1010,6 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
 
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
-      const tabId =
-        typeof meta?.tabId === 'string'
-          ? meta.tabId.trim() || undefined
-          : typeof meta?.tabId === 'number' && Number.isFinite(meta.tabId)
-            ? String(Math.trunc(meta.tabId))
-            : undefined;
       const tabName =
         typeof meta?.tabName === 'string'
           ? meta.tabName.trim() || undefined
@@ -1089,9 +1105,7 @@ export abstract class BaseBrowserTool extends BaseTool {
           : typeof rawArgsWindowId === 'number'
             ? String(rawArgsWindowId)
             : undefined);
-      const isElectronAutomationTarget = windowId
-        ? isElectronAutomationWindowId(windowId)
-        : false;
+      const isElectronAutomationTarget = windowId ? isElectronAutomationWindowId(windowId) : false;
 
       // Note: We no longer gate on activeSession/hasDesktopSession - always annotate
       // The session check was too strict and prevented valid stream annotations
@@ -1280,6 +1294,21 @@ export abstract class BaseBrowserTool extends BaseTool {
         metaRecord.displayName = 'Browser';
         metaRecord.actionLabel = formatBrowserActionLabel(normalizedActionType);
       }
+      if (
+        !isElectronAutomationTarget &&
+        BROWSER_WEBSITE_ACTIONS.has(normalizedActionType) &&
+        !metadataTabId
+      ) {
+        console.log(
+          '[BaseBrowserTool] Skipping stream annotation for browser action without tabId',
+          {
+            sessionId,
+            windowId,
+            actionType: normalizedActionType,
+          }
+        );
+        return annotatedResult;
+      }
 
       if (!appId) {
         console.warn(
@@ -1319,11 +1348,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         const browserTypeFromAppId = resolveBrowserTypeFromAppId(appId);
         const browserTypeFromArgs =
           typeof args?.browserType === 'string'
-            ? (args.browserType.trim().toLowerCase() as
-                | 'chrome'
-                | 'safari'
-                | 'firefox'
-                | 'edge')
+            ? (args.browserType.trim().toLowerCase() as 'chrome' | 'safari' | 'firefox' | 'edge')
             : null;
         appIcon = resolveBrowserIconFallback(
           browserTypeFromSession || browserTypeFromAppId || browserTypeFromArgs
@@ -1667,11 +1692,20 @@ export abstract class BaseBrowserTool extends BaseTool {
       (typeof meta.title === 'string' && meta.title.trim().length > 0 ? meta.title.trim() : '') ||
       resolvedAppName;
     const resolvedTabId =
-      typeof meta.tabId === 'string'
+      (typeof meta.targetTabId === 'string'
+        ? meta.targetTabId
+        : typeof meta.targetTabId === 'number'
+          ? String(meta.targetTabId)
+          : undefined) ??
+      (typeof meta.tabId === 'string'
         ? meta.tabId
         : typeof meta.tabId === 'number'
           ? String(meta.tabId)
-          : undefined;
+          : undefined) ??
+      (() => {
+        const requestedTabId = this.getTabId(args, context, { includeWindowFallback: false });
+        return requestedTabId !== undefined ? String(Math.trunc(requestedTabId)) : undefined;
+      })();
     const resolvedTabName =
       (typeof meta.tabName === 'string' && meta.tabName.trim().length > 0
         ? meta.tabName.trim()
@@ -1744,6 +1778,9 @@ export abstract class BaseBrowserTool extends BaseTool {
     };
     const liveStreamController = container.resolve(LiveStreamControllerService);
     const fallbackStreamType = isElectronAutomationWindowId(targetWindowId) ? 'app' : 'browser';
+    if (fallbackStreamType === 'browser' && !resolvedTabId) {
+      return null;
+    }
 
     try {
       await liveStreamController.publishEvent(agentId, sessionId, {
@@ -1874,7 +1911,7 @@ export abstract class BaseBrowserTool extends BaseTool {
 
     const meta = (result._meta as Record<string, unknown> | undefined) ?? {};
     const rawWindowId = meta.windowId ?? args?.windowId;
-    const rawTabId = meta.tabId ?? args?.tabId;
+    const rawTabId = meta.tabId ?? meta.targetTabId ?? args?.tabId;
     const rawTabName = meta.tabName ?? meta.tabTitle ?? meta.title;
     const windowId =
       typeof rawWindowId === 'string'
@@ -1901,6 +1938,15 @@ export abstract class BaseBrowserTool extends BaseTool {
         ? meta.streamId.trim()
         : undefined) ?? windowId;
     const isElectronAutomationTarget = isElectronAutomationWindowId(windowId);
+    const normalizedActionType =
+      typeof meta.action === 'string' ? meta.action.trim().toLowerCase() : '';
+    if (
+      !isElectronAutomationTarget &&
+      BROWSER_WEBSITE_ACTIONS.has(normalizedActionType) &&
+      !tabId
+    ) {
+      return result;
+    }
     const targetStreamType = isElectronAutomationTarget ? 'app' : 'browser';
 
     const streamControllerService = container.resolve(LiveStreamControllerService);

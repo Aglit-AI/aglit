@@ -55,7 +55,9 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('"name":"p1_file"');
     expect(prompt).toContain('"name":"mcp__photos-provider__p1_photos"');
     expect(prompt).toContain('Every child must be an object with top-level name and arguments');
-    expect(prompt).toContain('same direct argument object you would send when calling that tool through MCP');
+    expect(prompt).toContain(
+      'same direct argument object you would send when calling that tool through MCP'
+    );
     expect(prompt).toContain('execute_tools waits for child completion by default');
   });
 
@@ -64,7 +66,7 @@ describe('agent system prompt tool approval guidance', () => {
       id: 'file-agent',
       name: 'File Agent',
       systemPrompt: '',
-      toolIds: ['p1_file', 'p1_terminal', 'p1_code'],
+      toolIds: ['p1_file', 'p1_terminal'],
     } as any);
 
     expect(prompt).toContain(
@@ -80,7 +82,7 @@ describe('agent system prompt tool approval guidance', () => {
       'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query".'
     );
     expect(prompt).toContain(
-      'For debugging, repository code changes, bug fixes, setup tasks, and refactors, use p1_code first.'
+      'When writable p1_file actions are available in list_tools, treat stale "read-only environment" assumptions as outdated and proceed with implementation work.'
     );
     expect(prompt).toContain(
       'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path'

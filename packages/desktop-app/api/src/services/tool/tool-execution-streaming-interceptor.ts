@@ -395,9 +395,8 @@ export class ToolExecutionStreamingInterceptor {
             ? tabIdRaw.trim()
             : undefined;
 
-      // Don't start streaming without explicit browser windowId
-      // Navigate tool creates the window - streaming starts after execution via extractStreamingTarget
-      if (!windowId && !tabId) {
+      // Browser live streams must be tab-scoped to avoid cross-tab churn and incorrect previews.
+      if (!tabId) {
         return null;
       }
 
@@ -629,11 +628,12 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     const metaStreamId = typeof meta?.streamId === 'string' ? meta.streamId : undefined;
+    const tabIdCandidate = meta?.targetTabId ?? meta?.tabId;
     const metaTabId =
-      typeof meta?.tabId === 'number' && Number.isFinite(meta.tabId)
-        ? String(Math.trunc(meta.tabId))
-        : typeof meta?.tabId === 'string' && meta.tabId.trim().length > 0
-          ? meta.tabId.trim()
+      typeof tabIdCandidate === 'number' && Number.isFinite(tabIdCandidate)
+        ? String(Math.trunc(tabIdCandidate))
+        : typeof tabIdCandidate === 'string' && tabIdCandidate.trim().length > 0
+          ? tabIdCandidate.trim()
           : undefined;
     // Get appId from result _meta only - tools must echo this, no defaults
     const appId = (meta?.appId as string) ?? (meta?.bundleId as string);
@@ -648,6 +648,9 @@ export class ToolExecutionStreamingInterceptor {
 
     // Browser tools: require both appId and windowId from metadata - no fallbacks
     if (toolId.startsWith('p1_browser_')) {
+      if (!metaTabId) {
+        return null;
+      }
       if (!appId || !targetWindowId) {
         // Browser tool didn't provide required metadata - skip streaming
         return null;

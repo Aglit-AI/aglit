@@ -14,6 +14,8 @@
     "baseUrl": ".",
     "paths": {
       "@aglit-ai/shared-ui": ["../shared-ui/src/index"],
+      "@aglit-ai/default-workspace": ["../default-workspace/src/index"],
+      "@aglit-ai/default-workspace/*": ["../default-workspace/src/*"],
       "@aglit-ai/types": ["../types/src/index"],
       "@aglit-ai/types/*": ["../types/src/*"],
       "@/components/*": ["src/components/*"],

@@ -53,6 +53,36 @@ interface GetSchemaOutput {
 
 type CustomToolOutput = DescribeOutput | InvokeOutput | GetSchemaOutput;
 
+const stripToolExecutionIdSuffix = (value: string): string =>
+  value.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+
+const toNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const toAttachmentLabel = (value: unknown): string | null => {
+  const direct = toNonEmptyString(value);
+  if (direct) {
+    return direct;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    toNonEmptyString(record.label) ??
+    toNonEmptyString(record.name) ??
+    toNonEmptyString(record.fileName) ??
+    toNonEmptyString(record.url) ??
+    toNonEmptyString(record.path) ??
+    null
+  );
+};
+
 /** Collapsible tool card for describe results */
 const ToolCard = memo(({ tool }: { tool: CustomToolEntry }) => {
   const [expanded, setExpanded] = useState(false);
@@ -97,11 +127,38 @@ ToolCard.displayName = 'ToolCard';
 /** Response preview for p1_custom */
 export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
   const typedResult = useMemo(() => {
+    const customToolOutput =
+      _meta &&
+      typeof _meta === 'object' &&
+      _meta.customToolOutput &&
+      typeof _meta.customToolOutput === 'object'
+        ? (_meta.customToolOutput as CustomToolOutput)
+        : null;
+    if (customToolOutput && 'action' in customToolOutput) {
+      return customToolOutput;
+    }
+
     // Try extracting from _meta first
     const metaResult = extractTypedOutput<CustomToolOutput>(result, _meta);
     if (metaResult && typeof metaResult === 'object' && 'action' in metaResult) {
       return metaResult;
     }
+
+    if (typeof result === 'string') {
+      try {
+        const parsed = JSON.parse(stripToolExecutionIdSuffix(result));
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          'action' in (parsed as Record<string, unknown>)
+        ) {
+          return parsed as CustomToolOutput;
+        }
+      } catch {
+        // Keep fallback behavior when result is non-JSON text.
+      }
+    }
+
     // Fallback to result directly
     if (result && typeof result === 'object') {
       return result as CustomToolOutput;
@@ -157,6 +214,22 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
     const toolName = invokeResult?.x_aglit_tool_name ?? (args.x_aglit_tool_name as string);
     const invokeError = invokeResult?.error;
     const invokeData = invokeResult?.result;
+    const invokeDataRecord =
+      invokeData && typeof invokeData === 'object' && !Array.isArray(invokeData)
+        ? (invokeData as Record<string, unknown>)
+        : null;
+    const invokeResponseText =
+      toNonEmptyString(invokeDataRecord?.response) ??
+      toNonEmptyString(invokeDataRecord?.message) ??
+      toNonEmptyString(invokeDataRecord?.text);
+    const attachmentCandidates = Array.isArray(invokeDataRecord?.attachments)
+      ? (invokeDataRecord?.attachments as unknown[])
+      : Array.isArray(invokeDataRecord?.assets)
+        ? (invokeDataRecord?.assets as unknown[])
+        : [];
+    const attachmentLabels = attachmentCandidates
+      .map(toAttachmentLabel)
+      .filter((value): value is string => Boolean(value));
 
     return (
       <div className="space-y-1.5">
@@ -166,7 +239,10 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
           ) : (
             <AlertCircle size={12} className="text-rose-300" />
           )}
-          <Play size={12} className={success && !invokeError ? 'text-emerald-300' : 'text-rose-300'} />
+          <Play
+            size={12}
+            className={success && !invokeError ? 'text-emerald-300' : 'text-rose-300'}
+          />
           <span
             className={`font-medium text-[11px] ${success && !invokeError ? 'text-emerald-300' : 'text-rose-300'}`}
           >
@@ -176,6 +252,29 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
         </div>
 
         {invokeError && <div className="text-[10px] text-rose-400">{invokeError}</div>}
+
+        {invokeResponseText && (
+          <pre className="text-[10px] text-slate-300 whitespace-pre-wrap break-words">
+            {invokeResponseText}
+          </pre>
+        )}
+
+        {attachmentLabels.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-[9px] text-slate-500">Attachments</div>
+            <div className="flex flex-wrap gap-1">
+              {attachmentLabels.slice(0, 6).map(label => (
+                <span
+                  key={label}
+                  className="px-1.5 py-0.5 bg-slate-800 rounded text-[9px] text-slate-300"
+                  title={label}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {invokeData !== undefined && invokeData !== null && typeof invokeData === 'object' && (
           <div className="mt-1 p-1.5 bg-slate-800/50 rounded text-[10px] max-h-[150px] overflow-y-auto">
@@ -215,7 +314,10 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
           ) : (
             <AlertCircle size={12} className="text-rose-300" />
           )}
-          <Info size={12} className={success && !schemaError ? 'text-amber-300' : 'text-rose-300'} />
+          <Info
+            size={12}
+            className={success && !schemaError ? 'text-amber-300' : 'text-rose-300'}
+          />
           <span
             className={`font-medium text-[11px] ${success && !schemaError ? 'text-amber-300' : 'text-rose-300'}`}
           >

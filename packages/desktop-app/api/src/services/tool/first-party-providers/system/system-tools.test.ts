@@ -1082,6 +1082,52 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('allows respond_to_user when followUpSuggestions is omitted', async () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), `respond-to-user-no-followup-${Date.now()}-`)
+    );
+    const agentId = 'root-agent';
+    const sessionId = 'session-awaiting-no-followup';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Validation complete.',
+        },
+        {
+          id: 'exec-respond-no-followup',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+
+      const sessionConfig = JSON.parse(
+        fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')
+      );
+      expect(sessionConfig.respondedAt).toEqual(expect.any(String));
+      expect(sessionConfig.awaitingUserMessage).toBe(true);
+      expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
+      expect(sessionConfig.autoApproveTools).toBe(false);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('blocks respond_to_user when unresolved todos are still active and hints request_clarification', async () => {
     const checkCanFinalize = jest.fn().mockResolvedValue({
       canFinalize: false,

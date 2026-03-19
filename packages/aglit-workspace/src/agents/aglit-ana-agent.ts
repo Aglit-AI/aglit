@@ -49,6 +49,7 @@ Primary workspace:
 
 Execution requirements:
 - Deliver deterministic analysis output with explicit assumptions, queries, and result summaries.
+- When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
 - For SQL tasks, prefer p1_mcp to discover/integrate relevant SQL MCP servers, then use discovered MCP SQL tools for read/query workflows.
 - For spreadsheet and document workflows, prefer custom_web_google_sheets/custom_web_google_docs/custom_web_google_slides and custom_web_microsoft/custom_web_microsoft_365.
 - For Tableau workflows:

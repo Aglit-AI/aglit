@@ -63,7 +63,10 @@ import { container } from 'tsyringe';
 import type { VoiceInterruptHandler } from './voice-interrupt-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
-import { ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
+import {
+  ROOT_AGENT_FILLER_PHRASES,
+  ROOT_AGENT_QUEUED_MESSAGE_PHRASES,
+} from '../agent/system/root-agent';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { AgentLearningService } from '../agent/agent-learning-service';
@@ -3835,7 +3838,7 @@ class VoiceWebSocketService {
 
   /**
    * Get filler phrases for an agent.
-   * Returns empty array if agent has no filler phrases configured.
+   * Falls back to root-agent default phrases when unset.
    */
   private async getFillerPhrases(agentId: string): Promise<string[]> {
     try {
@@ -3843,11 +3846,17 @@ class VoiceWebSocketService {
         getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
       };
       const agent = await AgentManagementService.getAgent(agentId);
-      return agent?.fillerPhrases ?? [];
+      const configured = Array.isArray(agent?.fillerPhrases)
+        ? agent.fillerPhrases
+            .filter((phrase): phrase is string => typeof phrase === 'string')
+            .map(phrase => phrase.trim())
+            .filter(phrase => phrase.length > 0)
+        : [];
+      return configured.length > 0 ? configured : ROOT_AGENT_FILLER_PHRASES;
     } catch (error) {
       voiceLog(`⚠️ [VoiceWS] Failed to get agent filler phrases: ${error}`);
     }
-    return [];
+    return ROOT_AGENT_FILLER_PHRASES;
   }
 
   private async resolveSessionChatProvider(
@@ -3884,10 +3893,41 @@ class VoiceWebSocketService {
     }
   }
 
+  private hasAnyAssistantMessage(sessionPath: string): boolean {
+    try {
+      const recentAssistantEntries = readRecentSessionTimelineEntries(sessionPath, {
+        limit: 1,
+        newestFirst: true,
+        predicate: entry =>
+          entry.role === 'assistant' &&
+          typeof entry.content === 'string' &&
+          entry.content.trim().length > 0,
+      });
+      return recentAssistantEntries.length > 0;
+    } catch (error) {
+      voiceLog(`⚠️ [VoiceWS] Failed to check assistant history for filler gating: ${error}`);
+      return false;
+    }
+  }
+
   private async shouldUseVoiceFiller(agentId: string, chatSessionId: string): Promise<boolean> {
     const provider = await this.resolveSessionChatProvider(agentId, chatSessionId);
     if (provider?.includes('gemini')) {
       return false;
+    }
+    try {
+      const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+      const sessionPath = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', chatSessionId],
+        {
+          ensureParent: false,
+        }
+      );
+      if (this.hasAnyAssistantMessage(sessionPath)) {
+        return false;
+      }
+    } catch (error) {
+      voiceLog(`⚠️ [VoiceWS] Failed to resolve session path for filler gating: ${error}`);
     }
     return true;
   }

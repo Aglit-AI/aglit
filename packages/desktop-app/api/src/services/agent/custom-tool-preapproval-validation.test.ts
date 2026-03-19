@@ -728,6 +728,22 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('never requires approval for execute_tools child p1_custom get_schema', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const requiresApproval = await service.executeToolsChildRequiresApproval({
+      agentId: 'root-agent',
+      toolName: 'p1_custom',
+      args: {
+        action: 'get_schema',
+        x_aglit_tool_name: 'custom_web_google_sheets',
+      },
+    });
+
+    expect(requiresApproval).toBe(false);
+  });
+
   it('auto-approves session-scoped p1_file read/search actions inside the same session folder', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -865,6 +881,44 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         requestSessionId: sessionId,
       })
     ).toBe(false);
+  });
+
+  it('infers session id from file_path and auto-approves session-scoped reads for execute_tools children', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const inferredSessionId = `session-infer-${Date.now().toString(36)}`;
+    const inferredSessionRoot = fs.mkdtempSync(
+      path.join('/tmp', 'aglit-session-autoapprove-infer-')
+    );
+    const inferredFilePath = path.join(inferredSessionRoot, 'artifacts', 'tool-output.json');
+    fs.mkdirSync(path.dirname(inferredFilePath), { recursive: true });
+    fs.writeFileSync(inferredFilePath, 'hello inferred session', 'utf8');
+
+    service.storageManager = {
+      getFullFilePath: () =>
+        path.join('/tmp', 'agents', 'root-agent', 'sessions', inferredSessionId),
+    };
+
+    const foreignAgentScopedPath = path.join(
+      '/tmp',
+      'agents',
+      'myra-personalization',
+      'sessions',
+      inferredSessionId,
+      'artifacts',
+      'tool-output.json'
+    );
+    fs.mkdirSync(path.dirname(foreignAgentScopedPath), { recursive: true });
+    fs.copyFileSync(inferredFilePath, foreignAgentScopedPath);
+
+    expect(
+      service.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: 'p1_file',
+        args: { action: 'search_content', file_path: foreignAgentScopedPath, pattern: 'hello' },
+        agentId: 'root-agent',
+        requestSessionId: undefined,
+      })
+    ).toBe(true);
   });
 
   it('requires approval for non-safe p1_system actions in all mode', async () => {

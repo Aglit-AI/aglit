@@ -96,6 +96,41 @@ describe('chat-orchestrator resumePausedSession', () => {
   });
 });
 
+describe('chat-orchestrator autoApprove cache', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+
+  afterEach(() => {
+    cleanupTestStreams();
+    jest.restoreAllMocks();
+  });
+
+  it('persists autoApproveTools before session registration and applies it on register', () => {
+    const sessionId = `test-auto-approve-${Date.now()}`;
+    const streamId = `${TEST_STREAM_PREFIX}${Date.now()}-auto-approve`;
+
+    expect(orchestrator.getSessionAutoApproveTools(sessionId)).toBeUndefined();
+    expect(orchestrator.setSessionAutoApproveTools(sessionId, true)).toBe(false);
+    expect(orchestrator.getSessionAutoApproveTools(sessionId)).toBe(true);
+
+    orchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'root-agent',
+        sessionId,
+        startTime: Date.now(),
+      },
+      { persist: false }
+    );
+
+    const entry = orchestrator.getProviderInvocationEntry(streamId);
+    expect(entry?.autoApproveTools).toBe(true);
+    expect(orchestrator.setSessionAutoApproveTools(sessionId, false)).toBe(true);
+    expect(orchestrator.getSessionAutoApproveTools(sessionId)).toBe(false);
+  });
+});
+
 describe('chat-orchestrator invokeSession', () => {
   beforeAll(async () => {
     orchestrator = await import('./chat-orchestrator-service');
@@ -257,7 +292,9 @@ describe('ChatOrchestratorService terminal profile summary', () => {
       expect(summary).toContain('- Read access: All locations');
       expect(summary).toContain('- Write access: All locations');
       expect(summary).toContain('- Allowed commands: All commands allowed');
-      expect(summary).toContain('- Network: Proxy via host networking (uses same VPN/proxy as host)');
+      expect(summary).toContain(
+        '- Network: Proxy via host networking (uses same VPN/proxy as host)'
+      );
     } finally {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }

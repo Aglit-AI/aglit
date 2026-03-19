@@ -142,7 +142,7 @@ export function UnifiedSetupWizard({
 
   const chatProviderSetting = providerSettingsStore(state => state.chatProvider);
   const [selectedProvider, setSelectedProvider] = useState<Provider>(
-    chatProviderSetting ?? 'gemini'
+    chatProviderSetting ?? 'codex'
   );
   const [providerConfigured, setProviderConfigured] = useState(Boolean(chatProviderSetting));
 

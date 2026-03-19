@@ -3821,7 +3821,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         const result = await chatApi.getChat(sessionIdParam, agentId, {
           includeMessages: true,
           includeToolExecutions: true,
-          includeFullToolData: false,
+          includeFullToolData: true,
           messageLimit: 80,
           messageOffset: 0,
           toolExecutionLimit: 80,

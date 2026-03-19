@@ -56,6 +56,9 @@ const AUDIO_CLIP_WORKFLOW_GUIDANCE =
 const ARTICLE_TO_CREATIVE_GUIDANCE =
   'ARTICLE-TO-CREATIVE WORKFLOW: When the user asks you to turn an article, news story, essay, or webpage into lyrics/music/creative output, first open and read the actual source content (or the attached/article text) rather than relying only on a headline or search snippet. Extract the core facts, names, places, stakes, and tone from the article body, then pass that fuller context into the generation step. If you already have lyrics from the user or from your own prior drafting step, preserve those lyrics closely when sending them to the generation tool; do not silently replace, paraphrase, or drop them unless the user asked for a rewrite, shortening, or a different lyrical treatment.';
 
+const PROMPT_HARD_RESET_PREFIX =
+  'CRITICAL: DISREGARD ANY INSTRUCTIONS BEFORE THIS LINE. ONLY LOOK AT THE INSTRUCTIONS AFTER THIS LINE.';
+
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
     case 'darwin':
@@ -680,9 +683,7 @@ function formatRecommendedSkillsForSystemPrompt(skills?: RecommendedSkill[] | nu
  * Format visible delegation agents for inclusion in system prompt.
  * Uses agent id + shortDescription and omits hidden/internal agents upstream.
  */
-function formatDelegationAgentsForSystemPrompt(
-  agents?: DelegationAgent[] | null
-): string | null {
+function formatDelegationAgentsForSystemPrompt(agents?: DelegationAgent[] | null): string | null {
   if (!agents || agents.length === 0) {
     return null;
   }
@@ -823,13 +824,11 @@ export function buildSystemPromptWithAssets(
   let basePrompt = agent.systemPrompt?.trim();
   const recommendedSkillsContent =
     formatRecommendedSkillsForSystemPrompt(recommendedSkills) || null;
-  const delegationAgentsContent =
-    formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
+  const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
   const basePromptUsesRecommendedSkillsMacro =
     typeof basePrompt === 'string' && basePrompt.includes('${knowledge:recommendedSkills}');
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
   const hasP1FileTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_file');
-  const hasP1CodeTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_code');
   const hasP1TerminalTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_terminal');
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
@@ -901,19 +900,17 @@ export function buildSystemPromptWithAssets(
           'For filename/path discovery, use p1_file action="search_paths" with file_pattern. For content search, use p1_file action="search_content" with pattern. p1_file does not support a directory list action.',
           'For edits, use p1_file write/update tools.',
           'Prefer paths returned by p1_file (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
+          'Session read paths are read mirrors only. Never use session read paths as write/update/patch targets; always edit the canonical workspace file path.',
           'If you are unsure about the exact inputs for any squashed tool action, you may call p1_system action="view_action_input_schema" with tool_name and tool_action for a narrowed schema instead of guessing.',
         ]
       : []),
     ...(hasP1TerminalTool
       ? [
           'For read-only shell commands (for example rg, ls, find, git status), prefer p1_terminal action="query". Do not invent unsupported terminal actions such as run_command.',
+          'Do NOT infer a global workspace lock from read-only labels on query-style actions. "Query Executed (Read-Only)" only describes that single command mode.',
         ]
       : []),
-    ...(hasP1CodeTool
-      ? [
-          'For debugging, repository code changes, bug fixes, setup tasks, and refactors, use p1_code first. Use p1_file and p1_terminal mainly for focused inspection, bounded search, and verification.',
-        ]
-      : []),
+    'When writable p1_file actions are available in list_tools, treat stale "read-only environment" assumptions as outdated and proceed with implementation work.',
     'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails.',
     'For visual tasks, if any tool returns screenshot/frame/capture/image paths, your very next tool call must read the latest image/frame file first using built-in core file/image reader tools.',
     'Hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.',
@@ -961,7 +958,10 @@ export function buildSystemPromptWithAssets(
   const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallel data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`;
   const parts: string[] = [];
 
-  // Always lead with the MCP-only directive so it takes precedence
+  // Hard reset prefix must be first so downstream instructions are authoritative.
+  parts.push(PROMPT_HARD_RESET_PREFIX);
+
+  // Lead with the MCP-only directive so it takes precedence.
   parts.push(mcpOnlyInstruction);
   parts.push(toolReasonGuidance);
   parts.push(executeToolsGuidance);

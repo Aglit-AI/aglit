@@ -85,6 +85,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   const [selectedStartFrame, setSelectedStartFrame] = useState<StartFrameSpec | null>(
     defaultStartFrame
   );
+  // WebRTC viewer should only start after an explicit user "go live" action.
+  const [webRtcRequested, setWebRtcRequested] = useState(false);
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
       state =>
@@ -108,6 +110,10 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     setSelectedStartFrame(defaultStartFrame);
   }, [defaultStartFrame, event.streamId]);
 
+  useEffect(() => {
+    setWebRtcRequested(false);
+  }, [event.streamId]);
+
   const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
     appId: event.appId,
     variant,
@@ -122,6 +128,9 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     (nextStartFrame: StartFrameSpec | null) => {
       if (nextStartFrame == null && eligibleForDedicatedWebRtcViewer) {
         requestWebRtcRetryForStream(webRtcStreamKey);
+        setWebRtcRequested(true);
+      } else if (nextStartFrame != null) {
+        setWebRtcRequested(false);
       }
       setSelectedStartFrame(nextStartFrame);
       onChangeStartFrame?.(nextStartFrame);
@@ -130,7 +139,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   );
 
   const shouldRenderDedicatedWebRtcViewer =
-    eligibleForDedicatedWebRtcViewer && selectedStartFrame == null;
+    eligibleForDedicatedWebRtcViewer && webRtcRequested && selectedStartFrame == null;
 
   // Discriminate by appId
   switch (appId) {

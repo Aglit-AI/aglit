@@ -100,6 +100,17 @@ describe('validateReadOnlyCommand', () => {
     );
     expect(result.valid).toBe(true);
   });
+
+  it('allows sed when used without in-place edits', () => {
+    const result = validateReadOnlyCommand('sed -n "1,20p" packages/desktop-app/api/src/server.ts');
+    expect(result.valid).toBe(true);
+  });
+
+  it('rejects sed with in-place edits', () => {
+    const result = validateReadOnlyCommand('sed -i "" "s/foo/bar/g" package.json');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('sed with -i');
+  });
 });
 
 describe('QueryTool backlog fallback', () => {
@@ -166,15 +177,13 @@ describe('QueryTool backlog fallback', () => {
     const tool = new QueryTool();
     const command = 'rg -n "LinkedIn|linkedin|oauth" packages';
     const commandForExecution =
-      process.platform === 'win32'
-        ? command
-        : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+      process.platform === 'win32' ? command : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
     const terminalService = makeTerminalService({
       output: '',
       backlog: [
         'older unrelated line',
         commandForExecution,
-        'packages/web-tools/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
+        'packages/default-workspace/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
         'packages/desktop-app/api/src/services/tool/auth/oauth-manager.ts:12:export class OAuthManager {}',
         '➜ repo %',
       ].join('\r\n'),
@@ -204,9 +213,7 @@ describe('QueryTool backlog fallback', () => {
     const tool = new QueryTool();
     const command = 'rg -n "LinkedIn|linkedin|oauth" packages';
     const commandForExecution =
-      process.platform === 'win32'
-        ? command
-        : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+      process.platform === 'win32' ? command : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
     const terminalService = makeTerminalService({ output: '', backlog: '' });
     terminalService.getTerminalBacklogSnapshot = jest
       .fn()
@@ -214,7 +221,7 @@ describe('QueryTool backlog fallback', () => {
       .mockResolvedValueOnce(
         [
           commandForExecution,
-          'packages/web-tools/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
+          'packages/default-workspace/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
           'packages/desktop-app/api/src/services/tool/auth/oauth-manager.ts:12:export class OAuthManager {}',
           '➜ repo %',
         ].join('\r\n')
@@ -600,13 +607,11 @@ describe('QueryTool backlog fallback', () => {
     const tool = new QueryTool();
     const command = 'rg -n "linkedin|LinkedIn|custom_web_linkedin" packages';
     const commandForExecution =
-      process.platform === 'win32'
-        ? command
-        : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+      process.platform === 'win32' ? command : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
     const historyOutput = [
       commandForExecution,
-      'packages/web-tools/src/tools/custom_web_linkedin/main.ts:1:export const tool = true;',
-      'packages/web-tools/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
+      'packages/default-workspace/src/tools/custom_web_linkedin/main.ts:1:export const tool = true;',
+      'packages/default-workspace/src/tools/custom_web_linkedin/spec.openapi.json:4:{',
       '➜ repo %',
       '',
     ].join('\r\n');

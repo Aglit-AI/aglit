@@ -104,7 +104,9 @@ export class CodexAdapter implements ProviderAdapter {
             'FILE READS:',
             '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
             '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, use `p1_file` write/update tools.',
+            '- Never use provider-native edit tools (for example `apply_patch`) when writable `p1_file` actions are available. Route repository edits through `p1_file` so approvals and evidence stay in Aglit.',
             '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
+            '- Session read paths are read mirrors only. Never target them with `write`/`update`/`patch`; edit canonical workspace paths instead.',
           ]
         : []),
       'VISION:',
@@ -128,6 +130,7 @@ export class CodexAdapter implements ProviderAdapter {
   ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
     let disableAllTools = false;
+    let enableNativeEditTools = false;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
       sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
@@ -150,6 +153,10 @@ export class CodexAdapter implements ProviderAdapter {
       const current = providerArgs[i];
       if (current === '--aglit-disable-tools') {
         disableAllTools = true;
+        continue;
+      }
+      if (current === '--aglit-enable-native-edit-tools') {
+        enableNativeEditTools = true;
         continue;
       }
       if (current === bypassFlag) {
@@ -214,6 +221,15 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', 'tools.exec=false');
     sanitizedProviderArgs.push('-c', 'tools.bash=false');
     sanitizedProviderArgs.push('-c', 'tools.web_search=false');
+    const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
+    sanitizedProviderArgs.push(
+      '-c',
+      `experimental_use_freeform_apply_patch=${enableProviderApplyPatch ? 'true' : 'false'}`
+    );
+    sanitizedProviderArgs.push(
+      '-c',
+      `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`
+    );
     if (disableAllTools) {
       sanitizedProviderArgs.push('-c', 'features.view_image_tool=false');
       sanitizedProviderArgs.push('-c', 'tools.view_image=false');
@@ -310,6 +326,8 @@ export class CodexAdapter implements ProviderAdapter {
 model_reasoning_effort = "${defaultReasoningEffort}"
 experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
+experimental_use_freeform_apply_patch = false
+include_apply_patch_tool = false
 
 [features]
 shell_tool = false
@@ -349,6 +367,8 @@ trust_level = "trusted"
 model_reasoning_effort = "${defaultReasoningEffort}"
 experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
+experimental_use_freeform_apply_patch = false
+include_apply_patch_tool = false
 
 [features]
 shell_tool = false

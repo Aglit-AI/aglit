@@ -157,7 +157,7 @@ describe('ChangeDirectoryTool', () => {
     );
   });
 
-  it('adds a concise p1_code hint when repo instructions are present', async () => {
+  it('adds a concise p1_file hint when repo instructions are present', async () => {
     const tool = new ChangeDirectoryTool();
     jest.spyOn((tool as any).typeTool, 'execute').mockResolvedValue(makeTypeResult());
 
@@ -183,7 +183,7 @@ describe('ChangeDirectoryTool', () => {
     const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
     expect(text).toContain('Repo Instructions Detected');
     expect(text).toContain('AGENTS.md');
-    expect(text).toContain('p1_code');
+    expect(text).toContain('p1_file');
     expect(text).not.toContain(instructionContent);
     expect(result._meta?.contextFile).toContain('AGENTS.md');
     expect(result._meta?.contextFileName).toBe('AGENTS.md');

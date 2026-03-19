@@ -32,7 +32,7 @@ type ProviderSettings = ProviderModelSettings & {
   voiceBasedApprovalsEnabled?: boolean;
 };
 
-const DEFAULT_PROVIDER: Provider = 'gemini';
+const DEFAULT_PROVIDER: Provider = 'codex';
 export const DEFAULT_MODEL_SELECTION = PROVIDER_DEFAULT_MODEL_SELECTION;
 
 export function getDefaultModelForProvider(provider?: Provider | null): string | undefined {

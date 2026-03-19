@@ -26,6 +26,7 @@ const {
   isTerminalCapacityMessage,
   resolveCompletionApprovalStatus,
   isPendingApprovalExecution,
+  hasAnyAssistantMessage,
   hasAssistantThoughtAfterLastUser,
   isConversationHistoryFullyHydrated,
   getUnprocessedSessionEventStartIndex,
@@ -169,6 +170,26 @@ describe('shouldSuppressSlowTextFillers', () => {
       })
     ).toBe(false);
   });
+
+  it('suppresses fillers for gemini chat turns to avoid synthetic thought text', () => {
+    expect(
+      shouldSuppressSlowTextFillers({
+        approvalStatus: 'approved',
+        sessionHasPendingApproval: false,
+        chatProvider: 'gemini',
+      })
+    ).toBe(true);
+  });
+
+  it('does not suppress fillers for non-gemini providers when no approvals are pending', () => {
+    expect(
+      shouldSuppressSlowTextFillers({
+        approvalStatus: 'approved',
+        sessionHasPendingApproval: false,
+        chatProvider: 'openai',
+      })
+    ).toBe(false);
+  });
 });
 
 describe('isConversationHistoryFullyHydrated', () => {
@@ -253,11 +274,21 @@ describe('getUnprocessedSessionEventStartIndex', () => {
 });
 
 describe('assistant text detection', () => {
+  it('suppresses filler when any assistant message exists in visible history', () => {
+    const messages = [
+      { role: 'assistant', content: 'Earlier response', messageType: 'message' },
+      { role: 'user', content: 'hello again' },
+    ];
+    expect(hasAnyAssistantMessage(messages)).toBe(true);
+    expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
+  });
+
   it('treats a final assistant message after the last user as enough to suppress filler', () => {
     const messages = [
       { role: 'user', content: 'hello' },
       { role: 'assistant', content: 'done', messageType: 'message' },
     ];
+    expect(hasAnyAssistantMessage(messages)).toBe(true);
     expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
   });
 });

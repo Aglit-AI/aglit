@@ -147,7 +147,7 @@ import type { ChatDialogProps } from './types';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
 import { useAvatarOverlay } from './useAvatarOverlay';
 import type { AttachmentPayload } from './useChatDialogController';
-import { useChatDialogController } from './useChatDialogController';
+import { hasAnyAssistantMessage, useChatDialogController } from './useChatDialogController';
 import { useChatTitleRename } from './useChatTitleRename';
 import { useDialogState } from './useDialogState';
 import { useLiveStreamUI } from './useLiveStreamUI';
@@ -2753,42 +2753,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       })
     );
   }, [agent?.name, agentId, conversationFromStore, currentSession, initialSession]);
-  const hasAssistantThoughtAfterLastUser = useMemo(() => {
-    const visibleMessages = (sessionForTimeline.messages ?? []).filter(
-      message => message.hidden !== true
-    );
-    for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
-      const message = visibleMessages[i];
-      if (message.role === 'user') {
-        break;
-      }
-      if (message.role !== 'assistant') {
-        continue;
-      }
-      const metadata =
-        message.metadata && typeof message.metadata === 'object'
-          ? (message.metadata as Record<string, unknown>)
-          : null;
-      const text = typeof message.content === 'string' ? message.content.trim() : '';
-      const metadataMessageType =
-        typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-      const hasAssistantText =
-        text.length > 0 ||
-        message.messageType === 'message' ||
-        metadataMessageType === 'message' ||
-        metadata?.fromRespondToUserTool === true;
-      if (hasAssistantText) {
-        return true;
-      }
-    }
-    return false;
-  }, [sessionForTimeline.messages]);
+  const hasAssistantMessageInTimeline = useMemo(
+    () => hasAnyAssistantMessage(sessionForTimeline.messages),
+    [sessionForTimeline.messages]
+  );
   const timelineStreamingText =
-    rawTimelineStreamingTextIsSyntheticFiller && hasAssistantThoughtAfterLastUser
+    rawTimelineStreamingTextIsSyntheticFiller && hasAssistantMessageInTimeline
       ? ''
       : rawTimelineStreamingText;
   const timelineStreamingTextIsSyntheticFiller =
-    rawTimelineStreamingTextIsSyntheticFiller && !hasAssistantThoughtAfterLastUser;
+    rawTimelineStreamingTextIsSyntheticFiller && !hasAssistantMessageInTimeline;
 
   // Keep all voiceSessionStore reads/writes on the same stable key so mic toggles
   // don't dead-end when session identifiers are still transitioning (e.g. hidden/prewarm).

@@ -66,7 +66,18 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('features.unified_exec=false');
     expect(sanitized.cliArgs).toContain('features.view_image_tool=false');
     expect(sanitized.cliArgs).toContain('tools.view_image=false');
+    expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
+    expect(sanitized.cliArgs).toContain('experimental_use_freeform_apply_patch=false');
     expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
+  });
+
+  it('enables native apply_patch tool when explicitly requested', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-edit-tools'], 'hello');
+
+    expect(sanitized.cliArgs).toContain('include_apply_patch_tool=true');
+    expect(sanitized.cliArgs).toContain('experimental_use_freeform_apply_patch=true');
+    expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-edit-tools');
   });
 
   it('includes p1_file guardrails only when p1_file is available', () => {
@@ -79,7 +90,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(withFileTool).toContain('`p1_file` action="view"');
     expect(withFileTool).toContain('`p1_file` action="search_paths" with `file_pattern`');
     expect(withFileTool).toContain('`p1_file` action="search_content" with `pattern`');
-    expect(withFileTool).toContain('`p1_system` action="view_action_input_schema"');
+    expect(withFileTool).toContain('Never use provider-native edit tools');
     expect(withFileTool).not.toContain('action="list"');
 
     const withoutFileTool = adapter.getProviderToolGuardrail({

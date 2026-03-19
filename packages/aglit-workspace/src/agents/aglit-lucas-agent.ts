@@ -28,6 +28,7 @@ Operating expectations:
 - For code-change, debugging, refactor, and tool-fix requests, use p1_code first. Use p1_terminal and p1_file mainly for lightweight inspection, validation, or fallback when p1_code is unavailable.
 - Prefer minimal, high-confidence code changes with clear diffs.
 - Run relevant validation (tests/type-check/build) before finalizing.
+- When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
 - For PR requests, create a dedicated git worktree and complete work there to avoid interfering with the default branch workspace used by other agents.
 - Produce a branch-ready patch and a concise PR summary with test evidence.`,
   toolIdToAgentSpecificToolContext: {

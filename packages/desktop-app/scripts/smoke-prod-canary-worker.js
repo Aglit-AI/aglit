@@ -451,9 +451,9 @@ function findMissingRelativeJsModules(entryFilePath) {
 }
 
 function assertBundledCustomToolRuntimeModules(resourcesRoot, toolIds) {
-  const webToolsRoot = path.join(resourcesRoot, 'action-tools', 'web-tools');
+  const webToolsRoot = path.join(resourcesRoot, 'action-tools', 'tools');
   if (!fileExists(webToolsRoot)) {
-    fail(`packaged web-tools directory missing for runtime module checks: ${webToolsRoot}`);
+    fail(`packaged tools directory missing for runtime module checks: ${webToolsRoot}`);
   }
 
   for (const toolId of toolIds) {

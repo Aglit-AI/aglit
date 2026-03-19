@@ -411,7 +411,6 @@ const TEXT_CHAT_SLOW_FILLER_VARIATIONS = [
   'I am checking a few things.',
   'I am still processing that.',
   'Taking a little longer than usual.',
-  'I am piecing this together.',
   'I am validating the details.',
   'Still working through the response.',
   'I have not forgotten, still thinking.',
@@ -462,17 +461,43 @@ export const shouldQueueTextInputForPendingApproval = (
 export const shouldSuppressSlowTextFillers = ({
   approvalStatus,
   sessionHasPendingApproval,
+  chatProvider,
 }: {
   approvalStatus: string | null | undefined;
   sessionHasPendingApproval: boolean;
-}): boolean => sessionHasPendingApproval || shouldQueueTextInputForPendingApproval(approvalStatus);
+  chatProvider?: Provider | null;
+}): boolean =>
+  chatProvider === 'gemini' ||
+  sessionHasPendingApproval ||
+  shouldQueueTextInputForPendingApproval(approvalStatus);
 
-export const hasAssistantThoughtAfterLastUser = (
+const hasAssistantDisplayableContent = (message: {
+  messageType?: string;
+  metadata?: unknown;
+  content?: unknown;
+}): boolean => {
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : null;
+  const text = typeof message.content === 'string' ? message.content.trim() : '';
+  const metadataMessageType =
+    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+  return (
+    text.length > 0 ||
+    message.messageType === 'message' ||
+    metadataMessageType === 'message' ||
+    metadata?.fromRespondToUserTool === true
+  );
+};
+
+export const hasAnyAssistantMessage = (
   messages:
     | Array<{
         role?: string;
         hidden?: boolean;
         messageType?: string;
+        content?: unknown;
         metadata?: unknown;
       }>
     | null
@@ -481,38 +506,13 @@ export const hasAssistantThoughtAfterLastUser = (
   const visibleMessages = Array.isArray(messages)
     ? messages.filter(message => message?.hidden !== true)
     : [];
-  for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
-    const message = visibleMessages[i];
-    if (!message) {
-      continue;
-    }
-    if (message.role === 'user') {
-      break;
-    }
-    if (message.role !== 'assistant') {
-      continue;
-    }
-    const metadata =
-      message.metadata && typeof message.metadata === 'object'
-        ? (message.metadata as Record<string, unknown>)
-        : null;
-    const text =
-      typeof (message as { content?: unknown }).content === 'string'
-        ? ((message as { content?: string }).content?.trim() ?? '')
-        : '';
-    const metadataMessageType =
-      typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-    const hasAssistantText =
-      text.length > 0 ||
-      message.messageType === 'message' ||
-      metadataMessageType === 'message' ||
-      metadata?.fromRespondToUserTool === true;
-    if (hasAssistantText) {
-      return true;
-    }
-  }
-  return false;
+  return visibleMessages.some(
+    message => message?.role === 'assistant' && hasAssistantDisplayableContent(message)
+  );
 };
+
+// Legacy name retained for existing call sites/tests.
+export const hasAssistantThoughtAfterLastUser = hasAnyAssistantMessage;
 
 type QueuedTodoSnapshot = {
   items: SessionTodoItem[];
@@ -5012,6 +5012,7 @@ export function useChatDialogController({
       let hydrationSucceeded = false;
       let hydrationHasVisualFrames = false;
       let hydrationHasVisualCandidates = false;
+      let resolvedHydrationAgentId = targetAgentId;
       try {
         // Use chatAPI for context-aware routing (handles public chat without agentId)
         const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, targetAgentId, {
@@ -5031,20 +5032,60 @@ export function useChatDialogController({
           .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId))
           .filter((entry): entry is LiveStream => Boolean(entry));
 
-        if (events.length === 0 && snapshotEntries.length === 0) {
-          const candidateAgentIds = Array.from(
-            new Set(
-              useAgentStore
-                .getState()
-                .agents.map(entry => entry.id)
-                .filter(
-                  (candidate): candidate is string =>
-                    typeof candidate === 'string' &&
-                    candidate.trim().length > 0 &&
-                    candidate !== targetAgentId
-                )
-            )
+        const countVisualFrames = (entries: LiveStream[], eventEntries: LiveStream[]): number => {
+          const entryCount = entries.reduce((count, entry) => {
+            return count + (entry.frames ?? []).filter(frame => frame.type === 'visual').length;
+          }, 0);
+          const eventCount = eventEntries.reduce((count, entry) => {
+            return count + (entry.frames ?? []).filter(frame => frame.type === 'visual').length;
+          }, 0);
+          return entryCount + eventCount;
+        };
+
+        const countTotalFrames = (entries: LiveStream[], eventEntries: LiveStream[]): number => {
+          const entryCount = entries.reduce(
+            (count, entry) => count + (entry.frames?.length ?? 0),
+            0
           );
+          const eventCount = eventEntries.reduce(
+            (count, entry) => count + (entry.frames?.length ?? 0),
+            0
+          );
+          return entryCount + eventCount;
+        };
+
+        const candidateAgentIds = Array.from(
+          new Set(
+            [
+              currentSession?.agentId,
+              resolvedAgent?.id,
+              agentId,
+              ...useAgentStore.getState().agents.map(entry => entry.id),
+            ].filter(
+              (candidate): candidate is string =>
+                typeof candidate === 'string' &&
+                candidate.trim().length > 0 &&
+                candidate !== targetAgentId
+            )
+          )
+        );
+
+        const initialVisualFrames = countVisualFrames(snapshotEntries, events);
+        const initialTotalFrames = countTotalFrames(snapshotEntries, events);
+        const initialTotalStreams = snapshotEntries.length + events.length;
+        const shouldProbeFallbackAgents =
+          (events.length === 0 && snapshotEntries.length === 0) ||
+          (candidateAgentIds.length > 0 &&
+            initialVisualFrames <= 2 &&
+            initialTotalFrames <= 4 &&
+            initialTotalStreams <= 4);
+
+        if (shouldProbeFallbackAgents && candidateAgentIds.length > 0) {
+          let bestAgentId = targetAgentId;
+          let bestEvents = events;
+          let bestSnapshotEntries = snapshotEntries;
+          let bestVisualFrames = initialVisualFrames;
+          let bestTotalFrames = initialTotalFrames;
 
           for (const candidateAgentId of candidateAgentIds) {
             try {
@@ -5060,17 +5101,18 @@ export function useChatDialogController({
               const candidateEvents: LiveStream[] = Array.isArray(candidateResponse?.events)
                 ? candidateResponse.events.map(event => event as unknown as LiveStream)
                 : [];
-              const candidateSnapshotValues: LiveStream[] =
+              let candidateSnapshotEntries: LiveStream[] =
                 candidateResponse?.snapshots && typeof candidateResponse.snapshots === 'object'
-                  ? Object.values(candidateResponse.snapshots).map(
-                      snapshot => snapshot as unknown as LiveStream
-                    )
+                  ? Object.values(candidateResponse.snapshots)
+                      .map(snapshot =>
+                        snapshotToLiveStreamEvent(
+                          snapshot as unknown as LiveStream,
+                          targetSessionId,
+                          candidateAgentId
+                        )
+                      )
+                      .filter((entry): entry is LiveStream => Boolean(entry))
                   : [];
-              const candidateSnapshotEntries = candidateSnapshotValues
-                .map(snapshot =>
-                  snapshotToLiveStreamEvent(snapshot, targetSessionId, candidateAgentId)
-                )
-                .filter((entry): entry is LiveStream => Boolean(entry));
 
               if (candidateEvents.length === 0 && candidateSnapshotEntries.length === 0) {
                 const candidateState = await chatAPI.getLiveStreamState(
@@ -5078,7 +5120,7 @@ export function useChatDialogController({
                   candidateAgentId
                 );
                 if (candidateState) {
-                  const stateSnapshotEntries = Object.values(candidateState)
+                  candidateSnapshotEntries = Object.values(candidateState)
                     .map(snapshot =>
                       snapshotToLiveStreamEvent(
                         snapshot as LiveStream,
@@ -5087,34 +5129,47 @@ export function useChatDialogController({
                       )
                     )
                     .filter((entry): entry is LiveStream => Boolean(entry));
-                  if (stateSnapshotEntries.length > 0) {
-                    snapshotEntries = stateSnapshotEntries;
-                    debugLogToMain('hydrateSessionLiveStreams:fallback-agent-hit', {
-                      sessionId: targetSessionId,
-                      requestedAgentId: targetAgentId,
-                      fallbackAgentId: candidateAgentId,
-                      events: 0,
-                      snapshots: stateSnapshotEntries.length,
-                    });
-                    break;
-                  }
                 }
+              }
+
+              const candidateVisualFrames = countVisualFrames(
+                candidateSnapshotEntries,
+                candidateEvents
+              );
+              const candidateTotalFrames = countTotalFrames(
+                candidateSnapshotEntries,
+                candidateEvents
+              );
+              const shouldReplaceBest =
+                candidateVisualFrames > bestVisualFrames ||
+                (candidateVisualFrames === bestVisualFrames &&
+                  candidateTotalFrames > bestTotalFrames);
+              if (!shouldReplaceBest) {
                 continue;
               }
 
-              events = candidateEvents;
-              snapshotEntries = candidateSnapshotEntries;
-              debugLogToMain('hydrateSessionLiveStreams:fallback-agent-hit', {
-                sessionId: targetSessionId,
-                requestedAgentId: targetAgentId,
-                fallbackAgentId: candidateAgentId,
-                events: candidateEvents.length,
-                snapshots: candidateSnapshotEntries.length,
-              });
-              break;
+              bestAgentId = candidateAgentId;
+              bestEvents = candidateEvents;
+              bestSnapshotEntries = candidateSnapshotEntries;
+              bestVisualFrames = candidateVisualFrames;
+              bestTotalFrames = candidateTotalFrames;
             } catch {
               // Best-effort fallback across agents; ignore per-agent failures.
             }
+          }
+
+          if (bestAgentId !== targetAgentId) {
+            resolvedHydrationAgentId = bestAgentId;
+            events = bestEvents;
+            snapshotEntries = bestSnapshotEntries;
+            debugLogToMain('hydrateSessionLiveStreams:fallback-agent-hit', {
+              sessionId: targetSessionId,
+              requestedAgentId: targetAgentId,
+              fallbackAgentId: bestAgentId,
+              events: bestEvents.length,
+              snapshots: bestSnapshotEntries.length,
+              visualFrames: bestVisualFrames,
+            });
           }
         }
 
@@ -5133,13 +5188,13 @@ export function useChatDialogController({
         // (handles cases where backend returns no snapshots).
         try {
           // Use chatAPI.getLiveStreamState for proper request signing when 2FA is enabled
-          const json = await chatAPI.getLiveStreamState(targetSessionId, targetAgentId);
+          const json = await chatAPI.getLiveStreamState(targetSessionId, resolvedHydrationAgentId);
           if (json) {
             const fallbackSnapshots = Object.values(json) as LiveStream[];
             if (fallbackSnapshots.length > 0) {
               const fallbackEntries = fallbackSnapshots
                 .map(snapshot =>
-                  snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId)
+                  snapshotToLiveStreamEvent(snapshot, targetSessionId, resolvedHydrationAgentId)
                 )
                 .filter((entry): entry is LiveStream => Boolean(entry));
               if (fallbackEntries.length > 0) {
@@ -5220,14 +5275,17 @@ export function useChatDialogController({
         if (snapshotEntries.length === 0) {
           try {
             // Use chatAPI.getLiveStreamState for proper request signing when 2FA is enabled
-            const json = await chatAPI.getLiveStreamState(targetSessionId, targetAgentId);
+            const json = await chatAPI.getLiveStreamState(
+              targetSessionId,
+              resolvedHydrationAgentId
+            );
             if (json) {
               const fallbackSnapshots = Object.values(json) as LiveStream[];
               if (fallbackSnapshots.length > 0) {
                 snapshotValues = fallbackSnapshots;
                 snapshotEntries = fallbackSnapshots
                   .map(snapshot =>
-                    snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId)
+                    snapshotToLiveStreamEvent(snapshot, targetSessionId, resolvedHydrationAgentId)
                   )
                   .filter((entry): entry is LiveStream => Boolean(entry));
               }
@@ -5281,7 +5339,9 @@ export function useChatDialogController({
           );
 
           snapshotEntries.forEach(entry => {
-            useLiveStreamStore.getState().updateStream(targetSessionId, entry, targetAgentId);
+            useLiveStreamStore
+              .getState()
+              .updateStream(targetSessionId, entry, resolvedHydrationAgentId);
           });
           hydrationSucceeded = true;
 
@@ -5328,7 +5388,7 @@ export function useChatDialogController({
           if (sortedEvents.length > 0) {
             useLiveStreamStore
               .getState()
-              .hydrateStreams(targetSessionId, sortedEvents, targetAgentId);
+              .hydrateStreams(targetSessionId, sortedEvents, resolvedHydrationAgentId);
           }
           hydrationSucceeded = true;
         }
@@ -5491,7 +5551,7 @@ export function useChatDialogController({
             agentId: targetAgentId,
             includeMessages: false,
             includeToolExecutions: true,
-            includeFullToolData: false,
+            includeFullToolData: true,
             toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             toolExecutionOffset: 0,
           },
@@ -5644,7 +5704,7 @@ export function useChatDialogController({
             agentId,
             includeMessages: true,
             includeToolExecutions: !shouldHydrateToolsInBackground,
-            includeFullToolData: false,
+            includeFullToolData: true,
             messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             messageOffset: 0,
             ...(!shouldHydrateToolsInBackground
@@ -5790,7 +5850,7 @@ export function useChatDialogController({
           agentId: targetAgentId,
           includeMessages: shouldLoadMessages,
           includeToolExecutions: shouldLoadTools,
-          includeFullToolData: false,
+          includeFullToolData: true,
           ...(shouldLoadMessages
             ? {
                 messageLimit: OLDER_SESSION_HISTORY_PAGE_SIZE,
@@ -5987,9 +6047,14 @@ export function useChatDialogController({
   // Rotate filler phrases while text mode is waiting on a slow response.
   // Voice server loop mode handles filler server-side via voice-websocket-service.ts.
   useEffect(() => {
+    const normalizedChatProvider =
+      normalizeProviderInput(currentSession?.sessionContext?.providerSettings?.chatProvider) ??
+      normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ??
+      null;
     const suppressSlowFillers = shouldSuppressSlowTextFillers({
       approvalStatus: pendingToolApproval?.status,
       sessionHasPendingApproval: storeActiveSession?.hasPendingApproval === true,
+      chatProvider: normalizedChatProvider,
     });
     const shouldRunSlowFillers =
       !suppressSlowFillers && (effectiveLoading || slowTextFillerPending);
@@ -6025,18 +6090,19 @@ export function useChatDialogController({
     }
 
     const currentOutput = streamingOutputRef.current;
-    const sessionAlreadyHasAssistantThought = hasAssistantThoughtAfterLastUser(
+    const sessionAlreadyHasAssistantMessage = hasAnyAssistantMessage(
       currentSession?.messages as
         | Array<{
             role?: string;
             hidden?: boolean;
             messageType?: string;
+            content?: unknown;
             metadata?: unknown;
           }>
         | undefined
     );
 
-    if (sessionAlreadyHasAssistantThought) {
+    if (sessionAlreadyHasAssistantMessage) {
       syntheticFillerTextRef.current = null;
       if (isSyntheticFillerOutput(currentOutput)) {
         setStreamingOutput('');
@@ -6095,10 +6161,12 @@ export function useChatDialogController({
   }, [
     clearSlowTextFillers,
     currentSession?.id,
+    currentSession?.sessionContext?.providerSettings?.chatProvider,
     effectiveLoading,
     fillerPhrases,
     isSyntheticFillerOutput,
     pendingToolApproval?.status,
+    resolvedAgent?.providerSettings?.chatProvider,
     sessionId,
     slowTextFillerPending,
     storeActiveSession?.hasPendingApproval,

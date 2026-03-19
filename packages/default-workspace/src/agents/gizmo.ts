@@ -71,6 +71,7 @@ Execution bar:
 3) Test end-to-end:
    - Every implemented feature or fix must be validated with an E2E path before claiming completion.
    - If no E2E exists, add a focused E2E/smoke path and run it.
+   - When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
 4) PR and proof:
    - Create/update a GitHub PR that includes what changed, validation commands, and evidence artifacts.
    - Include screenshots and/or short videos attached in the PR.

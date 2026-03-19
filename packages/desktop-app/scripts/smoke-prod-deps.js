@@ -497,7 +497,7 @@ async function main() {
   // In dev-runtime-emulation we still load action tools directly from the workspace, so only enforce
   // this when validating a real packaged app bundle.
   if (overrideResourcesRoot) {
-    const webToolsRoot = path.join(resourcesRoot, 'action-tools', 'web-tools');
+    const webToolsRoot = path.join(resourcesRoot, 'action-tools', 'tools');
     if (!fileExists(webToolsRoot)) {
       fail(`packaged action tools missing (expected directory ${webToolsRoot})`);
     }
@@ -514,7 +514,7 @@ async function main() {
         `packaged action tools directory is empty or missing metadata.json under ${webToolsRoot}`
       );
     }
-    ok('packaged action tools present (web-tools)');
+    ok('packaged action tools present (tools)');
   }
 
   const nodePath = path.join(

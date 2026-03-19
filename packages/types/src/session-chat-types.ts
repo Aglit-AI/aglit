@@ -693,7 +693,7 @@ export interface SystemFinalizeArguments {
   summary: string;
   feedback: string;
   overallScore: number;
-  followUpSuggestions: string[];
+  followUpSuggestions?: string[];
   bugs: SessionBugReport[];
   globalMemoryUpdates?: GlobalMemoryOperation[];
   memories?: string;

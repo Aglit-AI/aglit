@@ -58,6 +58,7 @@ import {
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
+import { stripPastedTags } from '../../utils/text-utils';
 import {
   formatConversationHistory,
   loadConversationHistory,
@@ -198,6 +199,7 @@ interface ChatOrchestratorHMRState {
   activeProviderInvocations: Map<string, ProviderInvocationRegistryEntry>;
   lastToolEventSignature: Map<string, string>;
   sessionEventSubscribers: Map<string, Set<(event: Record<string, unknown>) => void>>;
+  sessionAutoApproveOverrides: Map<string, boolean>;
   userCancelledSessions: Set<string>;
   finalizedSessions: Set<string>;
   clarificationSessions: Set<string>;
@@ -217,6 +219,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     activeProviderInvocations: new Map<string, ProviderInvocationRegistryEntry>(),
     lastToolEventSignature: new Map<string, string>(),
     sessionEventSubscribers: new Map<string, Set<(event: Record<string, unknown>) => void>>(),
+    sessionAutoApproveOverrides: new Map<string, boolean>(),
     userCancelledSessions: new Set<string>(),
     finalizedSessions: new Set<string>(),
     clarificationSessions: new Set<string>(),
@@ -232,6 +235,7 @@ const hmrState = globalAny[HMR_STATE_KEY];
 const activeProviderInvocations = hmrState.activeProviderInvocations;
 const lastToolEventSignature = hmrState.lastToolEventSignature;
 const sessionEventSubscribers = hmrState.sessionEventSubscribers;
+const sessionAutoApproveOverrides = hmrState.sessionAutoApproveOverrides;
 
 // Track sessions that were cancelled by user action (not natural completion)
 // These should not trigger push notifications
@@ -967,6 +971,10 @@ export function registerProviderInvocation(
 
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
+  const overrideAutoApprove =
+    targetSessionId && sessionAutoApproveOverrides.has(targetSessionId)
+      ? sessionAutoApproveOverrides.get(targetSessionId)
+      : undefined;
 
   // Deduplicate: ensure only one registry entry per sessionId. If an older entry exists
   // with a different streamId, remove it so stop/kill actions hit the correct process.
@@ -985,6 +993,12 @@ export function registerProviderInvocation(
     ...entry,
     status: entry.status ?? existing?.status ?? 'active',
   };
+  if (
+    typeof entryWithStatus.autoApproveTools !== 'boolean' &&
+    typeof overrideAutoApprove === 'boolean'
+  ) {
+    entryWithStatus.autoApproveTools = overrideAutoApprove;
+  }
   activeProviderInvocations.set(streamId, entryWithStatus);
 
   if (options.persist !== false) {
@@ -1032,6 +1046,55 @@ const schedulePauseTimeout = (sessionId: string): void => {
   }, PAUSED_SESSION_TTL_MS);
   pauseTimeouts.set(sessionId, timeout);
 };
+
+const TERMINAL_RUNNING_TITLE_PREFIX =
+  /^(?:(?:\d+)?(?:st|nd|rd|th)\s+)?terminal\s+running\s*[·•-]\s*/i;
+const MALFORMED_TERMINAL_RUNNING_TITLE_PREFIX = /^(?:st|nd|rd|th)\s+terminal\s+running\s*[·•-]\s*/i;
+const TERMINAL_COMMAND_ONLY_TITLE = /^\/[\w./-]{1,32}(?:\s+to)?(?:\.{3}|…)?$/i;
+const MAX_SESSION_TITLE_LENGTH = 160;
+
+export function sanitizeSessionTitleCandidate(rawTitle: unknown, fallback = 'Session'): string {
+  const fallbackClean = stripPastedTags(String(fallback ?? ''))
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const resolvedFallback = fallbackClean || 'Session';
+
+  if (typeof rawTitle !== 'string') {
+    return resolvedFallback;
+  }
+
+  let candidate = stripPastedTags(rawTitle)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!candidate) {
+    return resolvedFallback;
+  }
+
+  let strippedTerminalPrefix = false;
+  if (MALFORMED_TERMINAL_RUNNING_TITLE_PREFIX.test(candidate)) {
+    candidate = candidate.replace(MALFORMED_TERMINAL_RUNNING_TITLE_PREFIX, '').trim();
+    strippedTerminalPrefix = true;
+  }
+  if (TERMINAL_RUNNING_TITLE_PREFIX.test(candidate)) {
+    candidate = candidate.replace(TERMINAL_RUNNING_TITLE_PREFIX, '').trim();
+    strippedTerminalPrefix = true;
+  }
+
+  if (
+    !candidate ||
+    (strippedTerminalPrefix &&
+      (TERMINAL_COMMAND_ONLY_TITLE.test(candidate) || candidate.toLowerCase() === 'to...'))
+  ) {
+    return resolvedFallback;
+  }
+
+  if (candidate.length > MAX_SESSION_TITLE_LENGTH) {
+    return `${candidate.slice(0, MAX_SESSION_TITLE_LENGTH - 1).trimEnd()}…`;
+  }
+  return candidate;
+}
 
 export function pauseSessionById(sessionId: string, options?: { reason?: string }): boolean {
   if (!sessionId) {
@@ -1634,8 +1697,9 @@ export function shouldCaptureSessionLiveStreams(sessionId: string): boolean {
 export function setSessionTitle(sessionId: string, title: string): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
-      if (entry.title === title) return true;
-      entry.title = title;
+      const normalizedTitle = sanitizeSessionTitleCandidate(title, entry.title ?? 'Session');
+      if (entry.title === normalizedTitle) return true;
+      entry.title = normalizedTitle;
       notifyActiveSessionsChanged('session-refresh');
       return true;
     }
@@ -1678,6 +1742,7 @@ export function setSessionPendingApproval(sessionId: string, hasPendingApproval:
  * @returns true if the session was found and updated
  */
 export function setSessionAutoApproveTools(sessionId: string, autoApproveTools: boolean): boolean {
+  sessionAutoApproveOverrides.set(sessionId, autoApproveTools);
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
       if (entry.autoApproveTools === autoApproveTools) {
@@ -1709,6 +1774,9 @@ export function getSessionAutoApproveTools(sessionId: string): boolean | undefin
     if (entry.sessionId === sessionId) {
       return entry.autoApproveTools;
     }
+  }
+  if (sessionAutoApproveOverrides.has(sessionId)) {
+    return sessionAutoApproveOverrides.get(sessionId);
   }
   return undefined;
 }
@@ -3207,7 +3275,18 @@ export class ChatOrchestratorService {
         ? [...baseProviderArgs, '--model', requestedModel]
         : baseProviderArgs;
 
-    let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs);
+    const codexFileWriteEnabled =
+      provider === 'codex' &&
+      this.hasWritableP1FileAccess(agentConfig, request.disableTools === true);
+    let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
+      codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
+    });
+    if (provider === 'codex') {
+      providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
+      if (codexFileWriteEnabled) {
+        providerArgs.push('--aglit-enable-native-edit-tools');
+      }
+    }
 
     if (provider === 'gemini') {
       const filteredArgs: string[] = [];
@@ -3950,7 +4029,62 @@ export class ChatOrchestratorService {
     return false;
   }
 
-  private computeProviderArgs(provider: ProviderIdentifier, baseArgs: string[]): string[] {
+  private hasWritableP1FileAccess(
+    agentConfig: AgentConfig | null | undefined,
+    disableTools: boolean
+  ): boolean {
+    if (disableTools) {
+      return false;
+    }
+    if (!agentConfig || !Array.isArray(agentConfig.toolIds)) {
+      return false;
+    }
+
+    const toolIdSet = new Set(agentConfig.toolIds.map(toolId => String(toolId)));
+    if (!toolIdSet.has('p1_file')) {
+      return false;
+    }
+
+    const context = (
+      agentConfig.toolIdToAgentSpecificToolContext as Record<string, unknown> | undefined
+    )?.p1_file as Record<string, unknown> | undefined;
+    const rawAllowedActions = context?.allowedActions;
+    if (!Array.isArray(rawAllowedActions) || rawAllowedActions.length === 0) {
+      return true;
+    }
+
+    const normalizedAllowedActions = rawAllowedActions
+      .filter((action): action is string => typeof action === 'string')
+      .map(action => action.trim().toLowerCase())
+      .filter(action => action.length > 0);
+    if (normalizedAllowedActions.length === 0) {
+      return true;
+    }
+    if (normalizedAllowedActions.includes('*')) {
+      return true;
+    }
+
+    const writableActions = new Set([
+      'write',
+      'update',
+      'patch',
+      'delete',
+      'create',
+      'append',
+      'prepend',
+      'copy',
+      'move',
+      'rename',
+      'mkdir',
+    ]);
+    return normalizedAllowedActions.some(action => writableActions.has(action));
+  }
+
+  private computeProviderArgs(
+    provider: ProviderIdentifier,
+    baseArgs: string[],
+    options?: { codexSandboxMode?: 'read-only' | 'workspace-write' }
+  ): string[] {
     const args = [...baseArgs];
     const enforceMcpOnly = true;
 
@@ -3990,7 +4124,8 @@ export class ChatOrchestratorService {
         ensureConfigOverride('shell_environment_policy.inherit', '"none"');
       }
 
-      ensureConfigOverride('sandbox_mode', '"read-only"');
+      const codexSandboxMode = options?.codexSandboxMode ?? 'read-only';
+      ensureConfigOverride('sandbox_mode', `"${codexSandboxMode}"`);
 
       return args;
     }
@@ -4192,22 +4327,20 @@ export class ChatOrchestratorService {
     agentConfig: AgentConfig | null | undefined,
     sessionPath: string
   ): Promise<string | null> {
-    const sessionConfig = readSessionConfig(sessionPath) as
-      | {
-          workingDirectory?: string;
-          project?: string;
-          profiles?: {
-            terminalProfileId?: string;
-          };
-          securitySnapshot?: {
-            terminalProfile?: {
-              allowedCommands?: string[];
-              allowedReadDirectories?: string[];
-              allowedWriteDirectories?: string[];
-            };
-          };
-        }
-      | null;
+    const sessionConfig = readSessionConfig(sessionPath) as {
+      workingDirectory?: string;
+      project?: string;
+      profiles?: {
+        terminalProfileId?: string;
+      };
+      securitySnapshot?: {
+        terminalProfile?: {
+          allowedCommands?: string[];
+          allowedReadDirectories?: string[];
+          allowedWriteDirectories?: string[];
+        };
+      };
+    } | null;
     const securitySettings = await this.resolveTerminalSecuritySettings(agentConfig, sessionConfig);
     const effectiveWorkingDirectory =
       sessionConfig?.workingDirectory?.trim() ||

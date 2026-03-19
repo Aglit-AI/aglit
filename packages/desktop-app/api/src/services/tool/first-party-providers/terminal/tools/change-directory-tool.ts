@@ -221,7 +221,7 @@ export class ChangeDirectoryTool {
       const contextSection =
         '\n\n---\n\n' +
         `**Repo Instructions Detected:** \`${contextFile.fileName}\` at \`${contextFile.filePath}\`\n` +
-        '**Hint:** This repo has agent instructions. For repository code changes, prefer `p1_code` and delegate implementation there so edits/tests follow the repo guidance.';
+        '**Hint:** This repo has agent instructions. For repository code changes, follow that guidance and use `p1_file` write/update actions for edits.';
       appendText(contextSection);
       if (typeResult._meta) {
         typeResult._meta.contextFile = contextFile.filePath;
