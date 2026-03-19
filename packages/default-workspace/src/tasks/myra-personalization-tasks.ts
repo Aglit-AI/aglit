@@ -21,7 +21,9 @@ export const MYRA_DAILY_GLINT_TASK_DESCRIPTION =
 export const MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE = `Refresh Glint run contract (strict):
 
 - Follow Myra's system prompt as the primary source of behavior and safety rules.
-- Source photo selection must start from random user photos (use p1_photos get_random_photos_thumbnails/get_random_photos; only fall back to recents if random sampling fails).
+- Source materials must be real user photos from the local Photos library (use p1_photos get_random_photos_thumbnails/get_random_photos; only fall back to recents if random sampling fails).
+- For each image background, attach the selected user photo in ChatGPT and transform/edit that photo. Do not generate random/text-only backgrounds.
+- The video background must be derived from one of the photo-based generated stills (not from a random prompt-only generation).
 - Complete one full run in this session: save exactly 5 backgrounds total (4 images + 1 video) and exactly 2 songs.
 - Save outputs immediately with p1_system actions: update_home_background and update_home_music.
 - Every photo-derived background save must include items[].originalPhotoFilePath with the exact source photo path.
