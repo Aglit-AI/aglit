@@ -172,6 +172,8 @@ export class UserOAuthRouter {
   private static readonly GOOGLE_CLIENT_SECRET =
     process.env.GOOGLE_WEB_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET || '';
   private static readonly FACEBOOK_APP_ID =
+    process.env.AGLIT_FACEBOOK_LOGIN_APP_ID ||
+    process.env.FACEBOOK_LOGIN_APP_ID ||
     process.env.AGLIT_FACEBOOK_APP_ID ||
     process.env.FACEBOOK_APP_ID ||
     process.env.META_APP_ID ||
@@ -212,7 +214,9 @@ export class UserOAuthRouter {
 
   private buildFacebookOAuthUrl(state: string): string {
     if (!UserOAuthRouter.FACEBOOK_APP_ID) {
-      throw new Error('Facebook OAuth is not configured. Missing AGLIT_FACEBOOK_APP_ID.');
+      throw new Error(
+        'Facebook OAuth login is not configured. Missing AGLIT_FACEBOOK_LOGIN_APP_ID.'
+      );
     }
 
     const params = new URLSearchParams({

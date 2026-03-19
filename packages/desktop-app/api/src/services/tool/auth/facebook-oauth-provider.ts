@@ -106,7 +106,7 @@ const decorateStateForDesktopBridge = (state: string): string => {
 };
 
 const resolveScopes = (): string[] => {
-  const configured = resolveFromEnvAndDotenv('AGLIT_FACEBOOK_SCOPES');
+  const configured = resolveFromEnvAndDotenv('AGLIT_FACEBOOK_API_SCOPES', 'AGLIT_FACEBOOK_SCOPES');
   if (!configured) {
     return DEFAULT_SCOPES;
   }
@@ -128,6 +128,10 @@ export class FacebookOAuthProvider implements AuthProvider {
 
   private resolveConfig(): OAuthConfig {
     const clientId = resolveFromEnvAndDotenv(
+      'AGLIT_FACEBOOK_API_APP_ID',
+      'AGLIT_META_API_FACEBOOK_APP_ID',
+      'FACEBOOK_API_APP_ID',
+      'META_API_FACEBOOK_APP_ID',
       'AGLIT_FACEBOOK_APP_ID',
       'FACEBOOK_APP_ID',
       'META_APP_ID'
@@ -196,7 +200,7 @@ export class FacebookOAuthProvider implements AuthProvider {
         : [];
       if (payload.reason === 'public_api_facebook_oauth_not_configured') {
         throw new Error(
-          `Meta Graph OAuth is not configured in public-api. Missing env: ${requiredEnv.join(', ') || 'FACEBOOK_APP_ID, FACEBOOK_APP_SECRET'}`
+          `Meta Graph OAuth is not configured in public-api. Missing env: ${requiredEnv.join(', ') || 'FACEBOOK_API_APP_ID, FACEBOOK_API_APP_SECRET'}`
         );
       }
       const message =

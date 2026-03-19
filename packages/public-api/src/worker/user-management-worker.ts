@@ -91,13 +91,17 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
-  FACEBOOK_APP_ID?: string;
-  FACEBOOK_APP_SECRET?: string;
-  // Dedicated Meta Graph API app credentials for web-tool/API OAuth flows.
-  META_API_FACEBOOK_APP_ID?: string;
-  META_API_FACEBOOK_APP_SECRET?: string;
+  // Preferred credentials for Facebook Login (user sign-in via /create-with-oauth).
+  FACEBOOK_LOGIN_APP_ID?: string;
+  FACEBOOK_LOGIN_APP_SECRET?: string;
+  // Preferred credentials for Meta Graph API OAuth exchange (/oauth/meta/exchange).
   FACEBOOK_API_APP_ID?: string;
   FACEBOOK_API_APP_SECRET?: string;
+  // Legacy/alias keys retained for backward compatibility.
+  FACEBOOK_APP_ID?: string;
+  FACEBOOK_APP_SECRET?: string;
+  META_API_FACEBOOK_APP_ID?: string;
+  META_API_FACEBOOK_APP_SECRET?: string;
   X_CONSUMER_KEY?: string;
   X_CONSUMER_SECRET?: string;
   X_CLIENT_ID?: string;
@@ -2782,19 +2786,19 @@ const resolveMetaGraphOauthCredentials = (
 ): {
   appId: string;
   appSecret: string;
-  source: 'meta_api' | 'facebook_default';
+  source: 'api_explicit' | 'legacy_default';
 } | null => {
-  const metaApiAppId = (env.META_API_FACEBOOK_APP_ID || env.FACEBOOK_API_APP_ID || '').trim();
+  const metaApiAppId = (env.FACEBOOK_API_APP_ID || env.META_API_FACEBOOK_APP_ID || '').trim();
   const metaApiAppSecret = (
-    env.META_API_FACEBOOK_APP_SECRET ||
     env.FACEBOOK_API_APP_SECRET ||
+    env.META_API_FACEBOOK_APP_SECRET ||
     ''
   ).trim();
   if (metaApiAppId && metaApiAppSecret) {
     return {
       appId: metaApiAppId,
       appSecret: metaApiAppSecret,
-      source: 'meta_api',
+      source: 'api_explicit',
     };
   }
 
@@ -2804,7 +2808,37 @@ const resolveMetaGraphOauthCredentials = (
     return {
       appId: defaultAppId,
       appSecret: defaultAppSecret,
-      source: 'facebook_default',
+      source: 'legacy_default',
+    };
+  }
+
+  return null;
+};
+
+const resolveFacebookLoginOauthCredentials = (
+  env: Env
+): {
+  appId: string;
+  appSecret: string;
+  source: 'login_explicit' | 'legacy_default';
+} | null => {
+  const loginAppId = (env.FACEBOOK_LOGIN_APP_ID || '').trim();
+  const loginAppSecret = (env.FACEBOOK_LOGIN_APP_SECRET || '').trim();
+  if (loginAppId && loginAppSecret) {
+    return {
+      appId: loginAppId,
+      appSecret: loginAppSecret,
+      source: 'login_explicit',
+    };
+  }
+
+  const defaultAppId = (env.FACEBOOK_APP_ID || '').trim();
+  const defaultAppSecret = (env.FACEBOOK_APP_SECRET || '').trim();
+  if (defaultAppId && defaultAppSecret) {
+    return {
+      appId: defaultAppId,
+      appSecret: defaultAppSecret,
+      source: 'legacy_default',
     };
   }
 
@@ -3160,10 +3194,10 @@ app.post('/oauth/meta/exchange', async c => {
           message: 'Meta Graph OAuth is not configured',
           reason: 'public_api_facebook_oauth_not_configured',
           requiredEnv: [
-            'META_API_FACEBOOK_APP_ID',
-            'META_API_FACEBOOK_APP_SECRET',
             'FACEBOOK_API_APP_ID',
             'FACEBOOK_API_APP_SECRET',
+            'META_API_FACEBOOK_APP_ID',
+            'META_API_FACEBOOK_APP_SECRET',
             'FACEBOOK_APP_ID',
             'FACEBOOK_APP_SECRET',
           ],
@@ -3550,24 +3584,32 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      const appId = c.env.FACEBOOK_APP_ID?.trim();
-      const appSecret = c.env.FACEBOOK_APP_SECRET?.trim();
-      if (!appId || !appSecret) {
+      const loginCredentials = resolveFacebookLoginOauthCredentials(c.env);
+      if (!loginCredentials) {
         return c.json(
           {
             error: 'Service Unavailable',
             message: 'Facebook Sign In is not configured',
             reason: 'public_api_facebook_oauth_not_configured',
-            requiredEnv: ['FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+            requiredEnv: [
+              'FACEBOOK_LOGIN_APP_ID',
+              'FACEBOOK_LOGIN_APP_SECRET',
+              'FACEBOOK_APP_ID',
+              'FACEBOOK_APP_SECRET',
+            ],
           },
           503
         );
       }
 
+      infoLog('Facebook login OAuth credential source selected', {
+        source: loginCredentials.source,
+      });
+
       const tokenResult = await authService.exchangeFacebookAuthorizationCode(
         authorizationCode,
-        appId,
-        appSecret,
+        loginCredentials.appId,
+        loginCredentials.appSecret,
         normalizedRedirectUri
       );
 

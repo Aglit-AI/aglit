@@ -106,8 +106,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
           name: tool.name,
           description: tool.description,
           inputSchema: tool.inputSchema,
-          ...(normalizedPropertiesByAction &&
-          Object.keys(normalizedPropertiesByAction).length > 0
+          ...(normalizedPropertiesByAction && Object.keys(normalizedPropertiesByAction).length > 0
             ? {
                 propertiesByAction: normalizedPropertiesByAction,
               }
@@ -367,9 +366,12 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       ) {
         return {
           reason: 'facebook_oauth_provider_not_configured',
-          hint:
-            'Set AGLIT_FACEBOOK_APP_ID in desktop API env and FACEBOOK_APP_ID/FACEBOOK_APP_SECRET in public-api env, then retry OAuth.',
-          requiredEnv: ['AGLIT_FACEBOOK_APP_ID', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'],
+          hint: 'Set AGLIT_FACEBOOK_API_APP_ID in desktop API env and FACEBOOK_API_APP_ID/FACEBOOK_API_APP_SECRET in public-api env, then retry OAuth.',
+          requiredEnv: [
+            'AGLIT_FACEBOOK_API_APP_ID',
+            'FACEBOOK_API_APP_ID',
+            'FACEBOOK_API_APP_SECRET',
+          ],
         };
       }
       return undefined;
@@ -383,8 +385,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     ) {
       return {
         reason: 'linkedin_oauth_provider_not_configured',
-        hint:
-          'Set AGLIT_LINKEDIN_CLIENT_ID and AGLIT_LINKEDIN_CLIENT_SECRET in desktop API env, then retry OAuth.',
+        hint: 'Set AGLIT_LINKEDIN_CLIENT_ID and AGLIT_LINKEDIN_CLIENT_SECRET in desktop API env, then retry OAuth.',
         requiredEnv: ['AGLIT_LINKEDIN_CLIENT_ID', 'AGLIT_LINKEDIN_CLIENT_SECRET'],
       };
     }
@@ -403,7 +404,11 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         typeof req.body?.redirectUrl === 'string' && req.body.redirectUrl.trim()
           ? req.body.redirectUrl.trim()
           : undefined;
-      const authUrl = deps.oauthManager.generateAuthUrl(providerId, TOOL_OAUTH_USER_ID, redirectUrl);
+      const authUrl = deps.oauthManager.generateAuthUrl(
+        providerId,
+        TOOL_OAUTH_USER_ID,
+        redirectUrl
+      );
       res.json({ providerId, authUrl });
     } catch (error) {
       console.error('Start OAuth error:', error);
@@ -432,14 +437,20 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         typeof req.query?.redirectUrl === 'string' && req.query.redirectUrl.trim()
           ? req.query.redirectUrl.trim()
           : undefined;
-      const authUrl = deps.oauthManager.generateAuthUrl(providerId, TOOL_OAUTH_USER_ID, redirectUrl);
+      const authUrl = deps.oauthManager.generateAuthUrl(
+        providerId,
+        TOOL_OAUTH_USER_ID,
+        redirectUrl
+      );
       res.redirect(302, authUrl);
     } catch (error) {
       console.error('Authorize OAuth error:', error);
       const message = error instanceof Error ? error.message : String(error);
       const setupHint = getOauthSetupHint(String(req.params?.providerId || '').trim(), message);
       if (setupHint) {
-        const acceptsHtml = String(req.headers?.accept || '').toLowerCase().includes('text/html');
+        const acceptsHtml = String(req.headers?.accept || '')
+          .toLowerCase()
+          .includes('text/html');
         if (acceptsHtml) {
           const html = `<!doctype html><html><body><h3>OAuth setup required</h3><p>${setupHint.hint}</p><pre>${message}</pre><p>Required env vars: ${setupHint.requiredEnv.join(
             ', '
@@ -478,7 +489,9 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         providerName: connection.providerName,
       };
 
-      const acceptsHtml = String(req.headers?.accept || '').toLowerCase().includes('text/html');
+      const acceptsHtml = String(req.headers?.accept || '')
+        .toLowerCase()
+        .includes('text/html');
       if (acceptsHtml) {
         const html = `<!doctype html><html><body><h3>OAuth complete</h3><p>${connection.providerName} connected. You can close this window.</p><script>window.close();</script></body></html>`;
         res.status(200).set('Content-Type', 'text/html; charset=utf-8').send(html);
@@ -487,9 +500,12 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       res.json(payload);
     } catch (callbackError) {
       console.error('OAuth callback error:', callbackError);
-      const message = callbackError instanceof Error ? callbackError.message : String(callbackError);
+      const message =
+        callbackError instanceof Error ? callbackError.message : String(callbackError);
       const setupHint = getOauthSetupHint('facebook', message);
-      const acceptsHtml = String(req.headers?.accept || '').toLowerCase().includes('text/html');
+      const acceptsHtml = String(req.headers?.accept || '')
+        .toLowerCase()
+        .includes('text/html');
       if (acceptsHtml) {
         const hintHtml = setupHint
           ? `<p>${setupHint.hint}</p><p>Required env vars: ${setupHint.requiredEnv.join(', ')}</p>`
