@@ -430,7 +430,7 @@ const CONNECTION_LOST = 'connection_lost'; // Desktop restarted or session expir
 // Max reconnection attempts before showing manual reconnect button
 const MAX_RECONNECT_ATTEMPTS = 3;
 const RECONNECT_BACKOFF_MS = [2000, 5000, 10000]; // Exponential backoff delays
-const MOBILE_STARTUP_SPLASH_FALLBACK_MS = 12000;
+const MOBILE_STARTUP_SPLASH_MAX_BLOCKING_MS = 2500;
 const TWO_FACTOR_REQUEST_TIMEOUT_MS = 20000;
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
@@ -7618,29 +7618,36 @@ true;
 }
 
 export default function App(): React.JSX.Element {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontLoadError] = useFonts({
     [DESKTOP_TITLE_FONT_FAMILY]: require('./assets/fonts/Sora-Variable.ttf'),
     [DESKTOP_BODY_FONT_FAMILY]: require('./assets/fonts/Manrope-Variable.ttf'),
   });
-  const [startupSplashPlaybackCompleted, setStartupSplashPlaybackCompleted] = useState(false);
+  const [startupSplashWaitExpired, setStartupSplashWaitExpired] = useState(false);
 
   useEffect(() => {
     const timeoutId = setTimeout(() => {
-      setStartupSplashPlaybackCompleted(true);
-    }, MOBILE_STARTUP_SPLASH_FALLBACK_MS);
+      setStartupSplashWaitExpired(true);
+    }, MOBILE_STARTUP_SPLASH_MAX_BLOCKING_MS);
     return () => {
       clearTimeout(timeoutId);
     };
   }, []);
 
-  if (!fontsLoaded || !startupSplashPlaybackCompleted) {
-    return (
-      <StartupSplash
-        onPlaybackComplete={() => {
-          setStartupSplashPlaybackCompleted(true);
-        }}
-      />
-    );
+  useEffect(() => {
+    if (fontLoadError) {
+      console.warn('[startup] Failed to load custom fonts; continuing with system fonts');
+    }
+  }, [fontLoadError]);
+
+  useEffect(() => {
+    if (!startupSplashWaitExpired || fontsLoaded || fontLoadError) {
+      return;
+    }
+    console.warn('[startup] Font loading exceeded splash wait threshold; continuing startup');
+  }, [fontLoadError, fontsLoaded, startupSplashWaitExpired]);
+
+  if (!fontLoadError && !fontsLoaded && !startupSplashWaitExpired) {
+    return <StartupSplash />;
   }
 
   return <AppContent />;
