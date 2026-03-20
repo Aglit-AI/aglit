@@ -54,6 +54,23 @@ const buildImageSource = (
   return { uri: trimmed };
 };
 
+const buildAudioSource = (
+  uri?: string | null,
+  requestHeaders?: Record<string, string>
+): string | { uri: string; headers: Record<string, string> } | null => {
+  if (typeof uri !== 'string') {
+    return null;
+  }
+  const trimmed = uri.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (requestHeaders && PROTECTED_ASSET_PATH_REGEX.test(trimmed)) {
+    return { uri: trimmed, headers: requestHeaders };
+  }
+  return trimmed;
+};
+
 const formatTime = (seconds: number): string => {
   const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
   const minutes = Math.floor(safeSeconds / 60);
@@ -123,7 +140,10 @@ const MobileMusicPreviewSheet = ({
   onClose: () => void;
   imageRequestHeaders?: Record<string, string>;
 }) => {
-  const audioSource = visible ? (preview?.audioUrl ?? null) : null;
+  const audioSource = useMemo(
+    () => (visible ? buildAudioSource(preview?.audioUrl, imageRequestHeaders) : null),
+    [imageRequestHeaders, preview?.audioUrl, visible]
+  );
   const player = useAudioPlayer(audioSource, {
     updateInterval: 250,
     downloadFirst: true,

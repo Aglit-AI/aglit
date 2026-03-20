@@ -11,15 +11,15 @@ import {
   View,
 } from 'react-native';
 import Svg, { Defs, Line, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { WebView } from 'react-native-webview';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { MapPin, Sparkles, X } from 'lucide-react-native';
-import { WebView } from 'react-native-webview';
 
 import {
+  type MobileHomePersonalizationSourceDescriptor,
   MobileHomeSourceInline,
   MobileHomeSourceList,
-  type MobileHomePersonalizationSourceDescriptor,
 } from './homePersonalizationSourceDisplay';
 
 type ActiveBackgroundDetails = {
@@ -47,6 +47,7 @@ type MobileAppBackgroundProps = {
 };
 
 const BACKGROUND_LAYER_FADE_DURATION_MS = 220;
+const MOTION_WEBVIEW_SECURE_BASE_URL = 'https://aglit.ai/';
 
 const escapeHtmlAttribute = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -174,7 +175,7 @@ export function MobileAppBackground({
         display: block;
         width: 100%;
         height: 100%;
-        filter: saturate(1.03) contrast(1.01) brightness(0.96);
+        filter: saturate(1.04) contrast(1.02) brightness(1.02);
         transform: translate3d(0px, 0px, 0px) scale(1.04);
         transform-origin: center center;
         will-change: transform;
@@ -216,6 +217,7 @@ export function MobileAppBackground({
         var maxTiltX = 16;
         var maxTiltY = 12;
         var sawSensorEvent = false;
+        var autoDriftStarted = false;
 
         var applyTransform = function () {
           currentX += (targetX - currentX) * 0.12;
@@ -240,20 +242,103 @@ export function MobileAppBackground({
           targetX = (-gamma / 25) * maxTiltX;
           targetY = (-beta / 25) * maxTiltY;
         };
-
-        if (window.DeviceOrientationEvent) {
-          window.addEventListener('deviceorientation', handleOrientation, true);
-          post('background-motion-listener-attached:' + mediaKind);
+        var handleMotion = function (event) {
+          if (!event || !event.rotationRate) {
+            return;
+          }
+          var rateBeta = typeof event.rotationRate.beta === 'number' ? event.rotationRate.beta : 0;
+          var rateGamma = typeof event.rotationRate.gamma === 'number' ? event.rotationRate.gamma : 0;
+          if (!rateBeta && !rateGamma) {
+            return;
+          }
+          sawSensorEvent = true;
+          targetX = clamp(targetX - rateGamma * 0.02, maxTiltX);
+          targetY = clamp(targetY + rateBeta * 0.02, maxTiltY);
+        };
+        var startAutoDrift = function () {
+          if (autoDriftStarted) {
+            return;
+          }
+          autoDriftStarted = true;
+          post('background-motion-auto-drift:' + mediaKind);
+          var phase = 0;
+          window.setInterval(function () {
+            phase += 0.04;
+            targetX = Math.sin(phase) * (maxTiltX * 0.35);
+            targetY = Math.cos(phase * 0.82) * (maxTiltY * 0.35);
+          }, 16);
+        };
+        var finalizeSensorState = function () {
           window.setTimeout(function () {
-            post(
-              sawSensorEvent
-                ? 'background-motion-sensor-active:' + mediaKind
-                : 'background-motion-no-sensor-events:' + mediaKind
-            );
+            if (sawSensorEvent) {
+              post('background-motion-sensor-active:' + mediaKind);
+              return;
+            }
+            post('background-motion-no-sensor-events:' + mediaKind);
+            startAutoDrift();
           }, 1400);
-        } else {
-          post('background-motion-unavailable:' + mediaKind);
-        }
+        };
+        var attachMotionListeners = function () {
+          if (!window.DeviceOrientationEvent && !window.DeviceMotionEvent) {
+            post('background-motion-unavailable:' + mediaKind);
+            startAutoDrift();
+            return;
+          }
+          if (window.DeviceOrientationEvent) {
+            window.addEventListener('deviceorientation', handleOrientation, true);
+          }
+          if (window.DeviceMotionEvent) {
+            window.addEventListener('devicemotion', handleMotion, true);
+          }
+          post('background-motion-listener-attached:' + mediaKind);
+          finalizeSensorState();
+        };
+        var requestMotionPermissionAndAttach = function () {
+          var permissionRequester = null;
+          if (
+            window.DeviceOrientationEvent &&
+            typeof window.DeviceOrientationEvent.requestPermission === 'function'
+          ) {
+            permissionRequester = window.DeviceOrientationEvent.requestPermission.bind(
+              window.DeviceOrientationEvent
+            );
+          } else if (
+            window.DeviceMotionEvent &&
+            typeof window.DeviceMotionEvent.requestPermission === 'function'
+          ) {
+            permissionRequester = window.DeviceMotionEvent.requestPermission.bind(
+              window.DeviceMotionEvent
+            );
+          }
+          if (!permissionRequester) {
+            attachMotionListeners();
+            return;
+          }
+          try {
+            var permissionResult = permissionRequester();
+            if (permissionResult && typeof permissionResult.then === 'function') {
+              permissionResult
+                .then(function (state) {
+                  if (state === 'granted') {
+                    attachMotionListeners();
+                    return;
+                  }
+                  post('background-motion-permission-denied:' + mediaKind);
+                  startAutoDrift();
+                })
+                .catch(function () {
+                  post('background-motion-permission-error:' + mediaKind);
+                  startAutoDrift();
+                });
+              return;
+            }
+            attachMotionListeners();
+          } catch (error) {
+            post('background-motion-permission-error:' + mediaKind);
+            startAutoDrift();
+          }
+        };
+        requestMotionPermissionAndAttach();
 
         if (mediaKind === 'video') {
           media.addEventListener('error', function () {
@@ -301,7 +386,7 @@ export function MobileAppBackground({
     return {
       key: backgroundKey ?? 'background',
       html: motionBackgroundHtml,
-      ...(mediaBaseUrl ? { baseUrl: mediaBaseUrl } : {}),
+      baseUrl: mediaBaseUrl ?? MOTION_WEBVIEW_SECURE_BASE_URL,
     };
   }, [backgroundKey, mediaBaseUrl, motionBackgroundHtml]);
 
@@ -393,7 +478,7 @@ export function MobileAppBackground({
       <WebView
         source={{
           html: layer.html,
-          ...(layer.baseUrl ? { baseUrl: layer.baseUrl } : {}),
+          baseUrl: layer.baseUrl ?? MOTION_WEBVIEW_SECURE_BASE_URL,
         }}
         style={styles.personalizedBackgroundVideo}
         originWhitelist={['*']}
@@ -502,7 +587,7 @@ export function MobileAppBackground({
             renderMotionWebView(layer, visibility)
           )}
           <LinearGradient
-            colors={['rgba(2,6,23,0.02)', 'rgba(2,6,23,0.12)', 'rgba(2,6,23,0.42)']}
+            colors={['rgba(2,6,23,0.01)', 'rgba(2,6,23,0.08)', 'rgba(2,6,23,0.28)']}
             locations={[0, 0.52, 1]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
@@ -651,12 +736,12 @@ const styles = StyleSheet.create({
   },
   personalizedBackgroundImage: {
     ...StyleSheet.absoluteFillObject,
-    opacity: 0.72,
+    opacity: 0.84,
   },
   personalizedBackgroundVideo: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'transparent',
-    opacity: 0.8,
+    opacity: 0.9,
   },
   personalizedBackgroundVideoLayer: {
     ...StyleSheet.absoluteFillObject,

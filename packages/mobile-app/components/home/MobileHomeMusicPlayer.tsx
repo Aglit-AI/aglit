@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ImageSourcePropType } from 'react-native';
-import {
-  ActivityIndicator,
-  Image,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -33,6 +26,23 @@ const buildImageSource = (
     return { uri: trimmed, headers: imageRequestHeaders };
   }
   return { uri: trimmed };
+};
+
+const buildAudioSource = (
+  uri?: string | null,
+  requestHeaders?: Record<string, string>
+): string | { uri: string; headers: Record<string, string> } | null => {
+  if (typeof uri !== 'string') {
+    return null;
+  }
+  const trimmed = uri.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (requestHeaders && PROTECTED_ASSET_PATH_REGEX.test(trimmed)) {
+    return { uri: trimmed, headers: requestHeaders };
+  }
+  return trimmed;
 };
 
 const formatTime = (seconds: number): string => {
@@ -63,7 +73,10 @@ export function MobileHomeMusicPlayer({
   const [trackIndex, setTrackIndex] = useState(0);
   const resumePlaybackOnTrackChangeRef = useRef(false);
   const activePreview = normalizedPlaylist[trackIndex] ?? preview;
-  const audioSource = activePreview?.audioUrl ?? null;
+  const audioSource = useMemo(
+    () => buildAudioSource(activePreview?.audioUrl, imageRequestHeaders),
+    [activePreview?.audioUrl, imageRequestHeaders]
+  );
   const player = useAudioPlayer(audioSource, {
     updateInterval: 250,
     downloadFirst: true,
@@ -118,7 +131,9 @@ export function MobileHomeMusicPlayer({
   const canGoNext = normalizedPlaylist.length > 1;
   const waveformBars = useMemo(
     () =>
-      createSuggestionWaveformBars(`${activePreview.title ?? 'track'}:${activePreview.artist ?? ''}`),
+      createSuggestionWaveformBars(
+        `${activePreview.title ?? 'track'}:${activePreview.artist ?? ''}`
+      ),
     [activePreview.artist, activePreview.title]
   );
   const activeWaveIndex = Math.max(
@@ -167,7 +182,10 @@ export function MobileHomeMusicPlayer({
 
           <View style={styles.compactControlsRow}>
             <TouchableOpacity
-              style={[styles.compactControlButton, playbackDisabled && styles.compactControlButtonDisabled]}
+              style={[
+                styles.compactControlButton,
+                playbackDisabled && styles.compactControlButtonDisabled,
+              ]}
               onPress={() => {
                 if (playbackDisabled) {
                   return;
@@ -191,7 +209,10 @@ export function MobileHomeMusicPlayer({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.compactControlButton, !canGoNext && styles.compactControlButtonDisabled]}
+              style={[
+                styles.compactControlButton,
+                !canGoNext && styles.compactControlButtonDisabled,
+              ]}
               onPress={() => {
                 if (!canGoNext) {
                   return;
@@ -203,7 +224,11 @@ export function MobileHomeMusicPlayer({
               activeOpacity={0.86}
               disabled={!canGoNext}
             >
-              <SkipForward size={15} color={canGoNext ? '#f8fafc' : 'rgba(248,250,252,0.45)'} strokeWidth={2.2} />
+              <SkipForward
+                size={15}
+                color={canGoNext ? '#f8fafc' : 'rgba(248,250,252,0.45)'}
+                strokeWidth={2.2}
+              />
             </TouchableOpacity>
           </View>
         </View>
