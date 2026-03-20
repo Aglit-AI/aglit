@@ -474,6 +474,9 @@ const hasAssistantDisplayableContent = (message: {
   messageType?: string;
   metadata?: unknown;
   content?: unknown;
+  tools?: unknown;
+  toolCalls?: unknown;
+  toolExecutions?: unknown;
 }): boolean => {
   const extractTextFromContent = (content: unknown, depth = 0): string => {
     if (depth > 3 || content == null) {
@@ -508,16 +511,57 @@ const hasAssistantDisplayableContent = (message: {
     }
     return '';
   };
+  const hasStructuredToolContent = (content: unknown, depth = 0): boolean => {
+    if (depth > 3 || content == null) {
+      return false;
+    }
+    if (Array.isArray(content)) {
+      return content.some(item => hasStructuredToolContent(item, depth + 1));
+    }
+    if (typeof content === 'object') {
+      const record = content as Record<string, unknown>;
+      const contentType =
+        typeof record.type === 'string' ? record.type.trim().toLowerCase() : '';
+      if (contentType.includes('tool') || contentType === 'function_call') {
+        return true;
+      }
+      if (Array.isArray(record.tools) && record.tools.length > 0) {
+        return true;
+      }
+      if (Array.isArray(record.toolCalls) && record.toolCalls.length > 0) {
+        return true;
+      }
+      if (Array.isArray(record.toolExecutions) && record.toolExecutions.length > 0) {
+        return true;
+      }
+      if (typeof record.content === 'string' || Array.isArray(record.content)) {
+        return hasStructuredToolContent(record.content, depth + 1);
+      }
+      if (Array.isArray(record.parts)) {
+        return hasStructuredToolContent(record.parts, depth + 1);
+      }
+    }
+    return false;
+  };
 
   const metadata =
     message.metadata && typeof message.metadata === 'object'
       ? (message.metadata as Record<string, unknown>)
       : null;
   const text = extractTextFromContent(message.content).trim();
+  const hasToolPayload =
+    (Array.isArray(message.tools) && message.tools.length > 0) ||
+    (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) ||
+    (Array.isArray(message.toolExecutions) && message.toolExecutions.length > 0) ||
+    (Array.isArray(metadata?.tools) && metadata.tools.length > 0) ||
+    (Array.isArray(metadata?.toolCalls) && metadata.toolCalls.length > 0) ||
+    (Array.isArray(metadata?.toolExecutions) && metadata.toolExecutions.length > 0) ||
+    hasStructuredToolContent(message.content);
   const metadataMessageType =
     typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
   return (
     text.length > 0 ||
+    hasToolPayload ||
     message.messageType === 'message' ||
     metadataMessageType === 'message' ||
     metadata?.fromRespondToUserTool === true
@@ -2766,6 +2810,7 @@ type ChatDialogController = {
   queuedMessages: SessionTodoItem[];
   queuedPendingCount: number;
   queueing: boolean;
+  isConnectionDegraded: boolean;
   wasManuallyStoppedSession: boolean;
   hydratingSession: boolean;
   hasOlderHistory: boolean;
@@ -3442,6 +3487,7 @@ export function useChatDialogController({
   const followUpReceivedAtRef = useRef<Record<string, number>>({});
   const queueSubmittingRef = useRef<Record<string, boolean>>({});
   const lastQueuedMessageRef = useRef<Record<string, { message: string; timestamp: number }>>({});
+  const hydrateSessionRequestRef = useRef<(targetSessionId: string) => void>(() => {});
 
   const { info, error: showError } = useToast();
   const updateLiveStream = useLiveStreamStore(state => state.updateStream);
@@ -3945,6 +3991,7 @@ export function useChatDialogController({
         streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
         lastActivity: storeActiveSession.lastActivity,
       });
+      hydrateSessionRequestRef.current(storeSessionKey);
       void sessionEventsManager.forceReconnect(storeSessionKey, targetAgentId).catch(error => {
         console.warn('[ChatDialogController] Failed to reconnect stale session stream', {
           sessionId: storeSessionKey,
@@ -3961,6 +4008,7 @@ export function useChatDialogController({
       streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
       lastActivity: storeActiveSession.lastActivity,
     });
+    hydrateSessionRequestRef.current(storeSessionKey);
     markSessionActive(storeSessionKey, {
       isStreaming: false,
       lastActivity: Date.now(),
@@ -5577,6 +5625,9 @@ export function useChatDialogController({
       sessionApiConfig,
     ]
   );
+  hydrateSessionRequestRef.current = (targetSessionId: string) => {
+    void hydrateSession(targetSessionId, { force: true });
+  };
 
   const loadOlderHistory = useCallback(async () => {
     const targetSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
@@ -9637,23 +9688,40 @@ export function useChatDialogController({
         isSessionStreaming = false;
       }
       if (isSessionStreaming) {
-        if (attachments && attachments.length > 0) {
-          showError('Attachments are not supported while a session is active.');
+        if (isConnectionDegraded) {
+          console.warn(
+            '[ChatDialogController] Connection degraded; bypassing queue_message and sending directly',
+            {
+              sessionId: activeSessionId,
+              isStreaming: storeActiveSession?.isStreaming,
+              hasPendingApproval: storeActiveSession?.hasPendingApproval,
+            }
+          );
+          if (activeSessionId) {
+            markSessionActive(activeSessionId, {
+              lastActivity: Date.now(),
+              isStreaming: false,
+            });
+          }
+        } else {
+          if (attachments && attachments.length > 0) {
+            showError('Attachments are not supported while a session is active.');
+            return;
+          }
+          console.log('[ChatDialogController] Queueing follow-up due to active session', {
+            sessionId: activeSessionId,
+            isStreaming: storeActiveSession?.isStreaming,
+            hasPendingApproval: storeActiveSession?.hasPendingApproval,
+          });
+          await queueMessageToSession(trimmed, {
+            sessionId: activeSessionId,
+            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            toolReason: 'UI: Queue follow-up while session active',
+            toast: 'Message queued for the active session.',
+            noSessionMessage: 'Start a session before sending another message.',
+          });
           return;
         }
-        console.log('[ChatDialogController] Queueing follow-up due to active session', {
-          sessionId: activeSessionId,
-          isStreaming: storeActiveSession?.isStreaming,
-          hasPendingApproval: storeActiveSession?.hasPendingApproval,
-        });
-        await queueMessageToSession(trimmed, {
-          sessionId: activeSessionId,
-          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
-          toolReason: 'UI: Queue follow-up while session active',
-          toast: 'Message queued for the active session.',
-          noSessionMessage: 'Start a session before sending another message.',
-        });
-        return;
       }
 
       const normalizedSessionProvider = normalizeProviderInput(
@@ -10059,16 +10127,50 @@ export function useChatDialogController({
         const shouldEnableDesktopStream = streamPreferences.app || streamPreferences.desktop;
         let firstEventReceived = false;
         let firstEventTimeoutId: number | null = null;
+        let earlyReconcileTimeoutId: number | null = null;
         const streamStartTime = performance.now();
         console.log(
           `⏱️ [FE:TIMING] Pre-stream setup: ${(streamStartTime - feTimingStart).toFixed(0)}ms`
         );
+
+        earlyReconcileTimeoutId = window.setTimeout(() => {
+          if (firstEventReceived || controller.signal.aborted || !resolvedSessionId) {
+            return;
+          }
+          console.warn(
+            '⚠️ [ChatDialogController] No early SSE events received, forcing session reconcile.'
+          );
+          void hydrateSession(resolvedSessionId, { force: true });
+          const reconnectAgentId =
+            currentSession?.agentId ??
+            agentId ??
+            resolvedAgent?.id ??
+            sessionContextRef.current[resolvedSessionId]?.agentId ??
+            null;
+          if (reconnectAgentId) {
+            void sessionEventsManager.forceReconnect(resolvedSessionId, reconnectAgentId).catch(
+              error => {
+                console.warn(
+                  '[ChatDialogController] Failed early reconnect during session reconcile',
+                  {
+                    sessionId: resolvedSessionId,
+                    reconnectAgentId,
+                    error,
+                  }
+                );
+              }
+            );
+          }
+        }, 4000);
 
         firstEventTimeoutId = window.setTimeout(() => {
           if (firstEventReceived || controller.signal.aborted) {
             return;
           }
           console.warn('⚠️ [ChatDialogController] No SSE events received (timeout).');
+          if (resolvedSessionId) {
+            void hydrateSession(resolvedSessionId, { force: true });
+          }
           try {
             controller.abort();
           } catch {
@@ -10131,6 +10233,10 @@ export function useChatDialogController({
                 clearTimeout(firstEventTimeoutId);
                 firstEventTimeoutId = null;
               }
+              if (earlyReconcileTimeoutId !== null) {
+                clearTimeout(earlyReconcileTimeoutId);
+                earlyReconcileTimeoutId = null;
+              }
               const now = performance.now();
               console.log(
                 `⏱️ [FE:TIMING] First SSE event (${event?.type}): ${(now - streamStartTime).toFixed(0)}ms`
@@ -10180,6 +10286,9 @@ export function useChatDialogController({
         console.log(
           `⏱️ [FE:TIMING] Stream complete: ${(performance.now() - streamStartTime).toFixed(0)}ms`
         );
+        if (earlyReconcileTimeoutId !== null) {
+          clearTimeout(earlyReconcileTimeoutId);
+        }
         if (firstEventTimeoutId !== null) {
           clearTimeout(firstEventTimeoutId);
         }
@@ -10296,6 +10405,7 @@ export function useChatDialogController({
       showError,
       info,
       queueMessageToSession,
+      isConnectionDegraded,
       streamPreferences.browser,
       streamPreferences.app,
       streamPreferences.desktop,
@@ -11102,7 +11212,7 @@ export function useChatDialogController({
   ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
-  const canSend = Boolean(message.trim()) && !queueSubmitting;
+  const canSend = Boolean(message.trim()) && (!queueSubmitting || isConnectionDegraded);
   const sessionMessages = currentSession?.messages ?? [];
   const activeHistoryPaging =
     currentSession?.id && historyPaginationBySession[currentSession.id]
@@ -11233,6 +11343,7 @@ export function useChatDialogController({
     queuedMessages,
     queuedPendingCount,
     queueing: queueSubmitting,
+    isConnectionDegraded,
     refreshQueuedMessages,
     // Report as manually stopped immediately when locally aborted
     wasManuallyStoppedSession: wasManuallyStoppedSession || locallyAborted,

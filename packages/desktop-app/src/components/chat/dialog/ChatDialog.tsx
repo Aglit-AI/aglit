@@ -299,21 +299,22 @@ const resolveAttachmentAnalyticsType = (
 };
 
 const resolveStreamEntryRecency = (entry: LiveStream): number => {
+  // TEMP: Disabled last-tool-activity recency to avoid UI reordering by recent tool use.
   // Priority 1: Use latestAnnotationTimestamp (last tool activity time)
-  if (
-    typeof entry.latestAnnotationTimestamp === 'number' &&
-    Number.isFinite(entry.latestAnnotationTimestamp)
-  ) {
-    return entry.latestAnnotationTimestamp;
-  }
-
+  // if (
+  //   typeof entry.latestAnnotationTimestamp === 'number' &&
+  //   Number.isFinite(entry.latestAnnotationTimestamp)
+  // ) {
+  //   return entry.latestAnnotationTimestamp;
+  // }
+  //
   // Priority 2: Use last annotation timestamp from array (last tool activity time)
-  if (Array.isArray(entry.annotations) && entry.annotations.length > 0) {
-    const annotation = entry.annotations[entry.annotations.length - 1];
-    if (annotation && typeof annotation.timestamp === 'number') {
-      return annotation.timestamp;
-    }
-  }
+  // if (Array.isArray(entry.annotations) && entry.annotations.length > 0) {
+  //   const annotation = entry.annotations[entry.annotations.length - 1];
+  //   if (annotation && typeof annotation.timestamp === 'number') {
+  //     return annotation.timestamp;
+  //   }
+  // }
 
   // Priority 3: Use createdAt (stream creation time)
   if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
@@ -719,6 +720,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedMessages,
     queuedPendingCount,
     queueing,
+    isConnectionDegraded,
     refreshQueuedMessages,
     wasManuallyStoppedSession,
     hasOlderHistory,
@@ -4625,7 +4627,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     // While a run is active, Enter/send should queue a follow-up message instead of
     // starting a fresh turn. Pending approvals are handled above as rejection text.
-    if (trimmedMessage && isChatActive && !pendingAttachment) {
+    if (trimmedMessage && isChatActive && !isConnectionDegraded && !pendingAttachment) {
       if (isVoiceMode) {
         // Mirror spoken-message UX in voice mode: show typed text bubble immediately.
         stopTTSPlayback();
@@ -4844,6 +4846,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     acknowledgeApprovalResolution,
     handleQueuePendingMessage,
     isChatActive,
+    isConnectionDegraded,
     setStickyPendingApproval,
     setSuppressedPendingApprovalId,
     lastUserMessageTimerRef,
@@ -7009,10 +7012,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const streamFromStore = localSessionId
       ? getStreamFromStore(localSessionId, activeStreamId)
       : null;
-    if (streamFromStore) {
-      return streamFromStore;
-    }
-
     const streamFromList = liveStreams.find(stream => {
       if (stream.streamId !== activeStreamId) {
         return false;
@@ -7022,12 +7021,93 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       return true;
     });
-    if (streamFromList) {
-      return streamFromList;
+    const selectedStream =
+      streamFromStore ??
+      streamFromList ??
+      liveStreams.find(stream => stream.streamId === activeStreamId) ??
+      null;
+    if (!selectedStream) {
+      return null;
     }
 
-    return liveStreams.find(stream => stream.streamId === activeStreamId) ?? null;
-  }, [activeStreamId, getStreamFromStore, liveStreams, sessionForTimeline.id, sessionIdForStreams]);
+    if (isTerminalStream(selectedStream) || isFileStream(selectedStream)) {
+      return selectedStream;
+    }
+    if (getVisualFrames(selectedStream).length > 0) {
+      return selectedStream;
+    }
+
+    const visualCandidates = orderedStreams.filter(stream => {
+      if (isTerminalStream(stream) || isFileStream(stream)) {
+        return false;
+      }
+      if (getVisualFrames(stream).length === 0) {
+        return false;
+      }
+      if (localSessionId && stream.sessionId && stream.sessionId !== localSessionId) {
+        return false;
+      }
+      return true;
+    });
+    if (visualCandidates.length === 0) {
+      return selectedStream;
+    }
+
+    const tupleHints = deriveStreamTargetHints(undefined, [
+      {
+        appId: selectedStream.appId,
+        windowId: toIdentifierString(selectedStream.windowId),
+        tabId: toIdentifierString(selectedStream.tabId),
+      },
+    ]);
+    if (hasUniqueStreamTargetTuple(tupleHints)) {
+      const tupleMatch = visualCandidates.find(candidate =>
+        streamMatchesTargetTuple(candidate, tupleHints)
+      );
+      if (tupleMatch) {
+        return tupleMatch;
+      }
+    }
+
+    const selectedAppId = normalizeNonEmptyString(selectedStream.appId)?.toLowerCase();
+    if (selectedAppId) {
+      const sameAppCandidates = visualCandidates.filter(
+        candidate => normalizeNonEmptyString(candidate.appId)?.toLowerCase() === selectedAppId
+      );
+      if (sameAppCandidates.length > 0) {
+        return (
+          [...sameAppCandidates].sort(
+            (a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a)
+          )[0] ?? selectedStream
+        );
+      }
+    }
+
+    return (
+      [...visualCandidates].sort((a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a))[0] ??
+      selectedStream
+    );
+  }, [
+    activeStreamId,
+    getStreamFromStore,
+    liveStreams,
+    orderedStreams,
+    sessionForTimeline.id,
+    sessionIdForStreams,
+  ]);
+  useEffect(() => {
+    if (!activeStreamId || !activeStream) {
+      return;
+    }
+    if (activeStream.streamId === activeStreamId) {
+      return;
+    }
+    chatDialogStreamLog('[ChatDialog] Remapping active stream to visual fallback', {
+      from: activeStreamId,
+      to: activeStream.streamId,
+    });
+    setActiveStreamId(activeStream.streamId);
+  }, [activeStream, activeStreamId, setActiveStreamId]);
   useEffect(() => {
     if (!activeStreamId) {
       return;
