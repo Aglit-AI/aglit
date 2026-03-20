@@ -643,30 +643,6 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  if (input.action === 'open_app') await runOpenAppAction();
-  if (input.action === 'view_app') await runViewAppAction();
-  if (input.action === 'open_file') await runOpenFileAction();
-  if (input.action === 'view_file') await runViewFileAction();
-  if (input.action === 'download_asset') await runDownloadAssetAction();
-  if (input.action === 'new_scene') await runNewSceneAction();
-  if (input.action === 'add_primitive') await runAddPrimitiveAction();
-  if (input.action === 'add_ground_plane') await runAddGroundPlaneAction();
-  if (input.action === 'add_aglit_avatar_scene') await runAddAglitAvatarSceneAction();
-  if (input.action === 'list_blend_assets') await runListBlendAssetsAction();
-  if (input.action === 'import_blend_asset') await runImportBlendAssetAction();
-  if (input.action === 'import_mesh') await runImportMeshAction();
-  if (input.action === 'set_world_background') await runSetWorldBackgroundAction();
-  if (input.action === 'set_viewport_shading') await runSetViewportShadingAction();
-  if (input.action === 'add_light') await runAddLightAction();
-  if (input.action === 'add_light_preset') await runAddLightPresetAction();
-  if (input.action === 'remove_material_faces') await runRemoveMaterialFacesAction();
-  if (input.action === 'transform') await runTransformAction();
-  if (input.action === 'delete_object') await runDeleteObjectAction();
-  if (input.action === 'boolean') await runBooleanAction();
-  if (input.action === 'list_objects') await runListObjectsAction();
-  if (input.action === 'save_project') await runSaveProjectAction();
-  if (input.action === 'export_mesh') await runExportMeshAction();
-
   const output: BlenderToolOutput = {
     success: true,
     action: input.action,

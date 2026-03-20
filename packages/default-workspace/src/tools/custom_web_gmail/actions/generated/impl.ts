@@ -329,7 +329,8 @@ const setComposeBodyHtml = async (
       runtime,
       'type_text',
       {
-        ...toTargetArgs(target),
+        ...(target.appId ? { appId: target.appId } : {}),
+        ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
         selector,
         visibleOnly: true,
         clear: true,

@@ -21,6 +21,27 @@ const toNonEmptyString = (value: unknown): string | undefined => {
 const stripExecutionIdSuffix = (text: string): string =>
   text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 
+const extractOutputFilePathFromCandidate = (candidate: any): string | undefined => {
+  if (!candidate) return undefined;
+  if (typeof candidate === 'string') {
+    const parsed = toNonEmptyString(candidate);
+    return parsed || undefined;
+  }
+  if (typeof candidate === 'object') {
+    const absolutePath = toNonEmptyString((candidate as any).absolutePath);
+    if (absolutePath) return absolutePath;
+    const sessionPath = toNonEmptyString((candidate as any).sessionPath);
+    if (sessionPath) {
+      return path.join(
+        process.env.AGLIT_USER_DATA_PATH ||
+          path.join(process.env.HOME || '', 'Library', 'Application Support', 'Aglit AI (Dev)'),
+        sessionPath
+      );
+    }
+  }
+  return undefined;
+};
+
 const extractOutputFilePath = (rawResult: any): string | undefined => {
   const candidates = [
     rawResult?._meta?.outputFile,
@@ -30,25 +51,8 @@ const extractOutputFilePath = (rawResult: any): string | undefined => {
   ];
 
   for (const candidate of candidates) {
-    if (!candidate) continue;
-    if (typeof candidate === 'string') {
-      const parsed = toNonEmptyString(candidate);
-      if (parsed) return parsed;
-      continue;
-    }
-    if (typeof candidate === 'object') {
-      const absolutePath = toNonEmptyString((candidate as any).absolutePath);
-      if (absolutePath) return absolutePath;
-      const sessionPath = toNonEmptyString((candidate as any).sessionPath);
-      if (sessionPath) {
-        const resolved = path.join(
-          process.env.AGLIT_USER_DATA_PATH ||
-            path.join(process.env.HOME || '', 'Library', 'Application Support', 'Aglit AI (Dev)'),
-          sessionPath
-        );
-        return resolved;
-      }
-    }
+    const resolved = extractOutputFilePathFromCandidate(candidate);
+    if (resolved) return resolved;
   }
 
   return undefined;
@@ -92,7 +96,9 @@ const parseResult = (value: { rawResult?: any; response: string }): any => {
       typeof parsed.message === 'string' &&
       /Result omitted from inline tool output/i.test(parsed.message)
     ) {
-      const outputFilePath = extractOutputFilePath(value.rawResult);
+      const outputFilePath =
+        extractOutputFilePathFromCandidate((parsed as any).outputFile) ||
+        extractOutputFilePath(value.rawResult);
       if (outputFilePath) {
         const outputFileParsed = parseOutputFileResult(outputFilePath);
         if (outputFileParsed !== undefined) {
@@ -123,6 +129,20 @@ const parseResultText = (text: string): any => {
         return JSON.parse(stripExecutionIdSuffix(parsed));
       } catch {
         return { response: parsed };
+      }
+    }
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof (parsed as any).message === 'string' &&
+      /Result omitted from inline tool output/i.test((parsed as any).message)
+    ) {
+      const outputFilePath = extractOutputFilePathFromCandidate((parsed as any).outputFile);
+      if (outputFilePath) {
+        const outputFileParsed = parseOutputFileResult(outputFilePath);
+        if (outputFileParsed !== undefined) {
+          return outputFileParsed;
+        }
       }
     }
     return parsed;

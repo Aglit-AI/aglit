@@ -1319,10 +1319,33 @@ const toCompactToolOutput = (
   outputFile?: WebToolOutputFileRef
 ): Record<string, unknown> => {
   const compact: Record<string, unknown> = {};
-  const keepKeys = [
+  const hasTerminalAssetResult =
+    Boolean(
+      toNonEmptyString(normalized.downloadedImagePath) ||
+      toNonEmptyString(normalized.downloadedVideoPath) ||
+      toNonEmptyString(normalized.downloadedAudioPath) ||
+      toNonEmptyString(normalized.downloadedMusicPath) ||
+      toNonEmptyString((normalized as { downloadedFilePath?: string }).downloadedFilePath)
+    ) ||
+    (normalized.data &&
+      typeof normalized.data === 'object' &&
+      !Array.isArray(normalized.data) &&
+      Boolean(
+        toNonEmptyString((normalized.data as Record<string, unknown>).downloadedImagePath) ||
+        toNonEmptyString((normalized.data as Record<string, unknown>).downloadedVideoPath) ||
+        toNonEmptyString((normalized.data as Record<string, unknown>).downloadedAudioPath) ||
+        toNonEmptyString((normalized.data as Record<string, unknown>).downloadedMusicPath) ||
+        toNonEmptyString(
+          (
+            (normalized.data as Record<string, unknown>).downloadedResult as
+              | Record<string, unknown>
+              | undefined
+          )?.filePath
+        )
+      ));
+  const keepKeys: string[] = [
     'success',
     'action',
-    'response',
     'attachments',
     'error',
     'prompt',
@@ -1347,7 +1370,10 @@ const toCompactToolOutput = (
     'browserFallbackHint',
     'nextStepHint',
     'recoveryContextFile',
-  ] as const;
+  ];
+  if (!hasTerminalAssetResult) {
+    keepKeys.splice(2, 0, 'response');
+  }
   for (const key of keepKeys) {
     if (normalized[key] !== undefined) {
       compact[key] = normalized[key];
@@ -1417,6 +1443,52 @@ const readAssistantText = (normalized: Record<string, unknown>): string | undefi
   return undefined;
 };
 
+const readResponseSettled = (normalized: Record<string, unknown>): boolean | undefined => {
+  const direct = normalized.responseSettled;
+  if (typeof direct === 'boolean') {
+    return direct;
+  }
+  const nested =
+    normalized.data && typeof normalized.data === 'object'
+      ? (normalized.data as Record<string, unknown>).responseSettled
+      : undefined;
+  return typeof nested === 'boolean' ? nested : undefined;
+};
+
+const isLikelyGeneratedAttachment = (value: unknown): boolean => {
+  const attachment = toNonEmptyString(value);
+  if (!attachment) {
+    return false;
+  }
+  const normalized = attachment.toLowerCase();
+  if (normalized.includes('/agents/') && normalized.includes('/sessions/')) {
+    return true;
+  }
+  if (normalized.includes('/downloads/') || normalized.includes('/tool-use/')) {
+    return true;
+  }
+  return false;
+};
+
+const isMediaLikeAssistantAction = (normalized: Record<string, unknown>): boolean => {
+  const action = toNonEmptyString(normalized.action)?.toLowerCase();
+  if (action === 'edit_image' || action === 'generate_image') {
+    return true;
+  }
+  if (action === 'send_message') {
+    if (Array.isArray(normalized.attachments) && normalized.attachments.length > 0) {
+      return true;
+    }
+    if (toNonEmptyString(normalized.resultScreenshotPath)) {
+      return true;
+    }
+    if (Array.isArray(normalized.imageUrls) && normalized.imageUrls.length > 0) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const hasDownloadedArtifact = (normalized: Record<string, unknown>): boolean => {
   if (
     toNonEmptyString(normalized.downloadedImagePath) ||
@@ -1427,8 +1499,14 @@ const hasDownloadedArtifact = (normalized: Record<string, unknown>): boolean => 
   ) {
     return true;
   }
+  const responseSettled = readResponseSettled(normalized);
   if (Array.isArray(normalized.attachments) && normalized.attachments.length > 0) {
-    return true;
+    if (responseSettled === true) {
+      return true;
+    }
+    if (normalized.attachments.some(entry => isLikelyGeneratedAttachment(entry))) {
+      return true;
+    }
   }
   if (normalized.data && typeof normalized.data === 'object') {
     const dataRecord = normalized.data as Record<string, unknown>;
@@ -1477,6 +1555,11 @@ const applyAssistantResultGuards = (
   normalized.ready = false;
   if (!toNonEmptyString(normalized.reason)) {
     normalized.reason = 'assistant_response_in_progress';
+  }
+  if (isMediaLikeAssistantAction(normalized)) {
+    // Avoid leaking in-progress assistant text as a final media result.
+    normalized.response = '';
+    normalized.assistantText = '';
   }
   if (!toNonEmptyString(normalized.continuationHint)) {
     normalized.continuationHint =

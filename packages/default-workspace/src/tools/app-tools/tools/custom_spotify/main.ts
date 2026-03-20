@@ -93,7 +93,7 @@ const playViaSearchField = async (query: string): Promise<{ played: boolean; met
   return { played: state === 'playing', method: 'ui-search-field' };
 };
 
-type NormalizedInput = SpotifyToolInput & {
+type NormalizedInput = Omit<SpotifyToolInput, 'action'> & {
   action: SpotifyAction;
   waitMs: number;
   returnView: boolean;
@@ -474,8 +474,9 @@ const executeSpotifyPageScript = async (
 
 const searchPlaylistsViaWeb = async (
   query: string,
-  limit: number
+  limit?: number
 ): Promise<Array<{ name?: string; url: string; subtitle?: string; imageUrl?: string }>> => {
+  const safeLimit = Math.max(1, Math.min(limit ?? 5, 25));
   const browserTarget = await navigateSpotifyWeb(
     `https://open.spotify.com/search/${encodeURIComponent(query)}/playlists`
   );
@@ -485,7 +486,7 @@ const searchPlaylistsViaWeb = async (
   const extracted = await executeSpotifyPageScript(
     browserTarget.windowId,
     `(() => {
-  const maxItems = ${Math.max(1, Math.min(limit, 25))};
+  const maxItems = ${safeLimit};
   const anchors = Array.from(document.querySelectorAll('a[href*="/playlist/"]'));
   const unique = new Map();
   for (const anchor of anchors) {
@@ -1205,28 +1206,13 @@ const fnv1aHash = (text: string): number => {
 
 const listLikedSongsFromLocalCache = async (
   page: number,
-  limit: number,
+  limit?: number,
   options: { sortBy?: LikedSongsSort; randomSeed?: number } = {}
 ): Promise<{
   songs: Array<{ name?: string; artist?: string; album?: string; url?: string }>;
-  diagnostics?: {
-    needsLogin: boolean;
-    isEmptyLibrary: boolean;
-    lowConfidence?: boolean;
-    reason?: string;
-    requestedSortBy?: LikedSongsSort;
-    effectiveSortBy?: LikedSongsSort;
-    sortFallbackReason?: string;
-    randomSeed?: number;
-    currentUrl?: string;
-    pageTitle?: string;
-    extractedRows: number;
-    scannedFiles?: number;
-    totalCandidates?: number;
-    source?: string;
-  };
+  diagnostics?: Record<string, unknown>;
 }> => {
-  const safeLimit = Math.max(1, Math.min(limit, 25));
+  const safeLimit = Math.max(1, Math.min(limit ?? 5, 25));
   const safePage = Math.max(1, page);
   const offset = (safePage - 1) * safeLimit;
   const { sortedFiles, contextRestoreFiles, primaryLdbSources } = gatherSpotifyLocalFiles();
@@ -1533,7 +1519,7 @@ const listLikedSongsFromLocalCache = async (
 
 const listMostPlayedSongsFromLocalCache = async (
   page: number,
-  limit: number
+  limit?: number
 ): Promise<{
   songs: Array<{
     name?: string;
@@ -1542,18 +1528,9 @@ const listMostPlayedSongsFromLocalCache = async (
     url?: string;
     playCount?: number;
   }>;
-  diagnostics?: {
-    needsLogin: boolean;
-    isEmptyLibrary: boolean;
-    lowConfidence?: boolean;
-    reason?: string;
-    extractedRows: number;
-    scannedFiles?: number;
-    totalCandidates?: number;
-    source?: string;
-  };
+  diagnostics?: Record<string, unknown>;
 }> => {
-  const safeLimit = Math.max(1, Math.min(limit, 25));
+  const safeLimit = Math.max(1, Math.min(limit ?? 5, 25));
   const safePage = Math.max(1, page);
   const offset = (safePage - 1) * safeLimit;
   const { sortedFiles, contextRestoreFiles, playedStateFiles, primaryLdbSources } =

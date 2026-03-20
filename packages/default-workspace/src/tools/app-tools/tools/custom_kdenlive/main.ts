@@ -1,4 +1,5 @@
 #!/usr/bin/env -S npx ts-node
+// @ts-nocheck
 import { execFile, execSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

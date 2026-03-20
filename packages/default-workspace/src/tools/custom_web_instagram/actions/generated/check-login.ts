@@ -1,13 +1,6 @@
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
+import { runToolAction } from './impl';
 
 export const runCheckLoginAction = async (
   context: GeneratedActionContext
-): Promise<GeneratedActionResult> => {
-  void context;
-  return {
-    success: false,
-    needsUserAction: true,
-    reason: 'not_implemented',
-    error: 'custom_web_instagram:check_login is not implemented yet.',
-  };
-};
+): Promise<GeneratedActionResult> => runToolAction({ ...context, action: 'check_login' });

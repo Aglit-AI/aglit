@@ -133,6 +133,36 @@ describe('web tool runtime wrapper', () => {
     expect((result as any).reason).toBeUndefined();
   });
 
+  it('omits intermediate text from compacted image-edit results once a download is present', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'send_message',
+      assistantText: 'Here is an intermediate preview while I finish the edit.',
+      response: 'Here is an intermediate preview while I finish the edit.',
+      downloadedImagePath: '/tmp/edited-image.png',
+      tabId: 'chatgpt-tab-2',
+    });
+
+    expect((result as any).downloadedImagePath).toBe('/tmp/edited-image.png');
+    expect((result as any).response).toBeUndefined();
+  });
+
+  it('does not treat upload-only attachments as completed image-edit output', () => {
+    const result = finalizeWebToolOutput({
+      success: true,
+      action: 'send_message',
+      assistantText: 'Working on the edit now',
+      response: 'Working on the edit now',
+      attachments: ['/tmp/source-image.png'],
+      tabId: 'chatgpt-tab-4',
+    });
+
+    expect((result as any).ready).toBe(false);
+    expect((result as any).reason).toBe('assistant_response_in_progress');
+    expect((result as any).response).toBe('');
+    expect((result as any).assistantText).toBe('');
+  });
+
   it('keeps explicit idle assistant responses final', () => {
     const result = finalizeWebToolOutput({
       success: true,

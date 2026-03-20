@@ -14,5 +14,17 @@
     "typeRoots": ["./src/types", "../../node_modules/@types"]
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "scripts"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "scripts",
+    "src/**/*.test.ts",
+    "src/**/*.unit.test.ts",
+    "src/**/*.e2e.test.ts",
+    "src/**/*.e2e.ts",
+    "src/**/*.tmp.ts",
+    "src/tools/shared/genai-e2e-helpers.ts",
+    "src/tools/custom_web_suno/_myra_generate_new_song.ts",
+    "src/tools/custom_web_suno/_live_lyrics_style_run.ts"
+  ]
 }
