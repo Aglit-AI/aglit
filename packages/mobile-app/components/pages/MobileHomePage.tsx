@@ -21,6 +21,7 @@ import {
   type MobileHomeWidgetItem,
   MobileHomeWidgetsSection,
 } from '../home/MobileHomeWidgetsSection';
+import { MobileSelectedComputerFooter } from '../home/MobileSelectedComputerFooter';
 
 type AgentSummary = {
   id: string;
@@ -426,26 +427,15 @@ export function MobileHomePage({
         </ScrollView>
       </View>
 
-      {hasPersistentComputerFooter ? (
-        <View style={styles.homeSelectedComputerFooterContainer}>
-          <View style={[styles.homeSelectedComputerRow, { maxWidth: sectionMaxWidth }]}>
-            {currentComputerName ? (
-              <View style={styles.homeSelectedComputerMeta}>
-                <Text style={styles.homeSelectedComputerLabel} numberOfLines={1}>
-                  {t('mobileApp.computer.selected', { name: currentComputerName })}
-                </Text>
-              </View>
-            ) : null}
-            {canSwitchComputers ? (
-              <TouchableOpacity onPress={onSwitchComputers}>
-                <Text style={styles.homeSelectedComputerSwitchLink}>
-                  {t('mobileApp.computer.tapToSwitch')}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
+      <MobileSelectedComputerFooter
+        styles={styles}
+        t={t}
+        hasPersistentComputerFooter={hasPersistentComputerFooter}
+        currentComputerName={currentComputerName}
+        canSwitchComputers={canSwitchComputers}
+        onSwitchComputers={onSwitchComputers}
+        maxWidth={sectionMaxWidth}
+      />
     </>
   );
 }

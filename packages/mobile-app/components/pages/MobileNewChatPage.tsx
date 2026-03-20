@@ -8,6 +8,7 @@ import { ChatLandingSuggestionControls } from '../home/ChatLandingSuggestionCont
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
 import { MobileChatLandingSuggestionRail } from '../home/MobileChatLandingSuggestionRail';
 import { MobileHomeMusicPlayer } from '../home/MobileHomeMusicPlayer';
+import { MobileSelectedComputerFooter } from '../home/MobileSelectedComputerFooter';
 import type {
   MobileChatLandingMusicPreview,
   MobileChatLandingSuggestionItem,
@@ -241,26 +242,14 @@ export function MobileNewChatPage({
           </>
         ) : null}
 
-        {hasPersistentComputerFooter ? (
-          <View style={styles.homeSelectedComputerFooterContainer}>
-            <View style={styles.homeSelectedComputerRow}>
-              {currentComputerName ? (
-                <View style={styles.homeSelectedComputerMeta}>
-                  <Text style={styles.homeSelectedComputerLabel} numberOfLines={1}>
-                    {t('mobileApp.computer.selected', { name: currentComputerName })}
-                  </Text>
-                </View>
-              ) : null}
-              {canSwitchComputers ? (
-                <TouchableOpacity onPress={onSwitchComputers}>
-                  <Text style={styles.homeSelectedComputerSwitchLink}>
-                    {t('mobileApp.computer.tapToSwitch')}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
+        <MobileSelectedComputerFooter
+          styles={styles}
+          t={t}
+          hasPersistentComputerFooter={hasPersistentComputerFooter}
+          currentComputerName={currentComputerName}
+          canSwitchComputers={canSwitchComputers}
+          onSwitchComputers={onSwitchComputers}
+        />
       </View>
     </View>
   );

@@ -100,7 +100,6 @@ import {
 } from 'lucide-react-native';
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
-import { StartupSplash } from './components/StartupSplash';
 import { MobileAccountDrawer } from './components/account/MobileAccountDrawer';
 import { MobileChatOverlay } from './components/chat/MobileChatOverlay';
 import { type MobileHomeWidgetItem } from './components/home/MobileHomeWidgetsSection';
@@ -430,7 +429,6 @@ const CONNECTION_LOST = 'connection_lost'; // Desktop restarted or session expir
 // Max reconnection attempts before showing manual reconnect button
 const MAX_RECONNECT_ATTEMPTS = 3;
 const RECONNECT_BACKOFF_MS = [2000, 5000, 10000]; // Exponential backoff delays
-const MOBILE_STARTUP_SPLASH_MAX_BLOCKING_MS = 2500;
 const TWO_FACTOR_REQUEST_TIMEOUT_MS = 20000;
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
@@ -2736,7 +2734,20 @@ function AppContent(): React.JSX.Element {
     } catch {}
   }, [activeChat?.agentId, activeChat?.sessionId, windowWidth, windowHeight]);
 
-  const renderChatLoadingScreen = useCallback(() => <StartupSplash />, []);
+  const renderChatLoadingScreen = useCallback(
+    () => (
+      <View style={styles.chatLoader} pointerEvents="none">
+        <View style={styles.loaderBackground} />
+        <View style={styles.loaderContent}>
+          <View style={styles.loaderLogoBox}>
+            <Image source={require('./assets/icon.png')} style={styles.loaderLogo} />
+          </View>
+          <ActivityIndicator size="small" color="#38bdf8" />
+        </View>
+      </View>
+    ),
+    []
+  );
 
   const renderBiometricGate = useCallback(() => {
     return (
@@ -7625,37 +7636,16 @@ true;
 }
 
 export default function App(): React.JSX.Element {
-  const [fontsLoaded, fontLoadError] = useFonts({
+  const [, fontLoadError] = useFonts({
     [DESKTOP_TITLE_FONT_FAMILY]: require('./assets/fonts/Sora-Variable.ttf'),
     [DESKTOP_BODY_FONT_FAMILY]: require('./assets/fonts/Manrope-Variable.ttf'),
   });
-  const [startupSplashWaitExpired, setStartupSplashWaitExpired] = useState(false);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      setStartupSplashWaitExpired(true);
-    }, MOBILE_STARTUP_SPLASH_MAX_BLOCKING_MS);
-    return () => {
-      clearTimeout(timeoutId);
-    };
-  }, []);
 
   useEffect(() => {
     if (fontLoadError) {
       console.warn('[startup] Failed to load custom fonts; continuing with system fonts');
     }
   }, [fontLoadError]);
-
-  useEffect(() => {
-    if (!startupSplashWaitExpired || fontsLoaded || fontLoadError) {
-      return;
-    }
-    console.warn('[startup] Font loading exceeded splash wait threshold; continuing startup');
-  }, [fontLoadError, fontsLoaded, startupSplashWaitExpired]);
-
-  if (!fontLoadError && !fontsLoaded && !startupSplashWaitExpired) {
-    return <StartupSplash />;
-  }
 
   return <AppContent />;
 }
