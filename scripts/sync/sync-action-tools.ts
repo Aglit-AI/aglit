@@ -96,38 +96,114 @@ const copyDir = (source: string, target: string) => {
   }
 };
 
+const normalizePath = (value: string): string => value.replace(/\\/g, '/');
+
+const BLOCKED_TOOL_SUPPORT_DIR_NAMES = new Set(
+  [
+    '.git',
+    '.hg',
+    '.svn',
+    'node_modules',
+    '.pnpm',
+    '.yarn',
+    '.cache',
+    'cache',
+    'caches',
+    'tmp',
+    'temp',
+    'library',
+    'application support',
+    '.ssh',
+  ].map(name => name.toLowerCase())
+);
+const BLOCKED_TOOL_SUPPORT_FILE_EXTENSIONS = new Set([
+  '.pem',
+  '.key',
+  '.p12',
+  '.pfx',
+  '.crt',
+  '.cer',
+  '.der',
+  '.dmg',
+  '.pkg',
+  '.iso',
+]);
+const BLOCKED_TOOL_SUPPORT_FILE_NAMES = new Set([
+  '.npmrc',
+  'id_rsa',
+  'id_ed25519',
+  'known_hosts',
+  'authorized_keys',
+]);
+
+const isSensitiveToolSupportPath = (relativePath: string, isDirectory: boolean): boolean => {
+  const normalizedRelativePath = normalizePath(relativePath).replace(/^\.\/+/, '');
+  if (!normalizedRelativePath) return false;
+  const parts = normalizedRelativePath
+    .split('/')
+    .map(part => part.trim())
+    .filter(Boolean);
+  const baseName = (parts[parts.length - 1] || '').toLowerCase();
+
+  if (baseName === '.ds_store' || baseName === '.npm') return true;
+  if (/^\.env(\.|$)/i.test(baseName)) return true;
+
+  if (isDirectory) {
+    if (BLOCKED_TOOL_SUPPORT_DIR_NAMES.has(baseName)) return true;
+  } else {
+    if (BLOCKED_TOOL_SUPPORT_FILE_NAMES.has(baseName)) return true;
+    if (BLOCKED_TOOL_SUPPORT_FILE_EXTENSIONS.has(path.extname(baseName))) return true;
+  }
+
+  const loweredPath = normalizedRelativePath.toLowerCase();
+  if (/(^|\/)library\/caches(\/|$)/.test(loweredPath)) return true;
+  if (/(^|\/)library\/logs(\/|$)/.test(loweredPath)) return true;
+  if (/(^|\/)\.cache(\/|$)/.test(loweredPath)) return true;
+  return false;
+};
+
+const shouldSkipToolSupportPath = (relativePath: string, isDirectory: boolean): boolean => {
+  if (isSensitiveToolSupportPath(relativePath, isDirectory)) return true;
+  const baseName = path.basename(relativePath).toLowerCase();
+  if (baseName === 'spec.openapi.json') return true;
+  if (baseName === 'action-schemas.generated.json') return true;
+  if (baseName.endsWith('.openapi.json')) return true;
+  if (/\.(e2e\.)?test\./i.test(baseName)) return true;
+  if (baseName === 'action-tool-types.ts' || baseName === 'action-tool-types.js') return true;
+  return false;
+};
+
+const copyToolSupportDir = (sourceRoot: string, targetRoot: string, relativePath = '') => {
+  const sourceDir = path.join(sourceRoot, relativePath);
+  if (!fs.existsSync(sourceDir)) return;
+
+  const entries = fs.readdirSync(sourceDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const nextRelativePath = normalizePath(path.join(relativePath, entry.name));
+    const sourcePath = path.join(sourceRoot, nextRelativePath);
+    const targetPath = path.join(targetRoot, nextRelativePath);
+
+    if (shouldSkipToolSupportPath(nextRelativePath, entry.isDirectory())) {
+      continue;
+    }
+
+    if (entry.isDirectory()) {
+      copyToolSupportDir(sourceRoot, targetRoot, nextRelativePath);
+      continue;
+    }
+    if (entry.isFile()) {
+      ensureDir(path.dirname(targetPath));
+      fs.copyFileSync(sourcePath, targetPath);
+    }
+  }
+};
+
 // Copy support/source files shipped with a tool (including TypeScript sources for recovery/debugging).
 // Tool-local shared/ must be preserved because some tools ship custom runtime helpers there.
 const copyToolSupportFiles = (srcToolDir: string, distToolDir: string) => {
   if (!fs.existsSync(srcToolDir)) return;
-  const entries = fs.readdirSync(srcToolDir, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const name = entry.name;
-    if (
-      name === 'main.js' ||
-      name === 'spec.openapi.json' ||
-      name === 'metadata.json' ||
-      name === '.DS_Store' ||
-      name === '.npm'
-    ) {
-      continue;
-    }
-
-    // Never ship test artifacts.
-    if (/\.(e2e\.)?test\./.test(name)) continue;
-
-    const srcPath = path.join(srcToolDir, name);
-    const distPath = path.join(distToolDir, name);
-
-    if (entry.isDirectory()) {
-      copyDir(srcPath, distPath);
-      continue;
-    }
-    if (entry.isFile()) {
-      fs.copyFileSync(srcPath, distPath);
-    }
-  }
+  ensureDir(distToolDir);
+  copyToolSupportDir(srcToolDir, distToolDir);
 };
 
 const readJson = (filePath: string) => {
@@ -419,6 +495,10 @@ const copySharedWithJs = (targetDir: string) => {
   if (!fs.existsSync(targetDir)) return;
   const entries = fs.readdirSync(targetDir);
   for (const entry of entries) {
+    if (/\.(e2e\.)?test\.(ts|js)$/i.test(entry)) {
+      fs.rmSync(path.join(targetDir, entry), { force: true });
+      continue;
+    }
     if (!entry.endsWith('.ts')) continue;
     const inputPath = path.join(targetDir, entry);
     const outputPath = path.join(targetDir, entry.replace(/\.ts$/, '.js'));
@@ -426,12 +506,50 @@ const copySharedWithJs = (targetDir: string) => {
   }
 };
 
-const syncToolSharedRuntime = (targetDir: string) => {
-  copySharedWithJs(targetDir);
-  copySdkDist(targetDir);
-  if (fs.existsSync(generatedTypesPath)) {
-    fs.copyFileSync(generatedTypesPath, path.join(targetDir, 'action-tool-types.ts'));
+const writeActionToolTypeReExport = (targetDir: string, typeSourcePath: string) => {
+  const targetPath = path.join(targetDir, 'action-tool-types.ts');
+  const targetJsPath = path.join(targetDir, 'action-tool-types.js');
+  const hasTypeSource = !!typeSourcePath && fs.existsSync(typeSourcePath);
+  if (!hasTypeSource) {
+    fs.writeFileSync(targetPath, 'export {};\n', 'utf-8');
+    fs.writeFileSync(targetJsPath, 'export {};\n', 'utf-8');
+    return;
   }
+
+  const relativeSpecifier = normalizePath(path.relative(targetDir, typeSourcePath))
+    .replace(/\.ts$/i, '')
+    .replace(/\/index$/i, '/index');
+  const importSpecifier = relativeSpecifier.startsWith('.')
+    ? relativeSpecifier
+    : `./${relativeSpecifier}`;
+  const contents = [
+    '// Auto-generated. Re-exports global action tool types.',
+    `export type * from '${importSpecifier}';`,
+    '',
+  ].join('\n');
+  fs.writeFileSync(targetPath, contents, 'utf-8');
+  transpileTsToJs(targetPath, targetJsPath);
+};
+
+const writeToolWebSdkReExport = (targetDir: string, sourceMode: boolean) => {
+  if (!sourceMode) return;
+  const webSdkTsPath = path.join(targetDir, 'web-sdk.ts');
+  if (!fs.existsSync(webSdkTsPath)) return;
+
+  const workspaceWebSdkPath = path.join(defaultWorkspaceToolsRoot, 'web-sdk');
+  const relativeSpecifier = normalizePath(path.relative(targetDir, workspaceWebSdkPath));
+  const importSpecifier = relativeSpecifier.startsWith('.')
+    ? relativeSpecifier
+    : `./${relativeSpecifier}`;
+  fs.writeFileSync(webSdkTsPath, `export * from '${importSpecifier}';\n`, 'utf-8');
+  transpileTsToJs(webSdkTsPath, path.join(targetDir, 'web-sdk.js'));
+};
+
+const syncToolSharedRuntime = (targetDir: string, typeSourcePath: string, sourceMode: boolean) => {
+  copySharedWithJs(targetDir);
+  writeToolWebSdkReExport(targetDir, sourceMode);
+  copySdkDist(targetDir);
+  writeActionToolTypeReExport(targetDir, typeSourcePath);
 };
 
 const syncToolsSharedModules = (toolPackage: ToolPackage) => {
@@ -609,6 +727,42 @@ const verifyDistRelativeImports = (distToolsRoot: string, packageId: string) => 
   }
 };
 
+const verifyNoBlockedToolArtifacts = (distToolsRoot: string, packageId: string) => {
+  if (!fs.existsSync(distToolsRoot)) return;
+  const violations: string[] = [];
+  const stack = [distToolsRoot];
+
+  while (stack.length > 0) {
+    const currentDir = stack.pop();
+    if (!currentDir) continue;
+
+    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      const relativePath = normalizePath(path.relative(distToolsRoot, fullPath));
+      if (isSensitiveToolSupportPath(relativePath, entry.isDirectory())) {
+        violations.push(relativePath);
+        continue;
+      }
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      }
+    }
+  }
+
+  if (violations.length > 0) {
+    const details = violations.slice(0, 25).map(pathName => `- ${pathName}`).join('\n');
+    const suffix =
+      violations.length > 25 ? `\n...and ${violations.length - 25} more blocked artifacts.` : '';
+    throw new Error(
+      `Blocked/sensitive artifacts detected for ${packageId} (${path.relative(
+        monorepoRoot,
+        distToolsRoot
+      )}):\n${details}${suffix}`
+    );
+  }
+};
+
 const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   const spec = readJson(specPath);
 
@@ -724,8 +878,8 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 
   // Keep source and dist shared runtimes in sync so HMR/dev and packaged execution
   // both use the same shared runtime behavior.
-  syncToolSharedRuntime(path.join(srcToolDir, 'shared'));
-  syncToolSharedRuntime(path.join(distToolDir, 'shared'));
+  syncToolSharedRuntime(path.join(srcToolDir, 'shared'), generatedTypesPath, true);
+  syncToolSharedRuntime(path.join(distToolDir, 'shared'), generatedTypesPath, false);
 
   const mainTsPath = path.join(srcToolDir, 'main.ts');
   const mainJsPath = path.join(distToolDir, 'main.js');
@@ -778,6 +932,11 @@ const run = () => {
 
   const synced: string[] = [];
   for (const pkg of activePackages) {
+    if (fs.existsSync(pkg.distToolsRoot)) {
+      fs.rmSync(pkg.distToolsRoot, { recursive: true, force: true });
+    }
+    ensureDir(pkg.distToolsRoot);
+
     syncToolsSharedModules(pkg);
 
     const toolDirs = fs
@@ -809,6 +968,7 @@ const run = () => {
 
     ensureWebToolsRuntimeBridge(pkg);
     verifyDistRelativeImports(pkg.distToolsRoot, pkg.id);
+    verifyNoBlockedToolArtifacts(pkg.distToolsRoot, pkg.id);
   }
 
   console.log(`Synced ${synced.length} action tool spec(s): ${synced.join(', ')}`);
