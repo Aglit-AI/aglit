@@ -17,6 +17,7 @@ interface UseAuthResult {
   signInWithX: () => Promise<void>;
   signInWithFacebook: () => Promise<void>;
   signInWithApple: () => Promise<void>;
+  signInWithMicrosoft: () => Promise<void>;
   signOut: () => Promise<void>;
   checkAuth: () => Promise<void>;
 }
@@ -44,7 +45,7 @@ let oauthListenersAttached = false;
 
 /**
  * Hook for managing user authentication state
- * Uses the OAuth endpoints for Google, Facebook, and Apple authentication
+ * Uses the OAuth endpoints for Google, Facebook, Apple, X, and Microsoft authentication.
  */
 export function useAuth(): UseAuthResult {
   const user = useAuthStore(state => state.user);
@@ -311,6 +312,58 @@ export function useAuth(): UseAuthResult {
     }
   }, [resolveElectronInvoke]);
 
+  const signInWithMicrosoft = useCallback(async () => {
+    try {
+      setIsSigningIn(true);
+
+      const invoke = resolveElectronInvoke();
+      const response = await invoke('api', {
+        method: 'GET',
+        path: '/oauth/microsoft/auth-url',
+      });
+
+      if (!response.authUrl) {
+        throw new Error('Failed to get Microsoft authorization URL');
+      }
+
+      await invoke('api', {
+        method: 'POST',
+        path: '/system/open-external',
+        body: { url: response.authUrl },
+      });
+
+      const pollForAuthCompletion = () => {
+        const checkForUser = async () => {
+          try {
+            const pollInvoke = resolveElectronInvoke();
+            const userResponse = await pollInvoke('api', {
+              method: 'GET',
+              path: '/oauth/user',
+            });
+            if (userResponse.user) {
+              const user = userResponse.user as UserType;
+              setUser(user);
+              setIsAuthResolved(true);
+              setIsSigningIn(false);
+              return;
+            }
+          } catch {
+            // No user found yet, continue polling.
+          }
+          setTimeout(checkForUser, 2000);
+        };
+
+        checkForUser();
+      };
+
+      pollForAuthCompletion();
+    } catch (error) {
+      console.error('Microsoft Sign in failed:', error);
+      setIsSigningIn(false);
+      throw error;
+    }
+  }, [resolveElectronInvoke]);
+
   const signOut = useCallback(async () => {
     try {
       // Clear authentication via backend
@@ -409,6 +462,7 @@ export function useAuth(): UseAuthResult {
     signInWithX,
     signInWithFacebook,
     signInWithApple,
+    signInWithMicrosoft,
     signOut,
     checkAuth,
   };

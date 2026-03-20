@@ -4,6 +4,7 @@ interface AuthProviderButtonsProps {
   isSigningIn: boolean;
   onGoogleSignIn: () => void | Promise<void>;
   onAppleSignIn: () => void | Promise<void>;
+  onMicrosoftSignIn: () => void | Promise<void>;
   onFacebookSignIn: () => void | Promise<void>;
   onXSignIn: () => void | Promise<void>;
   className?: string;
@@ -13,11 +14,13 @@ export function AuthProviderButtons({
   isSigningIn,
   onGoogleSignIn,
   onAppleSignIn,
+  onMicrosoftSignIn,
   onFacebookSignIn,
   onXSignIn,
   className = '',
 }: AuthProviderButtonsProps) {
   const { t } = useTypedTranslation();
+  const showMicrosoftSignIn = false;
 
   return (
     <div className={`flex items-center gap-2 ${className}`.trim()}>
@@ -77,6 +80,30 @@ export function AuthProviderButtons({
           </>
         )}
       </button>
+      {showMicrosoftSignIn ? (
+        <button
+          onClick={() => {
+            void onMicrosoftSignIn();
+          }}
+          disabled={isSigningIn}
+          className="px-3 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm border border-slate-600"
+          title="Sign in with Microsoft"
+        >
+          {isSigningIn ? (
+            <div className="w-4 h-4 border-2 border-slate-100 border-t-transparent rounded-full animate-spin" />
+          ) : (
+            <>
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#F35325" d="M1 1h10v10H1z" />
+                <path fill="#81BC06" d="M13 1h10v10H13z" />
+                <path fill="#05A6F0" d="M1 13h10v10H1z" />
+                <path fill="#FFBA08" d="M13 13h10v10H13z" />
+              </svg>
+              Microsoft
+            </>
+          )}
+        </button>
+      ) : null}
       <button
         onClick={() => {
           void onFacebookSignIn();

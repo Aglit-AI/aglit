@@ -263,6 +263,16 @@ export class UserInformationService {
       ...(request.xUsername !== undefined && {
         xUsername: request.xUsername || undefined,
       }),
+      // Microsoft OAuth tokens
+      ...(request.microsoftRefreshToken !== undefined && {
+        microsoftRefreshToken: request.microsoftRefreshToken || undefined,
+      }),
+      ...(request.microsoftAccessToken !== undefined && {
+        microsoftAccessToken: request.microsoftAccessToken || undefined,
+      }),
+      ...(request.microsoftAccessTokenExpiresAt !== undefined && {
+        microsoftAccessTokenExpiresAt: request.microsoftAccessTokenExpiresAt || undefined,
+      }),
       updatedAt: new Date().toISOString(),
     };
 

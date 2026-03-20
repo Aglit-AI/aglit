@@ -106,6 +106,14 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   X_CONSUMER_SECRET?: string;
   X_CLIENT_ID?: string;
   X_CLIENT_SECRET?: string;
+  MICROSOFT_LOGIN_CLIENT_ID?: string;
+  MICROSOFT_LOGIN_CLIENT_SECRET?: string;
+  MICROSOFT_CLIENT_ID?: string;
+  MICROSOFT_CLIENT_SECRET?: string;
+  AZURE_CLIENT_ID?: string;
+  AZURE_CLIENT_SECRET?: string;
+  MICROSOFT_TENANT_ID?: string;
+  AZURE_TENANT_ID?: string;
   // Apple Sign In configuration
   APPLE_CLIENT_ID: string;
   APPLE_BUNDLE_ID?: string; // iOS app bundle ID for native Sign in with Apple
@@ -2726,6 +2734,7 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 };
 
 const USER_WORKER_PUBLIC_ROUTES = [
+  buildRouteMatcher('GET', /^\/oauth\/microsoft\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
@@ -2757,9 +2766,11 @@ const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
 const ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS = new Set([
   'aglit-ai://oauth/google/callback',
   'aglit-ai://oauth/facebook/callback',
+  'aglit-ai://oauth/microsoft/callback',
   'aglit-ai://oauth/x/callback',
   'aglit-ai-dev://oauth/google/callback',
   'aglit-ai-dev://oauth/facebook/callback',
+  'aglit-ai-dev://oauth/microsoft/callback',
   'aglit-ai-dev://oauth/x/callback',
 ]);
 
@@ -2838,6 +2849,40 @@ const resolveFacebookLoginOauthCredentials = (
     return {
       appId: defaultAppId,
       appSecret: defaultAppSecret,
+      source: 'legacy_default',
+    };
+  }
+
+  return null;
+};
+
+const resolveMicrosoftLoginOauthCredentials = (
+  env: Env
+): {
+  clientId: string;
+  clientSecret?: string;
+  tenantId: string;
+  source: 'login_explicit' | 'legacy_default';
+} | null => {
+  const loginClientId = (env.MICROSOFT_LOGIN_CLIENT_ID || '').trim();
+  const loginClientSecret = (env.MICROSOFT_LOGIN_CLIENT_SECRET || '').trim();
+  const loginTenantId = (env.MICROSOFT_TENANT_ID || env.AZURE_TENANT_ID || 'common').trim();
+  if (loginClientId) {
+    return {
+      clientId: loginClientId,
+      clientSecret: loginClientSecret || undefined,
+      tenantId: loginTenantId || 'common',
+      source: 'login_explicit',
+    };
+  }
+
+  const defaultClientId = (env.MICROSOFT_CLIENT_ID || env.AZURE_CLIENT_ID || '').trim();
+  const defaultClientSecret = (env.MICROSOFT_CLIENT_SECRET || env.AZURE_CLIENT_SECRET || '').trim();
+  if (defaultClientId) {
+    return {
+      clientId: defaultClientId,
+      clientSecret: defaultClientSecret || undefined,
+      tenantId: loginTenantId || 'common',
       source: 'legacy_default',
     };
   }
@@ -3267,6 +3312,39 @@ app.post('/oauth/meta/exchange', async c => {
 });
 
 // GET /oauth/x/request-token - Start Sign in with X (OAuth 1.0a)
+app.get('/oauth/microsoft/client-config', async c => {
+  const config = resolveMicrosoftLoginOauthCredentials(c.env);
+  if (!config) {
+    return c.json(
+      {
+        error: 'Service Unavailable',
+        message: 'Microsoft Sign In client config is not available',
+        reason: 'public_api_microsoft_oauth_not_configured',
+        requiredEnv: ['MICROSOFT_LOGIN_CLIENT_ID', 'MICROSOFT_CLIENT_ID', 'AZURE_CLIENT_ID'],
+      },
+      503
+    );
+  }
+
+  return c.json({
+    clientId: config.clientId,
+    tenantId: config.tenantId,
+    redirectUris: [
+      'http://localhost:49117/oauth/microsoft/callback',
+      'http://127.0.0.1:49117/oauth/microsoft/callback',
+      'http://localhost:49118/oauth/microsoft/callback',
+      'http://127.0.0.1:49118/oauth/microsoft/callback',
+      'http://localhost:49217/oauth/microsoft/callback',
+      'http://127.0.0.1:49217/oauth/microsoft/callback',
+      'http://localhost:49218/oauth/microsoft/callback',
+      'http://127.0.0.1:49218/oauth/microsoft/callback',
+      'aglit-ai://oauth/microsoft/callback',
+      'aglit-ai-dev://oauth/microsoft/callback',
+    ],
+  });
+});
+
+// GET /oauth/x/client-config - Fetch X OAuth client ID for desktop PKCE setup
 app.get('/oauth/x/client-config', async c => {
   const clientId = c.env.X_CLIENT_ID?.trim();
   if (!clientId) {
@@ -3354,7 +3432,7 @@ app.get('/oauth/x/request-token', async c => {
   }
 });
 
-// POST /create-with-oauth - Create user with Google, Apple, Facebook, or X OAuth
+// POST /create-with-oauth - Create user with Google, Apple, Facebook, Microsoft, or X OAuth
 app.post('/create-with-oauth', async c => {
   try {
     const requestBody = (await c.req.json()) as CreateUserWithOAuthRequest & {
@@ -3377,7 +3455,7 @@ app.post('/create-with-oauth', async c => {
     let refreshToken: string | undefined;
     let expiresIn: number | undefined;
     let scopes: string[] | undefined;
-    let provider: 'google' | 'apple' | 'facebook' | 'x';
+    let provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
     let appleSignInClientId: string | undefined;
     let xUsername: string | undefined;
 
@@ -3646,6 +3724,83 @@ app.post('/create-with-oauth', async c => {
       accessToken = tokenResult.accessToken;
       expiresIn = tokenResult.expiresIn;
       scopes = tokenResult.scopes;
+    } else if (requestBody.provider === 'microsoft') {
+      provider = 'microsoft';
+      const { authorizationCode, redirectUri, codeVerifier } = requestBody;
+      const normalizedRedirectUri = redirectUri?.trim() || null;
+
+      if (!authorizationCode) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'authorizationCode is required for Microsoft Sign In',
+          },
+          400
+        );
+      }
+
+      if (!normalizedRedirectUri) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'redirectUri is required for Microsoft Sign In',
+          },
+          400
+        );
+      }
+
+      if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid redirect origin',
+          },
+          401
+        );
+      }
+
+      const microsoftCredentials = resolveMicrosoftLoginOauthCredentials(c.env);
+      if (!microsoftCredentials) {
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message: 'Microsoft Sign In is not configured',
+            reason: 'public_api_microsoft_oauth_not_configured',
+            requiredEnv: ['MICROSOFT_LOGIN_CLIENT_ID', 'MICROSOFT_CLIENT_ID', 'AZURE_CLIENT_ID'],
+          },
+          503
+        );
+      }
+
+      const tokenResult = await authService.exchangeMicrosoftAuthorizationCode(
+        authorizationCode,
+        microsoftCredentials.clientId,
+        normalizedRedirectUri,
+        {
+          clientSecret: microsoftCredentials.clientSecret,
+          codeVerifier: codeVerifier?.trim() || undefined,
+          tenantId: microsoftCredentials.tenantId,
+        }
+      );
+
+      if (!tokenResult?.accessToken || !tokenResult.userInfo?.id || !tokenResult.userInfo.email) {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid Microsoft authorization code or redirect URI',
+          },
+          401
+        );
+      }
+
+      userEmail = tokenResult.userInfo.email;
+      userId = tokenResult.userInfo.id;
+      firstName = tokenResult.userInfo.firstName || undefined;
+      lastName = tokenResult.userInfo.lastName || undefined;
+      accessToken = tokenResult.accessToken;
+      refreshToken = tokenResult.refreshToken;
+      expiresIn = tokenResult.expiresIn;
+      scopes = tokenResult.scopes;
     } else if (requestBody.provider === 'x') {
       provider = 'x';
       let tokenResult:
@@ -3822,7 +3977,7 @@ app.post('/create-with-oauth', async c => {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'provider must be "google", "apple", "facebook", or "x"',
+          message: 'provider must be "google", "apple", "facebook", "microsoft", or "x"',
         },
         400
       );
@@ -3904,6 +4059,16 @@ app.post('/create-with-oauth', async c => {
       }
       if (accessTokenExpiresAt !== undefined) {
         userUpdatePayload.facebookAccessTokenExpiresAt = accessTokenExpiresAt;
+      }
+    } else if (provider === 'microsoft') {
+      if (refreshToken !== undefined) {
+        userUpdatePayload.microsoftRefreshToken = refreshToken;
+      }
+      if (accessToken !== undefined) {
+        userUpdatePayload.microsoftAccessToken = accessToken;
+      }
+      if (accessTokenExpiresAt !== undefined) {
+        userUpdatePayload.microsoftAccessTokenExpiresAt = accessTokenExpiresAt;
       }
     } else if (provider === 'x') {
       if (refreshToken !== undefined) {
@@ -4024,6 +4189,33 @@ app.post('/create-with-oauth', async c => {
         mutated = true;
       }
 
+      if (userUpdatePayload.microsoftRefreshToken !== undefined) {
+        if (userUpdatePayload.microsoftRefreshToken) {
+          user.microsoftRefreshToken = userUpdatePayload.microsoftRefreshToken;
+        } else {
+          delete user.microsoftRefreshToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.microsoftAccessToken !== undefined) {
+        if (userUpdatePayload.microsoftAccessToken) {
+          user.microsoftAccessToken = userUpdatePayload.microsoftAccessToken;
+        } else {
+          delete user.microsoftAccessToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.microsoftAccessTokenExpiresAt !== undefined) {
+        if (userUpdatePayload.microsoftAccessTokenExpiresAt) {
+          user.microsoftAccessTokenExpiresAt = userUpdatePayload.microsoftAccessTokenExpiresAt;
+        } else {
+          delete user.microsoftAccessTokenExpiresAt;
+        }
+        mutated = true;
+      }
+
       if (userUpdatePayload.xRefreshToken !== undefined) {
         if (userUpdatePayload.xRefreshToken) {
           user.xRefreshToken = userUpdatePayload.xRefreshToken;
@@ -4077,7 +4269,9 @@ app.post('/create-with-oauth', async c => {
           ? accessToken || user.appleAccessToken
           : provider === 'facebook'
             ? accessToken || user.facebookAccessToken
-            : accessToken || user.xAccessToken;
+            : provider === 'microsoft'
+              ? accessToken || user.microsoftAccessToken
+              : accessToken || user.xAccessToken;
     const effectiveRefreshToken =
       provider === 'google'
         ? refreshToken || user.googleRefreshToken
@@ -4085,7 +4279,9 @@ app.post('/create-with-oauth', async c => {
           ? refreshToken || user.appleRefreshToken
           : provider === 'x'
             ? refreshToken || user.xRefreshToken
-            : undefined;
+            : provider === 'microsoft'
+              ? refreshToken || user.microsoftRefreshToken
+              : undefined;
     const effectiveAccessTokenExpiresAt =
       provider === 'google'
         ? accessTokenExpiresAt || user.googleAccessTokenExpiresAt
@@ -4093,7 +4289,9 @@ app.post('/create-with-oauth', async c => {
           ? accessTokenExpiresAt || user.appleAccessTokenExpiresAt
           : provider === 'facebook'
             ? accessTokenExpiresAt || user.facebookAccessTokenExpiresAt
-            : accessTokenExpiresAt || user.xAccessTokenExpiresAt;
+            : provider === 'microsoft'
+              ? accessTokenExpiresAt || user.microsoftAccessTokenExpiresAt
+              : accessTokenExpiresAt || user.xAccessTokenExpiresAt;
     const effectiveExpiresInSeconds = effectiveAccessTokenExpiresAt
       ? Math.max(
           1,
@@ -4167,6 +4365,9 @@ app.post('/create-with-oauth', async c => {
       userUpdatePayload.appleSignInClientId !== undefined ||
       userUpdatePayload.facebookAccessToken !== undefined ||
       userUpdatePayload.facebookAccessTokenExpiresAt !== undefined ||
+      userUpdatePayload.microsoftRefreshToken !== undefined ||
+      userUpdatePayload.microsoftAccessToken !== undefined ||
+      userUpdatePayload.microsoftAccessTokenExpiresAt !== undefined ||
       userUpdatePayload.xRefreshToken !== undefined ||
       userUpdatePayload.xAccessToken !== undefined ||
       userUpdatePayload.xAccessTokenExpiresAt !== undefined ||
@@ -4308,12 +4509,12 @@ app.post('/create-with-oauth', async c => {
   }
 });
 
-// POST /refresh-token - Refresh access token using refresh token (Google, Apple, or X)
+// POST /refresh-token - Refresh access token using refresh token (Google, Apple, Microsoft, or X)
 app.post('/refresh-token', async c => {
   try {
     const { refreshToken, provider, userEmail } = (await c.req.json()) as {
       refreshToken?: string;
-      provider?: 'google' | 'apple' | 'facebook' | 'x';
+      provider?: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
       userEmail?: string;
     };
 
@@ -4485,6 +4686,26 @@ app.post('/refresh-token', async c => {
           }
         );
       }
+    } else if (authProvider === 'microsoft') {
+      const microsoftCredentials = resolveMicrosoftLoginOauthCredentials(c.env);
+      if (!microsoftCredentials) {
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message: 'Microsoft Sign In refresh not configured',
+          },
+          503
+        );
+      }
+
+      result = await authService.refreshMicrosoftToken(
+        refreshToken,
+        microsoftCredentials.clientId,
+        {
+          clientSecret: microsoftCredentials.clientSecret,
+          tenantId: microsoftCredentials.tenantId,
+        }
+      );
     } else if (authProvider === 'x') {
       const clientId = c.env.X_CLIENT_ID?.trim();
       const clientSecret = c.env.X_CLIENT_SECRET?.trim();

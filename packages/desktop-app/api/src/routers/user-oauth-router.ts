@@ -1,8 +1,9 @@
 /**
- * User OAuth Router - Google, Apple, and Facebook OAuth authentication for user management
+ * User OAuth Router - OAuth authentication for user management.
  */
 
 import { SuccessTemplates } from '@aglit-ai/types';
+import { createHash, randomBytes } from 'crypto';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 import { getManagementApiBaseUrl } from '../config/remote-config';
@@ -55,6 +56,7 @@ const GOOGLE_SCOPE_ALIAS_MAP = new Map<string, string>(
   })
 );
 const FACEBOOK_LOGIN_SCOPES = ['email', 'public_profile'];
+const MICROSOFT_LOGIN_SCOPES = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
 const X_LOGIN_SCOPES = ['users.read', 'users.email', 'offline.access'];
 const normalizeScopeList = (value: unknown, fallback: string[] = []): string[] => {
   const parsed = Array.isArray(value)
@@ -67,11 +69,20 @@ const normalizeScopeList = (value: unknown, fallback: string[] = []): string[] =
   return Array.from(new Set(merged));
 };
 
+const toBase64Url = (value: Buffer): string =>
+  value.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+
+const createPkcePair = (): { verifier: string; challenge: string } => {
+  const verifier = toBase64Url(randomBytes(32));
+  const challenge = toBase64Url(createHash('sha256').update(verifier).digest());
+  return { verifier, challenge };
+};
+
 interface OAuthRequestSession {
   state: string;
   redirectUrl?: string;
   createdAt: Date;
-  provider?: 'google' | 'facebook' | 'x';
+  provider?: 'google' | 'facebook' | 'x' | 'microsoft';
   requestedScopes?: string[];
   codeVerifier?: string;
   oauthTokenSecret?: string;
@@ -81,7 +92,7 @@ interface StoredOAuthRequestSession {
   state: string;
   redirectUrl?: string;
   createdAt: string;
-  provider?: 'google' | 'facebook' | 'x';
+  provider?: 'google' | 'facebook' | 'x' | 'microsoft';
   requestedScopes?: string[];
   codeVerifier?: string;
   oauthTokenSecret?: string;
@@ -165,6 +176,16 @@ export class UserOAuthRouter {
     return `http://localhost:${port}/oauth/x/callback`;
   }
 
+  public static get MICROSOFT_REDIRECT_URI(): string {
+    const configured =
+      process.env.AGLIT_MICROSOFT_LOGIN_REDIRECT_URI || process.env.AGLIT_MICROSOFT_REDIRECT_URI;
+    if (typeof configured === 'string' && configured.trim().length > 0) {
+      return configured.trim();
+    }
+    const port = process.env.SERVER_PORT || '49117';
+    return `http://localhost:${port}/oauth/microsoft/callback`;
+  }
+
   // Google OAuth Web Client ID - loaded from env (root .env.shared), falls back to production
   private static readonly GOOGLE_CLIENT_ID =
     process.env.GOOGLE_WEB_CLIENT_ID ||
@@ -178,6 +199,19 @@ export class UserOAuthRouter {
     process.env.FACEBOOK_APP_ID ||
     process.env.META_APP_ID ||
     '';
+  private static readonly MICROSOFT_CLIENT_ID =
+    process.env.AGLIT_MICROSOFT_LOGIN_CLIENT_ID ||
+    process.env.AGLIT_MICROSOFT_CLIENT_ID ||
+    process.env.MICROSOFT_CLIENT_ID ||
+    process.env.AZURE_CLIENT_ID ||
+    process.env.AZURE_AD_CLIENT_ID ||
+    '';
+  private static readonly MICROSOFT_TENANT_ID =
+    process.env.AGLIT_MICROSOFT_TENANT_ID ||
+    process.env.MICROSOFT_TENANT_ID ||
+    process.env.AZURE_TENANT_ID ||
+    process.env.AZURE_AD_TENANT_ID ||
+    'common';
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
   private static readonly REQUEST_SESSION_STORAGE_KEY = 'requestSessions';
@@ -228,6 +262,36 @@ export class UserOAuthRouter {
     });
 
     return `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`;
+  }
+
+  private buildMicrosoftOAuthUrl(
+    state: string,
+    options?: {
+      clientId?: string;
+      tenantId?: string;
+      codeChallenge?: string;
+    }
+  ): string {
+    const clientId = options?.clientId?.trim() || UserOAuthRouter.MICROSOFT_CLIENT_ID;
+    if (!clientId) {
+      throw new Error(
+        'Microsoft OAuth login is not configured. Missing AGLIT_MICROSOFT_LOGIN_CLIENT_ID or AGLIT_MICROSOFT_CLIENT_ID.'
+      );
+    }
+    const tenantId = options?.tenantId?.trim() || UserOAuthRouter.MICROSOFT_TENANT_ID;
+    const params = new URLSearchParams({
+      client_id: clientId,
+      response_type: 'code',
+      response_mode: 'query',
+      redirect_uri: UserOAuthRouter.MICROSOFT_REDIRECT_URI,
+      scope: MICROSOFT_LOGIN_SCOPES.join(' '),
+      state,
+    });
+    if (options?.codeChallenge) {
+      params.set('code_challenge', options.codeChallenge);
+      params.set('code_challenge_method', 'S256');
+    }
+    return `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/authorize?${params.toString()}`;
   }
 
   private resolveRequestedGoogleScopes(rawScopes: unknown): string[] {
@@ -1116,6 +1180,191 @@ export class UserOAuthRouter {
       res.send(authSuccessHtml);
     } catch (error) {
       console.error('Facebook OAuth callback error:', error);
+      res.status(500).json({ error: 'Authentication failed' });
+    }
+  }
+
+  private async getMicrosoftAuthUrl(req: Request, res: Response) {
+    try {
+      let resolvedClientId = UserOAuthRouter.MICROSOFT_CLIENT_ID;
+      let resolvedTenantId = UserOAuthRouter.MICROSOFT_TENANT_ID;
+      let workerConfigError = '';
+
+      try {
+        const workerResponse = await fetch(
+          `${getManagementApiBase()}/users/oauth/microsoft/client-config`,
+          {
+            signal: AbortSignal.timeout(10000),
+          }
+        );
+
+        if (workerResponse.ok) {
+          const workerData = await workerResponse.json();
+          const candidateClientId =
+            typeof workerData.clientId === 'string' ? workerData.clientId.trim() : '';
+          const candidateTenantId =
+            typeof workerData.tenantId === 'string' ? workerData.tenantId.trim() : '';
+          if (candidateClientId) {
+            resolvedClientId = candidateClientId;
+          }
+          if (candidateTenantId) {
+            resolvedTenantId = candidateTenantId;
+          }
+        } else {
+          const workerErrorText = await workerResponse.text();
+          workerConfigError = `worker responded ${workerResponse.status}: ${workerErrorText}`;
+        }
+      } catch (workerError) {
+        workerConfigError =
+          workerError instanceof Error ? workerError.message : String(workerError);
+      }
+
+      if (!resolvedClientId) {
+        const details = workerConfigError
+          ? `Microsoft OAuth login is not configured (${workerConfigError})`
+          : 'Microsoft OAuth login is not configured. Missing MICROSOFT client ID.';
+        return res.status(503).json({
+          error: 'Failed to generate Microsoft authorization URL',
+          message: details,
+        });
+      }
+
+      const state = Math.random().toString(36).substring(7);
+      const redirectUrl = req.query.redirect as string;
+      const pkcePair = createPkcePair();
+
+      const session: OAuthRequestSession = {
+        state,
+        redirectUrl,
+        createdAt: new Date(),
+        provider: 'microsoft',
+        codeVerifier: pkcePair.verifier,
+      };
+      await this.storeOAuthRequestSession(session);
+
+      const maxAgeMs = process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
+      await this.pruneOAuthRequestSessions(maxAgeMs);
+
+      const authUrl = this.buildMicrosoftOAuthUrl(state, {
+        clientId: resolvedClientId,
+        tenantId: resolvedTenantId,
+        codeChallenge: pkcePair.challenge,
+      });
+      res.json({ authUrl });
+    } catch (error) {
+      console.error('Failed to generate Microsoft auth URL:', error);
+      res.status(500).json({
+        error: 'Failed to generate Microsoft authorization URL',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async handleMicrosoftCallback(req: Request, res: Response) {
+    try {
+      const { code, state, error, error_description: errorDescription } = req.query;
+
+      if (typeof error === 'string' && error.trim()) {
+        return res.status(400).json({
+          error: 'Authentication failed',
+          message:
+            typeof errorDescription === 'string' && errorDescription.trim()
+              ? errorDescription
+              : error,
+        });
+      }
+
+      if (!code || !state) {
+        return res.status(400).json({ error: 'Missing authorization code or state' });
+      }
+
+      const session = await this.getOAuthRequestSession(state as string);
+      if (!session) {
+        return res.status(400).json({
+          error: 'Invalid or expired state',
+          message:
+            'OAuth session has expired or is invalid. Please start the sign-in process again.',
+        });
+      }
+
+      const workerResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'microsoft',
+          authorizationCode: code as string,
+          redirectUri: UserOAuthRouter.MICROSOFT_REDIRECT_URI,
+          codeVerifier: session.codeVerifier,
+        }),
+      });
+
+      if (!workerResponse.ok) {
+        const errorText = await workerResponse.text();
+        throw new Error(`Worker responded with ${workerResponse.status}: ${errorText}`);
+      }
+
+      const workerData = await workerResponse.json();
+      const user = workerData.user;
+      if (!user) {
+        throw new Error('No user data returned from Cloudflare Worker');
+      }
+
+      const sessionId = Math.random().toString(36).substring(7);
+      const now = new Date();
+      const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+      const tokenExpiresIn = workerData.expiresIn || 3600;
+      const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
+
+      const userSession: UserOAuthSession = {
+        sessionId,
+        user: {
+          id: user.id,
+          userId: user.userId,
+          email: user.email,
+          firstName: user.firstName || '',
+          lastName: user.lastName || '',
+          provider: 'microsoft',
+          providerId: user.id,
+        },
+        tokens: {
+          accessToken: workerData.accessToken || '',
+          refreshToken: workerData.refreshToken,
+          tokenType: 'Bearer',
+          expiresAt: tokenExpiry.toISOString(),
+          scopes: normalizeScopeList(workerData.scopes, MICROSOFT_LOGIN_SCOPES),
+        },
+        publicApiSession:
+          typeof workerData.sessionId === 'string' && workerData.sessionId.trim().length > 0
+            ? {
+                sessionId: workerData.sessionId,
+                csrfToken:
+                  typeof workerData.csrfToken === 'string' && workerData.csrfToken.trim().length > 0
+                    ? workerData.csrfToken
+                    : undefined,
+              }
+            : undefined,
+        session: {
+          createdAt: now.toISOString(),
+          lastActivity: now.toISOString(),
+          expiresAt: sessionExpiry.toISOString(),
+          isActive: true,
+        },
+      };
+
+      if (this.unifiedStorage) {
+        this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, userSession);
+        await this.persistUnifiedStorage();
+      }
+
+      await this.removeOAuthRequestSession(state as string);
+
+      const authSuccessHtml = SuccessTemplates.oauth(code as string, state as string);
+      res.setHeader('Content-Type', 'text/html');
+      res.send(authSuccessHtml);
+    } catch (error) {
+      console.error('Microsoft OAuth callback error:', error);
       res.status(500).json({ error: 'Authentication failed' });
     }
   }
@@ -2441,6 +2690,21 @@ export function createUserOAuthRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['handleFacebookCallback'](req, res);
+      },
+    },
+    // Microsoft OAuth routes
+    {
+      path: '/microsoft/auth-url',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getMicrosoftAuthUrl'](req, res);
+      },
+    },
+    {
+      path: '/microsoft/callback',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['handleMicrosoftCallback'](req, res);
       },
     },
     // X OAuth routes

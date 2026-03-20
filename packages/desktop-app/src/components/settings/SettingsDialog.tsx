@@ -303,6 +303,7 @@ export const SettingsDialog = memo(function SettingsDialog({
     signInWithX,
     signInWithFacebook,
     signInWithApple,
+    signInWithMicrosoft,
     signOut,
     checkAuth,
   } = useAuth();
@@ -703,6 +704,15 @@ export const SettingsDialog = memo(function SettingsDialog({
       await signInWithFacebook();
     } catch (error) {
       console.error('Facebook sign-in failed:', error);
+    }
+  };
+
+  const handleMicrosoftSignIn = async () => {
+    if (isSigningIn) return;
+    try {
+      await signInWithMicrosoft();
+    } catch (error) {
+      console.error('Microsoft sign-in failed:', error);
     }
   };
 
@@ -3038,6 +3048,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         onXSignIn={handleXSignIn}
         onFacebookSignIn={handleFacebookSignIn}
         onAppleSignIn={handleAppleSignIn}
+        onMicrosoftSignIn={handleMicrosoftSignIn}
       />
       {/* Voice Provider Setup Dialog */}
       {voiceSettingsMode && (

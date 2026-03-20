@@ -13,6 +13,7 @@ interface SettingsLoginDialogProps {
   onXSignIn: () => void | Promise<void>;
   onFacebookSignIn: () => void | Promise<void>;
   onAppleSignIn: () => void | Promise<void>;
+  onMicrosoftSignIn: () => void | Promise<void>;
 }
 
 export const SettingsLoginDialog = memo(function SettingsLoginDialog({
@@ -23,8 +24,10 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
   onXSignIn,
   onFacebookSignIn,
   onAppleSignIn,
+  onMicrosoftSignIn,
 }: SettingsLoginDialogProps) {
   const { t } = useTypedTranslation();
+  const showMicrosoftSignIn = false;
 
   return (
     <Dialog
@@ -104,6 +107,30 @@ export const SettingsLoginDialog = memo(function SettingsLoginDialog({
           )}
           <span>Continue with Apple</span>
         </button>
+
+        {showMicrosoftSignIn ? (
+          <button
+            type="button"
+            onClick={() => {
+              void onMicrosoftSignIn();
+            }}
+            disabled={isSigningIn}
+            className="flex w-full items-center justify-center gap-2 rounded-full border border-slate-600/80 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:opacity-60"
+            title="Sign in with Microsoft"
+          >
+            {isSigningIn ? (
+              <div className="h-4 w-4 rounded-full border-2 border-slate-200 border-t-transparent animate-spin" />
+            ) : (
+              <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#F35325" d="M1 1h10v10H1z" />
+                <path fill="#81BC06" d="M13 1h10v10H13z" />
+                <path fill="#05A6F0" d="M1 13h10v10H1z" />
+                <path fill="#FFBA08" d="M13 13h10v10H13z" />
+              </svg>
+            )}
+            <span>Continue with Microsoft</span>
+          </button>
+        ) : null}
 
         <button
           type="button"

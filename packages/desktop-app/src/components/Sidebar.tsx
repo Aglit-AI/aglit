@@ -104,6 +104,7 @@ export const Sidebar = memo(function Sidebar({
     signInWithX,
     signInWithFacebook,
     signInWithApple,
+    signInWithMicrosoft,
     signOut,
     checkAuth,
   } = useAuth();
@@ -627,6 +628,16 @@ export const Sidebar = memo(function Sidebar({
       console.error('Facebook sign-in failed:', error);
     }
   }, [isSigningIn, signInWithFacebook]);
+  const handleMicrosoftSignIn = React.useCallback(async () => {
+    if (isSigningIn) {
+      return;
+    }
+    try {
+      await signInWithMicrosoft();
+    } catch (error) {
+      console.error('Microsoft sign-in failed:', error);
+    }
+  }, [isSigningIn, signInWithMicrosoft]);
 
   React.useEffect(() => {
     if (user && showSettingsLoginDialog) {
@@ -1122,6 +1133,7 @@ export const Sidebar = memo(function Sidebar({
         onXSignIn={handleXSignIn}
         onFacebookSignIn={handleFacebookSignIn}
         onAppleSignIn={handleAppleSignIn}
+        onMicrosoftSignIn={handleMicrosoftSignIn}
       />
       <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
     </>

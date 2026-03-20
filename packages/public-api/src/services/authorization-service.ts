@@ -40,6 +40,25 @@ interface GoogleOAuthTokenResponse {
   scope?: string;
 }
 
+interface MicrosoftOAuthTokenResponse {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  scope?: string;
+  token_type?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface MicrosoftUserInfo {
+  id?: string;
+  mail?: string | null;
+  userPrincipalName?: string;
+  givenName?: string;
+  surname?: string;
+  displayName?: string;
+}
+
 // Apple Sign In types
 interface AppleUserInfo {
   id: string; // Apple's unique user identifier (sub claim)
@@ -149,8 +168,9 @@ const X_USER_FIELDS_WITH_EMAIL = 'id,name,username,profile_image_url,confirmed_e
 const X_USER_FIELDS_FALLBACK = 'id,name,username,profile_image_url';
 
 const oauth1PercentEncode = (value: string): string =>
-  encodeURIComponent(value).replace(/[!'()*]/g, char =>
-    `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
   );
 
 const buildOAuth1SignatureBaseString = (
@@ -336,7 +356,12 @@ export class AuthorizationService {
     refreshToken: string,
     clientId: string,
     clientSecret: string
-  ): Promise<{ accessToken: string; refreshToken?: string; expiresIn?: number; scopes?: string[] } | null> {
+  ): Promise<{
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    scopes?: string[];
+  } | null> {
     try {
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
@@ -385,6 +410,193 @@ export class AuthorizationService {
       };
     } catch (error) {
       console.error('Error refreshing access token:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Exchange Microsoft OAuth authorization code for access/refresh tokens and user profile.
+   */
+  async exchangeMicrosoftAuthorizationCode(
+    authorizationCode: string,
+    clientId: string,
+    redirectUri: string,
+    options?: {
+      clientSecret?: string;
+      codeVerifier?: string;
+      tenantId?: string;
+    }
+  ): Promise<{
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    scopes?: string[];
+    userInfo?: {
+      id: string;
+      email: string;
+      firstName?: string;
+      lastName?: string;
+      displayName?: string;
+    };
+  } | null> {
+    try {
+      const tenantId = options?.tenantId?.trim() || 'common';
+      const tokenParams = new URLSearchParams({
+        client_id: clientId,
+        code: authorizationCode,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      });
+
+      const clientSecret = options?.clientSecret?.trim();
+      if (clientSecret) {
+        tokenParams.set('client_secret', clientSecret);
+      }
+
+      const codeVerifier = options?.codeVerifier?.trim();
+      if (codeVerifier) {
+        tokenParams.set('code_verifier', codeVerifier);
+      }
+
+      const tokenResponse = await fetch(
+        `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: tokenParams.toString(),
+        }
+      );
+      const tokenPayload = (await tokenResponse.json()) as MicrosoftOAuthTokenResponse;
+      const accessToken = tokenPayload.access_token?.trim();
+
+      if (!tokenResponse.ok || !accessToken) {
+        console.error(
+          '❌ [AuthService] Microsoft token exchange failed:',
+          tokenResponse.status,
+          tokenPayload.error_description || tokenPayload.error || 'missing access_token'
+        );
+        return null;
+      }
+
+      const userResponse = await fetch(
+        'https://graph.microsoft.com/v1.0/me?$select=id,mail,userPrincipalName,givenName,surname,displayName',
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      );
+
+      if (!userResponse.ok) {
+        const errorText = await userResponse.text();
+        console.error(
+          '❌ [AuthService] Microsoft user profile lookup failed:',
+          userResponse.status,
+          errorText
+        );
+        return null;
+      }
+
+      const userPayload = (await userResponse.json()) as MicrosoftUserInfo;
+      const microsoftId = userPayload.id?.trim();
+      const microsoftEmail = (userPayload.mail || userPayload.userPrincipalName || '').trim();
+      if (!microsoftId || !microsoftEmail) {
+        console.error(
+          '❌ [AuthService] Microsoft user profile missing required id/email fields',
+          userPayload
+        );
+        return null;
+      }
+
+      const scopes = String(tokenPayload.scope || '')
+        .split(/\s+/)
+        .map(scope => scope.trim())
+        .filter(Boolean);
+
+      return {
+        accessToken,
+        refreshToken: tokenPayload.refresh_token?.trim() || undefined,
+        expiresIn: tokenPayload.expires_in,
+        scopes,
+        userInfo: {
+          id: microsoftId,
+          email: microsoftEmail,
+          firstName: userPayload.givenName?.trim() || undefined,
+          lastName: userPayload.surname?.trim() || undefined,
+          displayName: userPayload.displayName?.trim() || undefined,
+        },
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error exchanging Microsoft authorization code:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Refresh Microsoft access token using refresh token.
+   */
+  async refreshMicrosoftToken(
+    refreshToken: string,
+    clientId: string,
+    options?: {
+      clientSecret?: string;
+      tenantId?: string;
+    }
+  ): Promise<{
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    scopes?: string[];
+  } | null> {
+    try {
+      const tenantId = options?.tenantId?.trim() || 'common';
+      const params = new URLSearchParams({
+        client_id: clientId,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      });
+      const clientSecret = options?.clientSecret?.trim();
+      if (clientSecret) {
+        params.set('client_secret', clientSecret);
+      }
+
+      const response = await fetch(
+        `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: params.toString(),
+        }
+      );
+      const payload = (await response.json()) as MicrosoftOAuthTokenResponse;
+      const accessToken = payload.access_token?.trim();
+
+      if (!response.ok || !accessToken) {
+        console.error(
+          '❌ [AuthService] Microsoft token refresh failed:',
+          response.status,
+          payload.error_description || payload.error || 'missing access_token'
+        );
+        return null;
+      }
+
+      const scopes = String(payload.scope || '')
+        .split(/\s+/)
+        .map(scope => scope.trim())
+        .filter(Boolean);
+
+      return {
+        accessToken,
+        refreshToken: payload.refresh_token?.trim() || undefined,
+        expiresIn: payload.expires_in,
+        scopes,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error refreshing Microsoft access token:', error);
       return null;
     }
   }
@@ -689,7 +901,11 @@ export class AuthorizationService {
       const oauthTokenSecret = payload.get('oauth_token_secret')?.trim();
 
       if (!response.ok || !oauthToken || !oauthTokenSecret) {
-        console.error('❌ [AuthService] X request token exchange failed:', response.status, responseText);
+        console.error(
+          '❌ [AuthService] X request token exchange failed:',
+          response.status,
+          responseText
+        );
         return null;
       }
 
@@ -747,7 +963,11 @@ export class AuthorizationService {
       const fallbackScreenName = accessTokenPayload.get('screen_name')?.trim() || undefined;
 
       if (!accessTokenResponse.ok || !accessToken || !accessTokenSecret) {
-        console.error('❌ [AuthService] X access token exchange failed:', accessTokenResponse.status, accessTokenText);
+        console.error(
+          '❌ [AuthService] X access token exchange failed:',
+          accessTokenResponse.status,
+          accessTokenText
+        );
         return null;
       }
 
@@ -776,8 +996,7 @@ export class AuthorizationService {
 
       let userInfo: XUserInfo | undefined;
       if (verifyResponse.ok) {
-        const verifyPayload =
-          (await verifyResponse.json()) as XOAuth1VerifyCredentialsResponse;
+        const verifyPayload = (await verifyResponse.json()) as XOAuth1VerifyCredentialsResponse;
         const userId = verifyPayload.id_str?.trim() || fallbackUserId;
         if (userId) {
           userInfo = {
@@ -790,7 +1009,11 @@ export class AuthorizationService {
         }
       } else {
         const verifyText = await verifyResponse.text();
-        console.warn('⚠️ [AuthService] X verify_credentials lookup failed:', verifyResponse.status, verifyText);
+        console.warn(
+          '⚠️ [AuthService] X verify_credentials lookup failed:',
+          verifyResponse.status,
+          verifyText
+        );
       }
 
       if (!userInfo?.id && fallbackUserId) {

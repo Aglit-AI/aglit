@@ -70,6 +70,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     signInWithX,
     signInWithFacebook,
     signInWithApple,
+    signInWithMicrosoft,
     isSigningIn,
   } = useAuth();
   const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
@@ -502,6 +503,9 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
               }}
               onAppleSignIn={() => {
                 void signInWithApple().catch(() => {});
+              }}
+              onMicrosoftSignIn={() => {
+                void signInWithMicrosoft().catch(() => {});
               }}
               className="justify-center"
             />

@@ -102,6 +102,9 @@ Make sure these environment variables are set in your env file:
 - `CLOUDFLARE_ZONE_ID` - Your Cloudflare zone ID
 - `GOOGLE_CLIENT_ID` - Google OAuth client ID
 - `GOOGLE_CLIENT_SECRET` - Google OAuth client secret
+- `MICROSOFT_LOGIN_CLIENT_ID` - Microsoft Sign In client ID for desktop/public-api login
+- `MICROSOFT_LOGIN_CLIENT_SECRET` - Microsoft Sign In client secret for token exchange
+- `MICROSOFT_TENANT_ID` - Microsoft tenant ID, or `common` for multi-tenant sign-in
 - `STRIPE_SECRET_KEY` - Stripe secret key
 - `STRIPE_WEBHOOK_SECRET` - Stripe webhook secret
 - `STRIPE_PRO_PRICE_ID` - Stripe Pro price ID
@@ -127,6 +130,15 @@ Wrangler will use the values from `wrangler.toml` files. Make sure all required 
 ```bash
 # Set secrets
 wrangler secret put GOOGLE_CLIENT_SECRET
+wrangler secret put MICROSOFT_LOGIN_CLIENT_SECRET
 wrangler secret put STRIPE_SECRET_KEY
 wrangler secret put STRIPE_WEBHOOK_SECRET
 ```
+
+For Microsoft Sign In, set `MICROSOFT_LOGIN_CLIENT_ID` and
+`MICROSOFT_TENANT_ID` in the worker environment and store
+`MICROSOFT_LOGIN_CLIENT_SECRET` as a Wrangler secret. Legacy aliases
+(`MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `AZURE_CLIENT_ID`,
+`AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`) are still accepted by the
+current worker code, but new setup should use the `MICROSOFT_LOGIN_*`
+names above.
