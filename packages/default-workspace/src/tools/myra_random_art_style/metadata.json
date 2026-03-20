@@ -1,0 +1,48 @@
+{
+  "name": "Get Random Art Style",
+  "appIcon": "🎲",
+  "description": "Returns one random style from Myra's style set so each transformation can vary while staying source-photo anchored.",
+  "categories": ["Image", "Personalization", "Creativity"],
+  "type": "script",
+  "sessionId": "default-workspace",
+  "storagePath": "default-workspace/myra_random_art_style",
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean",
+        "description": "Whether style selection succeeded."
+      },
+      "style": {
+        "type": "string",
+        "description": "The selected style."
+      },
+      "style_index": {
+        "type": "number",
+        "description": "Zero-based index of the selected style."
+      },
+      "style_count": {
+        "type": "number",
+        "description": "Total number of available styles."
+      },
+      "styles": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The full style set."
+      },
+      "stylePromptHint": {
+        "type": "string",
+        "description": "Prompt hint for downstream image generation calls."
+      }
+    },
+    "required": ["success", "style", "style_index", "style_count", "styles", "stylePromptHint"]
+  },
+  "entryPoint": "main.sh"
+}

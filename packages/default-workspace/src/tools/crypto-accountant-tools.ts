@@ -14,6 +14,7 @@ export interface CustomToolRecord {
     id: string;
     name: string;
     normalizedName?: string;
+    appIcon?: string;
     description: string;
     categories: string[];
     inputSchema: Record<string, unknown>;

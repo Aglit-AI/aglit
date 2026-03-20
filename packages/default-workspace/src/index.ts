@@ -78,6 +78,7 @@ import {
 } from './agents/crypto-accountant.js';
 import { CRYPTO_ACCOUNTANT_PROFILES } from './profiles/crypto-accountant-profiles.js';
 import { CRYPTO_ACCOUNTANT_CUSTOM_TOOLS } from './tools/crypto-accountant-tools.js';
+import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools.js';
 import {
   ROOT_PUBLISHED_AGENT,
   ROOT_PUBLISHED_SCENARIOS,
@@ -97,6 +98,7 @@ export {
   CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
   GET_SATOSHI_TRANSACTIONS_TOOL,
 } from './tools/crypto-accountant-tools.js';
+export { MYRA_CUSTOM_TOOLS, MYRA_RANDOM_ART_STYLE_TOOL } from './tools/myra-tools.js';
 export type { CustomToolRecord } from './tools/crypto-accountant-tools.js';
 
 type ProfileSecuritySettings = {
@@ -149,6 +151,7 @@ export const DEFAULT_WORKSPACE_AGENTS: Record<string, DefaultWorkspaceAgent> = {
   [MYRA_PERSONALIZATION_AGENT_ID]: {
     agent: MYRA_PERSONALIZATION_AGENT,
     profiles: MYRA_PERSONALIZATION_PROFILES,
+    customTools: MYRA_CUSTOM_TOOLS,
   },
   [GIZMO_AGENT_ID]: {
     agent: GIZMO_AGENT,

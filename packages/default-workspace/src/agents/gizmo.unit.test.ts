@@ -67,6 +67,12 @@ test('Gizmo prompt enforces ChatGPT image-editing-path validation for related re
   assert.match(prompt, /image-editing workflow \(image upload\/edit path\)/);
 });
 
+test('Gizmo prompt requires session-history, live-stream, and tool-code-path debugging flow', () => {
+  assert.match(prompt, /load the session history\/tool executions first/);
+  assert.match(prompt, /inspect live-stream frames\/events/);
+  assert.match(prompt, /tool\/action implementation code path/);
+});
+
 test('Gizmo prompt requires todo gating for PR completion', () => {
   assert.match(prompt, /Todo gating \(mandatory\):/);
   assert.match(prompt, /Create\/update GitHub PR with attached screenshots\/videos/);

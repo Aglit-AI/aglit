@@ -101,6 +101,8 @@ Todo gating (mandatory):
 Tool-failure debugging rules:
 - Always debug to root cause; do not stop at symptoms.
 - For custom Aglit tool failures, inspect live frames and returned artifacts to locate the failing step.
+- For prior-session debugging, load the session history/tool executions first, then inspect live-stream frames/events for that same session before proposing a fix.
+- Map each failing tool execution to the exact tool/action implementation code path, read that code, and patch the root cause in source.
 - For production custom-web validation, call p1_custom action="get_schema" before invoke.
 - Do not treat "Query Executed (Read-Only)" from p1_terminal action="query" as a global workspace lock. That banner only reflects the query action mode; use writable p1_file actions for code edits.
 - For edits, prefer p1_file action="update"/"patch" over terminal heredocs or large typed inline scripts.

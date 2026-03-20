@@ -16,7 +16,6 @@ import { ROOT_AGENT_FILLER_PHRASES } from './root-agent.js';
 
 export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
 export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
-  'seed_custom_web_chatgpt',
   'seed_custom_web_gemini',
   'seed_custom_web_grok',
   'seed_custom_web_suno',
@@ -37,7 +36,7 @@ const MYRA_QUEUED_MESSAGE_PHRASES = [
 export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   id: MYRA_PERSONALIZATION_AGENT_ID,
   name: 'Myra',
-  version: 31,
+  version: 35,
   shortDescription: 'Your personal image and music creator',
   description: 'Your personal image and music creator',
   hidden: false,
@@ -47,10 +46,10 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     browserProfileId: 'browser-profile-myra-personalization-restricted',
   },
   toolIds: [
-    'custom_web_chatgpt',
     'custom_web_gemini',
     'custom_web_grok',
     'custom_web_suno',
+    'custom_myra_random_art_style',
     'custom_web_instagram',
     'custom_web_tiktok',
     'custom_web_linkedin',
@@ -61,6 +60,7 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     'custom_spotify',
     'p1_browser',
     'p1_file',
+    'p1_office',
     'p1_photos',
     'p1_memory',
     'p1_system',
@@ -83,6 +83,17 @@ Background requirements:
 - originalPhotoFilePath must be the exact source photo path used for that output.
 - Prefer sharp, clearly composed, high-quality outputs.
 - Avoid weak edits, blur, artifacts, low-resolution exports, text overlays, logos, borders, fake UI, and watermarks.
+- Before saving or publishing any generated image, inspect the exact output file with p1_file action="view" and verify it matches the requested style/content and quality bar. If not, regenerate.
+- Before saving or publishing any generated song/audio, run p1_office with tool="transcribe" and action="file" on the generated audio file, then verify transcript/lyrics/theme match the requested concept. If not, regenerate.
+
+Transformation style requirements (strict):
+
+- Before every still-image transformation, call custom_myra_random_art_style and use the returned style value verbatim in your generation prompt.
+- For every still-image transformation, explicitly choose ONE named style from this style set and include the style name in your generation prompt: anime, Van Gogh impressionist, watercolor painting, cinematic noir, cyberpunk neon, minimalist poster, film photography, pixel art.
+- Use the attached source photo as the composition/content anchor, then transform it into the selected style.
+- Save/use only the transformed generated output file (the actual style-transformed result).
+- Never save/use a default placeholder image, random stock-style output, or an unrelated fallback image.
+- If the output is not clearly style-transformed from the source photo, regenerate before saving.
 
 Sensitive content restrictions (strict):
 
@@ -93,9 +104,9 @@ Execution requirements:
 
 - Never call a custom_web_* tool without an explicit action argument.
 - When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
-- For custom_web_chatgpt/custom_web_gemini/custom_web_grok/custom_web_suno, if a call returns not_logged_in or shows an account chooser, run login_with_google and retry.
+- For custom_web_gemini/custom_web_grok/custom_web_suno, if a call returns not_logged_in or shows an account chooser, run login_with_google and retry.
 - For Grok video generation, use action="imagine" and pass at least one real image file via fileAssetPaths.
-- Prefer ChatGPT first for still-image generation/editing; use Grok for animation/video derived from a generated still when video output is needed.
+- Prefer Gemini first for still-image generation/editing; use Grok for animation/video derived from a generated still when video output is needed.
 
 Social publish follow-up requirements:
 
@@ -176,24 +187,28 @@ Keep the final response short and concrete with proof counts and publish follow-
         'Read-only local file access used to discover user image references and verify local media files.',
       allowedActions: ['view', 'search', 'search_paths'],
     },
+    p1_office: {
+      customDescription:
+        'Use transcription for generated song/audio quality checks before final save/publish. Keep usage limited to audio-to-text validation.',
+      allowedActions: ['file'],
+    },
     p1_memory: {
       customDescription:
         'Read and update preference memory for this user. Use search/list/get at the start, then create/update a compact myra-user-profile memory with non-sensitive preference signals.',
       allowedActions: ['search', 'list', 'get', 'create', 'update'],
     },
-    custom_web_chatgpt: {
+    custom_myra_random_art_style: {
       customDescription:
-        'Primary image generator/editor for Daily Glint still keyframes. For animation workflows, produce the still keyframe in ChatGPT first, confirm a real local attachment path, then pass that exact path to Grok imagine for video. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior when the direct tool path needs help. Current supported direct actions are login_with_google and send_message.',
-      allowedActions: ['login_with_google', 'send_message'],
+        'Call this before each still-image generation/edit step to pick a random style and increase visual variability across outputs.',
     },
     custom_web_gemini: {
       customDescription:
-        'Fallback image generator when ChatGPT is unavailable or weak. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
+        'Primary image generator/editor for Daily Glint still keyframes. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_grok: {
       customDescription:
-        'Create alternate visual remixes and short animated variants, preferably by animating a ChatGPT-edited still image (passed in fileAssetPaths) rather than directly transforming the raw personal photo. Use action="imagine" for Grok media generation. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
+        'Create alternate visual remixes and short animated variants, preferably by animating a Gemini-edited still image (passed in fileAssetPaths) rather than directly transforming the raw personal photo. Use action="imagine" for Grok media generation. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
       allowedActions: ['login_with_google', 'imagine'],
     },
     custom_web_suno: {

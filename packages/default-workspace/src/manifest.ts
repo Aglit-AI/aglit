@@ -13,6 +13,7 @@ import { ROOT_AGENT, ROOT_AGENT_ID, ROOT_AGENT_PROFILES } from './agents/root-ag
 import { DEFAULT_WORKSPACE_TASKS } from './tasks/index.js';
 import { CRYPTO_ACCOUNTANT_PROFILES } from './profiles/crypto-accountant-profiles.js';
 import { CRYPTO_ACCOUNTANT_CUSTOM_TOOLS } from './tools/crypto-accountant-tools.js';
+import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools.js';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools.js';
 
 type ResourceWithId = {
@@ -60,7 +61,11 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
       CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
     ],
     tasks: DEFAULT_WORKSPACE_TASKS,
-    customTools: [...ROOT_AGENT_CUSTOM_TOOLS, ...CRYPTO_ACCOUNTANT_CUSTOM_TOOLS],
+    customTools: [
+      ...ROOT_AGENT_CUSTOM_TOOLS,
+      ...CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
+      ...MYRA_CUSTOM_TOOLS,
+    ],
     widgets: [],
     skills: [],
     browserProfiles: dedupeById([
