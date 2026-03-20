@@ -1055,6 +1055,38 @@ export const mobileAppStyles = StyleSheet.create({
   chatLandingPickerRefreshButtonDisabled: {
     opacity: 0.72,
   },
+  chatLandingPickerTabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+  },
+  chatLandingPickerTabButton: {
+    flex: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.25)',
+    backgroundColor: 'rgba(15,23,42,0.72)',
+    paddingVertical: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatLandingPickerTabButtonActive: {
+    borderColor: 'rgba(56,189,248,0.5)',
+    backgroundColor: 'rgba(56,189,248,0.16)',
+  },
+  chatLandingPickerTabButtonText: {
+    color: '#94a3b8',
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: DESKTOP_TITLE_FONT_FAMILY,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 1.1,
+  },
+  chatLandingPickerTabButtonTextActive: {
+    color: '#bae6fd',
+  },
   chatLandingPickerList: {
     maxHeight: 320,
     marginTop: 14,

@@ -7,6 +7,7 @@ type MobileTopBarProps = {
   styles: Record<string, any>;
   badgeTitle: string;
   badgeSubtitle: string;
+  currentComputerName: string | null;
   logoSource: ImageSourcePropType;
   logoUsesWorkspaceIcon: boolean;
   isRestoringSession: boolean;
@@ -20,6 +21,7 @@ export function MobileTopBar({
   styles,
   badgeTitle,
   badgeSubtitle,
+  currentComputerName,
   logoSource,
   logoUsesWorkspaceIcon,
   isRestoringSession,
@@ -28,6 +30,23 @@ export function MobileTopBar({
   onOpenAccount,
   accountAccessibilityLabel,
 }: MobileTopBarProps) {
+  const formatMiddleTruncatedComputerName = (value: string | null): string | null => {
+    const trimmed = value?.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const maxChars = 24;
+    if (trimmed.length <= maxChars) {
+      return trimmed;
+    }
+    const separator = '...';
+    const headCount = Math.ceil((maxChars - separator.length) / 2);
+    const tailCount = Math.floor((maxChars - separator.length) / 2);
+    return `${trimmed.slice(0, headCount)}${separator}${trimmed.slice(trimmed.length - tailCount)}`;
+  };
+
+  const topBarComputerName = formatMiddleTruncatedComputerName(currentComputerName);
+
   return (
     <View style={styles.topBar}>
       <TouchableOpacity
@@ -44,7 +63,7 @@ export function MobileTopBar({
           onPress={onOpenWorkspacePicker}
           activeOpacity={0.88}
           accessibilityRole="button"
-          accessibilityLabel="Select workspace"
+          accessibilityLabel="Select workspace and computer"
         >
           <Image
             source={logoSource}
@@ -56,7 +75,7 @@ export function MobileTopBar({
           />
           <View style={styles.topBarAglitSelectorText}>
             <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
-              {badgeTitle}
+              {topBarComputerName ? `${badgeTitle} * ${topBarComputerName}` : badgeTitle}
             </Text>
             <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
               {badgeSubtitle}

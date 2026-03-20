@@ -18,8 +18,12 @@ export function MobileAppOverlays(props: any) {
     styles,
     chatLandingAglitRefreshing,
     chatLandingPickerSections,
+    chatLandingPickerTab,
     selectedChatLandingAglit,
+    currentComputerName,
+    activeRemoteDeviceId,
     onCloseChatLandingAglitPicker,
+    onChangeChatLandingPickerTab,
     onRefreshChatLandingAglits,
     onSelectChatLandingAglit,
     infoModal,
@@ -67,9 +71,17 @@ export function MobileAppOverlays(props: any) {
         refreshing={chatLandingAglitRefreshing}
         sections={chatLandingPickerSections}
         selectedId={selectedChatLandingAglit.id}
+        tab={chatLandingPickerTab}
+        onTabChange={onChangeChatLandingPickerTab}
+        devices={devicePickerDevices as RemoteDevicePickerEntry[]}
+        remoteDevicesLoading={remoteDevicesLoading}
+        activeDeviceId={activeRemoteDeviceId}
+        linkedDeviceIds={linkedDeviceIds}
+        currentComputerName={currentComputerName}
         onClose={onCloseChatLandingAglitPicker}
         onRefresh={onRefreshChatLandingAglits}
         onSelect={onSelectChatLandingAglit}
+        onSelectDevice={onPressDevice}
       />
       {accountDrawer}
       <MobileInfoModal

@@ -25,6 +25,13 @@ type PickerSection = {
   }>;
 };
 
+type ChatLandingPickerTab = 'workspaces' | 'computers';
+
+type PickerDevice = {
+  deviceId: string;
+  deviceName: string;
+};
+
 type ApprovalItem = {
   sessionId: string;
   agentId: string;
@@ -38,22 +45,45 @@ export function ChatLandingAglitPickerModal({
   refreshing,
   sections,
   selectedId,
+  tab,
+  onTabChange,
+  devices,
+  remoteDevicesLoading,
+  activeDeviceId,
+  linkedDeviceIds,
+  currentComputerName,
   onClose,
   onRefresh,
   onSelect,
+  onSelectDevice,
 }: {
   visible: boolean;
   styles: Record<string, any>;
   refreshing: boolean;
   sections: PickerSection[];
   selectedId: string;
+  tab: ChatLandingPickerTab;
+  onTabChange: (tab: ChatLandingPickerTab) => void;
+  devices: PickerDevice[];
+  remoteDevicesLoading: boolean;
+  activeDeviceId: string | null;
+  linkedDeviceIds: Record<string, boolean>;
+  currentComputerName: string | null;
   onClose: () => void;
   onRefresh: () => void;
   onSelect: (id: string) => void;
+  onSelectDevice: (device: PickerDevice, isLinked: boolean) => void;
 }) {
   if (!visible) {
     return null;
   }
+
+  const isWorkspaceTab = tab === 'workspaces';
+  const tabSubtitle = isWorkspaceTab
+    ? 'Choose a workspace. Chat still opens with its primary assistant.'
+    : currentComputerName
+      ? `Connected to ${currentComputerName}.`
+      : 'Choose a computer for this workspace.';
 
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
@@ -63,27 +93,67 @@ export function ChatLandingAglitPickerModal({
             <View style={styles.chatLandingPickerSheet}>
               <View style={styles.chatLandingPickerHeader}>
                 <View style={styles.chatLandingPickerHeaderText}>
-                  <Text style={styles.chatLandingPickerTitle}>Workspaces</Text>
-                  <Text style={styles.chatLandingPickerSubtitle}>
-                    Choose a workspace. Chat still opens with its primary assistant.
-                  </Text>
+                  <Text style={styles.chatLandingPickerTitle}>Workspace & computer</Text>
+                  <Text style={styles.chatLandingPickerSubtitle}>{tabSubtitle}</Text>
                 </View>
+                {isWorkspaceTab ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.chatLandingPickerRefreshButton,
+                      refreshing && styles.chatLandingPickerRefreshButtonDisabled,
+                    ]}
+                    onPress={onRefresh}
+                    disabled={refreshing}
+                    activeOpacity={0.82}
+                    accessibilityRole="button"
+                    accessibilityLabel="Refresh workspaces"
+                  >
+                    {refreshing ? (
+                      <ActivityIndicator size="small" color="#7dd3fc" />
+                    ) : (
+                      <RefreshCw size={15} color="#7dd3fc" strokeWidth={2.1} />
+                    )}
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <View style={styles.chatLandingPickerTabsRow}>
                 <TouchableOpacity
                   style={[
-                    styles.chatLandingPickerRefreshButton,
-                    refreshing && styles.chatLandingPickerRefreshButtonDisabled,
+                    styles.chatLandingPickerTabButton,
+                    isWorkspaceTab && styles.chatLandingPickerTabButtonActive,
                   ]}
-                  onPress={onRefresh}
-                  disabled={refreshing}
-                  activeOpacity={0.82}
+                  onPress={() => onTabChange('workspaces')}
+                  activeOpacity={0.88}
                   accessibilityRole="button"
-                  accessibilityLabel="Refresh workspaces"
+                  accessibilityLabel="Show workspaces"
                 >
-                  {refreshing ? (
-                    <ActivityIndicator size="small" color="#7dd3fc" />
-                  ) : (
-                    <RefreshCw size={15} color="#7dd3fc" strokeWidth={2.1} />
-                  )}
+                  <Text
+                    style={[
+                      styles.chatLandingPickerTabButtonText,
+                      isWorkspaceTab && styles.chatLandingPickerTabButtonTextActive,
+                    ]}
+                  >
+                    Workspaces
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.chatLandingPickerTabButton,
+                    !isWorkspaceTab && styles.chatLandingPickerTabButtonActive,
+                  ]}
+                  onPress={() => onTabChange('computers')}
+                  activeOpacity={0.88}
+                  accessibilityRole="button"
+                  accessibilityLabel="Show computers"
+                >
+                  <Text
+                    style={[
+                      styles.chatLandingPickerTabButtonText,
+                      !isWorkspaceTab && styles.chatLandingPickerTabButtonTextActive,
+                    ]}
+                  >
+                    Computers
+                  </Text>
                 </TouchableOpacity>
               </View>
               <ScrollView
@@ -91,20 +161,87 @@ export function ChatLandingAglitPickerModal({
                 contentContainerStyle={styles.chatLandingPickerListContent}
                 showsVerticalScrollIndicator={false}
               >
-                {sections.map(section => (
-                  <View key={section.key} style={styles.chatLandingPickerSection}>
-                    <Text style={styles.chatLandingPickerSectionLabel}>{section.label}</Text>
+                {isWorkspaceTab
+                  ? sections.map(section => (
+                      <View key={section.key} style={styles.chatLandingPickerSection}>
+                        <Text style={styles.chatLandingPickerSectionLabel}>{section.label}</Text>
+                        <View style={styles.chatLandingPickerSectionOptions}>
+                          {section.options.map(option => {
+                            const isSelected = option.id === selectedId;
+                            return (
+                              <TouchableOpacity
+                                key={option.id}
+                                style={[
+                                  styles.chatLandingPickerOption,
+                                  isSelected && styles.chatLandingPickerOptionActive,
+                                ]}
+                                onPress={() => onSelect(option.id)}
+                                activeOpacity={0.88}
+                              >
+                                <View
+                                  style={[
+                                    styles.chatLandingPickerOptionBadge,
+                                    isSelected && styles.chatLandingPickerOptionBadgeActive,
+                                  ]}
+                                >
+                                  {option.logoSource ? (
+                                    <Image
+                                      source={option.logoSource}
+                                      style={styles.chatLandingPickerOptionBadgeImage}
+                                      resizeMode="contain"
+                                    />
+                                  ) : (
+                                    <View style={styles.chatLandingPickerOptionBadgeFallback} />
+                                  )}
+                                </View>
+                                <View style={styles.chatLandingPickerOptionText}>
+                                  <Text
+                                    style={styles.chatLandingPickerOptionSubtitle}
+                                    numberOfLines={1}
+                                  >
+                                    {option.title}
+                                  </Text>
+                                  <Text
+                                    style={styles.chatLandingPickerOptionTitle}
+                                    numberOfLines={1}
+                                  >
+                                    {option.subtitle}
+                                  </Text>
+                                </View>
+                                {isSelected ? (
+                                  <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                                ) : null}
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ))
+                  : null}
+                {!isWorkspaceTab ? (
+                  remoteDevicesLoading ? (
+                    <View style={styles.devicePickerEmpty}>
+                      <ActivityIndicator size="small" color="#38bdf8" />
+                      <Text style={styles.devicePickerEmptyText}>Loading devices…</Text>
+                    </View>
+                  ) : devices.length === 0 ? (
+                    <View style={styles.devicePickerEmpty}>
+                      <Text style={styles.devicePickerEmptyText}>No computers available.</Text>
+                    </View>
+                  ) : (
                     <View style={styles.chatLandingPickerSectionOptions}>
-                      {section.options.map(option => {
-                        const isSelected = option.id === selectedId;
+                      {devices.map(device => {
+                        const isSelected = device.deviceId === activeDeviceId;
+                        const isLinked = !!linkedDeviceIds[device.deviceId];
+                        const deviceLabel = device.deviceName?.trim() || 'Computer';
                         return (
                           <TouchableOpacity
-                            key={option.id}
+                            key={device.deviceId}
                             style={[
                               styles.chatLandingPickerOption,
                               isSelected && styles.chatLandingPickerOptionActive,
                             ]}
-                            onPress={() => onSelect(option.id)}
+                            onPress={() => onSelectDevice(device, isLinked)}
                             activeOpacity={0.88}
                           >
                             <View
@@ -113,25 +250,16 @@ export function ChatLandingAglitPickerModal({
                                 isSelected && styles.chatLandingPickerOptionBadgeActive,
                               ]}
                             >
-                              {option.logoSource ? (
-                                <Image
-                                  source={option.logoSource}
-                                  style={styles.chatLandingPickerOptionBadgeImage}
-                                  resizeMode="contain"
-                                />
-                              ) : (
-                                <View style={styles.chatLandingPickerOptionBadgeFallback} />
-                              )}
+                              <Text style={styles.chatLandingPickerOptionBadgeText}>
+                                {deviceLabel.slice(0, 1).toUpperCase()}
+                              </Text>
                             </View>
                             <View style={styles.chatLandingPickerOptionText}>
-                              <Text
-                                style={styles.chatLandingPickerOptionSubtitle}
-                                numberOfLines={1}
-                              >
-                                {option.title}
-                              </Text>
                               <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>
-                                {option.subtitle}
+                                {deviceLabel}
+                              </Text>
+                              <Text style={styles.devicePickerItemSubtitle} numberOfLines={1}>
+                                {isLinked ? 'Connected' : 'Not connected yet'}
                               </Text>
                             </View>
                             {isSelected ? (
@@ -141,8 +269,8 @@ export function ChatLandingAglitPickerModal({
                         );
                       })}
                     </View>
-                  </View>
-                ))}
+                  )
+                ) : null}
               </ScrollView>
             </View>
           </TouchableWithoutFeedback>

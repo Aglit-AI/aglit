@@ -2641,6 +2641,9 @@ function AppContent(): React.JSX.Element {
     DEFAULT_CHAT_LANDING_AGLIT_ID
   );
   const [showChatLandingAglitPicker, setShowChatLandingAglitPicker] = useState(false);
+  const [chatLandingPickerTab, setChatLandingPickerTab] = useState<'workspaces' | 'computers'>(
+    'workspaces'
+  );
   const [chatLandingAglitRefreshing, setChatLandingAglitRefreshing] = useState(false);
   const hasUserSelectedChatLandingAglitRef = useRef(false);
   const refreshingRef = useRef(false);
@@ -7063,6 +7066,7 @@ true;
       return;
     }
     setShowChatLandingAglitPicker(false);
+    setChatLandingPickerTab('workspaces');
   }, [selectedMainSection]);
   const chatLandingPickerSections = useMemo(
     () =>
@@ -7136,6 +7140,12 @@ true;
     },
     [chatLandingAglitOptions]
   );
+  const openWorkspaceComputerPicker = useCallback((tab: 'workspaces' | 'computers') => {
+    setDevicePickerMode('switch');
+    setShowDevicePicker(false);
+    setChatLandingPickerTab(tab);
+    setShowChatLandingAglitPicker(true);
+  }, []);
 
   const handleChatPagePrev = useCallback(() => {
     setChatPage(prev => Math.max(0, prev - 1));
@@ -7483,10 +7493,7 @@ true;
         hasPersistentComputerFooter={hasPersistentComputerFooter}
         currentComputerName={currentComputerName}
         canSwitchComputers={canSwitchComputers}
-        onSwitchComputers={() => {
-          setDevicePickerMode('switch');
-          setShowDevicePicker(true);
-        }}
+        onSwitchComputers={() => openWorkspaceComputerPicker('computers')}
       />
     ) : (
       <MobileHomePage
@@ -7522,10 +7529,7 @@ true;
         hasPersistentComputerFooter={hasPersistentComputerFooter}
         currentComputerName={currentComputerName}
         canSwitchComputers={canSwitchComputers}
-        onSwitchComputers={() => {
-          setDevicePickerMode('switch');
-          setShowDevicePicker(true);
-        }}
+        onSwitchComputers={() => openWorkspaceComputerPicker('computers')}
         connectionLostReason={CONNECTION_LOST}
         deviceSetupRequiredReason={DEVICE_SETUP_REQUIRED}
         desktopUnreachableReason={DESKTOP_UNREACHABLE}
@@ -7541,8 +7545,12 @@ true;
       styles={styles}
       chatLandingAglitRefreshing={chatLandingAglitRefreshing}
       chatLandingPickerSections={chatLandingPickerSections}
+      chatLandingPickerTab={chatLandingPickerTab}
       selectedChatLandingAglit={selectedChatLandingAglit}
+      currentComputerName={currentComputerName}
+      activeRemoteDeviceId={activeRemoteDeviceId}
       onCloseChatLandingAglitPicker={() => setShowChatLandingAglitPicker(false)}
+      onChangeChatLandingPickerTab={setChatLandingPickerTab}
       onRefreshChatLandingAglits={() => {
         void refreshChatLandingAglits();
       }}
@@ -7564,7 +7572,10 @@ true;
       linkedDeviceIds={linkedDeviceIds}
       deletingRemoteDeviceIds={deletingRemoteDeviceIds}
       onCloseDevicePicker={() => setShowDevicePicker(false)}
-      onPressDevice={handleDevicePickerPress}
+      onPressDevice={(device: { deviceId: string; deviceName: string }, isLinked: boolean) => {
+        setShowChatLandingAglitPicker(false);
+        handleDevicePickerPress(device, isLinked);
+      }}
       onDeleteDevice={handleDevicePickerDelete}
       showApprovalDialog={showApprovalDialog}
       pendingApprovals={pendingApprovals}
@@ -7611,9 +7622,10 @@ true;
           windowHeight={windowHeight}
           badgeTitle={chatLandingBadgeTitle}
           badgeSubtitle={chatLandingBadgeSubtitle}
+          currentComputerName={currentComputerName}
           isRestoringSession={isRestoringSession}
           onOpenNav={openNavDrawer}
-          onOpenWorkspacePicker={() => setShowChatLandingAglitPicker(true)}
+          onOpenWorkspacePicker={() => openWorkspaceComputerPicker('workspaces')}
           onOpenAccount={openAccountDrawer}
           accountAccessibilityLabel={t('webApp.appPortal.openAccountSettings')}
           authError={authError}

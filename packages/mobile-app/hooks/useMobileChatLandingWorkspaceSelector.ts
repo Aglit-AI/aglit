@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-const DEFAULT_WORKSPACE_LABEL = 'User (Default)';
+const DEFAULT_WORKSPACE_LABEL = 'User';
 
 const isDefaultScopePlaceholder = (value?: string | null): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
@@ -174,11 +174,10 @@ const getWorkspaceScopeFallback = (workspace: any): string => {
   );
 };
 
-const getPreferredWorkspaceId = (
-  options: readonly any[],
-  defaultWorkspaceId: string
-): string => {
-  return options.find(option => option.id === defaultWorkspaceId)?.id || options[0]?.id || 'default';
+const getPreferredWorkspaceId = (options: readonly any[], defaultWorkspaceId: string): string => {
+  return (
+    options.find(option => option.id === defaultWorkspaceId)?.id || options[0]?.id || 'default'
+  );
 };
 
 export function useMobileChatLandingWorkspaceSelector(props: any) {
