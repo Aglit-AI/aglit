@@ -306,4 +306,17 @@ describe('assistant text detection', () => {
     expect(hasAnyAssistantMessage(messages)).toBe(true);
     expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
   });
+
+  it('treats tool-only assistant messages as a real response', () => {
+    const messages = [
+      { role: 'user', content: 'open chrome' },
+      {
+        role: 'assistant',
+        content: '',
+        tools: [{ toolName: 'p1_browser', arguments: { action: 'navigate' } }],
+      },
+    ];
+    expect(hasAnyAssistantMessage(messages)).toBe(true);
+    expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
+  });
 });
