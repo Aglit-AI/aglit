@@ -6,8 +6,8 @@ import { ChevronLeft, ChevronRight, WifiOff } from 'lucide-react-native';
 import type { TypedTFunction } from '../../i18n';
 import { ChatLandingSuggestionControls } from '../home/ChatLandingSuggestionControls';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
-import { MobileHomeMusicPlayer } from '../home/MobileHomeMusicPlayer';
 import { MobileChatLandingSuggestionRail } from '../home/MobileChatLandingSuggestionRail';
+import { MobileHomeMusicPlayer } from '../home/MobileHomeMusicPlayer';
 import type {
   MobileChatLandingMusicPreview,
   MobileChatLandingSuggestionItem,
@@ -59,6 +59,10 @@ type MobileNewChatPageProps = {
   connectionLostReason: string;
   deviceSetupRequiredReason: string;
   desktopUnreachableReason: string;
+  hasPersistentComputerFooter: boolean;
+  currentComputerName: string | null;
+  canSwitchComputers: boolean;
+  onSwitchComputers: () => void;
 };
 
 export function MobileNewChatPage({
@@ -102,6 +106,10 @@ export function MobileNewChatPage({
   connectionLostReason,
   deviceSetupRequiredReason,
   desktopUnreachableReason,
+  hasPersistentComputerFooter,
+  currentComputerName,
+  canSwitchComputers,
+  onSwitchComputers,
 }: MobileNewChatPageProps) {
   const showDesktopStatusBanner =
     statusReason === connectionLostReason ||
@@ -231,6 +239,27 @@ export function MobileNewChatPage({
               </>
             ) : null}
           </>
+        ) : null}
+
+        {hasPersistentComputerFooter ? (
+          <View style={styles.homeSelectedComputerFooterContainer}>
+            <View style={styles.homeSelectedComputerRow}>
+              {currentComputerName ? (
+                <View style={styles.homeSelectedComputerMeta}>
+                  <Text style={styles.homeSelectedComputerLabel} numberOfLines={1}>
+                    {t('mobileApp.computer.selected', { name: currentComputerName })}
+                  </Text>
+                </View>
+              ) : null}
+              {canSwitchComputers ? (
+                <TouchableOpacity onPress={onSwitchComputers}>
+                  <Text style={styles.homeSelectedComputerSwitchLink}>
+                    {t('mobileApp.computer.tapToSwitch')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
         ) : null}
       </View>
     </View>

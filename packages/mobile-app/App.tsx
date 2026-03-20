@@ -7469,6 +7469,13 @@ true;
         connectionLostReason={CONNECTION_LOST}
         deviceSetupRequiredReason={DEVICE_SETUP_REQUIRED}
         desktopUnreachableReason={DESKTOP_UNREACHABLE}
+        hasPersistentComputerFooter={hasPersistentComputerFooter}
+        currentComputerName={currentComputerName}
+        canSwitchComputers={canSwitchComputers}
+        onSwitchComputers={() => {
+          setDevicePickerMode('switch');
+          setShowDevicePicker(true);
+        }}
       />
     ) : (
       <MobileHomePage
