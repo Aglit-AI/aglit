@@ -1,5 +1,7 @@
 import React from 'react';
 
+import { Wrench } from 'lucide-react';
+
 import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
 import { ToolPillIcon } from './ToolPillIcon';
 
@@ -19,9 +21,13 @@ export const ToolIcon: React.FC<ToolIconProps> = ({
   if (presentation?.glyph) {
     return <>{presentation.glyph}</>;
   }
+
+  const fallbackIcon = fallback ?? (
+    <Wrench className="h-3.5 w-3.5 shrink-0 text-white" aria-hidden="true" />
+  );
   const iconSrc = src ?? presentation?.icon ?? null;
-  if (!iconSrc && !fallback) {
-    return null;
+  if (!iconSrc) {
+    return <>{fallbackIcon}</>;
   }
-  return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallback} />;
+  return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
 };

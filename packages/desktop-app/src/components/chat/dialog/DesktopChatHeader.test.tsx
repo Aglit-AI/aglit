@@ -253,4 +253,48 @@ describe('DesktopChatHeader', () => {
 
     await cleanup();
   });
+
+  it('shows Report Issue in the agent menu and calls the callback', async () => {
+    providerSettingsState.developerModeEnabled = true;
+    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
+    const onReportIssue = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        loadPublishAgent={loadPublishAgent}
+        sessionId="session-1"
+        onReportIssue={onReportIssue}
+      />
+    );
+
+    const menuButton = host.querySelector('button[aria-label="Open agent menu"]');
+    expect(menuButton).not.toBeNull();
+    if (menuButton) {
+      await act(async () => {
+        menuButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+    }
+
+    const reportIssueButton = Array.from(document.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('Report Issue')
+    );
+    expect(reportIssueButton).not.toBeNull();
+    if (reportIssueButton) {
+      await act(async () => {
+        reportIssueButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+    }
+
+    expect(onReportIssue).toHaveBeenCalledTimes(1);
+
+    await cleanup();
+  });
 });

@@ -4,6 +4,7 @@ import {
   Bot,
   Brain,
   BrainCircuit,
+  Bug,
   Maximize2,
   Monitor,
   MoreHorizontal,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 
 import { useTypedTranslation } from '../../../i18n';
-import { useAgentStore, type Agent as LocalAgent } from '../../../stores/agentStore';
+import { type Agent as LocalAgent, useAgentStore } from '../../../stores/agentStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import type { ApiAgent } from '../../../types/api';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
@@ -56,6 +57,7 @@ type DesktopChatHeaderBarProps = {
   onToggleReadActionsAutoApprove?: () => void;
   onOpenPermissionsDialog?: () => void;
   onOpenIntelligenceDialog?: () => void;
+  onReportIssue?: () => void;
 };
 
 const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
@@ -85,6 +87,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onToggleReadActionsAutoApprove,
   onOpenPermissionsDialog,
   onOpenIntelligenceDialog,
+  onReportIssue,
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -133,7 +136,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const showAgentMenu =
     typeof onToggleReadActionsAutoApprove === 'function' ||
     typeof onOpenPermissionsDialog === 'function' ||
-    typeof onOpenIntelligenceDialog === 'function';
+    typeof onOpenIntelligenceDialog === 'function' ||
+    typeof onReportIssue === 'function';
   const autopilotFlareClass = isWindowed && !autopilotEnabled ? 'autopilot-attention-flare' : '';
   const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
     autopilotEnabled
@@ -504,6 +508,17 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                   }}
                 />
               ) : null}
+              {typeof onReportIssue === 'function' ? (
+                <LauncherMenuItem
+                  icon={<Bug className="h-[11px] w-[11px]" />}
+                  label="Report Issue"
+                  subtitle="Open Lucas with a debugging brief"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onReportIssue();
+                  }}
+                />
+              ) : null}
             </div>
           </div>
         </AnchoredLauncherMenu>
@@ -521,6 +536,8 @@ type DesktopChatHeaderProps = Omit<
   sessionId?: string | null;
   /** External handler for opening settings - allows opening before session exists */
   onOpenSettings?: () => void;
+  /** External handler for starting an issue-report chat with Lucas */
+  onReportIssue?: () => void;
 };
 
 export function DesktopChatHeader({
@@ -538,6 +555,7 @@ export function DesktopChatHeader({
   docsBaseUrl,
   sessionId,
   onOpenSettings: externalOpenSettings,
+  onReportIssue,
   onOpenComputer,
   computerDisabled,
   onOpenTerminal,
@@ -656,6 +674,7 @@ export function DesktopChatHeader({
         onToggleReadActionsAutoApprove={handleToggleReadApprovals}
         onOpenPermissionsDialog={() => setActiveAgentDialog('security')}
         onOpenIntelligenceDialog={() => setActiveAgentDialog('intelligence')}
+        onReportIssue={onReportIssue}
       />
 
       <ChatPublishDialog

@@ -241,4 +241,48 @@ describe('CustomTool describe ranking', () => {
       })
     );
   });
+
+  it('omits intermediate text when compacting asset-ready image edit results', async () => {
+    const attachmentPath = '/tmp/chatgpt-edited-image.png';
+    const mockLocalToolsProviderService = {
+      getCustomTools: jest.fn().mockResolvedValue([]),
+      getCustomTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_chatgpt',
+        tool: { name: 'ChatGPT' },
+      }),
+      executeTool: jest.fn().mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              success: true,
+              response: 'Here is an intermediate preview while I finish the edit.'.repeat(400),
+              attachments: [attachmentPath],
+              downloadedImagePath: attachmentPath,
+            }),
+          },
+        ],
+        isError: false,
+      }),
+    };
+    const tool = new CustomTool(mockLocalToolsProviderService as any, mockMetricsService as any);
+
+    const result = await tool.execute({
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_chatgpt',
+      payload: { action: 'send_message' },
+    });
+    const payload = parseFirstResult(result);
+
+    expect(payload.resultTruncated).toBe(true);
+    expect(payload.assets).toEqual([attachmentPath]);
+    expect(payload.result).toEqual(
+      expect.objectContaining({
+        attachments: [attachmentPath],
+        assets: [attachmentPath],
+        downloadedImagePath: attachmentPath,
+      })
+    );
+    expect(payload.result.response).toBeUndefined();
+  });
 });

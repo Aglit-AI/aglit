@@ -40,7 +40,7 @@ describe('PhotosTool permission recovery', () => {
       });
 
     await (tool as any).maybeRequestPhotosPermissionOnFailure({
-      action: 'get_random_photos_thumbnails',
+      action: 'get_random_photos',
       result,
     });
 
@@ -58,7 +58,7 @@ describe('PhotosTool permission recovery', () => {
     const requestSpy = jest.spyOn(PermissionManager, 'requestPhotosLibraryPermission');
 
     await (tool as any).maybeRequestPhotosPermissionOnFailure({
-      action: 'get_random_photos_thumbnails',
+      action: 'get_random_photos',
       result,
     });
 

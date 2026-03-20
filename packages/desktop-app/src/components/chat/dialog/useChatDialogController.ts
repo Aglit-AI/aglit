@@ -4869,6 +4869,72 @@ export function useChatDialogController({
     }
   }, []);
 
+  const appendMessageToSessionEvents = useCallback(
+    (targetSessionId: string, message: SessionMessage): string => {
+      if (!targetSessionId) {
+        return ensureClientMessageId(message);
+      }
+
+      const timestamp = ensureDate(message.timestamp);
+      const nextMessage: SessionMessage = {
+        ...message,
+        timestamp,
+      };
+      const clientMessageId = ensureClientMessageId(nextMessage);
+      const nextSignature = buildMessageSignature(nextMessage);
+      const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
+      const alreadyInEvents = existingEvents.some(event => {
+        if (event.kind !== 'message') {
+          return false;
+        }
+        const existingClientMessageId = (event.message as any)[CLIENT_MESSAGE_ID_KEY];
+        if (
+          typeof existingClientMessageId === 'string' &&
+          existingClientMessageId.length > 0 &&
+          existingClientMessageId === clientMessageId
+        ) {
+          return true;
+        }
+        return buildMessageSignature(event.message) === nextSignature;
+      });
+      if (alreadyInEvents) {
+        return clientMessageId;
+      }
+      const nextEvent: SessionEvent = {
+        kind: 'message',
+        timestamp,
+        message: nextMessage,
+      };
+      sessionEventsRef.current[targetSessionId] = insertSessionEventByTimestamp(
+        existingEvents,
+        nextEvent
+      );
+      return clientMessageId;
+    },
+    []
+  );
+
+  const removeMessageFromSessionEvents = useCallback(
+    (targetSessionId: string, clientMessageId: string | null | undefined) => {
+      if (!targetSessionId || !clientMessageId) {
+        return;
+      }
+      const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
+      const filteredEvents = existingEvents.filter(event => {
+        if (event.kind !== 'message') {
+          return true;
+        }
+        const existingClientMessageId = (event.message as any)[CLIENT_MESSAGE_ID_KEY];
+        return existingClientMessageId !== clientMessageId;
+      });
+      if (filteredEvents.length === existingEvents.length) {
+        return;
+      }
+      sessionEventsRef.current[targetSessionId] = filteredEvents;
+    },
+    []
+  );
+
   // NOTE: consumePendingClientMessage was removed because it caused a race condition on mobile.
   // See the comment in processStreamEvent for details.
   // Pending messages are now only consumed by appendPendingMessages during hydration.
@@ -4991,7 +5057,12 @@ export function useChatDialogController({
 
       // Pending approvals are recovered from tool execution records.
 
-      processedEventCursorsRef.current[normalized.id] = 0;
+      // Align processed cursor to the live session event cursor so hydration snapshots
+      // do not replay historical events (which can re-open stale approval dialogs).
+      processedEventCursorsRef.current[normalized.id] = Math.max(
+        0,
+        Math.trunc(sessionEventsManager.getEventCursor(normalized.id))
+      );
       delete liveProcessedEventBufferRef.current[normalized.id];
       delete lastLiveEventSignatureRef.current[normalized.id];
       applySnapshotsToLiveStreamStore(normalized.id, normalized.agentId, normalizedSnapshots, {
@@ -9451,7 +9522,7 @@ export function useChatDialogController({
         },
         status: 'queued',
       };
-      const clientMessageId = ensureClientMessageId(queuedMessage);
+      const clientMessageId = appendMessageToSessionEvents(activeSessionId, queuedMessage);
       // Ensure the cross-window store has enough context so the optimistic message renders immediately.
       // Without this, appendMessage() may create a minimal conversation that loses to currentSession in
       // ChatDialog's sessionForTimeline selection, causing a visible delay until SSE catches up.
@@ -9552,6 +9623,7 @@ export function useChatDialogController({
       } catch (error) {
         console.error('❌ [ChatDialog] Failed to queue message:', error);
         showError('Failed to queue message. Please try again.');
+        removeMessageFromSessionEvents(activeSessionId, clientMessageId);
         const existingConversation = storeState.getConversation(activeSessionId);
         if (existingConversation?.messages) {
           const filteredMessages = existingConversation.messages.filter(
@@ -9587,67 +9659,72 @@ export function useChatDialogController({
       resolvedApiAgent,
       setCurrentSession,
       showError,
+      appendMessageToSessionEvents,
       markSessionActive,
+      removeMessageFromSessionEvents,
       updateAwaitingUserMessageState,
       updateLocalSessionContext,
     ]
   );
 
-  const appendQueuedMessageLocally = useCallback((text: string, targetSessionId: string | null) => {
-    const trimmed = text.trim();
-    if (!trimmed || !targetSessionId) {
-      return;
-    }
-
-    const now = Date.now();
-    const lastQueued = lastQueuedMessageRef.current[targetSessionId];
-    if (
-      lastQueued &&
-      lastQueued.message === trimmed &&
-      now - lastQueued.timestamp < QUEUED_MESSAGE_DEDUPE_WINDOW_MS
-    ) {
-      return;
-    }
-
-    const storeState = useSessionConversationStore.getState();
-    const conversation = storeState.getConversation(targetSessionId);
-    if (hasRecentQueuedUserMessage(conversation, trimmed, now)) {
-      return;
-    }
-    const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
-    if (
-      lastMessage?.role === 'user' &&
-      typeof lastMessage.content === 'string' &&
-      lastMessage.content.trim() === trimmed
-    ) {
-      const lastTimestamp = new Date(lastMessage.timestamp).getTime();
-      if (Number.isFinite(lastTimestamp) && now - lastTimestamp < 1500) {
+  const appendQueuedMessageLocally = useCallback(
+    (text: string, targetSessionId: string | null) => {
+      const trimmed = text.trim();
+      if (!trimmed || !targetSessionId) {
         return;
       }
-    }
 
-    const queuedMessage: SessionMessage = {
-      role: 'user',
-      content: trimmed,
-      timestamp: new Date(),
-      metadata: {
-        source: 'queued_user_message',
-      },
-      status: 'queued',
-    };
-    const clientMessageId = ensureClientMessageId(queuedMessage);
-    storeState.appendMessage(targetSessionId, queuedMessage);
-    pendingClientMessagesRef.current[targetSessionId] = [
-      ...(pendingClientMessagesRef.current[targetSessionId] ?? []),
-      queuedMessage,
-    ];
-    queuedMessageStartRef.current[targetSessionId] = performance.now();
-    lastQueuedMessageRef.current[targetSessionId] = {
-      message: trimmed,
-      timestamp: now,
-    };
-    storeState.markMessageAsSent(targetSessionId, clientMessageId);
-  }, []);
+      const now = Date.now();
+      const lastQueued = lastQueuedMessageRef.current[targetSessionId];
+      if (
+        lastQueued &&
+        lastQueued.message === trimmed &&
+        now - lastQueued.timestamp < QUEUED_MESSAGE_DEDUPE_WINDOW_MS
+      ) {
+        return;
+      }
+
+      const storeState = useSessionConversationStore.getState();
+      const conversation = storeState.getConversation(targetSessionId);
+      if (hasRecentQueuedUserMessage(conversation, trimmed, now)) {
+        return;
+      }
+      const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
+      if (
+        lastMessage?.role === 'user' &&
+        typeof lastMessage.content === 'string' &&
+        lastMessage.content.trim() === trimmed
+      ) {
+        const lastTimestamp = new Date(lastMessage.timestamp).getTime();
+        if (Number.isFinite(lastTimestamp) && now - lastTimestamp < 1500) {
+          return;
+        }
+      }
+
+      const queuedMessage: SessionMessage = {
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date(),
+        metadata: {
+          source: 'queued_user_message',
+        },
+        status: 'queued',
+      };
+      const clientMessageId = appendMessageToSessionEvents(targetSessionId, queuedMessage);
+      storeState.appendMessage(targetSessionId, queuedMessage);
+      pendingClientMessagesRef.current[targetSessionId] = [
+        ...(pendingClientMessagesRef.current[targetSessionId] ?? []),
+        queuedMessage,
+      ];
+      queuedMessageStartRef.current[targetSessionId] = performance.now();
+      lastQueuedMessageRef.current[targetSessionId] = {
+        message: trimmed,
+        timestamp: now,
+      };
+      storeState.markMessageAsSent(targetSessionId, clientMessageId);
+    },
+    [appendMessageToSessionEvents]
+  );
 
   // No reconnection logic needed - SSE events flow automatically
   // Backend broadcasts all events to all connected clients

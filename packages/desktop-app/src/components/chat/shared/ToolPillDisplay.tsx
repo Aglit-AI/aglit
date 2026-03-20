@@ -1,20 +1,55 @@
 import React from 'react';
 
 import { ExecuteToolsBatchIcons } from './ExecuteToolsBatchIcons';
+import { ToolIcon } from './ToolIcon';
+import { sanitizeToolPillIconSrc } from './ToolPillIcon';
+import { ToolTitle } from './ToolTitle';
 import {
-  useToolPillStoreModel,
   type ToolPillStoreModel,
   type UseToolPillStoreModelParams,
+  useToolPillStoreModel,
 } from './toolPillStoreSelectors';
-import { ToolIcon } from './ToolIcon';
-import { ToolTitle } from './ToolTitle';
+
+const TOOL_ICON_DEBUG_SESSION_ID = 'ae1becf4-bad7-471f-8fbb-2e02faebffd9';
+
+const toRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 
 type ToolPillDisplayBaseProps = {
   model: ToolPillStoreModel;
   maxLabelLength?: number;
 };
 
-const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({ model, maxLabelLength = 32 }) => {
+const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
+  model,
+  maxLabelLength = 32,
+}) => {
+  const primaryMetadata = toRecord(model.primaryTool.metadata);
+  const sessionIdCandidate =
+    typeof primaryMetadata?.sessionId === 'string' ? primaryMetadata.sessionId.trim() : '';
+  const normalizedToolName = String(
+    model.primaryTool.toolId || model.primaryTool.toolName || ''
+  ).toLowerCase();
+  const isPhotosTool = normalizedToolName.includes('p1_photos');
+  if (sessionIdCandidate === TOOL_ICON_DEBUG_SESSION_ID && isPhotosTool) {
+    // eslint-disable-next-line no-console
+    console.warn('[ToolIconDebug] ToolPillDisplay render snapshot', {
+      sessionId: sessionIdCandidate,
+      toolExecutionId: model.primaryTool.id,
+      toolName: model.primaryTool.toolName,
+      toolId: model.primaryTool.toolId,
+      presentationIcon: model.presentation.icon,
+      sanitizedIcon: sanitizeToolPillIconSrc(model.presentation.icon),
+      hasGlyph: Boolean(model.presentation.glyph),
+      label: model.presentation.label,
+      displayName: model.presentation.displayName,
+      operationLabel: model.presentation.operationLabel,
+      isExecuteToolsGroup: model.isExecuteToolsGroup,
+    });
+  }
+
   return (
     <>
       {model.isExecuteToolsGroup ? (

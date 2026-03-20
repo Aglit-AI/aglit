@@ -2,7 +2,11 @@ import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { createToolPresentation, deriveToolIcon, getToolSchema } from '@aglit-ai/types';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
-import { getTodoActionFromToolIdentifier, normalizeTodoAction, todoActionLabel } from './todoActions';
+import {
+  getTodoActionFromToolIdentifier,
+  normalizeTodoAction,
+  todoActionLabel,
+} from './todoActions';
 
 export const isTodoToolName = (toolName?: string | null): boolean => {
   const normalized = normalizeToolIdentifier(toolName);
@@ -48,10 +52,7 @@ const formatOperationLabel = (operation: string): string => {
   if (normalizedOperation === 'get_recent_photos') {
     return 'View Recent Photos';
   }
-  if (
-    normalizedOperation === 'get_random_photos_thumbnails' ||
-    normalizedOperation === 'get_random_photos'
-  ) {
+  if (normalizedOperation === 'get_random_photos') {
     return 'View Random Photos';
   }
   if (normalizedOperation === 'get_home_background_history') {
@@ -106,6 +107,43 @@ const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+
+const TOOL_ICON_DEBUG_SESSION_ID = 'ae1becf4-bad7-471f-8fbb-2e02faebffd9';
+
+const pickSessionIdForToolIconDebug = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const executionMetadata = toRecord(execution.metadata);
+  const executionResult = toRecord(execution.result);
+  const executionResultMetadata = toRecord(executionResult?.metadata);
+  const executionResultMeta = toRecord(executionResult?._meta);
+  const pendingMetadata = toRecord(pendingApproval?.tool?.metadata);
+  const candidates: unknown[] = [
+    executionMetadata?.sessionId,
+    executionResultMetadata?.sessionId,
+    executionResultMeta?.sessionId,
+    pendingApproval?.sessionId,
+    pendingMetadata?.sessionId,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return null;
+};
+
+const isPhotosToolNameForDebug = (value: unknown): boolean => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return false;
+  }
+  const normalized = normalizeToolIdentifier(value);
+  if (!normalized) {
+    return false;
+  }
+  return normalized === 'p1_photos' || normalized.startsWith('p1_photos_');
+};
 
 const resolveCustomToolDisplayName = (
   execution: ToolExecutionRecord | null | undefined,
@@ -231,6 +269,12 @@ export const resolveToolAppIcon = (
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
   const resolvedToolId = resolveExecutionToolId(execution, pendingApproval);
+  const debugSessionId = pickSessionIdForToolIconDebug(execution, pendingApproval);
+  const shouldDebug =
+    debugSessionId === TOOL_ICON_DEBUG_SESSION_ID &&
+    (isPhotosToolNameForDebug(resolvedToolId) ||
+      isPhotosToolNameForDebug(execution.toolName) ||
+      isPhotosToolNameForDebug(pendingApproval?.tool?.name));
   const args = toRecord(execution.arguments);
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
   const normalizedExecutionToolName = normalizeToolIdentifier(execution.toolName);
@@ -241,15 +285,65 @@ export const resolveToolAppIcon = (
   const isSystemActionContext =
     resolvedToolId === 'p1_system' || resolvedToolId === 'p1_system_update_home_background';
   if (isSystemActionContext && isUpdateHomeBackgroundAction) {
-    return '/logo-icon.png';
+    return '/logo.png';
   }
   if (shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName)) {
     return null;
   }
 
+  const executionMetadata = toRecord(execution.metadata);
+  const executionResult = toRecord(execution.result);
+  const executionResultMetadata = toRecord(executionResult?.metadata);
+  const executionResultMeta = toRecord(executionResult?._meta);
+  const executionResultMetaResult = toRecord(executionResultMeta?.result);
+  const pendingToolMetadata = toRecord(pendingApproval?.tool?.metadata);
+  const responseAppIconCandidates: Array<{ source: string; value: unknown }> = [
+    { source: 'execution.metadata.appIcon', value: executionMetadata?.appIcon },
+    { source: 'execution.result.metadata.appIcon', value: executionResultMetadata?.appIcon },
+    { source: 'execution.result._meta.appIcon', value: executionResultMeta?.appIcon },
+    { source: 'execution.result._meta.result.appIcon', value: executionResultMetaResult?.appIcon },
+    { source: 'pendingApproval.appIcon', value: pendingApproval?.appIcon },
+    { source: 'pendingApproval.tool.metadata.appIcon', value: pendingToolMetadata?.appIcon },
+  ];
+  for (const candidate of responseAppIconCandidates) {
+    if (typeof candidate.value === 'string' && candidate.value.trim().length > 0) {
+      const selected = candidate.value.trim();
+      if (shouldDebug) {
+        // eslint-disable-next-line no-console
+        console.warn('[ToolIconDebug] resolveToolAppIcon selected response icon', {
+          sessionId: debugSessionId,
+          executionId: execution.id,
+          toolName: execution.toolName,
+          resolvedToolId,
+          action,
+          selectedSource: candidate.source,
+          selected,
+          candidates: responseAppIconCandidates.map(entry => ({
+            source: entry.source,
+            value: typeof entry.value === 'string' ? entry.value : null,
+          })),
+        });
+      }
+      return selected;
+    }
+  }
+
   const presentation = resolveExecutionPresentation(execution, pendingApproval);
   if (presentation?.appIcon && presentation.appIcon.trim().length > 0) {
-    return presentation.appIcon.trim();
+    const selected = presentation.appIcon.trim();
+    if (shouldDebug) {
+      // eslint-disable-next-line no-console
+      console.warn('[ToolIconDebug] resolveToolAppIcon selected presentation icon', {
+        sessionId: debugSessionId,
+        executionId: execution.id,
+        toolName: execution.toolName,
+        resolvedToolId,
+        action,
+        selectedSource: 'presentation.appIcon',
+        selected,
+      });
+    }
+    return selected;
   }
 
   const schema = getToolSchema(resolvedToolId);
@@ -259,10 +353,36 @@ export const resolveToolAppIcon = (
     typeof schemaRecord.appIcon === 'string' &&
     schemaRecord.appIcon.trim().length > 0
   ) {
-    return schemaRecord.appIcon.trim();
+    const selected = schemaRecord.appIcon.trim();
+    if (shouldDebug) {
+      // eslint-disable-next-line no-console
+      console.warn('[ToolIconDebug] resolveToolAppIcon selected schema icon', {
+        sessionId: debugSessionId,
+        executionId: execution.id,
+        toolName: execution.toolName,
+        resolvedToolId,
+        action,
+        selectedSource: 'schema.appIcon',
+        selected,
+      });
+    }
+    return selected;
   }
 
-  return deriveToolIcon(resolvedToolId || execution.toolName);
+  const selected = deriveToolIcon(resolvedToolId || execution.toolName);
+  if (shouldDebug) {
+    // eslint-disable-next-line no-console
+    console.warn('[ToolIconDebug] resolveToolAppIcon selected derived icon', {
+      sessionId: debugSessionId,
+      executionId: execution.id,
+      toolName: execution.toolName,
+      resolvedToolId,
+      action,
+      selectedSource: 'deriveToolIcon',
+      selected,
+    });
+  }
+  return selected;
 };
 
 export const resolveToolDisplayName = (
@@ -272,7 +392,10 @@ export const resolveToolDisplayName = (
   const customToolName = resolveCustomToolDisplayName(execution, pendingApproval);
   const presentation = resolveExecutionPresentation(execution, pendingApproval);
 
-  const presentationDisplayName = normalizeDisplayName(presentation?.displayName ?? null, customToolName);
+  const presentationDisplayName = normalizeDisplayName(
+    presentation?.displayName ?? null,
+    customToolName
+  );
   if (presentationDisplayName) {
     return presentationDisplayName;
   }

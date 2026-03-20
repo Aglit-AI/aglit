@@ -22,7 +22,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Brain, BrainCircuit, MoreHorizontal, Settings, Shield, X } from 'lucide-react';
+import { Brain, BrainCircuit, Bug, MoreHorizontal, Settings, Shield, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { chatAPI } from '../../../api/chat-api';
@@ -66,6 +66,11 @@ import {
 import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { getAssetPath } from '../../../utils/assets';
+import {
+  getChatLaunchError,
+  getChatLaunchSessionId,
+  resolveLatestChatSessionId,
+} from '../../../utils/chatLaunchResult';
 import {
   ENABLE_QUEUE_BUTTON_DEBUG_LOGS,
   ENABLE_SESSION_DEBUG_LOGS,
@@ -144,6 +149,7 @@ import { ProviderReloginDialog } from './ProviderReloginDialog';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatDialogProps } from './types';
+import { ROOT_AGENT_ID } from './types';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
 import { useAvatarOverlay } from './useAvatarOverlay';
 import type { AttachmentPayload } from './useChatDialogController';
@@ -5701,6 +5707,91 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [handleExamplePhraseClick]
   );
 
+  const buildLucasIssueReportPrompt = useCallback(() => {
+    const sourceSessionId = currentSession?.id ?? sessionIdForStreams ?? sessionId ?? 'unknown';
+    const sourceAgentName = resolvedAgentName || agent?.name || agentId;
+    return [
+      'Please triage and fix a custom tool/agent issue I just hit.',
+      '',
+      'Issue context:',
+      `- Source agent: ${sourceAgentName}`,
+      `- Source agentId: ${agentId}`,
+      `- Source sessionId: ${sourceSessionId}`,
+      '',
+      'Action requested:',
+      '- Ask me focused follow-up questions to reproduce.',
+      '- Identify likely root cause and impacted tool/agent code.',
+      '- Propose and implement a concrete fix plan.',
+    ].join('\n');
+  }, [agent?.name, agentId, currentSession?.id, resolvedAgentName, sessionId, sessionIdForStreams]);
+
+  const handleReportIssue = useCallback(async () => {
+    const lucasAgentId = ROOT_AGENT_ID;
+    const reportPrompt = buildLucasIssueReportPrompt();
+
+    try {
+      const initResult = await chatAPI.initSession({
+        agentId: lucasAgentId,
+        userInitiated: true,
+        focus: false,
+      });
+      const lucasSessionId =
+        getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(lucasAgentId));
+      if (!lucasSessionId) {
+        throw new Error(getChatLaunchError(initResult, 'Failed to initialize Lucas chat'));
+      }
+
+      const electronAPI = (
+        window as unknown as {
+          electronAPI?: {
+            avatarMode?: {
+              enable?: (
+                agentId: string,
+                sessionId: string | null,
+                mode: 'text' | 'voice',
+                options?: {
+                  agentName?: string;
+                  skipMinimize?: boolean;
+                  skipIntroPhrase?: boolean;
+                  summonMessage?: string;
+                }
+              ) => Promise<{ success: boolean; error?: string }>;
+            };
+          };
+        }
+      ).electronAPI;
+
+      if (electronAPI?.avatarMode?.enable) {
+        const overlayResult = await electronAPI.avatarMode.enable(
+          lucasAgentId,
+          lucasSessionId,
+          'text',
+          {
+            agentName: 'Lucas',
+            skipMinimize: true,
+            skipIntroPhrase: true,
+            summonMessage: reportPrompt,
+          }
+        );
+        if (overlayResult?.success) {
+          setCurrentView('chat');
+          return;
+        }
+      }
+
+      const sendResult = await chatAPI.sendMessage(reportPrompt, lucasAgentId, lucasSessionId);
+      if (!sendResult?.success) {
+        throw new Error(sendResult?.error || 'Failed to send issue report to Lucas');
+      }
+
+      setCurrentView('chat');
+      showInfo('Started a Lucas issue-report chat.', 5000);
+    } catch (error) {
+      console.error('[ChatDialog] Failed to start Lucas issue-report chat:', error);
+      showError('Failed to start a Lucas issue-report chat.');
+    }
+  }, [buildLucasIssueReportPrompt, setCurrentView, showError, showInfo]);
+
   const handleAgentClick = useCallback(() => {
     setCurrentView('agents');
     if (agent?.id) {
@@ -6138,6 +6229,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
           onOpenSettings={handleOpenSettings}
+          onReportIssue={handleReportIssue}
           onOpenComputer={isPublicLayout ? handleOpenComputer : undefined}
           computerDisabled={!desktopStream && !allowSessionActions}
           onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
@@ -7084,8 +7176,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     return (
-      [...visualCandidates].sort((a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a))[0] ??
-      selectedStream
+      [...visualCandidates].sort(
+        (a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a)
+      )[0] ?? selectedStream
     );
   }, [
     activeStreamId,
@@ -7457,6 +7550,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       onClick={() => {
                         setOverlayAgentMenuOpen(false);
                         setOverlayAgentSettingsDialog('intelligence');
+                      }}
+                    />
+                    <LauncherMenuItem
+                      icon={<Bug className="h-[11px] w-[11px]" />}
+                      label="Report Issue"
+                      subtitle="Open Lucas with a debugging brief"
+                      onClick={() => {
+                        setOverlayAgentMenuOpen(false);
+                        void handleReportIssue();
                       }}
                     />
                   </div>

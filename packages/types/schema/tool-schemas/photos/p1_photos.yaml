@@ -16,7 +16,6 @@ p1_photos:
           - add_to_album
           - get_recent_photos
           - get_random_photos
-          - get_random_photos_thumbnails
           - search
           - search_photos
           - get_photo_info
@@ -38,9 +37,6 @@ p1_photos:
             - darwin
             - win32
           get_random_photos:
-            - darwin
-            - win32
-          get_random_photos_thumbnails:
             - darwin
             - win32
           search:
@@ -117,18 +113,6 @@ p1_photos:
               resolvedToolId: p1_photos
               appId: Microsoft.Windows.Photos
           get_random_photos:
-            darwin:
-              displayName: Photos
-              actionLabel: View Random Photos
-              resolvedToolId: p1_photos
-              appId: com.apple.Photos
-              desktopAppleBundleId: com.apple.Photos
-            win32:
-              displayName: Photos
-              actionLabel: View Random Photos
-              resolvedToolId: p1_photos
-              appId: Microsoft.Windows.Photos
-          get_random_photos_thumbnails:
             darwin:
               displayName: Photos
               actionLabel: View Random Photos

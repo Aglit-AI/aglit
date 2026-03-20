@@ -4200,13 +4200,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId: string,
     agentId?: string,
     windowId?: string,
-    toolName?: string
+    toolName?: string,
+    tabId?: string | number
   ): Promise<void> {
     if (this.isDesktopAutomationSession(sessionId, agentId, windowId)) {
       return;
     }
     if (this.isExtensionAutomationSession(sessionId, agentId, windowId)) {
-      await this.captureExtensionLiveFrame(sessionId, agentId, windowId, toolName);
+      await this.captureExtensionLiveFrame(sessionId, agentId, windowId, toolName, tabId);
       return;
     }
     await this.capturePlaywrightLiveFrame(sessionId, agentId, windowId, toolName);
@@ -4216,32 +4217,47 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId: string,
     agentId?: string,
     windowId?: string,
-    toolName?: string
+    toolName?: string,
+    tabId?: string | number
   ): Promise<void> {
-    await this.captureExtensionLiveFrame(sessionId, agentId, windowId, toolName);
+    await this.captureExtensionLiveFrame(sessionId, agentId, windowId, toolName, tabId);
   }
 
   private async captureExtensionLiveFrame(
     sessionId: string,
     agentId?: string,
     windowId?: string,
-    toolName?: string
+    toolName?: string,
+    tabId?: string | number
   ): Promise<void> {
     if (!agentId || !sessionId) {
       return;
     }
 
     const extensionSession = this.getExtensionSession(sessionId);
+    const requestedTabId =
+      typeof tabId === 'number' && Number.isFinite(tabId)
+        ? Math.trunc(tabId)
+        : typeof tabId === 'string' && /^\d+$/.test(tabId.trim())
+          ? Number.parseInt(tabId.trim(), 10)
+          : undefined;
     const rawWindowId = (windowId ?? extensionSession?.windowId ?? '').trim();
     const normalizedWindowId = this.normalizeExtensionTargetId(rawWindowId);
+    const extensionSessionTabId =
+      typeof extensionSession?.tabId === 'number' ? extensionSession.tabId : undefined;
+    const extensionTabId = requestedTabId ?? extensionSessionTabId;
+    const resolvedWindowId = this.resolveExtensionStreamWindowId(
+      sessionId,
+      normalizedWindowId,
+      extensionTabId !== undefined ? String(extensionTabId) : undefined
+    );
     const streamWindowId =
+      resolvedWindowId ??
       (this.isNumericWindowId(normalizedWindowId) ? normalizedWindowId : undefined) ??
       (this.isNumericWindowId(extensionSession?.windowId) ? extensionSession?.windowId : undefined);
     if (!streamWindowId) {
       return;
     }
-    const extensionTabId =
-      typeof extensionSession?.tabId === 'number' ? extensionSession.tabId : undefined;
     // Keep browser stream identity tab-scoped when available to prevent cross-tab frame merges.
     const streamId = this.getExtensionStreamId(extensionTabId ?? streamWindowId);
     const captureKey = `${sessionId}:${extensionTabId ?? streamWindowId}`;
@@ -4437,8 +4453,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         appId,
         appName,
         appIcon,
-        tabId:
-          typeof extensionSession?.tabId === 'number' ? String(extensionSession.tabId) : undefined,
+        tabId: typeof extensionTabId === 'number' ? String(extensionTabId) : undefined,
         tabName,
         windowId: streamWindowId,
         windowName,
@@ -4458,10 +4473,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           appId,
           appName,
           appIcon,
-          tabId:
-            typeof extensionSession?.tabId === 'number'
-              ? String(extensionSession.tabId)
-              : undefined,
+          tabId: typeof extensionTabId === 'number' ? String(extensionTabId) : undefined,
           tabName,
           windowId: streamWindowId,
           windowName,

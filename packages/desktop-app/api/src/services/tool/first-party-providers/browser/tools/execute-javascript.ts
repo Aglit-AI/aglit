@@ -307,7 +307,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           sessionId,
           agentId,
           windowId,
-          'BrowserExecuteJavaScript'
+          'BrowserExecuteJavaScript',
+          tabId
         );
         return;
       }

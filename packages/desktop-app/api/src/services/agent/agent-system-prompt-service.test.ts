@@ -53,11 +53,13 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('Example child shape using tools you already have registered');
     expect(prompt).toContain('"action":"execute_tools","calls":[');
     expect(prompt).toContain('"name":"p1_file"');
-    expect(prompt).toContain('"name":"mcp__photos-provider__p1_photos"');
+    expect(prompt).toContain('"name":"p1_photos"');
+    expect(prompt).not.toContain('"name":"mcp__photos-provider__p1_photos"');
     expect(prompt).toContain('Every child must be an object with top-level name and arguments');
     expect(prompt).toContain(
       'same direct argument object you would send when calling that tool through MCP'
     );
+    expect(prompt).toContain('NEVER pass provider-prefixed aliases (mcp__...) in child.name');
     expect(prompt).toContain('execute_tools waits for child completion by default');
   });
 
@@ -261,7 +263,8 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('CUSTOM TOOL ROUTING');
     expect(prompt).toContain('prefer matching direct custom_* tools first');
     expect(prompt).toContain('continue with p1_browser web control');
-    expect(prompt).toContain('use direct custom_* ids verbatim, not p1_custom');
+    expect(prompt).toContain('execute_tools children must use canonical ids in calls[].name');
+    expect(prompt).toContain('NEVER pass provider-prefixed aliases (mcp__...) in calls[].name');
   });
 
   it('instructs tool-result inspection via p1_system view_tool_result instead of p1_file view on tool-use json', () => {

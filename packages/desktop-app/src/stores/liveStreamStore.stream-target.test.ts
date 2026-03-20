@@ -72,6 +72,28 @@ describe('liveStreamStore stream targeting', () => {
     expect(match?.streamId).toBe('202');
   });
 
+  it('matches browser preview stream for custom web tools by tabId even when appId is a site id', () => {
+    const streams = [makeBrowserStream('101', '101'), makeBrowserStream('202', '202')];
+    const hints = deriveStreamTargetHints({
+      appId: 'chatgpt',
+      tabId: '202',
+    });
+
+    const match = findStreamForToolPreview('custom_web_chatgpt', streams, hints);
+    expect(match?.streamId).toBe('202');
+  });
+
+  it('matches p1_browser preview stream by windowId when appId hint is not browser-like', () => {
+    const streams = [makeBrowserStream('101', '101'), makeBrowserStream('202', '202')];
+    const hints = deriveStreamTargetHints({
+      appId: 'chatgpt',
+      windowId: '101',
+    });
+
+    const match = findStreamForToolPreview('p1_browser', streams, hints);
+    expect(match?.streamId).toBe('101');
+  });
+
   it('does not match by app id alone when window/tab identity is missing', () => {
     const streams = [makeBrowserStream('101', '101')];
     const hints = deriveStreamTargetHints({
@@ -86,6 +108,16 @@ describe('liveStreamStore stream targeting', () => {
     const streams = [makeBrowserStream('101', '101')];
 
     const match = findStreamForToolPreview('p1_memory', streams, {});
+    expect(match).toBeNull();
+  });
+
+  it('does not match browser streams for custom web tools when tab/window identity is missing', () => {
+    const streams = [makeBrowserStream('101', '101')];
+    const hints = deriveStreamTargetHints({
+      appId: 'chatgpt',
+    });
+
+    const match = findStreamForToolPreview('custom_web_chatgpt', streams, hints);
     expect(match).toBeNull();
   });
 });

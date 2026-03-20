@@ -21,7 +21,7 @@ describe('newChatSuggestions', () => {
     (executeTool as jest.Mock).mockReset();
   });
 
-  it('samples photo suggestions through p1_photos get_random_photos_thumbnails', async () => {
+  it('samples photo suggestions through p1_photos get_random_photos', async () => {
     (executeTool as jest.Mock).mockResolvedValue({
       success: true,
       data: {
@@ -42,8 +42,13 @@ describe('newChatSuggestions', () => {
       expect.objectContaining({
         toolName: 'p1_photos',
         args: {
-          action: 'get_random_photos_thumbnails',
+          action: 'get_random_photos',
           limit: 3,
+          thumbnails: true,
+          include_asset_url: true,
+          asset_mode: 'thumbnail',
+          discovery_max_directories: 180,
+          discovery_max_candidates: 96,
         },
       })
     );

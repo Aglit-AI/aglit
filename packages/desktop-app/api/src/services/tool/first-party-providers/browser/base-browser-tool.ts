@@ -996,14 +996,16 @@ export abstract class BaseBrowserTool extends BaseTool {
             browserSessionId,
             agentId,
             windowId,
-            this.id
+            this.id,
+            tabId
           );
         } else {
           await this.browserService.captureExtensionLiveFrameNow(
             browserSessionId,
             agentId,
             windowId,
-            this.id
+            this.id,
+            tabId
           );
         }
         return;
@@ -2005,14 +2007,16 @@ export abstract class BaseBrowserTool extends BaseTool {
           normalizedBrowserSessionId,
           agentId,
           windowId,
-          this.id
+          this.id,
+          tabId
         );
       } else {
         await this.browserService.captureExtensionLiveFrameNow(
           normalizedBrowserSessionId,
           agentId,
           windowId,
-          this.id
+          this.id,
+          tabId
         );
       }
     };

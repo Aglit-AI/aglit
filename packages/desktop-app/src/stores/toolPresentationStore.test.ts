@@ -72,6 +72,31 @@ describe('resolveToolPresentationModel wait glyph', () => {
     expect(execution?.metadata?.sessionId).toBe('session-from-tool-metadata');
   });
 
+  it('hydrates pending approval appIcon into presentation and metadata', () => {
+    const execution = buildExecutionFromPendingApprovalModel({
+      id: 'pending-approval-icon',
+      status: 'pending',
+      agentId: 'root-agent',
+      appIcon: '/icons/photos-app-macos.png',
+      tool: {
+        name: 'p1_photos',
+        presentation: {
+          resolvedToolId: 'p1_photos',
+          displayName: 'Photos',
+          actionLabel: 'View Random Photos',
+          appIcon: null,
+          appId: null,
+        },
+        arguments: { action: 'get_random_photos' },
+      },
+    } as any);
+
+    expect(execution?.presentation?.appIcon).toBe('/icons/photos-app-macos.png');
+    expect((execution?.metadata as Record<string, unknown> | undefined)?.appIcon).toBe(
+      '/icons/photos-app-macos.png'
+    );
+  });
+
   it('prefers action glyph for view even when an icon is available', () => {
     mockedResolveToolAppIcon.mockReturnValueOnce('file-icon');
     const presentation = resolveToolPresentationModel({

@@ -87,9 +87,12 @@ export class WindowsPhotosTool extends BaseTool {
       case 'get_recent_photos':
         return this.getRecentPhotos(args.limit);
       case 'get_random_photos':
-        return this.getRandomPhotos(args.limit, false, args.thumbnail_max_size, args.thumbnail_quality);
-      case 'get_random_photos_thumbnails':
-        return this.getRandomPhotos(args.limit, true, args.thumbnail_max_size, args.thumbnail_quality);
+        return this.getRandomPhotos(
+          args.limit,
+          args.thumbnails === true,
+          args.thumbnail_max_size,
+          args.thumbnail_quality
+        );
       case 'search':
       case 'search_photos':
         return this.searchPhotos(args.query, args.date_range, args.limit);
@@ -99,7 +102,7 @@ export class WindowsPhotosTool extends BaseTool {
         return this.exportPhoto(args.photo_name, args.export_path);
       default:
         return this.createErrorResult(
-          `Unsupported action: ${action}. Available actions: list, list_albums, create_album, add_to_album, get_recent_photos, get_random_photos, get_random_photos_thumbnails, search, search_photos, get_photo_info, export_photo.`
+          `Unsupported action: ${action}. Available actions: list, list_albums, create_album, add_to_album, get_recent_photos, get_random_photos, search, search_photos, get_photo_info, export_photo.`
         );
     }
   }
@@ -273,13 +276,11 @@ export class WindowsPhotosTool extends BaseTool {
         preferRecent: true,
       });
 
-      const operation = thumbnails ? 'get_random_photos_thumbnails' : 'get_random_photos';
+      const operation = 'get_random_photos';
       if (photos.length === 0) {
         return this.createSuccessResult(
           { photos: [], success: true, operation },
-          thumbnails
-            ? 'No random photos found for thumbnail sampling.'
-            : 'No random photos found.'
+          thumbnails ? 'No random photos found for thumbnail sampling.' : 'No random photos found.'
         );
       }
 

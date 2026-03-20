@@ -161,10 +161,7 @@ const formatOperationLabel = (operation: string): string => {
   if (normalizedOperation === 'get_recent_photos') {
     return 'View Recent Photos';
   }
-  if (
-    normalizedOperation === 'get_random_photos_thumbnails' ||
-    normalizedOperation === 'get_random_photos'
-  ) {
+  if (normalizedOperation === 'get_random_photos') {
     return 'View Random Photos';
   }
   if (normalizedOperation === 'get_home_background_history') {
@@ -314,6 +311,7 @@ export const buildExecutionFromPendingApprovalModel = (
     pendingToolRecord.metadata && typeof pendingToolRecord.metadata === 'object'
       ? (pendingToolRecord.metadata as Record<string, unknown>)
       : undefined;
+  const pendingApprovalRecord = toRecord(pendingApproval);
   const pendingTool = pendingApproval.tool;
   const pendingSessionId =
     normalizeOptionalString(pendingApproval.sessionId) ??
@@ -323,7 +321,14 @@ export const buildExecutionFromPendingApprovalModel = (
   if (!resolvedId || !displayName) {
     return null;
   }
-  const presentation = pendingTool.presentation;
+  const pendingAppIcon =
+    normalizeOptionalString(pendingTool.presentation?.appIcon) ??
+    normalizeOptionalString(pendingMetadata?.appIcon) ??
+    normalizeOptionalString(pendingApprovalRecord?.appIcon);
+  const presentation = {
+    ...pendingTool.presentation,
+    ...(pendingAppIcon ? { appIcon: pendingAppIcon } : {}),
+  };
 
   return {
     id: pendingApproval.id,
@@ -337,6 +342,7 @@ export const buildExecutionFromPendingApprovalModel = (
     metadata: {
       ...(pendingApproval.tool.metadata ?? {}),
       ...(pendingMetadata ?? {}),
+      ...(pendingAppIcon ? { appIcon: pendingAppIcon } : {}),
       ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
       agentId: pendingApproval.agentId,
     },

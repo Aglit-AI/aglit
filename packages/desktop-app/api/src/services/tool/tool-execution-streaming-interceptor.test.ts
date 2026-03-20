@@ -179,7 +179,8 @@ describe('ToolExecutionStreamingInterceptor', () => {
       'session-1',
       'agent-1',
       '789',
-      'ToolExecutionStreamingInterceptor'
+      'ToolExecutionStreamingInterceptor',
+      '789'
     );
   });
 

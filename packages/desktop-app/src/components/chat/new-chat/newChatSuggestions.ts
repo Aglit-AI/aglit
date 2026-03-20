@@ -1053,41 +1053,14 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
   };
 
   try {
-    const thumbnailResult = await executeTool({
-      toolName: 'p1_photos',
-      args: {
-        action: 'get_random_photos_thumbnails',
-        limit: safeCount,
-      },
-      x_aglit_ai_tool_reason:
-        'New chat: sample random user photos for suggestion rails with slight recency preference.',
-      userHidden: true,
-      hiddenFromConversation: true,
-    });
-
-    if (thumbnailResult.success) {
-      const sampled = mapCandidates(thumbnailResult.data, 'get_random_photos_thumbnails');
-      if (sampled.length > 0) {
-        markSamplingSuccess();
-        return sampled;
-      }
-    } else if (
-      typeof thumbnailResult.error === 'string' &&
-      thumbnailResult.error.trim().length > 0
-    ) {
-      console.warn(
-        '[newChatSuggestions] p1_photos get_random_photos_thumbnails failed:',
-        thumbnailResult.error
-      );
-    }
-
     const result = await executeTool({
       toolName: 'p1_photos',
       args: {
         action: 'get_random_photos',
         limit: safeCount,
+        thumbnails: true,
         include_asset_url: true,
-        asset_mode: 'full',
+        asset_mode: 'thumbnail',
         discovery_max_directories: 180,
         discovery_max_candidates: 96,
       },

@@ -104,18 +104,21 @@ describe('toolPresentationModel', () => {
     expect(resolveToolOperationLabel(record as any)).toBe('Add Todos');
   });
 
-  it('resolves icon from presentation first, then schema, then fallback', () => {
-    const withPresentation = execution({
+  it('prefers response metadata icon before presentation, then schema, then fallback', () => {
+    const withResponseMetadata = execution({
       toolName: 'p1_browser',
       presentation: {
         resolvedToolId: 'p1_browser',
         displayName: 'Google',
         actionLabel: 'Type in Google',
-        appIcon: 'meta-icon',
+        appIcon: 'presentation-icon',
         appId: null,
       },
+      metadata: {
+        appIcon: 'response-metadata-icon',
+      },
     });
-    expect(resolveToolAppIcon(withPresentation as any)).toBe('meta-icon');
+    expect(resolveToolAppIcon(withResponseMetadata as any)).toBe('response-metadata-icon');
 
     const withSchema = execution({
       toolName: 'p1_custom',
@@ -149,7 +152,7 @@ describe('toolPresentationModel', () => {
       },
     });
 
-    expect(resolveToolAppIcon(record as any)).toBe('/logo-icon.png');
+    expect(resolveToolAppIcon(record as any)).toBe('/logo.png');
   });
 
   it('uses pending approval presentation icon while pending', () => {

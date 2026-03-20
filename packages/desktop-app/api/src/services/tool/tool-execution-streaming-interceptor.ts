@@ -885,14 +885,16 @@ export class ToolExecutionStreamingInterceptor {
           sessionId,
           agentId,
           target.windowId,
-          'ToolExecutionStreamingInterceptor'
+          'ToolExecutionStreamingInterceptor',
+          target.tabId
         );
       } else {
         await this.browserService.captureExtensionLiveFrameNow(
           sessionId,
           agentId,
           target.windowId,
-          'ToolExecutionStreamingInterceptor'
+          'ToolExecutionStreamingInterceptor',
+          target.tabId
         );
       }
       return;

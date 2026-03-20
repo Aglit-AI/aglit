@@ -134,19 +134,46 @@ const persistInvokePayload = async (
   }
 };
 
+const hasTerminalAssetResult = (record: Record<string, unknown>): boolean => {
+  const terminalPathKeys = [
+    'downloadedFilePath',
+    'downloadedImagePath',
+    'downloadedVideoPath',
+    'downloadedAudioPath',
+    'downloadedSongPath',
+    'downloadPath',
+    'filePath',
+    'outputFile',
+  ] as const;
+
+  for (const key of terminalPathKeys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return true;
+    }
+  }
+
+  for (const key of ['attachments', 'assets'] as const) {
+    const value = record[key];
+    if (Array.isArray(value) && value.length > 0) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const pickCompactResultFields = (result: unknown): Record<string, unknown> | null => {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     return null;
   }
   const record = result as Record<string, unknown>;
   const picked: Record<string, unknown> = {};
+  const hasTerminalAssets = hasTerminalAssetResult(record);
   const keysToKeep = [
     'success',
     'ready',
     'needsUserAction',
-    'reason',
-    'response',
-    'message',
     'error',
     'tabId',
     'windowId',
@@ -161,6 +188,9 @@ const pickCompactResultFields = (result: unknown): Record<string, unknown> | nul
     'assets',
     'outputFile',
   ];
+  if (!hasTerminalAssets) {
+    keysToKeep.splice(3, 0, 'reason', 'response', 'message');
+  }
   for (const key of keysToKeep) {
     if (Object.prototype.hasOwnProperty.call(record, key)) {
       picked[key] = record[key];

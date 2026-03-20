@@ -27,6 +27,13 @@ const { BaseRouter } = require('../../../../utils/base-router') as {
     handleApiRequest: (...args: any[]) => Promise<any>;
   };
 };
+const { container } = require('tsyringe') as { container: { resolve: <T>(token: any) => T } };
+const { PendingUserMessageService } = require('../../../chat/pending-user-message-service') as {
+  PendingUserMessageService: new (...args: any[]) => {
+    queue: (sessionId: string, message: string) => void;
+    consumeAll: (sessionId: string) => string[];
+  };
+};
 
 function createProviderWithStubs(options?: {
   agentService?: Partial<{
@@ -42,6 +49,7 @@ function createProviderWithStubs(options?: {
   }>;
   sessionTodoService?: Partial<{
     checkCanFinalize: jest.Mock;
+    getSummary: jest.Mock;
   }>;
   desktopService?: Record<string, unknown>;
   systemSettingsService?: Record<string, unknown>;
@@ -67,6 +75,7 @@ function createProviderWithStubs(options?: {
   };
   const sessionTodoService = {
     checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
+    getSummary: jest.fn().mockResolvedValue({ unresolvedItems: [] }),
     ...(options?.sessionTodoService ?? {}),
   };
 
@@ -1169,6 +1178,76 @@ describe('SystemToolsProvider approval gating', () => {
     expect(message).toContain('The following todos are still active.');
     expect(message).toContain('request_clarification');
     expect(checkCanFinalize).toHaveBeenCalledWith('agent-blocked-1', 'session-blocked-1');
+  });
+
+  it('allows request_clarification when unresolved todos remain even if todo text is generic', async () => {
+    const getSummary = jest.fn().mockResolvedValue({
+      unresolvedItems: [
+        {
+          id: 'todo-pr',
+          content: 'Create or update GitHub PR with proof artifacts for the fix',
+          status: 'pending',
+          type: 'todo',
+        },
+      ],
+    });
+    const provider = createProviderWithStubs({
+      sessionTodoService: { getSummary },
+    });
+
+    const sessionId = `session-clarify-${Date.now()}`;
+    const pendingService = container.resolve(PendingUserMessageService as any) as {
+      queue: (id: string, msg: string) => void;
+      consumeAll: (id: string) => string[];
+    };
+    pendingService.consumeAll(sessionId);
+    pendingService.queue(sessionId, 'Use WIP base');
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'request_clarification',
+        summary: 'Need one branch-base decision before creating the PR.',
+      },
+      {
+        id: 'exec-request-clarification-1',
+        sessionId,
+        agentId: 'agent-clarify-1',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(String(result.content?.[0]?.text ?? '')).toContain('Use WIP base');
+    expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
+    pendingService.consumeAll(sessionId);
+  });
+
+  it('blocks request_clarification when there are no unresolved todos', async () => {
+    const getSummary = jest.fn().mockResolvedValue({
+      unresolvedItems: [],
+    });
+    const provider = createProviderWithStubs({
+      sessionTodoService: { getSummary },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'request_clarification',
+        summary: 'Need more detail.',
+      },
+      {
+        id: 'exec-request-clarification-2',
+        sessionId: 'session-clarify-none',
+        agentId: 'agent-clarify-none',
+      } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(String(result.content?.[0]?.text ?? '')).toContain(
+      'request_clarification is only allowed when there are unresolved todos'
+    );
+    expect(getSummary).toHaveBeenCalledWith('agent-clarify-none', 'session-clarify-none');
   });
 
   it('requires biometric approval for local tool approvals', async () => {

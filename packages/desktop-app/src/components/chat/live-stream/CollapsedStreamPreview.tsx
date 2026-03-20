@@ -1,6 +1,7 @@
 import { memo, useCallback } from 'react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { LiveStreamWindow } from './LiveStreamWindow';
 import { PREVIEW_COMPACT_HEIGHT, PREVIEW_MAX_WIDTH_COMPACT } from './live-stream-props';
 
@@ -32,7 +33,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   if (!liveEntry) return null;
 
-  const { appName, windowName, tabName } = liveEntry;
+  const { appName, windowName, tabName, appIcon } = liveEntry;
   const displayAppName = appName || 'Live Stream';
   const secondaryLabel = tabName || windowName;
   const displayWindowName = secondaryLabel && secondaryLabel !== appName ? secondaryLabel : null;
@@ -77,13 +78,20 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
       {/* Labels on the right */}
       <div className="flex-1 min-w-0 flex flex-col items-start">
-        <span
-          className={`truncate w-full text-left text-slate-300 group-hover:text-white ${
-            emphasized ? 'text-sm' : 'text-[12px]'
-          }`}
-        >
-          {displayAppName}
-        </span>
+        <div className="flex w-full min-w-0 items-center gap-1.5">
+          <ToolPillIcon
+            src={appIcon}
+            sizeClassName={emphasized ? 'h-4 w-4' : 'h-3.5 w-3.5'}
+            className="shrink-0"
+          />
+          <span
+            className={`truncate min-w-0 flex-1 text-left text-slate-300 group-hover:text-white ${
+              emphasized ? 'text-sm' : 'text-[12px]'
+            }`}
+          >
+            {displayAppName}
+          </span>
+        </div>
         {displayWindowName ? (
           <span
             className={`truncate w-full text-left text-slate-500 group-hover:text-slate-400 ${

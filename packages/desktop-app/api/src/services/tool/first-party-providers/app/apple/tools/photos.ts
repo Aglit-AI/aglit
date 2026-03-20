@@ -100,18 +100,7 @@ export class PhotosTool extends BaseAppleTool {
         case 'get_random_photos':
           return await this.getRandomPhotos({
             limit,
-            thumbnails: false,
-            includeAssetUrl: include_asset_url,
-            assetMode: asset_mode,
-            discoveryMaxDirectories: discovery_max_directories,
-            discoveryMaxCandidates: discovery_max_candidates,
-            thumbnailMaxSize: thumbnail_max_size,
-            thumbnailQuality: thumbnail_quality,
-          });
-        case 'get_random_photos_thumbnails':
-          return await this.getRandomPhotos({
-            limit,
-            thumbnails: true,
+            thumbnails: thumbnails === true,
             includeAssetUrl: include_asset_url,
             assetMode: asset_mode,
             discoveryMaxDirectories: discovery_max_directories,
@@ -583,7 +572,7 @@ export class PhotosTool extends BaseAppleTool {
         {
           photos: [],
           success: true,
-          operation: options.thumbnails ? 'get_random_photos_thumbnails' : 'get_random_photos',
+          operation: 'get_random_photos',
         },
         options.thumbnails
           ? 'No random photos found for thumbnail sampling.'
@@ -598,7 +587,7 @@ export class PhotosTool extends BaseAppleTool {
       {
         photos,
         success: true,
-        operation: options.thumbnails ? 'get_random_photos_thumbnails' : 'get_random_photos',
+        operation: 'get_random_photos',
       },
       `${messagePrefix} (slight recency preference).`
     );

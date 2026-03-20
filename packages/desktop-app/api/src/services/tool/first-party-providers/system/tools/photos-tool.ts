@@ -22,7 +22,6 @@ type PhotoCandidate = {
 const PHOTO_ACTIONS_WITH_FILE_RESULTS = new Set<string>([
   'get_recent_photos',
   'get_random_photos',
-  'get_random_photos_thumbnails',
   'search',
   'search_photos',
   'list',
@@ -381,7 +380,6 @@ export class PhotosTool extends BaseTool {
         return limit ? `View Recent Photos (${limit})` : 'View Recent Photos';
       }
       case 'get_random_photos':
-      case 'get_random_photos_thumbnails':
         return 'View Random Photos';
       case 'search':
       case 'search_photos':
@@ -427,7 +425,6 @@ export class PhotosTool extends BaseTool {
         return limit ? `View recent photos (last ${limit})` : 'View recent photos';
       }
       case 'get_random_photos':
-      case 'get_random_photos_thumbnails':
         return 'View random photos';
       case 'search':
       case 'search_photos': {

@@ -7215,18 +7215,6 @@ export class SystemToolsProvider {
             isError: true,
           };
         }
-        const userInputTodos = extractUserInputTodoContents(todoSummary);
-        if (userInputTodos.length === 0) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text: 'request_clarification is only allowed when user input is required. Complete or cancel remaining todos before asking for clarification.',
-              },
-            ],
-            isError: true,
-          };
-        }
       } catch (error) {
         console.warn('âš ï¸ [SystemTools] Failed to validate clarification against todos:', error);
       }

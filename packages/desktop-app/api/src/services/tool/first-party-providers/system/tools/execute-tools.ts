@@ -281,7 +281,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Execute multiple tools in parallel with one wrapper approval, then return ordered child results (plus child toolExecutionIds).';
+    return 'Execute multiple tools in parallel with one wrapper approval, then return ordered child results (plus child toolExecutionIds). In calls[].name, use canonical tool ids from list_tools (for example p1_photos or custom_web_chatgpt) and omit provider-prefixed ids like mcp__aglit...';
   }
 
   get shortDescription(): string {
@@ -711,7 +711,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           type: 'text',
           text:
             `EXECUTE_TOOLS_PREFLIGHT_FAILED: Fix the invalid child tool calls before retrying.\n${summary}` +
-            '\nChild contract is strict: calls[] with { name, arguments, optional callId }. Use p1_system action="view_action_input_schema" if you need the exact child schema.',
+            '\nChild contract is strict: calls[] with { name, arguments, optional callId }. Use canonical tool ids in child.name (omit provider prefixes like mcp__aglit...). Use p1_system action="view_action_input_schema" if you need the exact child schema.',
         },
       ],
       isError: false,
@@ -839,7 +839,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           toolName: requestedToolName,
           requestedToolName,
           error: `Tool not found: ${requestedToolName}.`,
-          hint: 'Call p1_system action="list_tools" and use one of the registered tool ids exactly. For MCP-style ids (mcp__...__tool), keep the full name in child.name.',
+          hint: 'Call p1_system action="list_tools" and use one canonical registered tool id exactly (for example p1_photos or custom_web_chatgpt). Do not pass provider-prefixed names like mcp__aglit...',
         });
         continue;
       }

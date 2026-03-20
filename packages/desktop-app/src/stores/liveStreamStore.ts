@@ -1108,6 +1108,78 @@ const isBrowserLikeAppId = (appId?: string | null): boolean => {
   );
 };
 
+const isBrowserToolIdentifier = (normalizedToolId: string): boolean => {
+  const trimmed = normalizedToolId.trim().toLowerCase();
+  if (!trimmed) {
+    return false;
+  }
+  return (
+    trimmed === 'p1_browser' ||
+    trimmed.startsWith('p1_browser_') ||
+    trimmed.startsWith('custom_web_')
+  );
+};
+
+const collectStreamIdentityValues = (stream: LiveStream): Set<string> => {
+  const values = new Set<string>();
+  const streamId = normalizeTabOrWindowId(toIdentifierString(stream.streamId));
+  const windowId = normalizeTabOrWindowId(toIdentifierString(stream.windowId));
+  const tabId = normalizeTabOrWindowId(toIdentifierString(stream.tabId));
+  if (streamId) {
+    values.add(streamId);
+  }
+  if (windowId) {
+    values.add(windowId);
+  }
+  if (tabId) {
+    values.add(tabId);
+  }
+  return values;
+};
+
+const streamMatchesBrowserIdentityHints = (
+  stream: LiveStream,
+  hints: StreamTargetHints
+): boolean => {
+  if (!isBrowserLikeAppId(stream.appId)) {
+    return false;
+  }
+
+  const normalizedHintStreamId = normalizeTabOrWindowId(hints.streamId);
+  const normalizedHintWindowId = normalizeTabOrWindowId(hints.windowId);
+  const normalizedHintTabId = normalizeTabOrWindowId(hints.tabId);
+  const hasIdentityHint = Boolean(
+    normalizedHintStreamId || normalizedHintWindowId || normalizedHintTabId
+  );
+  if (!hasIdentityHint) {
+    return false;
+  }
+
+  const streamIdentityValues = collectStreamIdentityValues(stream);
+  if (normalizedHintStreamId && !streamIdentityValues.has(normalizedHintStreamId)) {
+    return false;
+  }
+  if (normalizedHintWindowId && !streamIdentityValues.has(normalizedHintWindowId)) {
+    return false;
+  }
+  if (normalizedHintTabId && !streamIdentityValues.has(normalizedHintTabId)) {
+    return false;
+  }
+
+  return true;
+};
+
+const findBestBrowserIdentityMatch = (
+  streams: LiveStream[],
+  hints: StreamTargetHints
+): LiveStream | null => {
+  const matches = streams.filter(stream => streamMatchesBrowserIdentityHints(stream, hints));
+  if (matches.length === 0) {
+    return null;
+  }
+  return [...matches].sort((a, b) => getStreamSortScore(b) - getStreamSortScore(a))[0] ?? null;
+};
+
 export const streamMatchesTargetTuple = (stream: LiveStream, hints: StreamTargetHints): boolean => {
   if (!hasUniqueStreamTargetTuple(hints)) {
     return false;
@@ -1182,6 +1254,7 @@ export const findStreamForToolPreview = (
   }
 
   const hasUniqueTuple = hasUniqueStreamTargetTuple(hints);
+  const isBrowserTool = isBrowserToolIdentifier(normalizedToolId);
 
   if (hints.streamId) {
     const byStreamId = streams.find(stream => stream.streamId === hints.streamId);
@@ -1198,7 +1271,20 @@ export const findStreamForToolPreview = (
     if (exactTupleMatch) {
       return exactTupleMatch;
     }
+    if (isBrowserTool) {
+      const browserIdentityMatch = findBestBrowserIdentityMatch(streams, hints);
+      if (browserIdentityMatch) {
+        return browserIdentityMatch;
+      }
+    }
     return null;
+  }
+
+  if (isBrowserTool) {
+    const browserIdentityMatch = findBestBrowserIdentityMatch(streams, hints);
+    if (browserIdentityMatch) {
+      return browserIdentityMatch;
+    }
   }
 
   const isDesktopTool = normalizedToolId.startsWith('p1_desktop_');
