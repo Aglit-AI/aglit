@@ -117,4 +117,56 @@ describe('useAutoApproveHandler', () => {
       sessionId: 'session-1',
     });
   });
+
+  it('treats stale pending approval errors as resolved', async () => {
+    const requireApproval = jest.fn().mockResolvedValue(true);
+    executeToolMock
+      .mockResolvedValueOnce({
+        success: false,
+        error: 'Tool execution ID "wrapper-approval-id" not found in pending approvals.',
+      })
+      .mockResolvedValueOnce({ success: true });
+    const setAutoApproveTools = jest.fn();
+    const onApprovalResolved = jest.fn();
+    const autoApproveOverrideRef = {
+      current: null as { value: boolean; timestamp: number } | null,
+    };
+
+    const { handleApproveAllTools } = useAutoApproveHandler({
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      fallbackSessionId: null,
+      autoApproveTools: false,
+      setAutoApproveTools,
+      autoApproveOverrideRef,
+      pendingToolApproval: {
+        id: 'wrapper-approval-id',
+        type: 'tool',
+        status: 'pending',
+        createdAt: new Date(),
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        tool: {
+          name: 'p1_system',
+          arguments: { action: 'execute_tools' },
+          metadata: {},
+          presentation: {
+            displayName: 'Execute Tools',
+            resolvedToolId: 'p1_system_execute_tools',
+            actionLabel: 'Execute Tools',
+          },
+        },
+      },
+      requireApproval,
+      onApprovalResolved,
+    });
+
+    await handleApproveAllTools();
+
+    expect(onApprovalResolved).toHaveBeenCalledWith('wrapper-approval-id', {
+      sessionId: 'session-1',
+    });
+    expect(clearPausedActionMock).toHaveBeenCalledWith('session-1');
+    expect(executeToolMock).toHaveBeenCalledTimes(2);
+  });
 });

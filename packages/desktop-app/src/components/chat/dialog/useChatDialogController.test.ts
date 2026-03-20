@@ -32,6 +32,7 @@ const {
   getUnprocessedSessionEventStartIndex,
   shouldQueueTextInputForPendingApproval,
   shouldSuppressSlowTextFillers,
+  isStalePendingApprovalError,
 } = require('./useChatDialogController');
 
 describe('isTerminalCapacityMessage', () => {
@@ -189,6 +190,22 @@ describe('shouldSuppressSlowTextFillers', () => {
         chatProvider: 'openai',
       })
     ).toBe(false);
+  });
+});
+
+describe('isStalePendingApprovalError', () => {
+  it('returns true for stale approval not-found errors', () => {
+    expect(
+      isStalePendingApprovalError('Tool execution ID "abc" not found in pending approvals.')
+    ).toBe(true);
+  });
+
+  it('returns true for no-pending-approvals errors', () => {
+    expect(isStalePendingApprovalError('No pending tool approvals to approve.')).toBe(true);
+  });
+
+  it('returns false for unrelated approval failures', () => {
+    expect(isStalePendingApprovalError('Touch ID is required to approve tools.')).toBe(false);
   });
 });
 

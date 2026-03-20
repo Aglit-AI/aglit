@@ -20,6 +20,23 @@ interface AutoApproveHandlerOptions {
 
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 
+const isStalePendingApprovalError = (value: unknown): boolean => {
+  const normalized =
+    typeof value === 'string'
+      ? value.trim().toLowerCase()
+      : value instanceof Error
+        ? value.message.trim().toLowerCase()
+        : '';
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.includes('already resolved') ||
+    normalized.includes('not found in pending approvals') ||
+    normalized.includes('no pending tool approvals')
+  );
+};
+
 export const useAutoApproveHandler = ({
   agentId,
   sessionId,
@@ -38,27 +55,43 @@ export const useAutoApproveHandler = ({
         return false;
       }
 
-      const approveResult = await executeTool({
-        toolName: 'p1_approvals',
-        args: {
-          action: 'approve',
-          toolExecutionId: pendingToolApproval.id,
+      try {
+        const approveResult = await executeTool({
+          toolName: 'p1_approvals',
+          args: {
+            action: 'approve',
+            toolExecutionId: pendingToolApproval.id,
+            sessionId: targetSessionId,
+          },
+          agentId: 'root-agent',
           sessionId: targetSessionId,
-        },
-        agentId: 'root-agent',
-        sessionId: targetSessionId,
-        x_aglit_ai_tool_reason: 'UI: Approve visible pending tool',
-      });
+          x_aglit_ai_tool_reason: 'UI: Approve visible pending tool',
+        });
 
-      if (!approveResult.success || approveResult.isError) {
-        console.warn('[AutoApprove] Failed to approve visible pending tool:', approveResult.error);
-        return false;
+        if (!approveResult.success || approveResult.isError) {
+          if (!isStalePendingApprovalError(approveResult.error)) {
+            console.warn(
+              '[AutoApprove] Failed to approve visible pending tool:',
+              approveResult.error
+            );
+            return false;
+          }
+        }
+
+        useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
+        onApprovalResolved?.(pendingToolApproval.id, { sessionId: targetSessionId });
+        onClearPendingApproval?.();
+        return true;
+      } catch (error) {
+        if (!isStalePendingApprovalError(error)) {
+          console.warn('[AutoApprove] Failed to approve visible pending tool:', error);
+          return false;
+        }
+        useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
+        onApprovalResolved?.(pendingToolApproval.id, { sessionId: targetSessionId });
+        onClearPendingApproval?.();
+        return true;
       }
-
-      useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
-      onApprovalResolved?.(pendingToolApproval.id, { sessionId: targetSessionId });
-      onClearPendingApproval?.();
-      return true;
     },
     [onApprovalResolved, onClearPendingApproval, pendingToolApproval]
   );

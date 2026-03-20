@@ -82,4 +82,63 @@ describe('ApprovalsTool', () => {
     expect(agentManagementService.approvePendingTool.mock.calls[0]?.[1]).toBe('approval-a');
     expect(agentManagementService.approvePendingTool.mock.calls[1]?.[1]).toBe('approval-b');
   });
+
+  it('treats approve with a stale toolExecutionId as already resolved', async () => {
+    const sessionId = 'session-approve-stale';
+    const toolApprovalService = {
+      listPendingApprovalsForSession: jest.fn(() => []),
+    } as any;
+    const agentManagementService = {
+      approvePendingTool: jest.fn(),
+    } as any;
+
+    const tool = new ApprovalsTool(agentManagementService, toolApprovalService, undefined);
+    const result = await tool.execute(
+      {
+        action: 'approve',
+        sessionId,
+        toolExecutionId: 'approval-missing',
+      },
+      {
+        sessionId,
+        agentId: 'agent-1',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.result?.success).toBe(true);
+    expect(result._meta?.result?.alreadyResolved).toBe(true);
+    expect(result._meta?.result?.toolExecutionId).toBe('approval-missing');
+    expect(agentManagementService.approvePendingTool).not.toHaveBeenCalled();
+  });
+
+  it('treats reject with a stale toolExecutionId as already resolved', async () => {
+    const sessionId = 'session-reject-stale';
+    const toolApprovalService = {
+      listPendingApprovalsForSession: jest.fn(() => []),
+    } as any;
+    const agentManagementService = {
+      rejectPendingTool: jest.fn(),
+    } as any;
+
+    const tool = new ApprovalsTool(agentManagementService, toolApprovalService, undefined);
+    const result = await tool.execute(
+      {
+        action: 'reject',
+        sessionId,
+        toolExecutionId: 'approval-missing',
+        reason: 'Rejected by user',
+      },
+      {
+        sessionId,
+        agentId: 'agent-1',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.result?.success).toBe(true);
+    expect(result._meta?.result?.alreadyResolved).toBe(true);
+    expect(result._meta?.result?.toolExecutionId).toBe('approval-missing');
+    expect(agentManagementService.rejectPendingTool).not.toHaveBeenCalled();
+  });
 });

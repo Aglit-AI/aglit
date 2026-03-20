@@ -173,9 +173,20 @@ export class ApprovalsTool extends BaseTool {
       const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
 
       if (pendingApprovals.length === 0) {
-        return this.createErrorResult('No pending tool approvals to approve.', {
-          windowId: 'system',
-        });
+        const message = toolExecutionId
+          ? `Tool execution ID "${toolExecutionId}" is already resolved; no pending approval remains.`
+          : 'No pending tool approvals remain; nothing to approve.';
+        return this.createSuccessResult(
+          {
+            action: 'approve',
+            success: true,
+            alreadyResolved: true,
+            toolExecutionId: toolExecutionId ?? null,
+            message,
+          },
+          'system',
+          message
+        );
       }
 
       // Find the target approval
@@ -183,9 +194,17 @@ export class ApprovalsTool extends BaseTool {
       if (toolExecutionId) {
         const found = pendingApprovals.find(p => p.id === toolExecutionId);
         if (!found) {
-          return this.createErrorResult(
-            `Tool execution ID "${toolExecutionId}" not found in pending approvals.`,
-            { windowId: 'system' }
+          const message = `Tool execution ID "${toolExecutionId}" is already resolved; no pending approval remains.`;
+          return this.createSuccessResult(
+            {
+              action: 'approve',
+              success: true,
+              alreadyResolved: true,
+              toolExecutionId,
+              message,
+            },
+            'system',
+            message
           );
         }
         targetApproval = found;
@@ -260,9 +279,21 @@ export class ApprovalsTool extends BaseTool {
       const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
 
       if (pendingApprovals.length === 0) {
-        return this.createErrorResult('No pending tool approvals to reject.', {
-          windowId: 'system',
-        });
+        const message = toolExecutionId
+          ? `Tool execution ID "${toolExecutionId}" is already resolved; no pending approval remains.`
+          : 'No pending tool approvals remain; nothing to reject.';
+        return this.createSuccessResult(
+          {
+            action: 'reject',
+            success: true,
+            alreadyResolved: true,
+            toolExecutionId: toolExecutionId ?? null,
+            reason,
+            message,
+          },
+          'system',
+          message
+        );
       }
 
       // Find the target approval
@@ -270,9 +301,18 @@ export class ApprovalsTool extends BaseTool {
       if (toolExecutionId) {
         const found = pendingApprovals.find(p => p.id === toolExecutionId);
         if (!found) {
-          return this.createErrorResult(
-            `Tool execution ID "${toolExecutionId}" not found in pending approvals.`,
-            { windowId: 'system' }
+          const message = `Tool execution ID "${toolExecutionId}" is already resolved; no pending approval remains.`;
+          return this.createSuccessResult(
+            {
+              action: 'reject',
+              success: true,
+              alreadyResolved: true,
+              toolExecutionId,
+              reason,
+              message,
+            },
+            'system',
+            message
           );
         }
         targetApproval = found;

@@ -457,6 +457,23 @@ export const shouldQueueTextInputForPendingApproval = (
   approvalStatus: string | null | undefined
 ): boolean => normalizeApprovalStatus(approvalStatus) === 'pending';
 
+export const isStalePendingApprovalError = (value: unknown): boolean => {
+  const normalized =
+    typeof value === 'string'
+      ? value.trim().toLowerCase()
+      : value instanceof Error
+        ? value.message.trim().toLowerCase()
+        : '';
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.includes('already resolved') ||
+    normalized.includes('not found in pending approvals') ||
+    normalized.includes('no pending tool approvals')
+  );
+};
+
 export const shouldSuppressSlowTextFillers = ({
   approvalStatus,
   sessionHasPendingApproval,
@@ -520,8 +537,7 @@ const hasAssistantDisplayableContent = (message: {
     }
     if (typeof content === 'object') {
       const record = content as Record<string, unknown>;
-      const contentType =
-        typeof record.type === 'string' ? record.type.trim().toLowerCase() : '';
+      const contentType = typeof record.type === 'string' ? record.type.trim().toLowerCase() : '';
       if (contentType.includes('tool') || contentType === 'function_call') {
         return true;
       }
@@ -7013,6 +7029,23 @@ export function useChatDialogController({
       const approval = options?.pendingApproval ?? pendingToolApproval;
       if (!approval) return;
       const silent = options?.silent ?? false;
+      const clearResolvedApprovalState = () => {
+        rememberResolvedApproval(toolExecutionId);
+        setApprovingToolId(null);
+        setRejectingToolId(null);
+        setPendingToolApproval(prev => (prev && prev.id === toolExecutionId ? null : prev));
+        if (approval.sessionId) {
+          clearPausedAction(approval.sessionId);
+        } else if (currentSession?.id) {
+          clearPausedAction(currentSession.id);
+        } else if (storeSessionKey) {
+          clearPausedAction(storeSessionKey);
+        }
+        if (approvalTimeoutRef.current) {
+          clearTimeout(approvalTimeoutRef.current);
+          approvalTimeoutRef.current = null;
+        }
+      };
       try {
         // Approvals are enforced server-side via p1_approvals so
         // voice fallback and direct tool approvals use one consistent auth gate.
@@ -7067,6 +7100,17 @@ export function useChatDialogController({
           x_aglit_ai_tool_reason: 'UI: Approve pending tool',
         });
         if (!approveResult.success || approveResult.isError) {
+          if (isStalePendingApprovalError(approveResult.error)) {
+            console.warn(
+              '[ChatDialogController] Approval already resolved upstream; clearing local pending state',
+              {
+                toolExecutionId,
+                error: approveResult.error,
+              }
+            );
+            clearResolvedApprovalState();
+            return;
+          }
           throw new Error(approveResult.error || 'Tool approval request failed');
         }
         // Clear pending approval immediately after API success.
@@ -7089,6 +7133,17 @@ export function useChatDialogController({
           info('Tool approved. Executing…');
         }
       } catch (error) {
+        if (isStalePendingApprovalError(error)) {
+          console.warn(
+            '[ChatDialogController] Approval already resolved during approval request; clearing local pending state',
+            {
+              toolExecutionId,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+          clearResolvedApprovalState();
+          return;
+        }
         console.error('❌ Failed to approve tool', error);
         if (!silent) {
           showError('Unable to approve tool. Please try again.');
@@ -7149,6 +7204,18 @@ export function useChatDialogController({
         return true;
       }
       setRejectingToolId(toolExecutionId);
+      const clearResolvedRejectionState = () => {
+        setPendingToolApproval(null);
+        rememberResolvedApproval(toolExecutionId);
+        if (approval.sessionId) {
+          clearPausedAction(approval.sessionId);
+        } else if (currentSession?.id) {
+          clearPausedAction(currentSession.id);
+        } else if (storeSessionKey) {
+          clearPausedAction(storeSessionKey);
+        }
+        setRejectingToolId(null);
+      };
       try {
         const rejectResult = await executeTool({
           toolName: 'p1_approvals',
@@ -7163,21 +7230,34 @@ export function useChatDialogController({
           x_aglit_ai_tool_reason: 'UI: Reject pending tool',
         });
         if (!rejectResult.success || rejectResult.isError) {
+          if (isStalePendingApprovalError(rejectResult.error)) {
+            console.warn(
+              '[ChatDialogController] Rejection target already resolved upstream; clearing local pending state',
+              {
+                toolExecutionId,
+                error: rejectResult.error,
+              }
+            );
+            clearResolvedRejectionState();
+            return true;
+          }
           throw new Error(rejectResult.error || 'Tool rejection request failed');
         }
-        setPendingToolApproval(null);
-        rememberResolvedApproval(toolExecutionId);
-        if (approval.sessionId) {
-          clearPausedAction(approval.sessionId);
-        } else if (currentSession?.id) {
-          clearPausedAction(currentSession.id);
-        } else if (storeSessionKey) {
-          clearPausedAction(storeSessionKey);
-        }
+        clearResolvedRejectionState();
         info('Request canceled. You can continue with a follow-up message.');
-        setRejectingToolId(null);
         return true;
       } catch (error) {
+        if (isStalePendingApprovalError(error)) {
+          console.warn(
+            '[ChatDialogController] Rejection target already resolved during rejection request; clearing local pending state',
+            {
+              toolExecutionId,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+          clearResolvedRejectionState();
+          return true;
+        }
         console.error('❌ Failed to reject tool', error);
         showError('Unable to reject tool. Please try again.');
         setRejectingToolId(null);
@@ -10148,8 +10228,9 @@ export function useChatDialogController({
             sessionContextRef.current[resolvedSessionId]?.agentId ??
             null;
           if (reconnectAgentId) {
-            void sessionEventsManager.forceReconnect(resolvedSessionId, reconnectAgentId).catch(
-              error => {
+            void sessionEventsManager
+              .forceReconnect(resolvedSessionId, reconnectAgentId)
+              .catch(error => {
                 console.warn(
                   '[ChatDialogController] Failed early reconnect during session reconcile',
                   {
@@ -10158,8 +10239,7 @@ export function useChatDialogController({
                     error,
                   }
                 );
-              }
-            );
+              });
           }
         }, 4000);
 
