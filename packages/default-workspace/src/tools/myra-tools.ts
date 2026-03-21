@@ -1,11 +1,11 @@
 import type { CustomToolRecord } from './crypto-accountant-tools.js';
 
 export const MYRA_RANDOM_ART_STYLE_TOOL: CustomToolRecord = {
-  id: 'myra_random_art_style',
+  id: 'custom_myra_random_art_style',
   tool: {
-    id: 'myra_random_art_style',
-    name: 'Get Random Art Style',
-    normalizedName: 'myra_random_art_style',
+    id: 'custom_myra_random_art_style',
+    name: 'Get Art Style',
+    normalizedName: 'custom_myra_random_art_style',
     appIcon: '🎲',
     description:
       'Returns one random art style from the Myra style set so each generated background can vary while staying source-photo anchored.',

@@ -22,8 +22,9 @@ export const MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE = `Refresh Glint run cont
 
 - Follow Myra's system prompt as the primary source of behavior and safety rules.
 - Source materials must be real user photos from the local Photos library (use p1_photos get_random_photos; only fall back to recents if random sampling fails).
-- For each image background, attach the selected user photo in Gemini and generate a brand-new image from that source photo.
-- Do not use Photoshop, GIMP, or any other manual editor-style tool flow for these backgrounds; use Gemini image generation from the attached source photo instead.
+- For each image background, default to custom_web_chatgpt action="send_message": attach the selected user photo and generate a brand-new image from that source photo (fallback to custom_web_gemini action="send_message" only when ChatGPT is unavailable).
+- Before each still-image generation/edit pass, call custom_myra_random_art_style and use the returned style value in the prompt.
+- Do not use Photoshop, GIMP, or any other manual editor-style tool flow for these backgrounds; use ChatGPT/Gemini image generation from the attached source photo instead.
 - For each transformed still, explicitly pick one named Myra style (for example anime or Van Gogh impressionist) and include that style name in the prompt.
 - Save/use only the transformed result file from that style pass (never a default/placeholder/random fallback image).
 - Do not generate random/text-only backgrounds.

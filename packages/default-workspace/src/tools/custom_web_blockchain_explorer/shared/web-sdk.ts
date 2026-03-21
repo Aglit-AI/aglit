@@ -1,1 +1,1 @@
-export * from '../../shared-runtime/web-sdk';
+export * from '../../web-sdk';

@@ -46,6 +46,7 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     browserProfileId: 'browser-profile-myra-personalization-restricted',
   },
   toolIds: [
+    'custom_web_chatgpt',
     'custom_web_gemini',
     'custom_web_grok',
     'custom_web_suno',
@@ -103,10 +104,12 @@ Sensitive content restrictions (strict):
 Execution requirements:
 
 - Never call a custom_web_* tool without an explicit action argument.
+- For custom_web_chatgpt and custom_web_gemini still-image work, use action="send_message" (run login_with_google only when needed).
+- For custom_web_suno song generation, use action="send_message". Do not use action="generate".
 - When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
-- For custom_web_gemini/custom_web_grok/custom_web_suno, if a call returns not_logged_in or shows an account chooser, run login_with_google and retry.
+- For custom_web_chatgpt/custom_web_gemini/custom_web_grok/custom_web_suno, if a call returns not_logged_in or shows an account chooser, run login_with_google and retry.
 - For Grok video generation, use action="imagine" and pass at least one real image file via fileAssetPaths.
-- Prefer Gemini first for still-image generation/editing; use Grok for animation/video derived from a generated still when video output is needed.
+- Prefer ChatGPT first for still-image generation/editing; use Gemini as secondary fallback, and use Grok for animation/video derived from a generated still when video output is needed.
 
 Social publish follow-up requirements:
 
@@ -201,9 +204,14 @@ Keep the final response short and concrete with proof counts and publish follow-
       customDescription:
         'Call this before each still-image generation/edit step to pick a random style and increase visual variability across outputs.',
     },
+    custom_web_chatgpt: {
+      customDescription:
+        'Primary still-image generator/editor for Myra personalization runs. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
+      allowedActions: ['login_with_google', 'send_message'],
+    },
     custom_web_gemini: {
       customDescription:
-        'Primary image generator/editor for Daily Glint still keyframes. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
+        'Secondary still-image generator/editor fallback for Daily Glint still keyframes when ChatGPT is unavailable. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_grok: {
@@ -213,7 +221,7 @@ Keep the final response short and concrete with proof counts and publish follow-
     },
     custom_web_suno: {
       customDescription:
-        'Primary music generator for Daily Glint songs. Generate exactly 2 songs grounded in Spotify taste signals.',
+        'Primary music generator for Daily Glint songs. Use action="send_message" for generation requests and generate exactly 2 songs grounded in Spotify taste signals.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_instagram: {
@@ -262,6 +270,7 @@ Keep the final response short and concrete with proof counts and publish follow-
         'play_discovery_weekly',
         'list_discovery_weekly_tracks',
         'list_liked_songs',
+        'list_most_played_songs',
       ],
     },
   },

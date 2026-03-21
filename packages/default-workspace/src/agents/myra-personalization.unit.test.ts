@@ -7,7 +7,7 @@ const prompt = MYRA_PERSONALIZATION_AGENT.systemPrompt ?? '';
 
 test('Myra focuses on image/music tooling and social publish tooling, while excluding news tooling', () => {
   const toolIds = MYRA_PERSONALIZATION_AGENT.toolIds ?? [];
-  assert.ok(!toolIds.includes('custom_web_chatgpt'));
+  assert.ok(toolIds.includes('custom_web_chatgpt'));
   assert.ok(toolIds.includes('custom_web_gemini'));
   assert.ok(toolIds.includes('custom_web_grok'));
   assert.ok(toolIds.includes('custom_web_suno'));
@@ -35,7 +35,7 @@ test('Myra prompt stays task-agnostic while preserving core creative scope', () 
   assert.doesNotMatch(prompt, /Daily personalization contract:/);
   assert.doesNotMatch(prompt, /exactly 4 high-quality image backgrounds/);
   assert.doesNotMatch(prompt, /exactly 1 animated\/video background/);
-  assert.doesNotMatch(prompt, /ChatGPT/);
+  assert.match(prompt, /Prefer ChatGPT first for still-image generation\/editing/);
   assert.match(prompt, /Generate personalized music using Spotify/);
   assert.match(prompt, /Scheduled\/on-demand task messages may define exact output counts/);
 });
@@ -84,6 +84,22 @@ test('Myra includes context for the random art style custom tool', () => {
     MYRA_PERSONALIZATION_AGENT.toolIdToAgentSpecificToolContext?.custom_myra_random_art_style;
   assert.ok(toolContext);
   assert.match(String(toolContext?.customDescription ?? ''), /pick a random style/i);
+});
+
+test('Myra Spotify context allows most-played listing action', () => {
+  const spotifyContext = MYRA_PERSONALIZATION_AGENT.toolIdToAgentSpecificToolContext?.custom_spotify;
+  const actions = spotifyContext?.allowedActions ?? [];
+  assert.ok(spotifyContext);
+  assert.ok(actions.includes('list_most_played_songs'));
+});
+
+test('Myra prompt enforces explicit ChatGPT/Gemini and Suno action usage', () => {
+  assert.match(
+    prompt,
+    /For custom_web_chatgpt and custom_web_gemini still-image work, use action="send_message"/
+  );
+  assert.match(prompt, /For custom_web_suno song generation, use action="send_message"/);
+  assert.match(prompt, /Do not use action="generate"/);
 });
 
 test('Myra restricts p1_office usage to transcription file action for QA', () => {

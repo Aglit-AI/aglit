@@ -1,5 +1,5 @@
 {
-  "name": "Get Random Art Style",
+  "name": "Get Art Style",
   "appIcon": "🎲",
   "description": "Returns one random style from Myra's style set so each transformation can vary while staying source-photo anchored.",
   "categories": ["Image", "Personalization", "Creativity"],
