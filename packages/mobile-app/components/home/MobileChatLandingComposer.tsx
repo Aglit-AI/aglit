@@ -19,7 +19,11 @@ type MobileChatLandingComposerProps = {
   onOpenAttachments: () => void;
   onOpenVoice: () => void;
   onSubmit: () => void;
-  VoiceIconComponent: ComponentType<{ size: number; color: string; strokeWidth: number }>;
+  VoiceIconComponent: ComponentType<{
+    size?: number;
+    color?: string;
+    strokeWidth?: number;
+  }>;
 };
 
 export function MobileChatLandingComposer({

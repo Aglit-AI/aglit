@@ -1,7 +1,59 @@
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
+import type { SessionConversation } from '@aglit-ai/types';
+
+import { useApprovalsDialogStateStore } from '../stores/approvals-dialog-state-store';
 
 type ChatProviderOverride = 'codex' | 'claude' | 'gemini';
+
+const firstLocalNonEmptyString = (...candidates: unknown[]): string | null => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+const buildOptimisticSessionSnapshot = ({
+  agentId,
+  agentName,
+  message,
+  sessionId,
+  title,
+}: {
+  agentId: string;
+  agentName: string;
+  message: string;
+  sessionId: string;
+  title: string;
+}): SessionConversation => {
+  const now = new Date();
+  return {
+    id: sessionId,
+    agentId,
+    agentName,
+    sessionPath: '',
+    startTime: now,
+    lastActivity: now,
+    title,
+    messages: [
+      {
+        role: 'user',
+        content: message,
+        timestamp: now,
+        status: 'sent',
+      },
+    ],
+    toolExecutions: [],
+    pausedAction: null,
+    sessionContext: {},
+  };
+};
 
 export function useMobileChatOpeners(props: any) {
   const {
@@ -25,12 +77,12 @@ export function useMobileChatOpeners(props: any) {
     setChatLandingSubmitting,
     setChatLandingDraft,
     executeChatTool,
-    firstNonEmptyString,
-    buildOptimisticSessionSnapshot,
     t,
     chats,
-    setShowApprovalDialog,
   } = props;
+  const setShowApprovalDialog = useApprovalsDialogStateStore(
+    state => state.setShowApprovalDialog
+  );
 
   const ensureRemoteSessionForDevice = useCallback(
     (deviceId: string | null) => {
@@ -239,7 +291,7 @@ export function useMobileChatOpeners(props: any) {
           result._meta && typeof result._meta === 'object'
             ? (result._meta as Record<string, unknown>)
             : null;
-        const sessionId = firstNonEmptyString(
+        const sessionId = firstLocalNonEmptyString(
           result.sessionId,
           result.session_id,
           resultMeta?.sessionId
@@ -276,12 +328,10 @@ export function useMobileChatOpeners(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      buildOptimisticSessionSnapshot,
       chatLandingDraft,
       chatLandingSubmitting,
       ensureRemoteSessionForDevice,
       executeChatTool,
-      firstNonEmptyString,
       logAppEvent,
       openChatLandingAgent,
       openTwoFactorDialogForDevice,

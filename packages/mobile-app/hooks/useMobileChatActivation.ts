@@ -1,6 +1,34 @@
 import { useCallback, useEffect } from 'react';
 import { InteractionManager } from 'react-native';
 
+import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
+
+const buildChatTargetCacheKey = (
+  target:
+    | {
+        agentId: string;
+        sessionId?: string;
+        context?: string | null;
+        examplePhraseFilter?: string | string[] | null;
+        mode?: string | null;
+      }
+    | null,
+  deviceId: string | null
+): string | null => {
+  if (!target) {
+    return null;
+  }
+  return JSON.stringify({
+    agentId: target.agentId,
+    sessionId: target.sessionId ?? null,
+    context: target.context ?? null,
+    examplePhraseFilter: target.examplePhraseFilter ?? null,
+    mode: target.mode ?? null,
+    deviceId: typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null,
+  });
+};
+
 export function useMobileChatActivation(props: any) {
   const {
     activeRemoteDeviceId,
@@ -11,21 +39,20 @@ export function useMobileChatActivation(props: any) {
     pendingChatTimeoutRef,
     warmChatOpenTimeoutRef,
     chatTransitionStartedAtRef,
-    showNavDrawer,
-    showAccountDrawer,
     chatWarmOpenTimeoutMs,
     chatOpenFallbackDelayMs,
     rootAgentId,
-    buildChatTargetCacheKey,
     buildRootAgentSession,
     resolveAgentTarget,
     logAppEvent,
-    setShowNavDrawer,
-    setShowAccountDrawer,
     setMountedChatTarget,
     setWarmingChatTarget,
     setActiveChat,
   } = props;
+  const showNavDrawer = useMobileNavDrawerStore(state => state.showNavDrawer);
+  const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
+  const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
+  const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
 
   const cancelPendingChatSchedule = useCallback(() => {
     const interactionHandle = pendingChatInteractionRef.current;
@@ -223,7 +250,6 @@ export function useMobileChatActivation(props: any) {
     },
     [
       activeRemoteDeviceId,
-      buildChatTargetCacheKey,
       cancelPendingChatSchedule,
       cancelWarmChatOpen,
       chatWarmOpenTimeoutMs,

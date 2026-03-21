@@ -1,0 +1,586 @@
+import { useCallback, useEffect } from 'react';
+import { Platform } from 'react-native';
+
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import * as SecureStore from 'expo-secure-store';
+
+import {
+  buildNativeFacebookOAuthAuthorizeUrl,
+  buildNativeGoogleOAuthAuthorizeUrl,
+  createNativeFacebookOAuthState,
+  createNativeGoogleOAuthState,
+} from '../../auth/mobileOAuth';
+import {
+  API_BASE_URL,
+  APPLE_OAUTH_REDIRECT_URI,
+  FACEBOOK_APP_ID,
+  FACEBOOK_OAUTH_REDIRECT_URI,
+  GOOGLE_ANDROID_CLIENT_ID,
+  GOOGLE_IOS_CLIENT_ID,
+  GOOGLE_NATIVE_CALLBACK_URL,
+  GOOGLE_OAUTH_REDIRECT_URI,
+  GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
+  GOOGLE_WEB_CLIENT_ID,
+  X_OAUTH_REDIRECT_URI,
+} from '../../config/mobileRuntimeConfig';
+import { arrayBufferToBase64, deriveAESKey, generateNonce } from '../../crypto';
+import { setMobileTelemetryAccessToken } from '../../datadog';
+import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
+import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';
+import { useMobileNavDrawerStore } from '../../stores/mobile-nav-drawer-store';
+import { useMobileAuthSignIn } from '../useMobileAuthSignIn';
+import { useMobileBootstrapAndWebViewRuntime } from '../useMobileBootstrapAndWebViewRuntime';
+
+const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
+const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
+const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
+const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
+const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
+const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
+const REMOTE_SESSION_MAP_STORAGE_KEY = 'aglit_remote_session_by_device';
+const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
+const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
+const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
+const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
+
+const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000;
+const REFRESH_MARGIN_MS = 60 * 1000;
+
+const clampExpiryToFallbackWindow = (expiresAt: number | null): number | null => {
+  if (typeof expiresAt !== 'number' || Number.isNaN(expiresAt)) {
+    return null;
+  }
+  const maxAllowed = Date.now() + FALLBACK_ACCESS_TOKEN_TTL_MS;
+  return Math.min(expiresAt, maxAllowed);
+};
+
+const inferSigningAlgorithm = (
+  publicKeyBase64?: string | null
+): 'Ed25519' | 'RSA-SHA256' | undefined => {
+  if (!publicKeyBase64) {
+    return undefined;
+  }
+  const trimmed = publicKeyBase64.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.startsWith('MCowBQYDK2Vw')) {
+    return 'Ed25519';
+  }
+  if (trimmed.startsWith('MIIBIjANBgkq')) {
+    return 'RSA-SHA256';
+  }
+  return undefined;
+};
+
+const describeGoogleSignInError = (
+  error: unknown
+): {
+  code: string;
+  message: string;
+  raw: string;
+  isDeveloperError: boolean;
+  isInternalError: boolean;
+  isServiceInvalid: boolean;
+} => {
+  const maybeCode = (error as { code?: unknown } | null)?.code;
+  const maybeMessage = (error as { message?: unknown } | null)?.message;
+  const code = typeof maybeCode === 'string' ? maybeCode.trim() : '';
+  const message = typeof maybeMessage === 'string' ? maybeMessage.trim() : '';
+  let raw = '';
+  try {
+    raw = JSON.stringify(error);
+  } catch {
+    raw = String(error ?? '');
+  }
+  const normalized = `${code} ${message} ${raw}`.toUpperCase();
+  return {
+    code,
+    message,
+    raw,
+    isDeveloperError:
+      normalized.includes('DEVELOPER_ERROR') || normalized.includes('STATUSCODE=10'),
+    isInternalError:
+      normalized.includes('INTERNAL_ERROR') ||
+      normalized.includes('STATUSCODE=8') ||
+      code.toUpperCase().includes('INTERNAL_ERROR'),
+    isServiceInvalid: normalized.includes('SERVICE_INVALID') || normalized.includes('STATUSCODE=9'),
+  };
+};
+
+export function useAuthSession(props: any) {
+  const {
+    accessTokenRef,
+    setAccessTokenVersion,
+    refreshTimeoutRef,
+    refreshTokenRef,
+    accessExpiryRef,
+    csrfTokenRef,
+    cancelPendingChatSchedule,
+    pendingChatTargetRef,
+    refreshInFlightRef,
+    setUserEmail,
+    setAgentsError,
+    setChatsError,
+    setAgents,
+    setChats,
+    setTasks,
+    closeChatModal,
+    setInfoModal,
+    setChatLandingDraft,
+    hasUserSelectedChatLandingAglitRef,
+    setAgentsPage,
+    setAuthError,
+    setHasSession,
+    setIsRestoringSession,
+    setIsSigningIn,
+    setIsAppleAuthAvailable,
+    oauthProviderRef,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    sharedKeychainModule,
+    buildAuthHeaders,
+    fetchWithRetry,
+    userEmail,
+    refreshAccessTokenRef,
+    mountedChatTarget,
+    accessTokenVersion,
+    chatWebViewRef,
+    clientInstanceIdRef,
+    hadValidSessionRef,
+    remoteSessionByDeviceRef,
+    setRemoteSessionByDevice,
+    activeRemoteDeviceIdRef,
+    setActiveRemoteDeviceId,
+    webViewAuthVersionRef,
+    webViewUserEmailRef,
+    setWebViewReloadKey,
+    setAppLifecycleState,
+    setChatReady,
+    refreshAccessTokenSafely,
+    finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
+    pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
+    pendingXOAuthRequestRef,
+    logAppEvent,
+  } = props;
+  const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
+  const resetSelectedMainSection = useMobileMainSectionStore(state => state.resetSelectedMainSection);
+  const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
+
+  const updateAccessToken = useCallback(
+    (token: string | null | undefined) => {
+      const normalized = typeof token === 'string' && token.trim().length > 0 ? token.trim() : null;
+      setMobileTelemetryAccessToken(normalized);
+      if (accessTokenRef.current !== normalized) {
+        accessTokenRef.current = normalized;
+        setAccessTokenVersion((version: number) => version + 1);
+      }
+    },
+    [setAccessTokenVersion, accessTokenRef]
+  );
+
+  const clearRefreshTimer = useCallback(() => {
+    if (refreshTimeoutRef.current) {
+      clearTimeout(refreshTimeoutRef.current);
+      refreshTimeoutRef.current = null;
+    }
+  }, [refreshTimeoutRef]);
+
+  const clearAuthState = useCallback(
+    async (message?: string) => {
+      refreshTokenRef.current = null;
+      accessExpiryRef.current = null;
+      csrfTokenRef.current = null;
+      clearRefreshTimer();
+      cancelPendingChatSchedule();
+      pendingChatTargetRef.current = null;
+      refreshInFlightRef.current = null;
+      setUserEmail(null);
+      setAgentsError(null);
+      setChatsError(null);
+      setAgents([]);
+      setChats([]);
+      setTasks([]);
+      closeChatModal();
+      setInfoModal(null);
+      resetSelectedMainSection();
+      setChatLandingDraft('');
+      hasUserSelectedChatLandingAglitRef.current = false;
+      setShowNavDrawer(false);
+      setShowAccountDrawer(false);
+      setAgentsPage(0);
+      setAuthError(message ?? null);
+      setHasSession(false);
+      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(USER_EMAIL_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(X_OAUTH_REQUEST_STORAGE_KEY);
+      if (sharedKeychainModule) {
+        void sharedKeychainModule.deleteEncryptionKey().catch(() => {});
+      }
+      oauthProviderRef.current = 'google';
+      remoteSessionTokenRef.current = null;
+      remoteSessionIdRef.current = null;
+      signingKeysRef.current = null;
+      encryptionKeysRef.current = null;
+      derivedAesKeyRef.current = null;
+      updateAccessToken(null);
+    },
+    [
+      accessExpiryRef,
+      cancelPendingChatSchedule,
+      clearRefreshTimer,
+      closeChatModal,
+      csrfTokenRef,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      ENCRYPTION_KEYS_STORAGE_KEY,
+      hasUserSelectedChatLandingAglitRef,
+      oauthProviderRef,
+      OAUTH_PROVIDER_STORAGE_KEY,
+      pendingChatTargetRef,
+      refreshInFlightRef,
+      refreshTokenRef,
+      REFRESH_TOKEN_STORAGE_KEY,
+      remoteSessionIdRef,
+      REMOTE_SESSION_ID_STORAGE_KEY,
+      remoteSessionTokenRef,
+      REMOTE_SESSION_TOKEN_STORAGE_KEY,
+      setAgents,
+      setAgentsError,
+      setAgentsPage,
+      setAuthError,
+      setChatLandingDraft,
+      setChats,
+      setChatsError,
+      setHasSession,
+      setInfoModal,
+      setShowAccountDrawer,
+      setShowNavDrawer,
+      setTasks,
+      setUserEmail,
+      resetSelectedMainSection,
+      sharedKeychainModule,
+      signingKeysRef,
+      SIGNING_KEYS_STORAGE_KEY,
+      updateAccessToken,
+      USER_EMAIL_STORAGE_KEY,
+      X_OAUTH_REQUEST_STORAGE_KEY,
+    ]
+  );
+
+  const handleAccountDeleted = useCallback(async () => {
+    console.warn('[handleAccountDeleted] Account no longer exists, logging out...');
+    await clearAuthState('Your account no longer exists. Please sign in again.');
+  }, [clearAuthState]);
+
+  const applyAuthPayload = useCallback(
+    async (payload: any) => {
+      if (payload.userEmail || payload.user?.email) {
+        const email = payload.userEmail ?? payload.user?.email ?? null;
+        setUserEmail(email ?? null);
+        if (email) {
+          await SecureStore.setItemAsync(USER_EMAIL_STORAGE_KEY, email);
+        }
+      }
+
+      if (payload.refreshToken === null) {
+        refreshTokenRef.current = null;
+        setHasSession(false);
+        setIsRestoringSession(false);
+        await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+      } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
+        refreshTokenRef.current = payload.refreshToken;
+        setHasSession(true);
+        await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
+      }
+
+      if (payload.accessToken !== undefined) {
+        updateAccessToken(payload.accessToken);
+      }
+
+      let expiresAt: number | null = null;
+      if (typeof payload.accessTokenExpiresAt === 'number') {
+        expiresAt = payload.accessTokenExpiresAt;
+      } else if (typeof payload.accessTokenExpiresAt === 'string') {
+        const parsed = Number(payload.accessTokenExpiresAt);
+        expiresAt = Number.isFinite(parsed) ? parsed : null;
+      }
+
+      accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
+      setIsRestoringSession(false);
+    },
+    [
+      accessExpiryRef,
+      clampExpiryToFallbackWindow,
+      refreshTokenRef,
+      REFRESH_TOKEN_STORAGE_KEY,
+      setHasSession,
+      setIsRestoringSession,
+      setUserEmail,
+      updateAccessToken,
+      USER_EMAIL_STORAGE_KEY,
+    ]
+  );
+
+  const scheduleRefresh = useCallback(
+    (maybeExpiresAt: number | null | undefined) => {
+      clearRefreshTimer();
+      const refreshToken = refreshTokenRef.current;
+      if (!refreshToken) {
+        return;
+      }
+
+      let delay = FALLBACK_ACCESS_TOKEN_TTL_MS - REFRESH_MARGIN_MS;
+      const expiresAt =
+        typeof maybeExpiresAt === 'number' ? maybeExpiresAt : accessExpiryRef.current ?? null;
+      if (expiresAt && !Number.isNaN(expiresAt)) {
+        delay = Math.max(5000, expiresAt - Date.now() - REFRESH_MARGIN_MS);
+      }
+
+      refreshTimeoutRef.current = setTimeout(() => {
+        const fn = refreshAccessTokenRef.current;
+        if (fn) {
+          void fn();
+        }
+      }, delay);
+    },
+    [
+      accessExpiryRef,
+      clearRefreshTimer,
+      FALLBACK_ACCESS_TOKEN_TTL_MS,
+      REFRESH_MARGIN_MS,
+      refreshTimeoutRef,
+      refreshTokenRef,
+      refreshAccessTokenRef,
+    ]
+  );
+
+  const refreshAccessToken = useCallback(async () => {
+    const refreshToken = refreshTokenRef.current;
+    if (!refreshToken) {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    setIsRestoringSession(true);
+
+    try {
+      const timeout = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Token refresh timeout')), 10000)
+      );
+
+      const fetchPromise = fetchWithRetry(`${API_BASE_URL}/users/refresh-token`, () => ({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+        credentials: 'include',
+        body: JSON.stringify({
+          refreshToken,
+          provider: oauthProviderRef.current,
+          userEmail: userEmail ?? undefined,
+        }),
+      }));
+
+      const response = await Promise.race([fetchPromise, timeout]);
+
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          console.warn('Refresh token is no longer valid, signing out.');
+          await clearAuthState('Your session expired. Please sign in again.');
+          return;
+        }
+        throw new Error(`Refresh failed (${response.status})`);
+      }
+
+      const data: any = await response.json();
+
+      let expiresAt: number | null = null;
+      if (typeof data.accessTokenExpiresAt === 'number') {
+        expiresAt = data.accessTokenExpiresAt;
+      } else if (typeof data.accessTokenExpiresAt === 'string') {
+        const parsed = Number(data.accessTokenExpiresAt);
+        expiresAt = Number.isFinite(parsed) ? parsed : null;
+      } else if (typeof data.expiresIn === 'number' && Number.isFinite(data.expiresIn)) {
+        expiresAt = Date.now() + data.expiresIn * 1000;
+      } else {
+        expiresAt = Date.now() + FALLBACK_ACCESS_TOKEN_TTL_MS;
+      }
+
+      accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
+
+      await applyAuthPayload({
+        ...data,
+        accessTokenExpiresAt: accessExpiryRef.current,
+      });
+      scheduleRefresh(accessExpiryRef.current);
+      setIsRestoringSession(false);
+    } catch (error) {
+      console.warn('Failed to refresh access token', error);
+      setIsRestoringSession(false);
+      refreshTimeoutRef.current = setTimeout(() => {
+        const fn = refreshAccessTokenRef.current;
+        if (fn) {
+          void fn();
+        }
+      }, 30000);
+    }
+  }, [
+    accessExpiryRef,
+    API_BASE_URL,
+    applyAuthPayload,
+    buildAuthHeaders,
+    clearAuthState,
+    clampExpiryToFallbackWindow,
+    FALLBACK_ACCESS_TOKEN_TTL_MS,
+    fetchWithRetry,
+    oauthProviderRef,
+    refreshTimeoutRef,
+    refreshTokenRef,
+    refreshAccessTokenRef,
+    scheduleRefresh,
+    setIsRestoringSession,
+    userEmail,
+  ]);
+
+  useEffect(() => {
+    refreshAccessTokenRef.current = refreshAccessToken;
+  }, [refreshAccessToken, refreshAccessTokenRef]);
+
+  useEffect(() => {
+    console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
+    try {
+      const googleSignInConfig = {
+        iosClientId: GOOGLE_IOS_CLIENT_ID,
+        webClientId: GOOGLE_WEB_CLIENT_ID,
+        ...(GOOGLE_ANDROID_CLIENT_ID ? { androidClientId: GOOGLE_ANDROID_CLIENT_ID } : {}),
+        scopes: ['openid', 'email', 'profile'],
+        offlineAccess: true,
+        forceCodeForRefreshToken: true,
+      };
+      GoogleSignin.configure(googleSignInConfig as Parameters<typeof GoogleSignin.configure>[0]);
+    } catch (error) {
+      console.error('[auth] GoogleSignin configure failed', error);
+    }
+
+    if (Platform.OS === 'ios') {
+      AppleAuthentication.isAvailableAsync().then(available => {
+        console.log('[auth] Apple Authentication available:', available);
+        setIsAppleAuthAvailable(available);
+      });
+    }
+  }, [setIsAppleAuthAvailable]);
+
+  useMobileBootstrapAndWebViewRuntime({
+    mountedChatTarget,
+    userEmail,
+    accessTokenVersion,
+    chatWebViewRef,
+    accessTokenRef,
+    remoteSessionIdRef,
+    remoteSessionTokenRef,
+    clientInstanceIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    hadValidSessionRef,
+    remoteSessionByDeviceRef,
+    activeRemoteDeviceIdRef,
+    oauthProviderRef,
+    refreshTokenRef,
+    refreshInFlightRef,
+    webViewAuthVersionRef,
+    webViewUserEmailRef,
+    sharedKeychainModule,
+    inferSigningAlgorithm,
+    deriveAESKey,
+    arrayBufferToBase64,
+    generateNonce,
+    clearRefreshTimer,
+    refreshAccessToken,
+    setUserEmail,
+    setRemoteSessionByDevice,
+    setActiveRemoteDeviceId,
+    setHasSession,
+    setAuthError,
+    setIsRestoringSession,
+    setWebViewReloadKey,
+    setAppLifecycleState,
+    setChatReady,
+    refreshTokenStorageKey: REFRESH_TOKEN_STORAGE_KEY,
+    userEmailStorageKey: USER_EMAIL_STORAGE_KEY,
+    oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
+    csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
+    remoteSessionTokenStorageKey: REMOTE_SESSION_TOKEN_STORAGE_KEY,
+    remoteSessionIdStorageKey: REMOTE_SESSION_ID_STORAGE_KEY,
+    remoteSessionMapStorageKey: REMOTE_SESSION_MAP_STORAGE_KEY,
+    activeRemoteDeviceStorageKey: ACTIVE_REMOTE_DEVICE_STORAGE_KEY,
+    clientInstanceStorageKey: CLIENT_INSTANCE_STORAGE_KEY,
+    signingKeysStorageKey: SIGNING_KEYS_STORAGE_KEY,
+    encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
+    csrfTokenRef,
+  });
+
+  const { handleSignIn, handleFacebookSignIn, handleAppleSignIn, handleXSignIn } =
+    useMobileAuthSignIn({
+      apiBaseUrl: API_BASE_URL,
+      buildAuthHeaders,
+      fetchWithRetry,
+      refreshAccessTokenSafely,
+      applyAuthPayload,
+      scheduleRefresh,
+      accessExpiryRef,
+      csrfTokenRef,
+      oauthProviderRef,
+      setAuthError,
+      setIsSigningIn,
+      setUserEmail,
+      setHasSession,
+      setIsRestoringSession,
+      finalizeWithAuthorizationCodeRef,
+      finalizeWithFacebookAuthorizationCodeRef,
+      finalizeWithXOAuth1Ref,
+      finalizeWithXAuthorizationCodeRef,
+      pendingGoogleBrowserOAuthStateRef,
+      pendingFacebookBrowserOAuthStateRef,
+      pendingXOAuthRequestRef,
+      csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
+      oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
+      xOauthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
+      googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+      facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,
+      facebookAppId: FACEBOOK_APP_ID,
+      appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
+      xOauthRedirectUri: X_OAUTH_REDIRECT_URI,
+      googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
+      googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
+      logAppEvent,
+      describeGoogleSignInError,
+      createNativeGoogleOAuthState,
+      buildNativeGoogleOAuthAuthorizeUrl,
+      createNativeFacebookOAuthState,
+      buildNativeFacebookOAuthAuthorizeUrl,
+    });
+
+  return {
+    clearAuthState,
+    handleAccountDeleted,
+    handleSignIn,
+    handleFacebookSignIn,
+    handleAppleSignIn,
+    handleXSignIn,
+  };
+}

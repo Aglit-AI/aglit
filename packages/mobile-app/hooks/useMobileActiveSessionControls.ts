@@ -1,10 +1,11 @@
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { MutableRefObject } from 'react';
 import { useCallback, useMemo } from 'react';
 import { Alert } from 'react-native';
 
 import type { ActiveSessionSnapshot } from '@aglit-ai/types';
 
 import type { TypedTFunction } from '../i18n';
+import { useStopAllDialogStateStore } from '../stores/stop-all-dialog-state-store';
 
 type AnalyticsValue = string | number | boolean | null | undefined;
 
@@ -35,9 +36,7 @@ type BuildSignedRequest = (
 
 type UseMobileActiveSessionControlsProps = {
   activeSessions: Map<string, ActiveSessionSnapshot>;
-  setShowStopAllConfirm: Dispatch<SetStateAction<boolean>>;
   logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
-  setIsStoppingAll: Dispatch<SetStateAction<boolean>>;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
   remoteAccessApiUrl: string;
   buildAuthHeaders: () => Record<string, string>;
@@ -51,7 +50,7 @@ type UseMobileActiveSessionControlsProps = {
   chatFetchLimit: number;
   hasSession: boolean;
   isEmergencyKillInFlight: boolean;
-  setIsEmergencyKillInFlight: Dispatch<SetStateAction<boolean>>;
+  setIsEmergencyKillInFlight: (value: boolean) => void;
   accessTokenRef: MutableRefObject<string | null>;
   refreshAccessTokenSafely: () => Promise<void>;
   fetchWithRetry: FetchWithRetry;
@@ -62,9 +61,7 @@ type UseMobileActiveSessionControlsProps = {
 export function useMobileActiveSessionControls(props: UseMobileActiveSessionControlsProps) {
   const {
     activeSessions,
-    setShowStopAllConfirm,
     logAppEvent,
-    setIsStoppingAll,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     buildAuthHeaders,
@@ -79,6 +76,8 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     buildSignedRequest,
     t,
   } = props;
+  const setShowStopAllConfirm = useStopAllDialogStateStore(state => state.setShowStopAllConfirm);
+  const setIsStoppingAll = useStopAllDialogStateStore(state => state.setIsStoppingAll);
 
   const hasActiveSessions = activeSessions.size > 0;
 

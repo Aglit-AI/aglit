@@ -1,6 +1,87 @@
 import { useCallback } from 'react';
 
 import { buildHomePersonalizationScopeId } from '@aglit-ai/types';
+import type { HomePersonalization } from '@aglit-ai/types';
+import { normalizeHomePersonalizationSources } from '../components/home/homePersonalizationSourceDisplay';
+
+const mergeHomePersonalizations = (
+  primary: HomePersonalization | null,
+  fallback: HomePersonalization | null
+): HomePersonalization | null => {
+  if (!primary && !fallback) {
+    return null;
+  }
+  const resolvedBackgrounds =
+    primary?.backgrounds && primary.backgrounds.length > 0
+      ? [...primary.backgrounds]
+      : fallback?.backgrounds
+        ? [...fallback.backgrounds]
+        : undefined;
+  const resolvedMusic =
+    primary?.music && primary.music.length > 0
+      ? [...primary.music]
+      : fallback?.music
+        ? [...fallback.music]
+        : undefined;
+  const primaryTheme =
+    primary?.theme && Object.keys(primary.theme).length > 0 ? primary.theme : undefined;
+  const fallbackTheme =
+    fallback?.theme && Object.keys(fallback.theme).length > 0 ? fallback.theme : undefined;
+
+  return normalizeHomePersonalizationSources({
+    version: primary?.version ?? fallback?.version ?? 1,
+    updatedAt:
+      [primary?.updatedAt, fallback?.updatedAt]
+        .filter((value): value is string => Boolean(value))
+        .sort()
+        .at(-1) ?? new Date().toISOString(),
+    ...(resolvedBackgrounds ? { backgrounds: resolvedBackgrounds } : {}),
+    ...(resolvedMusic ? { music: resolvedMusic } : {}),
+    ...(primaryTheme || fallbackTheme ? { theme: primaryTheme ?? fallbackTheme } : {}),
+  });
+};
+
+const parseHomePersonalizationPayload = (value: unknown): HomePersonalization | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const candidate = value as Record<string, unknown>;
+  const updatedAt =
+    typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim().length > 0
+      ? candidate.updatedAt
+      : null;
+  const version =
+    typeof candidate.version === 'number'
+      ? candidate.version
+      : typeof candidate.version === 'string' && candidate.version.trim().length > 0
+        ? Number(candidate.version)
+        : null;
+  if (updatedAt === null && version === null && !Array.isArray(candidate.backgrounds)) {
+    return null;
+  }
+  return normalizeHomePersonalizationSources(candidate as unknown as HomePersonalization);
+};
+
+const parseHomePersonalizationText = (text: string): HomePersonalization | null => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    return parseHomePersonalizationPayload(JSON.parse(trimmed));
+  } catch {
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace < 0 || lastBrace <= firstBrace) {
+      return null;
+    }
+    try {
+      return parseHomePersonalizationPayload(JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)));
+    } catch {
+      return null;
+    }
+  }
+};
 
 export function useMobileChatLandingFeed(props: any) {
   const {
@@ -22,10 +103,6 @@ export function useMobileChatLandingFeed(props: any) {
     refreshAccessTokenSafely,
     handleAccountDeleted,
     decryptResponseData,
-    mergeHomePersonalizations,
-    parseHomePersonalizationPayload,
-    parseHomePersonalizationText,
-    mobileMyraPersonalizationAgentId,
     homePersonalizationSessionId,
     defaultChatLandingAglitId,
     getRemoteSessionErrorReason,
@@ -195,10 +272,6 @@ export function useMobileChatLandingFeed(props: any) {
       hasSession,
       homePersonalizationSessionId,
       isEncryptionKeyMismatchError,
-      mergeHomePersonalizations,
-      mobileMyraPersonalizationAgentId,
-      parseHomePersonalizationPayload,
-      parseHomePersonalizationText,
       refreshAccessTokenSafely,
       remoteAccessApiUrl,
       remoteCredentialResetReasons,

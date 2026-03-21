@@ -1,11 +1,11 @@
 import { InteractionManager } from 'react-native';
 import { useCallback } from 'react';
 
+import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
+
 export function useMobileRemoteDevicePickerHandlers(props: any) {
   const {
-    setShowDevicePicker,
     logAppEvent,
-    devicePickerMode,
     suppressAutoTwoFactorDialogRef,
     tryReuseServerSessionForDevice,
     setAgentsError,
@@ -15,6 +15,8 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
     applyRemoteSessionForDevice,
     deleteRemoteDevice,
   } = props;
+  const setShowDevicePicker = useRemoteDevicePickerStateStore(state => state.setShowDevicePicker);
+  const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
 
   const handleDevicePickerPress = useCallback(
     (device: any, isLinked: boolean) => {

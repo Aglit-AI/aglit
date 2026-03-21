@@ -1,10 +1,12 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { Alert } from 'react-native';
+import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
 
 export function useMobileHomeTaskRunner(props: any) {
   const {
     runningTaskId,
     isRestoringSession,
+    tasksLoading,
     setRunningTaskId,
     logAppEvent,
     executeTaskTool,
@@ -23,6 +25,7 @@ export function useMobileHomeTaskRunner(props: any) {
     loadHomeWidgets,
     t,
   } = props;
+  const setTaskRunnerState = useMobileTaskRunnerStore(state => state.setTaskRunnerState);
 
   const runTaskFromHome = useCallback(
     async (task: any) => {
@@ -150,6 +153,15 @@ export function useMobileHomeTaskRunner(props: any) {
       toTrimmedString,
     ]
   );
+
+  useEffect(() => {
+    setTaskRunnerState({
+      runTask: runTaskFromHome,
+      runningTaskId,
+      isRestoringSession,
+      tasksLoading,
+    });
+  }, [isRestoringSession, runTaskFromHome, runningTaskId, setTaskRunnerState, tasksLoading]);
 
   return { runTaskFromHome };
 }

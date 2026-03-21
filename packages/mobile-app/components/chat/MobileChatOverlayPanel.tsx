@@ -1,0 +1,55 @@
+import { MobileChatOverlay } from './MobileChatOverlay';
+
+export function MobileChatOverlayPanel(props: any) {
+  const {
+    renderedChatTarget,
+    chatSource,
+    activeChat,
+    chatReady,
+    appLifecycleState,
+    styles,
+    chatViewportWidth,
+    windowHeight,
+    chatViewportHeight,
+    webViewReloadKey,
+    chatWebViewRef,
+    webViewBridgeScript,
+    renderedChatTargetKey,
+    shouldInterceptWebBackNavigation,
+    closeChatModal,
+    handleWebViewMessage,
+    handleTransientWebViewError,
+    setLoadedChatTargetKey,
+    setChatReady,
+    webViewRetryTimeoutRef,
+    chatTransitionStartedAtRef,
+    renderChatLoadingScreen,
+  } = props;
+
+  return (
+    <MobileChatOverlay
+      renderedChatTarget={renderedChatTarget}
+      chatSource={chatSource}
+      activeChat={activeChat}
+      chatReady={chatReady}
+      appLifecycleState={appLifecycleState}
+      styles={styles}
+      chatViewportWidth={chatViewportWidth}
+      windowHeight={windowHeight}
+      chatViewportHeight={chatViewportHeight}
+      webViewReloadKey={webViewReloadKey}
+      chatWebViewRef={chatWebViewRef}
+      webViewBridgeScript={webViewBridgeScript}
+      renderedChatTargetKey={renderedChatTargetKey}
+      shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
+      onCloseChatModal={closeChatModal}
+      onHandleWebViewMessage={handleWebViewMessage}
+      onHandleTransientWebViewError={handleTransientWebViewError}
+      onSetLoadedChatTargetKey={setLoadedChatTargetKey}
+      onSetChatReady={setChatReady}
+      webViewRetryTimeoutRef={webViewRetryTimeoutRef}
+      chatTransitionStartedAtRef={chatTransitionStartedAtRef}
+      renderChatLoadingScreen={renderChatLoadingScreen}
+    />
+  );
+}

@@ -1,0 +1,85 @@
+import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
+
+import { ChevronRight, Sparkles } from 'lucide-react-native';
+
+import { useMobileTaskRunner } from '../../hooks/useMobileTaskRunner';
+import type { HomePageViewState } from '../../hooks/pages/useHomePageStore';
+
+type MobileHomeBuildSectionProps = Pick<
+  HomePageViewState,
+  'styles' | 't' | 'sectionMaxWidth' | 'homeBuildShortcuts' | 'buildCardSize'
+>;
+
+export function MobileHomeBuildSection({
+  styles,
+  t,
+  sectionMaxWidth,
+  homeBuildShortcuts,
+  buildCardSize,
+}: MobileHomeBuildSectionProps) {
+  const { isRestoringSession } = useMobileTaskRunner();
+
+  return (
+    <View style={[styles.section, styles.homeBuildSection, { maxWidth: sectionMaxWidth }]}>
+      <View style={styles.sectionHeader}>
+        <Sparkles size={18} color="#38bdf8" strokeWidth={2.2} />
+        <View>
+          <Text style={styles.sectionTitle}>{t('home.buildSection.title')}</Text>
+          <Text style={styles.sectionSubtitle}>{t('home.buildSection.subtitle')}</Text>
+        </View>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.buildButtonsScroller}
+        style={styles.buildButtonsScrollView}
+        accessibilityRole="scrollbar"
+        accessibilityLabel={t('mobileApp.accessibility.builderShortcuts')}
+      >
+        <View style={styles.buildButtonsRow}>
+          {homeBuildShortcuts.map(item => {
+            const Icon = item.icon;
+            return (
+              <TouchableOpacity
+                key={item.key}
+                style={[
+                  styles.buildButton,
+                  {
+                    width: buildCardSize,
+                    minHeight: Math.max(90, buildCardSize * 0.5),
+                  },
+                  isRestoringSession && styles.buildButtonDisabled,
+                ]}
+                onPress={item.onPress}
+                activeOpacity={0.9}
+                disabled={isRestoringSession}
+              >
+                <View
+                  style={[
+                    styles.buildButtonSurface,
+                    isRestoringSession && styles.buildButtonSurfaceDisabled,
+                  ]}
+                >
+                  <View style={styles.buildButtonBody}>
+                    <View style={styles.buildButtonHeader}>
+                      <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
+                      <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                    </View>
+                    <Text style={styles.buildButtonDescription} numberOfLines={3}>
+                      {item.description}
+                    </Text>
+                  </View>
+                  <View style={styles.buildButtonAction}>
+                    <Text style={styles.buildButtonActionLabel}>{t('common.action.build')}</Text>
+                    <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
+                  </View>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}

@@ -5,13 +5,14 @@ import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 
+import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
+
 export function useMobileDeepLinkNotifications(props: any) {
   const {
     agents,
     rootAgentId,
     rootAgentName,
-    setShowNavDrawer,
-    setShowAccountDrawer,
     logAppEvent,
     setActiveChat,
     defaultTextChatMode,
@@ -54,6 +55,8 @@ export function useMobileDeepLinkNotifications(props: any) {
     setShowAnywhereAccessDialog,
     openedAnywhereAccessDialogRef,
   } = props;
+  const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
+  const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
 
   const notificationResponseListenerRef = useRef<Notifications.EventSubscription | null>(null);
   const linkingListenerRef = useRef<{ remove: () => void } | null>(null);

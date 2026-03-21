@@ -2,10 +2,11 @@ import { useCallback } from 'react';
 import { Alert } from 'react-native';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 
+import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+
 export function useMobileAccountActions(props: any) {
   const {
     clearAuthState,
-    setShowAccountDrawer,
     logAppEvent,
     hasSession,
     t,
@@ -16,6 +17,7 @@ export function useMobileAccountActions(props: any) {
     buildAuthHeaders,
     refreshAccessTokenSafely,
   } = props;
+  const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
 
   const handleSignOut = useCallback(async () => {
     try {

@@ -1,9 +1,122 @@
 import { useCallback } from 'react';
+import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
+
+const toTrimmedString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const normalizeExamplePhrasePrompt = (value: string): string => {
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  if (!trimmed) {
+    return '';
+  }
+  const withoutQuestion = trimmed.replace(/\?+$/g, '').trim();
+  const rewrites: Array<[RegExp, string]> = [
+    [/^ask me to\s+/i, ''],
+    [/^ask me\s+/i, ''],
+    [/^help me\s+/i, ''],
+    [/^can you\s+/i, ''],
+    [/^could you\s+/i, ''],
+    [/^would you\s+/i, ''],
+    [/^please\s+/i, ''],
+  ];
+
+  let normalized = withoutQuestion;
+  for (const [pattern, replacement] of rewrites) {
+    normalized = normalized.replace(pattern, replacement).trim();
+  }
+  if (!normalized) {
+    return '';
+  }
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+};
+
+const readReferenceString = (reference: Record<string, unknown>, key: string): string =>
+  toTrimmedString(reference[key]) ?? '';
+
+const buildScopeIdentity = (reference: Record<string, unknown>): string | null => {
+  const slug = readReferenceString(reference, 'slug').toLowerCase();
+  const companyId = readReferenceString(reference, 'companyId').toLowerCase();
+  const organizationId = readReferenceString(reference, 'organizationId').toLowerCase();
+  const teamId = readReferenceString(reference, 'teamId').toLowerCase();
+
+  if (!slug && !companyId && !organizationId && !teamId) {
+    return null;
+  }
+
+  return `slug=${slug}|company=${companyId}|organization=${organizationId}|team=${teamId}`;
+};
+
+const shouldPreferHomeReference = (
+  candidate: Record<string, unknown>,
+  current: Record<string, unknown>
+): boolean => {
+  const candidateHasPrimaryAssistant = readReferenceString(candidate, 'primaryAssistantAgentId').length > 0;
+  const currentHasPrimaryAssistant = readReferenceString(current, 'primaryAssistantAgentId').length > 0;
+  if (candidateHasPrimaryAssistant !== currentHasPrimaryAssistant) {
+    return candidateHasPrimaryAssistant;
+  }
+
+  const candidateSpecificity =
+    Number(
+      Boolean(readReferenceString(candidate, 'teamId') || readReferenceString(candidate, 'teamName'))
+    ) *
+      4 +
+    Number(
+      Boolean(
+        readReferenceString(candidate, 'organizationId') ||
+          readReferenceString(candidate, 'organizationName')
+      )
+    ) *
+      2 +
+    Number(Boolean(readReferenceString(candidate, 'companyId') || readReferenceString(candidate, 'companyName')));
+  const currentSpecificity =
+    Number(
+      Boolean(readReferenceString(current, 'teamId') || readReferenceString(current, 'teamName'))
+    ) *
+      4 +
+    Number(
+      Boolean(
+        readReferenceString(current, 'organizationId') ||
+          readReferenceString(current, 'organizationName')
+      )
+    ) *
+      2 +
+    Number(Boolean(readReferenceString(current, 'companyId') || readReferenceString(current, 'companyName')));
+
+  if (candidateSpecificity !== currentSpecificity) {
+    return candidateSpecificity > currentSpecificity;
+  }
+
+  return readReferenceString(candidate, 'id').localeCompare(readReferenceString(current, 'id')) > 0;
+};
+
+const dedupeHomeReferences = (
+  references: Array<Record<string, unknown>>
+): Array<Record<string, unknown>> => {
+  const deduped = new Map<string, Record<string, unknown>>();
+
+  for (const reference of references) {
+    const scopeIdentity = buildScopeIdentity(reference) || readReferenceString(reference, 'id');
+    if (!scopeIdentity) {
+      continue;
+    }
+    const existing = deduped.get(scopeIdentity);
+    if (!existing || shouldPreferHomeReference(reference, existing)) {
+      deduped.set(scopeIdentity, reference);
+    }
+  }
+
+  return Array.from(deduped.values());
+};
 
 export function useMobileHomeResources(props: any) {
   const {
     hasSession,
-    chatLandingAglitRefreshing,
     executeTaskTool,
     fetchWithRetry,
     appendRemoteAccessDeviceId,
@@ -18,19 +131,21 @@ export function useMobileHomeResources(props: any) {
     setTasks,
     setTasksLoading,
     setAvailableHomeReferences,
-    setChatLandingAglitRefreshing,
     setHomeWidgets,
     setHomeWidgetsLoading,
     homeWidgetsRefreshInFlightRef,
     loadAgents,
     resolveAgentTarget,
-    dedupeHomeReferences,
-    normalizeExamplePhrasePrompt,
-    toTrimmedString,
     activeRemoteDeviceIdRef,
     remoteAccessApiUrl,
     rootAgentId,
   } = props;
+  const chatLandingAglitRefreshing = useChatLandingPickerStateStore(
+    state => state.chatLandingAglitRefreshing
+  );
+  const setChatLandingAglitRefreshing = useChatLandingPickerStateStore(
+    state => state.setChatLandingAglitRefreshing
+  );
 
   const loadTasks = useCallback(async () => {
     if (!hasSession) {
@@ -189,13 +304,11 @@ export function useMobileHomeResources(props: any) {
     getRemoteSessionErrorReason,
     hasSession,
     isEncryptionKeyMismatchError,
-    normalizeExamplePhrasePrompt,
     refreshAccessTokenSafely,
     remoteAccessApiUrl,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
     setAvailableHomeReferences,
-    toTrimmedString,
   ]);
 
   const refreshChatLandingAglits = useCallback(async () => {

@@ -14,22 +14,22 @@ import {
   getLanguagePreference,
   setLanguagePreference,
 } from '../i18n';
+import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 
 export function useMobileProviderSettings({
   apiBaseUrl,
   hasSession,
-  showAccountDrawer,
   buildAuthHeaders,
   t,
   loadRemoteDevices,
 }: {
   apiBaseUrl: string;
   hasSession: boolean;
-  showAccountDrawer: boolean;
   buildAuthHeaders: (body?: unknown) => Record<string, string>;
   t: (...args: any[]) => string;
   loadRemoteDevices: () => Promise<void> | void;
 }) {
+  const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
   const [modelName, setModelName] = useState('');
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);

@@ -1,7 +1,11 @@
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import type { ConversationSearchResult } from '@aglit-ai/types';
+
+import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-state-store';
+import { useMobileMainSectionStore } from '../stores/mobile-main-section-store';
+import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
+import { useMobileChatSearchStore } from '../stores/mobile-chat-search-store';
 
 type AnalyticsValue = string | number | boolean | null | undefined;
 
@@ -21,8 +25,6 @@ type FetchWithRetry = (
   options?: FetchRetryOptions
 ) => Promise<Response>;
 
-type MainSection = 'chat' | 'dashboard';
-
 type UseMobileChatSearchNavigationProps = {
   hasSession: boolean;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
@@ -32,13 +34,6 @@ type UseMobileChatSearchNavigationProps = {
   refreshAccessTokenSafely: () => Promise<void>;
   decryptResponseData: (payload: unknown) => unknown;
   logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
-  setSearchResults: Dispatch<SetStateAction<ConversationSearchResult[]>>;
-  setShowSearchResults: Dispatch<SetStateAction<boolean>>;
-  setIsSearching: Dispatch<SetStateAction<boolean>>;
-  searchDebounceRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
-  setSearchQuery: Dispatch<SetStateAction<string>>;
-  setChatPage: Dispatch<SetStateAction<number>>;
-  setShowNavDrawer: Dispatch<SetStateAction<boolean>>;
   chats: readonly unknown[];
   totalChatCount: number;
   loadChats: (
@@ -49,7 +44,6 @@ type UseMobileChatSearchNavigationProps = {
     }
   ) => Promise<void>;
   chatFetchLimit: number;
-  setSelectedMainSection: Dispatch<SetStateAction<MainSection>>;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -67,19 +61,19 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
     refreshAccessTokenSafely,
     decryptResponseData,
     logAppEvent,
-    setSearchResults,
-    setShowSearchResults,
-    setIsSearching,
-    searchDebounceRef,
-    setSearchQuery,
-    setChatPage,
-    setShowNavDrawer,
     chats,
     totalChatCount,
     loadChats,
     chatFetchLimit,
-    setSelectedMainSection,
   } = props;
+  const setChatPage = useMobileChatHistoryStateStore(state => state.setChatPage);
+  const setSelectedMainSection = useMobileMainSectionStore(state => state.setSelectedMainSection);
+  const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
+  const setSearchResults = useMobileChatSearchStore(state => state.setSearchResults);
+  const setShowSearchResults = useMobileChatSearchStore(state => state.setShowSearchResults);
+  const setIsSearching = useMobileChatSearchStore(state => state.setIsSearching);
+  const setSearchQuery = useMobileChatSearchStore(state => state.setSearchQuery);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const searchChats = useCallback(
     async (query: string) => {

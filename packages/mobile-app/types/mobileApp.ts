@@ -1,0 +1,147 @@
+import type { components } from '@aglit-ai/types';
+import type { ChatModeParam, HomePersonalization, SessionConversation } from '@aglit-ai/types';
+
+import type { MobileHomeWidgetItem } from '../components/home/MobileHomeWidgetsSection';
+
+export type HomeScopeKind = 'all' | 'team' | 'organization' | 'company';
+
+export type HomeScopeOption = {
+  value: string;
+  label: string;
+  kind: HomeScopeKind;
+  scopeId?: string;
+};
+
+export type ManagedScopeSource = {
+  referenceId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+};
+
+export type AuthPayload = {
+  accessToken?: string | null;
+  accessTokenExpiresAt?: number | string | null;
+  refreshToken?: string | null;
+  csrfToken?: string | null;
+  user?: { email?: string | null };
+  userEmail?: string | null;
+};
+
+export type AgentSummary = components['schemas']['RemoteAgentSummary'] & {};
+
+export type TaskSummary = components['schemas']['Task'];
+
+export type MobileHomeWidgetsResponse = {
+  success?: boolean;
+  widgets?: MobileHomeWidgetItem[];
+  generatedAt?: string;
+};
+
+export type MobileChatLandingFeedTaskItem = {
+  id: string;
+  title: string;
+  description?: string;
+  imageUrl?: string;
+  isPersonalized?: boolean;
+};
+
+export type MobileChatLandingFeedResponse = {
+  success?: boolean;
+  useWorkspaceTaskRailOnly?: boolean;
+  personalization?: HomePersonalization | null;
+  taskItems?: MobileChatLandingFeedTaskItem[];
+};
+
+export type HomeTrackedReference = {
+  id: string;
+  slug: string;
+  displayName?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
+};
+
+export type ChatLandingAglitOption = {
+  id: string;
+  label: string;
+  primaryLabel?: string;
+  scopeLabel?: string;
+  kind: 'default' | 'reference';
+  scopeType?: 'company' | 'organization' | 'team';
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  primaryAssistantAgentId: string;
+  primaryAssistantName: string;
+  primaryAssistantShortDescription: string;
+  primaryAssistantExamplePhrases?: string[];
+};
+
+export type MobileManagedSource = {
+  referenceId?: string;
+  slug?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+export type MobileHomeReferencesResponse = {
+  success?: boolean;
+  references?: HomeTrackedReference[];
+};
+
+export type ConversationSummary = components['schemas']['RemoteConversationSummary'] & {
+  preview?: string | null;
+  agentName: string;
+  lastActivity: string;
+  toolExecutionCount?: number;
+  hasErrors?: boolean;
+  recentPreviewFramePath?: string;
+  previewFramePath?: string;
+  status?: 'active' | 'paused' | 'completed';
+  sessionContext?: {
+    recentPreviewFramePath?: string;
+    recentPreviewFirstMessage?: string;
+    recentPreviewLatestMessage?: string;
+    recentPreviewLatestKind?: string;
+    recentPreviewLatestIsReasoning?: boolean;
+    [key: string]: unknown;
+  };
+};
+
+export type ActiveChatTarget = {
+  agentId: string;
+  title: string;
+  sessionId?: string;
+  context?: string | null;
+  examplePhraseFilter?: string | string[] | null;
+  mode?: ChatModeParam | null;
+  initialSessionSnapshot?: SessionConversation | null;
+  openLoadingImmediately?: boolean;
+};
+
+export type RecentConversationPreviewParts = {
+  firstMessage: string | null;
+  latestMessage: string | null;
+  latestIsReasoning: boolean;
+  fallbackText: string | null;
+};
+

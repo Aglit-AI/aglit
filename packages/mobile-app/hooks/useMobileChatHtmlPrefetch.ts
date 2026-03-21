@@ -1,5 +1,109 @@
 import { Platform } from 'react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ChatModeParam, isValidChatModeParam } from '@aglit-ai/types';
+import { CHAT_HOST_URL } from '../config/mobileRuntimeConfig';
+import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
+
+type ChatPathOptions = {
+  sessionId?: string | null;
+  context?: string | null;
+  examplePhraseFilter?: string | string[] | null;
+  mode?: ChatModeParam | null;
+  deviceId?: string | null;
+};
+
+const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
+  if (!sessionIdOrOptions) {
+    return {};
+  }
+  if (typeof sessionIdOrOptions === 'string') {
+    return { sessionId: sessionIdOrOptions };
+  }
+  return sessionIdOrOptions;
+};
+
+const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) => {
+  const { context, examplePhraseFilter, mode } = options;
+  if (typeof context === 'string' && context.trim().length > 0) {
+    params.set('context', context.trim());
+  }
+  if (isValidChatModeParam(mode)) {
+    params.set('mode', mode);
+  }
+  if (!examplePhraseFilter) {
+    return;
+  }
+  const filters = Array.isArray(examplePhraseFilter) ? examplePhraseFilter : [examplePhraseFilter];
+  filters
+    .map(filter => (typeof filter === 'string' ? filter.trim() : ''))
+    .filter(Boolean)
+    .forEach(filter => params.append('examplePhraseFilter', filter));
+};
+
+const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | ChatPathOptions) => {
+  const params = new URLSearchParams();
+  const { agentId: baseAgentId } = parseCompositeAgentId(agentId);
+  params.set('agentId', baseAgentId);
+  const options = normalizeChatOptions(sessionIdOrOptions);
+  if (options.sessionId && options.sessionId.trim().length > 0) {
+    params.set('sessionId', options.sessionId.trim());
+  }
+  if (typeof options.deviceId === 'string' && options.deviceId.trim().length > 0) {
+    params.set('deviceId', options.deviceId.trim());
+  }
+  appendContextParams(params, options);
+  params.set('client', 'mobile');
+  return `/remote-access/user?${params.toString()}`;
+};
+
+const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
+  return `${CHAT_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
+};
+
+const buildChatTargetCacheKey = (
+  target:
+    | {
+        agentId: string;
+        sessionId?: string;
+        context?: string | null;
+        examplePhraseFilter?: string | string[] | null;
+        mode?: string | null;
+      }
+    | null,
+  deviceId: string | null
+): string | null => {
+  if (!target) {
+    return null;
+  }
+  return JSON.stringify({
+    agentId: target.agentId,
+    sessionId: target.sessionId ?? null,
+    context: target.context ?? null,
+    examplePhraseFilter: target.examplePhraseFilter ?? null,
+    mode: target.mode ?? null,
+    deviceId: typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null,
+  });
+};
+
+const sanitizeRemoteChatHtml = (
+  rawHtml: string,
+  agentId: string,
+  options?: string | ChatPathOptions
+) => {
+  const cspMetaPattern =
+    /<meta\b[^>]*http-equiv\s*=\s*['"]?\s*content-security-policy\s*['"]?[^>]*>/gi;
+  const stripped = rawHtml.replace(cspMetaPattern, '');
+
+  const targetPath = buildRemoteChatPath(agentId, options);
+  const targetUrl = `${CHAT_HOST_URL.replace(/\/$/, '')}${targetPath}`;
+  const bootstrapScript = `\n<script>(function(){\n  try {\n    history.replaceState(null,'','${targetUrl.replace(/'/g, '\\u0027')}');\n    window.__AGLIT_EMBEDDED_REMOTE_CHAT__ = true;\n    var blockedPrefixes = ['devtools://', 'chrome://', 'intent://'];\n    var originalOpen = window.open;\n    window.open = function(url){\n      if (url && typeof url === 'string') {\n        for (var i = 0; i < blockedPrefixes.length; i += 1) {\n          if (url.startsWith(blockedPrefixes[i])) {\n            console.log('[mobile-remote-chat] blocked window.open for', url);\n            return null;\n          }\n        }\n      }\n      return originalOpen ? originalOpen.apply(this, arguments) : null;\n    };\n    if (typeof window.__AGLIT_OPEN_DEVTOOLS__ === 'function') {\n      window.__AGLIT_OPEN_DEVTOOLS__ = function(){\n        console.log('[mobile-remote-chat] suppressed devtools opener');\n      };\n    }\n  } catch (error) {\n    console.warn('remote chat bootstrap failed', error);\n  }\n})();</script>\n`;
+  const viewportPatch = `\n<style>html,body{width:100vw;max-width:100vw;height:100svh;min-height:100svh;} .remote-chat-page{width:100vw;max-width:100vw;min-height:100svh;height:100svh;max-height:100svh;}</style>\n`;
+
+  if (stripped.includes('</head>')) {
+    return stripped.replace('</head>', `${bootstrapScript}${viewportPatch}</head>`);
+  }
+  return `${bootstrapScript}${viewportPatch}${stripped}`;
+};
 
 export function useMobileChatHtmlPrefetch(props: any) {
   const {
@@ -7,15 +111,12 @@ export function useMobileChatHtmlPrefetch(props: any) {
     activeChat,
     accessTokenVersion,
     activeRemoteDeviceId,
-    buildChatTargetCacheKey,
-    buildChatUrl,
     buildAuthHeaders,
     fetchWithRetry,
     defaultFetchRetryAttempts,
     defaultFetchRetryDelayMs,
     refreshAccessTokenSafely,
     handleAccountDeleted,
-    sanitizeRemoteChatHtml,
     setMountedChatTarget,
     setLoadedChatTargetKey,
   } = props;
@@ -116,8 +217,6 @@ export function useMobileChatHtmlPrefetch(props: any) {
     [
       activeRemoteDeviceId,
       buildAuthHeaders,
-      buildChatTargetCacheKey,
-      buildChatUrl,
       chatHtmlContent,
       chatHtmlTargetKey,
       defaultFetchRetryAttempts,
@@ -126,7 +225,6 @@ export function useMobileChatHtmlPrefetch(props: any) {
       handleAccountDeleted,
       hasSession,
       refreshAccessTokenSafely,
-      sanitizeRemoteChatHtml,
     ]
   );
 

@@ -2,15 +2,161 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type ExamplePhraseWithTags,
+  type HomePersonalization,
   buildHomePersonalizationScopeId,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
+import type { AgentSummary, HomeTrackedReference, MobileManagedSource } from '../types/mobileApp';
+import { normalizeHomePersonalizationSources } from '../components/home/homePersonalizationSourceDisplay';
+import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
 import { useMobilePhotoSuggestionLibrary } from '../components/home/useMobilePhotoSuggestionLibrary';
 import { useMobileChatLandingFeed } from './useMobileChatLandingFeed';
 import { useMobileChatLandingWorkspaceSelector } from './useMobileChatLandingWorkspaceSelector';
+
+const firstNonEmptyString = (...candidates: unknown[]): string | null => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+const toTrimmedString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const parsePackageSlug = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  const match = trimmed.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
+  return match?.[1]?.toLowerCase() ?? null;
+};
+
+const readManagedString = (
+  record: Record<string, unknown> | null,
+  key: string
+): string | undefined => {
+  if (!record) {
+    return undefined;
+  }
+  return toTrimmedString(record[key]);
+};
+
+const parseManagedSourceUrl = (value: unknown): MobileManagedSource | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  try {
+    const url = new URL(value);
+    const read = (key: string): string | undefined => {
+      const raw = url.searchParams.get(key);
+      return toTrimmedString(raw ?? undefined);
+    };
+    return {
+      referenceId: read('referenceId'),
+      slug: read('slug'),
+      companyId: read('companyId'),
+      organizationId: read('organizationId'),
+      teamId: read('teamId'),
+    };
+  } catch {
+    return null;
+  }
+};
+
+const buildManagedScopeIdentity = (parts: {
+  slug?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+}): string | null => {
+  const slug = (parts.slug ?? '').trim().toLowerCase();
+  const companyId = (parts.companyId ?? '').trim().toLowerCase();
+  const organizationId = (parts.organizationId ?? '').trim().toLowerCase();
+  const teamId = (parts.teamId ?? '').trim().toLowerCase();
+
+  if (!slug && !companyId && !organizationId && !teamId) {
+    return null;
+  }
+
+  return `slug=${slug}|company=${companyId}|organization=${organizationId}|team=${teamId}`;
+};
+
+const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSource | null => {
+  const agentRecord = agent as Record<string, unknown>;
+  const managedSource =
+    agentRecord.managedSource && typeof agentRecord.managedSource === 'object'
+      ? (agentRecord.managedSource as Record<string, unknown>)
+      : null;
+  const importSource =
+    agentRecord.importSource && typeof agentRecord.importSource === 'object'
+      ? (agentRecord.importSource as Record<string, unknown>)
+      : null;
+  const sourceUrl =
+    readManagedString(managedSource, 'sourceUrl') || readManagedString(importSource, 'sourceUrl');
+  const parsedSourceUrl = parseManagedSourceUrl(sourceUrl);
+  const slug =
+    readManagedString(managedSource, 'slug') ||
+    parsedSourceUrl?.slug ||
+    parsePackageSlug(sourceUrl) ||
+    undefined;
+
+  if (
+    !readManagedString(managedSource, 'referenceId') &&
+    !parsedSourceUrl?.referenceId &&
+    !slug &&
+    !readManagedString(managedSource, 'companyId') &&
+    !parsedSourceUrl?.companyId &&
+    !readManagedString(managedSource, 'organizationId') &&
+    !parsedSourceUrl?.organizationId &&
+    !readManagedString(managedSource, 'teamId') &&
+    !parsedSourceUrl?.teamId
+  ) {
+    return null;
+  }
+
+  return {
+    referenceId: readManagedString(managedSource, 'referenceId') || parsedSourceUrl?.referenceId,
+    slug,
+    companyId: readManagedString(managedSource, 'companyId') || parsedSourceUrl?.companyId,
+    organizationId:
+      readManagedString(managedSource, 'organizationId') || parsedSourceUrl?.organizationId,
+    teamId: readManagedString(managedSource, 'teamId') || parsedSourceUrl?.teamId,
+  };
+};
+
+const referenceMatchesManagedSource = (
+  reference: HomeTrackedReference,
+  source: MobileManagedSource | null
+): boolean => {
+  if (!source) {
+    return false;
+  }
+
+  const referenceId = (reference.id ?? '').trim().toLowerCase();
+  const sourceReferenceId = (source.referenceId ?? '').trim().toLowerCase();
+  if (referenceId && sourceReferenceId && referenceId === sourceReferenceId) {
+    return true;
+  }
+
+  const referenceScope = buildManagedScopeIdentity(reference);
+  const sourceScope = buildManagedScopeIdentity(source);
+  return Boolean(referenceScope && sourceScope && referenceScope === sourceScope);
+};
 
 const collectExamplePhraseStrings = (
   options?: { tagFilter?: string | string[] | null },
@@ -54,6 +200,62 @@ const collectExamplePhraseStrings = (
   return examplePhrasesToStrings(filtered);
 };
 
+const matchesAgentId = (agentId: string, candidateId: string): boolean => {
+  const normalizedAgentId = agentId.trim();
+  const normalizedCandidateId = candidateId.trim();
+  if (!normalizedAgentId || !normalizedCandidateId) {
+    return false;
+  }
+
+  if (normalizedAgentId === normalizedCandidateId) {
+    return true;
+  }
+
+  return parseCompositeAgentId(normalizedCandidateId).agentId === normalizedAgentId;
+};
+
+const parseHomePersonalizationPayload = (value: unknown): HomePersonalization | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const candidate = value as Record<string, unknown>;
+  const updatedAt =
+    typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim().length > 0
+      ? candidate.updatedAt
+      : null;
+  const version =
+    typeof candidate.version === 'number'
+      ? candidate.version
+      : typeof candidate.version === 'string' && candidate.version.trim().length > 0
+        ? Number(candidate.version)
+        : null;
+  if (updatedAt === null && version === null && !Array.isArray(candidate.backgrounds)) {
+    return null;
+  }
+  return normalizeHomePersonalizationSources(candidate as unknown as HomePersonalization);
+};
+
+const parseHomePersonalizationText = (text: string): HomePersonalization | null => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    return parseHomePersonalizationPayload(JSON.parse(trimmed));
+  } catch {
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    if (firstBrace < 0 || lastBrace <= firstBrace) {
+      return null;
+    }
+    try {
+      return parseHomePersonalizationPayload(JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)));
+    } catch {
+      return null;
+    }
+  }
+};
+
 export function useMobileChatLandingSelection(props: any) {
   const {
     agents,
@@ -83,19 +285,12 @@ export function useMobileChatLandingSelection(props: any) {
     refreshAccessTokenSafely,
     handleAccountDeleted,
     decryptResponseData,
-    mergeHomePersonalizations,
-    parseHomePersonalizationPayload,
-    parseHomePersonalizationText,
     mobileMyraPersonalizationAgentId,
     homePersonalizationSessionId,
     getRemoteSessionErrorReason,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
-    matchesAgentId,
-    resolveMobileManagedAgentSource,
-    referenceMatchesManagedSource,
-    firstNonEmptyString,
   } = props;
   const shouldPrewarmPersistentChat = false;
 
@@ -115,10 +310,6 @@ export function useMobileChatLandingSelection(props: any) {
     rootAgentTagline,
     defaultChatLandingAglitId,
     selectedChatLandingAglitId,
-    firstNonEmptyString,
-    matchesAgentId,
-    referenceMatchesManagedSource,
-    resolveMobileManagedAgentSource,
   });
 
   const workspacePrimaryAssistantId =
@@ -266,10 +457,6 @@ export function useMobileChatLandingSelection(props: any) {
     refreshAccessTokenSafely,
     handleAccountDeleted,
     decryptResponseData,
-    mergeHomePersonalizations,
-    parseHomePersonalizationPayload,
-    parseHomePersonalizationText,
-    mobileMyraPersonalizationAgentId,
     homePersonalizationSessionId,
     defaultChatLandingAglitId,
     getRemoteSessionErrorReason,
@@ -517,8 +704,6 @@ export function useMobileChatLandingSelection(props: any) {
     executeFileTool,
     hasSession,
     homePersonalizationSessionId,
-    parseHomePersonalizationPayload,
-    parseHomePersonalizationText,
     rootAgentId,
     selectedChatLandingAglit.kind,
   ]);

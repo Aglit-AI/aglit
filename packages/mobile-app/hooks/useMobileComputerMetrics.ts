@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 
+import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+
 export function useMobileComputerMetrics(props: any) {
-  const { hasSession, showAccountDrawer, activeRemoteDeviceId, fetchComputerMetricsSnapshot } =
-    props;
+  const { hasSession, activeRemoteDeviceId, fetchComputerMetricsSnapshot } = props;
+  const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
 
   const [computerMetrics, setComputerMetrics] = useState<any | null>(null);
   const [computerMetricsLoading, setComputerMetricsLoading] = useState(false);

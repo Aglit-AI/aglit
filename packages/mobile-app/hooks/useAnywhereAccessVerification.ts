@@ -5,7 +5,6 @@ import * as SecureStore from 'expo-secure-store';
 export function useAnywhereAccessVerification(props: any) {
   const {
     hasSession,
-    showAnywhereAccessDialog,
     agentsError,
     chatsError,
     desktopUnreachable,
@@ -15,23 +14,10 @@ export function useAnywhereAccessVerification(props: any) {
     clientInstanceIdRef,
     clientInstanceStorageKey,
     generateNonce,
-    twoFactorFlowRef,
     twoFactorTargetDeviceIdRef,
-    allowAnyDeviceForTwoFactorRef,
-    autoTwoFactorRequestedRef,
     pinnedRemoteDeviceIdRef,
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
-    remoteSessionIdRef,
-    remoteSessionTokenRef,
-    signingKeysRef,
-    encryptionKeysRef,
-    derivedAesKeyRef,
-    forceNewChallengeRef,
-    openedAnywhereAccessDialogRef,
-    hadValidSessionRef,
-    reconnectAttemptRef,
-    reconnectTimeoutRef,
     sharedKeychainModule,
     pushTokenStorageKey,
     userEmail,
@@ -52,27 +38,46 @@ export function useAnywhereAccessVerification(props: any) {
     loadHomeReferences,
     loadHomeWidgets,
     chatFetchLimit,
-    setShowAnywhereAccessDialog,
-    setAgentsError,
-    setChatsError,
     setRemoteDevices,
-    setWebViewReloadKey,
-    setTwoFactorChallenge,
-    setTwoFactorCode,
-    setTwoFactorError,
     setTwoFactorDeviceLabel,
     setIsTwoFactorLoading,
     setIsTwoFactorVerifying,
+    isTwoFactorLoading,
+    twoFactorError,
     applyRemoteSessionForDevice,
     applyChallengeTargetFromPayload,
     buildDefaultDeviceLabel,
     persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
-    logAppEvent,
     twoFactorChallenge,
     twoFactorCode,
     twoFactorDeviceLabel,
+    runtime,
   } = props;
+  const {
+    showAnywhereAccessDialog,
+    allowAnyDeviceForTwoFactorRef,
+    twoFactorFlowRef,
+    autoTwoFactorRequestedRef,
+    openedAnywhereAccessDialogRef,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    forceNewChallengeRef,
+    reconnectAttemptRef,
+    reconnectTimeoutRef,
+    hadValidSessionRef,
+    setShowAnywhereAccessDialog,
+    setTwoFactorChallenge,
+    setTwoFactorCode,
+    setTwoFactorError,
+    setAgentsError,
+    setChatsError,
+    setWebViewReloadKey,
+    logAppEvent,
+  } = runtime;
 
   const getClientInstanceId = useCallback(async (): Promise<string> => {
     if (clientInstanceIdRef.current) {
@@ -884,19 +889,19 @@ export function useAnywhereAccessVerification(props: any) {
       showAnywhereAccessDialog &&
       !autoTwoFactorRequestedRef.current &&
       !twoFactorChallenge &&
-      !props.isTwoFactorLoading &&
+      !isTwoFactorLoading &&
       !isDialogForDesktopUnreachable &&
       !isDialogForConnectionLost &&
-      !props.twoFactorError;
+      !twoFactorError;
 
     console.log('[2FA-Effect] Running:', {
       showAnywhereAccessDialog,
       autoTwoFactorRequested: autoTwoFactorRequestedRef.current,
       hasTwoFactorChallenge: !!twoFactorChallenge,
-      isTwoFactorLoading: props.isTwoFactorLoading,
+      isTwoFactorLoading,
       isDialogForDesktopUnreachable,
       isDialogForConnectionLost,
-      hasTwoFactorError: !!props.twoFactorError,
+      hasTwoFactorError: !!twoFactorError,
       shouldRequest,
     });
 
@@ -913,8 +918,8 @@ export function useAnywhereAccessVerification(props: any) {
     autoTwoFactorRequestedRef,
     isDialogForConnectionLost,
     isDialogForDesktopUnreachable,
-    props.isTwoFactorLoading,
-    props.twoFactorError,
+    isTwoFactorLoading,
+    twoFactorError,
     requestTwoFactorChallenge,
     showAnywhereAccessDialog,
     twoFactorChallenge,

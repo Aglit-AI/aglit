@@ -36,7 +36,7 @@ export function MobileAppShell(props: {
   topBarSpacer: ReactNode;
   unauthenticatedContent: ReactNode;
   mainPageContent: ReactNode;
-  overlays: ReactNode;
+  dialogs: ReactNode;
 }) {
   const {
     hasSession,
@@ -67,7 +67,7 @@ export function MobileAppShell(props: {
     topBarSpacer,
     unauthenticatedContent,
     mainPageContent,
-    overlays,
+    dialogs,
   } = props;
 
   const statusBarColor = '#020617';
@@ -136,7 +136,7 @@ export function MobileAppShell(props: {
         </ScrollView>
       </View>
 
-      {overlays}
+      {dialogs}
     </>
   );
 }

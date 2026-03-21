@@ -1,127 +1,73 @@
-import type { ComponentType, MutableRefObject } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 
-import { ChevronLeft, ChevronRight, WifiOff } from 'lucide-react-native';
-
-import type { TypedTFunction } from '../../i18n';
-import { ChatLandingSuggestionControls } from '../home/ChatLandingSuggestionControls';
+import { useMobileChatPageStore } from '../../stores/mobile-chat-page-store';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
-import { MobileChatLandingSuggestionRail } from '../home/MobileChatLandingSuggestionRail';
-import { MobileHomeMusicPlayer } from '../home/MobileHomeMusicPlayer';
+import { MobileNewChatSuggestionsSection } from '../home/MobileNewChatSuggestionsSection';
+import { MobileNewChatTitleSection } from '../home/MobileNewChatTitleSection';
 import { MobileSelectedComputerFooter } from '../home/MobileSelectedComputerFooter';
-import type {
-  MobileChatLandingMusicPreview,
-  MobileChatLandingSuggestionItem,
-} from '../home/chatLandingSuggestions';
+import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
-type MobileNewChatPageProps = {
-  styles: Record<string, any>;
-  sectionMaxWidth: number;
-  windowHeight: number;
-  title: string;
-  description: string;
-  canCycleAgents: boolean;
-  onSelectPreviousAgent: () => void;
-  onSelectNextAgent: () => void;
-  themeStyles: {
-    title: Record<string, unknown>;
-    subtitle: Record<string, unknown>;
-    composer: Record<string, unknown>;
-    gradientColors: [string, string, string];
-  };
-  draft: string;
-  onDraftChange: (value: string) => void;
-  agentName: string;
-  placeholderText?: string;
-  submitting: boolean;
-  onOpenAttachments: () => void;
-  onOpenVoice: () => void;
-  onSubmit: () => void;
-  VoiceIconComponent: ComponentType<{ size: number; color: string; strokeWidth: number }>;
-  suggestionItems: MobileChatLandingSuggestionItem[];
-  musicPreview: MobileChatLandingMusicPreview | null;
-  musicPlaylist?: MobileChatLandingMusicPreview[];
-  imageRequestHeaders?: Record<string, string>;
-  ignorePressUntilRef: MutableRefObject<number>;
-  onRailInteractionStart: () => void;
-  onRailInteractionEnd: () => void;
-  onNeedMoreItems: () => void;
-  showSuggestionControls: boolean;
-  refreshingSuggestions: boolean;
-  personalizationRunning: boolean;
-  personalizeDialogOpen: boolean;
-  onOpenPersonalizeDialog: () => void;
-  onClosePersonalizeDialog: () => void;
-  onShuffleSuggestions: () => void;
-  onPersonalizeSuggestions: () => void;
-  t: TypedTFunction;
-  statusReason: string | null;
-  onOpenReconnect: () => void;
-  connectionLostReason: string;
-  deviceSetupRequiredReason: string;
-  desktopUnreachableReason: string;
-  hasPersistentComputerFooter: boolean;
-  currentComputerName: string | null;
-  canSwitchComputers: boolean;
-  onSwitchComputers: () => void;
-};
+export function MobileNewChatPage() {
+  const state = useMobileChatPageStore(store => store.pageState);
+  if (!state) {
+    return null;
+  }
 
-export function MobileNewChatPage({
-  styles,
-  sectionMaxWidth,
-  windowHeight,
-  title,
-  description,
-  canCycleAgents,
-  onSelectPreviousAgent,
-  onSelectNextAgent,
-  themeStyles,
-  draft,
-  onDraftChange,
-  agentName,
-  placeholderText,
-  submitting,
-  onOpenAttachments,
-  onOpenVoice,
-  onSubmit,
-  VoiceIconComponent,
-  suggestionItems,
-  musicPreview,
-  musicPlaylist,
-  imageRequestHeaders,
-  ignorePressUntilRef,
-  onRailInteractionStart,
-  onRailInteractionEnd,
-  onNeedMoreItems,
-  showSuggestionControls,
-  refreshingSuggestions,
-  personalizationRunning,
-  personalizeDialogOpen,
-  onOpenPersonalizeDialog,
-  onClosePersonalizeDialog,
-  onShuffleSuggestions,
-  onPersonalizeSuggestions,
-  t,
-  statusReason,
-  onOpenReconnect,
-  connectionLostReason,
-  deviceSetupRequiredReason,
-  desktopUnreachableReason,
-  hasPersistentComputerFooter,
-  currentComputerName,
-  canSwitchComputers,
-  onSwitchComputers,
-}: MobileNewChatPageProps) {
+  const {
+    styles,
+    sectionMaxWidth,
+    windowHeight,
+    chatLandingTitleLabel,
+    chatLandingDescription,
+    canCycleWorkspaceAgents,
+    cycleWorkspaceAgent,
+    chatLandingThemeStyles,
+    chatLandingDraft,
+    setChatLandingDraft,
+    selectedChatLandingAgentName,
+    chatLandingComposerPlaceholder,
+    chatLandingSubmitting,
+    openChatLandingAgent,
+    handleSubmitChatLanding,
+    VoiceIconComponent,
+    chatLandingDisplayedSuggestionItems,
+    chatLandingPrimaryMusicPreview,
+    chatLandingMusicPreviews,
+    chatLandingPreviewImageHeaders,
+    ignoreSuggestionPressUntilRef,
+    setMainScrollEnabled,
+    appendChatLandingSuggestionBatch,
+    chatLandingUseWorkspaceTaskRailOnly,
+    chatLandingRefreshingSuggestions,
+    hasActiveChatLandingPersonalizationRun,
+    chatLandingPersonalizeDialogOpen,
+    setChatLandingPersonalizeDialogOpen,
+    handleShuffleChatLandingSuggestions,
+    handlePersonalizeChatLandingSuggestions,
+    t,
+    agentsError,
+    chatsError,
+    openTwoFactorDialogForDevice,
+    CONNECTION_LOST,
+    DEVICE_SETUP_REQUIRED,
+    DESKTOP_UNREACHABLE,
+    hasPersistentComputerFooter,
+    currentComputerName,
+    canSwitchComputers,
+    openWorkspaceComputerPicker,
+  } = state;
+
+  const statusReason = agentsError ?? chatsError;
   const showDesktopStatusBanner =
-    statusReason === connectionLostReason ||
-    statusReason === deviceSetupRequiredReason ||
-    statusReason === desktopUnreachableReason;
+    statusReason === CONNECTION_LOST ||
+    statusReason === DEVICE_SETUP_REQUIRED ||
+    statusReason === DESKTOP_UNREACHABLE;
   const statusTitle =
-    statusReason === connectionLostReason
+    statusReason === CONNECTION_LOST
       ? t('mobile.twoFactor.connectionLost')
       : t('mobile.twoFactor.desktopUnreachable');
   const statusBody =
-    statusReason === connectionLostReason
+    statusReason === CONNECTION_LOST
       ? t('mobile.connectionLostTapReconnect')
       : t('mobile.desktopUnavailableTapSetup');
 
@@ -136,111 +82,57 @@ export function MobileNewChatPage({
       ]}
     >
       {showDesktopStatusBanner ? (
-        <TouchableOpacity
-          style={styles.mobileStatusBanner}
-          onPress={onOpenReconnect}
-          activeOpacity={0.8}
-        >
-          <View style={styles.mobileStatusBannerIconWrap}>
-            <WifiOff size={16} color="#fbbf24" strokeWidth={2.2} />
-          </View>
-          <View style={styles.mobileStatusBannerTextWrap}>
-            <Text style={styles.mobileStatusBannerTitle}>{statusTitle}</Text>
-            <Text style={styles.mobileStatusBannerBody}>{statusBody}</Text>
-          </View>
-          <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
-        </TouchableOpacity>
+        <MobileDesktopStatusBanner
+          styles={styles}
+          title={statusTitle}
+          body={statusBody}
+          onPress={() => openTwoFactorDialogForDevice(null, { allowAnyDevice: true })}
+        />
       ) : null}
 
-      <View style={styles.chatLandingTopSection}>
-        <View style={styles.chatLandingTitleRow}>
-          <TouchableOpacity
-            style={[
-              styles.chatLandingAgentSwitchButton,
-              !canCycleAgents && styles.chatLandingAgentSwitchButtonDisabled,
-            ]}
-            onPress={onSelectPreviousAgent}
-            activeOpacity={0.85}
-            disabled={!canCycleAgents}
-            accessibilityRole="button"
-            accessibilityLabel="View previous agent"
-            hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
-          >
-            <ChevronLeft size={15} color="#94a3b8" strokeWidth={2.2} />
-          </TouchableOpacity>
-          <View style={styles.chatLandingTitleTextWrap}>
-            <Text style={[styles.chatLandingTitle, themeStyles.title]} numberOfLines={2}>
-              {title}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={[
-              styles.chatLandingAgentSwitchButton,
-              !canCycleAgents && styles.chatLandingAgentSwitchButtonDisabled,
-            ]}
-            onPress={onSelectNextAgent}
-            activeOpacity={0.85}
-            disabled={!canCycleAgents}
-            accessibilityRole="button"
-            accessibilityLabel="View next agent"
-            hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
-          >
-            <ChevronRight size={15} color="#94a3b8" strokeWidth={2.2} />
-          </TouchableOpacity>
-        </View>
-        <Text style={[styles.chatLandingSubtitle, themeStyles.subtitle]}>{description}</Text>
-      </View>
+      <MobileNewChatTitleSection
+        styles={styles}
+        chatLandingThemeStyles={chatLandingThemeStyles}
+        chatLandingTitleLabel={chatLandingTitleLabel}
+        chatLandingDescription={chatLandingDescription}
+        canCycleWorkspaceAgents={canCycleWorkspaceAgents}
+        cycleWorkspaceAgent={cycleWorkspaceAgent}
+      />
 
       <View style={styles.chatLandingBottomSection}>
         <MobileChatLandingComposer
           styles={styles}
-          themeStyles={themeStyles}
-          draft={draft}
-          onDraftChange={onDraftChange}
-          agentName={agentName}
-          placeholderText={placeholderText}
-          submitting={submitting}
-          onOpenAttachments={onOpenAttachments}
-          onOpenVoice={onOpenVoice}
-          onSubmit={onSubmit}
+          themeStyles={chatLandingThemeStyles}
+          draft={chatLandingDraft}
+          onDraftChange={setChatLandingDraft}
+          agentName={selectedChatLandingAgentName}
+          placeholderText={chatLandingComposerPlaceholder}
+          submitting={chatLandingSubmitting}
+          onOpenAttachments={() => openChatLandingAgent('text')}
+          onOpenVoice={() => openChatLandingAgent('voice')}
+          onSubmit={() => {
+            void handleSubmitChatLanding();
+          }}
           VoiceIconComponent={VoiceIconComponent}
         />
 
-        {suggestionItems.length > 0 ? (
-          <>
-            <MobileChatLandingSuggestionRail
-              items={suggestionItems}
-              imageRequestHeaders={imageRequestHeaders}
-              ignorePressUntilRef={ignorePressUntilRef}
-              onInteractionStart={onRailInteractionStart}
-              onInteractionEnd={onRailInteractionEnd}
-              onNeedMoreItems={onNeedMoreItems}
-            />
-            {showSuggestionControls ? (
-              <>
-                <ChatLandingSuggestionControls
-                  refreshing={refreshingSuggestions}
-                  personalizationRunning={personalizationRunning}
-                  personalizeDialogOpen={personalizeDialogOpen}
-                  onOpenPersonalizeDialog={onOpenPersonalizeDialog}
-                  onClosePersonalizeDialog={onClosePersonalizeDialog}
-                  onShuffle={onShuffleSuggestions}
-                  onPersonalize={onPersonalizeSuggestions}
-                />
-                {musicPreview ? (
-                  <View style={styles.chatLandingMusicWidgetWrap}>
-                    <MobileHomeMusicPlayer
-                      preview={musicPreview}
-                      playlist={musicPlaylist}
-                      imageRequestHeaders={imageRequestHeaders}
-                      compact
-                    />
-                  </View>
-                ) : null}
-              </>
-            ) : null}
-          </>
-        ) : null}
+        <MobileNewChatSuggestionsSection
+          styles={styles}
+          chatLandingDisplayedSuggestionItems={chatLandingDisplayedSuggestionItems}
+          chatLandingPreviewImageHeaders={chatLandingPreviewImageHeaders}
+          ignoreSuggestionPressUntilRef={ignoreSuggestionPressUntilRef}
+          setMainScrollEnabled={setMainScrollEnabled}
+          appendChatLandingSuggestionBatch={appendChatLandingSuggestionBatch}
+          chatLandingUseWorkspaceTaskRailOnly={chatLandingUseWorkspaceTaskRailOnly}
+          chatLandingRefreshingSuggestions={chatLandingRefreshingSuggestions}
+          hasActiveChatLandingPersonalizationRun={hasActiveChatLandingPersonalizationRun}
+          chatLandingPersonalizeDialogOpen={chatLandingPersonalizeDialogOpen}
+          setChatLandingPersonalizeDialogOpen={setChatLandingPersonalizeDialogOpen}
+          handleShuffleChatLandingSuggestions={handleShuffleChatLandingSuggestions}
+          handlePersonalizeChatLandingSuggestions={handlePersonalizeChatLandingSuggestions}
+          chatLandingPrimaryMusicPreview={chatLandingPrimaryMusicPreview}
+          chatLandingMusicPreviews={chatLandingMusicPreviews}
+        />
 
         <MobileSelectedComputerFooter
           styles={styles}
@@ -248,7 +140,7 @@ export function MobileNewChatPage({
           hasPersistentComputerFooter={hasPersistentComputerFooter}
           currentComputerName={currentComputerName}
           canSwitchComputers={canSwitchComputers}
-          onSwitchComputers={onSwitchComputers}
+          onSwitchComputers={() => openWorkspaceComputerPicker('computers')}
         />
       </View>
     </View>

@@ -2,13 +2,13 @@ import { Alert } from 'react-native';
 import { useCallback } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
+import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
 
 export function useMobileRemoteSessionDeviceActions(props: any) {
   const {
     buildAuthHeaders,
     t,
     logAppEvent,
-    setDeletingRemoteDeviceIds,
     apiBaseUrl,
     remoteDevicesRef,
     setRemoteDevices,
@@ -35,6 +35,9 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     encryptionKeysRef,
     remoteSessionTokenRef,
   } = props;
+  const setDeletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
+    state => state.setDeletingRemoteDeviceIds
+  );
 
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
