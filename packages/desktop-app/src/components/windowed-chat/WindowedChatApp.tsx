@@ -99,7 +99,6 @@ export function WindowedChatApp() {
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const [preloadedSession, setPreloadedSession] = useState<P1ChatConversation | null>(null);
-  const [sessionBootstrapPending, setSessionBootstrapPending] = useState(false);
   const sessionIdRef = useRef<string | null>(null);
   const initialSessionRef = useMemo(
     () =>
@@ -124,13 +123,11 @@ export function WindowedChatApp() {
 
     if (!agentId || !sessionId) {
       setPreloadedSession(null);
-      setSessionBootstrapPending(false);
       return () => {
         cancelled = true;
       };
     }
 
-    setSessionBootstrapPending(true);
     setPreloadedSession(prev => (prev?.id === sessionId ? prev : null));
 
     logWindowedChatDebug('preloading conversation', {
@@ -185,7 +182,7 @@ export function WindowedChatApp() {
       })
       .finally(() => {
         if (!cancelled) {
-          setSessionBootstrapPending(false);
+          // no-op: preload is best-effort and intentionally non-blocking
         }
       });
 
@@ -432,10 +429,10 @@ export function WindowedChatApp() {
     return () => clearInterval(intervalId);
   }, [agentId, modeInitialized, sessionId]);
 
-  // Loading state - wait for both agentId AND mode to be initialized from onInit
-  // This prevents rendering ChatDialog with wrong mode due to race conditions
-  // Uses inline styles to ensure visibility even if Tailwind CSS hasn't loaded
-  if (!agentId || !modeInitialized || (sessionId && sessionBootstrapPending && !preloadedSession)) {
+  // Loading state - wait only for identity/mode initialization from onInit.
+  // Conversation preload should run in the background and must not block first paint.
+  // Uses inline styles to ensure visibility even if Tailwind CSS hasn't loaded.
+  if (!agentId || !modeInitialized) {
     return (
       <div
         style={{

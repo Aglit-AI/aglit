@@ -2894,9 +2894,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
  */
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
   const port = config.port || parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
-  // Remote access server needs to bind to all interfaces for tunnel/remote connections
-  // Use REMOTE_ACCESS_HOST if set, otherwise default to 0.0.0.0 (not SERVER_HOST which may be localhost)
-  const host = config.host || process.env.REMOTE_ACCESS_HOST || '0.0.0.0';
+  // Keep startup permissions minimal by defaulting to loopback.
+  // Override with REMOTE_ACCESS_HOST=0.0.0.0 only when LAN binding is explicitly required.
+  const host = config.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
 
   let remoteAccessSvc: RemoteAccessService | null = null;
   let sessionsService: ChatHistoryService | null = null;

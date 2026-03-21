@@ -606,10 +606,16 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
       // Window enumeration warmup
       if (windowResult.status === 'fulfilled') {
-        windowResult.value.preloadWindowEnumeration?.().catch((err: any) => {
-          console.warn('[API Server] Window enumeration prewarm failed:', err.message);
-        });
-        console.log('[API Server] Window enumeration warmup started');
+        const prewarmWindowEnumerationOnStartup =
+          String(process.env.AGLIT_PREWARM_WINDOW_ENUMERATION_ON_STARTUP || '').trim() === '1';
+        if (prewarmWindowEnumerationOnStartup) {
+          windowResult.value.preloadWindowEnumeration?.().catch((err: any) => {
+            console.warn('[API Server] Window enumeration prewarm failed:', err.message);
+          });
+          console.log('[API Server] Window enumeration warmup started');
+        } else {
+          console.log('[API Server] Window enumeration warmup skipped (lazy-on-demand mode)');
+        }
       } else {
         console.warn(
           '[API Server] Failed to import window management service:',

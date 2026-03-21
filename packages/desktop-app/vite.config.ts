@@ -35,11 +35,13 @@ export default defineConfig(async ({ mode }) => {
   const isBundledBuild = mode === 'production';
   const serverPort = env.SERVER_PORT || '49117';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://localhost:${serverPort}`;
+  const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
   console.log(`   Server Port: ${serverPort}`);
+  console.log(`   Desktop Host: ${desktopHost}`);
   console.log(`   Desktop Port: ${desktopPort}`);
 
   return {
@@ -80,10 +82,12 @@ export default defineConfig(async ({ mode }) => {
       logLevel: 'error', // Reduce console noise
     },
     server: {
+      host: desktopHost,
       port: parseInt(desktopPort),
       strictPort: true,
       open: false, // Prevent auto-opening browser since we use Electron
       hmr: {
+        host: desktopHost,
         port: parseInt(desktopPort),
         overlay: true,
       },

@@ -3677,8 +3677,12 @@ const requestMacOSSetupPermission = async (
         }
       }
 
-      const openedSettings = await openSetupPermissionSettings(permission);
-      const nextStatus = normalizeSetupPermissionStatus(await getPhotosLibraryPermissionStatus());
+      let nextStatus = normalizeSetupPermissionStatus(await getPhotosLibraryPermissionStatus());
+      let openedSettings = false;
+      if (nextStatus !== 'granted') {
+        openedSettings = await openSetupPermissionSettings(permission);
+        nextStatus = normalizeSetupPermissionStatus(await getPhotosLibraryPermissionStatus());
+      }
 
       return {
         supported: true,
@@ -3798,61 +3802,11 @@ const requestMacOSSetupPermission = async (
 };
 
 const requestStartupMacOSPermissions = async (): Promise<void> => {
-  if (process.platform !== 'darwin') {
-    console.log('[Startup][Permissions] Skipping startup macOS permission checks (non-macOS).');
-    appendStartupProfile('startup_permissions_skipped', { reason: 'non_macos' });
-    return;
-  }
-
-  if (!app.isPackaged) {
-    console.log('[Startup][Permissions] Skipping startup macOS permission checks (not packaged).');
-    appendStartupProfile('startup_permissions_skipped', { reason: 'not_packaged' });
-    return;
-  }
-
-  const startupPermissions: SetupPermissionKind[] = ['photos', 'files-and-folders'];
-  console.log('[Startup][Permissions] Starting startup macOS permission checks.', {
-    permissions: startupPermissions,
-  });
-  appendStartupProfile('startup_permissions_start', {
-    permissions: startupPermissions.join(','),
-  });
-
-  for (const permission of startupPermissions) {
-    try {
-      const result = await requestMacOSSetupPermission(permission);
-      console.log('[Startup][Permissions] Requested macOS setup permission.', {
-        permission,
-        granted: result.granted,
-        status: result.status,
-        openedSettings: result.openedSettings,
-        error: result.error ?? null,
-      });
-      appendStartupProfile('startup_permissions_result', {
-        permission,
-        granted: result.granted,
-        status: result.status,
-        openedSettings: result.openedSettings,
-        error: result.error ?? null,
-      });
-    } catch (error) {
-      console.warn('[Startup][Permissions] Permission request failed:', {
-        permission,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      appendStartupProfile('startup_permissions_result', {
-        permission,
-        granted: false,
-        status: 'unknown',
-        openedSettings: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  console.log('[Startup][Permissions] Completed startup macOS permission checks.');
-  appendStartupProfile('startup_permissions_complete', {
-    permissionsChecked: startupPermissions.length,
+  console.log(
+    '[Startup][Permissions] Skipping all startup permission prompts (strict lazy tool-triggered mode).'
+  );
+  appendStartupProfile('startup_permissions_skipped', {
+    reason: 'strict_lazy_tool_triggered_mode',
   });
 };
 
@@ -4692,8 +4646,7 @@ async function initializeServices() {
         container.resolve<WindowRecordingService>(WindowRecordingService);
       container.registerInstance('WindowRecordingService', desktopCapturerService);
       console.log('✅ WindowRecordingService initialized and registered');
-      desktopCapturerService.warmScreenshotWorker();
-      console.log('🔥 Screenshot worker prewarm triggered');
+      console.log('🧊 Screenshot worker prewarm skipped (lazy on first capture request)');
 
       // Initialize and register ApiKeyService (depends on StorageManager)
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
@@ -4816,12 +4769,18 @@ async function initializeServices() {
       const agentsToWarm = allAgents
         .filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true)
         .map(agent => agent.id);
-      if (agentsToWarm.length > 0) {
+      const startupAgentPrewarmEnabled =
+        String(process.env.AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP ?? '').trim() === '1';
+      if (agentsToWarm.length > 0 && startupAgentPrewarmEnabled) {
         console.log(
           `🔥 Scheduling warm containers for ${agentsToWarm.length} agent(s): ${agentsToWarm.join(', ')}`
         );
         // Don't await - let prewarm run in background
         void warmSessionManager.prewarmAgents(agentsToWarm);
+      } else if (agentsToWarm.length > 0) {
+        console.log(
+          '🧊 Startup agent prewarm skipped (lazy-on-demand mode). Set AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP=1 to enable.'
+        );
       }
       logTiming('ServicesBeforeExpress', startTime);
 
@@ -7571,10 +7530,13 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     console.log(`🌐 [Remote Mode] Loading remote UI from ${targetUrl}`);
     await mainWindow.loadURL(targetUrl);
   } else if (isDev) {
+    const devFrontendHost = process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
+    const devFrontendPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
+    const serverPort = process.env.SERVER_PORT || '49117';
     const devURL =
       process.env.VITE_DEV_SERVER_URL ||
-      `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
-    const devFallbackUrl = `http://localhost:${process.env.SERVER_PORT || '49117'}`;
+      `http://${devFrontendHost}:${devFrontendPort}`;
+    const devFallbackUrl = `http://127.0.0.1:${serverPort}`;
 
     // Wait for frontend server to be available
     const waitForFrontend = async (url: string, maxRetries = 30, retryDelay = 1000) => {
@@ -8142,7 +8104,9 @@ if (shouldStartElectronApp) {
         } catch (bridgeError) {
           console.warn('⚠️ [Bridge] Failed to start Electron bridge server:', bridgeError);
         }
-        console.log('[Startup][Permissions] Scheduling startup macOS permission checks.');
+        console.log(
+          '[Startup][Permissions] Scheduling startup macOS permission checks (lazy no-op guard).'
+        );
         void requestStartupMacOSPermissions();
       } else {
         console.log('🔧 Running in MCP-only mode - no Electron window created');

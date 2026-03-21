@@ -133,6 +133,8 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs, cw
   return new Promise(resolve => {
     const env = {
       ...process.env,
+      // Packaged venvs can hang while attempting to create bytecode cache directories.
+      PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
       AGLIT_STT_MODEL: process.env.AGLIT_STT_MODEL || 'small',
       AGLIT_STT_DEBUG: '',
       // Avoid forcing a Hugging Face model download during smoke tests; we only need to validate
@@ -373,6 +375,8 @@ function runPythonImportProbe({ pythonPath, moduleName, bundledPythonHome, cwd }
   }
   const env = {
     ...process.env,
+    // Keep import probes deterministic under packaged smoke environments.
+    PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
     ...(bundledPythonHome ? { PYTHONHOME: bundledPythonHome } : {}),
   };
   try {

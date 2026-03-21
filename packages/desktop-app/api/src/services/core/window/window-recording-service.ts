@@ -334,8 +334,6 @@ export class WindowRecordingService {
     } catch (error) {
       verboseLog('ℹ️  [WindowRecordingService] Electron APIs unavailable; CLI capture only');
     }
-
-    this.warmScreenshotWorker();
   }
 
   public warmScreenshotWorker(): void {

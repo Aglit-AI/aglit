@@ -1,8 +1,13 @@
+import path from 'node:path';
+
 import type { ReactElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
+import { act, fireEvent, render } from '@testing-library/react';
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+jest.mock('react', () =>
+  jest.requireActual(path.resolve(__dirname, '../../../../../../node_modules/react'))
+);
 
 import type { ApiAgent } from '../../../types/api';
 import { DesktopChatHeader } from './DesktopChatHeader';
@@ -30,27 +35,23 @@ jest.mock('./ChatDocsDialog', () => ({
   ChatDocsDialog: () => null,
 }));
 
+jest.mock('../../home/HomeAgentSettingsDialogs', () => ({
+  HomeAgentSettingsDialogs: () => null,
+}));
+
 jest.mock('./chatSettingsStore', () => ({
   useChatSettingsStore: (selector?: (state: { openSettings: jest.Mock }) => unknown) =>
     selector ? selector({ openSettings: jest.fn() }) : { openSettings: jest.fn() },
 }));
 
 const renderHeader = async (element: ReactElement) => {
-  const host = document.createElement('div');
-  document.body.appendChild(host);
-  const root = createRoot(host);
-
-  await act(async () => {
-    root.render(element);
-  });
+  const rendered = render(element);
+  const host = rendered.container;
 
   return {
     host,
     cleanup: async () => {
-      await act(async () => {
-        root.unmount();
-      });
-      host.remove();
+      rendered.unmount();
     },
   };
 };
@@ -103,7 +104,7 @@ describe('DesktopChatHeader', () => {
     expect(settingsButton).not.toBeNull();
     if (publishButton) {
       await act(async () => {
-        publishButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        fireEvent.click(publishButton);
       });
     }
     expect(loadPublishAgent).toHaveBeenCalled();
@@ -159,7 +160,7 @@ describe('DesktopChatHeader', () => {
     expect(backButton).not.toBeNull();
     if (backButton) {
       await act(async () => {
-        backButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        fireEvent.click(backButton);
       });
     }
     expect(onBack).toHaveBeenCalled();
@@ -279,7 +280,7 @@ describe('DesktopChatHeader', () => {
     expect(menuButton).not.toBeNull();
     if (menuButton) {
       await act(async () => {
-        menuButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        fireEvent.click(menuButton);
       });
     }
 
@@ -289,7 +290,7 @@ describe('DesktopChatHeader', () => {
     expect(reportIssueButton).not.toBeNull();
     if (reportIssueButton) {
       await act(async () => {
-        reportIssueButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        fireEvent.click(reportIssueButton);
       });
     }
 

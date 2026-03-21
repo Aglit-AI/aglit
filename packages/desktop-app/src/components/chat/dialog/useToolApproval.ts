@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { createToolPresentation, isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
@@ -69,6 +69,33 @@ export type ToolApprovalSignal = {
   hasApprovalRequest: boolean;
   requiresApproval: boolean;
   isPendingApproval: boolean;
+};
+
+export const shouldQueueTextInputForPendingApproval = (
+  approvalStatus: string | null | undefined
+): boolean => {
+  if (typeof approvalStatus !== 'string') {
+    return false;
+  }
+  const normalized = approvalStatus.trim().toLowerCase();
+  return normalized === 'pending' || normalized === 'awaiting_approval';
+};
+
+export const isStalePendingApprovalError = (value: unknown): boolean => {
+  const normalized =
+    typeof value === 'string'
+      ? value.trim().toLowerCase()
+      : value instanceof Error
+        ? value.message.trim().toLowerCase()
+        : '';
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.includes('already resolved') ||
+    normalized.includes('not found in pending approvals') ||
+    normalized.includes('no pending tool approvals')
+  );
 };
 
 /**
@@ -262,21 +289,35 @@ type UseToolApprovalNotificationsParams = {
   resolvedAgentId?: string | null;
 };
 
+const approvalNotificationCacheGlobalKey = '__aglit_tool_approval_notification_cache__';
+
+type GlobalWithApprovalNotificationCache = typeof globalThis & {
+  [approvalNotificationCacheGlobalKey]?: Set<string>;
+};
+
+const getApprovalNotificationCache = (): Set<string> => {
+  const globalValue = globalThis as GlobalWithApprovalNotificationCache;
+  if (!globalValue[approvalNotificationCacheGlobalKey]) {
+    globalValue[approvalNotificationCacheGlobalKey] = new Set<string>();
+  }
+  return globalValue[approvalNotificationCacheGlobalKey];
+};
+
 export const useToolApprovalNotifications = ({
   agentId,
   resolvedAgentId,
 }: UseToolApprovalNotificationsParams) => {
-  const shownApprovalNotificationsRef = useRef<Set<string>>(new Set());
-
   const showToolApprovalNotification = useCallback(
     (approvalId: string, trackedSessionId: string) => {
       if (isHiddenSessionId(trackedSessionId) || isHiddenAgentId(resolvedAgentId ?? agentId)) {
         return;
       }
-      if (shownApprovalNotificationsRef.current.has(approvalId)) {
+      const cache = getApprovalNotificationCache();
+      const notificationKey = `${trackedSessionId}:${approvalId}`;
+      if (cache.has(notificationKey)) {
         return;
       }
-      shownApprovalNotificationsRef.current.add(approvalId);
+      cache.add(notificationKey);
 
       const notificationTitle = 'Aglit AI';
       const notificationBody = 'An agent is asking for your approval';
@@ -317,7 +358,17 @@ export const useToolApprovalNotifications = ({
 
   return {
     showToolApprovalNotification,
-    hasShownApprovalNotification: (approvalId: string) =>
-      shownApprovalNotificationsRef.current.has(approvalId),
+    hasShownApprovalNotification: (approvalId: string) => {
+      const cache = getApprovalNotificationCache();
+      if (cache.has(approvalId)) {
+        return true;
+      }
+      for (const key of cache) {
+        if (key.endsWith(`:${approvalId}`)) {
+          return true;
+        }
+      }
+      return false;
+    },
   };
 };

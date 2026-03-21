@@ -30,10 +30,12 @@ const {
   hasAssistantThoughtAfterLastUser,
   isConversationHistoryFullyHydrated,
   getUnprocessedSessionEventStartIndex,
-  shouldQueueTextInputForPendingApproval,
   shouldSuppressSlowTextFillers,
+} = require('./chatDialogStateHelpers');
+const {
+  shouldQueueTextInputForPendingApproval,
   isStalePendingApprovalError,
-} = require('./useChatDialogController');
+} = require('./useToolApproval');
 
 describe('isTerminalCapacityMessage', () => {
   it('returns true for terminal capacity indicators', () => {

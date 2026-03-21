@@ -8,6 +8,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 
+import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { resolveToolPresentationModel } from '../../stores/toolPresentationStore';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
@@ -59,8 +60,7 @@ interface AssistantReasoningTimelineProps {
   scrollRef?: Ref<HTMLDivElement | null>;
   className?: string;
   fallbackToolExecutions?: ToolExecutionRecord[];
-  liveStreams: LiveStream[];
-  resolveStreamById?: (streamId: string) => LiveStream | null;
+  sessionId?: string | null;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
   /** Current pending tool approval */
@@ -218,8 +218,7 @@ export const AssistantReasoningTimeline = memo(
     scrollRef,
     className,
     fallbackToolExecutions = [],
-    liveStreams,
-    resolveStreamById,
+    sessionId = null,
     onToolClick,
     onStreamPreviewClick,
     pendingToolApproval,
@@ -228,6 +227,36 @@ export const AssistantReasoningTimeline = memo(
     const containerRef = useRef<HTMLDivElement | null>(null);
     const [isAtBottom, setIsAtBottom] = useState(true);
     const didInitialScrollRef = useRef(false);
+    const storeSessionStreams = useLiveStreamStore(state =>
+      sessionId ? (state.streams[sessionId] ?? null) : null
+    );
+    const storeLiveStreams = useMemo(
+      () => (storeSessionStreams ? Object.values(storeSessionStreams) : []),
+      [storeSessionStreams]
+    );
+    const effectiveLiveStreams = storeLiveStreams;
+    const effectiveResolveStreamById = useMemo(() => {
+      return (streamId: string): LiveStream | null => {
+        const trimmed = streamId.trim();
+        if (!trimmed) {
+          return null;
+        }
+        const state = useLiveStreamStore.getState();
+        if (sessionId) {
+          const sessionMatch = state.streams[sessionId]?.[trimmed];
+          if (sessionMatch) {
+            return sessionMatch;
+          }
+        }
+        for (const sessionStreams of Object.values(state.streams)) {
+          const match = sessionStreams?.[trimmed];
+          if (match) {
+            return match;
+          }
+        }
+        return null;
+      };
+    }, [sessionId]);
 
     const setRefs = useCallback(
       (node: HTMLDivElement | null) => {
@@ -286,7 +315,7 @@ export const AssistantReasoningTimeline = memo(
     );
     const liveStreamsSignature = useMemo(
       () =>
-        liveStreams
+        effectiveLiveStreams
           .map(stream => {
             const frames = Array.isArray(stream.frames) ? stream.frames : [];
             const frameCount = frames.length;
@@ -322,18 +351,18 @@ export const AssistantReasoningTimeline = memo(
             ].join(':');
           })
           .join('|'),
-      [liveStreams]
+      [effectiveLiveStreams]
     );
 
     const liveStreamMap = useMemo(() => {
       const map = new Map<string, LiveStream>();
-      for (const stream of liveStreams) {
+      for (const stream of effectiveLiveStreams) {
         if (stream?.streamId) {
           map.set(stream.streamId, stream);
         }
       }
       return map;
-    }, [liveStreamsSignature]);
+    }, [effectiveLiveStreams, liveStreamsSignature]);
 
     const fallbackToolsByMessageIndex = useMemo(() => {
       const byIndex = new Map<number, ToolExecutionRecord[]>();
@@ -398,15 +427,15 @@ export const AssistantReasoningTimeline = memo(
         if (direct) {
           return direct;
         }
-        if (resolveStreamById) {
-          const resolved = resolveStreamById(normalized);
+        if (effectiveResolveStreamById) {
+          const resolved = effectiveResolveStreamById(normalized);
           if (resolved) {
             return resolved;
           }
         }
-        return liveStreams.find(stream => stream.streamId === normalized) ?? null;
+        return effectiveLiveStreams.find(stream => stream.streamId === normalized) ?? null;
       },
-      [liveStreamMap, resolveStreamById, liveStreams]
+      [effectiveLiveStreams, effectiveResolveStreamById, liveStreamMap]
     );
 
     const findStreamByExecutionId = useCallback(
@@ -414,7 +443,7 @@ export const AssistantReasoningTimeline = memo(
         if (!executionId) {
           return null;
         }
-        for (const stream of liveStreams) {
+        for (const stream of effectiveLiveStreams) {
           const annotations = stream.annotations as Array<Record<string, unknown>> | undefined;
           if (
             Array.isArray(annotations) &&
@@ -425,7 +454,7 @@ export const AssistantReasoningTimeline = memo(
         }
         return null;
       },
-      [liveStreams]
+      [effectiveLiveStreams]
     );
 
     const rows = useMemo<TimelineRow[]>(() => {
@@ -473,8 +502,8 @@ export const AssistantReasoningTimeline = memo(
             args,
             metadata: previewMeta,
             executionId: typeof tool.id === 'string' ? tool.id : null,
-            streams: liveStreams,
-            resolveStreamById,
+            streams: effectiveLiveStreams,
+            resolveStreamById: effectiveResolveStreamById,
           });
           const frameTimestamp =
             preview.frame && typeof preview.frame.timestamp === 'number'
@@ -713,8 +742,7 @@ export const AssistantReasoningTimeline = memo(
                 key={row.key}
                 row={toolRow}
                 timestampLabel={timestampLabel}
-                liveStreams={liveStreams}
-                resolveStreamById={resolveStreamById}
+                sessionId={sessionId}
                 onToolClick={onToolClick}
                 onStreamPreviewClick={onStreamPreviewClick}
                 pendingToolApproval={pendingToolApproval}

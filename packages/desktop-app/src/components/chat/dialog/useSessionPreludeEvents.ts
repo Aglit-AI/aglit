@@ -1,0 +1,226 @@
+import {
+  useCallback,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from 'react';
+
+import type { JsonValue, SessionConversation, SessionTodoItem } from '@aglit-ai/types';
+import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { deriveQueuedTodoPendingCount, isTodoPendingLikeStatus } from './todoPendingCount';
+import type { SessionHistoryPaginationState } from './useSessionHistory';
+
+type SessionPreludeEventData = {
+  items?: SessionTodoItem[];
+  todos?: SessionTodoItem[];
+  pendingCount?: number | null;
+  summary?: JsonValue;
+};
+
+type SessionPreludeEvent = {
+  type: string;
+  queuedAt?: number;
+  title?: string;
+  data?: SessionPreludeEventData;
+  pendingApprovals?: Array<{ id: string }>;
+};
+
+type UseSessionPreludeEventsParams = {
+  agentId: string | null | undefined;
+  sessionId: string | null;
+  currentSession: SessionConversation | null;
+  followUpReceivedAtRef: MutableRefObject<Record<string, number>>;
+  awaitingUserMessageRef: MutableRefObject<Record<string, boolean>>;
+  sessionIdRef: MutableRefObject<string | null>;
+  queuedMessageStartRef: MutableRefObject<Record<string, number>>;
+  sessionEndedRef: MutableRefObject<boolean>;
+  updateAwaitingUserMessageState: (sessionId: string) => void;
+  markSessionActive: (
+    sessionId: string,
+    state: { lastActivity: number; isStreaming?: boolean; hasPendingApproval?: boolean }
+  ) => void;
+  setCurrentSession: Dispatch<SetStateAction<SessionConversation | null>>;
+  setQueuedMessages: Dispatch<SetStateAction<SessionTodoItem[]>>;
+  setQueuedPendingCount: Dispatch<SetStateAction<number>>;
+  queuedTodoRefreshCache: Map<
+    string,
+    { items: SessionTodoItem[]; pendingCount: number; fetchedAt: number }
+  >;
+  setSlowTextFillerPending: Dispatch<SetStateAction<boolean>>;
+  setSlowTextFillerText: Dispatch<SetStateAction<string>>;
+  setLoading: Dispatch<SetStateAction<boolean>>;
+  setHistoryPaginationBySession?: Dispatch<
+    SetStateAction<Record<string, SessionHistoryPaginationState>>
+  >;
+};
+
+export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) => {
+  const {
+    agentId,
+    sessionId,
+    currentSession,
+    followUpReceivedAtRef,
+    awaitingUserMessageRef,
+    sessionIdRef,
+    queuedMessageStartRef,
+    sessionEndedRef,
+    updateAwaitingUserMessageState,
+    markSessionActive,
+    setCurrentSession,
+    setQueuedMessages,
+    setQueuedPendingCount,
+    queuedTodoRefreshCache,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setLoading,
+  } = params;
+
+  const handleSessionPreludeEvent = useCallback(
+    (event: SessionPreludeEvent, normalizedEventType: string, trackedSessionId: string): boolean => {
+      if (event.type === 'follow_up_received') {
+        const now = performance.now();
+        followUpReceivedAtRef.current[trackedSessionId] = now;
+        const queuedAt = (event as { queuedAt?: number }).queuedAt;
+        if (queuedAt) {
+          console.log(
+            `⏱️ [FE:TIMING] Follow-up queued -> server received: ${Math.round(
+              Date.now() - queuedAt
+            )}ms`
+          );
+        }
+        return true;
+      }
+
+      if (
+        normalizedEventType === 'tool_start' ||
+        event.type === 'message_start' ||
+        event.type === 'text_delta'
+      ) {
+        if (awaitingUserMessageRef.current[trackedSessionId]) {
+          awaitingUserMessageRef.current[trackedSessionId] = false;
+          const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+          if (trackedSessionId === activeSessionId) {
+            updateAwaitingUserMessageState(trackedSessionId);
+          }
+        }
+        const queuedAt = queuedMessageStartRef.current[trackedSessionId];
+        if (queuedAt) {
+          console.log(
+            `⏱️ [FE:TIMING] Queued message -> first activity: ${Math.round(
+              performance.now() - queuedAt
+            )}ms`
+          );
+          delete queuedMessageStartRef.current[trackedSessionId];
+        }
+        const followUpAt = followUpReceivedAtRef.current[trackedSessionId];
+        if (followUpAt) {
+          console.log(
+            `⏱️ [FE:TIMING] Follow-up received -> first activity: ${Math.round(
+              performance.now() - followUpAt
+            )}ms`
+          );
+          delete followUpReceivedAtRef.current[trackedSessionId];
+        }
+        if (event.type === 'message_start' || event.type === 'text_delta') {
+          sessionEndedRef.current = false;
+          markSessionActive(trackedSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: true,
+            hasPendingApproval: false,
+          });
+        }
+      }
+
+      if (event.type === 'session_title_updated') {
+        const newTitle = event.title;
+        if (typeof newTitle === 'string' && newTitle.trim().length > 0) {
+          setCurrentSession(prev => {
+            if (!prev || prev.id !== trackedSessionId) return prev;
+            return { ...prev, title: newTitle.trim() };
+          });
+        }
+        return true;
+      }
+
+      if (event.type === 'queued_messages_updated' || event.type === 'todos_updated') {
+        const payload = event.data ?? {};
+        const items = Array.isArray(payload?.items)
+          ? payload.items
+          : Array.isArray(payload?.todos)
+            ? payload.todos
+            : undefined;
+        let nextPendingCount: number | null = null;
+        if (items) {
+          setQueuedMessages(items);
+        }
+        const summaryRaw = payload?.summary;
+        const normalizedSummary =
+          summaryRaw && typeof summaryRaw === 'object' && !Array.isArray(summaryRaw)
+            ? (summaryRaw as {
+                pending?: string | number | boolean | null;
+                inProgress?: string | number | boolean | null;
+              })
+            : null;
+        const pendingCount = deriveQueuedTodoPendingCount({
+          items: items ?? null,
+          pendingCount: payload?.pendingCount ?? null,
+          summary: normalizedSummary,
+        });
+        if (typeof pendingCount === 'number') {
+          nextPendingCount = pendingCount;
+          setQueuedPendingCount(nextPendingCount);
+        } else if (items) {
+          nextPendingCount = items.filter(item => isTodoPendingLikeStatus(item.status)).length;
+          setQueuedPendingCount(nextPendingCount);
+        }
+
+        if (items) {
+          const cacheKey = `${agentId ?? 'unknown'}:${trackedSessionId}`;
+          queuedTodoRefreshCache.set(cacheKey, {
+            items,
+            pendingCount:
+              typeof nextPendingCount === 'number'
+                ? nextPendingCount
+                : items.filter(item => isTodoPendingLikeStatus(item.status)).length,
+            fetchedAt: Date.now(),
+          });
+        } else {
+          const cacheKey = `${agentId ?? 'unknown'}:${trackedSessionId}`;
+          const cached = queuedTodoRefreshCache.get(cacheKey);
+          if (cached && typeof nextPendingCount === 'number') {
+            queuedTodoRefreshCache.set(cacheKey, {
+              ...cached,
+              pendingCount: nextPendingCount,
+              fetchedAt: Date.now(),
+            });
+          }
+        }
+        return true;
+      }
+
+      if (event.type === 'message_stream_end') {
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog('✅ [ChatDialogController] Message stream ended - awaiting completion event');
+        }
+        const pendingApprovals = event.pendingApprovals;
+        if (Array.isArray(pendingApprovals) && pendingApprovals.length > 0) {
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
+          setLoading(false);
+        }
+        return true;
+      }
+
+      return false;
+    },
+    [
+      agentId,
+      currentSession?.id,
+      sessionId,
+      markSessionActive,
+      updateAwaitingUserMessageState,
+    ]
+  );
+
+  return { handleSessionPreludeEvent };
+};

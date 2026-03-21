@@ -1,0 +1,217 @@
+import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+
+import type { ChatAttachmentPayload } from './types';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { ensureAskPrefix } from '../../../utils/messagePrefix';
+
+type HandleStreamPayload = {
+  message: string;
+  suppressUserMessageLog?: boolean;
+  recordUserMessage?: boolean;
+  attachments?: ChatAttachmentPayload[] | null;
+  voiceMode?: boolean;
+};
+
+export type UseChatInputActionsParams = {
+  agentId: string | null | undefined;
+  resolvedAgentName: string | null | undefined;
+  message: string;
+  setMessage: Dispatch<SetStateAction<string>>;
+  sessionId: string | null;
+  sessionIdRef: MutableRefObject<string | null>;
+  currentSessionId: string | null | undefined;
+  showError: (message: string) => void;
+  handleStream: (payload: HandleStreamPayload) => Promise<void>;
+  queueMessageToSession: (
+    text: string,
+    options: {
+      sessionId?: string | null;
+      clearInput?: boolean;
+      toolReason: string;
+      toast?: string;
+      noSessionMessage?: string;
+    }
+  ) => Promise<boolean>;
+};
+
+export const useChatInputActions = ({
+  agentId,
+  resolvedAgentName,
+  message,
+  setMessage,
+  sessionId,
+  sessionIdRef,
+  currentSessionId,
+  showError,
+  handleStream,
+  queueMessageToSession,
+}: UseChatInputActionsParams) => {
+  const handleSendMessage = useCallback(
+    async (options?: { attachments?: ChatAttachmentPayload[] | null }) => {
+      const trimmed = message.trim();
+      if (!trimmed) return;
+
+      const attachments =
+        Array.isArray(options?.attachments) && options.attachments.length > 0
+          ? options.attachments
+          : undefined;
+
+      setMessage('');
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+        attachments,
+      });
+    },
+    [resolvedAgentName, agentId, handleStream, message, setMessage]
+  );
+
+  const sendTextMessage = useCallback(
+    async (text: string, options?: { attachments?: ChatAttachmentPayload[] | null }) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const attachments =
+        Array.isArray(options?.attachments) && options.attachments.length > 0
+          ? options.attachments
+          : undefined;
+
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+        attachments,
+      });
+    },
+    [resolvedAgentName, agentId, handleStream]
+  );
+
+  const restartWithMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+        suppressUserMessageLog: true,
+        recordUserMessage: false,
+      });
+    },
+    [resolvedAgentName, agentId, handleStream]
+  );
+
+  const sendVoiceMessage = useCallback(
+    async (text: string, options?: { attachments?: ChatAttachmentPayload[] | null }) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const attachments =
+        Array.isArray(options?.attachments) && options.attachments.length > 0
+          ? options.attachments
+          : undefined;
+
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+        voiceMode: true,
+        attachments,
+      });
+    },
+    [resolvedAgentName, agentId, handleStream]
+  );
+
+  const handleQueueMessage = useCallback(async () => {
+    const trimmed = message.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSessionId ?? null;
+    if (!activeSessionId) {
+      showError('Start the session before queuing a message.');
+      return;
+    }
+
+    const storeState = useSessionStreamingStore.getState();
+    const isSessionActive = storeState.isActive(activeSessionId);
+
+    if (!isSessionActive) {
+      console.log(
+        '📤 [ChatDialog] Session inactive, sending queued message as follow-up:',
+        activeSessionId
+      );
+      setMessage('');
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+      });
+      return;
+    }
+    await queueMessageToSession(trimmed, {
+      sessionId: activeSessionId,
+      clearInput: true,
+      toolReason: 'UI: Queue message for next tool response',
+      toast: 'Message queued for next tool response.',
+    });
+  }, [
+    agentId,
+    currentSessionId,
+    handleStream,
+    message,
+    queueMessageToSession,
+    resolvedAgentName,
+    sessionId,
+    sessionIdRef,
+    setMessage,
+    showError,
+  ]);
+
+  const handleQueuePendingMessage = useCallback(async () => {
+    const trimmed = message.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSessionId ?? null;
+    if (!activeSessionId) {
+      showError('No active session to queue message for.');
+      return;
+    }
+
+    const storeState = useSessionStreamingStore.getState();
+    const isSessionActive = storeState.isActive(activeSessionId);
+
+    if (!isSessionActive) {
+      console.log(
+        '📤 [ChatDialog] Session inactive, sending pending message as follow-up:',
+        activeSessionId
+      );
+      setMessage('');
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+      });
+      return;
+    }
+    await queueMessageToSession(trimmed, {
+      sessionId: activeSessionId,
+      clearInput: true,
+      toolReason: 'UI: Queue pending message for next tool response',
+      toast: 'Message queued for next tool response.',
+    });
+  }, [
+    agentId,
+    currentSessionId,
+    handleStream,
+    message,
+    queueMessageToSession,
+    resolvedAgentName,
+    sessionId,
+    sessionIdRef,
+    setMessage,
+    showError,
+  ]);
+
+  return {
+    handleSendMessage,
+    sendTextMessage,
+    restartWithMessage,
+    sendVoiceMessage,
+    handleQueueMessage,
+    handleQueuePendingMessage,
+  };
+};

@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import {
   AnchoredDialog,
@@ -49,8 +50,10 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from '../FormattedToolRequestAndResponse';
+import { ToolDetailDialog } from '../ToolDetailDialog';
 
 const TODOS_PER_PAGE = 12;
+const EMPTY_TOOL_EXECUTIONS: ToolExecutionRecord[] = [];
 const glassSurfaceClassName =
   'relative overflow-hidden rounded-[22px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.18))] shadow-[0_24px_60px_-34px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[20px]';
 const glassInsetClassName =
@@ -209,25 +212,21 @@ const resolveProofFrameSrc = (
 interface TodoItemProps {
   item: SessionTodoItem;
   proofStream: LiveStream | null;
-  proofTimestamp: number | undefined;
   proofExecution: ToolExecutionRecord | null;
   onViewProof?: (proof: SessionTodoProof) => void;
-  onViewToolExecution?: (executionId: string) => void;
+  onViewToolExecution: (executionId: string) => void;
   onCancelTodo?: (todoId: string) => void | Promise<void>;
   onMarkTodoDone?: (todoId: string) => void | Promise<void>;
-  onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
 }
 
 const TodoItemCard = memo(function TodoItemCard({
   item,
   proofStream,
-  proofTimestamp,
   proofExecution,
   onViewProof,
   onViewToolExecution,
   onCancelTodo,
   onMarkTodoDone,
-  onViewStream,
 }: TodoItemProps) {
   const { t } = useTypedTranslation();
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
@@ -297,7 +296,7 @@ const TodoItemCard = memo(function TodoItemCard({
                 </p>
               )}
               <div className="mt-1.5 flex items-center gap-2 text-[10px]">
-                {item.status === 'completed' && item.proof && onViewToolExecution ? (
+                {item.status === 'completed' && item.proof ? (
                   <button
                     type="button"
                     onClick={() => onViewToolExecution(item.proof!.id)}
@@ -381,13 +380,13 @@ const TodoItemCard = memo(function TodoItemCard({
                     <div className="py-2 text-center text-[11px] text-slate-400">{proofLabel}</div>
                   )}
                 </div>
-                {streamId && onViewStream && (
+                {streamId && onViewProof && (
                   <div className="px-2.5 pb-2">
                     <button
                       type="button"
                       onClick={e => {
                         e.stopPropagation();
-                        onViewStream(streamId, proofTimestamp);
+                        onViewProof(item.proof!);
                       }}
                       className="inline-flex items-center gap-1.5 text-[11px] text-sky-200 transition hover:text-white"
                     >
@@ -444,22 +443,12 @@ export interface TodoListDialogProps {
   onClose: () => void;
   /** Session todo items */
   todos?: SessionTodoItem[];
-  /** Tool executions for proof display */
-  toolExecutions?: ToolExecutionRecord[];
-  /** Live streams for proof display */
-  liveStreams?: LiveStream[];
-  /** Function to resolve a stream by ID */
-  resolveStreamById?: (streamId: string) => LiveStream | null;
   /** Session ID for live stream subscription */
   sessionId?: string | null;
-  /** Callback when user clicks Done pill to view tool execution */
-  onViewToolExecution?: (executionId: string) => void;
   /** Callback when user clicks to cancel a todo */
   onCancelTodo?: (todoId: string) => void | Promise<void>;
   /** Callback when user clicks to mark a todo as done */
   onMarkTodoDone?: (todoId: string) => void | Promise<void>;
-  /** Callback when "View live stream" is clicked */
-  onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
   /** Callback when user adds a new todo item */
   onAddTodo?: (content: string) => void | Promise<void>;
 }
@@ -468,25 +457,45 @@ export const TodoListDialog = memo(function TodoListDialog({
   isOpen,
   onClose,
   todos,
-  toolExecutions = [],
-  liveStreams = [],
-  resolveStreamById,
   sessionId,
-  onViewToolExecution,
   onCancelTodo,
   onMarkTodoDone,
-  onViewStream,
   onAddTodo,
 }: TodoListDialogProps) {
   const { t } = useTypedTranslation();
   useEscapeToClose(isOpen, onClose, 100002);
+  const conversationToolExecutions = useSessionConversationStore(
+    useCallback(
+      state => {
+        if (!sessionId) {
+          return EMPTY_TOOL_EXECUTIONS;
+        }
+        return state.conversations[sessionId]?.toolExecutions ?? EMPTY_TOOL_EXECUTIONS;
+      },
+      [sessionId]
+    )
+  );
+  const effectiveToolExecutions = conversationToolExecutions;
 
   // Subscribe to live stream store for real-time updates during active sessions
-  const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
+  const storeStreams = useLiveStreamStore(
+    useCallback(
+      state => {
+        if (!sessionId) {
+          return null;
+        }
+        return state.streams[sessionId] ?? null;
+      },
+      [sessionId]
+    )
+  );
 
   const [newTodoContent, setNewTodoContent] = useState('');
   const [isAddingTodo, setIsAddingTodo] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
+  const [selectedToolExecution, setSelectedToolExecution] = useState<ToolExecutionRecord | null>(
+    null
+  );
   const addTodoInputRef = useRef<HTMLInputElement>(null);
   const todoListRef = useRef<HTMLDivElement>(null);
 
@@ -561,11 +570,7 @@ export const TodoListDialog = memo(function TodoListDialog({
           const fromStore = storeStreams[streamId];
           if (fromStore) return fromStore;
         }
-        if (resolveStreamById) {
-          const fromResolver = resolveStreamById(streamId);
-          if (fromResolver) return fromResolver;
-        }
-        return liveStreams.find(s => s.streamId === streamId) ?? null;
+        return null;
       };
 
       const resolveByWindowId = (windowId?: string): LiveStream | null => {
@@ -579,13 +584,7 @@ export const TodoListDialog = memo(function TodoListDialog({
           );
           if (match) return match;
         }
-
-        if (resolveStreamById) {
-          const viaResolver = resolveStreamById(trimmedWindowId);
-          if (viaResolver?.windowId === trimmedWindowId) return viaResolver;
-        }
-
-        return liveStreams.find(stream => stream.windowId === trimmedWindowId) ?? null;
+        return null;
       };
 
       if (proof.streamId) {
@@ -595,7 +594,7 @@ export const TodoListDialog = memo(function TodoListDialog({
         if (windowMatch) return windowMatch;
       }
 
-      const execution = toolExecutions.find(e => e.id === proof.id);
+      const execution = effectiveToolExecutions.find(e => e.id === proof.id);
       if (execution) {
         const meta = (execution as Record<string, unknown>)._meta as
           | Record<string, unknown>
@@ -623,13 +622,13 @@ export const TodoListDialog = memo(function TodoListDialog({
 
       return null;
     },
-    [storeStreams, resolveStreamById, liveStreams, toolExecutions]
+    [storeStreams, effectiveToolExecutions]
   );
 
   /** Get the timestamp of a tool execution for frame correlation */
   const getProofTimestamp = useCallback(
     (proof: SessionTodoProof): number | undefined => {
-      const execution = toolExecutions.find(e => e.id === proof.id);
+      const execution = effectiveToolExecutions.find(e => e.id === proof.id);
       if (!execution?.timestamp) return undefined;
       return execution.timestamp instanceof Date
         ? execution.timestamp.getTime()
@@ -637,7 +636,7 @@ export const TodoListDialog = memo(function TodoListDialog({
           ? execution.timestamp
           : undefined;
     },
-    [toolExecutions]
+    [effectiveToolExecutions]
   );
 
   // Pre-compute proof streams for visible todos
@@ -656,12 +655,12 @@ export const TodoListDialog = memo(function TodoListDialog({
     const map = new Map<string, ToolExecutionRecord | null>();
     for (const item of visibleTodos) {
       if (item.proof) {
-        const execution = toolExecutions.find(e => e.id === item.proof!.id) ?? null;
+        const execution = effectiveToolExecutions.find(e => e.id === item.proof!.id) ?? null;
         map.set(item.id, execution);
       }
     }
     return map;
-  }, [visibleTodos, toolExecutions]);
+  }, [visibleTodos, effectiveToolExecutions]);
 
   // Handle adding a new todo
   const handleAddTodo = useCallback(async () => {
@@ -693,7 +692,7 @@ export const TodoListDialog = memo(function TodoListDialog({
   // Handle clicking on a proof to open the associated stream
   const handleViewProof = useCallback(
     (proof: SessionTodoProof) => {
-      if (!onViewStream) return;
+      if (!sessionId) return;
 
       const stream = getProofStream(proof);
       if (!stream) {
@@ -702,9 +701,17 @@ export const TodoListDialog = memo(function TodoListDialog({
       }
 
       const timestamp = getProofTimestamp(proof);
-      onViewStream(stream.streamId, timestamp ?? null);
+      window.dispatchEvent(
+        new CustomEvent(`aglit-session-event-${sessionId}`, {
+          detail: {
+            type: 'live_stream_expand',
+            streamId: stream.streamId,
+            frameTimestamp: timestamp ?? null,
+          },
+        })
+      );
     },
-    [getProofStream, getProofTimestamp, onViewStream]
+    [getProofStream, getProofTimestamp, sessionId]
   );
 
   // Memoize summary statistics
@@ -724,6 +731,15 @@ export const TodoListDialog = memo(function TodoListDialog({
 
   const canPageToOlder = pagination.page < pagination.totalPages - 1;
   const canPageToNewer = pagination.page > 0;
+  const handleViewToolExecution = useCallback(
+    (executionId: string) => {
+      const execution = effectiveToolExecutions.find(entry => entry.id === executionId) ?? null;
+      if (execution) {
+        setSelectedToolExecution(execution);
+      }
+    },
+    [effectiveToolExecutions]
+  );
 
   if (!isOpen) {
     return null;
@@ -810,13 +826,11 @@ export const TodoListDialog = memo(function TodoListDialog({
                           key={item.id}
                           item={item}
                           proofStream={proofStreamsMap.get(item.id) ?? null}
-                          proofTimestamp={item.proof ? getProofTimestamp(item.proof) : undefined}
                           proofExecution={proofExecutionsMap.get(item.id) ?? null}
                           onViewProof={handleViewProof}
-                          onViewToolExecution={onViewToolExecution}
+                          onViewToolExecution={handleViewToolExecution}
                           onCancelTodo={onCancelTodo}
                           onMarkTodoDone={onMarkTodoDone}
-                          onViewStream={onViewStream}
                         />
                       ))}
                     </div>
@@ -870,6 +884,14 @@ export const TodoListDialog = memo(function TodoListDialog({
           </AnchoredDialog>
         </div>
       </div>
+      {selectedToolExecution && (
+        <ToolDetailDialog
+          execution={selectedToolExecution}
+          onClose={() => setSelectedToolExecution(null)}
+          sessionId={sessionId}
+          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+        />
+      )}
     </div>,
     document.body
   );

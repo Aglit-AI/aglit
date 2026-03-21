@@ -878,11 +878,21 @@ async function loadPackageContextFromReference(
   let roots = await resolvePackageRootsFromReference(reference);
   if (!roots && reference.sourceType === 'zip_url') {
     const session = await getCurrentOAuthSession(storageManager);
-    roots = await resolveRemoteZipPackageRoots({
-      userDataPath: storageManager.userDataPath,
-      reference,
-      accessToken: session.accessToken,
-    });
+    try {
+      roots = await resolveRemoteZipPackageRoots({
+        userDataPath: storageManager.userDataPath,
+        reference,
+        accessToken: session.accessToken,
+      });
+    } catch (error) {
+      console.warn('[ManagedAglitPointer] Failed to resolve remote zip package roots', {
+        referenceId: reference.id,
+        sourceType: reference.sourceType,
+        sourceReference:
+          typeof reference.sourceReference === 'string' ? reference.sourceReference : undefined,
+        error,
+      });
+    }
   }
   if (!roots) {
     return null;

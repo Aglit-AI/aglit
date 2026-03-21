@@ -375,39 +375,53 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Prewarm containers for agents (limit to 2 to conserve memory)
   const MAX_PREWARM_AGENTS = 2;
   const allAgentIds = agentManagementService.getAllAgentIds();
-  if (allAgentIds.length > 0 && !options.skipWarmup) {
+  const startupAgentPrewarmEnabled =
+    String(process.env.AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP ?? '').trim() === '1';
+  if (allAgentIds.length > 0 && !options.skipWarmup && startupAgentPrewarmEnabled) {
     const agentsToWarm = allAgentIds.slice(0, MAX_PREWARM_AGENTS);
     console.log(
       `[Bootstrap] Scheduling warm containers for ${agentsToWarm.length}/${allAgentIds.length} agent(s)`
     );
     void warmSessionManager.prewarmAgents(agentsToWarm);
+  } else if (!options.skipWarmup && allAgentIds.length > 0) {
+    console.log(
+      '[Bootstrap] Skipping startup agent prewarm; sessions will warm lazily on first user request'
+    );
   }
 
   if (!options.skipWarmup) {
-    setTimeout(() => {
-      void prewarmRandomPhotoSampler({
-        discoveryMaxDirectories: 240,
-        discoveryMaxCandidates: 120,
-      })
-        .then(() => {
-          console.log('[Bootstrap] Photo sampler cache prewarmed');
+    const prewarmPhotosOnStartup =
+      String(process.env.AGLIT_PREWARM_PHOTOS_ON_STARTUP ?? '').trim() === '1';
+    if (prewarmPhotosOnStartup) {
+      setTimeout(() => {
+        void prewarmRandomPhotoSampler({
+          discoveryMaxDirectories: 240,
+          discoveryMaxCandidates: 120,
         })
-        .catch(error => {
-          console.warn('[Bootstrap] Photo sampler prewarm failed:', error);
-        });
+          .then(() => {
+            console.log('[Bootstrap] Photo sampler cache prewarmed');
+          })
+          .catch(error => {
+            console.warn('[Bootstrap] Photo sampler prewarm failed:', error);
+          });
 
-      void prewarmRandomPhotoRailAssets({
-        count: 8,
-        discoveryMaxDirectories: 240,
-        discoveryMaxCandidates: 120,
-      })
-        .then(() => {
-          console.log('[Bootstrap] Photo rail assets prewarmed');
+        void prewarmRandomPhotoRailAssets({
+          count: 8,
+          discoveryMaxDirectories: 240,
+          discoveryMaxCandidates: 120,
         })
-        .catch(error => {
-          console.warn('[Bootstrap] Photo rail asset prewarm failed:', error);
-        });
-    }, 1500);
+          .then(() => {
+            console.log('[Bootstrap] Photo rail assets prewarmed');
+          })
+          .catch(error => {
+            console.warn('[Bootstrap] Photo rail asset prewarm failed:', error);
+          });
+      }, 1500);
+    } else {
+      console.log(
+        '[Bootstrap] Skipping startup photo prewarm; p1_photos will initialize lazily on first use'
+      );
+    }
   }
 
   // Initialize evaluation and PDF services

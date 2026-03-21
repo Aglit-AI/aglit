@@ -3,7 +3,7 @@ import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
 import { AglitSelector } from '@/components/aglit/AglitSelector';
-import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { ROOT_AGENT_ID, type AttachmentPayload } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
   SKETCH_APP_ID,
@@ -64,7 +64,6 @@ import {
 import { chatAPI } from '../api/chat-api';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
-import type { AttachmentPayload } from '../components/chat/dialog/useChatDialogController';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
@@ -2376,8 +2375,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         isOpen={todoDialogOpen}
         onClose={() => setTodoDialogOpen(false)}
         todos={queuedMessages}
-        toolExecutions={[]}
-        liveStreams={[]}
         sessionId={draftSessionId}
         onAddTodo={content => {
           void handleAddTodo(content);

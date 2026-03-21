@@ -87,8 +87,7 @@ const LazyPreview = ({
 type AssistantReasoningToolRowProps = {
   row: ToolSegment;
   timestampLabel: string;
-  liveStreams: LiveStream[];
-  resolveStreamById?: (streamId: string) => LiveStream | null;
+  sessionId?: string | null;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
   /** Current pending tool approval (to show loading state on matching pill) */
@@ -100,8 +99,7 @@ type AssistantReasoningToolRowProps = {
 export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps> = ({
   row,
   timestampLabel,
-  liveStreams,
-  resolveStreamById,
+  sessionId,
   onToolClick,
   onStreamPreviewClick,
   pendingToolApproval,
@@ -125,8 +123,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
         <FormattedToolRequestAndResponse
           execution={row.tool}
           showResponse={true}
-          liveStreams={liveStreams}
-          resolveStreamById={resolveStreamById}
+          sessionId={sessionId}
         />
         {canOpenStream && (
           <div className="mt-2 border-t border-white/10 pt-2">

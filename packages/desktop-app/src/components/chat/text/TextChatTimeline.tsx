@@ -15,7 +15,6 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { deriveStreamTitle } from '@aglit-ai/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
@@ -26,36 +25,16 @@ import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import { computeClickOverlay, resolveToolPreviewFrame } from '../utils/toolPreview';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
-
-type ToolPreviewData = {
-  frameSrc: string | null;
-  overlay: { xPercent: number; yPercent: number } | null;
-  streamLabel: string | null;
-  streamIcon: string | null;
-  streamId: string | null;
-};
-
-const isClickToolIdentifier = (normalizedToolId: string): boolean => {
-  if (!normalizedToolId) {
-    return false;
-  }
-  return (
-    normalizedToolId.includes('_click') ||
-    normalizedToolId.endsWith('click') ||
-    normalizedToolId.includes('pointer')
-  );
-};
 
 const resolveSystemAction = (
   args?: Record<string, unknown> | null,
@@ -258,6 +237,18 @@ const TIMELINE_VIRTUALIZATION_OVERSCAN = 10;
 const TIMELINE_ESTIMATED_ITEM_HEIGHT_PX = 140;
 const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
 const TOOL_DETAIL_FULL_DATA_SCAN_LIMIT = 200;
+
+const defaultFormatTimestamp = (value: Date | string): string => {
+  try {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return String(value);
+    }
+    return date.toLocaleString();
+  } catch {
+    return String(value);
+  }
+};
 
 const buildTimelineItemKey = (
   sessionId: string,
@@ -1020,11 +1011,10 @@ export interface TextChatTimelineItem {
  * - latestAssistantMessage: derived internally from session
  *
  * Props moved to useTextChatTimelineController hook:
- * - liveStreams, resolveStreamById (from useLiveStreamStore)
  * - isStreaming (from useSessionStreamingStore)
- * - collapsedMessages, expandedArgs (local UI state in hook)
+ * - collapsedMessages (local UI state in hook)
  * - pendingToolApproval, approvingToolId (from useVoiceSessionStore)
- * - onToggleMessageCollapsed, onToggleArgsExpanded (handlers in hook)
+ * - onToggleMessageCollapsed (handler in hook)
  */
 interface TextChatTimelineProps {
   // Primary identifiers - component fetches data from stores
@@ -1045,11 +1035,9 @@ interface TextChatTimelineProps {
   filteredExamplePhrases?: string[];
 
   // Formatting utility
-  formatTimestamp: (date: Date) => string;
+  formatTimestamp?: (date: Date) => string;
 
-  // Action callbacks (require parent context)
-  onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
-  onRejectTool?: (executionId: string) => Promise<void>;
+  // Action callbacks
   onLiveStreamPreviewOpen?: (streamId: string, frameTimestamp?: number | null) => void;
 
   // Optional UI props
@@ -1455,24 +1443,22 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   sessionProp,
   agentOverride = null,
   filteredExamplePhrases,
-  formatTimestamp,
+  formatTimestamp = (date: Date): string => defaultFormatTimestamp(date),
 
   // Action callbacks
-  onApproveTool: _onApproveTool,
-  onRejectTool: _onRejectTool,
   onLiveStreamPreviewOpen,
 
   // Optional UI props
   streamingText,
-  isStreamingTextSyntheticFiller = false,
+  isStreamingTextSyntheticFiller,
   pendingToolApprovalOverride,
   showHiddenMessages = false,
   userMessageSentCounter,
-  isRequestInFlight = false,
+  isRequestInFlight,
   isChatActiveOverride,
   isSessionHydrating = false,
-  hasOlderHistory = false,
-  loadingOlderHistory = false,
+  hasOlderHistory,
+  loadingOlderHistory,
   onLoadOlderHistory,
 
   // Optional callbacks and dialog state
@@ -1591,21 +1577,31 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
       .filter((phrase): phrase is string => phrase.length > 0);
   }, [session.sessionContext?.prewarmExamplePhrases]);
+  const voiceSessionState = useVoiceSessionStore(state =>
+    sessionId ? state.sessions[sessionId] : undefined
+  );
+  const effectiveFilteredExamplePhrases =
+    filteredExamplePhrases ?? voiceSessionState?.textTimelineExamplePhrases ?? [];
 
   const examplePhrases = useMemo(() => {
     if (isAwaitingUserMessage && prewarmExamplePhrases.length > 0) {
       return prewarmExamplePhrases;
     }
     // Use filtered example phrases if provided (already filtered by ChatDialog controller)
-    if (filteredExamplePhrases && filteredExamplePhrases.length > 0) {
-      return filteredExamplePhrases;
+    if (effectiveFilteredExamplePhrases.length > 0) {
+      return effectiveFilteredExamplePhrases;
     }
     // Fall back to agent's example phrases
     if (!agent?.examplePhrases) return [];
     return (agent.examplePhrases as Array<string | { phrase: string }>)
       .map(ep => (typeof ep === 'string' ? ep : ep.phrase))
       .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
-  }, [filteredExamplePhrases, agent?.examplePhrases, isAwaitingUserMessage, prewarmExamplePhrases]);
+  }, [
+    effectiveFilteredExamplePhrases,
+    agent?.examplePhrases,
+    isAwaitingUserMessage,
+    prewarmExamplePhrases,
+  ]);
 
   // ============================================================================
   // Store reads - session streaming state
@@ -1623,6 +1619,35 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
   const wasSessionManuallyStopped =
     Boolean(activeSession?.status === 'stopped') && !isEnded && !isSessionActive;
+  const effectiveStreamingText =
+    streamingText ??
+    voiceSessionState?.textTimelineStreamingOutput ??
+    voiceSessionState?.streamingOutput ??
+    '';
+  const effectiveIsStreamingTextSyntheticFiller =
+    isStreamingTextSyntheticFiller ??
+    voiceSessionState?.textTimelineStreamingIsSyntheticFiller ??
+    false;
+  const effectivePendingToolApprovalOverride =
+    pendingToolApprovalOverride ??
+    voiceSessionState?.textTimelinePendingApprovalOverride ??
+    undefined;
+  const effectiveRequestInFlight = isRequestInFlight ?? Boolean(voiceSessionState?.isLoading);
+  const effectiveHasOlderHistory =
+    hasOlderHistory ?? voiceSessionState?.textTimelineHasOlderHistory ?? false;
+  const effectiveLoadingOlderHistory =
+    loadingOlderHistory ?? voiceSessionState?.textTimelineLoadingOlderHistory ?? false;
+  const requestTextTimelineLoadOlderHistory = useVoiceSessionStore(
+    state => state.requestTextTimelineLoadOlderHistory
+  );
+  const requestTextTimelineAssistantDialogOpen = useVoiceSessionStore(
+    state => state.requestTextTimelineAssistantDialogOpen
+  );
+  const requestTextTimelineTodoDialogOpen = useVoiceSessionStore(
+    state => state.requestTextTimelineTodoDialogOpen
+  );
+  const triggerStreamClick = useVoiceSessionStore(state => state.triggerStreamClick);
+  const canRequestOlderHistory = Boolean(onLoadOlderHistory || sessionId);
 
   // ============================================================================
   // Derived state - timeline items and latest assistant message
@@ -1655,13 +1680,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Use controller hook to get store values and local UI state
   const controller = useTextChatTimelineController({
     sessionId,
-    pendingToolApprovalOverride,
+    pendingToolApprovalOverride: effectivePendingToolApprovalOverride,
   });
 
   // Destructure controller state
   const {
-    liveStreams,
-    resolveStreamById,
     isStreaming,
     pendingToolApproval,
     approvingToolId,
@@ -1706,7 +1729,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
   useEffect(() => {
     const hasApprovalDebugState =
-      Boolean(pendingToolApprovalOverride) ||
+      Boolean(effectivePendingToolApprovalOverride) ||
       Boolean(pendingToolApproval) ||
       shouldShowPendingApprovalBanner;
     if (!ENABLE_TOOL_APPROVAL_DEBUG_LOGS || !hasApprovalDebugState) {
@@ -1715,12 +1738,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     console.warn(
       `[ToolApprovalDebug][TextChatTimeline] ${JSON.stringify({
         sessionId,
-        pendingToolApprovalOverride: pendingToolApprovalOverride
+        pendingToolApprovalOverride: effectivePendingToolApprovalOverride
           ? {
-              id: pendingToolApprovalOverride.id,
-              status: pendingToolApprovalOverride.status,
+              id: effectivePendingToolApprovalOverride.id,
+              status: effectivePendingToolApprovalOverride.status,
             }
-          : pendingToolApprovalOverride,
+          : effectivePendingToolApprovalOverride,
         pendingToolApproval: pendingToolApproval
           ? { id: pendingToolApproval.id, status: pendingToolApproval.status }
           : null,
@@ -1739,7 +1762,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     onOpenApprovalDialog,
     pendingApproval,
     pendingToolApproval,
-    pendingToolApprovalOverride,
+    effectivePendingToolApprovalOverride,
     sessionId,
     shouldShowPendingApprovalBanner,
   ]);
@@ -1762,15 +1785,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     isAtBottomRef.current = isAtBottom;
   }, [isAtBottom]);
   useEffect(() => {
-    if (!loadingOlderHistory) {
+    if (!effectiveLoadingOlderHistory) {
       olderHistoryLoadPendingRef.current = false;
     }
-  }, [loadingOlderHistory]);
+  }, [effectiveLoadingOlderHistory]);
   useEffect(() => {
     const isOpen = Boolean(assistantDialogPayload);
     if (isOpen && !assistantDialogOpenRef.current) {
       trackTimelineEvent('chat_assistant_reasoning_dialog_opened');
-      onAssistantDialogOpen?.();
+      if (onAssistantDialogOpen) {
+        onAssistantDialogOpen();
+      } else {
+        requestTextTimelineAssistantDialogOpen(sessionId);
+      }
       // Scroll to bottom when dialog opens
       requestAnimationFrame(() => {
         if (assistantDialogScrollRef.current) {
@@ -1782,94 +1809,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       trackTimelineEvent('chat_assistant_reasoning_dialog_closed');
     }
     assistantDialogOpenRef.current = isOpen;
-  }, [assistantDialogPayload, onAssistantDialogOpen, trackTimelineEvent]);
-  const selectedToolPreview = useMemo<ToolPreviewData | null>(() => {
-    if (!selectedTool) {
-      return null;
-    }
-    const normalizedToolId = normalizeToolIdentifier(
-      ((selectedTool.metadata as Record<string, unknown>)?.resolvedToolId as string) ??
-        selectedTool.toolName
-    );
-    if (!normalizedToolId) {
-      return null;
-    }
-    const previewArgs =
-      selectedTool.arguments && typeof selectedTool.arguments === 'object'
-        ? (selectedTool.arguments as Record<string, any>)
-        : {};
-    // _meta from tool result has stream matching hints (appId, windowId)
-    const toolMeta = (selectedTool as Record<string, unknown>)._meta;
-    const previewMeta =
-      toolMeta && typeof toolMeta === 'object' ? (toolMeta as Record<string, any>) : undefined;
-    const { stream, frame, streamIcon, metadataLabel, streamId } = resolveToolPreviewFrame({
-      normalizedToolId,
-      args: previewArgs,
-      metadata: previewMeta,
-      executionId: typeof selectedTool.id === 'string' ? selectedTool.id : null,
-      streams: liveStreams,
-      resolveStreamById,
-    });
-    const trimmed = (value: unknown): string | null => {
-      if (typeof value !== 'string') {
-        return null;
-      }
-      const normalized = value.trim();
-      return normalized.length > 0 ? normalized : null;
-    };
-    const isBrowserTabPreview = Boolean(
-      normalizedToolId.startsWith('p1_browser') &&
-      (stream?.tabId || stream?.tabName || previewMeta?.tabId || previewMeta?.tabName)
-    );
-    const websiteLabelCandidate = trimmed(previewMeta?.displayName);
-    const streamTabTitle =
-      trimmed(stream?.tabName) ??
-      trimmed(previewMeta?.tabName) ??
-      trimmed(stream?.windowName) ??
-      trimmed(previewMeta?.windowName) ??
-      trimmed(previewMeta?.title);
-    const streamLabel =
-      stream && isBrowserTabPreview
-        ? (() => {
-            const primary =
-              websiteLabelCandidate && websiteLabelCandidate.toLowerCase() !== 'browser'
-                ? websiteLabelCandidate
-                : (trimmed(stream.appName) ?? 'Browser');
-            if (streamTabTitle && streamTabTitle.toLowerCase() !== primary.toLowerCase()) {
-              return `${primary}\n${streamTabTitle}`;
-            }
-            return primary;
-          })()
-        : stream
-          ? deriveStreamTitle(stream.appName, stream.windowName, stream.tabName)
-          : metadataLabel;
-    const resolvedStreamIcon =
-      isBrowserTabPreview && trimmed(previewMeta?.appIcon)
-        ? trimmed(previewMeta?.appIcon)
-        : streamIcon;
-    if (!frame) {
-      return {
-        frameSrc: null,
-        overlay: null,
-        streamLabel,
-        streamIcon: resolvedStreamIcon,
-        streamId,
-      };
-    }
-    const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
-    const overlay =
-      frame && isClickToolIdentifier(normalizedToolId)
-        ? computeClickOverlay(previewArgs, frame)
-        : null;
-    return {
-      frameSrc,
-      overlay,
-      streamLabel,
-      streamIcon: resolvedStreamIcon,
-      streamId,
-    };
-  }, [liveStreams, resolveStreamById, selectedTool]);
-
+  }, [
+    assistantDialogPayload,
+    onAssistantDialogOpen,
+    requestTextTimelineAssistantDialogOpen,
+    sessionId,
+    trackTimelineEvent,
+  ]);
   const derivedAgentName = useMemo(() => {
     const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
     if (fromProp) {
@@ -1898,20 +1844,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       ? session.sessionContext.prewarmGreeting.trim()
       : '';
   const hasUserMessage = hasVisibleUserMessage;
-  const hasLocalPendingRequest = isRequestInFlight && hasUserMessage;
+  const hasLocalPendingRequest = effectiveRequestInFlight && hasUserMessage;
   const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
   // Show the thinking banner when session is active but no messages have arrived yet
   const showStreamingBanner =
     (sessionActivityActive || hasLocalPendingRequest) &&
     !wasSessionManuallyStopped &&
     !isAwaitingUserMessage &&
-    (hasUserMessage || Boolean(streamingText?.trim().length));
+    (hasUserMessage || Boolean(effectiveStreamingText.trim().length));
   const isAssistantTurnActive =
     !wasSessionManuallyStopped &&
     (sessionActivityActive ||
       hasLocalPendingRequest ||
       shouldShowPendingApprovalBanner ||
-      Boolean(streamingText?.trim().length));
+      Boolean(effectiveStreamingText.trim().length));
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const timelineMessagePaddingClass = compactSizing ? 'px-1' : 'px-1 sm:px-3';
@@ -2571,7 +2517,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
     const container = scrollContainerRef.current;
-    if (!restoreState || !restoreState.pending || !container || loadingOlderHistory) {
+    if (
+      !restoreState ||
+      !restoreState.pending ||
+      !container ||
+      effectiveLoadingOlderHistory
+    ) {
       return;
     }
 
@@ -2580,7 +2531,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       container.scrollTop = restoreState.previousScrollTop + heightDelta;
     }
     olderHistoryRestoreRef.current = null;
-  }, [displayItems.length, loadingOlderHistory]);
+  }, [displayItems.length, effectiveLoadingOlderHistory]);
 
   // Scroll to bottom when dialog opens and has items
   useLayoutEffect(() => {
@@ -2608,7 +2559,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
-    if (!scrollContainerRef.current || loadingOlderHistory) {
+    if (!scrollContainerRef.current || effectiveLoadingOlderHistory) {
       return;
     }
 
@@ -2620,7 +2571,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [isAtBottom, loadingOlderHistory, userMessageSentCounter, scrollToTimelineEnd]);
+  }, [isAtBottom, effectiveLoadingOlderHistory, userMessageSentCounter, scrollToTimelineEnd]);
 
   const renderTimelineItem = (
     item: TextChatTimelineItem,
@@ -2664,7 +2615,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   };
 
   const handleLoadOlderHistory = useCallback(async () => {
-    if (!onLoadOlderHistory || loadingOlderHistory) {
+    if (effectiveLoadingOlderHistory) {
+      return;
+    }
+    if (!onLoadOlderHistory && !sessionId) {
       return;
     }
     trackTimelineEvent('chat_history_load_older_clicked');
@@ -2678,8 +2632,38 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       };
     }
 
-    await Promise.resolve(onLoadOlderHistory());
-  }, [loadingOlderHistory, onLoadOlderHistory, trackTimelineEvent]);
+    if (onLoadOlderHistory) {
+      await Promise.resolve(onLoadOlderHistory());
+      return;
+    }
+    requestTextTimelineLoadOlderHistory(sessionId);
+  }, [
+    effectiveLoadingOlderHistory,
+    onLoadOlderHistory,
+    requestTextTimelineLoadOlderHistory,
+    sessionId,
+    trackTimelineEvent,
+  ]);
+  const handleStreamPreviewOpen = useCallback(
+    (streamId: string, frameTimestamp?: number | null) => {
+      if (!streamId) {
+        return;
+      }
+      if (onLiveStreamPreviewOpen) {
+        onLiveStreamPreviewOpen(streamId, frameTimestamp);
+        return;
+      }
+      triggerStreamClick(sessionId, streamId);
+    },
+    [onLiveStreamPreviewOpen, sessionId, triggerStreamClick]
+  );
+  const handleOpenTodoDialog = useCallback(() => {
+    if (onOpenTodoDialog) {
+      onOpenTodoDialog();
+      return;
+    }
+    requestTextTimelineTodoDialogOpen(sessionId);
+  }, [onOpenTodoDialog, requestTextTimelineTodoDialogOpen, sessionId]);
 
   const attachScrollContainer = useCallback(
     (node: HTMLDivElement | null) => {
@@ -2713,9 +2697,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
         if (
           node.scrollTop <= TIMELINE_OLDER_HISTORY_TRIGGER_PX &&
-          hasOlderHistory &&
-          onLoadOlderHistory &&
-          !loadingOlderHistory &&
+          effectiveHasOlderHistory &&
+          canRequestOlderHistory &&
+          !effectiveLoadingOlderHistory &&
           !olderHistoryLoadPendingRef.current
         ) {
           olderHistoryLoadPendingRef.current = true;
@@ -2737,7 +2721,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         updateScrollState();
       });
     },
-    [handleLoadOlderHistory, hasOlderHistory, loadingOlderHistory, onLoadOlderHistory]
+    [
+      canRequestOlderHistory,
+      effectiveHasOlderHistory,
+      effectiveLoadingOlderHistory,
+      handleLoadOlderHistory,
+    ]
   );
 
   useEffect(() => {
@@ -2796,19 +2785,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
   const hasAssistantAfterLastUser = lastAssistantIndex > lastUserIndex;
   const shouldSuppressStreamingPreview =
-    hasAssistantAfterLastUser && !isStreamingTextSyntheticFiller;
+    hasAssistantAfterLastUser && !effectiveIsStreamingTextSyntheticFiller;
   const hasStreamingText = Boolean(
-    streamingText &&
-    streamingText.trim().length > 0 &&
-    !streamingText.trim().startsWith('{') &&
-    !streamingText.trim().startsWith('[') &&
+    effectiveStreamingText &&
+    effectiveStreamingText.trim().length > 0 &&
+    !effectiveStreamingText.trim().startsWith('{') &&
+    !effectiveStreamingText.trim().startsWith('[') &&
     !hidePrewarmStreaming &&
     !shouldSuppressStreamingPreview
   );
 
   // Strip TTS formatting and substitute knowledge variables for clean display
-  const cleanStreamingText = streamingText
-    ? stripAllTTSFormatting(streamingText, userInfoForSubstitution)
+  const cleanStreamingText = effectiveStreamingText
+    ? stripAllTTSFormatting(effectiveStreamingText, userInfoForSubstitution)
     : '';
 
   const latestRenderedAssistantMessage = useMemo(() => {
@@ -2821,7 +2810,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return null;
   }, [displayItems]);
   const shouldHideSyntheticStreamingPreview =
-    isStreamingTextSyntheticFiller && hasAssistantAfterLastUser;
+    effectiveIsStreamingTextSyntheticFiller && hasAssistantAfterLastUser;
   const streamingPreviewVisible = Boolean(
     hasStreamingText && cleanStreamingText && !shouldHideSyntheticStreamingPreview
   );
@@ -2830,9 +2819,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showThinkingBanner =
     showStreamingBanner &&
     !shouldShowPendingApprovalBanner &&
-    (!streamingPreviewVisible || isStreamingTextSyntheticFiller);
+    (!streamingPreviewVisible || effectiveIsStreamingTextSyntheticFiller);
   useLayoutEffect(() => {
-    if (!scrollContainerRef.current || !isAtBottom || loadingOlderHistory) {
+    if (!scrollContainerRef.current || !isAtBottom || effectiveLoadingOlderHistory) {
       return;
     }
     if (!displayItems.length && !showThinkingBanner && !streamingPreviewVisible) {
@@ -2851,7 +2840,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     displayItems.length,
     isAtBottom,
     isStreaming,
-    loadingOlderHistory,
+    effectiveLoadingOlderHistory,
     scrollToTimelineEnd,
     showThinkingBanner,
     streamingPreviewVisible,
@@ -3213,7 +3202,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
         <div className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}>
-          {loadingOlderHistory ? (
+          {effectiveLoadingOlderHistory ? (
             <div className={`pb-3 flex w-full justify-center ${timelineMessagePaddingClass}`}>
               <div className="rounded-full border border-slate-700/70 bg-slate-900/70 px-3 py-1 text-[11px] font-medium text-slate-300">
                 {t('chat.timeline.loadingOlderHistory')}
@@ -3265,13 +3254,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           messages={assistantDialogPayload.messages}
           fallbackToolExecutions={session.toolExecutions ?? []}
           formatTimestamp={formatTimestamp}
-          liveStreams={liveStreams}
-          resolveStreamById={resolveStreamById}
-          onStreamPreviewClick={(streamId, frameTimestamp) =>
-            onLiveStreamPreviewOpen?.(streamId, frameTimestamp)
-          }
+          sessionId={session.id ?? sessionId}
+          onStreamPreviewClick={handleStreamPreviewOpen}
           onToolClick={handleToolBadgeClick}
-          onOpenTodoDialog={onOpenTodoDialog}
+          onOpenTodoDialog={handleOpenTodoDialog}
           compact={compactSizing || !isDialogOpen}
           scrollRef={assistantDialogScrollRef}
           timelineClassName={assistantDialogTimelineClass}
@@ -3287,20 +3273,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           onClose={() => {
             setSelectedTool(null);
           }}
-          streamPreview={
-            selectedToolPreview
-              ? {
-                  frameSrc: selectedToolPreview.frameSrc,
-                  overlay: selectedToolPreview.overlay,
-                  streamLabel: selectedToolPreview.streamLabel,
-                  streamIcon: selectedToolPreview.streamIcon,
-                  streamId: selectedToolPreview.streamId,
-                }
-              : null
-          }
-          liveStreams={liveStreams}
-          resolveStreamById={resolveStreamById}
-          formatTimestamp={formatTimestamp}
+          sessionId={session.id ?? sessionId}
         />
       )}
     </Fragment>

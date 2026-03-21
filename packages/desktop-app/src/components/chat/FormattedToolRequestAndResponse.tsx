@@ -14,6 +14,7 @@ import {
   deriveStreamTitle,
 } from '@aglit-ai/types';
 
+import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { resolveTodoAction } from './shared/todoActions';
 import {
@@ -226,8 +227,7 @@ import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPrevie
 interface FormattedToolRequestAndResponseProps {
   execution: ToolExecutionRecord;
   showResponse?: boolean;
-  liveStreams?: LiveStream[];
-  resolveStreamById?: (streamId: string) => LiveStream | null;
+  sessionId?: string | null;
   /** When true, hides live stream previews in tool-specific components (for use in dialogs with separate stream view) */
   hideStreamPreview?: boolean;
 }
@@ -511,8 +511,7 @@ export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): b
 function FormattedToolRequestAndResponseComponent({
   execution,
   showResponse = true,
-  liveStreams = EMPTY_STREAMS,
-  resolveStreamById,
+  sessionId = null,
   hideStreamPreview = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
@@ -551,8 +550,39 @@ function FormattedToolRequestAndResponseComponent({
   }, [execution]);
   const executionAgentId =
     typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : null;
-  const executionSessionId =
+  const executionSessionIdFromMetadata =
     typeof execution.metadata?.sessionId === 'string' ? execution.metadata.sessionId : null;
+  const executionSessionId = sessionId ?? executionSessionIdFromMetadata;
+  const storeSessionStreams = useLiveStreamStore(state =>
+    executionSessionId ? (state.streams[executionSessionId] ?? null) : null
+  );
+  const storeLiveStreams = useMemo(
+    () => (storeSessionStreams ? Object.values(storeSessionStreams) : EMPTY_STREAMS),
+    [storeSessionStreams]
+  );
+  const effectiveLiveStreams = storeLiveStreams;
+  const effectiveResolveStreamById = useMemo(() => {
+    return (streamId: string): LiveStream | null => {
+      const trimmed = streamId.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const state = useLiveStreamStore.getState();
+      if (executionSessionId) {
+        const sessionMatch = state.streams[executionSessionId]?.[trimmed];
+        if (sessionMatch) {
+          return sessionMatch;
+        }
+      }
+      for (const sessionStreams of Object.values(state.streams)) {
+        const match = sessionStreams?.[trimmed];
+        if (match) {
+          return match;
+        }
+      }
+      return null;
+    };
+  }, [executionSessionId]);
   const previewResolution = useMemo(() => {
     if (!normalizedToolId) {
       return null;
@@ -562,10 +592,17 @@ function FormattedToolRequestAndResponseComponent({
       args: argsRecord,
       metadata: previewMeta,
       executionId: typeof execution.id === 'string' ? execution.id : null,
-      streams: liveStreams,
-      resolveStreamById,
+      streams: effectiveLiveStreams,
+      resolveStreamById: effectiveResolveStreamById,
     });
-  }, [normalizedToolId, argsRecord, previewMeta, liveStreams, resolveStreamById]);
+  }, [
+    normalizedToolId,
+    argsRecord,
+    previewMeta,
+    execution.id,
+    effectiveLiveStreams,
+    effectiveResolveStreamById,
+  ]);
   // When hideStreamPreview is true, don't resolve stream frames (for dialogs with separate stream view)
   const previewFrame = hideStreamPreview ? null : (previewResolution?.frame ?? null);
   const previewStream = hideStreamPreview ? null : (previewResolution?.stream ?? null);
@@ -1223,7 +1260,7 @@ function FormattedToolRequestAndResponseComponent({
               streamIcon={previewStreamIcon}
               streamId={previewStreamId}
               streamSessionId={previewStreamSessionId}
-              resolveStreamById={resolveStreamById}
+              resolveStreamById={effectiveResolveStreamById}
               resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
             />
           );
@@ -1306,7 +1343,7 @@ function FormattedToolRequestAndResponseComponent({
                 streamIcon={streamIcon}
                 streamId={previewStreamId}
                 streamSessionId={previewStreamSessionId}
-                resolveStreamById={resolveStreamById}
+                resolveStreamById={effectiveResolveStreamById}
                 resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
               />
             );
@@ -1324,7 +1361,7 @@ function FormattedToolRequestAndResponseComponent({
               streamIcon={streamIcon}
               streamId={previewStreamId}
               streamSessionId={previewStreamSessionId}
-              resolveStreamById={resolveStreamById}
+              resolveStreamById={effectiveResolveStreamById}
               resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
             />
           );

@@ -1,0 +1,323 @@
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { SessionConversation } from '@aglit-ai/types';
+
+import { useEffect } from 'react';
+
+import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import type { ChatAgentSummary } from './types';
+import type { SessionHistoryPaginationState } from './useSessionHistory';
+
+type SessionHydrationOptions = {
+  force?: boolean;
+};
+
+export type UseChatDialogOpenHydrationParams = {
+  isOpen: boolean;
+  forkHydratedRef: MutableRefObject<boolean>;
+  setForkedFromSessionId: Dispatch<SetStateAction<string | null>>;
+  forkSessionId: string | null;
+  previousIsOpenRef: MutableRefObject<boolean>;
+  sessionIdRef: MutableRefObject<string | null>;
+  sessionId: string | null;
+  initialSession: SessionConversation | null;
+  storeSessionKey: string | null;
+  recentToolHydratedSessionsRef: MutableRefObject<Set<string>>;
+  sessionApiConfig?: object | null;
+  isConversationHistoryFullyHydrated: (
+    conversation: SessionConversation | null | undefined
+  ) => boolean;
+  logRecentChatDebug: (
+    message: string,
+    payload?: Record<string, string | number | boolean | null | undefined>
+  ) => void;
+  hydratedSessionsRef: MutableRefObject<Set<string>>;
+  hydrateSession: (sessionId: string, options?: SessionHydrationOptions) => Promise<void>;
+  sharedConversationAdoptionSignatureRef: MutableRefObject<Record<string, string>>;
+  hydrationRequestSignatureRef: MutableRefObject<Record<string, string>>;
+  streamHydrationOpenRef: MutableRefObject<boolean>;
+  resolvedAgent: ChatAgentSummary | null;
+  agentId: string;
+  hydrateSessionLiveStreams: (
+    agentId: string,
+    sessionId: string,
+    options?: { force?: boolean }
+  ) => Promise<void>;
+  normalizeSessionId: (sessionId: string | null | undefined) => string | null;
+  initializeSessionFromConversation: (
+    conversation: SessionConversation,
+    options?: { fromServer?: boolean }
+  ) => void;
+  setHistoryPaginationBySession: Dispatch<
+    SetStateAction<Record<string, SessionHistoryPaginationState>>
+  >;
+  deriveHistoryPaginationState: (
+    conversation: SessionConversation,
+    current?: SessionHistoryPaginationState
+  ) => SessionHistoryPaginationState;
+  defaultHistoryPaginationState: () => SessionHistoryPaginationState;
+  setSessionId: Dispatch<SetStateAction<string | null>>;
+  currentSession: SessionConversation | null;
+  getConversationHistoryHydrationSignature: (conversation: SessionConversation) => string;
+};
+
+export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationParams) => {
+  const {
+    isOpen,
+    forkHydratedRef,
+    setForkedFromSessionId,
+    forkSessionId,
+    previousIsOpenRef,
+    sessionIdRef,
+    sessionId,
+    initialSession,
+    storeSessionKey,
+    recentToolHydratedSessionsRef,
+    sessionApiConfig,
+    isConversationHistoryFullyHydrated,
+    logRecentChatDebug,
+    hydratedSessionsRef,
+    hydrateSession,
+    sharedConversationAdoptionSignatureRef,
+    hydrationRequestSignatureRef,
+    streamHydrationOpenRef,
+    resolvedAgent,
+    agentId,
+    hydrateSessionLiveStreams,
+    normalizeSessionId,
+    initializeSessionFromConversation,
+    setHistoryPaginationBySession,
+    deriveHistoryPaginationState,
+    defaultHistoryPaginationState,
+    setSessionId,
+    currentSession,
+    getConversationHistoryHydrationSignature,
+  } = params;
+
+  useEffect(() => {
+    if (!isOpen) {
+      forkHydratedRef.current = false;
+      setForkedFromSessionId(forkSessionId ?? null);
+    }
+  }, [forkSessionId, isOpen]);
+
+  useEffect(() => {
+    const wasOpen = previousIsOpenRef.current;
+    previousIsOpenRef.current = isOpen;
+
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+
+    if (isOpen && targetSessionId) {
+      if (!wasOpen) {
+        sseSubscriptionManager.forceRefresh();
+        recentToolHydratedSessionsRef.current.delete(targetSessionId);
+
+        const hasInitialMessages = (initialSession?.messages?.length ?? 0) > 0;
+        const shouldSkipHydration =
+          !sessionApiConfig &&
+          hasInitialMessages &&
+          initialSession?.id === targetSessionId &&
+          isConversationHistoryFullyHydrated(initialSession);
+        logRecentChatDebug('dialog opened', {
+          targetSessionId,
+          hasInitialMessages,
+          shouldSkipHydration,
+          hasInitialSession: Boolean(initialSession),
+          initialLoadedMessages: initialSession?.sessionContext?.loadedMessageCount,
+          initialTotalMessages: initialSession?.sessionContext?.totalMessages,
+          initialHasOlderMessages: initialSession?.sessionContext?.hasOlderMessages,
+        });
+        if (shouldSkipHydration) {
+          hydratedSessionsRef.current.add(targetSessionId);
+        } else {
+          hydratedSessionsRef.current.delete(targetSessionId);
+          logRecentChatDebug('forcing hydrate on open', {
+            targetSessionId,
+            reason: 'initial session not fully hydrated',
+          });
+          void hydrateSession(targetSessionId, { force: true });
+        }
+      } else if (!hydratedSessionsRef.current.has(targetSessionId)) {
+        logRecentChatDebug('hydrating while dialog remains open', {
+          targetSessionId,
+          reason: 'session not marked hydrated',
+        });
+        void hydrateSession(targetSessionId);
+      }
+      return;
+    }
+
+    if (!isOpen && wasOpen && targetSessionId) {
+      hydratedSessionsRef.current.delete(targetSessionId);
+      recentToolHydratedSessionsRef.current.delete(targetSessionId);
+      delete sharedConversationAdoptionSignatureRef.current[targetSessionId];
+      delete hydrationRequestSignatureRef.current[targetSessionId];
+    }
+  }, [
+    hydrateSession,
+    initialSession?.id,
+    initialSession?.messages?.length,
+    isOpen,
+    sessionId,
+    storeSessionKey,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      streamHydrationOpenRef.current = false;
+      return;
+    }
+
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    const targetAgentId = resolvedAgent?.id ?? agentId ?? null;
+
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    if (streamHydrationOpenRef.current) {
+      return;
+    }
+
+    streamHydrationOpenRef.current = true;
+
+    void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+  }, [
+    agentId,
+    hydrateSessionLiveStreams,
+    initialSession?.id,
+    initialSession?.liveStreamSnapshots,
+    isOpen,
+    resolvedAgent?.id,
+    sessionId,
+    storeSessionKey,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen || !initialSession) {
+      return;
+    }
+    const normalizedInitialSessionId = normalizeSessionId(initialSession.id);
+    if (!normalizedInitialSessionId) {
+      return;
+    }
+
+    initializeSessionFromConversation(initialSession, { fromServer: true });
+    setHistoryPaginationBySession(prev => ({
+      ...prev,
+      [normalizedInitialSessionId]: deriveHistoryPaginationState(
+        initialSession,
+        prev[normalizedInitialSessionId] ?? defaultHistoryPaginationState()
+      ),
+    }));
+    setSessionId(normalizedInitialSessionId);
+  }, [
+    defaultHistoryPaginationState,
+    deriveHistoryPaginationState,
+    initialSession,
+    initializeSessionFromConversation,
+    isOpen,
+    normalizeSessionId,
+    setHistoryPaginationBySession,
+    setSessionId,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const targetSessionId = initialSession?.id || sessionId;
+    if (!targetSessionId || !agentId) {
+      return;
+    }
+
+    const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
+    if (hasMessages && isConversationHistoryFullyHydrated(currentSession)) {
+      logRecentChatDebug('using current session without hydrate', {
+        targetSessionId,
+        source: 'currentSession',
+        loadedMessages: currentSession?.sessionContext?.loadedMessageCount,
+        totalMessages: currentSession?.sessionContext?.totalMessages,
+        hasOlderMessages: currentSession?.sessionContext?.hasOlderMessages,
+      });
+      hydratedSessionsRef.current.add(targetSessionId);
+      return;
+    }
+
+    const sharedConversation =
+      useSessionConversationStore.getState().getConversation(targetSessionId);
+    if (sharedConversation && (sharedConversation.messages?.length ?? 0) > 0) {
+      const sharedConversationSignature =
+        getConversationHistoryHydrationSignature(sharedConversation);
+      const previousAdoptedSignature =
+        sharedConversationAdoptionSignatureRef.current[targetSessionId] ?? null;
+      const shouldAdoptSharedConversation = previousAdoptedSignature !== sharedConversationSignature;
+
+      if (shouldAdoptSharedConversation) {
+        logRecentChatDebug('adopting shared conversation snapshot', {
+          targetSessionId,
+          loadedMessages: sharedConversation.sessionContext?.loadedMessageCount,
+          totalMessages: sharedConversation.sessionContext?.totalMessages,
+          hasOlderMessages: sharedConversation.sessionContext?.hasOlderMessages,
+          loadedToolExecutions: sharedConversation.sessionContext?.loadedToolExecutionCount,
+          totalToolExecutions: sharedConversation.sessionContext?.totalToolCalls,
+          hasOlderToolExecutions: sharedConversation.sessionContext?.hasOlderToolExecutions,
+        });
+        initializeSessionFromConversation(sharedConversation, { fromServer: true });
+        setHistoryPaginationBySession(prev => ({
+          ...prev,
+          [targetSessionId]: deriveHistoryPaginationState(
+            sharedConversation,
+            prev[targetSessionId] ?? defaultHistoryPaginationState()
+          ),
+        }));
+        sharedConversationAdoptionSignatureRef.current[targetSessionId] = sharedConversationSignature;
+      } else {
+        logRecentChatDebug('shared snapshot unchanged; skipping re-adopt', {
+          targetSessionId,
+          signature: sharedConversationSignature,
+        });
+      }
+
+      if (isConversationHistoryFullyHydrated(sharedConversation)) {
+        logRecentChatDebug('shared conversation is already fully hydrated', {
+          targetSessionId,
+        });
+        hydratedSessionsRef.current.add(targetSessionId);
+        hydrationRequestSignatureRef.current[targetSessionId] = '';
+        return;
+      }
+
+      if (hydrationRequestSignatureRef.current[targetSessionId] === sharedConversationSignature) {
+        logRecentChatDebug('skipping duplicate hydrate request for shared snapshot', {
+          targetSessionId,
+          signature: sharedConversationSignature,
+        });
+        return;
+      }
+      hydrationRequestSignatureRef.current[targetSessionId] = sharedConversationSignature;
+    } else {
+      sharedConversationAdoptionSignatureRef.current[targetSessionId] = '';
+      hydrationRequestSignatureRef.current[targetSessionId] = '';
+    }
+
+    logRecentChatDebug('requesting hydrate from backend', {
+      targetSessionId,
+      hasCurrentMessages: hasMessages,
+      hasSharedConversation: Boolean(sharedConversation),
+    });
+    void hydrateSession(targetSessionId);
+  }, [
+    agentId,
+    currentSession?.messages?.length,
+    currentSession?.toolExecutions?.length,
+    deriveHistoryPaginationState,
+    hydrateSession,
+    initialSession?.id,
+    initializeSessionFromConversation,
+    isOpen,
+    sessionId,
+  ]);
+};

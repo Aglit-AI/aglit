@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ReactDOM from 'react-dom';
 
 import type {
   AgentSecurityConfig,
@@ -22,7 +21,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Brain, BrainCircuit, Bug, MoreHorizontal, Settings, Shield, X } from 'lucide-react';
+import { Brain, BrainCircuit, Bug, Loader2, MoreHorizontal, Settings, Shield, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { chatAPI } from '../../../api/chat-api';
@@ -35,7 +34,7 @@ import { useAllTools } from '../../../hooks/useUser';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useTypedTranslation } from '../../../i18n';
-import type { Agent } from '../../../stores/agentStore';
+import { useAgentStore, type Agent } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
   deriveStreamTargetHints,
@@ -49,6 +48,7 @@ import {
   isTerminalStream,
   streamMatchesTargetTuple,
   useLiveStreamStore,
+  type SessionStreamMap,
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
@@ -88,7 +88,7 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
-import { AnchoredDialog } from '../../AnchoredDialog';
+import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
 import { Dialog } from '../../Dialog';
 import {
@@ -105,12 +105,18 @@ import {
 } from '../RemoteCameraCapture';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
+import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
 } from '../live-stream/webRtcLiveStreamState';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { SKETCH_APP_ID } from '../sketch/sketchConstants';
+import {
+  SKETCH_APP_ICON,
+  SKETCH_APP_ID,
+  SKETCH_APP_NAME,
+  SKETCH_WINDOW_NAME,
+} from '../sketch/sketchConstants';
 import {
   type AssistantChainMessage,
   TextChatTimeline,
@@ -139,6 +145,7 @@ import {
   storeAudioOutputDevice,
 } from '../voice/VoiceWaveButton';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
+import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
@@ -148,20 +155,89 @@ import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { ProviderReloginDialog } from './ProviderReloginDialog';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
-import type { ChatDialogProps } from './types';
+import {
+  publishChatStreamEvent,
+  type ChatStreamEventEnvelope,
+  useChatStreamEventSubscription,
+} from './chatStreamEventBusStore';
+import type {
+  AttachmentPayload,
+  ChatAgentSummary,
+  ChatDialogProps,
+  StreamPreferences,
+} from './types';
 import { ROOT_AGENT_ID } from './types';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
 import { useAvatarOverlay } from './useAvatarOverlay';
-import type { AttachmentPayload } from './useChatDialogController';
-import { hasAnyAssistantMessage, useChatDialogController } from './useChatDialogController';
+import {
+  LIVE_STREAM_HYDRATION_TAIL,
+  OLDER_SESSION_HISTORY_PAGE_SIZE,
+  STREAM_STALE_BASE_MS,
+  STREAM_STALE_WITH_TEXT_MS,
+  STREAM_STALE_WHILE_RECONNECTING_MS,
+  STREAM_RECOVERY_RETRY_MS,
+  TEXT_CHAT_SLOW_FILLER_VARIATIONS,
+  logRecentChatDebug,
+  queuedTodoRefreshCache,
+  queuedTodoRefreshInflight,
+  forwardEventToAvatarOverlay,
+  toAgentSummary,
+  asRecord,
+  getConversationHistoryHydrationSignature,
+  ensureDate,
+  normalizeConversationToolExecutions,
+  ensureClientMessageId,
+  serializeEvent,
+  isConversationHistoryFullyHydrated,
+  isAuthErrorMessage,
+  resolveSessionIdForRef,
+  shouldSuppressSlowTextFillers,
+  type SessionEvent,
+  type SessionContextSnapshot,
+  type StreamEvent,
+} from './chatDialogStateHelpers';
+import { useChatDialogSessionContext } from './useChatDialogSessionContext';
+import { useChatDialogViewState } from './useChatDialogViewState';
+import { useChatDialogLiveStreamsView } from './useChatDialogLiveStreamsView';
+import { useChatDialogOpenHydration } from './useChatDialogOpenHydration';
+import { useChatDialogProactivePhrases } from './useChatDialogProactivePhrases';
+import { useChatSessionEventCache } from './useChatSessionEventCache';
+import { useChatInput } from './useChatInput';
+import { useChatInputActions } from './useChatInputActions';
+import { useChatTodo } from './useChatTodo';
+import { useChatSessionControls } from './useChatSessionControls';
 import { useChatTitleRename } from './useChatTitleRename';
 import { useDialogState } from './useDialogState';
+import { useLiveStreamReconcilePoll } from './useLiveStreamReconcilePoll';
+import { useLiveStreams } from './useLiveStreams';
 import { useLiveStreamUI } from './useLiveStreamUI';
+import { useProviderQuotaDialogSync } from './useProviderQuotaDialogSync';
 import { useRejectReasonDialog } from './useRejectReasonDialog';
+import { useRemoteUiBridgeEvents } from './useRemoteUiBridgeEvents';
 import { useSessionActions } from './useSessionActions';
+import { defaultHistoryPaginationState, useSessionHistory } from './useSessionHistory';
+import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
+import { useMessageStreamEvents } from './useMessageStreamEvents';
+import { useSessionEventProcessor } from './useSessionEventProcessor';
+import { useSessionLifecycle } from './useSessionLifecycle';
+import { useSessionPreludeEvents } from './useSessionPreludeEvents';
 import { useSessionConfigSummary } from './useSessionConfigSummary';
 import { useSessionProfiles } from './useSessionProfiles';
-import { buildPendingApprovalFromToolStart, resolveToolApprovalSignal } from './useToolApproval';
+import { useSessionTerminationEvents } from './useSessionTerminationEvents';
+import { useToolStateEvents } from './useToolStateEvents';
+import { useToolTimelineEvents } from './useToolTimelineEvents';
+import {
+  type ProviderErrorStreamEvent,
+  useProviderErrorEvents,
+} from './useProviderErrorEvents';
+import {
+  buildPendingApprovalFromToolStart,
+  isStalePendingApprovalError,
+  resolveToolApprovalSignal,
+  shouldQueueTextInputForPendingApproval,
+} from './useToolApproval';
+import { useToolApprovalUI } from './useToolApprovalUI';
+import { useToolApprovals } from './useToolApprovals';
 import { useToolSummary } from './useToolSummary';
 
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
@@ -201,8 +277,28 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
+const PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX = 320;
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
+
+const normalizeTextChatFillerPhrase = (phrase: string): string => {
+  const trimmed = phrase.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (trimmed.endsWith('...')) {
+    return trimmed;
+  }
+  const withoutTerminalPunctuation = trimmed.replace(/[.!?]+$/, '').trim();
+  if (!withoutTerminalPunctuation) {
+    return '...';
+  }
+  return `${withoutTerminalPunctuation}...`;
+};
+
+const areEquivalentTextChatFillerPhrases = (left: string, right: string): boolean =>
+  normalizeTextChatFillerPhrase(left) === normalizeTextChatFillerPhrase(right);
+
 
 const normalizeVoiceTranscript = (value: string): string =>
   String(value || '')
@@ -245,6 +341,124 @@ const normalizeNonEmptyString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+const hasAssistantDisplayableContent = (message: {
+  messageType?: string;
+  metadata?: unknown;
+  content?: unknown;
+  tools?: unknown;
+  toolCalls?: unknown;
+  toolExecutions?: unknown;
+}): boolean => {
+  const extractTextFromContent = (content: unknown, depth = 0): string => {
+    if (depth > 3 || content == null) {
+      return '';
+    }
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content.map(item => extractTextFromContent(item, depth + 1)).join('\n');
+    }
+    if (typeof content === 'object') {
+      const record = content as Record<string, unknown>;
+      if (typeof record.text === 'string') {
+        return record.text;
+      }
+      if (typeof record.value === 'string') {
+        return record.value;
+      }
+      if (typeof record.output_text === 'string') {
+        return record.output_text;
+      }
+      if (typeof record.outputText === 'string') {
+        return record.outputText;
+      }
+      if (typeof record.content === 'string' || Array.isArray(record.content)) {
+        return extractTextFromContent(record.content, depth + 1);
+      }
+      if (Array.isArray(record.parts)) {
+        return extractTextFromContent(record.parts, depth + 1);
+      }
+    }
+    return '';
+  };
+
+  const hasStructuredToolContent = (content: unknown, depth = 0): boolean => {
+    if (depth > 3 || content == null) {
+      return false;
+    }
+    if (Array.isArray(content)) {
+      return content.some(item => hasStructuredToolContent(item, depth + 1));
+    }
+    if (typeof content === 'object') {
+      const record = content as Record<string, unknown>;
+      const contentType = typeof record.type === 'string' ? record.type.trim().toLowerCase() : '';
+      if (contentType.includes('tool') || contentType === 'function_call') {
+        return true;
+      }
+      if (Array.isArray(record.tools) && record.tools.length > 0) {
+        return true;
+      }
+      if (Array.isArray(record.toolCalls) && record.toolCalls.length > 0) {
+        return true;
+      }
+      if (Array.isArray(record.toolExecutions) && record.toolExecutions.length > 0) {
+        return true;
+      }
+      if (typeof record.content === 'string' || Array.isArray(record.content)) {
+        return hasStructuredToolContent(record.content, depth + 1);
+      }
+      if (Array.isArray(record.parts)) {
+        return hasStructuredToolContent(record.parts, depth + 1);
+      }
+    }
+    return false;
+  };
+
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : null;
+  const text = extractTextFromContent(message.content).trim();
+  const hasToolPayload =
+    (Array.isArray(message.tools) && message.tools.length > 0) ||
+    (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) ||
+    (Array.isArray(message.toolExecutions) && message.toolExecutions.length > 0) ||
+    (Array.isArray(metadata?.tools) && metadata.tools.length > 0) ||
+    (Array.isArray(metadata?.toolCalls) && metadata.toolCalls.length > 0) ||
+    (Array.isArray(metadata?.toolExecutions) && metadata.toolExecutions.length > 0) ||
+    hasStructuredToolContent(message.content);
+  const metadataMessageType =
+    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+  return (
+    text.length > 0 ||
+    hasToolPayload ||
+    message.messageType === 'message' ||
+    metadataMessageType === 'message' ||
+    metadata?.fromRespondToUserTool === true
+  );
+};
+
+const hasAnyAssistantMessage = (
+  messages:
+    | Array<{
+        role?: string;
+        hidden?: boolean;
+        messageType?: string;
+        content?: unknown;
+        metadata?: unknown;
+      }>
+    | null
+    | undefined
+): boolean => {
+  const visibleMessages = Array.isArray(messages)
+    ? messages.filter(message => message?.hidden !== true)
+    : [];
+  return visibleMessages.some(
+    message => message?.role === 'assistant' && hasAssistantDisplayableContent(message)
+  );
 };
 
 const isSketchAttachmentPayload = (
@@ -631,7 +845,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     allowAgentNavigation = true,
     headerVariant = 'default',
     onBack,
-    providerArgs,
     containerClassName = '',
     onSessionIdChange,
     hideHeader = false,
@@ -667,6 +880,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
   const { error: showError, info: showInfo } = useToast();
+  const biometricToolApprovalEnabled = useProviderSettingsStore(
+    state => state.biometricToolApprovalEnabled
+  );
   const openGlobalSettings = useSettingsStore(state => state.openSettings);
   const [providerAuthDialog, setProviderAuthDialog] = useState<{
     provider: Provider;
@@ -682,71 +898,1720 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, []);
 
   const [autoApproveTools, setAutoApproveTools] = useState(() => initialAutopilotEnabled === true);
-
+  const followUpReceivedAtRef = useRef<Record<string, number>>({});
+  const lastProviderErrorSignatureRef = useRef<Record<string, string>>({});
+  const viewState = useChatDialogViewState({
+    autoLaunch: props.autoLaunch ?? false,
+    initialMessage: props.initialMessage ?? '',
+    initialSession: props.initialSession ?? null,
+    forkSessionId: props.forkSessionId ?? null,
+    sessionContext: props.sessionContext ?? null,
+    agentId,
+    autoApproveToolsOverride: autoApproveTools,
+    areEquivalentTextChatFillerPhrases: (current, marker) =>
+      areEquivalentTextChatFillerPhrases(current ?? '', marker ?? ''),
+  });
   const {
     message,
     setMessage,
     loading,
+    setLoading,
+    normalizeSessionId,
     sessionId,
-    agent,
-    agentConfig,
+    setSessionId,
+    sessionIdRef,
     currentSession,
-    examplePhrases,
-    suggestedPhrases,
-    streamingOutput,
-    slowTextFillerText,
-    isStreamingOutputSyntheticFiller,
-    errorBanner,
-    clearErrorBanner,
+    setCurrentSession,
     providerQuotaDialog,
+    setProviderQuotaDialog,
     providerQuotaDialogOpen,
+    setProviderQuotaDialogOpen,
+    lastQuotaDialogSignatureRef,
     dismissProviderQuotaDialog,
     openProviderQuotaDialog,
+    normalizedSessionContext,
+    forkedFromSessionId,
+    setForkedFromSessionId,
+    streamingOutput,
+    setStreamingOutput,
+    slowTextFillerText,
+    setSlowTextFillerText,
+    streamingBufferRef,
+    streamingOutputRef,
+    streamingThrottleRef,
+    syntheticFillerTextRef,
+    slowTextFillerPending,
+    setSlowTextFillerPending,
+    isSyntheticFillerOutput,
+    clearSlowTextFillers,
+    fillerTimerRef,
+    fillerIntervalRef,
+    fillerRotationIndexRef,
+    FILLER_INITIAL_DELAY_MS,
+    FILLER_ROTATION_INTERVAL_MS,
+    streamHealthTick,
+    setStreamHealthTick,
+    isConnectionDegraded,
     pendingToolApproval,
     setPendingToolApproval,
-    approvingToolId,
-    rejectingToolId,
-    liveStreams,
-    canSend,
-    handleApproveTool,
-    handleRejectTool,
-    handleSendMessage,
-    sendTextMessage,
-    sendVoiceMessage,
-    restartWithMessage,
-    handleExamplePhraseClick,
-    resetAndClose,
-    abortStreaming,
-    isChatActive,
-    hydratingSession,
-    reconnectSession,
-    handleQueueMessage,
-    handleQueuePendingMessage,
-    appendQueuedMessageLocally,
-    queuedMessages,
-    queuedPendingCount,
-    queueing,
-    isConnectionDegraded,
-    refreshQueuedMessages,
-    wasManuallyStoppedSession,
-    hasOlderHistory,
-    loadingOlderHistory,
-    loadOlderHistory,
+    rememberResolvedApproval,
+    wasResolvedApproval,
+    locallyAborted,
+    setLocallyAborted,
     awaitingUserMessage,
-    ensureSessionForVoice,
-    syncSessionId,
-    updateLocalSessionContext,
-    acknowledgeApprovalResolution,
-    forceHydrateLiveStreams,
-  } = useChatDialogController({
-    ...props,
-    providerArgs,
-    onProviderAuthRequired: handleProviderAuthRequired,
-    autoApproveToolsOverride: autoApproveTools,
+    setAwaitingUserMessage,
+    errorBanner,
+    setErrorBanner,
+    approvingToolId,
+    setApprovingToolId,
+    rejectingToolId,
+    setRejectingToolId,
+    queuedMessages,
+    setQueuedMessages,
+    queuedPendingCount,
+    setQueuedPendingCount,
+    queueSubmitting,
+    setQueueSubmitting,
+    sessionEndedRef,
+    endedSessionIdRef,
+    initialMessageRef,
+    autoLaunchTriggeredRef,
+    previousIsOpenRef,
+    sessionResetOpenRef,
+    hydratedSessionsRef,
+    historyPaginationBySession,
+    setHistoryPaginationBySession,
+    activeStreamIdRef,
+    activeStreamControllerRef,
+    sessionStreamRecoveryAttemptAtRef,
+    retryBackoffSessionsRef,
+    approvalTimeoutRef,
+    lastToolApprovalAuthAtRef,
+    isSendingRef,
+    forkHydratedRef,
+    hydratingSession,
+    setHydratingSession,
+    stopLatchActive,
+    setStopLatchActive,
+    clearStopLatch,
+    activateStopLatch,
+    stopLatchTimerRef,
+    stopLatchExpiresAtRef,
+    liveStreamHydrationStateRef,
+    updateToolExecutionRecord,
+    showToolApprovalNotification,
+    handleApproveToolRef,
+    handleStreamRef,
+  } = viewState;
+  const onClose = props.onClose;
+  const streamPreferencesOverride = props.streamPreferencesOverride;
+  const agentConfigOverride = props.agentConfigOverride ?? null;
+  const sessionApiConfig = props.sessionApiConfig;
+  const forkSessionId = props.forkSessionId ?? null;
+  useEffect(() => {
+    if (!isOpen) {
+      sessionResetOpenRef.current = false;
+      return;
+    }
+    if (sessionResetOpenRef.current) {
+      return;
+    }
+    sessionResetOpenRef.current = true;
+
+    if (initialSession?.id || forkSessionId) {
+      return;
+    }
+
+    sessionIdRef.current = null;
+    if (sessionId !== null) {
+      setSessionId(null);
+    }
+    if (currentSession) {
+      setCurrentSession(null);
+    }
+    setStreamingOutput('');
+    syntheticFillerTextRef.current = null;
+    streamingBufferRef.current = '';
+    if (streamingThrottleRef.current) {
+      clearTimeout(streamingThrottleRef.current);
+      streamingThrottleRef.current = null;
+    }
+    setPendingToolApproval(null);
+    setApprovingToolId(null);
+    setRejectingToolId(null);
+    setQueuedMessages([]);
+    setQueuedPendingCount(0);
+    setQueueSubmitting(false);
+    setLoading(false);
+    clearStopLatch();
+    setLocallyAborted(false);
+    setAwaitingUserMessage(false);
+    setErrorBanner(null);
+    setForkedFromSessionId(null);
+    forkHydratedRef.current = false;
+    sessionEndedRef.current = false;
+    endedSessionIdRef.current = null;
+    activeStreamIdRef.current = null;
+    if (activeStreamControllerRef.current) {
+      activeStreamControllerRef.current.abort();
+      activeStreamControllerRef.current = null;
+    }
+  }, [clearStopLatch, currentSession, forkSessionId, initialSession?.id, isOpen, sessionId]);
+  const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
+  const processedEventCursorsRef = useRef<Record<string, number>>({});
+  const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
+  const lastLiveEventSignatureRef = useRef<
+    Record<string, { signature: string; timestamp: number }>
+  >({});
+  const sessionLatencyStatsRef = useRef<
+    Record<
+      string,
+      {
+        maxServerToClient: number;
+        maxSourceToClient: number;
+      }
+    >
+  >({});
+  const sessionContextRef = useRef<Record<string, SessionContextSnapshot>>({});
+  const appliedSnapshotVersionRef = useRef<number | null>(null);
+  const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
+  const awaitingUserMessageRef = useRef<Record<string, boolean>>({});
+  const hiddenUntilUserMessageRef = useRef<Record<string, boolean>>({});
+  const queuedMessageStartRef = useRef<Record<string, number>>({});
+  const queueSubmittingRef = useRef<Record<string, boolean>>({});
+  const lastQueuedMessageRef = useRef<Record<string, { message: string; timestamp: number }>>({});
+  const hydrateSessionRequestRef = useRef<(targetSessionId: string) => void>(() => {});
+  const { updateAwaitingUserMessageState, updateLocalSessionContext, updateLastDialogContent } =
+    useChatDialogSessionContext({
+      sessionIdRef,
+      sessionId,
+      currentSession,
+      setCurrentSession,
+      setLoading,
+      setAwaitingUserMessage,
+      awaitingUserMessageRef,
+      hiddenUntilUserMessageRef,
+      sessionContextRef,
+    });
+
+  const updateLiveStream = useLiveStreamStore(state => state.updateStream);
+  const clearLiveStream = useLiveStreamStore(state => state.clearStream);
+  const promoteSketchAttachmentStreams = useCallback(
+    (params: {
+      attachments?: AttachmentPayload[] | null;
+      targetSessionId: string;
+      targetAgentId: string;
+      sourceSessionId?: string | null;
+    }) => {
+      const { attachments, targetSessionId, targetAgentId, sourceSessionId } = params;
+      if (!Array.isArray(attachments) || attachments.length === 0) {
+        return;
+      }
+
+      const targetSession = normalizeNonEmptyString(targetSessionId);
+      const targetAgent = normalizeNonEmptyString(targetAgentId);
+      if (!targetSession || !targetAgent) {
+        return;
+      }
+
+      const sourceSession = normalizeNonEmptyString(sourceSessionId);
+      const storeState = useLiveStreamStore.getState();
+
+      attachments.forEach(attachment => {
+        if (!isSketchAttachmentPayload(attachment)) {
+          return;
+        }
+
+        const suggestedStreamId = normalizeNonEmptyString(attachment.windowId);
+        const sourceStream =
+          sourceSession && suggestedStreamId
+            ? storeState.getStream(sourceSession, suggestedStreamId)
+            : null;
+        const streamId = suggestedStreamId ?? sourceStream?.streamId ?? `sketch-${targetSession}`;
+        const targetStream = storeState.getStream(targetSession, streamId);
+        const baseStream = targetStream ?? sourceStream;
+        const now = Date.now();
+
+        updateLiveStream(
+          targetSession,
+          {
+            streamId,
+            appId: SKETCH_APP_ID,
+            appName:
+              normalizeNonEmptyString(attachment.appName) ?? baseStream?.appName ?? SKETCH_APP_NAME,
+            appIcon:
+              normalizeNonEmptyString(attachment.appIcon) ?? baseStream?.appIcon ?? SKETCH_APP_ICON,
+            windowId: streamId,
+            windowName:
+              normalizeNonEmptyString(attachment.windowName) ??
+              baseStream?.windowName ??
+              SKETCH_WINDOW_NAME,
+            sessionId: targetSession,
+            agentId: targetAgent,
+            timestamp: now,
+            createdAt: baseStream?.createdAt ?? now,
+            updatedAt: now,
+            status: 'running',
+            frames: baseStream?.frames ?? [],
+            annotations: baseStream?.annotations ?? [],
+          },
+          targetAgent
+        );
+
+        if (sourceSession && sourceSession !== targetSession) {
+          clearLiveStream(sourceSession, streamId);
+        }
+      });
+    },
+    [clearLiveStream, updateLiveStream]
+  );
+  const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
+  const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
+  const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
+  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
+  const storeMarkSessionStoppedLocally = useSessionStreamingStore(
+    state => state.markSessionStoppedLocally
+  );
+  const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
+  const clearLocalStoppedSession = useSessionStreamingStore(
+    state => state.clearLocalStoppedSession
+  );
+  // Use same derivation as targetSessionId in SSE subscription to avoid race condition
+  // where events are stored under one key but read under another
+  const effectiveLiveMapSessionId =
+    sessionIdRef.current ??
+    sessionId ??
+    initialSession?.id ??
+    forkSessionId ??
+    currentSession?.id ??
+    null;
+  const liveStreamMapRaw = useLiveStreamStore(state =>
+    effectiveLiveMapSessionId ? (state.streams[effectiveLiveMapSessionId] ?? null) : null
+  );
+
+  const initialSessionId = initialSession?.id ?? null;
+  const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
+  const storeActiveSession = storeSessionKey ? activeSessionsMap[storeSessionKey] : undefined;
+  const storeSessionEnded = storeSessionKey ? Boolean(endedSessionsMap[storeSessionKey]) : false;
+  const storeSessionStopped =
+    Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
+  const isStoppedSession = storeSessionEnded || storeSessionStopped;
+  const wasManuallyStoppedSession = storeSessionStopped;
+  // Mark active when the session is alive (not ended/stopped), even if it's between tool steps.
+  const storeSessionActiveStatus =
+    Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
+
+  useEffect(() => {
+    if (!stopLatchActive) {
+      return;
+    }
+    if (storeSessionEnded || storeSessionStopped) {
+      clearStopLatch();
+    }
+  }, [clearStopLatch, stopLatchActive, storeSessionEnded, storeSessionStopped]);
+
+  useEffect(() => {
+    if (!stopLatchActive) {
+      return;
+    }
+    if (stopLatchTimerRef.current) {
+      return;
+    }
+    const expiresAt = stopLatchExpiresAtRef.current;
+    if (!expiresAt || !Number.isFinite(expiresAt)) {
+      clearStopLatch();
+      return;
+    }
+    const remainingMs = Math.max(0, expiresAt - Date.now());
+    stopLatchTimerRef.current = window.setTimeout(() => {
+      setStopLatchActive(false);
+      stopLatchExpiresAtRef.current = null;
+      stopLatchTimerRef.current = null;
+    }, remainingMs);
+  }, [clearStopLatch, stopLatchActive]);
+
+  // Simple: always keep showing last known streams until new ones arrive
+  const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
+  const liveStreamMap = useMemo(() => {
+    // Always prefer latest map, even if empty, so UI doesn't show stale previews.
+    // Caches only when there is data, but allows clearing when streams end.
+    if (liveStreamMapRaw) {
+      lastLiveStreamMapRef.current = liveStreamMapRaw;
+      return liveStreamMapRaw;
+    }
+    return lastLiveStreamMapRef.current ?? null;
+  }, [liveStreamMapRaw]);
+
+  const updateStreamingOutput = useCallback(
+    (updater: (prev: string) => string) => {
+      setStreamingOutput(prev => {
+        const normalizedPrev = isSyntheticFillerOutput(prev) ? '' : prev;
+        const next = updater(normalizedPrev);
+        if (next !== prev && syntheticFillerTextRef.current) {
+          const marker = syntheticFillerTextRef.current;
+          if (!areEquivalentTextChatFillerPhrases(next, marker)) {
+            syntheticFillerTextRef.current = null;
+          }
+        }
+        // Also clear the buffer when resetting streaming output
+        if (next === '') {
+          streamingBufferRef.current = '';
+          syntheticFillerTextRef.current = null;
+          if (streamingThrottleRef.current) {
+            clearTimeout(streamingThrottleRef.current);
+            streamingThrottleRef.current = null;
+          }
+        }
+        return next;
+      });
+    },
+    [isSyntheticFillerOutput]
+  );
+
+  const liveStreamsRunning = useMemo(() => {
+    if (!liveStreamMap) {
+      return false;
+    }
+    return Object.values(liveStreamMap).some(entry => entry.status === 'running');
+  }, [liveStreamMap]);
+
+  const hasPendingApprovalSignal = useMemo(() => {
+    if (storeActiveSession?.hasPendingApproval) {
+      return true;
+    }
+    if (pendingToolApproval?.status !== 'pending') {
+      return false;
+    }
+    const pendingSessionId = pendingToolApproval.sessionId;
+    return !pendingSessionId || !storeSessionKey || pendingSessionId === storeSessionKey;
+  }, [
+    pendingToolApproval?.sessionId,
+    pendingToolApproval?.status,
+    storeActiveSession?.hasPendingApproval,
+    storeSessionKey,
+  ]);
+
+  const isStoreStreaming = useMemo(() => {
+    // Immediately return false if locally aborted (before store updates)
+    if (locallyAborted) {
+      return false;
+    }
+    if (isStoppedSession) {
+      return false;
+    }
+    const awaitingUserMessage =
+      storeSessionKey && awaitingUserMessageRef.current[storeSessionKey] === true;
+    const hiddenUntilUserMessage =
+      storeSessionKey && hiddenUntilUserMessageRef.current[storeSessionKey] === true;
+    if (awaitingUserMessage || hiddenUntilUserMessage) {
+      return false;
+    }
+    if (!storeActiveSession) {
+      // If session is not in active list (and not explicitly ended),
+      // it implies either it hasn't started, or it ended and dropped off the list.
+      // If we rely on liveStreamsRunning here, background streams keep the UI in "Stop" mode.
+      return false;
+    }
+
+    const status = storeActiveSession.status;
+    if (status === 'stopped' || status === 'ended') {
+      // Session has ended - don't block sending follow-up messages just because
+      // live streams (e.g., terminal) are still running. The user should be able
+      // to continue the conversation after the agent finishes.
+      return false;
+    }
+
+    if (hasPendingApprovalSignal) {
+      return false;
+    }
+
+    const hasMeaningfulLocalOutput =
+      typeof streamingOutput === 'string' &&
+      streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(streamingOutput);
+    const streamingLastActivity =
+      storeActiveSession.streamingUpdatedAt ?? storeActiveSession.lastActivity ?? 0;
+    const staleThresholdMs = isConnectionDegraded
+      ? STREAM_STALE_WHILE_RECONNECTING_MS
+      : hasMeaningfulLocalOutput
+        ? STREAM_STALE_WITH_TEXT_MS
+        : STREAM_STALE_BASE_MS;
+    const isStreamingStale =
+      streamingLastActivity > 0 && Date.now() - streamingLastActivity > staleThresholdMs;
+    const hasReliableLiveStreamSignal = liveStreamsRunning && !isConnectionDegraded;
+
+    if (storeActiveSession.isStreaming) {
+      // Guard against stuck "streaming" state with no recent activity.
+      if (
+        isStreamingStale &&
+        !hasMeaningfulLocalOutput &&
+        !streamingBufferRef.current &&
+        !hasReliableLiveStreamSignal
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    const hasStreamingOutput =
+      typeof storeActiveSession.streamingOutput === 'string' &&
+      storeActiveSession.streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(storeActiveSession.streamingOutput);
+
+    return hasStreamingOutput || hasMeaningfulLocalOutput;
+  }, [
+    locallyAborted,
+    isStoppedSession,
+    wasManuallyStoppedSession,
+    storeSessionEnded,
+    storeSessionStopped,
+    storeSessionKey,
+    storeActiveSession?.status,
+    hasPendingApprovalSignal,
+    storeActiveSession?.isStreaming,
+    storeActiveSession?.streamingOutput,
+    storeActiveSession?.streamingUpdatedAt,
+    storeActiveSession?.lastActivity,
+    liveStreamsRunning,
+    isConnectionDegraded,
+    streamingOutput,
+    isSyntheticFillerOutput,
+    streamHealthTick,
+  ]);
+
+  useEffect(() => {
+    if (!storeActiveSession?.isStreaming || hasPendingApprovalSignal || isStoppedSession) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setStreamHealthTick(prev => prev + 1);
+    }, 5000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [hasPendingApprovalSignal, isStoppedSession, storeActiveSession?.isStreaming]);
+
+  useEffect(() => {
+    if (!storeSessionKey || !storeActiveSession?.isStreaming || hasPendingApprovalSignal) {
+      return;
+    }
+    const streamingLastActivity =
+      storeActiveSession.streamingUpdatedAt ?? storeActiveSession.lastActivity ?? 0;
+    if (streamingLastActivity <= 0) {
+      return;
+    }
+    const hasMeaningfulLocalOutput =
+      typeof streamingOutput === 'string' &&
+      streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(streamingOutput);
+    const staleThresholdMs = isConnectionDegraded
+      ? STREAM_STALE_WHILE_RECONNECTING_MS
+      : hasMeaningfulLocalOutput
+        ? STREAM_STALE_WITH_TEXT_MS
+        : STREAM_STALE_BASE_MS;
+    const staleForMs = Date.now() - streamingLastActivity;
+    const hasReliableLiveStreamSignal = liveStreamsRunning && !isConnectionDegraded;
+    if (
+      staleForMs <= staleThresholdMs ||
+      hasReliableLiveStreamSignal ||
+      Boolean(streamingBufferRef.current)
+    ) {
+      return;
+    }
+    const lastRecoveryAttemptAt = sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] ?? 0;
+    const recoveryDue = Date.now() - lastRecoveryAttemptAt >= STREAM_RECOVERY_RETRY_MS;
+    const targetAgentId =
+      currentSession?.agentId ??
+      storeActiveSession?.agentId ??
+      agentId ??
+      sessionContextRef.current[storeSessionKey]?.agentId ??
+      null;
+    if (targetAgentId && recoveryDue) {
+      sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] = Date.now();
+      console.warn('[ChatDialogController] Recovering stale session stream', {
+        sessionId: storeSessionKey,
+        staleForMs,
+        staleThresholdMs,
+        streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+        lastActivity: storeActiveSession.lastActivity,
+      });
+      hydrateSessionRequestRef.current(storeSessionKey);
+      void sessionEventsManager.forceReconnect(storeSessionKey, targetAgentId).catch((error: unknown) => {
+        console.warn('[ChatDialogController] Failed to reconnect stale session stream', {
+          sessionId: storeSessionKey,
+          targetAgentId,
+          error,
+        });
+      });
+      return;
+    }
+    console.warn('[ChatDialogController] Clearing stale streaming session state', {
+      sessionId: storeSessionKey,
+      staleForMs,
+      staleThresholdMs,
+      streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+      lastActivity: storeActiveSession.lastActivity,
+    });
+    hydrateSessionRequestRef.current(storeSessionKey);
+    markSessionActive(storeSessionKey, {
+      isStreaming: false,
+      lastActivity: Date.now(),
+    });
+    if (isSyntheticFillerOutput(streamingOutput)) {
+      syntheticFillerTextRef.current = null;
+      setStreamingOutput('');
+    }
+  }, [
+    agentId,
+    currentSession?.agentId,
+    isConnectionDegraded,
+    isSyntheticFillerOutput,
+    liveStreamsRunning,
+    markSessionActive,
+    storeActiveSession?.agentId,
+    hasPendingApprovalSignal,
+    storeActiveSession?.isStreaming,
+    storeActiveSession?.lastActivity,
+    storeActiveSession?.streamingUpdatedAt,
+    storeSessionKey,
+    streamHealthTick,
+    streamingOutput,
+  ]);
+
+  useEffect(() => {
+    if (!storeSessionKey) {
+      return;
+    }
+    const lastActivity =
+      storeActiveSession?.streamingUpdatedAt ?? storeActiveSession?.lastActivity ?? 0;
+    const lastRecoveryAttemptAt = sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] ?? 0;
+    if (lastActivity > lastRecoveryAttemptAt) {
+      delete sessionStreamRecoveryAttemptAtRef.current[storeSessionKey];
+    }
+  }, [storeActiveSession?.lastActivity, storeActiveSession?.streamingUpdatedAt, storeSessionKey]);
+
+  useEffect(() => {
+    if (
+      !stopLatchActive ||
+      !isConnectionDegraded ||
+      !storeSessionKey ||
+      pendingToolApproval?.status === 'pending'
+    ) {
+      return;
+    }
+    if (streamingBufferRef.current) {
+      return;
+    }
+    const hasMeaningfulLocalOutput =
+      typeof streamingOutput === 'string' &&
+      streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(streamingOutput);
+    if (hasMeaningfulLocalOutput) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (!isConnectionDegraded) {
+        return;
+      }
+      clearStopLatch();
+      setLoading(false);
+      if (storeActiveSession?.isStreaming) {
+        markSessionActive(storeSessionKey, {
+          isStreaming: false,
+          lastActivity: Date.now(),
+        });
+      }
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    clearStopLatch,
+    isConnectionDegraded,
+    isSyntheticFillerOutput,
+    markSessionActive,
+    pendingToolApproval?.status,
+    stopLatchActive,
+    storeActiveSession?.isStreaming,
+    storeSessionKey,
+    streamingOutput,
+  ]);
+
+  useEffect(() => {
+    if (!loading) {
+      return;
+    }
+    if (
+      storeSessionStopped ||
+      storeSessionEnded ||
+      hasPendingApprovalSignal ||
+      awaitingUserMessage
+    ) {
+      setLoading(false);
+      return;
+    }
+    if (isStoreStreaming) {
+      // Once we see real streaming/tool activity, rely on store state instead of local loading.
+      setLoading(false);
+    }
+  }, [
+    awaitingUserMessage,
+    hasPendingApprovalSignal,
+    isStoreStreaming,
+    loading,
+    storeSessionEnded,
+    storeSessionStopped,
+  ]);
+
+  const hasExecutingToolExecution = useMemo(() => {
+    if (awaitingUserMessage) {
+      return false;
+    }
+    const executions = currentSession?.toolExecutions ?? [];
+    if (executions.length === 0) {
+      return false;
+    }
+    const normalized = normalizeConversationToolExecutions({
+      toolExecutions: executions,
+      messages: currentSession?.messages ?? [],
+      awaitingUserMessage: currentSession?.sessionContext?.awaitingUserMessage === true,
+    });
+    return normalized.some(execution => {
+      const executionStatus = execution.toolExecutionContext?.status;
+      const metadata = asRecord(execution.metadata);
+      return executionStatus === 'executing' || metadata?.isExecuting === true;
+    });
+  }, [
+    awaitingUserMessage,
+    currentSession?.messages,
+    currentSession?.sessionContext?.awaitingUserMessage,
+    currentSession?.toolExecutions,
+  ]);
+
+  // Note: hydratingSession is intentionally NOT included here.
+  // It's returned separately so UI can decide when to show loading indicators
+  // without affecting stop button visibility (which should only show for active sessions).
+  const effectiveLoading =
+    !awaitingUserMessage &&
+    (loading || isStoreStreaming || stopLatchActive || hasExecutingToolExecution);
+
+  const streamPreferences = useMemo<StreamPreferences>(() => {
+    const defaults: StreamPreferences = {
+      browser: true,
+      app: true,
+      desktop: true,
+      terminal: true,
+    };
+    if (!streamPreferencesOverride) {
+      return defaults;
+    }
+    return {
+      browser:
+        typeof streamPreferencesOverride.browser === 'boolean'
+          ? streamPreferencesOverride.browser
+          : defaults.browser,
+      app:
+        typeof streamPreferencesOverride.app === 'boolean'
+          ? streamPreferencesOverride.app
+          : typeof streamPreferencesOverride.desktop === 'boolean'
+            ? streamPreferencesOverride.desktop
+            : defaults.app,
+      desktop:
+        typeof streamPreferencesOverride.desktop === 'boolean'
+          ? streamPreferencesOverride.desktop
+          : defaults.desktop,
+      terminal:
+        typeof streamPreferencesOverride.terminal === 'boolean'
+          ? streamPreferencesOverride.terminal
+          : defaults.terminal,
+    };
+  }, [streamPreferencesOverride]);
+
+  // Use a targeted selector to only re-render when the specific agent changes
+  // Subscribing to the entire agents array caused unnecessary re-renders on any agent update
+  const agentFromStore = useAgentStore(
+    useCallback(
+      state => {
+        if (!agentId) return null;
+        return (
+          state.agents.find(entry => entry.id === agentId) ??
+          state.agents.find(entry => {
+            const candidateSlug = (entry as { slug?: string }).slug;
+            return typeof candidateSlug === 'string' && candidateSlug === agentId;
+          }) ??
+          null
+        );
+      },
+      [agentId]
+    )
+  );
+
+  const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
+  const hydrationInflightRef = useRef<Record<string, boolean>>({});
+  const hydrationCompletedAtRef = useRef<Record<string, number>>({});
+  const recentToolHydrationInflightRef = useRef<Record<string, boolean>>({});
+  const recentToolHydratedSessionsRef = useRef<Set<string>>(new Set());
+  const recentToolHydrationCompletedAtRef = useRef<Record<string, number>>({});
+  const pendingApprovalHydrationAttemptAtRef = useRef<Record<string, number>>({});
+  const sharedConversationAdoptionSignatureRef = useRef<Record<string, string>>({});
+  const hydrationRequestSignatureRef = useRef<Record<string, string>>({});
+  const streamHydrationOpenRef = useRef(false);
+
+  const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
+    if (agentConfigOverride) {
+      return agentConfigOverride;
+    }
+    return agentFromStore;
+  }, [agentConfigOverride, agentFromStore]);
+
+  const resolvedAgent = useMemo<ChatAgentSummary | null>(
+    () => toAgentSummary(resolvedApiAgent),
+    [resolvedApiAgent]
+  );
+  const agent = resolvedAgent;
+  const agentConfig = resolvedApiAgent;
+  const queueing = queueSubmitting;
+  useProviderQuotaDialogSync({
+    currentSession,
+    resolvedAgent,
+    lastQuotaDialogSignatureRef,
+    setProviderQuotaDialog,
+    setProviderQuotaDialogOpen,
+    ensureDate,
+    isAuthErrorMessage,
   });
 
-  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
+  const fillerPhrases = useMemo(() => {
+    const configured = Array.isArray(resolvedApiAgent?.fillerPhrases)
+      ? resolvedApiAgent.fillerPhrases
+          .filter((value): value is string => typeof value === 'string')
+          .map(value => normalizeTextChatFillerPhrase(value))
+          .filter(value => value.length > 0)
+      : [];
+
+    // Always keep a robust fallback set for slow/stalled text turns.
+    const fallback = TEXT_CHAT_SLOW_FILLER_VARIATIONS.map(value =>
+      normalizeTextChatFillerPhrase(value)
+    ).filter(value => value.length > 0);
+    return Array.from(new Set([...configured, ...fallback]));
+  }, [resolvedApiAgent?.fillerPhrases]);
+
+  const { applySnapshotsToLiveStreamStore, hydrateSessionLiveStreams, forceHydrateLiveStreams } =
+    useLiveStreams({
+      agentId,
+      currentSessionId: currentSession?.id ?? null,
+      currentSessionAgentId: currentSession?.agentId ?? null,
+      resolvedAgentId: resolvedAgent?.id ?? null,
+      sessionId,
+      sessionIdRef,
+      liveStreamHydrationStateRef,
+      markSessionEnded,
+      liveStreamHydrationTail: LIVE_STREAM_HYDRATION_TAIL,
+    });
+
+  useEffect(() => {
+    const nextSessionId = resolveSessionIdForRef({
+      sessionId,
+      initialSessionId: initialSession?.id ?? null,
+      currentSessionId: currentSession?.id ?? null,
+      previousSessionId: sessionIdRef.current,
+      normalize: normalizeSessionId,
+    });
+    if (nextSessionId !== sessionIdRef.current) {
+      sessionIdRef.current = nextSessionId;
+    }
+    appliedSnapshotVersionRef.current = null;
+  }, [normalizeSessionId, sessionId, initialSession?.id, currentSession?.id]);
+
+  const {
+    rebuildConversationFromEvents,
+    appendPendingMessages,
+    appendMessageToSessionEvents,
+    removeMessageFromSessionEvents,
+  } = useChatSessionEventCache({
+    sessionContextRef,
+    sessionEventsRef,
+    sessionIdRef,
+    pendingClientMessagesRef,
+    setCurrentSession,
+    onConversationRebuilt: (targetSessionId, context, conversation) => {
+      sessionContextRef.current[targetSessionId] = {
+        ...context,
+        sessionContext: conversation.sessionContext,
+        title: conversation.title,
+      };
+    },
+  });
+
+  const recordServerTiming = useCallback((event: StreamEvent, sessionId: string) => {
+    if (!sessionId || !event || typeof event !== 'object') {
+      return;
+    }
+    const timing = event.__serverTiming;
+    if (!timing || typeof timing !== 'object') {
+      return;
+    }
+    const clientReceivedAt = Date.now();
+    const computeLatency = (value: unknown): number | null => {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return null;
+      }
+      return Math.max(0, clientReceivedAt - value);
+    };
+    const serverLatency = computeLatency(timing.emittedAt);
+    const sourceLatency = computeLatency(timing.sourceTimestamp);
+
+    const stats = sessionLatencyStatsRef.current[sessionId] ?? {
+      maxServerToClient: 0,
+      maxSourceToClient: 0,
+    };
+
+    if (serverLatency !== null) {
+      stats.maxServerToClient = Math.max(stats.maxServerToClient, serverLatency);
+    }
+    if (sourceLatency !== null) {
+      stats.maxSourceToClient = Math.max(stats.maxSourceToClient, sourceLatency);
+    }
+
+    sessionLatencyStatsRef.current[sessionId] = stats;
+  }, []);
+
+  // NOTE: consumePendingClientMessage was removed because it caused a race condition on mobile.
+  // Pending messages are now only consumed by appendPendingMessages during hydration.
+
+  const { deriveHistoryPaginationState, loadOlderHistory } = useSessionHistory({
+    agentId,
+    sessionId,
+    resolvedAgentId: resolvedAgent?.id,
+    currentSession,
+    sessionIdRef,
+    sessionEventsRef,
+    sessionContextRef,
+    historyPaginationBySession,
+    setHistoryPaginationBySession,
+    setCurrentSession,
+    olderSessionHistoryPageSize: OLDER_SESSION_HISTORY_PAGE_SIZE,
+  });
+  const {
+    initializeSessionFromConversation,
+    hydrateSession,
+    syncSessionId,
+    ensureSessionForVoice,
+  } = useSessionLifecycle({
+    agentId,
+    sessionId,
+    currentSession,
+    resolvedAgent,
+    sessionApiConfig,
+    normalizeSessionId,
+    normalizedSessionContext,
+    setSessionId,
+    setCurrentSession,
+    setStreamingOutput,
+    syntheticFillerTextRef,
+    streamingBufferRef,
+    sessionIdRef,
+    sessionEventsRef,
+    sessionContextRef,
+    pendingClientMessagesRef,
+    awaitingUserMessageRef,
+    hiddenUntilUserMessageRef,
+    processedEventCursorsRef,
+    liveProcessedEventBufferRef,
+    lastLiveEventSignatureRef,
+    hydratedSessionsRef,
+    hydrationCompletedAtRef,
+    hydrationInflightRef,
+    hydrationRetryAttemptsRef,
+    recentToolHydratedSessionsRef,
+    recentToolHydrationCompletedAtRef,
+    recentToolHydrationInflightRef,
+    hydrateSessionLiveStreams,
+    applySnapshotsToLiveStreamStore,
+    appendPendingMessages,
+    deriveHistoryPaginationState,
+    setHistoryPaginationBySession,
+    setHydratingSession,
+    initialSession,
+    setLoading,
+    markSessionActive,
+    updateAwaitingUserMessageState,
+    windowed,
+  });
+  hydrateSessionRequestRef.current = (targetSessionId: string) => {
+    void hydrateSession(targetSessionId, { force: true });
+  };
+
+  // Rotate filler phrases while text mode is waiting on a slow response.
+  // Voice server loop mode handles filler server-side via voice-websocket-service.ts.
+  useEffect(() => {
+    const normalizedChatProvider =
+      normalizeProviderInput(currentSession?.sessionContext?.providerSettings?.chatProvider) ??
+      normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ??
+      null;
+    const suppressSlowFillers = shouldSuppressSlowTextFillers({
+      approvalStatus: pendingToolApproval?.status,
+      sessionHasPendingApproval: storeActiveSession?.hasPendingApproval === true,
+      chatProvider: normalizedChatProvider,
+    });
+    const shouldRunSlowFillers =
+      !suppressSlowFillers && (effectiveLoading || slowTextFillerPending);
+
+    const emitNextFiller = () => {
+      if (!fillerPhrases.length) {
+        return;
+      }
+      if (streamingBufferRef.current) {
+        return;
+      }
+      const currentOutput = streamingOutputRef.current;
+      const hasRealStreamingOutput =
+        currentOutput.trim().length > 0 && !isSyntheticFillerOutput(currentOutput);
+      if (hasRealStreamingOutput) {
+        return;
+      }
+
+      const nextIndex = fillerRotationIndexRef.current % fillerPhrases.length;
+      const nextFiller = fillerPhrases[nextIndex];
+      fillerRotationIndexRef.current += 1;
+      syntheticFillerTextRef.current = nextFiller;
+      setSlowTextFillerText(nextFiller);
+    };
+
+    clearSlowTextFillers({ clearText: false });
+
+    const voiceSession = sessionId ? useVoiceSessionStore.getState().sessions[sessionId] : null;
+    const shouldSkipForVoiceServerLoop =
+      voiceSession?.voiceServerLoopEnabled === true && voiceSession?.isVoiceMode === true;
+    if (shouldSkipForVoiceServerLoop) {
+      return;
+    }
+
+    const currentOutput = streamingOutputRef.current;
+    const sessionAlreadyHasAssistantMessage = hasAnyAssistantMessage(
+      currentSession?.messages as
+        | Array<{
+            role?: string;
+            hidden?: boolean;
+            messageType?: string;
+            content?: unknown;
+            metadata?: unknown;
+          }>
+        | undefined
+    );
+
+    if (sessionAlreadyHasAssistantMessage) {
+      syntheticFillerTextRef.current = null;
+      if (isSyntheticFillerOutput(currentOutput)) {
+        setStreamingOutput('');
+      }
+      setSlowTextFillerText('');
+      fillerRotationIndexRef.current = 0;
+      return;
+    }
+
+    if (!shouldRunSlowFillers && isSyntheticFillerOutput(currentOutput)) {
+      syntheticFillerTextRef.current = null;
+      setStreamingOutput('');
+      setSlowTextFillerText('');
+      fillerRotationIndexRef.current = 0;
+      return;
+    }
+
+    if (!fillerPhrases?.length) {
+      return;
+    }
+
+    if (!shouldRunSlowFillers) {
+      setSlowTextFillerText('');
+      fillerRotationIndexRef.current = 0;
+      return;
+    }
+
+    const hasRealStreamingOutput =
+      currentOutput.trim().length > 0 && !isSyntheticFillerOutput(currentOutput);
+    if (hasRealStreamingOutput || streamingBufferRef.current) {
+      return;
+    }
+
+    // If we are already showing a synthetic filler, rotate in-place.
+    // Otherwise, wait a short delay before the first filler appears.
+    const startRotating = () => {
+      emitNextFiller();
+      fillerIntervalRef.current = setInterval(() => {
+        emitNextFiller();
+      }, FILLER_ROTATION_INTERVAL_MS);
+    };
+
+    if (isSyntheticFillerOutput(currentOutput)) {
+      fillerIntervalRef.current = setInterval(() => {
+        emitNextFiller();
+      }, FILLER_ROTATION_INTERVAL_MS);
+    } else {
+      fillerTimerRef.current = setTimeout(() => {
+        startRotating();
+      }, FILLER_INITIAL_DELAY_MS);
+    }
+
+    return () => {
+      clearSlowTextFillers({ clearText: false });
+    };
+  }, [
+    clearSlowTextFillers,
+    currentSession?.id,
+    currentSession?.sessionContext?.providerSettings?.chatProvider,
+    effectiveLoading,
+    fillerPhrases,
+    isSyntheticFillerOutput,
+    pendingToolApproval?.status,
+    resolvedAgent?.providerSettings?.chatProvider,
+    sessionId,
+    slowTextFillerPending,
+    storeActiveSession?.hasPendingApproval,
+  ]);
+
+  // Proactively hydrate live streams when an active session has too few frames yet.
+  // This helps recover when SSE/live_stream events are missed while a session is running.
+  useEffect(() => {
+    const targetSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
+    const targetAgentId = agentId ?? currentSession?.agentId ?? resolvedAgent?.id ?? null;
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    const maybeHydrate = () => {
+      const streams = useLiveStreamStore.getState().getSessionStreams(targetSessionId);
+      const maxFrames = streams.reduce((max, stream) => {
+        const count = stream.frames?.length ?? 0;
+        return count > max ? count : max;
+      }, 0);
+      const hasRunning = streams.some(stream => stream.status === 'running');
+      if (maxFrames <= 1 || !hasRunning) {
+        void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+      }
+    };
+
+    // Run once immediately and then periodically while the dialog is mounted
+    maybeHydrate();
+    const interval = window.setInterval(maybeHydrate, 15_000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [
+    agentId,
+    currentSession?.agentId,
+    currentSession?.id,
+    hydrateSessionLiveStreams,
+    initialSession?.id,
+    resolvedAgent?.id,
+    sessionId,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen || !forkSessionId) {
+      return;
+    }
+    const normalizedForkSessionId = normalizeSessionId(forkSessionId);
+    if (!normalizedForkSessionId) {
+      return;
+    }
+    forkHydratedRef.current = false;
+    setForkedFromSessionId(normalizedForkSessionId);
+    setSessionId(prev => {
+      if (prev && prev !== normalizedForkSessionId) {
+        return prev;
+      }
+      return normalizedForkSessionId;
+    });
+    void hydrateSession(normalizedForkSessionId, { force: true });
+  }, [forkSessionId, hydrateSession, isOpen, normalizeSessionId]);
+
+  // Hydrate live streams immediately when session ID is available
+  // Don't wait for dialog to open - load streams eagerly for immediate display
+  useEffect(() => {
+    const normalizedForkSessionId = normalizeSessionId(forkSessionId);
+    if (!normalizedForkSessionId || !agentId) {
+      return;
+    }
+    void hydrateSessionLiveStreams(agentId, normalizedForkSessionId, { force: false });
+  }, [forkSessionId, agentId, hydrateSessionLiveStreams, normalizeSessionId]);
+
+  // Also hydrate streams for regular (non-fork) sessions immediately
+  useEffect(() => {
+    const normalizedSessionId = normalizeSessionId(sessionId);
+    const normalizedForkSessionId = normalizeSessionId(forkSessionId);
+    if (!normalizedSessionId || !agentId || normalizedForkSessionId === normalizedSessionId) {
+      return;
+    }
+    void hydrateSessionLiveStreams(agentId, normalizedSessionId, { force: false });
+  }, [sessionId, agentId, forkSessionId, hydrateSessionLiveStreams, normalizeSessionId]);
+
+  useEffect(() => {
+    if (!forkedFromSessionId || !currentSession) {
+      return;
+    }
+    if (currentSession.id !== forkedFromSessionId) {
+      return;
+    }
+    if (forkHydratedRef.current) {
+      return;
+    }
+    forkHydratedRef.current = true;
+  }, [currentSession, forkedFromSessionId]);
+
+  const agentChatModel = useMemo<string | null>(() => {
+    if (!resolvedApiAgent) {
+      return null;
+    }
+    // Only use agent's chat model if the agent also specifies its own provider (not 'system').
+    // If agent uses 'system' provider, the model should come from the system defaults for that provider.
+    // This prevents mismatches like using 'gemini-2.5-flash' when the system provider changed to Anthropic.
+    const agentChatProvider = resolvedApiAgent.providerSettings?.chatProvider;
+    if (!agentChatProvider || (agentChatProvider as string) === 'system') {
+      return null;
+    }
+    // Use the proper providerSettings.chatModel field, not the legacy .model field
+    const value = resolvedApiAgent.providerSettings?.chatModel;
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }, [resolvedApiAgent]);
+
+  const effectiveModel = useMemo<string | null>(() => {
+    return agentChatModel ?? null;
+  }, [agentChatModel]);
+
+  const resetAndClose = useCallback(() => {
+    setMessage('');
+    setErrorBanner(null);
+    setProviderQuotaDialog(null);
+    onClose();
+  }, [onClose]);
+
+  const streamEventOwnerIdRef = useRef<string>(crypto.randomUUID());
+  const isOwnedStreamEnvelope = useCallback(
+    (ownerId: string | null): boolean => ownerId === streamEventOwnerIdRef.current,
+    []
+  );
+  const processStreamEvent = useCallback(
+    (event: StreamEvent, context: { sessionId: string; markAsActive?: boolean }) => {
+      const trackedSessionId = context.sessionId;
+      if (!trackedSessionId) {
+        return;
+      }
+      publishChatStreamEvent(trackedSessionId, event, streamEventOwnerIdRef.current);
+    },
+    []
+  );
+  const processStreamEventRef = useRef(processStreamEvent);
+  useEffect(() => {
+    processStreamEventRef.current = processStreamEvent;
+  }, [processStreamEvent]);
+
+  const activeHistorySessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
+  const activeHistoryState = activeHistorySessionId
+    ? historyPaginationBySession[activeHistorySessionId]
+    : undefined;
+  const isStreamingOutputSyntheticFiller = isSyntheticFillerOutput(streamingOutput);
+
+  const proactiveAgentModeEnabled = useProviderSettingsStore(
+    state => state.proactiveAgentModeEnabled
+  );
+  const { suggestedPhrases, setSuggestedPhrases, examplePhrases } = useChatDialogProactivePhrases({
+    isOpen,
+    autoLaunch: props.autoLaunch ?? false,
+    proactiveAgentModeEnabled,
+    sessionApiConfig: props.sessionApiConfig,
+    examplePhraseTagFilter: props.examplePhraseTagFilter,
+    sessionId,
+    sessionIdRef,
+    currentSession,
+    initialSession,
+    storeSessionKey,
+    resolvedAgent: agent,
+    agentId,
+  });
+  useChatDialogOpenHydration({
+    isOpen,
+    forkHydratedRef,
+    setForkedFromSessionId,
+    forkSessionId: props.forkSessionId ?? null,
+    previousIsOpenRef,
+    sessionIdRef,
+    sessionId,
+    initialSession,
+    storeSessionKey,
+    recentToolHydratedSessionsRef,
+    sessionApiConfig: props.sessionApiConfig,
+    isConversationHistoryFullyHydrated,
+    logRecentChatDebug,
+    hydratedSessionsRef,
+    hydrateSession,
+    sharedConversationAdoptionSignatureRef,
+    hydrationRequestSignatureRef,
+    streamHydrationOpenRef,
+    resolvedAgent: agent,
+    agentId,
+    hydrateSessionLiveStreams,
+    normalizeSessionId,
+    initializeSessionFromConversation,
+    setHistoryPaginationBySession,
+    deriveHistoryPaginationState,
+    defaultHistoryPaginationState,
+    setSessionId,
+    currentSession,
+    getConversationHistoryHydrationSignature,
+  });
+  useLiveStreamReconcilePoll({
+    isOpen,
+    sessionId,
+    currentSession,
+    storeSessionKey,
+    agentId,
+    resolvedAgentId: agent?.id,
+    hydrateSessionLiveStreams,
+  });
+  useSessionEventProcessor({
+    sessionId,
+    currentSession,
+    storeSessionKey,
+    agentId,
+    resolvedAgent: agent,
+    storeSessionEnded,
+    storeSessionStopped,
+    storeSessionActiveStatus,
+    pendingToolApproval,
+    sessionIdRef,
+    initialSession,
+    processedEventCursorsRef,
+    liveProcessedEventBufferRef,
+    lastLiveEventSignatureRef,
+    serializeEvent,
+    processStreamEventRef,
+    storeActiveSession,
+    wasResolvedApproval,
+    setPendingToolApproval,
+    isOpen,
+    hydrateSession,
+    pendingApprovalHydrationAttemptAtRef,
+    clearPausedAction,
+    sessionContextRef,
+    sessionEventsRef,
+    setCurrentSession,
+  });
+  const { liveStreams } = useChatDialogLiveStreamsView({
+    liveStreamMap,
+    sessionId,
+    currentSession,
+    agentId,
+    storeActiveSession,
+    storeSessionEnded,
+    storeSessionStopped,
+    applySnapshotsToLiveStreamStore,
+    sessionContextRef,
+  });
+  const { refreshQueuedMessages } = useChatTodo({
+    agentId,
+    sessionId,
+    sessionIdRef,
+    currentSession,
+    setQueuedMessages,
+    setQueuedPendingCount,
+    queuedTodoRefreshCache,
+    queuedTodoRefreshInflight,
+  });
+  const { handleSessionPreludeEvent } = useSessionPreludeEvents({
+    agentId,
+    sessionId,
+    currentSession,
+    followUpReceivedAtRef,
+    awaitingUserMessageRef,
+    sessionIdRef,
+    queuedMessageStartRef,
+    sessionEndedRef,
+    updateAwaitingUserMessageState,
+    markSessionActive,
+    setCurrentSession,
+    setQueuedMessages,
+    setQueuedPendingCount,
+    queuedTodoRefreshCache,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setLoading,
+  });
+  const { handleProviderErrorEvent } = useProviderErrorEvents({
+    currentSession,
+    resolvedAgent: agent,
+    providerQuotaDialog,
+    onProviderAuthRequired: handleProviderAuthRequired,
+    setCurrentSession,
+    setProviderQuotaDialog,
+    setProviderQuotaDialogOpen,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setStreamingOutput,
+    setLoading,
+    markSessionActive,
+    sessionEndedRef,
+    lastProviderErrorSignatureRef,
+    streamingBufferRef,
+    syntheticFillerTextRef,
+    info: showInfo,
+  });
+  const { appendFinalAssistantMessage, handleSessionTerminalEvent } = useSessionTerminationEvents({
+    agentId,
+    currentSession,
+    resolvedAgent: agent,
+    setSuggestedPhrases,
+    setCurrentSession,
+    useSessionConversationStoreState: useSessionConversationStore.getState(),
+    awaitingUserMessageRef,
+    updateLocalSessionContext,
+    updateAwaitingUserMessageState,
+    markSessionActive,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setStreamingOutput,
+    streamingOutputRef,
+    syntheticFillerTextRef,
+    setLoading,
+    hiddenUntilUserMessageRef,
+    pendingToolApproval,
+    storeActiveSession,
+    refreshQueuedMessages,
+    handleStreamRef,
+    sessionEndedRef,
+    retryBackoffSessionsRef,
+    endedSessionIdRef,
+    setPendingToolApproval,
+    setApprovingToolId,
+    setRejectingToolId,
+    markSessionEnded,
+    hydrateSession,
+    hydrateSessionLiveStreams,
+    windowed,
+    isSyntheticFillerOutput,
+    clearSlowTextFillers,
+    sessionEventsRef,
+    sessionContextRef,
+    rebuildConversationFromEvents,
+  });
+  const { handleLiveStreamEnvelopeEvent } = useLiveStreamEnvelopeEvents({
+    agentId,
+    resolvedAgent: agent,
+    serializeEvent,
+    lastLiveEventSignatureRef,
+  });
+  const { handleToolStateEvent } = useToolStateEvents({
+    currentSession,
+    storeActiveSession,
+    pendingToolApproval,
+    awaitingUserMessageRef,
+    sessionEndedRef,
+    resolvedAgent: agent,
+    agentId,
+    updateLastDialogContent,
+    updateLocalSessionContext,
+    updateAwaitingUserMessageState,
+    setLoading,
+    setCurrentSession,
+    setPendingToolApproval,
+    setApprovingToolId,
+    setRejectingToolId,
+    markSessionActive,
+    showToolApprovalNotification,
+    wasResolvedApproval,
+    rememberResolvedApproval,
+    clearPausedAction,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setStreamingOutput,
+    streamingOutputRef,
+    syntheticFillerTextRef,
+    activateStopLatch,
+    refreshQueuedMessages,
+    appendFinalAssistantMessage,
+  });
+  const { handleToolTimelineEvent } = useToolTimelineEvents({
+    hideToolEvents: props.hideToolEvents ?? false,
+    updateToolExecutionRecord,
+  });
+  const { handleMessageStreamEvent } = useMessageStreamEvents({
+    hiddenUntilUserMessageRef,
+    sessionEventsRef,
+    clearSlowTextFillers,
+    streamingBufferRef,
+    isSyntheticFillerOutput,
+    syntheticFillerTextRef,
+    setStreamingOutput,
+    streamingThrottleRef,
+    updateToolExecutionRecord,
+    updateStreamingOutput,
+    rebuildConversationFromEvents,
+  });
+  const { handleRemoteUiBridgeEvent } = useRemoteUiBridgeEvents({});
+  const handlePublishedStreamEvent = useCallback(
+    (envelope: ChatStreamEventEnvelope) => {
+      if (!isOwnedStreamEnvelope(envelope.ownerId)) {
+        return;
+      }
+      const trackedSessionId = envelope.sessionId;
+      if (!trackedSessionId) {
+        return;
+      }
+      const { event, normalizedEventType } = envelope;
+
+      recordServerTiming(event, trackedSessionId);
+      forwardEventToAvatarOverlay(trackedSessionId, normalizedEventType, event);
+
+      if (handleSessionPreludeEvent(event, normalizedEventType, trackedSessionId)) {
+        return;
+      }
+
+      if (handleProviderErrorEvent(event as ProviderErrorStreamEvent, trackedSessionId)) {
+        return;
+      }
+
+      if (handleSessionTerminalEvent(event, trackedSessionId)) {
+        return;
+      }
+
+      if (handleLiveStreamEnvelopeEvent(event, trackedSessionId)) {
+        return;
+      }
+
+      handleToolStateEvent(event, normalizedEventType, trackedSessionId);
+
+      if (handleToolTimelineEvent(event, normalizedEventType, trackedSessionId)) {
+        return;
+      }
+
+      if (handleMessageStreamEvent(event, trackedSessionId)) {
+        return;
+      }
+
+      handleRemoteUiBridgeEvent(event, trackedSessionId);
+    },
+    [
+      forwardEventToAvatarOverlay,
+      handleLiveStreamEnvelopeEvent,
+      handleMessageStreamEvent,
+      handleProviderErrorEvent,
+      handleRemoteUiBridgeEvent,
+      handleSessionPreludeEvent,
+      handleSessionTerminalEvent,
+      handleToolStateEvent,
+      handleToolTimelineEvent,
+      isOwnedStreamEnvelope,
+      recordServerTiming,
+    ]
+  );
+  useChatStreamEventSubscription(handlePublishedStreamEvent);
+  useEffect(() => {
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    if (!activeSessionId) {
+      setQueuedMessages([]);
+      setQueuedPendingCount(0);
+      return;
+    }
+    void refreshQueuedMessages(activeSessionId);
+  }, [
+    currentSession?.id,
+    refreshQueuedMessages,
+    sessionId,
+    sessionIdRef,
+    setQueuedMessages,
+    setQueuedPendingCount,
+  ]);
+  const { handleStream, queueMessageToSession, appendQueuedMessageLocally } = useChatInput({
+    resolvedAgent: agent,
+    agentId,
+    currentSession,
+    hydrateSession,
+    processStreamEvent,
+    sessionId,
+    forkedFromSessionId,
+    initialSession,
+    normalizeSessionId,
+    showError,
+    info: showInfo,
+    isConnectionDegraded,
+    streamPreferences,
+    sessionApiConfig: props.sessionApiConfig,
+    clearLiveStream,
+    clearStopLatch,
+    initializeSessionFromConversation,
+    effectiveModel,
+    resolvedApiAgent: agentConfig,
+    markSessionActive,
+    endedSessionsMap,
+    updateAwaitingUserMessageState,
+    providerQuotaDialog,
+    providerQuotaDialogOpen,
+    promoteSketchAttachmentStreams,
+    setProviderQuotaDialog,
+    setProviderQuotaDialogOpen,
+    sessionIdRef,
+    awaitingUserMessageRef,
+    hiddenUntilUserMessageRef,
+    shouldQueueTextInputForPendingApproval,
+    pendingToolApproval,
+    storeActiveSession,
+    streamingOutput,
+    streamingBufferRef,
+    liveStreamsRunning,
+    sessionEndedRef,
+    isSendingRef,
+    activateStopLatch,
+    setLoading,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setErrorBanner,
+    setMessage,
+    setCurrentSession,
+    setQueueSubmitting,
+    setLocallyAborted,
+    normalizedSessionContext,
+    setSessionId,
+    hydratedSessionsRef,
+    setForkedFromSessionId,
+    forkHydratedRef,
+    clearLocalStoppedSession,
+    activeStreamControllerRef,
+    ensureClientMessageId,
+    pendingClientMessagesRef,
+    updateStreamingOutput,
+    serializeEvent,
+    liveProcessedEventBufferRef,
+    sessionContextRef,
+    activeStreamIdRef,
+    retryBackoffSessionsRef,
+    normalizeProviderInput,
+    appendMessageToSessionEvents,
+    removeMessageFromSessionEvents,
+    updateLocalSessionContext,
+    queueSubmittingRef,
+    lastQueuedMessageRef,
+    queuedMessageStartRef,
+  });
+  const { handleApproveTool, handleRejectTool, acknowledgeApprovalResolution } = useToolApprovals({
+    biometricToolApprovalEnabled,
+    pendingToolApproval,
+    setPendingToolApproval,
+    setApprovingToolId,
+    setRejectingToolId,
+    currentSessionId: currentSession?.id ?? null,
+    storeSessionKey,
+    sessionId,
+    clearPausedAction,
+    rememberResolvedApproval,
+    showError,
+    info: showInfo,
+    approvalTimeoutRef,
+    lastToolApprovalAuthAtRef,
+    toolApprovalTouchIdTtlMs: AUTO_APPROVE_TOUCH_ID_TTL_MS,
+    isStalePendingApprovalError,
+    onApproveSuccess: () => {
+      sessionEndedRef.current = false;
+    },
+  });
+  useEffect(() => {
+    handleApproveToolRef.current = handleApproveTool;
+  }, [handleApproveTool, handleApproveToolRef]);
+  useEffect(() => {
+    handleStreamRef.current = handleStream;
+  }, [handleStream, handleStreamRef]);
+  useEffect(() => {
+    if (!isOpen || !props.autoLaunch || autoLaunchTriggeredRef.current) {
+      return;
+    }
+    const initial = initialMessageRef.current.trim();
+    if (!initial) {
+      return;
+    }
+    autoLaunchTriggeredRef.current = true;
+    void handleStream({
+      message: initial,
+      attachments:
+        Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
+          ? props.initialAttachments
+          : undefined,
+    });
+  }, [handleStream, initialMessageRef, isOpen, props.autoLaunch, props.initialAttachments]);
+  const {
+    handleSendMessage,
+    sendTextMessage,
+    restartWithMessage,
+    sendVoiceMessage,
+    handleQueueMessage,
+    handleQueuePendingMessage,
+  } = useChatInputActions({
+    agentId,
+    resolvedAgentName: agent?.name ?? null,
+    message,
+    setMessage,
+    sessionId,
+    sessionIdRef,
+    currentSessionId: currentSession?.id ?? null,
+    showError,
+    handleStream,
+    queueMessageToSession,
+  });
+  const { handleExamplePhraseClick, abortStreaming, clearErrorBanner, reconnectSession } =
+    useChatSessionControls({
+      agentId,
+      resolvedAgent: agent,
+      currentSession,
+      sessionId,
+      storeSessionKey,
+      sessionIdRef,
+      isOpen,
+      errorBanner,
+      setErrorBanner,
+      hydrateSession,
+      setMessage,
+      handleStream,
+      storeMarkSessionStoppedLocally,
+      clearPausedAction,
+      setPendingToolApproval,
+      setApprovingToolId,
+      setRejectingToolId,
+      setCurrentSession,
+      setLocallyAborted,
+      activeStreamControllerRef,
+      setLoading,
+      setSlowTextFillerPending,
+      setSlowTextFillerText,
+      setStreamingOutput,
+      syntheticFillerTextRef,
+      clearStopLatch,
+    });
   const isSessionActive = useSessionStreamingStore(state => state.isActive);
+  const chatActiveSessionKey = sessionId ?? currentSession?.id ?? null;
+  const chatActiveSessionEntry = useSessionStreamingStore(state =>
+    chatActiveSessionKey ? state.activeSessions[chatActiveSessionKey] : undefined
+  );
+  const chatActiveSessionIsActive = useMemo(
+    () => (chatActiveSessionKey ? isSessionActive(chatActiveSessionKey) : false),
+    [chatActiveSessionKey, isSessionActive]
+  );
+  const isChatActive =
+    stopLatchActive ||
+    loading ||
+    (!awaitingUserMessage &&
+      (chatActiveSessionEntry?.status === 'active' || chatActiveSessionIsActive)) ||
+    pendingToolApproval?.status === 'pending' ||
+    chatActiveSessionEntry?.hasPendingApproval === true;
+  const canSend = !loading && !queueing;
+  const hasOlderHistory = Boolean(
+    activeHistoryState?.hasOlderMessages || activeHistoryState?.hasOlderToolExecutions
+  );
+  const loadingOlderHistory = activeHistoryState?.loadingOlder === true;
   const rawTimelineStreamingText =
     streamingOutput && streamingOutput.length > 0 ? streamingOutput : slowTextFillerText;
   const rawTimelineStreamingTextIsSyntheticFiller =
@@ -799,21 +2664,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
-  const biometricToolApprovalEnabled = useProviderSettingsStore(
-    state => state.biometricToolApprovalEnabled
-  );
-  const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
-    null
-  );
   const [suppressedPendingApprovalId, setSuppressedPendingApprovalId] = useState<string | null>(
     null
   );
-  const lastStickyApprovalRef = useRef<{
-    id: string;
-    status: SessionPausedAction['status'];
-  } | null>(null);
-
-  const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
   const [waveSignal, setWaveSignal] = useState(0);
@@ -1130,8 +2983,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }),
     [sessionProfileIds, fetchedProfiles]
   );
-  const [showAvatarApprovalDialog, setShowAvatarApprovalDialog] = useState(false);
-
   const normalizeChatSessionId = useCallback((value?: string | null): string | null => {
     if (typeof value !== 'string') {
       return null;
@@ -1262,7 +3113,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             source: 'remote_camera_prompt',
           });
         })
-        .catch(error => {
+        .catch((error: unknown) => {
           console.error('[ChatDialog] Failed to auto-start remote camera capture:', error);
           trackChatInteraction('chat_camera_capture_failed', {
             source: 'remote_camera_prompt',
@@ -1317,40 +3168,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, [ensureSessionForVoice, isVoiceMode, sessionIdForStreams]);
 
-  // Keep the latest pending approval sticky so the dialog doesn't disappear if the backend clears it early
-  // But clear it when the approval status changes to approved/rejected
-  useEffect(() => {
-    if (pendingToolApproval) {
-      const nextKey = { id: pendingToolApproval.id, status: pendingToolApproval.status };
-      const lastKey = lastStickyApprovalRef.current;
-      if (!lastKey || lastKey.id !== nextKey.id || lastKey.status !== nextKey.status) {
-        lastStickyApprovalRef.current = nextKey;
-        setStickyPendingApproval(pendingToolApproval);
-      }
-      // If approval has been resolved (approved/rejected), clear sticky after a short delay
-      // This allows the UI to show the approved/rejected state briefly
-      if (pendingToolApproval.status !== 'pending') {
-        const timeout = setTimeout(() => setStickyPendingApproval(null), 100);
-        return () => clearTimeout(timeout);
-      }
-      return;
-    }
-    lastStickyApprovalRef.current = null;
-    // When pendingToolApproval becomes null:
-    // - If sticky is still 'pending', keep it (backend cleared early)
-    // - If sticky was already resolved (approved/rejected), clear it
-    setStickyPendingApproval((prev: SessionPausedAction | null) =>
-      prev && prev.status === 'pending' ? prev : null
-    );
-  }, [pendingToolApproval]);
-
-  // Clear sticky approval when user clicks approve or reject
-  // This ensures the approval card disappears immediately on user action
-  useEffect(() => {
-    if (approvingToolId || rejectingToolId) {
-      setStickyPendingApproval(null);
-    }
-  }, [approvingToolId, rejectingToolId]);
+  const {
+    effectivePendingApproval,
+    effectivePendingApprovalId,
+    showAvatarApprovalDialog,
+    setShowAvatarApprovalDialog,
+    dismissedApprovalId,
+    dismissApproval,
+    clearDismissedApproval,
+    clearStickyApproval,
+    approvalLoadingState,
+  } = useToolApprovalUI({
+    pendingToolApproval,
+    approvingToolId,
+    rejectingToolId,
+    isVoiceMode,
+  });
 
   useEffect(() => {
     if (!pendingToolApproval || pendingToolApproval.status === 'pending') {
@@ -1361,8 +3194,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     );
   }, [pendingToolApproval]);
 
-  const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval ?? null;
-  const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
   useEffect(() => {
     setSuppressedPendingApprovalId(prev => {
       if (!prev) {
@@ -1401,7 +3232,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionIdForStreams ?? currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
     const hasApprovalState =
       Boolean(pendingToolApproval) ||
-      Boolean(stickyPendingApproval) ||
       Boolean(effectivePendingApproval) ||
       Boolean(visiblePendingApproval) ||
       Boolean(suppressedPendingApprovalId);
@@ -1413,9 +3243,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionId: debugSessionId,
         pendingToolApproval: pendingToolApproval
           ? { id: pendingToolApproval.id, status: pendingToolApproval.status }
-          : null,
-        stickyPendingApproval: stickyPendingApproval
-          ? { id: stickyPendingApproval.id, status: stickyPendingApproval.status }
           : null,
         effectivePendingApproval: effectivePendingApproval
           ? { id: effectivePendingApproval.id, status: effectivePendingApproval.status }
@@ -1441,19 +3268,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     rejectingToolId,
     sessionId,
     sessionIdForStreams,
-    stickyPendingApproval,
     suppressedPendingApprovalId,
     visiblePendingApproval,
   ]);
   useEffect(() => {
     if (
       pendingToolApproval ||
-      !stickyPendingApproval ||
-      stickyPendingApproval.status !== 'pending'
+      !effectivePendingApproval ||
+      effectivePendingApproval.status !== 'pending'
     ) {
       return;
     }
-    const approvalId = stickyPendingApproval.id;
+    const approvalId = effectivePendingApproval.id;
     const executionCandidates = [
       ...(currentSession?.toolExecutions ?? []),
       ...(initialSession?.toolExecutions ?? []),
@@ -1486,35 +3312,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     setSuppressedPendingApprovalId(prev => (prev === approvalId ? prev : approvalId));
-    setStickyPendingApproval(null);
+    clearStickyApproval();
   }, [
+    clearStickyApproval,
     currentSession?.toolExecutions,
+    effectivePendingApproval,
     initialSession?.toolExecutions,
     pendingToolApproval,
-    stickyPendingApproval,
   ]);
 
   // Reject reason dialog hook - compute loading state and provide handlers
-  const rejectDialogLoadingState = useMemo(() => {
-    const pendingId = effectivePendingApprovalId;
-    if (!pendingId) {
-      return { isApproving: false, isRejecting: false };
-    }
-    return {
-      isApproving: approvingToolId === pendingId,
-      isRejecting: rejectingToolId === pendingId,
-    };
-  }, [approvingToolId, effectivePendingApprovalId, rejectingToolId]);
-
   const { handleShowRejectDialog, rejectReasonDialog } = useRejectReasonDialog({
     showRejectReasonDialog,
     setShowRejectReasonDialog,
     rejectReason,
     setRejectReason,
     effectivePendingApproval,
-    approvalLoadingState: rejectDialogLoadingState,
+    approvalLoadingState,
     handleRejectTool,
-    onRejectionComplete: () => setStickyPendingApproval(null),
+    onRejectionComplete: clearStickyApproval,
   });
 
   const requestToolRejection = useCallback(
@@ -1611,28 +3427,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     return unsubscribe;
   }, [sessionId, agentId, effectivePendingApproval, handleApproveTool, requestToolRejection]);
-
-  useEffect(() => {
-    if (!effectivePendingApprovalId) {
-      if (dismissedApprovalId !== null) {
-        setDismissedApprovalId(null);
-      }
-      if (showAvatarApprovalDialog) {
-        setShowAvatarApprovalDialog(false);
-      }
-      return;
-    }
-    if (dismissedApprovalId && dismissedApprovalId !== effectivePendingApprovalId) {
-      setDismissedApprovalId(null);
-    }
-  }, [dismissedApprovalId, effectivePendingApprovalId, showAvatarApprovalDialog]);
-
-  const timelineStreamResolver = useMemo(() => {
-    if (!sessionIdForStreams) {
-      return null;
-    }
-    return (streamId: string) => getStreamFromStore(sessionIdForStreams, streamId);
-  }, [getStreamFromStore, sessionIdForStreams]);
 
   const toolSummary = useToolSummary({
     executions: currentSession?.toolExecutions ?? [],
@@ -2570,7 +4364,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setVoiceError,
     setWakeWordListening,
     setLoading: setVoiceLoading,
-    setStreamingOutput,
+    setStreamingOutput: setVoiceStoreStreamingOutput,
+    setTextTimelineStreaming,
+    setTextTimelineExamplePhrases,
+    setTextTimelinePendingApprovalOverride,
+    setTextTimelineHistoryState,
     setPendingApproval,
     clearSession: clearVoiceSession,
     setUIConfig,
@@ -2657,8 +4455,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Sync streaming output
   useEffect(() => {
     if (!voiceStoreSessionId) return;
-    setStreamingOutput(voiceStoreSessionId, streamingOutput || null);
-  }, [voiceStoreSessionId, streamingOutput, setStreamingOutput]);
+    setVoiceStoreStreamingOutput(voiceStoreSessionId, streamingOutput || null);
+  }, [voiceStoreSessionId, streamingOutput, setVoiceStoreStreamingOutput]);
 
   // NOTE: Session metadata sync (agentId, agentName) is done later in the file
   // after resolvedAgentName is declared (around line 2870)
@@ -2772,6 +4570,47 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const timelineStreamingTextIsSyntheticFiller =
     rawTimelineStreamingTextIsSyntheticFiller && !hasAssistantMessageInTimeline;
 
+  useEffect(() => {
+    if (!voiceStoreSessionId) return;
+    setTextTimelineStreaming(
+      voiceStoreSessionId,
+      timelineStreamingText || null,
+      timelineStreamingTextIsSyntheticFiller
+    );
+  }, [
+    voiceStoreSessionId,
+    timelineStreamingText,
+    timelineStreamingTextIsSyntheticFiller,
+    setTextTimelineStreaming,
+  ]);
+  useEffect(() => {
+    if (!voiceStoreSessionId) return;
+    const sanitizedExamplePhrases = examplePhrases
+      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+      .filter((phrase): phrase is string => phrase.length > 0);
+    setTextTimelineExamplePhrases(voiceStoreSessionId, sanitizedExamplePhrases);
+  }, [voiceStoreSessionId, examplePhrases, setTextTimelineExamplePhrases]);
+  useEffect(() => {
+    if (!voiceStoreSessionId) return;
+    setTextTimelinePendingApprovalOverride(voiceStoreSessionId, visiblePendingApproval ?? null);
+  }, [
+    voiceStoreSessionId,
+    visiblePendingApproval,
+    setTextTimelinePendingApprovalOverride,
+  ]);
+  useEffect(() => {
+    if (!voiceStoreSessionId) return;
+    setTextTimelineHistoryState(voiceStoreSessionId, {
+      hasOlderHistory,
+      loadingOlderHistory,
+    });
+  }, [
+    voiceStoreSessionId,
+    hasOlderHistory,
+    loadingOlderHistory,
+    setTextTimelineHistoryState,
+  ]);
+
   // Keep all voiceSessionStore reads/writes on the same stable key so mic toggles
   // don't dead-end when session identifiers are still transitioning (e.g. hidden/prewarm).
   const voiceSessionId = voiceStoreSessionId;
@@ -2818,6 +4657,47 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dictationCommand = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.dictationCommand ?? null
   );
+  const textTimelineLoadOlderHistoryRequestNonce = useVoiceSessionStore(
+    state => state.sessions[voiceSessionKey]?.textTimelineLoadOlderHistoryRequestNonce ?? 0
+  );
+  const textTimelineAssistantDialogOpenRequestNonce = useVoiceSessionStore(
+    state => state.sessions[voiceSessionKey]?.textTimelineAssistantDialogOpenRequestNonce ?? 0
+  );
+  const textTimelineTodoDialogOpenRequestNonce = useVoiceSessionStore(
+    state => state.sessions[voiceSessionKey]?.textTimelineTodoDialogOpenRequestNonce ?? 0
+  );
+  const lastHandledLoadOlderHistoryRequestRef = useRef(0);
+  useEffect(() => {
+    if (!voiceSessionId) {
+      lastHandledLoadOlderHistoryRequestRef.current = 0;
+      return;
+    }
+    if (
+      textTimelineLoadOlderHistoryRequestNonce <=
+      lastHandledLoadOlderHistoryRequestRef.current
+    ) {
+      return;
+    }
+    lastHandledLoadOlderHistoryRequestRef.current = textTimelineLoadOlderHistoryRequestNonce;
+    void loadOlderHistory();
+  }, [voiceSessionId, textTimelineLoadOlderHistoryRequestNonce, loadOlderHistory]);
+  const lastHandledAssistantDialogOpenRequestRef = useRef(0);
+  useEffect(() => {
+    if (!voiceSessionId) {
+      lastHandledAssistantDialogOpenRequestRef.current = 0;
+      return;
+    }
+    if (
+      textTimelineAssistantDialogOpenRequestNonce <=
+      lastHandledAssistantDialogOpenRequestRef.current
+    ) {
+      return;
+    }
+    lastHandledAssistantDialogOpenRequestRef.current =
+      textTimelineAssistantDialogOpenRequestNonce;
+    void reconnectSession();
+  }, [voiceSessionId, textTimelineAssistantDialogOpenRequestNonce, reconnectSession]);
+  const lastHandledTodoDialogOpenRequestRef = useRef(0);
   const pendingVoiceDialogRef = useRef<{
     text: string;
     kind: SessionConversation['sessionContext']['lastDialogKind'];
@@ -2970,7 +4850,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       args: setVoiceModeArgs,
       agentId: 'root-agent',
       x_aglit_ai_tool_reason: 'UI: Update voice mode',
-    }).catch(error => {
+    }).catch((error: unknown) => {
       console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
     });
   }, [isVoiceMode, agentId, currentSession?.id, sessionId]);
@@ -3379,13 +5259,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Note: collapsedMessages, expandedTools, expandedArgs state moved to
   // useTextChatTimelineController hook inside TextChatTimeline
 
-  // Clear avatar approval dialog when exiting avatar mode
-  useEffect(() => {
-    if (!isVoiceMode && showAvatarApprovalDialog) {
-      setShowAvatarApprovalDialog(false);
-    }
-  }, [isVoiceMode, showAvatarApprovalDialog]);
-
   const autoSpeakStartRef = useRef(false);
 
   // Live stream UI state (active streams, handlers)
@@ -3424,9 +5297,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Ref for tracking last persisted layout (used below for layout persistence effect)
 
   const [todoDialogSignal, setTodoDialogSignal] = useState(0);
-  const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(
-    null
-  );
   const [isAssistantReasoningOpen, setIsAssistantReasoningOpen] = useState(false);
   const [isMemoryDialogOpen, setIsMemoryDialogOpen] = useState(false);
   const overlayAgentMenuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -4118,36 +5988,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!effectivePendingApproval) {
       return;
     }
-    setDismissedApprovalId(null);
+    clearDismissedApproval();
     setShowAvatarApprovalDialog(true);
-  }, [effectivePendingApproval]);
+  }, [clearDismissedApproval, effectivePendingApproval, setShowAvatarApprovalDialog]);
 
   // Called when avatar finishes walking in and is ready for intro phrase
-  // The intro phrase selection and TTS is now handled inside VoiceChatContainer
-  const avatarApprovalLoadingState = useMemo(() => {
-    const pendingId = effectivePendingApproval?.id ?? null;
-    if (!pendingId) {
-      return { isApproving: false, isRejecting: false };
-    }
-    return {
-      isApproving: approvingToolId === pendingId,
-      isRejecting: rejectingToolId === pendingId,
-    };
-  }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
-
-  // Sync approval loading state to voiceSessionStore
-  // (Placed here because it depends on avatarApprovalLoadingState declared above)
+  // The intro phrase selection and TTS is now handled inside VoiceChatContainer.
+  // Sync approval loading state to voiceSessionStore.
   useEffect(() => {
     if (!sessionIdForStreams) return;
     setApprovalLoading(
       sessionIdForStreams,
-      avatarApprovalLoadingState.isApproving,
-      avatarApprovalLoadingState.isRejecting
+      approvalLoadingState.isApproving,
+      approvalLoadingState.isRejecting
     );
   }, [
     sessionIdForStreams,
-    avatarApprovalLoadingState.isApproving,
-    avatarApprovalLoadingState.isRejecting,
+    approvalLoadingState.isApproving,
+    approvalLoadingState.isRejecting,
     setApprovalLoading,
   ]);
 
@@ -4317,19 +6175,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isAssistantReasoningOpen, isVoiceMode]);
 
-  // Callback for viewing tool execution dialog from todo Done pill
-  const handleViewToolExecution = useCallback(
-    (executionId: string) => {
-      const execution = currentSession?.toolExecutions?.find(e => e.id === executionId);
-      if (execution) {
-        setTodoSelectedExecution(execution);
-      } else {
-        console.warn('[ChatDialog] No execution found for id:', executionId);
-      }
-    },
-    [currentSession?.toolExecutions]
-  );
-
   const setCloseResourcesLoading = useCallback(
     (loading: boolean) => {
       if (!settingsSessionId) return;
@@ -4439,8 +6284,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       },
       onClearPendingApproval: () => {
         setPendingToolApproval(null);
-        setStickyPendingApproval(null);
-        setDismissedApprovalId(null);
+        clearStickyApproval();
+        clearDismissedApproval();
       },
       onApprovalResolved: (toolExecutionId, options) => {
         acknowledgeApprovalResolution(toolExecutionId, {
@@ -4595,7 +6440,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Reject first, then continue with the typed message as a normal user follow-up.
       const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
       if (rejected) {
-        setStickyPendingApproval(null);
+        clearStickyApproval();
         setSuppressedPendingApprovalId(prev =>
           prev === pendingApproval.id ? prev : pendingApproval.id
         );
@@ -4853,7 +6698,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleQueuePendingMessage,
     isChatActive,
     isConnectionDegraded,
-    setStickyPendingApproval,
+    clearStickyApproval,
     setSuppressedPendingApprovalId,
     lastUserMessageTimerRef,
     storeSetLastUserMessage,
@@ -4879,6 +6724,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void refreshQueuedMessages();
     setTodoDialogSignal(prev => prev + 1);
   }, [refreshQueuedMessages, trackChatInteraction]);
+  useEffect(() => {
+    if (!voiceSessionId) {
+      lastHandledTodoDialogOpenRequestRef.current = 0;
+      return;
+    }
+    if (
+      textTimelineTodoDialogOpenRequestNonce <=
+      lastHandledTodoDialogOpenRequestRef.current
+    ) {
+      return;
+    }
+    lastHandledTodoDialogOpenRequestRef.current = textTimelineTodoDialogOpenRequestNonce;
+    handleOpenTodoDialog();
+  }, [voiceSessionId, textTimelineTodoDialogOpenRequestNonce, handleOpenTodoDialog]);
 
   const queueDisabled = queueing || message.trim().length === 0;
 
@@ -5384,9 +7243,100 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const [computerDialogOpen, setComputerDialogOpen] = useState(false);
   const [terminalDialogOpen, setTerminalDialogOpen] = useState(false);
+  const [startingPublicDesktopStream, setStartingPublicDesktopStream] = useState(false);
+  const [publicDesktopStreamError, setPublicDesktopStreamError] = useState<string | null>(null);
+  const publicDesktopAutostartSessionRef = useRef<string | null>(null);
 
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const startDesktopStream = useCallback(
+    async ({
+      targetSessionId,
+      reason,
+      announceErrors = true,
+    }: {
+      targetSessionId: string;
+      reason: string;
+      announceErrors?: boolean;
+    }): Promise<boolean> => {
+      if (!allowSessionActions) {
+        const message = t('chat.desktopMirroring.desktopAccessUnavailable');
+        if (isPublicLayout) {
+          setPublicDesktopStreamError(message);
+        }
+        if (announceErrors) {
+          showInfo(message);
+        }
+        return false;
+      }
+
+      if (isPublicLayout) {
+        setStartingPublicDesktopStream(true);
+        setPublicDesktopStreamError(null);
+        requestWebRtcRetryForStream(
+          getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')
+        );
+      }
+
+      try {
+        const result = await executeTool({
+          toolName: 'p1_desktop',
+          args: {
+            action: 'view',
+            appId: 'desktop',
+            display: 1,
+            visionMode: 'skip',
+            fast: true,
+            ...(isPublicLayout ? { streamTransport: 'webrtc' } : {}),
+          },
+          agentId: agentId ?? undefined,
+          sessionId: targetSessionId,
+          x_aglit_ai_tool_reason: reason,
+          userInitiated: true,
+        });
+
+        if (!result.success) {
+          const message = result.error || t('chat.desktopMirroring.unableStartDesktopStream');
+          if (isPublicLayout) {
+            setPublicDesktopStreamError(message);
+          }
+          if (announceErrors) {
+            showInfo(message);
+          }
+          return false;
+        }
+
+        if (isPublicLayout) {
+          setPublicDesktopStreamError(null);
+        }
+        return true;
+      } catch (error) {
+        console.warn('[ChatDialog] Failed to start desktop stream:', error);
+        const message = t('chat.desktopMirroring.unableStartDesktopStreamAskAgent');
+        if (isPublicLayout) {
+          setPublicDesktopStreamError(message);
+        }
+        if (announceErrors) {
+          showInfo(message);
+        }
+        return false;
+      } finally {
+        if (isPublicLayout) {
+          setStartingPublicDesktopStream(false);
+        }
+      }
+    },
+    [
+      agentId,
+      allowSessionActions,
+      desktopStream?.streamId,
+      executeTool,
+      isPublicLayout,
+      showInfo,
+      t,
+    ]
+  );
 
   useEffect(() => {
     if (!pendingDesktopOpenRef.current) return;
@@ -5420,6 +7370,46 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isPublicLayout) {
+      return;
+    }
+    const targetSessionId =
+      resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId) ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+    if (desktopStream?.streamId) {
+      if (!activeStreamId) {
+        setActiveStreamId(desktopStream.streamId);
+      }
+      publicDesktopAutostartSessionRef.current = targetSessionId;
+      return;
+    }
+    if (startingPublicDesktopStream) {
+      return;
+    }
+    if (publicDesktopAutostartSessionRef.current === targetSessionId) {
+      return;
+    }
+    publicDesktopAutostartSessionRef.current = targetSessionId;
+    void startDesktopStream({
+      targetSessionId,
+      reason: 'UI: Auto-start remote workspace desktop stream',
+      announceErrors: false,
+    });
+  }, [
+    activeStreamId,
+    desktopStream?.streamId,
+    isPublicLayout,
+    sessionForTimeline.id,
+    sessionId,
+    sessionIdForStreams,
+    setActiveStreamId,
+    startDesktopStream,
+    startingPublicDesktopStream,
+  ]);
+
   const handleOpenComputer = useCallback(async () => {
     const ensuredSessionId =
       resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId) ??
@@ -5429,18 +7419,36 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showInfo(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
       return;
     }
-    setComputerDialogOpen(true);
+
     if (isPublicLayout) {
-      setActiveStreamId(null);
-      requestWebRtcRetryForStream(
-        getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')
-      );
+      if (desktopStream?.streamId) {
+        openLiveStreamWithTracking(
+          desktopStream.sessionId ?? targetSessionId,
+          desktopStream.streamId,
+          'computer_button'
+        );
+        setPublicDesktopStreamError(null);
+        return;
+      }
+
+      publicDesktopAutostartSessionRef.current = targetSessionId;
+      await startDesktopStream({
+        targetSessionId,
+        reason: 'UI: Open computer stream',
+        announceErrors: true,
+      });
+      return;
     }
-    if (desktopStream && !isPublicLayout) return;
+
+    setComputerDialogOpen(true);
+    if (desktopStream) {
+      return;
+    }
     if (!allowSessionActions) {
       showInfo(t('chat.desktopMirroring.desktopAccessUnavailable'));
       return;
     }
+
     pendingDesktopOpenRef.current = true;
     if (pendingDesktopTimeoutRef.current) {
       clearTimeout(pendingDesktopTimeoutRef.current);
@@ -5450,52 +7458,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       pendingDesktopOpenRef.current = false;
       showInfo(t('chat.desktopMirroring.desktopStreamDidNotStart'));
     }, 7000);
-    try {
-      const result = await executeTool({
-        toolName: 'p1_desktop',
-        args: {
-          action: 'view',
-          appId: 'desktop',
-          display: 1,
-          visionMode: 'skip',
-          fast: true,
-          ...(isPublicLayout ? { streamTransport: 'webrtc' } : {}),
-        },
-        agentId: agentId ?? undefined,
-        sessionId: targetSessionId,
-        x_aglit_ai_tool_reason: 'UI: Open computer stream',
-        userInitiated: true,
-      });
-      if (!result.success) {
-        pendingDesktopOpenRef.current = false;
-        if (pendingDesktopTimeoutRef.current) {
-          clearTimeout(pendingDesktopTimeoutRef.current);
-          pendingDesktopTimeoutRef.current = null;
-        }
-        showInfo(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));
-      }
-    } catch (error) {
+    const started = await startDesktopStream({
+      targetSessionId,
+      reason: 'UI: Open computer stream',
+      announceErrors: true,
+    });
+    if (!started) {
       pendingDesktopOpenRef.current = false;
       if (pendingDesktopTimeoutRef.current) {
         clearTimeout(pendingDesktopTimeoutRef.current);
         pendingDesktopTimeoutRef.current = null;
       }
-      console.warn('[ChatDialog] Failed to start desktop stream:', error);
-      showInfo(t('chat.desktopMirroring.unableStartDesktopStreamAskAgent'));
     }
   }, [
-    agentId,
     allowSessionActions,
     desktopStream,
     ensureSessionForVoice,
-    executeTool,
     openLiveStreamWithTracking,
     sessionForTimeline.id,
     sessionId,
     sessionIdForStreams,
+    startDesktopStream,
     showInfo,
     isPublicLayout,
-    setActiveStreamId,
+    setPublicDesktopStreamError,
     t,
   ]);
 
@@ -6207,52 +8193,47 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [windowed]
   );
 
-  const mainPanel = (
-    <div className={`${mainPanelClasses} relative overflow-hidden`}>
-      {!hideHeader ? (
-        <DesktopChatHeader
-          agent={agent}
-          agentId={agentId}
-          allowSessionActions={allowSessionActions}
-          metadataTooltip={metadataTooltip}
-          variant={windowed ? 'windowed' : headerVariant}
-          onBack={!windowed && isPublicLayout ? (onBack ?? undefined) : undefined}
-          chatTitle={sessionTitle}
-          chatSubtitle={headerSubtitle}
-          onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
-          onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
-          autopilotEnabled={autoApproveTools}
-          onAutopilotToggle={value => {
-            void handleAutoApproveToggle(value, 'header');
-          }}
-          loadPublishAgent={loadPublishAgent}
-          docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
-          sessionId={effectiveSessionId}
-          onOpenSettings={handleOpenSettings}
-          onReportIssue={handleReportIssue}
-          onOpenComputer={isPublicLayout ? handleOpenComputer : undefined}
-          computerDisabled={!desktopStream && !allowSessionActions}
-          onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
-          terminalDisabled={!allowSessionActions}
-        />
-      ) : null}
+  const publicSelectedVisualStream = useMemo(() => {
+    const localSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? null;
+    const findVisualStreamById = (streamId: string): LiveStream | null => {
+      const match = orderedStreams.find(stream => {
+        if (stream.streamId !== streamId) {
+          return false;
+        }
+        if (localSessionId && stream.sessionId && stream.sessionId !== localSessionId) {
+          return false;
+        }
+        return true;
+      });
+      if (!match || isTerminalStream(match) || isFileStream(match)) {
+        return null;
+      }
+      return getVisualFrames(match).length > 0 ? match : null;
+    };
 
-      {isPublicLayout && errorBanner ? (
-        <div className="px-3 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
-            <div className="flex-1 text-left">{errorBanner}</div>
-            <button
-              type="button"
-              onClick={() => clearErrorBanner()}
-              className="inline-flex items-center justify-center rounded-full border border-transparent bg-transparent px-2 py-1 text-xs text-amber-100/70 hover:text-amber-50"
-              aria-label="Dismiss banner"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      ) : null}
+    if (activeStreamId) {
+      const activeVisualStream = findVisualStreamById(activeStreamId);
+      if (activeVisualStream) {
+        return activeVisualStream;
+      }
+    }
 
+    if (desktopStream && getVisualFrames(desktopStream).length > 0) {
+      return desktopStream;
+    }
+
+    return visualStreams[0] ?? null;
+  }, [
+    activeStreamId,
+    desktopStream,
+    orderedStreams,
+    sessionForTimeline.id,
+    sessionIdForStreams,
+    visualStreams,
+  ]);
+
+  const chatPaneContent = (
+    <>
       <div className="relative flex flex-1 min-h-0 flex-col">
         {/* Collapsed stream previews - voice mode: float on top right; chat mode: push content down */}
         {orderedStreams.length > 0 ? (
@@ -6373,18 +8354,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     <TextChatTimeline
                       sessionId={sessionIdForStreams ?? sessionForTimeline.id}
                       agentId={agentId}
-                      sessionProp={sessionForTimeline}
-                      agentOverride={agent}
-                      filteredExamplePhrases={examplePhrases}
-                      formatTimestamp={formatTimestamp}
-                      onApproveTool={toolId => handleApproveTool(toolId)}
-                      onRejectTool={toolId => requestToolRejection(toolId)}
-                      onLiveStreamPreviewOpen={handleReasoningStreamPreview}
-                      streamingText={timelineStreamingText}
-                      isStreamingTextSyntheticFiller={timelineStreamingTextIsSyntheticFiller}
-                      pendingToolApprovalOverride={visiblePendingApproval}
-                      isRequestInFlight={loading}
-                      isChatActiveOverride={isChatActive}
                       showHiddenMessages={showHiddenMessages}
                       userMessageSentCounter={userMessageSentCounter}
                       onExamplePhraseSelect={onExamplePhraseSelect}
@@ -6392,19 +8361,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       exampleCarouselVariant={exampleCarouselVariant}
                       isDialogOpen={isOpen}
                       isSessionHydrating={hydratingSession}
-                      hasOlderHistory={hasOlderHistory}
-                      loadingOlderHistory={loadingOlderHistory}
-                      onLoadOlderHistory={loadOlderHistory}
                       hidePrewarmGreeting={hidePrewarmGreeting}
                       onOpenApprovalDialog={
                         visiblePendingApproval?.status === 'pending'
                           ? handleAvatarViewApprovalDetails
                           : undefined
                       }
-                      onAssistantDialogOpen={
-                        sessionIdForStreams ? () => void reconnectSession() : undefined
-                      }
-                      onOpenTodoDialog={handleOpenTodoDialog}
                       compactSizing={useUniversalWindowedSizing}
                       analyticsContext={{
                         chatSurface: analyticsSurface,
@@ -6425,23 +8387,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   // Primary identifiers - component fetches data from stores
                   sessionId={sessionIdForStreams ?? sessionForTimeline.id}
                   agentId={agentId}
-                  // Optional session override for managed session state
-                  sessionProp={sessionForTimeline}
-                  // Agent override for remote chat where agent is not in store
-                  agentOverride={agent}
-                  filteredExamplePhrases={examplePhrases}
-                  // Formatting utility
-                  formatTimestamp={formatTimestamp}
-                  // Action callbacks (require parent context)
-                  onApproveTool={toolId => handleApproveTool(toolId)}
-                  onRejectTool={toolId => requestToolRejection(toolId)}
-                  onLiveStreamPreviewOpen={handleReasoningStreamPreview}
-                  // Optional UI props
-                  streamingText={timelineStreamingText}
-                  isStreamingTextSyntheticFiller={timelineStreamingTextIsSyntheticFiller}
-                  pendingToolApprovalOverride={visiblePendingApproval}
-                  isRequestInFlight={loading}
-                  isChatActiveOverride={isChatActive}
                   showHiddenMessages={showHiddenMessages}
                   userMessageSentCounter={userMessageSentCounter}
                   // Optional callbacks and dialog state
@@ -6450,19 +8395,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   exampleCarouselVariant={exampleCarouselVariant}
                   isDialogOpen={isOpen}
                   isSessionHydrating={hydratingSession}
-                  hasOlderHistory={hasOlderHistory}
-                  loadingOlderHistory={loadingOlderHistory}
-                  onLoadOlderHistory={loadOlderHistory}
                   hidePrewarmGreeting={hidePrewarmGreeting}
                   onOpenApprovalDialog={
                     visiblePendingApproval?.status === 'pending'
                       ? handleAvatarViewApprovalDetails
                       : undefined
                   }
-                  onAssistantDialogOpen={
-                    sessionIdForStreams ? () => void reconnectSession() : undefined
-                  }
-                  onOpenTodoDialog={handleOpenTodoDialog}
                   compactSizing={useUniversalWindowedSizing}
                   analyticsContext={{
                     chatSurface: analyticsSurface,
@@ -6516,18 +8454,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             queuedPendingCount,
             queueDialogSignal: todoDialogSignal,
             dialogProps: {
-              toolExecutions: currentSession?.toolExecutions,
-              liveStreams,
-              resolveStreamById: timelineStreamResolver ?? undefined,
               sessionId: sessionIdForStreams,
-              onViewStream: handleReasoningStreamPreview,
-              onViewToolExecution: executionId => {
-                trackChatInteraction('chat_tool_execution_viewed', {
-                  execution_id: executionId,
-                  source: 'todo_dialog',
-                });
-                handleViewToolExecution(executionId);
-              },
               onCancelTodo: handleTrackedCancelTodo,
               onMarkTodoDone: handleTrackedMarkTodoDone,
               onAddTodo: handleTrackedAddTodo,
@@ -6535,6 +8462,114 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }}
         />
       </footer>
+    </>
+  );
+
+  const publicStreamPane = (
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+      {publicSelectedVisualStream ? (
+        <LiveStreamWindow
+          event={publicSelectedVisualStream}
+          attachmentSessionId={attachmentSessionId ?? undefined}
+          variant="full"
+          showControls={true}
+          className="h-full w-full max-h-none rounded-none border-0 shadow-none"
+          onOpenStream={openLiveStreamWithTracking}
+          availableVisualStreams={visualStreams}
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center bg-slate-950 px-6 text-slate-200">
+          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+            <Loader2
+              className={`h-8 w-8 text-slate-300 ${startingPublicDesktopStream ? 'animate-spin' : ''}`}
+            />
+            <div className="text-sm font-medium">
+              {startingPublicDesktopStream
+                ? t('chat.desktopMirroring.startingDesktopStreamEllipsis')
+                : t('chat.desktopMirroring.waitingForDesktopStream')}
+            </div>
+            <div className="text-xs text-slate-400">
+              {publicDesktopStreamError || t('chat.desktopMirroring.hostCaptureHint')}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void handleOpenComputer();
+              }}
+              disabled={startingPublicDesktopStream || !allowSessionActions}
+              className="mt-1 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-800 disabled:opacity-60"
+            >
+              {startingPublicDesktopStream
+                ? t('chat.desktopMirroring.startingButton')
+                : t('chat.desktopMirroring.retryStart')}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const mainPanel = (
+    <div className={`${mainPanelClasses} relative overflow-hidden`}>
+      {!hideHeader ? (
+        <DesktopChatHeader
+          agent={agent}
+          agentId={agentId}
+          allowSessionActions={allowSessionActions}
+          metadataTooltip={metadataTooltip}
+          variant={windowed ? 'windowed' : headerVariant}
+          onBack={!windowed && isPublicLayout ? (onBack ?? undefined) : undefined}
+          chatTitle={sessionTitle}
+          chatSubtitle={headerSubtitle}
+          onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
+          onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
+          autopilotEnabled={autoApproveTools}
+          onAutopilotToggle={value => {
+            void handleAutoApproveToggle(value, 'header');
+          }}
+          loadPublishAgent={loadPublishAgent}
+          docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
+          sessionId={effectiveSessionId}
+          onOpenSettings={handleOpenSettings}
+          onReportIssue={handleReportIssue}
+          onOpenComputer={isPublicLayout ? handleOpenComputer : undefined}
+          computerDisabled={!desktopStream && !allowSessionActions}
+          onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
+          terminalDisabled={!allowSessionActions}
+        />
+      ) : null}
+
+      {isPublicLayout && errorBanner ? (
+        <div className="px-3 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
+            <div className="flex-1 text-left">{errorBanner}</div>
+            <button
+              type="button"
+              onClick={() => clearErrorBanner()}
+              className="inline-flex items-center justify-center rounded-full border border-transparent bg-transparent px-2 py-1 text-xs text-amber-100/70 hover:text-amber-50"
+              aria-label="Dismiss banner"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {isPublicLayout ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
+          <section className="flex min-h-0 min-w-0 flex-1 border-b border-slate-800/70 bg-slate-950 md:basis-3/4 md:border-b-0 md:border-r">
+            {publicStreamPane}
+          </section>
+          <aside
+            className="flex min-h-0 w-full flex-col overflow-hidden bg-slate-950/95 md:basis-1/4 md:flex-none"
+            style={{ minWidth: `${PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX}px` }}
+          >
+            {chatPaneContent}
+          </aside>
+        </div>
+      ) : (
+        chatPaneContent
+      )}
     </div>
   );
 
@@ -6802,17 +8837,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const approvalRequestText = resolvePendingApprovalRequest(effectivePendingApproval);
 
-  const approvalLoadingState = useMemo(() => {
-    const pendingId = effectivePendingApproval?.id ?? null;
-    if (!pendingId) {
-      return { isApproving: false, isRejecting: false };
-    }
-    return {
-      isApproving: approvingToolId === pendingId,
-      isRejecting: rejectingToolId === pendingId,
-    };
-  }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
-
   const handleCloseApprovalDialog = useCallback(() => {
     if (effectivePendingApproval) {
       trackChatInteraction('chat_tool_approval_dismissed', {
@@ -6823,12 +8847,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           undefined,
       });
     }
-    if (effectivePendingApprovalId) {
-      setDismissedApprovalId(effectivePendingApprovalId);
-    }
-    setStickyPendingApproval(null);
+    dismissApproval();
+    clearStickyApproval();
     setShowAvatarApprovalDialog(false);
-  }, [effectivePendingApproval, effectivePendingApprovalId, trackChatInteraction]);
+  }, [
+    clearStickyApproval,
+    dismissApproval,
+    effectivePendingApproval,
+    setShowAvatarApprovalDialog,
+    trackChatInteraction,
+  ]);
 
   // Build mock execution for approval dialog
   const approvalMockExecution = useMemo<ToolExecutionRecord | null>(() => {
@@ -6920,8 +8948,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               }
             : null
         }
-        liveStreams={liveStreams}
-        resolveStreamById={timelineStreamResolver ?? undefined}
+        sessionId={sessionIdForStreams}
         onApprove={() => {
           if (effectivePendingApproval) {
             // Capture the approval ID before closing
@@ -6995,8 +9022,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         messages={assistantReasoningMessages}
         fallbackToolExecutions={sessionForTimeline?.toolExecutions ?? []}
         formatTimestamp={formatTimestamp}
-        liveStreams={liveStreams}
-        resolveStreamById={timelineStreamResolver ?? undefined}
+        sessionId={sessionIdForStreams}
         onStreamPreviewClick={handleReasoningStreamPreview}
         onToolClick={setReasoningSelectedTool}
         compact={useUniversalWindowedSizing}
@@ -7012,87 +9038,58 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <ToolDetailDialog
       execution={reasoningSelectedTool}
       onClose={() => setReasoningSelectedTool(null)}
-      liveStreams={liveStreams}
-      resolveStreamById={timelineStreamResolver ?? undefined}
+      sessionId={sessionIdForStreams}
     />
   ) : null;
 
-  const providerQuotaDialogElement = providerQuotaDialog ? (
-    <ProviderQuotaDialog
-      isOpen={providerQuotaDialogOpen}
-      provider={providerQuotaDialog.provider}
-      providerLabel={providerQuotaDialog.providerLabel}
-      message={providerQuotaDialog.message}
-      kind={providerQuotaDialog.kind}
-      onClose={dismissProviderQuotaDialog}
-      onUpgrade={providerUpgradeUrl ? handleProviderUpgrade : undefined}
-      onSwapProviderOrAccount={
-        providerQuotaDialog.provider ? handleProviderSwapProviderOrAccount : handleProviderSwitch
-      }
-    />
-  ) : null;
-
-  const providerReloginDialogElement = providerAuthDialog ? (
-    <ProviderReloginDialog
-      isOpen={true}
-      provider={providerAuthDialog.provider}
-      mode={providerAuthDialog.mode}
-      onAuthenticated={handleProviderAuthComplete}
-      onClose={() => {
-        setProviderAuthDialog(null);
-        setPendingProviderRetry(null);
-      }}
-    />
-  ) : null;
+  const providerDialogs = (
+    <>
+      {providerQuotaDialog ? (
+        <ProviderQuotaDialog
+          isOpen={providerQuotaDialogOpen}
+          provider={providerQuotaDialog.provider}
+          providerLabel={providerQuotaDialog.providerLabel}
+          message={providerQuotaDialog.message}
+          kind={providerQuotaDialog.kind}
+          onClose={dismissProviderQuotaDialog}
+          onUpgrade={providerUpgradeUrl ? handleProviderUpgrade : undefined}
+          onSwapProviderOrAccount={
+            providerQuotaDialog.provider ? handleProviderSwapProviderOrAccount : handleProviderSwitch
+          }
+        />
+      ) : null}
+      {providerAuthDialog ? (
+        <ProviderReloginDialog
+          isOpen={true}
+          provider={providerAuthDialog.provider}
+          mode={providerAuthDialog.mode}
+          onAuthenticated={handleProviderAuthComplete}
+          onClose={() => {
+            setProviderAuthDialog(null);
+            setPendingProviderRetry(null);
+          }}
+        />
+      ) : null}
+    </>
+  );
   const autopilotConfirmBullets = [
     t('chat.autopilotDialog.bullet1'),
     t('chat.autopilotDialog.bullet2'),
     t('chat.autopilotDialog.bullet3'),
   ].map(bullet => bullet.replace(/^\s*•\s*/u, ''));
-  const autopilotConfirmDialog = autopilotConfirmOpen
-    ? ReactDOM.createPortal(
-        <div className="fixed inset-0 z-[100016]">
-          <button
-            type="button"
-            className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
-            aria-label={t('dialogs.closeDialog')}
-            onClick={() => handleAutopilotConfirmClose(false)}
-          />
-          <div className="relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8 pointer-events-none">
-            <div className="pointer-events-auto">
-              <AnchoredDialog
-                isOpen={true}
-                onClose={() => handleAutopilotConfirmClose(false)}
-                title={t('chat.autopilotDialog.title')}
-                description={t('chat.autopilotDialog.description')}
-                widthClassName="w-[min(92vw,20rem)]"
-                compact={true}
-                primaryAction={{
-                  label: t('chat.autopilotDialog.confirmEnable'),
-                  onClick: () => handleAutopilotConfirmClose(true),
-                }}
-                secondaryAction={{
-                  label: t('common.action.cancel'),
-                  onClick: () => handleAutopilotConfirmClose(false),
-                }}
-              >
-                <div className="space-y-3 text-[11px] text-slate-200">
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
-                    {t('chat.autopilotDialog.warning')}
-                  </div>
-                  <ul className="list-disc space-y-1 pl-4 text-[11px] text-slate-300">
-                    {autopilotConfirmBullets.map((bullet, index) => (
-                      <li key={`${index}-${bullet}`}>{bullet}</li>
-                    ))}
-                  </ul>
-                </div>
-              </AnchoredDialog>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )
-    : null;
+  const autopilotConfirmDialog = (
+    <ChatAutopilotConfirmDialog
+      isOpen={autopilotConfirmOpen}
+      closeAriaLabel={t('dialogs.closeDialog')}
+      title={t('chat.autopilotDialog.title')}
+      description={t('chat.autopilotDialog.description')}
+      warning={t('chat.autopilotDialog.warning')}
+      bullets={autopilotConfirmBullets}
+      confirmLabel={t('chat.autopilotDialog.confirmEnable')}
+      cancelLabel={t('common.action.cancel')}
+      onResolve={handleAutopilotConfirmClose}
+    />
+  );
 
   // Expanded stream dialog - shows when a collapsed preview is clicked
   const activeStream = useMemo(() => {
@@ -7217,7 +9214,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
   ]);
   const expandedStreamDialog =
-    activeStream && !(isPublicLayout && computerDialogOpen) ? (
+    !isPublicLayout && activeStream ? (
       <DesktopMirroringDialog
         isOpen={true}
         isPublicLayout={isPublicLayout}
@@ -7235,31 +9232,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         useUniversalWindowedSizing={useUniversalWindowedSizing}
       />
     ) : null;
-  const computerStreamDialog =
-    computerDialogOpen && isPublicLayout ? (
-      <DesktopMirroringDialog
-        isOpen={true}
-        isPublicLayout={isPublicLayout}
-        activeStream={desktopStream}
-        visualStreams={visualStreams}
-        attachmentSessionId={attachmentSessionId}
-        targetSessionId={resolveStreamSessionId(
-          sessionIdForStreams,
-          sessionForTimeline.id,
-          sessionId
-        )}
-        agentId={agentId ?? null}
-        allowSessionActions={allowSessionActions}
-        showInfo={showInfo}
-        executeTool={executeTool}
-        ensureSessionId={ensureSessionForVoice}
-        onClose={() => {
-          setComputerDialogOpen(false);
-        }}
-        onOpenStream={openLiveStreamWithTracking}
-        useUniversalWindowedSizing={useUniversalWindowedSizing}
-      />
-    ) : null;
+  const computerStreamDialog = null;
   const terminalStreamDialog =
     terminalDialogOpen && isPublicLayout ? (
       <TerminalMirroringDialog
@@ -7346,24 +9319,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {approvalDialogReminder}
           {assistantReasoningDialog}
           {reasoningToolDialog}
-          {providerQuotaDialogElement}
-          {providerReloginDialogElement}
+          {providerDialogs}
           {autopilotConfirmDialog}
           {settingsDialogPortal}
           {computerStreamDialog}
           {terminalStreamDialog}
-          {/* Tool execution dialog from todo Done pill */}
-          {todoSelectedExecution && (
-            <ToolDetailDialog
-              execution={todoSelectedExecution}
-              onClose={() => {
-                setTodoSelectedExecution(null);
-              }}
-              liveStreams={liveStreams}
-              resolveStreamById={timelineStreamResolver ?? undefined}
-              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-            />
-          )}
           {rejectReasonDialog}
           {expandedStreamDialog}
         </>
@@ -7577,8 +9537,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             {approvalDialogReminder}
             {assistantReasoningDialog}
             {reasoningToolDialog}
-            {providerQuotaDialogElement}
-            {providerReloginDialogElement}
+            {providerDialogs}
             {autopilotConfirmDialog}
             {rejectReasonDialog}
             {expandedStreamDialog}
@@ -7633,21 +9592,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {!avatarOverlayActive && approvalDialogReminder}
         {assistantReasoningDialog}
         {reasoningToolDialog}
-        {!avatarOverlayActive && providerQuotaDialogElement}
-        {!avatarOverlayActive && providerReloginDialogElement}
+        {!avatarOverlayActive && providerDialogs}
         {!avatarOverlayActive && autopilotConfirmDialog}
-        {/* Tool execution dialog from todo Done pill */}
-        {todoSelectedExecution && (
-          <ToolDetailDialog
-            execution={todoSelectedExecution}
-            onClose={() => {
-              setTodoSelectedExecution(null);
-            }}
-            liveStreams={liveStreams}
-            resolveStreamById={timelineStreamResolver ?? undefined}
-            resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-          />
-        )}
         {!avatarOverlayActive && rejectReasonDialog}
         {expandedStreamDialog}
       </>

@@ -27,6 +27,7 @@ import {
   type ToolPresentationModel,
   useToolPresentationStore,
 } from '../../stores/toolPresentationStore';
+import { useLiveStreamStore } from '../../stores/liveStreamStore';
 
 interface ToolDetailDialogProps {
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
@@ -52,16 +53,10 @@ interface ToolDetailDialogProps {
   /** Loading states for approval actions */
   isApproving?: boolean;
   isRejecting?: boolean;
-  /** Timestamp formatter */
-  formatTimestamp?: (date: Date) => string;
   /** Function to resolve asset paths to URLs */
   resolveAssetUrl?: (path: string) => string;
-  /** Live streams connected to the session (for annotated previews) */
-  liveStreams?: LiveStream[];
-  /** Lookup helper for on-demand stream resolution */
-  resolveStreamById?: (streamId: string) => LiveStream | null;
-  /** Callback when "View live stream" is clicked - receives streamId and optional frameTimestamp */
-  onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
+  /** Session ID hint for store-backed stream resolution */
+  sessionId?: string | null;
   /** Optional initial tab override for visual previews/tests */
   initialTab?: TabType;
   /** Optional flag to skip deferred formatted tab mounting for static renders */
@@ -71,8 +66,6 @@ interface ToolDetailDialogProps {
 }
 
 type TabType = 'request' | 'response';
-
-const EMPTY_STREAMS: LiveStream[] = [];
 
 const hasNonDevRenderableResultContent = (
   result: unknown,
@@ -165,8 +158,7 @@ function ToolDetailDialogComponent({
   isApproving = false,
   isRejecting = false,
   resolveAssetUrl,
-  liveStreams = EMPTY_STREAMS,
-  resolveStreamById,
+  sessionId = null,
   initialTab = 'request',
   forceFormattedTabsReady = false,
   renderInline = false,
@@ -506,6 +498,53 @@ function ToolDetailDialogComponent({
     ? (proposalReason ?? fallbackToolReason ?? undefined)
     : summaryText;
   const dialogId = pendingApproval?.id ?? execution?.id ?? null;
+  const pendingMetadataRecord =
+    pendingApproval?.tool?.metadata && typeof pendingApproval.tool.metadata === 'object'
+      ? (pendingApproval.tool.metadata as Record<string, unknown>)
+      : null;
+  const derivedSessionId = useMemo(() => {
+    const candidates: Array<unknown> = [
+      sessionId,
+      execution?.sessionId,
+      execution?.metadata?.sessionId,
+      pendingApproval?.sessionId,
+      pendingMetadataRecord?.sessionId,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+    return null;
+  }, [
+    execution?.metadata?.sessionId,
+    execution?.sessionId,
+    pendingApproval?.sessionId,
+    pendingMetadataRecord?.sessionId,
+    sessionId,
+  ]);
+  const effectiveResolveStreamById = useMemo(() => {
+    return (streamId: string): LiveStream | null => {
+      const trimmed = streamId.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const state = useLiveStreamStore.getState();
+      if (derivedSessionId) {
+        const sessionMatch = state.streams[derivedSessionId]?.[trimmed];
+        if (sessionMatch) {
+          return sessionMatch;
+        }
+      }
+      for (const sessionStreams of Object.values(state.streams)) {
+        const match = sessionStreams?.[trimmed];
+        if (match) {
+          return match;
+        }
+      }
+      return null;
+    };
+  }, [derivedSessionId]);
 
   useEscapeToClose(true, onClose, 100015);
 
@@ -764,7 +803,7 @@ function ToolDetailDialogComponent({
                             }
                             streamIcon={streamPreview?.streamIcon ?? undefined}
                             streamId={streamPreview?.streamId}
-                            resolveStreamById={resolveStreamById}
+                            resolveStreamById={effectiveResolveStreamById}
                             resolveAssetUrl={resolveAssetUrl}
                             preferLiveStreamFrames
                             emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
@@ -789,8 +828,7 @@ function ToolDetailDialogComponent({
                           <FormattedToolRequestAndResponse
                             execution={detailExecution}
                             showResponse={false}
-                            liveStreams={liveStreams}
-                            resolveStreamById={resolveStreamById}
+                            sessionId={derivedSessionId}
                             hideStreamPreview
                           />
                         ) : detailHasRenderableRequestContent && detailExecution ? (
@@ -824,7 +862,7 @@ function ToolDetailDialogComponent({
                             }
                             streamIcon={streamPreview?.streamIcon ?? undefined}
                             streamId={streamPreview?.streamId}
-                            resolveStreamById={resolveStreamById}
+                            resolveStreamById={effectiveResolveStreamById}
                             resolveAssetUrl={resolveAssetUrl}
                             preferLiveStreamFrames
                             emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
@@ -849,8 +887,7 @@ function ToolDetailDialogComponent({
                           <FormattedToolRequestAndResponse
                             execution={responseExecution}
                             showResponse={true}
-                            liveStreams={liveStreams}
-                            resolveStreamById={resolveStreamById}
+                            sessionId={derivedSessionId}
                             hideStreamPreview
                           />
                         ) : showFormattedResponse && responseExecution ? (

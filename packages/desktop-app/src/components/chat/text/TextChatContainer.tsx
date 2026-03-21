@@ -22,12 +22,6 @@ interface TextChatContainerProps {
   sessionProp?: SessionConversation | null;
   /** Format timestamp for display */
   formatTimestamp: (date: Date) => string;
-  /** Approve tool callback */
-  onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
-  /** Reject tool callback */
-  onRejectTool?: (executionId: string) => Promise<void>;
-  /** Live stream preview open callback */
-  onLiveStreamPreviewOpen?: (streamId: string, frameTimestamp?: number | null) => void;
   /** Streaming text from LLM */
   streamingText?: string;
   /** Show hidden messages for debugging */
@@ -57,9 +51,6 @@ export function TextChatContainer({
   agentId,
   sessionProp,
   formatTimestamp,
-  onApproveTool,
-  onRejectTool,
-  onLiveStreamPreviewOpen,
   streamingText,
   showHiddenMessages,
   userMessageSentCounter,
@@ -81,10 +72,6 @@ export function TextChatContainer({
       sessionProp={sessionProp}
       // Formatting utility
       formatTimestamp={formatTimestamp}
-      // Action callbacks
-      onApproveTool={onApproveTool}
-      onRejectTool={onRejectTool}
-      onLiveStreamPreviewOpen={onLiveStreamPreviewOpen}
       // Optional UI props
       streamingText={streamingText}
       showHiddenMessages={showHiddenMessages}

@@ -189,6 +189,8 @@ export type ChatAttachmentPayload = SessionMessageAttachment & {
   localUri?: string | null;
 };
 
+export type AttachmentPayload = ChatAttachmentPayload;
+
 /** Phoneme timing for TTS lip sync */
 export interface TTSPhoneme {
   phoneme: string;

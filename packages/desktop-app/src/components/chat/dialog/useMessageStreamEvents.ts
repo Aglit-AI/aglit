@@ -1,0 +1,218 @@
+import { useCallback } from 'react';
+
+import type { SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
+import {
+  buildMessageSignature,
+  ensureDate,
+  insertSessionEventByTimestamp,
+  stripSystemPromptPrefix,
+} from './chatDialogStateHelpers';
+
+type UseMessageStreamEventsParams = any;
+
+export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => {
+  const {
+    hiddenUntilUserMessageRef,
+    sessionEventsRef,
+    clearSlowTextFillers,
+    streamingBufferRef,
+    isSyntheticFillerOutput,
+    syntheticFillerTextRef,
+    setStreamingOutput,
+    streamingThrottleRef,
+    updateToolExecutionRecord,
+    updateStreamingOutput,
+    rebuildConversationFromEvents,
+  } = params as any;
+
+  const handleMessageStreamEvent = useCallback(
+    (event: any, trackedSessionId: string): boolean => {
+      if (event.type === 'text_delta') {
+        if (
+          hiddenUntilUserMessageRef.current[trackedSessionId] &&
+          !(sessionEventsRef.current[trackedSessionId] ?? []).some(
+            (item: any) => item.kind === 'message' && item.message.role === 'user'
+          )
+        ) {
+          return true;
+        }
+        const delta =
+          typeof event.delta === 'string'
+            ? event.delta.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+            : '';
+        if (delta) {
+          clearSlowTextFillers();
+          const currentBuffer = streamingBufferRef.current;
+          if (currentBuffer && delta.startsWith(currentBuffer)) {
+            streamingBufferRef.current = delta;
+          } else if (currentBuffer && currentBuffer.endsWith(delta)) {
+            // Ignore duplicate tail chunks.
+          } else {
+            streamingBufferRef.current += delta;
+          }
+
+          if (!streamingThrottleRef.current) {
+            streamingThrottleRef.current = setTimeout(() => {
+              const bufferedText = streamingBufferRef.current;
+              if (bufferedText) {
+                if (!isSyntheticFillerOutput(bufferedText)) {
+                  syntheticFillerTextRef.current = null;
+                }
+                setStreamingOutput(bufferedText);
+              }
+              streamingThrottleRef.current = null;
+            }, 80);
+          }
+        }
+        return true;
+      }
+
+      if (event.type === 'output' || event.type === 'error_output') {
+        return true;
+      }
+
+      if (event.type === 'message_added') {
+        const messageSource = event.message ?? event.data;
+        if (!messageSource || typeof messageSource !== 'object') return false;
+        const message = messageSource as {
+          role?: string;
+          content?: unknown;
+          timestamp?: string | number;
+          isReasoning?: boolean;
+        };
+        const rawContent = message.content;
+        const rawRole = typeof message.role === 'string' ? message.role.toLowerCase() : 'assistant';
+        const normalizedRole: 'assistant' | 'system' | 'user' =
+          rawRole === 'user' || rawRole === 'system' ? rawRole : 'assistant';
+        let normalizedContent: string;
+        if (typeof message.content === 'string') {
+          normalizedContent = message.content;
+        } else if (message.content != null) {
+          try {
+            normalizedContent = JSON.stringify(message.content, null, 2);
+          } catch {
+            normalizedContent = String(message.content);
+          }
+        } else {
+          normalizedContent = '';
+        }
+
+        if (Array.isArray(rawContent)) {
+          rawContent.forEach(entry => {
+            if (!entry || typeof entry !== 'object') {
+              return;
+            }
+            const record = entry as Record<string, unknown>;
+            if (record.type === 'tool_result' && typeof record.tool_use_id === 'string') {
+              const toolResultContent = (record.content as unknown[]) ?? [];
+              const textFragments: string[] = [];
+              toolResultContent.forEach(fragment => {
+                if (!fragment || typeof fragment !== 'object') {
+                  return;
+                }
+                const piece = fragment as { type?: unknown; text?: unknown };
+                if (typeof piece.text === 'string' && piece.text.trim().length > 0) {
+                  textFragments.push(piece.text.trim());
+                }
+              });
+              const combinedText = textFragments.join('\n');
+              const lowerCombined = combinedText.toLowerCase();
+              const isFailure =
+                lowerCombined.includes('tool execution failed') ||
+                lowerCombined.includes('timed out');
+              if (isFailure) {
+                updateToolExecutionRecord(trackedSessionId, record.tool_use_id, (previous: any) => {
+                  const metadata = {
+                    ...(previous?.metadata ?? {}),
+                    providerErrorText: combinedText,
+                  } as Record<string, unknown>;
+                  if (lowerCombined.includes('timed out')) {
+                    metadata.timedOut = true;
+                  }
+                  return {
+                    ...(previous ?? {
+                      id: record.tool_use_id as string,
+                      toolName: typeof record.tool_name === 'string' ? record.tool_name : 'tool',
+                      arguments: {},
+                      result: null,
+                      isError: true,
+                      timestamp: new Date(),
+                      filePath: '',
+                      metadata,
+                      requiresApproval: false,
+                      approvalStatus: undefined,
+                    }),
+                    metadata,
+                    isError: true,
+                  } as ToolExecutionRecord;
+                });
+              }
+            }
+          });
+        }
+        if (normalizedRole === 'user') {
+          normalizedContent = stripSystemPromptPrefix(normalizedContent);
+        }
+        if (normalizedRole === 'assistant') {
+          if (
+            hiddenUntilUserMessageRef.current[trackedSessionId] &&
+            !(sessionEventsRef.current[trackedSessionId] ?? []).some(
+              (item: any) => item.kind === 'message' && item.message.role === 'user'
+            )
+          ) {
+            return false;
+          }
+          clearSlowTextFillers();
+          updateStreamingOutput(() => '');
+        }
+
+        if (!normalizedContent.trim()) {
+          return false;
+        }
+
+        const resolvedTimestamp = ensureDate(message.timestamp ?? Date.now());
+        const newMessage: SessionMessage = {
+          role: normalizedRole,
+          content: normalizedContent,
+          timestamp: resolvedTimestamp,
+          ...(message.isReasoning && {
+            messageType: 'thought' as const,
+            metadata: { isReasoning: true },
+          }),
+        };
+
+        const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
+        const newSignature = buildMessageSignature(newMessage);
+        const alreadyInEvents = existingEvents.some(
+          (eventEntry: any) =>
+            eventEntry.kind === 'message' && buildMessageSignature(eventEntry.message) === newSignature
+        );
+
+        if (!alreadyInEvents) {
+          const messageEvent: any = {
+            kind: 'message' as const,
+            timestamp: resolvedTimestamp,
+            message: newMessage,
+          };
+          sessionEventsRef.current[trackedSessionId] = insertSessionEventByTimestamp(
+            existingEvents,
+            messageEvent
+          );
+          rebuildConversationFromEvents(trackedSessionId);
+        }
+      }
+
+      return false;
+    },
+    [
+      clearSlowTextFillers,
+      isSyntheticFillerOutput,
+      rebuildConversationFromEvents,
+      setStreamingOutput,
+      updateStreamingOutput,
+      updateToolExecutionRecord,
+    ]
+  );
+
+  return { handleMessageStreamEvent };
+};

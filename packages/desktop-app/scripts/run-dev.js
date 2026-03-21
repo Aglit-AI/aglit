@@ -222,20 +222,29 @@ env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
 // Local dev should not emit Cloudflare Web Analytics traffic by default.
 env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS || '1';
 
-const serverPort = env.SERVER_PORT || env.PORT || '49217';
-
 const commands = [
   'pnpm run dev:update-server',
   'pnpm run dev:aglit-packages',
   'pnpm run dev:electron',
-  `wait-on tcp:${serverPort} && pnpm run dev:web`,
+  'pnpm run dev:web',
   'pnpm run dev:interfaces',
   'pnpm run dev:public-chat',
 ];
 
 const pnpmExecPath = process.env.npm_execpath;
 let command = 'pnpm';
-let args = ['exec', 'concurrently', '-k', ...commands];
+const strictDevOrchestration = String(process.env.AGLIT_DEV_STRICT_ORCHESTRATION || '0') === '1';
+let args = [
+  'exec',
+  'concurrently',
+  ...(strictDevOrchestration ? ['-k'] : []),
+  ...commands,
+];
+if (!strictDevOrchestration) {
+  console.log(
+    '[run-dev] Non-strict orchestration enabled: non-critical watcher exits will not tear down desktop dev'
+  );
+}
 
 if (pnpmExecPath) {
   command = process.execPath;

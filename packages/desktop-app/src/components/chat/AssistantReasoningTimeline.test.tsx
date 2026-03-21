@@ -93,7 +93,6 @@ describe('AssistantReasoningTimeline', () => {
         ]}
         formatTimestamp={date => date.toISOString()}
         scrollRef={scrollRef}
-        liveStreams={[]}
       />
     );
 
@@ -125,7 +124,6 @@ describe('AssistantReasoningTimeline', () => {
         ]}
         formatTimestamp={date => date.toISOString()}
         scrollRef={scrollRef}
-        liveStreams={[]}
       />
     );
 
@@ -153,7 +151,6 @@ describe('AssistantReasoningTimeline', () => {
           ]}
           formatTimestamp={date => date.toISOString()}
           scrollRef={scrollRef}
-          liveStreams={[]}
         />
       );
     });
@@ -184,7 +181,6 @@ describe('AssistantReasoningTimeline', () => {
         ]}
         formatTimestamp={date => date.toISOString()}
         scrollRef={scrollRef}
-        liveStreams={[]}
       />
     );
 
@@ -212,7 +208,6 @@ describe('AssistantReasoningTimeline', () => {
           ]}
           formatTimestamp={date => date.toISOString()}
           scrollRef={scrollRef}
-          liveStreams={[]}
         />
       );
     });
@@ -259,7 +254,6 @@ describe('AssistantReasoningTimeline', () => {
           } as any,
         ]}
         formatTimestamp={date => date.toISOString()}
-        liveStreams={[]}
       />
     );
 

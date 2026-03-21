@@ -3,7 +3,6 @@ import { useTypedTranslation } from '@/i18n';
 import { type Ref, useMemo } from 'react';
 
 import type {
-  LiveStream,
   SessionConversation,
   SessionPausedAction,
   ToolExecutionRecord,
@@ -23,8 +22,7 @@ interface AssistantReasoningDialogProps {
   fallbackToolExecutions?: ToolExecutionRecord[];
   onClose: () => void;
   formatTimestamp: (value: Date) => string;
-  liveStreams: LiveStream[];
-  resolveStreamById?: (streamId: string) => LiveStream | null;
+  sessionId?: string | null;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onOpenTodoDialog?: () => void;
@@ -47,8 +45,7 @@ export function AssistantReasoningDialog({
   fallbackToolExecutions = [],
   onClose,
   formatTimestamp,
-  liveStreams,
-  resolveStreamById,
+  sessionId = null,
   onStreamPreviewClick,
   onToolClick,
   onOpenTodoDialog,
@@ -148,10 +145,9 @@ export function AssistantReasoningDialog({
           messages={messages}
           fallbackToolExecutions={fallbackToolExecutions}
           formatTimestamp={formatTimestamp}
+          sessionId={sessionId}
           scrollRef={scrollRef}
           className={resolvedTimelineClassName}
-          liveStreams={liveStreams}
-          resolveStreamById={resolveStreamById}
           onToolClick={onToolClick}
           onStreamPreviewClick={onStreamPreviewClick}
           pendingToolApproval={pendingToolApproval}

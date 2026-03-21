@@ -1,0 +1,154 @@
+import { useCallback, type MutableRefObject } from 'react';
+
+import type { LiveStream } from '@aglit-ai/types';
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { debugLogToMain, snapshotToLiveStreamEvent } from './chatDialogStateHelpers';
+
+type LiveStreamEnvelopeEvent = {
+  type: string;
+  event?: LiveStream | null;
+  snapshots?: Record<string, LiveStream> | LiveStream[] | null;
+  sessionId?: string | null;
+  agentId?: string | null;
+};
+
+type UseLiveStreamEnvelopeEventsParams = {
+  agentId: string | null | undefined;
+  resolvedAgent: { id: string } | null;
+  serializeEvent: (event: LiveStreamEnvelopeEvent) => string | null;
+  lastLiveEventSignatureRef: MutableRefObject<
+    Record<string, { signature: string; timestamp: number }>
+  >;
+};
+
+export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsParams) => {
+  const { agentId, resolvedAgent, serializeEvent, lastLiveEventSignatureRef } = params;
+
+  const handleLiveStreamEnvelopeEvent = useCallback(
+    (event: LiveStreamEnvelopeEvent, trackedSessionId: string): boolean => {
+      if (event.type === 'live_stream_event') {
+        const envelope = event;
+        const liveEvent = envelope.event;
+        debugLogToMain('live_stream_event received', {
+          hasEvent: !!liveEvent,
+          streamId: liveEvent?.streamId,
+          appId: liveEvent?.appId,
+          frames: liveEvent?.frames?.length ?? 0,
+          envelopeSessionId: envelope?.sessionId,
+          trackedSessionId,
+        });
+        if (!liveEvent) {
+          return true;
+        }
+
+        const targetSessionId =
+          typeof envelope?.sessionId === 'string' && envelope.sessionId.trim().length > 0
+            ? envelope.sessionId.trim()
+            : trackedSessionId;
+        if (!targetSessionId || targetSessionId !== trackedSessionId) {
+          debugLogToMain('live_stream_event: session mismatch, skipping', {
+            targetSessionId,
+            trackedSessionId,
+          });
+          return true;
+        }
+
+        const signature = serializeEvent(event);
+        if (signature) {
+          const now = Date.now();
+          const previous = lastLiveEventSignatureRef.current[targetSessionId];
+          if (previous && previous.signature === signature && now - previous.timestamp < 5000) {
+            return true;
+          }
+          lastLiveEventSignatureRef.current[targetSessionId] = {
+            signature,
+            timestamp: now,
+          };
+        }
+
+        const envelopeAgentId =
+          typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
+            ? envelope.agentId.trim()
+            : (agentId ?? undefined);
+
+        debugLogToMain('live_stream_event: ingesting', {
+          targetSessionId,
+          streamId: liveEvent.streamId,
+          agentId: envelopeAgentId,
+        });
+        useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeAgentId);
+
+        return true;
+      }
+
+      if (event.type === 'live_stream_snapshot') {
+        const envelope = event;
+        const snapshotPayload = envelope.snapshots;
+        debugLogToMain('live_stream_snapshot received', {
+          sessionId: trackedSessionId,
+          hasSnapshots: !!snapshotPayload,
+          snapshotCount: snapshotPayload
+            ? Array.isArray(snapshotPayload)
+              ? snapshotPayload.length
+              : Object.keys(snapshotPayload).length
+            : 0,
+          snapshotKeys:
+            snapshotPayload && !Array.isArray(snapshotPayload)
+              ? Object.keys(snapshotPayload)
+              : null,
+        });
+        if (snapshotPayload) {
+          const snapshotAgentId =
+            typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
+              ? envelope.agentId.trim()
+              : (agentId ?? resolvedAgent?.id ?? undefined);
+
+          const snapshotList = Array.isArray(snapshotPayload)
+            ? snapshotPayload
+            : Object.values(snapshotPayload);
+          debugLogToMain('Processing snapshots', {
+            snapshotListLength: snapshotList.length,
+            snapshots: snapshotList.map(s => ({
+              streamId: s?.streamId,
+              appId: s?.appId,
+              appName: s?.appName,
+              status: s?.status,
+            })),
+          });
+          const normalizedSnapshots = snapshotList
+            .map(snapshot =>
+              snapshotToLiveStreamEvent(
+                snapshot,
+                trackedSessionId,
+                snapshotAgentId ?? snapshot.agentId ?? agentId ?? resolvedAgent?.id ?? ''
+              )
+            )
+            .filter((entry): entry is LiveStream => Boolean(entry));
+          debugLogToMain('Normalized snapshots', {
+            normalizedCount: normalizedSnapshots.length,
+            normalized: normalizedSnapshots.map(s => ({
+              streamId: s.streamId,
+              appId: s.appId,
+              status: s.status,
+            })),
+          });
+          if (normalizedSnapshots.length > 0) {
+            useLiveStreamStore
+              .getState()
+              .hydrateStreams(trackedSessionId, normalizedSnapshots, snapshotAgentId ?? undefined);
+            debugLogToMain('hydrateStreams called', {
+              sessionId: trackedSessionId,
+              streamCount: normalizedSnapshots.length,
+            });
+          }
+        }
+        return true;
+      }
+
+      return false;
+    },
+    [agentId, resolvedAgent?.id, serializeEvent]
+  );
+
+  return { handleLiveStreamEnvelopeEvent };
+};

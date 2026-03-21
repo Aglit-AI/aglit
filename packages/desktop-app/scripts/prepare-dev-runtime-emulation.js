@@ -416,9 +416,9 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     try {
       fs.rmSync(runtimeContainerDir, { recursive: true, force: true });
     } catch (error) {
-      const isWindowsLockError =
-        process.platform === 'win32' && (error?.code === 'EPERM' || error?.code === 'EBUSY');
-      if (!isWindowsLockError) {
+      const canRecoverFromDeleteError =
+        error?.code === 'EPERM' || error?.code === 'EBUSY' || error?.code === 'ENOTEMPTY';
+      if (!canRecoverFromDeleteError) {
         throw error;
       }
       runtimeId = `${runtimeId}-recovery-${Date.now()}`;
@@ -430,7 +430,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
         markerPath,
       } = resolveRuntimePaths(runtimeId));
       console.warn(
-        `[prepare-dev-runtime-emulation] Runtime directory lock detected. Falling back to ${runtimeContainerDir}`
+        `[prepare-dev-runtime-emulation] Runtime directory cleanup failed (${error?.code ?? 'unknown'}). Falling back to ${runtimeContainerDir}`
       );
     }
   }

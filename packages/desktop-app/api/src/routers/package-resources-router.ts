@@ -1716,11 +1716,22 @@ async function loadPackageContextFromReference(
 
   if (reference.sourceType === 'zip_url') {
     const session = await getCurrentOAuthSession(storageManager);
-    const roots = await resolveRemoteZipPackageRoots({
-      userDataPath: storageManager.userDataPath,
-      reference,
-      accessToken: session.accessToken,
-    });
+    let roots: Awaited<ReturnType<typeof resolveRemoteZipPackageRoots>> = null;
+    try {
+      roots = await resolveRemoteZipPackageRoots({
+        userDataPath: storageManager.userDataPath,
+        reference,
+        accessToken: session.accessToken,
+      });
+    } catch (error) {
+      console.warn('[PackageResourcesRouter] Failed to resolve remote zip package roots', {
+        referenceId: reference.id,
+        sourceType: reference.sourceType,
+        sourceReference:
+          typeof reference.sourceReference === 'string' ? reference.sourceReference : undefined,
+        error,
+      });
+    }
     if (roots) {
       const loaded = await loadPackageManifest(roots.packageRoot, roots.defaultsRoot);
       return {

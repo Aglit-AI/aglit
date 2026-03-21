@@ -132,6 +132,15 @@ export interface VoiceSessionState {
   agentId: string | null;
   isLoading: boolean;
   streamingOutput: string | null;
+  textTimelineStreamingOutput: string | null;
+  textTimelineStreamingIsSyntheticFiller: boolean;
+  textTimelineExamplePhrases: string[];
+  textTimelinePendingApprovalOverride: SessionPausedAction | null;
+  textTimelineHasOlderHistory: boolean;
+  textTimelineLoadingOlderHistory: boolean;
+  textTimelineLoadOlderHistoryRequestNonce: number;
+  textTimelineAssistantDialogOpenRequestNonce: number;
+  textTimelineTodoDialogOpenRequestNonce: number;
 
   // UI configuration (set by parent, read by VoiceChatContainer)
   voiceServerLoopEnabled: boolean;
@@ -196,6 +205,23 @@ interface VoiceSessionActions {
   setSessionMetadata: (sessionId: string, agentId: string | null, agentName: string | null) => void;
   setLoading: (sessionId: string, loading: boolean) => void;
   setStreamingOutput: (sessionId: string, output: string | null) => void;
+  setTextTimelineStreaming: (
+    sessionId: string,
+    output: string | null,
+    isSyntheticFiller: boolean
+  ) => void;
+  setTextTimelineExamplePhrases: (sessionId: string, phrases: string[]) => void;
+  setTextTimelinePendingApprovalOverride: (
+    sessionId: string,
+    pendingApproval: SessionPausedAction | null
+  ) => void;
+  setTextTimelineHistoryState: (
+    sessionId: string,
+    state: { hasOlderHistory: boolean; loadingOlderHistory: boolean }
+  ) => void;
+  requestTextTimelineLoadOlderHistory: (sessionId: string) => void;
+  requestTextTimelineAssistantDialogOpen: (sessionId: string) => void;
+  requestTextTimelineTodoDialogOpen: (sessionId: string) => void;
 
   // UI configuration
   setUIConfig: (
@@ -254,6 +280,15 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   agentId: null,
   isLoading: false,
   streamingOutput: null,
+  textTimelineStreamingOutput: null,
+  textTimelineStreamingIsSyntheticFiller: false,
+  textTimelineExamplePhrases: [],
+  textTimelinePendingApprovalOverride: null,
+  textTimelineHasOlderHistory: false,
+  textTimelineLoadingOlderHistory: false,
+  textTimelineLoadOlderHistoryRequestNonce: 0,
+  textTimelineAssistantDialogOpenRequestNonce: 0,
+  textTimelineTodoDialogOpenRequestNonce: 0,
   voiceServerLoopEnabled: false,
   isCompact: false,
   greetingTrigger: 0,
@@ -644,6 +679,95 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             streamingOutput: output,
+          },
+        },
+      }));
+    },
+
+    setTextTimelineStreaming: (sessionId, output, isSyntheticFiller) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineStreamingOutput: output,
+            textTimelineStreamingIsSyntheticFiller: isSyntheticFiller,
+          },
+        },
+      }));
+    },
+
+    setTextTimelineExamplePhrases: (sessionId, phrases) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineExamplePhrases: phrases,
+          },
+        },
+      }));
+    },
+
+    setTextTimelinePendingApprovalOverride: (sessionId, pendingApproval) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelinePendingApprovalOverride: pendingApproval,
+          },
+        },
+      }));
+    },
+
+    setTextTimelineHistoryState: (sessionId, stateValue) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineHasOlderHistory: stateValue.hasOlderHistory,
+            textTimelineLoadingOlderHistory: stateValue.loadingOlderHistory,
+          },
+        },
+      }));
+    },
+
+    requestTextTimelineLoadOlderHistory: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineLoadOlderHistoryRequestNonce:
+              (store.sessions[sessionId]?.textTimelineLoadOlderHistoryRequestNonce ?? 0) + 1,
+          },
+        },
+      }));
+    },
+
+    requestTextTimelineAssistantDialogOpen: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineAssistantDialogOpenRequestNonce:
+              (store.sessions[sessionId]?.textTimelineAssistantDialogOpenRequestNonce ?? 0) + 1,
+          },
+        },
+      }));
+    },
+
+    requestTextTimelineTodoDialogOpen: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineTodoDialogOpenRequestNonce:
+              (store.sessions[sessionId]?.textTimelineTodoDialogOpenRequestNonce ?? 0) + 1,
           },
         },
       }));
