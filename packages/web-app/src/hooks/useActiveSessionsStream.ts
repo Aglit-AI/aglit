@@ -9,7 +9,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from '../utils/requestSigning';
 import { decryptPayload, isEncryptedEnvelope } from '../utils/requestEncryption';
-import { getRemoteSessionId, getRemoteSessionToken } from '../utils/remoteSessionApi';
+import {
+  appendSpoofEmailToPath,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+} from '../utils/remoteSessionApi';
 
 export interface ActiveSession {
   streamId: string;
@@ -101,7 +105,8 @@ export function useActiveSessionsStream(
         params.set('agentId', agentId.trim());
       }
       const query = params.toString();
-      const url = `${baseUrl}/remote-access/user/api/chats/active${query ? `?${query}` : ''}`;
+      const pathWithQuery = `/remote-access/user/api/chats/active${query ? `?${query}` : ''}`;
+      const url = `${baseUrl}${appendSpoofEmailToPath(pathWithQuery)}`;
       const remoteSessionId = getRemoteSessionId();
       const remoteSessionToken = getRemoteSessionToken();
       if (!remoteSessionId || !remoteSessionToken) {

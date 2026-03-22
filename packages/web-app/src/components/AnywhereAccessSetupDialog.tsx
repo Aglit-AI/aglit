@@ -4,6 +4,7 @@ import { APP_CHAT_BASE_URL } from '../config';
 import { useTypedTranslation } from '../i18n';
 import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import {
+  appendSpoofEmailToPath,
   getPinnedRemoteDeviceId,
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -145,11 +146,12 @@ const getClientInstanceId = (): string => {
 
 const buildRemoteChatAuthUrl = (deviceId?: string | null): string => {
   const base = APP_CHAT_BASE_URL.replace(/\/$/, '');
-  const url = new URL(`${base}/remote-access/user/api/chats/auth`);
+  const url = new URL('/remote-access/user/api/chats/auth', `${base}/`);
   if (deviceId && deviceId.trim().length > 0) {
     url.searchParams.set('deviceId', deviceId.trim());
   }
-  return url.toString();
+  const pathWithQuery = `${url.pathname}${url.search}`;
+  return `${base}${appendSpoofEmailToPath(pathWithQuery)}`;
 };
 
 const ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE =

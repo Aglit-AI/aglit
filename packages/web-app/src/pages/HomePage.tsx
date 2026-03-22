@@ -40,6 +40,7 @@ const AppPortalHomePage = lazy(() =>
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
+const TRY_DEMO_INTENT_STORAGE_KEY = 'aglit_try_demo_intent';
 const HERO_BENEFIT_KEYS = [
   'webApp.marketing.heroBenefits.explicitApprovals',
   'webApp.marketing.heroBenefits.scopedAccess',
@@ -52,6 +53,8 @@ const HERO_PROOF_POINT_KEYS = [
 ] as const;
 const HERO_DESKTOP_PLATFORMS = ['mac', 'win'] as const;
 type HeroDesktopPlatform = (typeof HERO_DESKTOP_PLATFORMS)[number];
+type DemoModalMode = 'login' | 'ineligible' | 'request';
+type TryDemoEligibilityState = 'idle' | 'checking' | 'eligible' | 'ineligible';
 
 const BACKGROUND_SPARKLES = [
   { left: '8%', top: '12%', size: 2.2, opacity: 0.78, delay: '0s', duration: '6.2s' },
@@ -232,17 +235,31 @@ const SHOWCASE_SLIDES: ShowcaseSlide[] = [
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
-  const { user, isLoading: authLoading, signIn, checkAuth } = useAuth();
+  const {
+    user,
+    isLoading: authLoading,
+    signIn,
+    signInWithX,
+    signInWithApple,
+    checkAuth,
+  } = useAuth();
   useStartupSplash(!authLoading);
   const navigate = useNavigate();
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [isShowcasePaused, setIsShowcasePaused] = useState(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
+  const [demoModalMode, setDemoModalMode] = useState<DemoModalMode>('login');
   const [demoEmail, setDemoEmail] = useState('');
   const [isDemoRequestSubmitting, setIsDemoRequestSubmitting] = useState(false);
   const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
   const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
+  const [tryDemoAuthError, setTryDemoAuthError] = useState<string | null>(null);
+  const [tryDemoAuthProvider, setTryDemoAuthProvider] = useState<'google' | 'apple' | 'x' | null>(
+    null
+  );
+  const [tryDemoEligibilityState, setTryDemoEligibilityState] =
+    useState<TryDemoEligibilityState>('idle');
   const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -287,10 +304,78 @@ function MarketingHomePage() {
   }, [isDemoModalOpen]);
 
   useEffect(() => {
+    if (authLoading || !user || typeof window === 'undefined') {
+      return;
+    }
+
+    const hasTryDemoIntent = window.sessionStorage.getItem(TRY_DEMO_INTENT_STORAGE_KEY) === '1';
+    if (!hasTryDemoIntent) {
+      return;
+    }
+
+    let cancelled = false;
+    setTryDemoEligibilityState('checking');
+
+    void (async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/users/me/demo-eligibility`, {
+          method: 'GET',
+          credentials: 'include',
+        });
+        if (!response.ok) {
+          throw new Error(`Eligibility check failed (${response.status})`);
+        }
+
+        const payload = (await response.json()) as { eligible?: boolean };
+        if (cancelled) {
+          return;
+        }
+
+        window.sessionStorage.removeItem(TRY_DEMO_INTENT_STORAGE_KEY);
+        if (payload.eligible === true) {
+          setTryDemoEligibilityState('eligible');
+          setIsDemoModalOpen(false);
+          setDemoModalMode('login');
+          setTryDemoAuthError(null);
+          return;
+        }
+
+        setTryDemoEligibilityState('ineligible');
+        setIsDemoModalOpen(true);
+        setDemoModalMode('ineligible');
+        setTryDemoAuthError(null);
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+
+        console.error('Try demo eligibility check failed:', error);
+        window.sessionStorage.removeItem(TRY_DEMO_INTENT_STORAGE_KEY);
+        setTryDemoEligibilityState('ineligible');
+        setIsDemoModalOpen(true);
+        setDemoModalMode('ineligible');
+        setTryDemoAuthError(
+          'Sorry, your company is not eligible for a free demo. You can still request one below.'
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user]);
+
+  useEffect(() => {
     if (authLoading || !user) {
       return;
     }
     if (typeof window === 'undefined') {
+      return;
+    }
+    if (tryDemoEligibilityState === 'checking' || tryDemoEligibilityState === 'ineligible') {
+      return;
+    }
+    if (window.sessionStorage.getItem(TRY_DEMO_INTENT_STORAGE_KEY) === '1') {
       return;
     }
     try {
@@ -301,7 +386,7 @@ function MarketingHomePage() {
     } catch {
       // ignore malformed URL
     }
-  }, [authLoading, user]);
+  }, [authLoading, tryDemoEligibilityState, user]);
 
   // Handle OAuth callback (Google and Apple)
   useEffect(() => {
@@ -739,19 +824,73 @@ function MarketingHomePage() {
       return;
     }
     setIsDemoModalOpen(false);
+    setDemoModalMode('login');
     setDemoEmail('');
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
+    setTryDemoAuthError(null);
+    setTryDemoAuthProvider(null);
   }, [isDemoRequestSubmitting]);
 
-  const openDemoModal = useCallback(() => {
-    trackEvent('request_demo_click', {
+  const openTryDemoModal = useCallback(() => {
+    trackEvent('try_demo_click', {
       surface: 'marketing_nav',
     });
     setIsDemoModalOpen(true);
+    setDemoModalMode('login');
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
+    setTryDemoAuthError(null);
+    setTryDemoAuthProvider(null);
   }, []);
+
+  const openRequestDemoFlow = useCallback(() => {
+    trackEvent('request_demo_click', {
+      surface: 'marketing_try_demo_ineligible',
+    });
+    setDemoModalMode('request');
+    setDemoRequestError(null);
+    setDemoRequestSuccess(null);
+    setTryDemoAuthError(null);
+    setTryDemoAuthProvider(null);
+  }, []);
+
+  const startTryDemoSignIn = useCallback(
+    async (provider: 'google' | 'apple' | 'x') => {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem(TRY_DEMO_INTENT_STORAGE_KEY, '1');
+      }
+
+      setTryDemoAuthError(null);
+      setTryDemoAuthProvider(provider);
+      setTryDemoEligibilityState('idle');
+
+      trackEvent('try_demo_login_click', {
+        provider,
+        surface: 'marketing_try_demo_modal',
+      });
+
+      try {
+        if (provider === 'google') {
+          signIn();
+          return;
+        }
+        if (provider === 'apple') {
+          signInWithApple();
+          return;
+        }
+        await signInWithX();
+      } catch (error) {
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.removeItem(TRY_DEMO_INTENT_STORAGE_KEY);
+        }
+        console.error('Try demo sign-in failed:', error);
+        setTryDemoAuthError('Failed to start sign-in. Please try again.');
+        setTryDemoAuthProvider(null);
+      }
+    },
+    [signIn, signInWithApple, signInWithX]
+  );
 
   const handleDemoRequestSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
@@ -849,12 +988,12 @@ function MarketingHomePage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={openDemoModal}
+                onClick={openTryDemoModal}
                 data-analytics-skip="true"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Request a Demo
+                Try a Demo
               </button>
             </div>
           )}
@@ -1201,10 +1340,32 @@ function MarketingHomePage() {
           <div className="w-full max-w-md rounded-2xl border border-cyan-400/30 bg-slate-900/95 p-5 shadow-[0_0_40px_rgba(6,182,212,0.2)]">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold text-white">Request a Demo</h2>
-                <p className="mt-1 text-sm text-slate-300">
-                  Share your email and we will follow up to schedule a call.
-                </p>
+                {demoModalMode === 'login' && (
+                  <>
+                    <h2 className="text-lg font-semibold text-white">Try a Demo</h2>
+                    <p className="mt-1 text-sm text-slate-300">
+                      Use your company email or account to try a demo.
+                    </p>
+                  </>
+                )}
+                {demoModalMode === 'ineligible' && (
+                  <>
+                    <h2 className="text-lg font-semibold text-white">
+                      Sorry, your company is not eligible for a free demo.
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-300">
+                      You can still request a demo and we will follow up.
+                    </p>
+                  </>
+                )}
+                {demoModalMode === 'request' && (
+                  <>
+                    <h2 className="text-lg font-semibold text-white">Request a Demo</h2>
+                    <p className="mt-1 text-sm text-slate-300">
+                      Share your email and we will follow up to schedule a call.
+                    </p>
+                  </>
+                )}
               </div>
               <button
                 type="button"
@@ -1216,38 +1377,131 @@ function MarketingHomePage() {
               </button>
             </div>
 
-            <form onSubmit={handleDemoRequestSubmit} className="space-y-3">
-              <label
-                htmlFor="demo-request-email"
-                className="block text-xs font-medium text-slate-300"
-              >
-                Work email
-              </label>
-              <input
-                id="demo-request-email"
-                type="email"
-                autoComplete="email"
-                value={demoEmail}
-                onChange={event => setDemoEmail(event.target.value)}
-                disabled={isDemoRequestSubmitting}
-                className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
-                placeholder="allen@aglit.ai"
-                required
-              />
+            {demoModalMode === 'login' && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void startTryDemoSignIn('google');
+                  }}
+                  disabled={tryDemoAuthProvider !== null}
+                  className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-600/40 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {tryDemoAuthProvider === 'google' ? (
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+                  ) : (
+                    <svg className="h-5 w-5" viewBox="0 0 24 24">
+                      <path
+                        fill="#4285F4"
+                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                      />
+                    </svg>
+                  )}
+                  Continue with Google
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void startTryDemoSignIn('apple');
+                  }}
+                  disabled={tryDemoAuthProvider !== null}
+                  className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-600/40 bg-black px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {tryDemoAuthProvider === 'apple' ? (
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  ) : (
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+                    </svg>
+                  )}
+                  Continue with Apple
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void startTryDemoSignIn('x');
+                  }}
+                  disabled={tryDemoAuthProvider !== null}
+                  className="flex w-full items-center justify-center gap-3 rounded-xl border border-zinc-700 bg-black px-5 py-3 text-sm font-semibold text-white transition hover:bg-zinc-900 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {tryDemoAuthProvider === 'x' ? (
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  ) : (
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M18.244 2H21l-6.56 7.497L22.157 22h-6.042l-4.73-6.18L5.98 22H3.22l7.016-8.017L2 2h6.195l4.276 5.593L18.244 2zm-2.12 18h1.527L7.37 3.895H5.73L16.124 20z"
+                      />
+                    </svg>
+                  )}
+                  Continue with X
+                </button>
+                {tryDemoEligibilityState === 'checking' && (
+                  <p className="text-sm text-cyan-200">Checking company eligibility...</p>
+                )}
+                {tryDemoAuthError && <p className="text-sm text-rose-300">{tryDemoAuthError}</p>}
+              </div>
+            )}
 
-              {demoRequestError && <p className="text-sm text-rose-300">{demoRequestError}</p>}
-              {demoRequestSuccess && (
-                <p className="text-sm text-emerald-300">{demoRequestSuccess}</p>
-              )}
+            {demoModalMode === 'ineligible' && (
+              <div className="space-y-3">
+                {tryDemoAuthError && <p className="text-sm text-rose-300">{tryDemoAuthError}</p>}
+                <button
+                  type="button"
+                  onClick={openRequestDemoFlow}
+                  className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+                >
+                  Request a Demo
+                </button>
+              </div>
+            )}
 
-              <button
-                type="submit"
-                disabled={isDemoRequestSubmitting}
-                className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-70"
-              >
-                {isDemoRequestSubmitting ? 'Submitting...' : 'Submit request'}
-              </button>
-            </form>
+            {demoModalMode === 'request' && (
+              <form onSubmit={handleDemoRequestSubmit} className="space-y-3">
+                <label
+                  htmlFor="demo-request-email"
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  Work email
+                </label>
+                <input
+                  id="demo-request-email"
+                  type="email"
+                  autoComplete="email"
+                  value={demoEmail}
+                  onChange={event => setDemoEmail(event.target.value)}
+                  disabled={isDemoRequestSubmitting}
+                  className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                  placeholder="allen@aglit.ai"
+                  required
+                />
+
+                {demoRequestError && <p className="text-sm text-rose-300">{demoRequestError}</p>}
+                {demoRequestSuccess && (
+                  <p className="text-sm text-emerald-300">{demoRequestSuccess}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isDemoRequestSubmitting}
+                  className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  {isDemoRequestSubmitting ? 'Submitting...' : 'Submit request'}
+                </button>
+              </form>
+            )}
           </div>
         </div>
       )}
