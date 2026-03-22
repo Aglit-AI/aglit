@@ -41,7 +41,10 @@ const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
       typeof updatedAtRaw === 'string' && updatedAtRaw.trim().length > 0 ? updatedAtRaw : createdAt;
 
     return {
-      id: typeof record.id === 'string' && record.id.trim().length > 0 ? record.id : crypto.randomUUID(),
+      id:
+        typeof record.id === 'string' && record.id.trim().length > 0
+          ? record.id
+          : crypto.randomUUID(),
       content: typeof record.content === 'string' ? record.content : '',
       status:
         typeof record.status === 'string' && record.status.trim().length > 0

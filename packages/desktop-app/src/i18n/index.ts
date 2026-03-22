@@ -17,6 +17,24 @@ import {
   type PrimaryLanguageCode,
 } from '@aglit-ai/types';
 
+const isDevelopmentEnvironment = (): boolean => {
+  const nodeEnv = (
+    globalThis as {
+      process?: {
+        env?: Record<string, string | undefined>;
+      };
+    }
+  ).process?.env?.NODE_ENV;
+
+  if (typeof nodeEnv === 'string') {
+    return nodeEnv === 'development';
+  }
+
+  return Boolean((import.meta as { env?: { DEV?: unknown } }).env?.DEV);
+};
+
+const IS_DEV = isDevelopmentEnvironment();
+
 /**
  * Detect user's language from the browser/system
  * Falls back to English if not supported
@@ -52,7 +70,7 @@ export function setLanguagePreference(preference: LanguagePreference): void {
     const effectiveLang = getEffectiveLanguage(preference, systemLang);
     void i18n.changeLanguage(effectiveLang);
 
-    if (process.env.NODE_ENV === 'development') {
+    if (IS_DEV) {
       console.log('[i18n] Set preference:', preference, '-> Using:', effectiveLang);
     }
   } catch (error) {
@@ -111,10 +129,10 @@ i18n
     },
 
     // Debug mode (disable in production)
-    debug: process.env.NODE_ENV === 'development',
+    debug: IS_DEV,
   })
   .then(() => {
-    if (process.env.NODE_ENV === 'development') {
+    if (IS_DEV) {
       console.log('[i18n] Initialized, language:', i18n.language);
     }
   });

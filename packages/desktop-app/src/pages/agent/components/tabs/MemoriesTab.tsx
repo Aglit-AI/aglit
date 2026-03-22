@@ -399,7 +399,7 @@ export function MemoriesTab({
           description={t('agents.memories.settings.description')}
         >
           <div className="rounded-lg border border-slate-700/70 bg-slate-950/60 px-4 py-3 text-sm text-slate-300">
-            Managed agents are read-only. Open the Aglits page to update linked memories and
+            Managed agents are read-only. Open the Workspaces page to update linked memories and
             policies.
           </div>
         </DetailSectionCard>

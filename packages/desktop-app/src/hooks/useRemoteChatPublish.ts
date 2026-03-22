@@ -30,6 +30,24 @@ interface UseRemoteChatPublishOptions {
   agent: ApiAgent | null;
 }
 
+const EXACT_EMAIL_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+const normalizeAllowedEmailPatterns = (patterns: string[]): string[] => {
+  const unique = new Set<string>();
+  for (const raw of patterns) {
+    const normalized = raw.trim().toLowerCase();
+    if (!normalized) {
+      continue;
+    }
+    if (!EXACT_EMAIL_PATTERN_RE.test(normalized) && !DOMAIN_WILDCARD_PATTERN_RE.test(normalized)) {
+      continue;
+    }
+    unique.add(normalized);
+  }
+  return Array.from(unique);
+};
+
 export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
   const [pollingTempUrl, setPollingTempUrl] = useState(false);
@@ -48,6 +66,9 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     showToolActivity: defaultChatPreferences.showToolActivity,
   }));
   const [requireApiKey, setRequireApiKey] = useState(true);
+  const [authMode, setAuthMode] = useState<'api_key' | 'email'>('api_key');
+  const [allowedEmailPatterns, setAllowedEmailPatterns] = useState<string[]>([]);
+  const [updatingEmailPatterns, setUpdatingEmailPatterns] = useState(false);
   const [isLoadingChatConfig, setIsLoadingChatConfig] = useState(false);
   const [chatConfigError, setChatConfigError] = useState<string | null>(null);
   const [updatingPreference, setUpdatingPreference] = useState<Record<string, boolean>>({});
@@ -203,7 +224,18 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         if (!isSubscribed) return;
 
         if (result.success && result.data) {
-          const preferences = result.data.preferences;
+          const resultData = result.data as {
+            preferences?: {
+              showBrowserStream?: boolean;
+              showTerminalStream?: boolean;
+              hideToolUse?: boolean;
+            };
+            requireApiKey?: boolean;
+            authMode?: unknown;
+            allowedEmailPatterns?: unknown;
+            customThemeCss?: unknown;
+          };
+          const preferences = resultData.preferences;
           setChatPreferences({
             showBrowserStream:
               typeof preferences?.showBrowserStream === 'boolean'
@@ -218,9 +250,19 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
                 ? !preferences.hideToolUse
                 : defaultChatPreferences.showToolActivity,
           });
-          setRequireApiKey(result.data.requireApiKey !== false);
+          setRequireApiKey(resultData.requireApiKey !== false);
+          setAuthMode(resultData.authMode === 'email' ? 'email' : 'api_key');
+          setAllowedEmailPatterns(
+            Array.isArray(resultData.allowedEmailPatterns)
+              ? normalizeAllowedEmailPatterns(
+                  resultData.allowedEmailPatterns.filter(
+                    (value: unknown): value is string => typeof value === 'string'
+                  )
+                )
+              : []
+          );
           const themeCss =
-            typeof result.data.customThemeCss === 'string' ? result.data.customThemeCss : null;
+            typeof resultData.customThemeCss === 'string' ? resultData.customThemeCss : null;
           setCustomThemeCss(themeCss);
         } else {
           setChatPreferences({
@@ -229,6 +271,8 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
             showToolActivity: defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(true);
+          setAuthMode('api_key');
+          setAllowedEmailPatterns([]);
           setCustomThemeCss(null);
         }
       })
@@ -242,6 +286,8 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
             showToolActivity: defaultChatPreferences.showToolActivity,
           });
           setRequireApiKey(true);
+          setAuthMode('api_key');
+          setAllowedEmailPatterns([]);
           setCustomThemeCss(null);
         } else {
           console.warn('⚠️ Failed to load chat stream preferences:', caughtError);
@@ -273,6 +319,8 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
 
       const previousPreferences = { ...chatPreferences };
       const previousRequire = requireApiKey;
+      const previousAuthMode = authMode;
+      const previousAllowedEmailPatterns = [...allowedEmailPatterns];
 
       setChatConfigError(null);
       setUpdatingPreference(prev => {
@@ -313,12 +361,33 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       if (Object.prototype.hasOwnProperty.call(changes, 'requireApiKey')) {
         if (typeof changes.requireApiKey === 'boolean') {
           setRequireApiKey(changes.requireApiKey);
+          setAuthMode(changes.requireApiKey ? 'api_key' : 'email');
           if (!changes.requireApiKey) {
             setGeneratedApiKey(null);
             setGenerateError(null);
             setCopiedGeneratedKey(false);
           }
         }
+      }
+
+      const nextAuthMode: 'api_key' | 'email' =
+        typeof changes.requireApiKey === 'boolean'
+          ? changes.requireApiKey
+            ? 'api_key'
+            : 'email'
+          : authMode;
+      const effectiveAllowedEmailPatterns =
+        nextAuthMode === 'email' ? normalizeAllowedEmailPatterns(allowedEmailPatterns) : [];
+      if (nextAuthMode === 'email' && effectiveAllowedEmailPatterns.length === 0) {
+        setChatConfigError('Add at least one allowed email rule (`user@domain` or `*@domain`).');
+        setUpdatingPreference(prev => {
+          const next = { ...prev };
+          updateKeys.forEach(key => {
+            delete next[key];
+          });
+          return next;
+        });
+        return;
       }
 
       try {
@@ -341,12 +410,27 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
             ...(typeof changes.requireApiKey === 'boolean'
               ? { requireApiKey: changes.requireApiKey }
               : {}),
+            authMode: nextAuthMode,
+            ...(nextAuthMode === 'email'
+              ? { allowedEmailPatterns: effectiveAllowedEmailPatterns }
+              : {}),
           },
           x_aglit_ai_tool_reason: 'UI: Update chat config',
         });
 
         if (result.success && result.data) {
-          const preferences = result.data.preferences;
+          const resultData = result.data as {
+            preferences?: {
+              showBrowserStream?: boolean;
+              showTerminalStream?: boolean;
+              hideToolUse?: boolean;
+            };
+            requireApiKey?: boolean;
+            authMode?: unknown;
+            allowedEmailPatterns?: unknown;
+            customThemeCss?: unknown;
+          };
+          const preferences = resultData.preferences;
           setChatPreferences({
             showBrowserStream:
               typeof preferences?.showBrowserStream === 'boolean'
@@ -361,10 +445,20 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
                 ? !preferences.hideToolUse
                 : defaultChatPreferences.showToolActivity,
           });
-          setRequireApiKey(result.data.requireApiKey !== false);
-          if (Object.prototype.hasOwnProperty.call(result.data, 'customThemeCss')) {
+          setRequireApiKey(resultData.requireApiKey !== false);
+          setAuthMode(resultData.authMode === 'email' ? 'email' : 'api_key');
+          setAllowedEmailPatterns(
+            Array.isArray(resultData.allowedEmailPatterns)
+              ? normalizeAllowedEmailPatterns(
+                  resultData.allowedEmailPatterns.filter(
+                    (value: unknown): value is string => typeof value === 'string'
+                  )
+                )
+              : []
+          );
+          if (Object.prototype.hasOwnProperty.call(resultData, 'customThemeCss')) {
             setCustomThemeCss(
-              typeof result.data.customThemeCss === 'string' ? result.data.customThemeCss : null
+              typeof resultData.customThemeCss === 'string' ? resultData.customThemeCss : null
             );
           }
         } else {
@@ -377,6 +471,8 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         );
         setChatPreferences(previousPreferences);
         setRequireApiKey(previousRequire);
+        setAuthMode(previousAuthMode);
+        setAllowedEmailPatterns(previousAllowedEmailPatterns);
       } finally {
         setUpdatingPreference(prev => {
           const next = { ...prev };
@@ -387,7 +483,86 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         });
       }
     },
-    [agentId, chatPreferences, defaultChatPreferences, requireApiKey]
+    [
+      agentId,
+      allowedEmailPatterns,
+      authMode,
+      chatPreferences,
+      defaultChatPreferences,
+      requireApiKey,
+    ]
+  );
+
+  const updateAllowedEmailPatterns = useCallback(
+    async (patterns: string[]) => {
+      if (!agentId) {
+        setChatConfigError('Agent not found.');
+        return;
+      }
+      const normalized = patterns.map(value => value.trim().toLowerCase()).filter(Boolean);
+      const invalid = normalized.filter(
+        value => !EXACT_EMAIL_PATTERN_RE.test(value) && !DOMAIN_WILDCARD_PATTERN_RE.test(value)
+      );
+      if (invalid.length > 0) {
+        setChatConfigError(
+          'Invalid email rules. Use exact emails (`user@domain`) or domain wildcards (`*@domain`).'
+        );
+        return;
+      }
+      const validPatterns = normalizeAllowedEmailPatterns(normalized);
+      if (validPatterns.length === 0) {
+        setChatConfigError('Add at least one allowed email rule (`user@domain` or `*@domain`).');
+        return;
+      }
+
+      const previousPatterns = [...allowedEmailPatterns];
+      setUpdatingEmailPatterns(true);
+      setChatConfigError(null);
+      setAllowedEmailPatterns(validPatterns);
+      setAuthMode('email');
+      setRequireApiKey(false);
+      try {
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: {
+            action: 'update_config',
+            agentId,
+            authMode: 'email',
+            requireApiKey: false,
+            allowedEmailPatterns: validPatterns,
+          },
+          x_aglit_ai_tool_reason: 'UI: Update email access patterns',
+        });
+        if (result.success && result.data) {
+          const resultData = result.data as {
+            authMode?: unknown;
+            requireApiKey?: boolean;
+            allowedEmailPatterns?: unknown;
+          };
+          setAuthMode(resultData.authMode === 'email' ? 'email' : 'api_key');
+          setRequireApiKey(resultData.requireApiKey !== false);
+          setAllowedEmailPatterns(
+            Array.isArray(resultData.allowedEmailPatterns)
+              ? normalizeAllowedEmailPatterns(
+                  resultData.allowedEmailPatterns.filter(
+                    (value: unknown): value is string => typeof value === 'string'
+                  )
+                )
+              : []
+          );
+          return;
+        }
+        throw new Error(result.error || 'Failed to update email patterns');
+      } catch (caughtError) {
+        setAllowedEmailPatterns(previousPatterns);
+        setChatConfigError(
+          caughtError instanceof Error ? caughtError.message : 'Failed to update email patterns'
+        );
+      } finally {
+        setUpdatingEmailPatterns(false);
+      }
+    },
+    [agentId, allowedEmailPatterns]
   );
 
   const handlePublish = useCallback(() => {
@@ -574,6 +749,11 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setChatPreferences,
     requireApiKey,
     setRequireApiKey,
+    authMode,
+    setAuthMode,
+    allowedEmailPatterns,
+    setAllowedEmailPatterns,
+    updatingEmailPatterns,
     isLoadingChatConfig,
     chatConfigError,
     setChatConfigError,
@@ -612,6 +792,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     handlePreferenceToggle,
     isPreferenceDisabled,
     updateChatConfig,
+    updateAllowedEmailPatterns,
     refreshAgents,
     resetDomainSetup,
     remotePublicChatEnabled,

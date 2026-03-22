@@ -5,7 +5,7 @@
  * Encapsulates overlay detection, activation, session updates, and cleanup.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
@@ -27,6 +27,16 @@ type AgentConfig = Agent | ApiAgent;
  */
 type SuggestedPhrases = {
   introductionPhrase?: string;
+};
+
+type OverlayToolAction = {
+  sessionId: string | null;
+  agentId: string;
+  action: 'approve' | 'reject';
+  toolExecutionId: string;
+  tool?: unknown;
+  reason?: string;
+  targetSessionId?: string;
 };
 
 /**
@@ -53,10 +63,18 @@ export interface UseAvatarOverlayOptions {
   suggestedPhrases?: SuggestedPhrases | null;
   /** Example phrases to show in overlay */
   examplePhrases?: string[];
+  /** Fully resolved agent name for overlay UI */
+  resolvedAgentName?: string;
+  /** Resolved wake words for overlay agent config */
+  resolvedWakeWords?: string[];
   /** Tag filter for example phrases */
   examplePhraseTagFilter?: string | string[] | null;
   /** Initial session data (used to determine skipMinimize behavior) */
   initialSession?: SessionConversation | null;
+  /** Optional callback when overlay requests opening a live stream */
+  onOpenStream?: (sessionId: string | null, streamId: string) => void;
+  /** Optional callback when overlay approval actions are invoked */
+  onToolAction?: (data: OverlayToolAction) => void;
 }
 
 /**
@@ -71,6 +89,12 @@ export interface UseAvatarOverlayResult {
   setAvatarOverlayActive: (active: boolean) => void;
   /** Ref tracking whether overlay has been enabled (prevents duplicate enables) */
   avatarOverlayEnabledRef: React.MutableRefObject<boolean>;
+  /** Manually open avatar overlay from dialog UI actions */
+  openOverlay: (options?: {
+    sessionId?: string | null;
+    skipMinimize?: boolean;
+    onFailure?: () => void;
+  }) => void;
 }
 
 /**
@@ -92,6 +116,23 @@ interface ElectronAvatarModeAPI {
   ) => Promise<{ success: boolean; windowKey?: string }>;
   disable: (sessionIdOrKey?: string) => Promise<{ success: boolean }>;
   updateSession?: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
+  onOverlayClosed?: (
+    callback: (data: { sessionId: string | null; agentId: string }) => void
+  ) => () => void;
+  onOpenStream?: (
+    callback: (data: { sessionId: string | null; agentId: string; streamId: string }) => void
+  ) => () => void;
+  onToolAction?: (callback: (data: OverlayToolAction) => void) => () => void;
+  sendAgentInfo?: (
+    agentId: string,
+    info: {
+      name: string;
+      introductionPhrases?: string[];
+      examplePhrases?: string[];
+      fillerPhrases?: string[];
+      agentConfig?: AgentConfig;
+    }
+  ) => Promise<{ success: boolean }>;
 }
 
 interface ElectronAPIWithAvatarMode {
@@ -126,8 +167,12 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
     agentConfig,
     suggestedPhrases,
     examplePhrases,
+    resolvedAgentName,
+    resolvedWakeWords,
     examplePhraseTagFilter,
     initialSession,
+    onOpenStream,
+    onToolAction,
   } = options;
 
   // Check if we're in Electron with overlay support - hide dialog immediately if so
@@ -144,6 +189,62 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
   // Also honor skipAutoOverlay (e.g., expand from overlay to main app).
   const [avatarOverlayActive, setAvatarOverlayActive] = useState(
     hasElectronOverlay && !skipAutoOverlay && mode === 'voice'
+  );
+
+  const openOverlay = useCallback(
+    (options?: { sessionId?: string | null; skipMinimize?: boolean; onFailure?: () => void }) => {
+      const electronAPI = getElectronAPI();
+      if (!electronAPI?.avatarMode?.enable) {
+        options?.onFailure?.();
+        return;
+      }
+      const targetSessionId = options?.sessionId ?? sessionId ?? null;
+      const overlayAgentConfig = agentConfig
+        ? {
+            ...agentConfig,
+            name: agent?.name ?? agentConfig.name,
+            introductionPhrases: suggestedPhrases?.introductionPhrase
+              ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
+              : (agent?.introductionPhrases ?? agentConfig.introductionPhrases),
+            examplePhrases: agentConfig.examplePhrases,
+            fillerPhrases: agent?.fillerPhrases ?? agentConfig.fillerPhrases,
+            wakeWords: agent?.wakeWords ?? agentConfig.wakeWords,
+          }
+        : null;
+      void electronAPI.avatarMode
+        .enable(agentId, targetSessionId, mode, {
+          agentName: agent?.name,
+          introductionPhrases: suggestedPhrases?.introductionPhrase
+            ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
+            : agent?.introductionPhrases,
+          examplePhrases,
+          examplePhraseTagFilter: examplePhraseTagFilter ?? undefined,
+          agentConfig: overlayAgentConfig ?? undefined,
+          skipMinimize: options?.skipMinimize,
+        })
+        .then(result => {
+          if (result.success) {
+            avatarOverlayEnabledRef.current = true;
+            setAvatarOverlayActive(true);
+            return;
+          }
+          options?.onFailure?.();
+        })
+        .catch(err => {
+          console.warn('[useAvatarOverlay] Failed to enable avatar overlay:', err);
+          options?.onFailure?.();
+        });
+    },
+    [
+      agent,
+      agentConfig,
+      agentId,
+      examplePhraseTagFilter,
+      examplePhrases,
+      mode,
+      sessionId,
+      suggestedPhrases,
+    ]
   );
 
   // NOTE: Closing existing overlays when switching modes is now handled by
@@ -171,16 +272,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
 
     if (avatarMode?.enable) {
       avatarOverlayEnabledRef.current = true;
-      console.log(
-        '[useAvatarOverlay] Enabling avatar overlay for agent:',
-        agentId,
-        'mode:',
-        mode,
-        'sessionId:',
-        sessionId ?? 'pending',
-        'skipMinimize:',
-        !!initialSession
-      );
       const overlayAgentConfig = agentConfig
         ? {
             ...agentConfig,
@@ -208,7 +299,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
         })
         .then(result => {
           if (result.success) {
-            console.log('[useAvatarOverlay] Avatar overlay enabled, windowKey:', result.windowKey);
             setAvatarOverlayActive(true);
           } else {
             // Overlay failed, show the dialog
@@ -246,12 +336,112 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
 
     const electronAPI = getElectronAPI();
     if (electronAPI?.avatarMode?.updateSession) {
-      console.log('[useAvatarOverlay] Updating overlay session:', { agentId, sessionId });
       electronAPI.avatarMode.updateSession(agentId, sessionId).catch(err => {
         console.warn('[useAvatarOverlay] Failed to update overlay session:', err);
       });
     }
   }, [sessionId, agentId]);
+
+  useEffect(() => {
+    const electronAPI = getElectronAPI();
+    if (!electronAPI?.avatarMode?.onOverlayClosed) {
+      return;
+    }
+    const unsubscribe = electronAPI.avatarMode.onOverlayClosed(data => {
+      const isOurOverlay =
+        (data.sessionId && data.sessionId === sessionId) ||
+        (!data.sessionId && data.agentId === agentId);
+      if (!isOurOverlay) {
+        return;
+      }
+      setAvatarOverlayActive(false);
+      avatarOverlayEnabledRef.current = false;
+    });
+    return unsubscribe;
+  }, [agentId, sessionId]);
+
+  useEffect(() => {
+    const electronAPI = getElectronAPI();
+    if (!electronAPI?.avatarMode?.onOpenStream) {
+      return;
+    }
+    const unsubscribe = electronAPI.avatarMode.onOpenStream(data => {
+      const isOurOverlay =
+        (data.sessionId && data.sessionId === sessionId) ||
+        (!data.sessionId && data.agentId === agentId);
+      if (!isOurOverlay || !data.streamId) {
+        return;
+      }
+      setAvatarOverlayActive(false);
+      avatarOverlayEnabledRef.current = false;
+      onOpenStream?.(data.sessionId, data.streamId);
+    });
+    return unsubscribe;
+  }, [agentId, onOpenStream, sessionId]);
+
+  useEffect(() => {
+    const electronAPI = getElectronAPI();
+    if (!electronAPI?.avatarMode?.onToolAction || !onToolAction) {
+      return;
+    }
+    const unsubscribe = electronAPI.avatarMode.onToolAction(data => {
+      const isOurOverlay =
+        (data.sessionId && data.sessionId === sessionId) ||
+        (!data.sessionId && data.agentId === agentId);
+      if (!isOurOverlay) {
+        return;
+      }
+      onToolAction(data);
+    });
+    return unsubscribe;
+  }, [agentId, onToolAction, sessionId]);
+
+  useEffect(() => {
+    if (!avatarOverlayActive) {
+      return;
+    }
+    const electronAPI = getElectronAPI();
+    const sendAgentInfo = electronAPI?.avatarMode?.sendAgentInfo;
+    if (!sendAgentInfo || !agent?.name) {
+      return;
+    }
+    const timeoutId = window.setTimeout(() => {
+      const overlayName = resolvedAgentName ?? agent.name ?? agentId;
+      const effectiveIntroPhrases = suggestedPhrases?.introductionPhrase
+        ? [suggestedPhrases.introductionPhrase, ...(agent.introductionPhrases ?? [])]
+        : (agent.introductionPhrases ?? []);
+      const overlayAgentConfig = agentConfig
+        ? {
+            ...agentConfig,
+            name: resolvedAgentName ?? agentConfig.name,
+            introductionPhrases: effectiveIntroPhrases,
+            fillerPhrases: agent.fillerPhrases ?? agentConfig.fillerPhrases,
+            wakeWords: resolvedWakeWords ?? agent.wakeWords ?? agentConfig.wakeWords,
+          }
+        : undefined;
+      void sendAgentInfo(agentId, {
+        name: overlayName,
+        introductionPhrases: effectiveIntroPhrases,
+        examplePhrases: examplePhrases ?? [],
+        fillerPhrases: agent.fillerPhrases ?? [],
+        agentConfig: overlayAgentConfig,
+      }).catch(err => {
+        console.warn('[useAvatarOverlay] Failed to send agent info:', err);
+      });
+    }, 500);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [
+    agent,
+    agentConfig,
+    agentId,
+    avatarOverlayActive,
+    examplePhrases,
+    resolvedAgentName,
+    resolvedWakeWords,
+    suggestedPhrases?.introductionPhrase,
+  ]);
 
   // Close overlay on unmount (handles key change remounts where isOpen doesn't change)
   useEffect(() => {
@@ -259,7 +449,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
       const electronAPI = getElectronAPI();
       // Only close if we were the ones who enabled it
       if (avatarOverlayEnabledRef.current && electronAPI?.avatarMode?.disable) {
-        console.log('[useAvatarOverlay] Unmounting, closing overlay for agent:', agentId);
         electronAPI.avatarMode.disable(agentId).catch(() => {});
       }
     };
@@ -275,7 +464,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
       // Actually close the overlay window to prevent duplicates when reopening
       const electronAPI = getElectronAPI();
       if (electronAPI?.avatarMode?.disable && sessionId) {
-        console.log('[useAvatarOverlay] Dialog closing, disabling overlay for session:', sessionId);
         electronAPI.avatarMode.disable(sessionId).catch(err => {
           console.warn('[useAvatarOverlay] Failed to disable overlay on close:', err);
         });
@@ -294,5 +482,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
     avatarOverlayActive,
     setAvatarOverlayActive,
     avatarOverlayEnabledRef,
+    openOverlay,
   };
 }

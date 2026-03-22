@@ -22,7 +22,14 @@ interface UseSessionActionsParams {
   ) => Promise<void> | void;
   abortStreaming: () => Promise<void>;
   showError: (message: string) => void;
-  setCloseResourcesLoading: (loading: boolean) => void;
+  trackChatInteraction?: (eventName: string, params?: Record<string, unknown>) => void;
+  settingsSessionId?: string | null;
+  updateSettingsSession?: (
+    sessionId: string,
+    patch: {
+      closeResourcesLoading?: boolean;
+    }
+  ) => void;
 }
 
 export function useSessionActions({
@@ -33,8 +40,20 @@ export function useSessionActions({
   refreshQueuedMessages,
   abortStreaming,
   showError,
-  setCloseResourcesLoading,
+  trackChatInteraction,
+  settingsSessionId,
+  updateSettingsSession,
 }: UseSessionActionsParams) {
+  const setCloseResourcesLoading = useCallback(
+    (loading: boolean) => {
+      if (!settingsSessionId || !updateSettingsSession) {
+        return;
+      }
+      updateSettingsSession(settingsSessionId, { closeResourcesLoading: loading });
+    },
+    [settingsSessionId, updateSettingsSession]
+  );
+
   const handleCancelTodo = useCallback(
     async (todoId: string) => {
       const targetAgentId = currentSession?.agentId ?? agentId;
@@ -46,6 +65,9 @@ export function useSessionActions({
       }
 
       try {
+        trackChatInteraction?.('chat_todo_cancel_clicked', {
+          todo_id: todoId,
+        });
         const result = await p1_todoTools.todo(
           {
             action: 'mark_done',
@@ -78,6 +100,7 @@ export function useSessionActions({
       refreshQueuedMessages,
       sessionId,
       showError,
+      trackChatInteraction,
     ]
   );
 
@@ -97,6 +120,9 @@ export function useSessionActions({
       }
 
       try {
+        trackChatInteraction?.('chat_todo_added', {
+          todo_length: trimmedContent.length,
+        });
         const result = await p1_todoTools.todo(
           {
             action: 'add',
@@ -127,6 +153,7 @@ export function useSessionActions({
       refreshQueuedMessages,
       sessionId,
       showError,
+      trackChatInteraction,
     ]
   );
 
@@ -141,6 +168,9 @@ export function useSessionActions({
       }
 
       try {
+        trackChatInteraction?.('chat_todo_mark_done_clicked', {
+          todo_id: todoId,
+        });
         const result = await p1_todoTools.todo(
           {
             action: 'mark_done',
@@ -172,6 +202,7 @@ export function useSessionActions({
       refreshQueuedMessages,
       sessionId,
       showError,
+      trackChatInteraction,
     ]
   );
 

@@ -183,7 +183,7 @@ html {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #071326 !important;
+  background: #081527 !important;
   color: #dbeafe;
   overflow: hidden;
   transition:
@@ -260,7 +260,7 @@ html {
   overflow: hidden;
   background:
     radial-gradient(circle at 18% 18%, rgba(56, 189, 248, 0.2), transparent 28%),
-    radial-gradient(circle at 82% 82%, rgba(37, 99, 235, 0.2), transparent 30%), #071326;
+    radial-gradient(circle at 82% 82%, rgba(37, 99, 235, 0.2), transparent 30%), #081527;
   transition:
     opacity 540ms ease-out,
     transform 760ms ease-out;
@@ -283,6 +283,31 @@ html {
   object-position: center center;
   filter: saturate(1.06) contrast(1.03) brightness(0.98);
   transform: scale(1.025);
+}
+
+html.remote-workspace-mode .startup-screen .startup-video-shell,
+body.remote-workspace-mode .startup-screen .startup-video-shell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(14px, 2.4vw, 28px);
+  background: #081527;
+  background-image: none;
+}
+
+html.remote-workspace-mode .startup-screen .startup-video-shell::after,
+body.remote-workspace-mode .startup-screen .startup-video-shell::after {
+  display: none;
+}
+
+html.remote-workspace-mode .startup-screen .startup-video,
+body.remote-workspace-mode .startup-screen .startup-video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform: none;
+  filter: none;
+  background: #081527;
 }
 
 .startup-screen.startup-hidden .startup-video-shell {

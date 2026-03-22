@@ -1,4 +1,10 @@
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useMemo,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from 'react';
 
 import type { ChatAttachmentPayload } from './types';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -32,6 +38,77 @@ export type UseChatInputActionsParams = {
       noSessionMessage?: string;
     }
   ) => Promise<boolean>;
+};
+
+export type UseChatInputRuntimeStateParams = {
+  sessionIdForStreams: string | null;
+  currentSessionId: string | null;
+  sessionId: string | null;
+  loading: boolean;
+  awaitingUserMessage: boolean;
+  isChatActive: boolean;
+  wasManuallyStoppedSession: boolean;
+  effectivePendingApprovalPending: boolean;
+  isVoiceMode: boolean;
+  message: string;
+  isVisiblePendingApprovalPending: boolean;
+  canSend: boolean;
+  hasPendingApprovalForMessage: boolean;
+};
+
+export const useChatInputRuntimeState = ({
+  sessionIdForStreams,
+  currentSessionId,
+  sessionId,
+  loading,
+  awaitingUserMessage,
+  isChatActive,
+  wasManuallyStoppedSession,
+  effectivePendingApprovalPending,
+  isVoiceMode,
+  message,
+  isVisiblePendingApprovalPending,
+  canSend,
+  hasPendingApprovalForMessage,
+}: UseChatInputRuntimeStateParams) => {
+  const effectiveSessionId = sessionIdForStreams ?? currentSessionId ?? sessionId ?? null;
+  const activeSessionEntry = useSessionStreamingStore(state =>
+    effectiveSessionId ? state.activeSessions[effectiveSessionId] : undefined
+  );
+  const streamKeySessionEntry = useSessionStreamingStore(state =>
+    sessionIdForStreams ? state.activeSessions[sessionIdForStreams] : undefined
+  );
+  const isSessionActive = useSessionStreamingStore(state => state.isActive);
+  const sessionIsActive = useMemo(
+    () => (effectiveSessionId ? isSessionActive(effectiveSessionId) : false),
+    [effectiveSessionId, isSessionActive]
+  );
+  const hasPendingApprovalHint =
+    effectivePendingApprovalPending ||
+    activeSessionEntry?.hasPendingApproval === true ||
+    streamKeySessionEntry?.hasPendingApproval === true;
+  const streamSessionActive =
+    streamKeySessionEntry?.status === 'active' ||
+    streamKeySessionEntry?.hasPendingApproval === true;
+  const hasActiveRunSignals =
+    !awaitingUserMessage &&
+    Boolean(
+      loading || hasPendingApprovalHint || sessionIsActive || streamSessionActive || isChatActive
+    );
+  const stopAvailable = !wasManuallyStoppedSession && hasActiveRunSignals;
+  const showQueuePendingButton = Boolean(
+    !isVisiblePendingApprovalPending &&
+    (isVoiceMode ? message.trim().length > 0 : isChatActive && !awaitingUserMessage)
+  );
+  const sendDisabled = !canSend && !hasPendingApprovalForMessage;
+
+  return {
+    effectiveSessionId,
+    sessionIsActive,
+    stopAvailable,
+    showQueuePendingButton,
+    sendDisabled,
+  };
 };
 
 export const useChatInputActions = ({

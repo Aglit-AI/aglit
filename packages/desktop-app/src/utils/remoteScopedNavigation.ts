@@ -17,11 +17,14 @@ export function isRemoteScopedLocation(): boolean {
   return window.location.pathname.includes('/remote-access/');
 }
 
-function toSurface(view: View): 'home' | 'chat' | null {
+function toSurface(view: View): 'home' | 'chat' | 'new-chat' | null {
   if (view === 'home') {
     return 'home';
   }
-  if (view === 'new-chat' || view === 'chat') {
+  if (view === 'new-chat') {
+    return 'new-chat';
+  }
+  if (view === 'chat') {
     return 'chat';
   }
   return null;

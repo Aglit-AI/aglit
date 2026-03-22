@@ -10,19 +10,52 @@
  * Takes data from the controller (pendingToolApproval, loading states)
  * and provides a clean interface for the UI.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { SessionPausedAction } from '@aglit-ai/types';
+import type {
+  LiveStream,
+  SessionPausedAction,
+  ToolExecutionRecord,
+  VisualFrame,
+} from '@aglit-ai/types';
+import { createToolPresentation, deriveStreamTitle, getToolSchema } from '@aglit-ai/types';
+import {
+  deriveStreamTargetHints,
+  findStreamForToolPreview,
+  getStreamTitle,
+  hasUniqueStreamTargetTuple,
+  streamMatchesTargetTuple,
+} from '../../../stores/liveStreamStore';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
+import {
+  computeClickOverlay,
+  deriveOverlayFromAnnotations,
+  isRenderablePreviewFramePath,
+} from '../utils/toolPreview';
+import { resolvePendingApprovalRequest } from '../utils/toolReason';
 
 interface UseToolApprovalUIOptions {
-  /** Pending tool approval from controller (SSE events) */
   pendingToolApproval: SessionPausedAction | null;
-  /** Tool ID currently being approved (loading state) */
   approvingToolId: string | null;
-  /** Tool ID currently being rejected (loading state) */
   rejectingToolId: string | null;
-  /** Whether we're in voice/avatar mode */
   isVoiceMode: boolean;
+  autoApproveTools: boolean;
+  avatarOverlayActive: boolean;
+  liveStreams: LiveStream[];
+  sessionIdForStreams: string | null;
+  currentSessionToolExecutions?: ToolExecutionRecord[];
+  initialSessionToolExecutions?: ToolExecutionRecord[];
+  getStreamFromStore: (sessionId: string, streamId: string) => LiveStream | null;
+  onApprovalDialogShown?: (approval: SessionPausedAction) => void;
+  handleApproveTool?: (
+    toolExecutionId: string,
+    options?: {
+      pendingApproval?: SessionPausedAction;
+      manualActionId?: string;
+      silent?: boolean;
+    }
+  ) => Promise<void>;
 }
 
 interface ApprovalLoadingState {
@@ -31,54 +64,90 @@ interface ApprovalLoadingState {
 }
 
 interface UseToolApprovalUIResult {
-  /** The effective pending approval (includes sticky state) */
   effectivePendingApproval: SessionPausedAction | null;
-  /** ID of the effective pending approval */
+  visiblePendingApproval: SessionPausedAction | null;
   effectivePendingApprovalId: string | null;
-  /** Whether the approval dialog should be shown in avatar mode */
   showAvatarApprovalDialog: boolean;
-  /** Set avatar approval dialog visibility */
   setShowAvatarApprovalDialog: (show: boolean) => void;
-  /** ID of the dismissed approval (to prevent re-showing) */
   dismissedApprovalId: string | null;
-  /** Dismiss the current approval dialog */
   dismissApproval: () => void;
-  /** Clear the dismissed approval ID (re-show the dialog) */
   clearDismissedApproval: () => void;
-  /** Clear the sticky approval state (force close dialog) */
   clearStickyApproval: () => void;
-  /** Loading state for the current approval */
   approvalLoadingState: ApprovalLoadingState;
+  shouldShowApprovalDialog: boolean;
+  approvalRequestText: string | null;
+  approvalMockExecution: ToolExecutionRecord | null;
+  approvalPreview: {
+    frameSrc: string | null;
+    overlay: { xPercent: number; yPercent: number } | null;
+    streamLabel: string | null;
+    streamIcon: string | null;
+    streamId: string | null;
+  } | null;
+  suppressPendingApproval: (approvalId: string) => void;
+  handleAvatarApproveTool: () => void;
+  handleAvatarViewApprovalDetails: () => void;
 }
+
+const toIdentifierString = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim().length > 0) return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+};
+
+const isClickToolIdentifier = (id: string): boolean =>
+  id.includes('_click') || id.endsWith('click') || id.includes('pointer');
+
+const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
+  if (!stream?.frames || stream.frames.length === 0) {
+    return null;
+  }
+  for (let i = stream.frames.length - 1; i >= 0; i -= 1) {
+    const frame = stream.frames[i];
+    if (
+      frame &&
+      frame.type === 'visual' &&
+      isRenderablePreviewFramePath((frame as VisualFrame).path)
+    ) {
+      return frame as VisualFrame;
+    }
+  }
+  return null;
+};
 
 export function useToolApprovalUI({
   pendingToolApproval,
   approvingToolId,
   rejectingToolId,
   isVoiceMode,
+  autoApproveTools,
+  avatarOverlayActive,
+  liveStreams,
+  sessionIdForStreams,
+  currentSessionToolExecutions = [],
+  initialSessionToolExecutions = [],
+  getStreamFromStore,
+  onApprovalDialogShown,
+  handleApproveTool,
 }: UseToolApprovalUIOptions): UseToolApprovalUIResult {
-  // Keep the latest pending approval sticky so the dialog doesn't disappear if the backend clears it early
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
   );
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
+  const [suppressedPendingApprovalId, setSuppressedPendingApprovalId] = useState<string | null>(
+    null
+  );
   const [showAvatarApprovalDialog, setShowAvatarApprovalDialog] = useState(false);
 
-  // Sync sticky state with pendingToolApproval
   useEffect(() => {
     if (pendingToolApproval) {
       setStickyPendingApproval(pendingToolApproval);
-      // If approval has been resolved (approved/rejected), clear sticky after a short delay
-      // This allows the UI to show the approved/rejected state briefly
       if (pendingToolApproval.status !== 'pending') {
         const timeout = setTimeout(() => setStickyPendingApproval(null), 100);
         return () => clearTimeout(timeout);
       }
       return;
     }
-    // When pendingToolApproval becomes null:
-    // - If sticky is still 'pending', keep it (backend cleared early)
-    // - If sticky was already resolved (approved/rejected), clear it
     setStickyPendingApproval((prev: SessionPausedAction | null) =>
       prev && prev.status === 'pending' ? prev : null
     );
@@ -87,7 +156,6 @@ export function useToolApprovalUI({
   const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
 
-  // Clear dismissed state when approval changes or is cleared
   useEffect(() => {
     if (!effectivePendingApprovalId) {
       if (dismissedApprovalId !== null) {
@@ -103,7 +171,6 @@ export function useToolApprovalUI({
     }
   }, [dismissedApprovalId, effectivePendingApprovalId, showAvatarApprovalDialog]);
 
-  // Clear avatar approval dialog when exiting voice mode
   useEffect(() => {
     if (!isVoiceMode && showAvatarApprovalDialog) {
       setShowAvatarApprovalDialog(false);
@@ -124,6 +191,10 @@ export function useToolApprovalUI({
     setStickyPendingApproval(null);
   }, []);
 
+  const suppressPendingApproval = useCallback((approvalId: string) => {
+    setSuppressedPendingApprovalId(prev => (prev === approvalId ? prev : approvalId));
+  }, []);
+
   const approvalLoadingState = useMemo((): ApprovalLoadingState => {
     const pendingId = effectivePendingApproval?.id ?? null;
     return {
@@ -132,8 +203,398 @@ export function useToolApprovalUI({
     };
   }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
 
+  useEffect(() => {
+    if (!pendingToolApproval || pendingToolApproval.status === 'pending') {
+      return;
+    }
+    setSuppressedPendingApprovalId(prev =>
+      prev === pendingToolApproval.id ? prev : pendingToolApproval.id
+    );
+  }, [pendingToolApproval]);
+
+  useEffect(() => {
+    setSuppressedPendingApprovalId(prev => {
+      if (!prev) {
+        return prev;
+      }
+      if (!effectivePendingApproval) {
+        return prev;
+      }
+      if (effectivePendingApproval.id !== prev) {
+        return null;
+      }
+      return prev;
+    });
+  }, [effectivePendingApproval]);
+
+  useEffect(() => {
+    setSuppressedPendingApprovalId(null);
+  }, [sessionIdForStreams]);
+
+  useEffect(() => {
+    if (
+      pendingToolApproval ||
+      !effectivePendingApproval ||
+      effectivePendingApproval.status !== 'pending'
+    ) {
+      return;
+    }
+    const approvalId = effectivePendingApproval.id;
+    const executionCandidates = [...currentSessionToolExecutions, ...initialSessionToolExecutions];
+    const matchingExecution = executionCandidates.find(execution => execution.id === approvalId);
+    if (!matchingExecution) {
+      return;
+    }
+    const metadata =
+      matchingExecution.metadata && typeof matchingExecution.metadata === 'object'
+        ? (matchingExecution.metadata as Record<string, unknown>)
+        : {};
+    const topLevelApprovalStatus =
+      typeof matchingExecution.approvalStatus === 'string'
+        ? matchingExecution.approvalStatus.toLowerCase()
+        : null;
+    const metadataApprovalStatus =
+      typeof metadata.approvalStatus === 'string' ? metadata.approvalStatus.toLowerCase() : null;
+    const metadataLifecycleStatus =
+      typeof metadata.status === 'string' ? metadata.status.toLowerCase() : null;
+    const hasCompletedAt = typeof metadata.completedAt === 'string';
+    const hasResolvedApprovalStatus =
+      (topLevelApprovalStatus && topLevelApprovalStatus !== 'pending') ||
+      (metadataApprovalStatus && metadataApprovalStatus !== 'pending');
+    const hasResolvedLifecycleStatus =
+      metadataLifecycleStatus !== null &&
+      metadataLifecycleStatus !== 'pending' &&
+      metadataLifecycleStatus !== 'pending_approval';
+    if (!hasCompletedAt && !hasResolvedApprovalStatus && !hasResolvedLifecycleStatus) {
+      return;
+    }
+    setSuppressedPendingApprovalId(prev => (prev === approvalId ? prev : approvalId));
+    clearStickyApproval();
+  }, [
+    clearStickyApproval,
+    currentSessionToolExecutions,
+    effectivePendingApproval,
+    initialSessionToolExecutions,
+    pendingToolApproval,
+  ]);
+
+  const isPendingApprovalActionInFlight = Boolean(
+    effectivePendingApprovalId &&
+    (approvingToolId === effectivePendingApprovalId ||
+      rejectingToolId === effectivePendingApprovalId)
+  );
+  const isPendingApprovalSuppressed =
+    Boolean(effectivePendingApproval) &&
+    effectivePendingApproval?.status === 'pending' &&
+    suppressedPendingApprovalId === effectivePendingApprovalId;
+  const visiblePendingApproval =
+    isPendingApprovalActionInFlight || isPendingApprovalSuppressed
+      ? null
+      : effectivePendingApproval;
+
+  const pendingApprovalIsExecuteToolsBatch = useMemo(() => {
+    if (!effectivePendingApproval?.tool) {
+      return false;
+    }
+    const args =
+      effectivePendingApproval.tool.arguments &&
+      typeof effectivePendingApproval.tool.arguments === 'object'
+        ? (effectivePendingApproval.tool.arguments as Record<string, unknown>)
+        : null;
+    const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+    const hasNestedTools = Array.isArray(args?.calls) || Array.isArray(args?.tools);
+    const resolvedToolId =
+      typeof effectivePendingApproval.tool.presentation?.resolvedToolId === 'string' &&
+      effectivePendingApproval.tool.presentation.resolvedToolId.trim().length > 0
+        ? effectivePendingApproval.tool.presentation.resolvedToolId.trim()
+        : null;
+    const normalizedToolId = normalizeToolIdentifier(
+      resolvedToolId ?? effectivePendingApproval.tool.name ?? ''
+    );
+    if (
+      normalizedToolId === 'system_execute_tools_internal' ||
+      normalizedToolId === 'p1_system_execute_tools'
+    ) {
+      return action === 'execute_tools' || hasNestedTools;
+    }
+    if (normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_')) {
+      const suffixAction = normalizedToolId.startsWith('p1_system_')
+        ? normalizedToolId.slice('p1_system_'.length)
+        : '';
+      const effectiveAction = action || suffixAction;
+      return (
+        effectiveAction === 'execute_tools' || (effectiveAction.length === 0 && hasNestedTools)
+      );
+    }
+    return false;
+  }, [effectivePendingApproval]);
+
+  const shouldShowApprovalDialog = useMemo(
+    () =>
+      Boolean(
+        effectivePendingApproval &&
+        (effectivePendingApproval.type === 'permission' ||
+          pendingApprovalIsExecuteToolsBatch ||
+          !autoApproveTools) &&
+        dismissedApprovalId !== effectivePendingApprovalId &&
+        (!isVoiceMode || showAvatarApprovalDialog) &&
+        !avatarOverlayActive
+      ),
+    [
+      autoApproveTools,
+      avatarOverlayActive,
+      dismissedApprovalId,
+      effectivePendingApproval,
+      effectivePendingApprovalId,
+      isVoiceMode,
+      pendingApprovalIsExecuteToolsBatch,
+      showAvatarApprovalDialog,
+    ]
+  );
+
+  const lastTrackedApprovalDialogIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!onApprovalDialogShown || !shouldShowApprovalDialog || !effectivePendingApproval) {
+      return;
+    }
+    const approvalId = effectivePendingApproval.id;
+    if (!approvalId) {
+      return;
+    }
+    if (lastTrackedApprovalDialogIdRef.current === approvalId) {
+      return;
+    }
+    lastTrackedApprovalDialogIdRef.current = approvalId;
+    onApprovalDialogShown(effectivePendingApproval);
+  }, [effectivePendingApproval, onApprovalDialogShown, shouldShowApprovalDialog]);
+
+  const approvalRequestText = useMemo(
+    () => resolvePendingApprovalRequest(effectivePendingApproval),
+    [effectivePendingApproval]
+  );
+
+  const approvalPreview = useMemo(() => {
+    const approvalSource = effectivePendingApproval;
+    if (!approvalSource || !shouldShowApprovalDialog) {
+      return null;
+    }
+    const args =
+      approvalSource.tool?.arguments && typeof approvalSource.tool.arguments === 'object'
+        ? (approvalSource.tool.arguments as Record<string, unknown>)
+        : {};
+    const normalizedToolId = normalizeToolIdentifier(
+      approvalSource.tool?.presentation?.resolvedToolId ?? approvalSource.tool?.name
+    );
+    if (!normalizedToolId) {
+      return null;
+    }
+    const targetSessionId = approvalSource.sessionId ?? sessionIdForStreams;
+    if (!targetSessionId) {
+      return null;
+    }
+    const toolMeta =
+      approvalSource.tool && typeof approvalSource.tool === 'object'
+        ? ((approvalSource.tool as Record<string, unknown>).metadata as
+            | Record<string, unknown>
+            | undefined)
+        : undefined;
+    const hints = deriveStreamTargetHints(args, [toolMeta]);
+    const pausedStreamId = toIdentifierString(approvalSource.streamId);
+    const streamIdFromArgs =
+      typeof (args.streamId ?? args.streamID) === 'string'
+        ? ((args.streamId ?? args.streamID) as string)
+        : undefined;
+    const explicitStreamId = pausedStreamId || streamIdFromArgs || hints.streamId || null;
+    const hasUniqueTuple = hasUniqueStreamTargetTuple(hints);
+
+    let stream: LiveStream | null = null;
+    if (explicitStreamId) {
+      const directStream =
+        getStreamFromStore(targetSessionId, explicitStreamId) ??
+        liveStreams.find(entry => entry.streamId === explicitStreamId) ??
+        null;
+      stream =
+        directStream && (!hasUniqueTuple || streamMatchesTargetTuple(directStream, hints))
+          ? directStream
+          : null;
+    }
+    if (!stream && liveStreams.length > 0) {
+      stream = findStreamForToolPreview(normalizedToolId, liveStreams, hints);
+    }
+
+    const frame = stream ? getLatestVisualFrameEntry(stream) : null;
+    const trimLabel = (value: unknown): string | null => {
+      if (typeof value !== 'string') {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+    const isBrowserTabPreview = Boolean(
+      normalizedToolId.startsWith('p1_browser') &&
+      (stream?.tabId ||
+        stream?.tabName ||
+        toolMeta?.tabId ||
+        toolMeta?.targetTabId ||
+        toolMeta?.tabName)
+    );
+    const websiteLabel = trimLabel(toolMeta?.displayName) ?? trimLabel(toolMeta?.website);
+    const tabTitle =
+      trimLabel(stream?.tabName) ??
+      trimLabel(toolMeta?.tabName) ??
+      trimLabel(stream?.windowName) ??
+      trimLabel(approvalSource.windowName);
+    const fallbackStreamLabel =
+      approvalSource.appName || approvalSource.windowName
+        ? deriveStreamTitle(approvalSource.appName ?? '', approvalSource.windowName ?? '')
+        : null;
+    const streamLabel =
+      stream && frame
+        ? isBrowserTabPreview
+          ? (() => {
+              const primary =
+                websiteLabel && websiteLabel.toLowerCase() !== 'browser'
+                  ? websiteLabel
+                  : (trimLabel(stream.appName) ?? 'Browser');
+              if (tabTitle && tabTitle.toLowerCase() !== primary.toLowerCase()) {
+                return `${primary}\n${tabTitle}`;
+              }
+              return primary;
+            })()
+          : getStreamTitle(stream)
+        : frame
+          ? fallbackStreamLabel
+          : null;
+    const streamIcon =
+      (isBrowserTabPreview ? trimLabel(toolMeta?.appIcon) : null) ??
+      stream?.appIcon ??
+      approvalSource.appIcon ??
+      null;
+    const resolvedStreamId = stream?.streamId ?? explicitStreamId ?? null;
+    if (!stream || !frame) {
+      return {
+        frameSrc: null,
+        overlay: null,
+        streamLabel,
+        streamIcon,
+        streamId: resolvedStreamId,
+      };
+    }
+    const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
+    const overlay = isClickToolIdentifier(normalizedToolId)
+      ? (computeClickOverlay(args, frame) ?? deriveOverlayFromAnnotations(stream, frame))
+      : null;
+    return {
+      frameSrc,
+      overlay,
+      streamLabel,
+      streamIcon,
+      streamId: resolvedStreamId,
+    };
+  }, [
+    effectivePendingApproval,
+    getStreamFromStore,
+    liveStreams,
+    sessionIdForStreams,
+    shouldShowApprovalDialog,
+  ]);
+
+  const approvalMockExecution = useMemo<ToolExecutionRecord | null>(() => {
+    if (!effectivePendingApproval) return null;
+    const pendingTool = effectivePendingApproval.tool;
+    const pendingArguments =
+      pendingTool && pendingTool.arguments && typeof pendingTool.arguments === 'object'
+        ? (pendingTool.arguments as Record<string, unknown>)
+        : null;
+    if (!pendingArguments) return null;
+    const toolId = pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? 'pending_tool';
+    const schema = typeof toolId === 'string' ? getToolSchema(toolId) : null;
+    const schemaDisplayName =
+      schema?.displayName && typeof schema.displayName === 'string'
+        ? schema.displayName.trim()
+        : null;
+    const pendingMetadata =
+      pendingTool?.metadata && typeof pendingTool.metadata === 'object'
+        ? (pendingTool.metadata as Record<string, unknown>)
+        : null;
+    const pendingSessionId =
+      typeof effectivePendingApproval.sessionId === 'string' &&
+      effectivePendingApproval.sessionId.trim().length > 0
+        ? effectivePendingApproval.sessionId.trim()
+        : typeof pendingMetadata?.sessionId === 'string' &&
+            pendingMetadata.sessionId.trim().length > 0
+          ? pendingMetadata.sessionId.trim()
+          : null;
+    const toolName = toolId;
+    const presentation =
+      pendingTool?.presentation ??
+      createToolPresentation({
+        toolName,
+        resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
+        displayName: schemaDisplayName ?? 'Tool',
+        actionLabel:
+          typeof pendingMetadata?.actionLabel === 'string'
+            ? pendingMetadata.actionLabel
+            : undefined,
+        appIcon: effectivePendingApproval?.appIcon,
+        appId: effectivePendingApproval?.appId,
+      });
+    return {
+      id: effectivePendingApproval.id,
+      toolName,
+      presentation,
+      arguments: pendingArguments,
+      result: null,
+      isError: false,
+      timestamp: effectivePendingApproval.createdAt,
+      filePath: '',
+      metadata: {
+        ...(pendingMetadata ?? {}),
+        ...(effectivePendingApproval?.agentId ? { agentId: effectivePendingApproval.agentId } : {}),
+        ...(pendingSessionId ? { sessionId: pendingSessionId } : {}),
+        resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
+        ...(effectivePendingApproval?.appIcon ? { appIcon: effectivePendingApproval.appIcon } : {}),
+        ...(effectivePendingApproval?.appId ? { appId: effectivePendingApproval.appId } : {}),
+        ...(effectivePendingApproval?.appName ? { appName: effectivePendingApproval.appName } : {}),
+        ...(approvalPreview?.streamLabel
+          ? {
+              streamLabel: approvalPreview.streamLabel,
+              windowName: approvalPreview.streamLabel,
+            }
+          : {}),
+        ...(effectivePendingApproval?.windowName
+          ? { windowName: effectivePendingApproval.windowName }
+          : {}),
+        ...(effectivePendingApproval?.tabName ? { tabName: effectivePendingApproval.tabName } : {}),
+      },
+    };
+  }, [approvalPreview?.streamLabel, effectivePendingApproval]);
+
+  const handleAvatarApproveTool = useCallback(() => {
+    if (!effectivePendingApproval || !handleApproveTool) {
+      return;
+    }
+    const manualActionId =
+      effectivePendingApproval.type === 'manual'
+        ? (effectivePendingApproval.manualActions?.[0]?.id ?? undefined)
+        : undefined;
+    void handleApproveTool(effectivePendingApproval.id, {
+      pendingApproval: effectivePendingApproval,
+      manualActionId,
+    });
+  }, [effectivePendingApproval, handleApproveTool]);
+
+  const handleAvatarViewApprovalDetails = useCallback(() => {
+    if (!effectivePendingApproval) {
+      return;
+    }
+    clearDismissedApproval();
+    setShowAvatarApprovalDialog(true);
+  }, [clearDismissedApproval, effectivePendingApproval]);
+
   return {
     effectivePendingApproval,
+    visiblePendingApproval,
     effectivePendingApprovalId,
     showAvatarApprovalDialog,
     setShowAvatarApprovalDialog,
@@ -142,5 +603,12 @@ export function useToolApprovalUI({
     clearDismissedApproval,
     clearStickyApproval,
     approvalLoadingState,
+    shouldShowApprovalDialog,
+    approvalRequestText,
+    approvalMockExecution,
+    approvalPreview,
+    suppressPendingApproval,
+    handleAvatarApproveTool,
+    handleAvatarViewApprovalDetails,
   };
 }

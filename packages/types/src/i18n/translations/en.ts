@@ -151,7 +151,7 @@ export const en = {
       nav: {
         home: 'Dashboard',
         agents: 'Agents',
-        aglits: 'Aglits',
+        aglits: 'Workspaces',
         tools: 'Tools',
         skills: 'Skills',
         tasks: 'Tasks',
@@ -171,7 +171,7 @@ export const en = {
         recent: 'Recent',
       },
       sidebar: {
-        aglitsDescription: 'Manage Aglits package resources',
+        aglitsDescription: 'Manage workspace package resources',
         activeSession: 'Active session',
         tools: {
           title: 'Tool Types',
@@ -1131,11 +1131,11 @@ export const en = {
       clipboardUnavailable: 'Clipboard unavailable',
     },
     aglitsPage: {
-      pageTitle: 'Aglits',
+      pageTitle: 'Workspaces',
       pageDescription:
-        'Aglits are shared AI workspaces with agents, tasks, tools, and profiles managed by company, org, team, or imported from a package.',
+        'Workspaces are shared AI workspaces with agents, tasks, tools, and profiles managed by company, org, team, or imported from a package.',
       search: {
-        placeholder: 'Search aglits',
+        placeholder: 'Search workspaces',
       },
       tabs: {
         tracked: 'Tracked',
@@ -1199,7 +1199,7 @@ export const en = {
       },
       messages: {
         refreshResult: '{{status}} Version: {{version}} Hash: {{hash}}...',
-        refreshAllSummary: 'Refreshed {{total}} tracked aglits. Updated {{updated}}.',
+        refreshAllSummary: 'Refreshed {{total}} tracked workspaces. Updated {{updated}}.',
         demoCreated: 'Demo created. URL copied to clipboard: {{url}}',
       },
       resources: {
@@ -1233,20 +1233,20 @@ export const en = {
         importPackagePath: 'Import package path',
       },
       empty: {
-        noTrackedTitle: 'No aglits yet',
+        noTrackedTitle: 'No workspaces yet',
         noTrackedDescription:
           'Import a local Aglit package path to start syncing managed resources.',
-        noResultsTitle: 'No matching aglits',
+        noResultsTitle: 'No matching workspaces',
         noResultsDescription: 'Try a different search term or path.',
         selectTitle: 'Select an aglit',
         selectDescription: 'Choose an Aglit to view its managed resources and settings.',
       },
       errors: {
-        loadReferencesFailed: 'Failed to load aglits',
+        loadReferencesFailed: 'Failed to load workspaces',
         registerPointerFailed: 'Failed to import Aglit package',
         refreshReferenceFailed: 'Failed to refresh aglit',
         removeReferenceFailed: 'Failed to remove aglit',
-        refreshAllFailed: 'Failed to refresh aglits',
+        refreshAllFailed: 'Failed to refresh workspaces',
         loadResourcesFailed: 'Failed to load Aglit resources',
         loadHistoryFailed: 'Failed to load Aglit history',
         loadApiKeysFailed: 'Failed to load API keys',
@@ -1828,7 +1828,7 @@ export const en = {
         success: 'Agent saved successfully',
       },
       messages: {
-        managedReadOnly: 'This managed agent is read-only. Update it from the Aglits page.',
+        managedReadOnly: 'This managed agent is read-only. Update it from the Workspaces page.',
         managedReadOnlyCannotDelete: 'This managed agent is read-only and cannot be deleted.',
         skillsUpdated: 'Skills updated',
         skillsUpdateFailed: 'Failed to update skills',

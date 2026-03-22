@@ -73,7 +73,7 @@ interface SidebarProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   remoteScoped?: boolean;
-  canAccessAglitsPage?: boolean;
+  canAccessWorkspacePage?: boolean;
 }
 
 export const Sidebar = memo(function Sidebar({
@@ -83,7 +83,7 @@ export const Sidebar = memo(function Sidebar({
   collapsed = false,
   onToggleCollapse,
   remoteScoped = false,
-  canAccessAglitsPage = false,
+  canAccessWorkspacePage = false,
 }: SidebarProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('Sidebar');
@@ -251,7 +251,7 @@ export const Sidebar = memo(function Sidebar({
     [onNavigate, remoteScoped]
   );
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
-  const handleOpenAglitsPage = React.useCallback(() => {
+  const handleOpenWorkspacePage = React.useCallback(() => {
     onNavigate?.('aglits');
   }, [onNavigate]);
   const handleRecentConversationClick = React.useCallback(
@@ -706,7 +706,7 @@ export const Sidebar = memo(function Sidebar({
     'devices-printers',
   ];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
-  const isAglitsSectionActive = isActiveView('aglits');
+  const isWorkspacesSectionActive = isActiveView('aglits');
   const primaryNavButtonClass = (active: boolean): string =>
     `group flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
       active
@@ -836,9 +836,9 @@ export const Sidebar = memo(function Sidebar({
       view: 'aglits',
       label: t('common.nav.aglits'),
       Icon: Boxes,
-      active: isAglitsSectionActive,
+      active: isWorkspacesSectionActive,
       title: t('common.sidebar.aglitsDescription'),
-      onClick: handleOpenAglitsPage,
+      onClick: handleOpenWorkspacePage,
     },
   ];
   const visiblePrimaryPillItems = primaryPillItems.filter(item => {
@@ -849,7 +849,7 @@ export const Sidebar = memo(function Sidebar({
       return false;
     }
     if (item.key === 'aglits') {
-      return canAccessAglitsPage;
+      return canAccessWorkspacePage;
     }
     return developerModeEnabled;
   });

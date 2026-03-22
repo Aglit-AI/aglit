@@ -27,6 +27,7 @@ import { typedApi } from '../../api/desktop-api';
 import { getScopedPackageResourceUrl } from '../../config/api';
 import { useRendererCoolingMode } from '../../hooks/useRendererCoolingMode';
 import { MarkdownRenderer } from '../MarkdownRenderer';
+import { SecureImage } from '../shared/SecureMedia';
 
 type WidgetDataDocument = {
   schemaVersion: string;
@@ -1348,6 +1349,15 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
 
             <div className="mb-2 min-w-0">
               <div className="flex items-center gap-1.5">
+                {widget.iconUrl ? (
+                  <SecureImage
+                    src={widget.iconUrl}
+                    alt={`${widget.name} icon`}
+                    className="h-4 w-4 shrink-0 rounded-[4px] border border-slate-700/80 object-cover"
+                  />
+                ) : (
+                  <span className="h-4 w-4 shrink-0 rounded-[4px] border border-slate-700/70 bg-slate-900/80" />
+                )}
                 <h3 className="truncate text-xs font-semibold text-slate-100">{widget.name}</h3>
               </div>
               {widget.description ? (
@@ -1371,7 +1381,15 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
                       className="inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-slate-900/80 px-2 py-1 text-[10px] text-slate-300 hover:border-slate-600/80 hover:text-slate-100"
                       title={media.label || media.description || media.url}
                     >
-                      <Link2 className="h-3 w-3" />
+                      {media.thumbnailUrl ? (
+                        <SecureImage
+                          src={media.thumbnailUrl}
+                          alt={media.label || media.description || 'Media thumbnail'}
+                          className="h-3 w-3 shrink-0 rounded-[3px] object-cover"
+                        />
+                      ) : (
+                        <Link2 className="h-3 w-3" />
+                      )}
                       <span className="max-w-[9rem] truncate">
                         {media.label || t('home.widgets.mediaFallback')}
                       </span>

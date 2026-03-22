@@ -34,6 +34,14 @@ interface UseRejectReasonDialogProps {
     reason: string,
     pendingApproval?: SessionPausedAction
   ) => Promise<boolean>;
+  /** Handler to approve/reject manual actions via approvals tool */
+  handleApproveTool: (
+    toolExecutionId: string,
+    options?: {
+      pendingApproval?: SessionPausedAction;
+      manualActionId?: string;
+    }
+  ) => Promise<void>;
   /** Callback to clear sticky pending approval after successful rejection */
   onRejectionComplete?: () => void;
 }
@@ -43,6 +51,14 @@ interface UseRejectReasonDialogResult {
   handleShowRejectDialog: () => void;
   /** Closes the reject reason dialog and clears the reason */
   handleCloseRejectDialog: () => void;
+  /** Request tool rejection, opening dialog when needed */
+  requestToolRejection: (
+    toolExecutionId: string,
+    options?: {
+      initialReason?: string;
+      pendingApproval?: SessionPausedAction | null;
+    }
+  ) => Promise<void>;
   /** The dialog JSX element (or null if not visible) */
   rejectReasonDialog: React.ReactNode;
 }
@@ -55,6 +71,7 @@ export function useRejectReasonDialog({
   effectivePendingApproval,
   approvalLoadingState,
   handleRejectTool,
+  handleApproveTool,
   onRejectionComplete,
 }: UseRejectReasonDialogProps): UseRejectReasonDialogResult {
   const handleShowRejectDialog = useCallback(() => {
@@ -92,6 +109,45 @@ export function useRejectReasonDialog({
     setRejectReason,
     onRejectionComplete,
   ]);
+
+  const requestToolRejection = useCallback(
+    async (
+      toolExecutionId: string,
+      options?: {
+        initialReason?: string;
+        pendingApproval?: SessionPausedAction | null;
+      }
+    ): Promise<void> => {
+      const approval =
+        options?.pendingApproval ??
+        (effectivePendingApproval?.id === toolExecutionId ? effectivePendingApproval : null);
+
+      if (approval && approval.type === 'manual') {
+        const manualActionId =
+          approval.manualActions?.[1]?.id ?? approval.manualActions?.[0]?.id ?? undefined;
+        await handleApproveTool(toolExecutionId, {
+          pendingApproval: approval,
+          manualActionId,
+        });
+        return;
+      }
+
+      if (approval) {
+        setRejectReason(options?.initialReason?.trim() ?? '');
+        handleShowRejectDialog();
+        return;
+      }
+
+      await handleRejectTool(toolExecutionId, options?.initialReason ?? '');
+    },
+    [
+      effectivePendingApproval,
+      handleApproveTool,
+      handleRejectTool,
+      handleShowRejectDialog,
+      setRejectReason,
+    ]
+  );
 
   const rejectReasonDialog =
     showRejectReasonDialog && effectivePendingApproval ? (
@@ -144,6 +200,7 @@ export function useRejectReasonDialog({
   return {
     handleShowRejectDialog,
     handleCloseRejectDialog,
+    requestToolRejection,
     rejectReasonDialog,
   };
 }

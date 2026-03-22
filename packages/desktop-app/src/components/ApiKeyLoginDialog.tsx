@@ -23,6 +23,7 @@ import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
   onSuccess: () => void;
+  authMode?: 'api_key' | 'email';
 }
 
 interface WorkspaceAccessPayload {
@@ -60,12 +61,17 @@ interface ReferenceApiKeySummary {
 export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   isOpen,
   onSuccess,
+  authMode = 'api_key',
 }: ApiKeyLoginDialogProps) {
   const { t } = useTypedTranslation();
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
+  const [email, setEmail] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const [requestingCode, setRequestingCode] = useState(false);
+  const [codeSent, setCodeSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeReferenceKeys, setActiveReferenceKeys] = useState<ReferenceApiKeySummary[]>([]);
   const [referenceKeysLoading, setReferenceKeysLoading] = useState(false);
@@ -319,6 +325,110 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     ]
   );
 
+  const requestEmailCode = useCallback(
+    async (rawEmail: string) => {
+      const normalizedEmail = rawEmail.trim().toLowerCase();
+      if (!normalizedEmail) {
+        setError('Email is required.');
+        return;
+      }
+      setRequestingCode(true);
+      setError(null);
+      try {
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
+          ? remoteChatApiBasePath
+          : `${window.location.origin}${remoteChatApiBasePath}`;
+        const response = await requestChatApi({
+          baseUrl: resolvedBaseUrl,
+          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          params: {},
+          context: isPublicChatMode ? 'public' : 'user',
+          body: { email: normalizedEmail, requestCode: true },
+          credentials: 'include',
+        });
+        let payload: any = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+        if (!response.ok) {
+          const message =
+            payload && typeof payload.message === 'string'
+              ? payload.message
+              : 'Unable to send verification code.';
+          setError(message);
+          return;
+        }
+        setCodeSent(true);
+      } catch (requestError) {
+        setError(requestError instanceof Error ? requestError.message : 'Unable to send code.');
+      } finally {
+        setRequestingCode(false);
+      }
+    },
+    [isPublicChatMode, remoteChatApiBasePath]
+  );
+
+  const verifyEmailCode = useCallback(async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    const code = verificationCode.trim();
+    if (!normalizedEmail || !code) {
+      setError('Email and code are required.');
+      return;
+    }
+
+    setValidating(true);
+    setError(null);
+    try {
+      const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
+        ? remoteChatApiBasePath
+        : `${window.location.origin}${remoteChatApiBasePath}`;
+      const response = await requestChatApi({
+        baseUrl: resolvedBaseUrl,
+        endpoint: ChatApiEndpoint.AUTHENTICATE,
+        params: {},
+        context: isPublicChatMode ? 'public' : 'user',
+        body: { email: normalizedEmail, code },
+        credentials: 'include',
+      });
+      let payload: any = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+
+      if (!response.ok || payload?.authenticated !== true) {
+        const message =
+          payload && typeof payload.message === 'string'
+            ? payload.message
+            : 'Invalid or expired verification code.';
+        setError(message);
+        return;
+      }
+
+      if (payload?.sessionId && typeof payload.sessionId === 'string') {
+        setPublicChatAuthSessionId(payload.sessionId);
+      }
+      clearPublicChatApiKey();
+      clearActiveWorkspaceAccess();
+      setVerificationCode('');
+      onSuccess();
+    } catch (verifyError) {
+      setError(verifyError instanceof Error ? verifyError.message : 'Unable to verify code.');
+    } finally {
+      setValidating(false);
+    }
+  }, [
+    clearActiveWorkspaceAccess,
+    email,
+    isPublicChatMode,
+    onSuccess,
+    remoteChatApiBasePath,
+    verificationCode,
+  ]);
+
   useEffect(() => {
     if (isOpen) {
       trackEvent('remote_chat_api_key_login_prompt_shown');
@@ -328,6 +438,14 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   useEffect(() => {
     if (!isOpen) {
       hasAttemptedStoredKeyRef.current = false;
+      setCodeSent(false);
+      setVerificationCode('');
+      setEmail('');
+      setError(null);
+      return;
+    }
+
+    if (authMode !== 'api_key') {
       return;
     }
 
@@ -362,17 +480,22 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     } catch (storageError) {
       console.warn('⚠️ Failed to access stored API key:', storageError);
     }
-  }, [apiKeyFromQuery, isOpen, submitApiKey, trackEvent]);
+  }, [apiKeyFromQuery, authMode, isOpen, submitApiKey, trackEvent]);
 
   useEffect(() => {
-    if (!isOpen || !canManageReferenceApiKeys) {
+    if (!isOpen || !canManageReferenceApiKeys || authMode !== 'api_key') {
       return;
     }
     void loadReferenceApiKeys();
-  }, [canManageReferenceApiKeys, isOpen, loadReferenceApiKeys]);
+  }, [authMode, canManageReferenceApiKeys, isOpen, loadReferenceApiKeys]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (authMode === 'email') {
+      void verifyEmailCode();
+      return;
+    }
 
     void submitApiKey(apiKey, false);
   };
@@ -381,12 +504,14 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     <Dialog
       isOpen={isOpen}
       onClose={() => {}}
-      title={t('dialogs.apiKeyLogin.title')}
+      title={authMode === 'email' ? 'Email Verification' : t('dialogs.apiKeyLogin.title')}
       showCloseButton={false}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-sm text-blue-100/80 leading-relaxed">
-          {t('dialogs.apiKeyLogin.description')}
+          {authMode === 'email'
+            ? 'Sign in with your email. We will send a one-time verification code.'
+            : t('dialogs.apiKeyLogin.description')}
         </p>
 
         {error && (
@@ -398,22 +523,62 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           </div>
         )}
 
-        <div className="space-y-2">
-          <label className="block text-sm font-medium text-blue-200">
-            {t('dialogs.apiKeyLogin.label')}
-          </label>
-          <input
-            type="password"
-            placeholder={t('dialogs.apiKeyLogin.placeholder')}
-            value={apiKey}
-            onChange={e => setApiKey(e.target.value)}
-            className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 font-mono text-sm"
-            autoFocus
-            disabled={validating}
-          />
-        </div>
+        {authMode === 'email' ? (
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <label className="block text-sm font-medium text-blue-200">Email</label>
+              <input
+                type="email"
+                placeholder="allen@aglit.ai"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 text-sm"
+                autoFocus
+                disabled={validating || requestingCode}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void requestEmailCode(email)}
+              disabled={!email.trim() || validating || requestingCode}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {requestingCode ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              <span>
+                {requestingCode ? 'Sending code...' : codeSent ? 'Resend Code' : 'Send Code'}
+              </span>
+            </button>
+            <div className="space-y-2">
+              <label className="block text-sm font-medium text-blue-200">Verification Code</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="123456"
+                value={verificationCode}
+                onChange={e => setVerificationCode(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 text-sm tracking-[0.2em]"
+                disabled={validating}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-blue-200">
+              {t('dialogs.apiKeyLogin.label')}
+            </label>
+            <input
+              type="password"
+              placeholder={t('dialogs.apiKeyLogin.placeholder')}
+              value={apiKey}
+              onChange={e => setApiKey(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 font-mono text-sm"
+              autoFocus
+              disabled={validating}
+            />
+          </div>
+        )}
 
-        {canManageReferenceApiKeys ? (
+        {authMode === 'api_key' && canManageReferenceApiKeys ? (
           <div className="rounded-lg border border-blue-500/20 bg-slate-900/40 p-3 space-y-3">
             <div className="text-xs font-semibold uppercase tracking-wide text-blue-200/80">
               Generate API Key
@@ -468,14 +633,22 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         <div className="flex justify-end pt-4 border-t border-blue-400/20">
           <button
             type="submit"
-            disabled={!apiKey.trim() || validating}
+            disabled={
+              authMode === 'email'
+                ? !email.trim() || !verificationCode.trim() || validating
+                : !apiKey.trim() || validating
+            }
             className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
           >
             <Key className="h-4 w-4" />
             <span>
               {validating
-                ? t('dialogs.apiKeyLogin.validating')
-                : t('dialogs.apiKeyLogin.accessChat')}
+                ? authMode === 'email'
+                  ? 'Verifying...'
+                  : t('dialogs.apiKeyLogin.validating')
+                : authMode === 'email'
+                  ? 'Verify & Access'
+                  : t('dialogs.apiKeyLogin.accessChat')}
             </span>
           </button>
         </div>

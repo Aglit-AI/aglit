@@ -577,7 +577,6 @@ function DetailsTab({
       createdAt: string;
       lastUsed?: string;
       url: string;
-      displayUrl: string;
     }>
   >((acc, entry) => {
     const apiKey = typeof entry.key === 'string' ? entry.key.trim() : '';
@@ -591,7 +590,6 @@ function DetailsTab({
       createdAt: entry.createdAt,
       lastUsed: entry.lastUsed,
       url,
-      displayUrl: redactApiKeyFromDemoUrl(url),
     });
     return acc;
   }, []);
@@ -818,7 +816,7 @@ function DetailsTab({
                   <div className="font-medium text-slate-100">{link.name}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <code className="min-w-0 flex-1 break-all rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200">
-                      {link.displayUrl}
+                      {link.url}
                     </code>
                     <button
                       type="button"
@@ -1168,7 +1166,7 @@ const getEmailDomain = (email: string | undefined): string => {
   return normalized.slice(atIndex + 1);
 };
 
-export function AglitsPage() {
+export function WorkspacePage() {
   const { t } = useTypedTranslation();
   const { user } = useAuth();
   const normalizedUserEmail =
@@ -1657,10 +1655,10 @@ export function AglitsPage() {
           await loadReferenceApiKeys(referenceId);
         }
       }
-      toast.success('Aglits refreshed.');
+      toast.success('Workspaces refreshed.');
     } catch (refreshError) {
       const message =
-        refreshError instanceof Error ? refreshError.message : 'Failed to refresh Aglits.';
+        refreshError instanceof Error ? refreshError.message : 'Failed to refresh Workspaces.';
       toast.error(message);
     } finally {
       setIsRefreshingState(false);
@@ -2726,8 +2724,8 @@ export function AglitsPage() {
                 onClick={() => void refreshState()}
                 disabled={isLoading || isRefreshingState}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-700/60 bg-slate-900/70 px-2 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-500/70 hover:bg-slate-800/80 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-                title="Refresh Aglits"
-                aria-label="Refresh Aglits"
+                title="Refresh Workspaces"
+                aria-label="Refresh Workspaces"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${isLoading || isRefreshingState ? 'animate-spin' : ''}`}
@@ -2954,7 +2952,7 @@ export function AglitsPage() {
       <Dialog
         isOpen={showDocsDialog}
         onClose={() => setShowDocsDialog(false)}
-        title="Aglits Docs"
+        title="Workspaces Docs"
         maxWidth="lg"
       >
         <div className="space-y-4 text-sm leading-relaxed text-slate-200">

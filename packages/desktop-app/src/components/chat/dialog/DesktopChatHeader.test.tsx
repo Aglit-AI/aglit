@@ -1,16 +1,15 @@
-import path from 'node:path';
-
 import type { ReactElement } from 'react';
-import { act, fireEvent, render } from '@testing-library/react';
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { act, fireEvent, render } from '@testing-library/react';
+import path from 'node:path';
+
+import type { ApiAgent } from '../../../types/api';
+import { DesktopChatHeader } from './DesktopChatHeader';
 
 jest.mock('react', () =>
   jest.requireActual(path.resolve(__dirname, '../../../../../../node_modules/react'))
 );
-
-import type { ApiAgent } from '../../../types/api';
-import { DesktopChatHeader } from './DesktopChatHeader';
 
 const providerSettingsState = {
   developerModeEnabled: false,
@@ -295,6 +294,33 @@ describe('DesktopChatHeader', () => {
     }
 
     expect(onReportIssue).toHaveBeenCalledTimes(1);
+
+    await cleanup();
+  });
+
+  it('marks the computer button as active when desktop stream is open', async () => {
+    const onOpenComputer = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={null}
+        agentId="public-agent"
+        allowSessionActions={true}
+        variant="publicChat"
+        onOpenComputer={onOpenComputer}
+        computerActive={true}
+      />
+    );
+
+    const computerButton = host.querySelector('button[aria-label="Open computer"]');
+    expect(computerButton).not.toBeNull();
+    expect(computerButton?.getAttribute('aria-pressed')).toBe('true');
+
+    if (computerButton) {
+      await act(async () => {
+        fireEvent.click(computerButton);
+      });
+    }
+    expect(onOpenComputer).toHaveBeenCalledTimes(1);
 
     await cleanup();
   });

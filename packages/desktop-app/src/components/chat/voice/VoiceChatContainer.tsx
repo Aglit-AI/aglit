@@ -365,7 +365,7 @@ interface TTSAnimation {
   duration?: number;
 }
 
-interface VoiceChatContainerProps {
+interface VoiceChatProps {
   /** Session ID for the chat (null when session not yet created - lazy session) */
   sessionId: string | null;
   /** Agent ID for tool execution - also used to read agent data from store */
@@ -385,12 +385,12 @@ interface VoiceChatContainerProps {
   skipIntroPhrase?: boolean;
 }
 
-export const VoiceChatContainer = memo(function VoiceChatContainer({
+export const VoiceChat = memo(function VoiceChat({
   sessionId,
   agentId,
   agentConfigOverride = null,
   skipIntroPhrase = false,
-}: VoiceChatContainerProps) {
+}: VoiceChatProps) {
   // ============================================================================
   // READ STATE FROM STORES
   // State is read directly from stores to eliminate prop drilling from ChatDialog.
@@ -1130,7 +1130,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           console.error('[SpeechQueue] TTS failed:', result.error);
         }
       } catch (err) {
-        console.error('[VoiceChatContainer] Speech error:', err);
+        console.error('[VoiceChat] Speech error:', err);
       } finally {
         // Note: Don't clear isPlayingIntro here - it gets cleared when TTS playback
         // actually finishes (tracked by isTTSPlaying going false)
@@ -2127,7 +2127,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       return;
     }
 
-    console.log('[VoiceChatContainer] Scheduling queued-message filler:', {
+    console.log('[VoiceChat] Scheduling queued-message filler:', {
       sessionId: resolvedSessionId,
       text: pendingQueuedMessageFiller.slice(0, 120),
     });
@@ -2140,7 +2140,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         }
       }
       // Queue the filler speech with 'ack' priority
-      console.log('[VoiceChatContainer] Queueing queued-message filler now');
+      console.log('[VoiceChat] Queueing queued-message filler now');
       queueSpeech(pendingQueuedMessageFiller, 'ack');
       lastFillerKeyRef.current = fillerKey || pendingQueuedMessageFiller.trim().toLowerCase();
       lastFillerQueuedAtRef.current = now;
@@ -2372,7 +2372,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     setIsLoaded(true);
   }, []);
   const handleAvatarError = useCallback((error: Error) => {
-    console.error('[VoiceChatContainer] Avatar failed to load:', error);
+    console.error('[VoiceChat] Avatar failed to load:', error);
     setIsLoaded(true);
   }, []);
 
@@ -2396,7 +2396,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
     const timeoutId = window.setTimeout(() => {
       if (!isLoaded) {
-        console.warn('[VoiceChatContainer] Avatar load timed out, continuing without it.');
+        console.warn('[VoiceChat] Avatar load timed out, continuing without it.');
         setIsLoaded(true);
       }
     }, 15000);
@@ -2580,4 +2580,4 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   );
 });
 
-export default VoiceChatContainer;
+export default VoiceChat;

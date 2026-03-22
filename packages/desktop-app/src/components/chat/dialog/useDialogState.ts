@@ -4,11 +4,18 @@
  * Consolidates all dialog open/close states for ChatDialog.
  * Reduces useState clutter and provides a single interface for dialog control.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types';
 
 import type { ChatConfigSection, ChatSessionSettingsTab } from './ChatSessionSettingsDialog';
+import {
+  type AssistantChainMessage,
+  buildAssistantDialogChain,
+  buildTimelineItems,
+  collapseAssistantTimelineItems,
+} from '../text/TextChatTimeline';
 
 type Agent = components['schemas']['Agent'];
 
@@ -68,9 +75,41 @@ interface UseDialogStateResult {
   // Close resources loading
   closeResourcesLoading: boolean;
   setCloseResourcesLoading: (loading: boolean) => void;
+
+  // Assistant reasoning dialog
+  isAssistantReasoningOpen: boolean;
+  setIsAssistantReasoningOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  assistantReasoningMessages: AssistantChainMessage[] | null;
+  setAssistantReasoningMessages: React.Dispatch<
+    React.SetStateAction<AssistantChainMessage[] | null>
+  >;
+  assistantReasoningScrollRef: React.MutableRefObject<HTMLDivElement | null>;
+  reasoningSelectedTool: ToolExecutionRecord | null;
+  setReasoningSelectedTool: React.Dispatch<React.SetStateAction<ToolExecutionRecord | null>>;
+  handleCloseAssistantReasoning: () => void;
 }
 
-export function useDialogState(): UseDialogStateResult {
+interface UseDialogStateOptions {
+  sessionForTimeline?: SessionConversation | null;
+  showHiddenMessages?: boolean;
+  hidePrewarmGreeting?: boolean;
+  voiceReasoningDialogOpen?: boolean;
+  isVoiceMode?: boolean;
+  sessionIdForStreams?: string | null;
+  onReasoningDialogClosed?: (sessionId: string) => void;
+}
+
+export function useDialogState(options: UseDialogStateOptions = {}): UseDialogStateResult {
+  const {
+    sessionForTimeline = null,
+    showHiddenMessages = false,
+    hidePrewarmGreeting = false,
+    voiceReasoningDialogOpen = false,
+    isVoiceMode = false,
+    sessionIdForStreams = null,
+    onReasoningDialogClosed,
+  } = options;
+
   // Publish dialog
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishApiAgent, setPublishApiAgent] = useState<Agent | null>(null);
@@ -98,6 +137,14 @@ export function useDialogState(): UseDialogStateResult {
 
   // Close resources loading
   const [closeResourcesLoading, setCloseResourcesLoading] = useState(false);
+  const [isAssistantReasoningOpen, setIsAssistantReasoningOpen] = useState(false);
+  const [assistantReasoningMessages, setAssistantReasoningMessages] = useState<
+    AssistantChainMessage[] | null
+  >(null);
+  const assistantReasoningScrollRef = useRef<HTMLDivElement | null>(null);
+  const [reasoningSelectedTool, setReasoningSelectedTool] = useState<ToolExecutionRecord | null>(
+    null
+  );
 
   // Publish dialog handlers
   const openPublishDialog = useCallback((agent: Agent) => {
@@ -165,6 +212,54 @@ export function useDialogState(): UseDialogStateResult {
     setRejectReason('');
   }, []);
 
+  const collapsedReasoningItems = useMemo(() => {
+    const items = buildTimelineItems(sessionForTimeline, {
+      includeHiddenMessages: showHiddenMessages,
+      hidePrewarmGreeting,
+    });
+    return collapseAssistantTimelineItems(items, sessionForTimeline?.toolExecutions ?? []);
+  }, [hidePrewarmGreeting, sessionForTimeline, showHiddenMessages]);
+
+  const collectLatestReasoningChain = useCallback((): AssistantChainMessage[] => {
+    if (!collapsedReasoningItems.length) {
+      return [];
+    }
+    for (let i = collapsedReasoningItems.length - 1; i >= 0; i -= 1) {
+      const entry = collapsedReasoningItems[i];
+      if (entry.type === 'message' && entry.data?.role === 'assistant') {
+        return buildAssistantDialogChain(entry.data as AssistantChainMessage);
+      }
+    }
+    return [];
+  }, [collapsedReasoningItems]);
+
+  useEffect(() => {
+    if (!voiceReasoningDialogOpen) return;
+    const nextMessages = collectLatestReasoningChain();
+    setAssistantReasoningMessages(nextMessages);
+    setIsAssistantReasoningOpen(true);
+    requestAnimationFrame(() => {
+      const node = assistantReasoningScrollRef.current;
+      if (node) {
+        node.scrollTop = node.scrollHeight;
+      }
+    });
+  }, [collectLatestReasoningChain, voiceReasoningDialogOpen]);
+
+  useEffect(() => {
+    if (!isVoiceMode && isAssistantReasoningOpen) {
+      setIsAssistantReasoningOpen(false);
+    }
+  }, [isAssistantReasoningOpen, isVoiceMode]);
+
+  const handleCloseAssistantReasoning = useCallback(() => {
+    setIsAssistantReasoningOpen(false);
+    setAssistantReasoningMessages(null);
+    if (sessionIdForStreams && onReasoningDialogClosed) {
+      onReasoningDialogClosed(sessionIdForStreams);
+    }
+  }, [onReasoningDialogClosed, sessionIdForStreams]);
+
   return {
     // Publish
     publishDialogOpen,
@@ -219,5 +314,15 @@ export function useDialogState(): UseDialogStateResult {
     // Close resources
     closeResourcesLoading,
     setCloseResourcesLoading,
+
+    // Assistant reasoning
+    isAssistantReasoningOpen,
+    setIsAssistantReasoningOpen,
+    assistantReasoningMessages,
+    setAssistantReasoningMessages,
+    assistantReasoningScrollRef,
+    reasoningSelectedTool,
+    setReasoningSelectedTool,
+    handleCloseAssistantReasoning,
   };
 }

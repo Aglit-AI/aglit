@@ -1,34 +1,38 @@
-import { memo, useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
-import type { Provider } from '@aglit-ai/types';
 import { getProviderLogoFile } from '@aglit-ai/types';
 import { AlertTriangle, ArrowUpRight, RefreshCcw } from 'lucide-react';
 
+import { useToast } from '../../../hooks/useToast';
+import { useTypedTranslation } from '../../../i18n';
+import { useSettingsStore } from '../../../stores/settingsStore';
 import { getAssetPath } from '../../../utils/assets';
+import { getProviderUpgradeUrl } from '../../../utils/providerAuth';
 import { Dialog } from '../../Dialog';
+import type { ProviderQuotaDialogState } from './useProviderErrorEvents';
 
 export interface ProviderQuotaDialogProps {
   isOpen: boolean;
-  provider: Provider | null;
-  providerLabel: string;
-  message: string;
-  kind?: 'quota' | 'account';
+  dialog: ProviderQuotaDialogState | null;
   onClose: () => void;
-  onUpgrade?: () => void;
-  onSwapProviderOrAccount?: () => void;
+  onAbortStreaming?: () => Promise<void>;
 }
 
 export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
   isOpen,
-  provider,
-  providerLabel,
-  message,
-  kind = 'quota',
+  dialog,
   onClose,
-  onUpgrade,
-  onSwapProviderOrAccount,
+  onAbortStreaming,
 }: ProviderQuotaDialogProps) {
+  const { t } = useTypedTranslation();
+  const { info: showInfo } = useToast();
+  const openGlobalSettings = useSettingsStore(state => state.openSettings);
+  const provider = dialog?.provider ?? null;
+  const providerLabel = dialog?.providerLabel ?? 'Provider';
+  const message = dialog?.message ?? '';
+  const kind = dialog?.kind ?? 'quota';
   const resolvedProviderLabel = providerLabel?.trim() || 'Provider';
+  const providerUpgradeUrl = useMemo(() => getProviderUpgradeUrl(provider), [provider]);
   const providerLogoSrc = useMemo(() => {
     if (!provider) {
       return null;
@@ -47,6 +51,36 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
     kind === 'account'
       ? 'Verify, upgrade, or swap accounts to keep chatting.'
       : 'Upgrade or swap accounts to keep chatting.';
+  const handleUpgrade = useCallback(() => {
+    if (!providerUpgradeUrl) {
+      return;
+    }
+    if (window.electronAPI?.openExternal) {
+      void window.electronAPI.openExternal(providerUpgradeUrl);
+    } else {
+      window.open(providerUpgradeUrl, '_blank', 'noopener,noreferrer');
+    }
+    onClose();
+  }, [onClose, providerUpgradeUrl]);
+  const handleSwapProviderOrAccount = useCallback(async () => {
+    if (!provider && onAbortStreaming) {
+      await onAbortStreaming();
+    }
+    showInfo(t('chat.providerSettingsOpening'), 7000);
+    if (provider && window.electronAPI?.openSettings) {
+      window.electronAPI.openSettings('ai').catch(() => {});
+    } else {
+      if (window.electronAPI?.focusApp) {
+        window.electronAPI.focusApp().catch(() => {});
+      }
+      openGlobalSettings('ai');
+    }
+    onClose();
+  }, [onAbortStreaming, onClose, openGlobalSettings, provider, showInfo, t]);
+
+  if (!dialog) {
+    return null;
+  }
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={title} maxWidth="sm" showHeaderIcon={false}>
@@ -72,8 +106,9 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
         <div className="flex flex-nowrap justify-end gap-2">
           <button
             type="button"
-            onClick={onSwapProviderOrAccount}
-            disabled={!onSwapProviderOrAccount}
+            onClick={() => {
+              void handleSwapProviderOrAccount();
+            }}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
           >
             <RefreshCcw className="h-4 w-4" />
@@ -81,8 +116,8 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
           </button>
           <button
             type="button"
-            onClick={onUpgrade}
-            disabled={!onUpgrade}
+            onClick={handleUpgrade}
+            disabled={!providerUpgradeUrl}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
           >
             <ArrowUpRight className="h-4 w-4" />

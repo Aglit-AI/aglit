@@ -43,7 +43,7 @@ import { HomePage } from './pages/HomePage';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
-import { AglitsPage } from './pages/aglits/AglitsPage';
+import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
@@ -213,20 +213,20 @@ const DEVELOPER_ONLY_VIEWS: View[] = [
 
 const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includes(view);
 
-type AglitWorkspaceAccessResponse = {
+type WorkspaceAccessResponse = {
   success?: boolean;
-  canAccessAglitsPage?: boolean;
+  canAccessWorkspacePage?: boolean;
 };
 
 const canAccessView = (
   view: View,
   options: {
     developerModeEnabled: boolean;
-    canAccessAglitsPage: boolean;
+    canAccessWorkspacePage: boolean;
   }
 ): boolean => {
   if (view === 'aglits') {
-    return options.canAccessAglitsPage;
+    return options.canAccessWorkspacePage;
   }
   if (isDeveloperOnlyView(view)) {
     return options.developerModeEnabled;
@@ -261,6 +261,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   });
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
+  const hasSyncedRemoteScopedUrlRef = useRef(false);
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -456,14 +457,20 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  const isPublicRemoteContext =
+    typeof window !== 'undefined' &&
+    (((window as any).__CHAT_MODE__ === 'public' ||
+      window.location.pathname === '/remote-access/public' ||
+      window.location.pathname.startsWith('/remote-access/public/')) ??
+      false);
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
   const interactiveLearningEnabled = providerSettingsStore(
     state => state.interactiveLearningEnabled
   );
   const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
-  const [hasAglitsAdminAccess, setHasAglitsAdminAccess] = useState(false);
-  const canAccessAglitsPage = developerModeEnabled || hasAglitsAdminAccess;
+  const [hasWorkspaceAdminAccess, setHasWorkspaceAdminAccess] = useState(false);
+  const canAccessWorkspacePage = developerModeEnabled || hasWorkspaceAdminAccess;
   const proactiveUILearningEnabled = providerSettingsStore(
     state => state.proactiveUILearningEnabled
   );
@@ -492,7 +499,9 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     }
   }, [currentView, initialView, remoteScoped, setCurrentView]);
 
-  useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
+  useActiveSessionsStream(
+    (isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved) && !isPublicRemoteContext
+  );
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
@@ -885,7 +894,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
         if (
           !canAccessView('aglits', {
             developerModeEnabled,
-            canAccessAglitsPage,
+            canAccessWorkspacePage,
           })
         ) {
           setCurrentView('new-chat');
@@ -961,7 +970,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
 
     return cleanup;
   }, [
-    canAccessAglitsPage,
+    canAccessWorkspacePage,
     developerModeEnabled,
     isDesktop,
     isOverlayWindow,
@@ -1782,7 +1791,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
           });
 
           if (!response?.success) {
-            throw new Error(response?.error || 'Failed to sync company Aglits after sign-in.');
+            throw new Error(response?.error || 'Failed to sync company Workspaces after sign-in.');
           }
         } catch (error) {
           console.warn(
@@ -1815,23 +1824,23 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
 
   useEffect(() => {
     if (!isAuthResolved || !isAuthenticated || !user) {
-      setHasAglitsAdminAccess(false);
+      setHasWorkspaceAdminAccess(false);
       return;
     }
 
     let cancelled = false;
     void (async () => {
       try {
-        const response = await typedApi.call<AglitWorkspaceAccessResponse>({
+        const response = await typedApi.call<WorkspaceAccessResponse>({
           method: 'GET',
           path: '/system/package-resources/access',
         });
         if (!cancelled) {
-          setHasAglitsAdminAccess(response?.canAccessAglitsPage === true);
+          setHasWorkspaceAdminAccess(response?.canAccessWorkspacePage === true);
         }
       } catch (error) {
         if (!cancelled) {
-          setHasAglitsAdminAccess(false);
+          setHasWorkspaceAdminAccess(false);
         }
         console.warn(
           '⚠️ [App] Failed to resolve Aglit workspace access:',
@@ -2191,7 +2200,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       if (
         !canAccessView(view, {
           developerModeEnabled,
-          canAccessAglitsPage,
+          canAccessWorkspacePage,
         })
       ) {
         setCurrentView('new-chat');
@@ -2211,7 +2220,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       }
       setCurrentView(view);
     },
-    [canAccessAglitsPage, currentView, developerModeEnabled, hasUnsavedChanges, setCurrentView]
+    [canAccessWorkspacePage, currentView, developerModeEnabled, hasUnsavedChanges, setCurrentView]
   );
 
   const handleConfirmNavigation = useCallback(() => {
@@ -2222,7 +2231,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     if (
       !canAccessView(pendingNavigationView, {
         developerModeEnabled,
-        canAccessAglitsPage,
+        canAccessWorkspacePage,
       })
     ) {
       setCurrentView('new-chat');
@@ -2235,18 +2244,18 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     }
     setCurrentView(pendingNavigationView);
     setPendingNavigationView(null);
-  }, [canAccessAglitsPage, developerModeEnabled, pendingNavigationView, setCurrentView]);
+  }, [canAccessWorkspacePage, developerModeEnabled, pendingNavigationView, setCurrentView]);
 
   useEffect(() => {
     if (
       !canAccessView(currentView, {
         developerModeEnabled,
-        canAccessAglitsPage,
+        canAccessWorkspacePage,
       })
     ) {
       setCurrentView('new-chat');
     }
-  }, [canAccessAglitsPage, currentView, developerModeEnabled, setCurrentView]);
+  }, [canAccessWorkspacePage, currentView, developerModeEnabled, setCurrentView]);
 
   useEffect(() => {
     if (!remoteScoped) {
@@ -2261,8 +2270,59 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     if (!remoteScoped) {
       return;
     }
+    if (!hasSyncedRemoteScopedUrlRef.current && initialView && currentView !== initialView) {
+      return;
+    }
     syncRemoteScopedUrlForView(currentView);
-  }, [currentView, remoteScoped]);
+    hasSyncedRemoteScopedUrlRef.current = true;
+  }, [currentView, initialView, remoteScoped]);
+
+  const resolveRemoteScopedViewFromUrl = useCallback((): View | null => {
+    if (!remoteScoped || typeof window === 'undefined') {
+      return null;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const hasSessionId = Boolean(params.get('sessionId')?.trim());
+    if (hasSessionId) {
+      return 'chat';
+    }
+    const surface = params.get('surface')?.trim().toLowerCase();
+    if (surface === 'home') {
+      return 'home';
+    }
+    if (surface === 'new-chat') {
+      return 'new-chat';
+    }
+    if (surface === 'chat') {
+      return hasSessionId ? 'chat' : 'new-chat';
+    }
+    return null;
+  }, [remoteScoped]);
+
+  useEffect(() => {
+    if (!remoteScoped || typeof window === 'undefined') {
+      return;
+    }
+
+    const applyUrlScopedView = () => {
+      const urlView = resolveRemoteScopedViewFromUrl();
+      if (!urlView) {
+        return;
+      }
+      if (urlView !== currentView) {
+        setCurrentView(urlView);
+      }
+    };
+
+    applyUrlScopedView();
+    window.addEventListener('popstate', applyUrlScopedView);
+    window.addEventListener('aglit:remote-url-changed', applyUrlScopedView as EventListener);
+
+    return () => {
+      window.removeEventListener('popstate', applyUrlScopedView);
+      window.removeEventListener('aglit:remote-url-changed', applyUrlScopedView as EventListener);
+    };
+  }, [currentView, remoteScoped, resolveRemoteScopedViewFromUrl, setCurrentView]);
 
   // Memoized callbacks to prevent unnecessary re-renders
   const handleToggleSidebarCollapse = useCallback(() => {
@@ -2300,6 +2360,9 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       ),
     [activeWorkspaceAccess?.companyLogoUrl, activeWorkspaceAccess?.referenceId]
   );
+  const showWorkspaceBanner =
+    Boolean(activeWorkspaceAccess && activeWorkspaceBannerText) &&
+    (currentView === 'new-chat' || currentView === 'home');
 
   const handleNavigateToAgents = useCallback(() => {
     handleSidebarClick('agents');
@@ -2386,7 +2449,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
             collapsed={sidebarCollapsed}
             onToggleCollapse={handleToggleSidebarCollapse}
             remoteScoped={remoteScoped}
-            canAccessAglitsPage={canAccessAglitsPage}
+            canAccessWorkspacePage={canAccessWorkspacePage}
           />
 
           <main className="relative flex-1">
@@ -2450,7 +2513,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {activeWorkspaceAccess && activeWorkspaceBannerText ? (
+                    {showWorkspaceBanner ? (
                       <div
                         className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b px-5 py-2"
                         style={{
@@ -2463,7 +2526,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                           {activeWorkspaceLogoSrc ? (
                             <img
                               src={activeWorkspaceLogoSrc}
-                              alt={activeWorkspaceBannerText}
+                              alt={activeWorkspaceBannerText ?? undefined}
                               className="h-6 w-6 rounded border bg-slate-950 object-cover"
                               style={{
                                 borderColor:
@@ -2472,7 +2535,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                             />
                           ) : null}
                           <div className="truncate text-xs font-semibold uppercase tracking-wide text-cyan-100">
-                            {activeWorkspaceBannerText}
+                            {activeWorkspaceBannerText ?? ''}
                           </div>
                         </div>
                         {!remoteScoped ? (
@@ -2489,7 +2552,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'new-chat' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <NewChatPage />
@@ -2498,7 +2561,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'home' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <HomePage onNavigateToAgents={handleNavigateToAgents} />
@@ -2507,7 +2570,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'chat' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <RemoteChatPage embedded={true} />
@@ -2516,16 +2579,16 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'aglits' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
-                        <AglitsPage />
+                        <WorkspacePage />
                       </div>
                     )}
                     {currentView === 'agents' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <AgentsPage />
@@ -2534,7 +2597,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tasks' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <TasksPage />
@@ -2543,7 +2606,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tools-builtin' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <BuiltInToolsPage />
@@ -2552,7 +2615,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tools-custom' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <CustomToolsPage />
@@ -2561,7 +2624,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'tools-mcp' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <McpToolsPage />
@@ -2570,7 +2633,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'skills' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <SkillsPage />
@@ -2579,7 +2642,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesPage />
@@ -2588,7 +2651,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices-tv' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesTvPage />
@@ -2597,7 +2660,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices-printers' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesPrintersPage />
@@ -2606,7 +2669,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'devices-smart-home' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <DevicesSmartHomePage />
@@ -2615,7 +2678,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'security-sessions' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <SecuritySessionsPage />
@@ -2624,7 +2687,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'widgets' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <WidgetsPage />
@@ -2633,7 +2696,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'apps' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <AppsPage />
@@ -2642,7 +2705,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'browser' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <BrowserPage />
@@ -2651,7 +2714,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                     {currentView === 'container' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${
-                          activeWorkspaceAccess ? 'pt-10' : ''
+                          showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
                         <ContainersPage />

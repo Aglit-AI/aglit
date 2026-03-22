@@ -468,7 +468,6 @@ export function WindowedChatApp() {
         windowed={true}
         initialSession={initialSessionRef}
         allowSessionActions={true}
-        hideHeader={true}
         examplePhraseTagFilter={examplePhraseTagFilter}
         sessionContext={sessionContext}
         skipIntroPhrase={skipIntroPhrase}

@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { AlertTriangle, EyeOff, Key, Loader2 } from 'lucide-react';
 
@@ -22,6 +22,10 @@ interface PublishConfiguratorDialogProps {
     showToolActivity: boolean;
   };
   requireApiKey: boolean;
+  authMode: 'api_key' | 'email';
+  allowedEmailPatterns: string[];
+  updatingEmailPatterns?: boolean;
+  onUpdateEmailPatterns: (patterns: string[]) => void;
   onTogglePreference: (preference: PublishPreference, value: boolean) => void;
   isPreferenceDisabled: (preference: PublishPreference) => boolean;
   chatConfigError: string | null;
@@ -74,11 +78,19 @@ export function PublishConfiguratorDialog({
   onCopyGeneratedKey,
   chatPreferences,
   requireApiKey,
+  authMode,
+  allowedEmailPatterns,
+  updatingEmailPatterns = false,
+  onUpdateEmailPatterns,
   onTogglePreference,
   isPreferenceDisabled,
   chatConfigError,
 }: PublishConfiguratorDialogProps) {
   const { t } = useTypedTranslation();
+  const [emailPatternsDraft, setEmailPatternsDraft] = useState('');
+  useEffect(() => {
+    setEmailPatternsDraft(allowedEmailPatterns.join('\n'));
+  }, [allowedEmailPatterns]);
   const preferenceBlocks = useMemo(
     () => [
       // Live stream toggles hidden for now
@@ -179,6 +191,36 @@ export function PublishConfiguratorDialog({
           <p className="text-xs text-slate-400">
             {t('agents.publishConfigurator.visibility.publishFirstHint')}
           </p>
+        ) : null}
+        {authMode === 'email' ? (
+          <div className="rounded-xl border border-slate-700/50 bg-slate-900/35 px-4 py-3 space-y-2">
+            <p className="text-xs font-semibold text-white">Allowed Emails / Patterns</p>
+            <p className="text-[11px] text-slate-300/80">
+              One per line. Use exact emails (`allen@aglit.ai`) or domain wildcards
+              (`*@company.com`).
+            </p>
+            <textarea
+              value={emailPatternsDraft}
+              onChange={event => setEmailPatternsDraft(event.target.value)}
+              rows={4}
+              placeholder={'*@company.com\allen@aglit.ai'}
+              className="w-full rounded-md border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+            />
+            <button
+              type="button"
+              disabled={!isPublished || updatingEmailPatterns}
+              onClick={() => {
+                const patterns = emailPatternsDraft
+                  .split(/\n|,/)
+                  .map(value => value.trim())
+                  .filter(Boolean);
+                onUpdateEmailPatterns(patterns);
+              }}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {updatingEmailPatterns ? 'Saving...' : 'Save Email Rules'}
+            </button>
+          </div>
         ) : null}
         {chatConfigError ? <p className="text-xs text-amber-300/90">{chatConfigError}</p> : null}
       </section>

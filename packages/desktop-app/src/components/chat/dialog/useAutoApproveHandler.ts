@@ -1,6 +1,6 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
-import type { P1ChatInput, SessionPausedAction } from '@aglit-ai/types';
+import type { P1ChatInput, SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -16,6 +16,21 @@ interface AutoApproveHandlerOptions {
   requireApproval?: (reason: string) => Promise<boolean>;
   onClearPendingApproval?: () => void;
   onApprovalResolved?: (toolExecutionId: string, options?: { sessionId?: string | null }) => void;
+}
+
+interface AutoApproveSyncOptions {
+  isOpen: boolean;
+  initialAutopilotEnabled: boolean;
+  autoApproveTools: boolean;
+  setAutoApproveTools: (value: boolean) => void;
+  autoApproveOverrideRef: React.MutableRefObject<{ value: boolean; timestamp: number } | null>;
+  currentSessionId: string | null;
+  currentSessionAutoApproveTools?: boolean | null;
+  agentId?: string | null;
+  updateLocalSessionContext: (
+    sessionId: string,
+    patch: Partial<SessionConversation['sessionContext']>
+  ) => void;
 }
 
 type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
@@ -246,4 +261,106 @@ export const useAutoApproveHandler = ({
     handleAutoApproveChange,
     handleApproveAllTools,
   };
+};
+
+export const useAutoApproveSync = ({
+  isOpen,
+  initialAutopilotEnabled,
+  autoApproveTools,
+  setAutoApproveTools,
+  autoApproveOverrideRef,
+  currentSessionId,
+  currentSessionAutoApproveTools,
+  agentId,
+  updateLocalSessionContext,
+}: AutoApproveSyncOptions) => {
+  const initialAutopilotAppliedRef = useRef(false);
+  const autoApproveSyncRef = useRef<{ sessionId: string; value: boolean } | null>(null);
+  const previousSessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      initialAutopilotAppliedRef.current = false;
+      return;
+    }
+    if (initialAutopilotEnabled !== true || initialAutopilotAppliedRef.current) {
+      return;
+    }
+    autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
+    autoApproveSyncRef.current = null;
+    setAutoApproveTools(true);
+    initialAutopilotAppliedRef.current = true;
+  }, [autoApproveOverrideRef, initialAutopilotEnabled, isOpen, setAutoApproveTools]);
+
+  useEffect(() => {
+    const activeSessionId = currentSessionId;
+    const previousSessionId = previousSessionIdRef.current;
+    const savedAutoApprove = currentSessionAutoApproveTools;
+    const override = autoApproveOverrideRef.current;
+
+    if (override && Date.now() - override.timestamp < 10_000) {
+      if (autoApproveTools !== override.value) {
+        setAutoApproveTools(override.value);
+      }
+    } else {
+      autoApproveOverrideRef.current = null;
+      if (typeof savedAutoApprove === 'boolean' && savedAutoApprove !== autoApproveTools) {
+        setAutoApproveTools(savedAutoApprove);
+      } else if (
+        previousSessionId &&
+        previousSessionId !== activeSessionId &&
+        typeof savedAutoApprove !== 'boolean'
+      ) {
+        setAutoApproveTools(false);
+      }
+    }
+
+    previousSessionIdRef.current = activeSessionId;
+  }, [
+    autoApproveOverrideRef,
+    autoApproveTools,
+    currentSessionAutoApproveTools,
+    currentSessionId,
+    setAutoApproveTools,
+  ]);
+
+  useEffect(() => {
+    const activeSessionId = currentSessionId;
+    const override = autoApproveOverrideRef.current;
+    if (!activeSessionId || !override || !agentId) {
+      return;
+    }
+    if (currentSessionAutoApproveTools === override.value) {
+      return;
+    }
+    const lastSync = autoApproveSyncRef.current;
+    if (lastSync && lastSync.sessionId === activeSessionId && lastSync.value === override.value) {
+      return;
+    }
+    autoApproveSyncRef.current = { sessionId: activeSessionId, value: override.value };
+    updateLocalSessionContext(activeSessionId, { autoApproveTools: override.value });
+    const setAgentModeArgs: SetAgentModeInput = {
+      action: 'set_agent_mode',
+      sessionId: activeSessionId,
+      agentId,
+      autoApproveTools: override.value,
+    };
+    void executeTool({
+      toolName: 'p1_chat',
+      args: setAgentModeArgs,
+      agentId: 'root-agent',
+      sessionId: activeSessionId,
+      x_aglit_ai_tool_reason: 'UI: Sync autopilot after session init',
+    }).then(result => {
+      if (!result.success) {
+        console.warn('[ChatDialog] Failed to sync autopilot after session init:', result.error);
+      }
+    });
+  }, [
+    agentId,
+    autoApproveOverrideRef,
+    currentSessionAutoApproveTools,
+    currentSessionId,
+    updateLocalSessionContext,
+  ]);
 };

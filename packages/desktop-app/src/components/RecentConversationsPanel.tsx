@@ -732,6 +732,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const hasMore = useSessionHistoryStore(state => state.hasMore);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const isRemoteWorkspaceContext = React.useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return window.location.pathname.includes('/remote-access/');
+  }, []);
+  const [remoteAuthApiKeyFilterInput, setRemoteAuthApiKeyFilterInput] = React.useState('');
+  const [remoteAuthUserEmailFilterInput, setRemoteAuthUserEmailFilterInput] = React.useState('');
+  const remoteAuthApiKeyFilter = React.useMemo(() => {
+    const trimmed = remoteAuthApiKeyFilterInput.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }, [remoteAuthApiKeyFilterInput]);
+  const remoteAuthUserEmailFilter = React.useMemo(() => {
+    const trimmed = remoteAuthUserEmailFilterInput.trim().toLowerCase();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }, [remoteAuthUserEmailFilterInput]);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
   const historyFetchInFlightRef = React.useRef(false);
@@ -742,12 +758,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       setRequestedLimit(prev => (prev === nextLoadedCount ? prev : nextLoadedCount));
       historyFetchInFlightRef.current = true;
       try {
-        await loadRecentConversations(limit, undefined, normalizedOffset);
+        await loadRecentConversations(limit, undefined, normalizedOffset, {
+          ...(isRemoteWorkspaceContext && remoteAuthApiKeyFilter
+            ? { remoteAuthApiKey: remoteAuthApiKeyFilter }
+            : {}),
+          ...(isRemoteWorkspaceContext && remoteAuthUserEmailFilter
+            ? { remoteAuthUserEmail: remoteAuthUserEmailFilter }
+            : {}),
+        });
       } finally {
         historyFetchInFlightRef.current = false;
       }
     },
-    [loadRecentConversations]
+    [
+      isRemoteWorkspaceContext,
+      loadRecentConversations,
+      remoteAuthApiKeyFilter,
+      remoteAuthUserEmailFilter,
+    ]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const isStoreSessionActive = useSessionStreamingStore(state => state.isActive);
@@ -824,6 +852,20 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE);
   }, [fetchSummaries, includeRecentHistory]);
+
+  React.useEffect(() => {
+    if (!includeRecentHistory || !isRemoteWorkspaceContext) {
+      return;
+    }
+    setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
+    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0);
+  }, [
+    fetchSummaries,
+    includeRecentHistory,
+    isRemoteWorkspaceContext,
+    remoteAuthApiKeyFilter,
+    remoteAuthUserEmailFilter,
+  ]);
 
   // Fallback polling only when SSE is disconnected
   React.useEffect(() => {
@@ -1658,6 +1700,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           )}
         </div>
+        {isRemoteWorkspaceContext ? (
+          <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <input
+              type="text"
+              value={remoteAuthApiKeyFilterInput}
+              onChange={event => setRemoteAuthApiKeyFilterInput(event.target.value)}
+              placeholder="Filter by API key"
+              className="h-8 w-full rounded-lg border border-slate-700/50 bg-slate-800/50 px-2.5 text-xs text-slate-200 placeholder-slate-500 transition-colors focus:outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-600/50"
+            />
+            <input
+              type="text"
+              value={remoteAuthUserEmailFilterInput}
+              onChange={event => setRemoteAuthUserEmailFilterInput(event.target.value)}
+              placeholder="Filter by user email"
+              className="h-8 w-full rounded-lg border border-slate-700/50 bg-slate-800/50 px-2.5 text-xs text-slate-200 placeholder-slate-500 transition-colors focus:outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-600/50"
+            />
+          </div>
+        ) : null}
       </div>
 
       {/* Search Results */}

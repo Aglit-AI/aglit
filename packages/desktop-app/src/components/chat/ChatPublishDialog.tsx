@@ -1,10 +1,9 @@
 import { memo, useEffect } from 'react';
 
-import type { ApiAgent } from '../../types/api';
-
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { PublishConfiguratorDialog } from '../../pages/agent/components/shared/PublishConfiguratorDialog';
 import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
+import type { ApiAgent } from '../../types/api';
 
 // Tabs removed - now only showing Remote Chat configuration directly without tabs
 
@@ -14,7 +13,11 @@ interface ChatPublishDialogProps {
   onClose: () => void;
 }
 
-export const ChatPublishDialog = memo(function ChatPublishDialog({ isOpen, agent, onClose }: ChatPublishDialogProps) {
+export const ChatPublishDialog = memo(function ChatPublishDialog({
+  isOpen,
+  agent,
+  onClose,
+}: ChatPublishDialogProps) {
   const {
     subscriptionTier,
     isPublished,
@@ -38,6 +41,10 @@ export const ChatPublishDialog = memo(function ChatPublishDialog({ isOpen, agent
     handleCopyGeneratedKey,
     chatPreferences,
     requireApiKey,
+    authMode,
+    allowedEmailPatterns,
+    updatingEmailPatterns,
+    updateAllowedEmailPatterns,
     handlePreferenceToggle,
     isPreferenceDisabled,
     chatConfigError,
@@ -92,6 +99,10 @@ export const ChatPublishDialog = memo(function ChatPublishDialog({ isOpen, agent
         onCopyGeneratedKey={handleCopyGeneratedKey}
         chatPreferences={chatPreferences}
         requireApiKey={requireApiKey}
+        authMode={authMode}
+        allowedEmailPatterns={allowedEmailPatterns}
+        updatingEmailPatterns={updatingEmailPatterns}
+        onUpdateEmailPatterns={updateAllowedEmailPatterns}
         onTogglePreference={handlePreferenceToggle}
         isPreferenceDisabled={isPreferenceDisabled}
         chatConfigError={chatConfigError}

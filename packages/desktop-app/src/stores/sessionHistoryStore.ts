@@ -2,6 +2,7 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getChatAPI } from '../api/chat-api';
+import { setPublicChatSessionOwnerToken } from '../config/api';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
@@ -17,7 +18,12 @@ interface SessionHistoryState {
   lastScanTime: Date | null;
   totalCount: number;
   hasMore: boolean;
-  loadRecentConversations: (limit?: number, agentId?: string, offset?: number) => Promise<void>;
+  loadRecentConversations: (
+    limit?: number,
+    agentId?: string,
+    offset?: number,
+    options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+  ) => Promise<void>;
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
   clearCurrentConversation: () => void;
@@ -37,6 +43,7 @@ type RemoteSummaryLike = {
   hasPendingApproval?: boolean;
   preview?: string;
   status?: 'active' | 'paused' | 'completed' | string;
+  sessionOwnerToken?: string;
   sessionContext?: P1ChatConversationSummary['sessionContext'];
 };
 
@@ -100,7 +107,8 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
 const loadRecentConversationSummaries = async (
   limit: number,
   agentId?: string,
-  offset: number = 0
+  offset?: number,
+  options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   totalCount: number;
@@ -109,12 +117,24 @@ const loadRecentConversationSummaries = async (
 }> => {
   const aglitReferenceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
+  const remoteAuthApiKey =
+    typeof options?.remoteAuthApiKey === 'string' && options.remoteAuthApiKey.trim().length > 0
+      ? options.remoteAuthApiKey.trim()
+      : undefined;
+  const remoteAuthUserEmail =
+    typeof options?.remoteAuthUserEmail === 'string' &&
+    options.remoteAuthUserEmail.trim().length > 0
+      ? options.remoteAuthUserEmail.trim().toLowerCase()
+      : undefined;
+  const normalizedOffset = Math.max(0, offset ?? 0);
   const query = new URLSearchParams({
     limit: String(limit),
-    offset: String(Math.max(0, offset)),
+    offset: String(normalizedOffset),
     ...(agentId ? { agentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(aglitReferenceId ? { aglitReferenceId } : {}),
+    ...(remoteAuthApiKey ? { authApiKey: remoteAuthApiKey } : {}),
+    ...(remoteAuthUserEmail ? { authUserEmail: remoteAuthUserEmail } : {}),
   });
   const data = (await getChatAPI().fetchJson<{
     success?: boolean;
@@ -135,6 +155,16 @@ const loadRecentConversationSummaries = async (
       : Array.isArray(data.chats)
         ? data.chats
         : [];
+  if (isRemoteChatMode()) {
+    for (const item of sourceItems) {
+      const sessionId = typeof item?.id === 'string' ? item.id.trim() : '';
+      const ownerToken =
+        typeof item?.sessionOwnerToken === 'string' ? item.sessionOwnerToken.trim() : '';
+      if (sessionId && ownerToken) {
+        setPublicChatSessionOwnerToken(sessionId, ownerToken);
+      }
+    }
+  }
   const summaries = sourceItems
     .map(item => normalizeSummary(item))
     .filter((item): item is P1ChatConversationSummary => Boolean(item));
@@ -147,7 +177,7 @@ const loadRecentConversationSummaries = async (
       typeof data.hasMore === 'boolean'
         ? data.hasMore
         : typeof data.totalCount === 'number'
-          ? offset + summaries.length < data.totalCount
+          ? normalizedOffset + summaries.length < data.totalCount
           : false,
   };
 };
@@ -155,16 +185,28 @@ const loadRecentConversationSummaries = async (
 const buildRecentConversationRequestKey = (
   limit: number,
   agentId?: string,
-  offset: number = 0
+  offset?: number,
+  options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
 ): string => {
   const aglitReferenceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
+  const remoteAuthApiKey =
+    typeof options?.remoteAuthApiKey === 'string' && options.remoteAuthApiKey.trim().length > 0
+      ? options.remoteAuthApiKey.trim()
+      : null;
+  const remoteAuthUserEmail =
+    typeof options?.remoteAuthUserEmail === 'string' &&
+    options.remoteAuthUserEmail.trim().length > 0
+      ? options.remoteAuthUserEmail.trim().toLowerCase()
+      : null;
   return JSON.stringify({
     limit,
-    offset,
+    offset: offset ?? 0,
     agentId: agentId ?? null,
     showHiddenChats,
     aglitReferenceId: aglitReferenceId ?? null,
+    remoteAuthApiKey,
+    remoteAuthUserEmail,
   });
 };
 
@@ -176,13 +218,18 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   totalCount: 0,
   hasMore: true,
 
-  loadRecentConversations: async (limit = 10, agentId?: string, offset = 0) => {
+  loadRecentConversations: async (
+    limit = 10,
+    agentId?: string,
+    offset?: number,
+    options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+  ) => {
     if (recentConversationsLoadPromise) {
       return recentConversationsLoadPromise;
     }
 
-    const normalizedOffset = Math.max(0, Math.trunc(offset));
-    const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset);
+    const normalizedOffset = Math.max(0, Math.trunc(offset ?? 0));
+    const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const now = Date.now();
     if (
       recentConversationsLastRequestKey === requestKey &&
@@ -196,7 +243,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     recentConversationsLoadPromise = (async () => {
       set({ loading: true });
       try {
-        const data = await loadRecentConversationSummaries(limit, agentId, normalizedOffset);
+        const data = await loadRecentConversationSummaries(
+          limit,
+          agentId,
+          normalizedOffset,
+          options
+        );
         set(state => {
           const mergedSummaries =
             normalizedOffset > 0
@@ -232,6 +284,17 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
     try {
       const result = await getChatAPI().getChat(sessionId, agentId);
+      if (
+        isRemoteChatMode() &&
+        result &&
+        typeof result === 'object' &&
+        typeof (result as { sessionOwnerToken?: unknown }).sessionOwnerToken === 'string'
+      ) {
+        setPublicChatSessionOwnerToken(
+          sessionId,
+          (result as { sessionOwnerToken: string }).sessionOwnerToken
+        );
+      }
       const conversation =
         (result as { conversation?: P1ChatConversation; chat?: P1ChatConversation }).conversation ??
         (result as { conversation?: P1ChatConversation; chat?: P1ChatConversation }).chat;

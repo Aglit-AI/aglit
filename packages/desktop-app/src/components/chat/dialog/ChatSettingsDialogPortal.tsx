@@ -1,15 +1,26 @@
 import { useCallback, useMemo } from 'react';
 
-import type { ProviderModelSettings } from '@aglit-ai/types';
+import type { P1ChatInput, ProviderModelSettings } from '@aglit-ai/types';
 
+import analyticsService from '../../../analytics';
+import { executeTool } from '../../../hooks/useToolsAPI';
+import { usePageStore } from '../../../stores/pageStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ChatSessionSettingsDialog } from './ChatSessionSettingsDialog';
-import type { ChatConfigSection, VoiceControls } from './ChatSessionSettingsDialog';
+import type {
+  ChatConfigSection,
+  SessionConfigSummary,
+  VoiceControls,
+} from './ChatSessionSettingsDialog';
 import type { SessionProfilesSummary } from './SessionSecurityTab';
 import { DEFAULT_SESSION_CONFIG_SUMMARY, useChatSettingsStore } from './chatSettingsStore';
 
 interface ChatSettingsDialogPortalProps {
   sessionId?: string | null;
+  agentId?: string | null;
+  allowSessionActions?: boolean;
+  sessionIsActive?: boolean;
   onCloseResources?: () => void;
   onSaveChatTitle?: (title: string) => Promise<void>;
   onDeleteChat?: () => void;
@@ -17,10 +28,19 @@ interface ChatSettingsDialogPortalProps {
   onAutoApproveChange?: (value: boolean) => void;
   onAgentViewUserActionsChange?: (value: boolean) => void;
   onShowHiddenMessagesChange?: (value: boolean) => void;
+  sessionConfigSummary?: SessionConfigSummary;
+  toolSummary?: ToolSummaryItem[];
+  sessionProfiles?: SessionProfilesSummary;
+  autoApproveTools?: boolean;
+  allowAgentViewUserActions?: boolean;
+  showHiddenMessages?: boolean;
+  chatTitle?: string | null;
+  renameSaving?: boolean;
   sessionProviderSettings?: ProviderModelSettings | null;
   onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
+  onTrackInteraction?: (eventName: string, params?: Record<string, unknown>) => void;
   voiceControls?: VoiceControls;
   analyticsContext?: {
     chatSurface?: string;
@@ -31,9 +51,28 @@ interface ChatSettingsDialogPortalProps {
 }
 
 const emptyProfiles: SessionProfilesSummary = {};
+type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
+
+const normalizeModelValue = (value?: string | null): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const normalized = trimmed.toLowerCase();
+  if (normalized === 'not recorded' || normalized === 'unknown') {
+    return undefined;
+  }
+  return trimmed;
+};
 
 export function ChatSettingsDialogPortal({
   sessionId,
+  agentId,
+  allowSessionActions,
+  sessionIsActive,
   onCloseResources,
   onSaveChatTitle,
   onDeleteChat,
@@ -41,10 +80,19 @@ export function ChatSettingsDialogPortal({
   onAutoApproveChange,
   onAgentViewUserActionsChange,
   onShowHiddenMessagesChange,
+  sessionConfigSummary: sessionConfigSummaryOverride,
+  toolSummary: toolSummaryOverride,
+  sessionProfiles: sessionProfilesOverride,
+  autoApproveTools: autoApproveToolsOverride,
+  allowAgentViewUserActions: allowAgentViewUserActionsOverride,
+  showHiddenMessages: showHiddenMessagesOverride,
+  chatTitle: chatTitleOverride,
+  renameSaving: renameSavingOverride,
   sessionProviderSettings,
   onProviderSettingsChange,
   providerSettingsDisabled,
   providerSettingsDisabledReason,
+  onTrackInteraction,
   voiceControls,
   analyticsContext,
 }: ChatSettingsDialogPortalProps) {
@@ -58,10 +106,68 @@ export function ChatSettingsDialogPortal({
   const closeSettings = useChatSettingsStore(state => state.closeSettings);
   const setActiveTab = useChatSettingsStore(state => state.setActiveTab);
   const updateSession = useChatSettingsStore(state => state.updateSession);
+  const currentSession = useSessionConversationStore(
+    useCallback(
+      state => (resolvedSessionId ? (state.conversations[resolvedSessionId] ?? null) : null),
+      [resolvedSessionId]
+    )
+  );
+  const updateConversation = useSessionConversationStore(state => state.updateConversation);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+  const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
 
-  const sessionConfigSummary = sessionState?.sessionConfigSummary ?? DEFAULT_SESSION_CONFIG_SUMMARY;
-  const sessionProfiles = sessionState?.sessionProfiles ?? emptyProfiles;
-  const toolSummary: ToolSummaryItem[] = sessionState?.toolSummary ?? [];
+  const sessionConfigSummary =
+    sessionConfigSummaryOverride ??
+    sessionState?.sessionConfigSummary ??
+    DEFAULT_SESSION_CONFIG_SUMMARY;
+  const sessionProfiles = sessionProfilesOverride ?? sessionState?.sessionProfiles ?? emptyProfiles;
+  const toolSummary: ToolSummaryItem[] = toolSummaryOverride ?? sessionState?.toolSummary ?? [];
+  const autoApproveTools = autoApproveToolsOverride ?? sessionState?.autoApproveTools ?? false;
+  const allowAgentViewUserActions =
+    allowAgentViewUserActionsOverride ?? sessionState?.allowAgentViewUserActions ?? false;
+  const showHiddenMessages =
+    showHiddenMessagesOverride ?? sessionState?.showHiddenMessages ?? false;
+  const chatTitle = chatTitleOverride ?? sessionState?.chatTitle ?? null;
+  const renameSaving = renameSavingOverride ?? sessionState?.renameSaving ?? false;
+  const effectiveSessionProviderSettings = useMemo<ProviderModelSettings>(() => {
+    if (sessionProviderSettings) {
+      return sessionProviderSettings;
+    }
+    const providerSettings = currentSession?.sessionContext?.providerSettings;
+    const hasChatProvider = providerSettings && 'chatProvider' in providerSettings;
+    const hasChatModel = providerSettings && 'chatModel' in providerSettings;
+    const hasVisionProvider = providerSettings && 'visionProvider' in providerSettings;
+    const hasVisionModel = providerSettings && 'visionModel' in providerSettings;
+
+    return {
+      chatProvider: hasChatProvider
+        ? (providerSettings?.chatProvider ?? undefined)
+        : (sessionConfigSummary.providerRaw ?? undefined),
+      chatModel: hasChatModel
+        ? (providerSettings?.chatModel ?? undefined)
+        : normalizeModelValue(sessionConfigSummary.model),
+      visionProvider: hasVisionProvider
+        ? (providerSettings?.visionProvider ?? undefined)
+        : (sessionConfigSummary.visionProviderRaw ?? undefined),
+      visionModel: hasVisionModel
+        ? (providerSettings?.visionModel ?? undefined)
+        : normalizeModelValue(sessionConfigSummary.visionModel),
+    };
+  }, [
+    currentSession?.sessionContext?.providerSettings,
+    sessionConfigSummary.model,
+    sessionConfigSummary.providerRaw,
+    sessionConfigSummary.visionModel,
+    sessionConfigSummary.visionProviderRaw,
+    sessionProviderSettings,
+  ]);
+  const effectiveProviderSettingsDisabled =
+    providerSettingsDisabled ?? Boolean(sessionIsActive || allowSessionActions === false);
+  const effectiveProviderSettingsDisabledReason =
+    providerSettingsDisabledReason ??
+    (sessionIsActive
+      ? 'Stop the session before changing providers.'
+      : 'Session is not ready for provider updates.');
 
   const handleClose = useCallback(() => {
     if (!resolvedSessionId) return;
@@ -78,29 +184,163 @@ export function ChatSettingsDialogPortal({
 
   const handleAutoApproveChange = useCallback(
     (value: boolean) => {
-      if (!resolvedSessionId) return;
-      updateSession(resolvedSessionId, { autoApproveTools: value });
+      if (resolvedSessionId && autoApproveToolsOverride === undefined) {
+        updateSession(resolvedSessionId, { autoApproveTools: value });
+      }
       onAutoApproveChange?.(value);
     },
-    [onAutoApproveChange, resolvedSessionId, updateSession]
+    [autoApproveToolsOverride, onAutoApproveChange, resolvedSessionId, updateSession]
   );
 
   const handleAgentViewUserActionsChange = useCallback(
     (value: boolean) => {
-      if (!resolvedSessionId) return;
-      updateSession(resolvedSessionId, { allowAgentViewUserActions: value });
+      if (resolvedSessionId && allowAgentViewUserActionsOverride === undefined) {
+        updateSession(resolvedSessionId, { allowAgentViewUserActions: value });
+      }
+      onTrackInteraction?.('chat_read_only_mode_changed', {
+        allow_agent_view_user_actions: value ? 1 : 0,
+        read_only_enabled: value ? 0 : 1,
+      });
       onAgentViewUserActionsChange?.(value);
     },
-    [onAgentViewUserActionsChange, resolvedSessionId, updateSession]
+    [
+      allowAgentViewUserActionsOverride,
+      onAgentViewUserActionsChange,
+      onTrackInteraction,
+      resolvedSessionId,
+      updateSession,
+    ]
   );
 
   const handleShowHiddenMessagesChange = useCallback(
     (value: boolean) => {
-      if (!resolvedSessionId) return;
-      updateSession(resolvedSessionId, { showHiddenMessages: value });
+      if (resolvedSessionId && showHiddenMessagesOverride === undefined) {
+        updateSession(resolvedSessionId, { showHiddenMessages: value });
+      }
+      onTrackInteraction?.('chat_hidden_messages_visibility_changed', {
+        show_hidden_messages: value ? 1 : 0,
+      });
       onShowHiddenMessagesChange?.(value);
     },
-    [onShowHiddenMessagesChange, resolvedSessionId, updateSession]
+    [
+      onShowHiddenMessagesChange,
+      onTrackInteraction,
+      resolvedSessionId,
+      showHiddenMessagesOverride,
+      updateSession,
+    ]
+  );
+
+  const handleToolClick = useCallback(
+    (toolId: string) => {
+      if (onToolClick) {
+        onToolClick(toolId);
+        return;
+      }
+      setToolPageToolId(toolId);
+      setCurrentView('tools-builtin');
+    },
+    [onToolClick, setCurrentView, setToolPageToolId]
+  );
+
+  const handleDeleteChat = useCallback(() => {
+    onTrackInteraction?.('chat_delete_dialog_opened', {
+      source: 'settings_dialog',
+    });
+    onDeleteChat?.();
+  }, [onDeleteChat, onTrackInteraction]);
+  const resolvedDeleteChatHandler = onDeleteChat ? handleDeleteChat : undefined;
+
+  const handleProviderSettingsChange = useCallback(
+    async (nextSettings: ProviderModelSettings) => {
+      if (onProviderSettingsChange) {
+        await onProviderSettingsChange(nextSettings);
+        return;
+      }
+      if (!resolvedSessionId) {
+        throw new Error('Session must exist before updating provider settings.');
+      }
+      if (sessionIsActive) {
+        throw new Error('Stop the session before changing providers.');
+      }
+      const normalizedAgentId = currentSession?.agentId ?? agentId;
+      if (!normalizedAgentId) {
+        throw new Error('Agent ID is required to update provider settings.');
+      }
+      const cleanedSettings: ProviderModelSettings = {
+        chatProvider: nextSettings.chatProvider ?? undefined,
+        chatModel: normalizeModelValue(nextSettings.chatModel) ?? undefined,
+        visionProvider: nextSettings.visionProvider ?? undefined,
+        visionModel: normalizeModelValue(nextSettings.visionModel) ?? undefined,
+      };
+      const previousSettings: ProviderModelSettings = {
+        chatProvider: effectiveSessionProviderSettings.chatProvider ?? undefined,
+        chatModel: normalizeModelValue(effectiveSessionProviderSettings.chatModel) ?? undefined,
+        visionProvider: effectiveSessionProviderSettings.visionProvider ?? undefined,
+        visionModel: normalizeModelValue(effectiveSessionProviderSettings.visionModel) ?? undefined,
+      };
+      const setProviderSettingsArgs: SetProviderSettingsInput = {
+        action: 'set_provider_settings',
+        sessionId: resolvedSessionId,
+        agentId: normalizedAgentId,
+        providerSettings: cleanedSettings,
+      };
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        args: setProviderSettingsArgs,
+        agentId: 'root-agent',
+        x_aglit_ai_tool_reason: 'UI: Update session providers',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to update provider settings.');
+      }
+
+      const storeSnapshot = useSessionConversationStore.getState().conversations;
+      const baseConversation = storeSnapshot[resolvedSessionId] ?? currentSession;
+      if (!baseConversation) {
+        return;
+      }
+      updateConversation(resolvedSessionId, {
+        ...baseConversation,
+        sessionContext: {
+          ...baseConversation.sessionContext,
+          providerSettings: cleanedSettings,
+        },
+      });
+
+      const changed =
+        previousSettings.chatProvider !== cleanedSettings.chatProvider ||
+        previousSettings.chatModel !== cleanedSettings.chatModel ||
+        previousSettings.visionProvider !== cleanedSettings.visionProvider ||
+        previousSettings.visionModel !== cleanedSettings.visionModel;
+
+      if (changed) {
+        analyticsService.trackEvent('session_provider_settings_changed', {
+          agent_id: normalizedAgentId,
+          session_id: resolvedSessionId,
+          previous_chat_provider: previousSettings.chatProvider ?? undefined,
+          previous_chat_model: previousSettings.chatModel ?? undefined,
+          previous_vision_provider: previousSettings.visionProvider ?? undefined,
+          previous_vision_model: previousSettings.visionModel ?? undefined,
+          chat_provider: cleanedSettings.chatProvider ?? undefined,
+          chat_model: cleanedSettings.chatModel ?? undefined,
+          vision_provider: cleanedSettings.visionProvider ?? undefined,
+          vision_model: cleanedSettings.visionModel ?? undefined,
+        });
+      }
+    },
+    [
+      agentId,
+      currentSession,
+      effectiveSessionProviderSettings.chatModel,
+      effectiveSessionProviderSettings.chatProvider,
+      effectiveSessionProviderSettings.visionModel,
+      effectiveSessionProviderSettings.visionProvider,
+      onProviderSettingsChange,
+      resolvedSessionId,
+      sessionIsActive,
+      updateConversation,
+    ]
   );
 
   const dialogProps = useMemo(() => {
@@ -137,24 +377,24 @@ export function ChatSettingsDialogPortal({
       onConfigSectionChange={handleConfigSectionChange}
       toolSummary={toolSummary}
       sessionProfiles={sessionProfiles}
-      autoApproveTools={dialogProps.autoApproveTools}
+      autoApproveTools={autoApproveTools}
       onAutoApproveChange={handleAutoApproveChange}
-      allowAgentViewUserActions={dialogProps.allowAgentViewUserActions}
+      allowAgentViewUserActions={allowAgentViewUserActions}
       onAgentViewUserActionsChange={handleAgentViewUserActionsChange}
-      showHiddenMessages={dialogProps.showHiddenMessages}
+      showHiddenMessages={showHiddenMessages}
       onShowHiddenMessagesChange={handleShowHiddenMessagesChange}
       onCloseResources={onCloseResources}
       closeResourcesLoading={dialogProps.closeResourcesLoading}
-      chatTitle={dialogProps.chatTitle}
+      chatTitle={chatTitle ?? undefined}
       onSaveChatTitle={onSaveChatTitle}
-      renameSaving={dialogProps.renameSaving}
-      onDeleteChat={onDeleteChat}
+      renameSaving={renameSaving}
+      onDeleteChat={resolvedDeleteChatHandler}
       deleteDisabled={dialogProps.deleteDisabled}
-      onToolClick={onToolClick}
-      sessionProviderSettings={sessionProviderSettings}
-      onProviderSettingsChange={onProviderSettingsChange}
-      providerSettingsDisabled={providerSettingsDisabled}
-      providerSettingsDisabledReason={providerSettingsDisabledReason}
+      onToolClick={handleToolClick}
+      sessionProviderSettings={effectiveSessionProviderSettings}
+      onProviderSettingsChange={handleProviderSettingsChange}
+      providerSettingsDisabled={effectiveProviderSettingsDisabled}
+      providerSettingsDisabledReason={effectiveProviderSettingsDisabledReason}
       voiceControls={voiceControls}
       analyticsContext={analyticsContext}
     />

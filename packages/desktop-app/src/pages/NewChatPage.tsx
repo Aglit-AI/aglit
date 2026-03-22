@@ -3,7 +3,7 @@ import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
 import { AglitSelector } from '@/components/aglit/AglitSelector';
-import { ROOT_AGENT_ID, type AttachmentPayload } from '@/components/chat/dialog/types';
+import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
   SKETCH_APP_ID,
@@ -94,6 +94,7 @@ import {
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
+import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -517,7 +518,16 @@ const mergeSampledPhotoLists = (
 
 export const NewChatPage = React.memo(function NewChatPage() {
   const { error: showError, success: showSuccess } = useToast();
-  useActiveSessionsStream(true);
+  const shouldStreamActiveChats = React.useMemo(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    if (!isRemoteScopedLocation()) {
+      return true;
+    }
+    return (window as any).__CHAT_MODE__ !== 'public';
+  }, []);
+  useActiveSessionsStream(shouldStreamActiveChats);
   const agents = useAgentStore(state => state.agents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -991,7 +1001,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
             disabled: runTaskMutation.isPending || updateTaskMutation.isPending,
             onClick: async () => {
               try {
-                await runTaskMutation.mutateAsync({ taskId: task.id, triggerSource: 'manual' });
+                const isRemoteWorkspace = isRemoteScopedLocation();
+                const runResult = await runTaskMutation.mutateAsync({
+                  taskId: task.id,
+                  triggerSource: 'manual',
+                  ...(isRemoteWorkspace
+                    ? {
+                        executionContext: {
+                          suppressDesktopFocus: true,
+                        },
+                      }
+                    : {}),
+                });
+                if (isRemoteWorkspace) {
+                  const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
+                  if (taskSessionId) {
+                    setCurrentView('chat');
+                    navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
+                  } else {
+                    console.warn('[NewChatPage] Task launch did not return a sessionId', {
+                      taskId: task.id,
+                      runId: runResult.runId,
+                    });
+                  }
+                }
                 showSuccess(`Launched ${taskName}`);
               } catch (error) {
                 console.error('[NewChatPage] Failed to launch task:', error);
@@ -1012,6 +1045,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [
       homeTasks,
       runTaskMutation,
+      setCurrentView,
       showError,
       showSuccess,
       updateTaskMutation.isPending,
@@ -1361,6 +1395,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   React.useEffect(() => {
     let cancelled = false;
+
+    if (isRemoteScopedLocation()) {
+      setDetectedCliExamplePhrases([]);
+      return;
+    }
 
     const loadInstalledCliSuggestions = async () => {
       try {
@@ -2212,9 +2251,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onRefreshWorkspaces={refreshWorkspaces}
             refreshingWorkspaces={refreshingWorkspaces}
             showWorkspaceSelector={false}
-            showIcon={false}
-            iconSrc="/logo-icon.png"
-            whiteIcon={true}
+            showIcon={selectedWorkspace.kind === 'reference'}
+            iconSrc={workspaceTaskIconUrl ?? '/logo-icon.png'}
+            whiteIcon={false}
             centerText={true}
             compactText={true}
             useCursiveTitle={useScriptTitle}

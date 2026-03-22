@@ -88,6 +88,7 @@ import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
+import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
 type AgentConfig = Agent | ApiAgent;
 
@@ -1152,7 +1153,29 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
       setRunningTaskId(taskId);
       try {
-        await runTaskMutation.mutateAsync({ taskId, triggerSource: 'manual' });
+        const runResult = await runTaskMutation.mutateAsync({
+          taskId,
+          triggerSource: 'manual',
+          ...(isScopedRemoteWorkspace
+            ? {
+                executionContext: {
+                  suppressDesktopFocus: true,
+                },
+              }
+            : {}),
+        });
+        if (isScopedRemoteWorkspace) {
+          const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
+          if (taskSessionId) {
+            setCurrentView('chat');
+            navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
+          } else {
+            console.warn('[HomePage] Task launch did not return a sessionId', {
+              taskId,
+              runId: runResult.runId,
+            });
+          }
+        }
         toast.success(t('home.tasks.launchedToast', { name: taskName }));
       } catch (error) {
         toast.error(t('home.tasks.launchFailedToast', { name: taskName }));
@@ -1161,7 +1184,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setRunningTaskId(current => (current === taskId ? null : current));
       }
     },
-    [runTaskMutation, t, toast]
+    [isScopedRemoteWorkspace, runTaskMutation, setCurrentView, t, toast]
   );
   const handleOpenTaskSettings = useCallback((taskId: string) => {
     setActiveTaskSettingsTaskId(taskId);

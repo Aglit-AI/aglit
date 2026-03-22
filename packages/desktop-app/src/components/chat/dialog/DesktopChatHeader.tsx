@@ -1,5 +1,7 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import {
   Bot,
   Brain,
@@ -11,8 +13,12 @@ import {
   Settings,
   Shield,
   Terminal,
+  X,
 } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
+import { useToast } from '../../../hooks/useToast';
+import { executeTool } from '../../../hooks/useToolsAPI';
 import { useTypedTranslation } from '../../../i18n';
 import { type Agent as LocalAgent, useAgentStore } from '../../../stores/agentStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
@@ -25,6 +31,7 @@ import {
   HomeAgentSettingsDialogs,
 } from '../../home/HomeAgentSettingsDialogs';
 import { ChatPublishDialog } from '../ChatPublishDialog';
+import { stripPastedTags } from '../PastedContentInput';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { ChatDocsDialog } from './ChatDocsDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
@@ -41,6 +48,8 @@ type DesktopChatHeaderBarProps = {
   autopilotEnabled?: boolean;
   onAutopilotToggle?: (enabled: boolean) => void;
   metadataTooltip?: string | null;
+  currentSession?: SessionConversation | null;
+  initialSession?: SessionConversation | null;
   variant?: 'default' | 'publicChat' | 'windowed';
   onBack?: (() => void) | null;
   chatTitle?: string;
@@ -49,6 +58,7 @@ type DesktopChatHeaderBarProps = {
   onOpenMemory?: () => void;
   onOpenComputer?: () => void;
   computerDisabled?: boolean;
+  computerActive?: boolean;
   onOpenTerminal?: () => void;
   terminalDisabled?: boolean;
   onExpand?: () => void;
@@ -58,6 +68,7 @@ type DesktopChatHeaderBarProps = {
   onOpenPermissionsDialog?: () => void;
   onOpenIntelligenceDialog?: () => void;
   onReportIssue?: () => void;
+  onCloseWindow?: () => void;
 };
 
 const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
@@ -71,6 +82,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   autopilotEnabled = false,
   onAutopilotToggle,
   metadataTooltip = null,
+  currentSession = null,
+  initialSession = null,
   variant = 'default',
   onBack,
   chatTitle,
@@ -79,6 +92,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onOpenMemory,
   onOpenComputer,
   computerDisabled = false,
+  computerActive = false,
   onOpenTerminal,
   terminalDisabled = false,
   onExpand,
@@ -88,6 +102,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onOpenPermissionsDialog,
   onOpenIntelligenceDialog,
   onReportIssue,
+  onCloseWindow,
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -104,11 +119,64 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const isWindowed = variant === 'windowed';
   const normalizedChatSubtitle = typeof chatSubtitle === 'string' ? chatSubtitle.trim() : '';
   const normalizedChatTitle = typeof chatTitle === 'string' ? chatTitle.trim() : '';
+  const normalizeHeaderSubtitleText = useCallback((value: unknown): string => {
+    if (typeof value !== 'string') {
+      return '';
+    }
+    const withoutTags = stripPastedTags(value);
+    return withoutTags.replace(/\s+/g, ' ').trim();
+  }, []);
+  const isSyntheticUserMessageForHeader = useCallback(
+    (message: SessionConversation['messages'][number]) => {
+      if (message.hidden === true) {
+        return true;
+      }
+      const metadata = message.metadata as Record<string, unknown> | undefined;
+      if (!metadata) {
+        return false;
+      }
+      if (metadata.synthetic === true || metadata.isSynthetic === true) {
+        return true;
+      }
+      const source =
+        typeof metadata.source === 'string' ? metadata.source.trim().toLowerCase() : '';
+      if (!source) {
+        return false;
+      }
+      return source.includes('synthetic') || source.includes('prewarm');
+    },
+    []
+  );
+  const firstActualUserMessage = useMemo(() => {
+    const messages = currentSession?.messages ?? initialSession?.messages ?? [];
+    for (const message of messages) {
+      if (!message || message.role !== 'user') {
+        continue;
+      }
+      if (isSyntheticUserMessageForHeader(message)) {
+        continue;
+      }
+      const normalized = normalizeHeaderSubtitleText(message.content);
+      if (normalized.length > 0) {
+        return normalized;
+      }
+    }
+    return '';
+  }, [
+    currentSession?.messages,
+    initialSession?.messages,
+    isSyntheticUserMessageForHeader,
+    normalizeHeaderSubtitleText,
+  ]);
+  const agentDescriptionFallback = useMemo(
+    () => normalizeHeaderSubtitleText(agent?.shortDescription ?? agent?.description),
+    [agent?.description, agent?.shortDescription, normalizeHeaderSubtitleText]
+  );
   const subtitleText =
     normalizedChatSubtitle ||
     normalizedChatTitle ||
-    agent?.shortDescription ||
-    agent?.description ||
+    firstActualUserMessage ||
+    agentDescriptionFallback ||
     t('chatHeader.interactiveSession');
   const useCompactSizing = isPublicChat || isWindowed;
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
@@ -118,7 +186,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-12 w-12';
   const iconInnerSize = useCompactSizing ? 'h-4 w-4' : 'h-5 w-5';
   const iconRounding = 'rounded-xl';
-  const headerPadding = useCompactSizing ? 'px-3 py-2' : 'px-6 py-4';
+  const headerPadding = isWindowed ? 'px-3 py-2' : isPublicChat ? 'px-5 py-3' : 'px-6 py-4';
   const textSize = useCompactSizing ? 'text-sm' : 'text-xl';
   const stackSpacing = useCompactSizing ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';
@@ -127,7 +195,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const headerHeightClass = isPublicChat || isWindowed ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
   const safeAreaClass = isPublicChat
-    ? 'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)]'
+    ? 'pt-[max(env(safe-area-inset-top),0.75rem)] pl-[max(env(safe-area-inset-left),1.25rem)] pr-[max(env(safe-area-inset-right),1.25rem)]'
     : '';
   const headerBackgroundClass = 'bg-slate-900/70';
   const dragStyle = isWindowed ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined;
@@ -149,6 +217,56 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
       ? 'bg-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
       : 'bg-slate-500 group-hover:bg-sky-300'
   }`;
+  const resolvedMetadataTooltip = useMemo(() => {
+    if (metadataTooltip) {
+      return metadataTooltip;
+    }
+    const segments: string[] = [];
+    const rawProvider = currentSession?.sessionContext?.providerSettings?.chatProvider ?? null;
+    if (rawProvider) {
+      const normalizedProvider =
+        typeof rawProvider === 'string' ? normalizeProviderInput(rawProvider) : rawProvider;
+      const providerLabel = providerDisplayLabel(normalizedProvider);
+      if (providerLabel) {
+        segments.push(`Provider: ${providerLabel}`);
+      }
+    }
+    const chatModel = currentSession?.sessionContext?.providerSettings?.chatModel;
+    if (chatModel) {
+      segments.push(`Model: ${chatModel}`);
+    }
+    const sessionAgentVersion = currentSession?.sessionContext?.agentVersion;
+    const agentVersion =
+      typeof agent?.version === 'number'
+        ? agent.version
+        : typeof sessionAgentVersion === 'number'
+          ? sessionAgentVersion
+          : null;
+    if (typeof agentVersion === 'number') {
+      segments.push(`Version: v${agentVersion}`);
+    }
+    const toolNames = Array.from(
+      new Set(
+        (currentSession?.toolExecutions ?? [])
+          .map((execution: ToolExecutionRecord) => {
+            const name = execution.toolDisplayName || execution.toolName || execution.toolId;
+            return typeof name === 'string' ? name.trim() : '';
+          })
+          .filter((name: string) => name.length > 0)
+      )
+    ).sort((left, right) => left.localeCompare(right));
+    if (toolNames.length > 0) {
+      segments.push(`Tools:\n${toolNames.map(name => `• ${name}`).join('\n')}`);
+    }
+    return segments.length > 0 ? segments.join('\n\n') : null;
+  }, [
+    agent?.version,
+    currentSession?.sessionContext?.agentVersion,
+    currentSession?.sessionContext?.providerSettings?.chatModel,
+    currentSession?.sessionContext?.providerSettings?.chatProvider,
+    currentSession?.toolExecutions,
+    metadataTooltip,
+  ]);
 
   return (
     <header
@@ -197,14 +315,14 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     type="button"
                     onClick={onAgentClick}
                     className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} truncate`}
-                    title={metadataTooltip ?? agentDisplayName}
+                    title={resolvedMetadataTooltip ?? agentDisplayName}
                   >
                     {agentDisplayName}
                   </button>
                 ) : (
                   <span
                     className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} truncate`}
-                    title={metadataTooltip ?? agentDisplayName}
+                    title={resolvedMetadataTooltip ?? agentDisplayName}
                   >
                     {agentDisplayName}
                   </span>
@@ -325,9 +443,12 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 type="button"
                 onClick={onOpenComputer!}
                 disabled={computerDisabled}
-                className={`flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                  computerDisabled ? 'cursor-not-allowed opacity-50 hover:bg-slate-700/50' : ''
-                }`}
+                aria-pressed={computerActive}
+                className={`flex-shrink-0 inline-flex items-center justify-center rounded-lg p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                  computerActive && !computerDisabled
+                    ? 'bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/50 hover:bg-sky-500/25'
+                    : 'bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white'
+                } ${computerDisabled ? 'cursor-not-allowed opacity-50 hover:bg-slate-700/50' : ''}`}
                 title={t('chatHeader.openComputer')}
                 aria-label={t('chatHeader.openComputer')}
                 style={noDrag}
@@ -430,6 +551,18 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 <Brain className="h-3.5 w-3.5" />
               </button>
             ) : null}
+            {isWindowed && typeof onCloseWindow === 'function' ? (
+              <button
+                type="button"
+                onClick={onCloseWindow}
+                className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-400 transition hover:border-red-400/40 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
+                title={t('chat.overlay.closeWindow')}
+                aria-label={t('chat.overlay.closeWindow')}
+                style={noDrag}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
             {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
             {showPublishButton ? (
               <GradientButton
@@ -529,15 +662,18 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
 type DesktopChatHeaderProps = Omit<
   DesktopChatHeaderBarProps,
-  'publishLoading' | 'onPublish' | 'onDocsClick' | 'onOpenSettings' | 'showDeveloperControls'
+  'publishLoading' | 'onPublish' | 'onDocsClick' | 'showDeveloperControls'
 > & {
-  loadPublishAgent: () => Promise<ApiAgent | null>;
+  loadPublishAgent?: () => Promise<ApiAgent | null>;
   docsBaseUrl?: string | null;
   sessionId?: string | null;
+  isVoiceMode?: boolean;
   /** External handler for opening settings - allows opening before session exists */
   onOpenSettings?: () => void;
   /** External handler for starting an issue-report chat with Lucas */
   onReportIssue?: () => void;
+  /** Optional close action shown for windowed chat headers */
+  onCloseWindow?: () => void;
 };
 
 export function DesktopChatHeader({
@@ -545,24 +681,31 @@ export function DesktopChatHeader({
   agentId,
   allowSessionActions,
   metadataTooltip,
+  currentSession,
+  initialSession,
   variant = 'default',
   onBack,
   chatTitle,
   chatSubtitle,
   onExpand,
   onAgentClick,
-  loadPublishAgent,
+  loadPublishAgent: externalLoadPublishAgent,
   docsBaseUrl,
   sessionId,
+  isVoiceMode = false,
   onOpenSettings: externalOpenSettings,
   onReportIssue,
+  onCloseWindow,
   onOpenComputer,
   computerDisabled,
+  computerActive,
   onOpenTerminal,
   terminalDisabled,
   autopilotEnabled,
   onAutopilotToggle,
 }: DesktopChatHeaderProps) {
+  const { t } = useTypedTranslation();
+  const { error: showError } = useToast();
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishApiAgent, setPublishApiAgent] = useState<ApiAgent | null>(null);
   const [publishLoading, setPublishLoading] = useState(false);
@@ -592,6 +735,32 @@ export function DesktopChatHeader({
       securityConfig: agent?.securityConfig,
       systemPrompt: '',
     } as LocalAgent);
+  const resolvedDocsBaseUrl = useMemo(() => {
+    if (docsBaseUrl && docsBaseUrl.trim().length > 0) {
+      return docsBaseUrl;
+    }
+    const runtimePort = (
+      window as Window & {
+        AGLIT_SERVER_PORT?: string | number;
+        __AGLIT_SERVER_PORT__?: string | number;
+      }
+    ).AGLIT_SERVER_PORT;
+    const fallbackRuntimePort = (
+      window as Window & {
+        __AGLIT_SERVER_PORT__?: string | number;
+      }
+    ).__AGLIT_SERVER_PORT__;
+    const fromWindow = runtimePort ?? fallbackRuntimePort;
+    const fromViteEnv =
+      typeof import.meta.env.VITE_API_PORT === 'string' ? import.meta.env.VITE_API_PORT.trim() : '';
+    const docsServerPort =
+      typeof fromWindow === 'string' && fromWindow.trim().length > 0
+        ? fromWindow.trim()
+        : typeof fromWindow === 'number'
+          ? String(fromWindow)
+          : fromViteEnv || '49117';
+    return `http://localhost:${docsServerPort}`;
+  }, [docsBaseUrl]);
 
   useEffect(() => {
     if (providerSettingsInitialized || typeof window === 'undefined') {
@@ -612,11 +781,36 @@ export function DesktopChatHeader({
     });
   }, [providerSettingsInitialized, refreshProviderSettings]);
 
+  const loadPublishAgent = useCallback(async (): Promise<ApiAgent | null> => {
+    if (!agentId) {
+      showError(t('chat.dialogErrors.unableLoadAgentDetailsForPublishing'));
+      return null;
+    }
+    try {
+      const result = await executeTool({
+        toolName: 'p1_agent',
+        args: { action: 'get', agentId },
+        x_aglit_ai_tool_reason: `UI: Get agent ${agentId}`,
+      });
+      const agentData = result.data?.agent;
+      if (!result.success || !agentData?.id) {
+        throw new Error(result.error || 'Failed to load agent');
+      }
+      return agentData as ApiAgent & { id: string };
+    } catch (error) {
+      console.error('❌ Failed to open publish dialog', error);
+      showError(t('chat.dialogErrors.unableOpenPublishDialog'));
+      return null;
+    }
+  }, [agentId, showError, t]);
+
   const handlePublish = useCallback(async () => {
     if (!allowSessionActions) return;
     setPublishLoading(true);
     try {
-      const agentData = await loadPublishAgent();
+      const agentData = externalLoadPublishAgent
+        ? await externalLoadPublishAgent()
+        : await loadPublishAgent();
       if (agentData) {
         setPublishApiAgent(agentData);
         setPublishDialogOpen(true);
@@ -624,17 +818,53 @@ export function DesktopChatHeader({
     } finally {
       setPublishLoading(false);
     }
-  }, [allowSessionActions, loadPublishAgent]);
+  }, [allowSessionActions, externalLoadPublishAgent, loadPublishAgent]);
 
   // Use external handler if provided (allows opening before session exists)
   // Otherwise fall back to internal handler that requires a real session
   const internalOpenSettings = useCallback(() => {
     if (!sessionId) return;
     if (!allowSessionActions) return;
+    analyticsService.trackEvent('chat_settings_opened', {
+      chat_surface:
+        variant === 'publicChat'
+          ? 'remote_chat'
+          : variant === 'windowed'
+            ? 'desktop_windowed'
+            : 'desktop',
+      chat_mode: isVoiceMode ? 'voice' : 'text',
+      agent_id: agentId || undefined,
+      session_id: sessionId || undefined,
+      settings_session_id: sessionId,
+    });
     openSettings(sessionId);
-  }, [allowSessionActions, openSettings, sessionId]);
+  }, [agentId, allowSessionActions, isVoiceMode, openSettings, sessionId, variant]);
 
   const handleOpenSettings = externalOpenSettings ?? internalOpenSettings;
+  const handleCloseWindow = useCallback(() => {
+    analyticsService.trackEvent('chat_window_close_clicked', {
+      source: 'windowed_header',
+      chat_surface:
+        variant === 'publicChat'
+          ? 'remote_chat'
+          : variant === 'windowed'
+            ? 'desktop_windowed'
+            : 'desktop',
+      chat_mode: isVoiceMode ? 'voice' : 'text',
+      agent_id: agentId || undefined,
+      session_id: sessionId || undefined,
+    });
+    const avatarOverlayAPI = (
+      window as Window & {
+        avatarOverlayAPI?: { exit?: () => void };
+      }
+    ).avatarOverlayAPI;
+    if (avatarOverlayAPI?.exit) {
+      avatarOverlayAPI.exit();
+      return;
+    }
+    onCloseWindow?.();
+  }, [agentId, isVoiceMode, onCloseWindow, sessionId, variant]);
 
   const handleOpenMemory = useCallback(() => {
     setMemoryDialogOpen(true);
@@ -651,11 +881,13 @@ export function DesktopChatHeader({
         allowSessionActions={allowSessionActions}
         publishLoading={publishLoading}
         onPublish={handlePublish}
-        onDocsClick={docsBaseUrl ? () => setDocsDialogOpen(true) : undefined}
+        onDocsClick={resolvedDocsBaseUrl ? () => setDocsDialogOpen(true) : undefined}
         onAgentClick={onAgentClick}
         autopilotEnabled={autopilotEnabled}
         onAutopilotToggle={onAutopilotToggle}
         metadataTooltip={metadataTooltip}
+        currentSession={currentSession}
+        initialSession={initialSession}
         variant={variant}
         onBack={onBack ?? undefined}
         chatTitle={chatTitle}
@@ -666,6 +898,7 @@ export function DesktopChatHeader({
         onOpenMemory={handleOpenMemory}
         onOpenComputer={onOpenComputer}
         computerDisabled={computerDisabled}
+        computerActive={computerActive}
         onOpenTerminal={onOpenTerminal}
         terminalDisabled={terminalDisabled}
         onExpand={onExpand}
@@ -675,6 +908,7 @@ export function DesktopChatHeader({
         onOpenPermissionsDialog={() => setActiveAgentDialog('security')}
         onOpenIntelligenceDialog={() => setActiveAgentDialog('intelligence')}
         onReportIssue={onReportIssue}
+        onCloseWindow={handleCloseWindow}
       />
 
       <ChatPublishDialog
@@ -683,11 +917,11 @@ export function DesktopChatHeader({
         onClose={() => setPublishDialogOpen(false)}
       />
 
-      {docsBaseUrl ? (
+      {resolvedDocsBaseUrl ? (
         <ChatDocsDialog
           isOpen={docsDialogOpen}
           onClose={() => setDocsDialogOpen(false)}
-          baseUrl={docsBaseUrl}
+          baseUrl={resolvedDocsBaseUrl}
         />
       ) : null}
 

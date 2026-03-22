@@ -29,6 +29,7 @@ import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
+import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
@@ -1452,20 +1453,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   streamingText,
   isStreamingTextSyntheticFiller,
   pendingToolApprovalOverride,
-  showHiddenMessages = false,
+  showHiddenMessages,
   userMessageSentCounter,
   isRequestInFlight,
   isChatActiveOverride,
-  isSessionHydrating = false,
+  isSessionHydrating,
   hasOlderHistory,
   loadingOlderHistory,
   onLoadOlderHistory,
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect,
-  showExampleChipsInEmptyState = true,
+  showExampleChipsInEmptyState,
   onToolDialogToggle,
-  exampleCarouselVariant = 'default',
+  exampleCarouselVariant,
   isDialogOpen,
   onOpenApprovalDialog,
   onAssistantDialogOpen,
@@ -1524,36 +1525,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return null;
   }, [agent?.name, session.agentName]);
 
-  const analyticsSessionId = analyticsContext?.sessionId ?? session.id ?? sessionId;
-  const analyticsAgentId = analyticsContext?.agentId ?? session.agentId ?? agentId;
-
-  const trackTimelineEvent = useCallback(
-    (eventName: string, params?: Record<string, unknown>) => {
-      analyticsService.trackEvent(eventName, {
-        chat_surface: analyticsContext?.chatSurface,
-        chat_mode: analyticsContext?.chatMode,
-        session_id: analyticsSessionId || undefined,
-        agent_id: analyticsAgentId || undefined,
-        ...params,
-      });
-    },
-    [
-      analyticsAgentId,
-      analyticsContext?.chatMode,
-      analyticsContext?.chatSurface,
-      analyticsSessionId,
-    ]
-  );
-
-  // Check if we should hide prewarm assistant content (including streaming text)
-  // This matches the logic in buildTimelineItems for consistency
-  const hasVisibleUserMessage = useMemo(() => {
-    const sourceMessages = showHiddenMessages
-      ? (session.messages ?? [])
-      : (session.messages ?? []).filter(message => message.hidden !== true);
-    return sourceMessages.some(message => message.role === 'user');
-  }, [session.messages, showHiddenMessages]);
-
   // Get user info for variable substitution in streaming text
   const { user } = useAuth();
   const userInfoForSubstitution = useMemo(
@@ -1580,8 +1551,69 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const voiceSessionState = useVoiceSessionStore(state =>
     sessionId ? state.sessions[sessionId] : undefined
   );
+  const settingsSessionState = useChatSettingsStore(state =>
+    sessionId ? state.sessions[sessionId] : undefined
+  );
+  const hasPlaceholderSnapshot =
+    (session.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
+      ?.__aglitPlaceholderSnapshot === true;
+  const inferredIsSessionHydrating =
+    hasPlaceholderSnapshot &&
+    (session.messages?.length ?? 0) === 0 &&
+    (session.toolExecutions?.length ?? 0) === 0;
+  const effectiveShowHiddenMessages =
+    showHiddenMessages ?? settingsSessionState?.showHiddenMessages ?? false;
+  const effectiveIsSessionHydrating = isSessionHydrating ?? inferredIsSessionHydrating;
+  const effectiveShowExampleChipsInEmptyState = showExampleChipsInEmptyState ?? true;
+  const effectiveExampleCarouselVariant =
+    exampleCarouselVariant ?? (compactSizing ? 'compact' : 'default');
+  const effectiveAnalyticsContext = useMemo(
+    () =>
+      analyticsContext ?? {
+        chatMode: voiceSessionState?.isVoiceMode ? ('voice' as const) : ('text' as const),
+        sessionId: session.id ?? sessionId,
+        agentId: session.agentId ?? agentId,
+      },
+    [
+      agentId,
+      analyticsContext,
+      session.agentId,
+      session.id,
+      sessionId,
+      voiceSessionState?.isVoiceMode,
+    ]
+  );
   const effectiveFilteredExamplePhrases =
     filteredExamplePhrases ?? voiceSessionState?.textTimelineExamplePhrases ?? [];
+  const analyticsSessionId = effectiveAnalyticsContext?.sessionId ?? session.id ?? sessionId;
+  const analyticsAgentId = effectiveAnalyticsContext?.agentId ?? session.agentId ?? agentId;
+
+  const trackTimelineEvent = useCallback(
+    (eventName: string, params?: Record<string, unknown>) => {
+      analyticsService.trackEvent(eventName, {
+        chat_surface: effectiveAnalyticsContext?.chatSurface,
+        chat_mode: effectiveAnalyticsContext?.chatMode,
+        session_id: analyticsSessionId || undefined,
+        agent_id: analyticsAgentId || undefined,
+        ...params,
+      });
+    },
+    [
+      analyticsAgentId,
+      effectiveAnalyticsContext?.chatMode,
+      effectiveAnalyticsContext?.chatSurface,
+      analyticsSessionId,
+    ]
+  );
+
+  // Check if we should hide prewarm assistant content (including streaming text)
+  // This matches the logic in buildTimelineItems for consistency
+  const hasVisibleUserMessage = useMemo(() => {
+    const sourceMessages = effectiveShowHiddenMessages
+      ? (session.messages ?? [])
+      : (session.messages ?? []).filter(message => message.hidden !== true);
+    return sourceMessages.some(message => message.role === 'user');
+  }, [effectiveShowHiddenMessages, session.messages]);
 
   const examplePhrases = useMemo(() => {
     if (isAwaitingUserMessage && prewarmExamplePhrases.length > 0) {
@@ -1646,8 +1678,22 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const requestTextTimelineTodoDialogOpen = useVoiceSessionStore(
     state => state.requestTextTimelineTodoDialogOpen
   );
+  const requestTextTimelineApprovalDialogOpen = useVoiceSessionStore(
+    state => state.requestTextTimelineApprovalDialogOpen
+  );
+  const requestTextTimelineExamplePhraseSelect = useVoiceSessionStore(
+    state => state.requestTextTimelineExamplePhraseSelect
+  );
   const triggerStreamClick = useVoiceSessionStore(state => state.triggerStreamClick);
   const canRequestOlderHistory = Boolean(onLoadOlderHistory || sessionId);
+  const canOpenApprovalDialog = Boolean(onOpenApprovalDialog || sessionId);
+  const handleOpenApprovalDialog = useCallback(() => {
+    if (onOpenApprovalDialog) {
+      onOpenApprovalDialog();
+      return;
+    }
+    requestTextTimelineApprovalDialogOpen(sessionId);
+  }, [onOpenApprovalDialog, requestTextTimelineApprovalDialogOpen, sessionId]);
 
   // ============================================================================
   // Derived state - timeline items and latest assistant message
@@ -1660,10 +1706,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const items = useMemo(
     () =>
       buildTimelineItems(session, {
-        includeHiddenMessages: showHiddenMessages,
+        includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
       }),
-    [session, showHiddenMessages, shouldHidePrewarmGreeting]
+    [effectiveShowHiddenMessages, session, shouldHidePrewarmGreeting]
   );
 
   // Derive latest assistant message from timeline items
@@ -1753,13 +1799,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           : null,
         isFinalizationApproval,
         autoApproveTools,
-        hasOpenApprovalDialogHandler: Boolean(onOpenApprovalDialog),
+        hasOpenApprovalDialogHandler: canOpenApprovalDialog,
       })}`
     );
   }, [
     autoApproveTools,
+    canOpenApprovalDialog,
     isFinalizationApproval,
-    onOpenApprovalDialog,
     pendingApproval,
     pendingToolApproval,
     effectivePendingToolApprovalOverride,
@@ -1844,14 +1890,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       ? session.sessionContext.prewarmGreeting.trim()
       : '';
   const hasUserMessage = hasVisibleUserMessage;
-  const hasLocalPendingRequest = effectiveRequestInFlight && hasUserMessage;
+  const hasLocalPendingRequest = effectiveRequestInFlight;
   const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
   // Show the thinking banner when session is active but no messages have arrived yet
   const showStreamingBanner =
     (sessionActivityActive || hasLocalPendingRequest) &&
     !wasSessionManuallyStopped &&
     !isAwaitingUserMessage &&
-    (hasUserMessage || Boolean(effectiveStreamingText.trim().length));
+    (hasUserMessage || hasLocalPendingRequest || Boolean(effectiveStreamingText.trim().length));
   const isAssistantTurnActive =
     !wasSessionManuallyStopped &&
     (sessionActivityActive ||
@@ -1859,7 +1905,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       shouldShowPendingApprovalBanner ||
       Boolean(effectiveStreamingText.trim().length));
 
-  const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
+  const isCompactExampleCarousel = effectiveExampleCarouselVariant === 'compact';
   const timelineMessagePaddingClass = compactSizing ? 'px-1' : 'px-1 sm:px-3';
   const timelineEmptyStatePaddingClass = compactSizing ? 'px-4 py-4' : 'px-4 py-4 sm:px-6 sm:py-4';
   const timelineEmptyStateGapClass = compactSizing ? 'gap-2' : 'gap-2 sm:gap-4';
@@ -2122,9 +2168,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       trackTimelineEvent('chat_example_phrase_selected', {
         phrase_length: phrase.length,
       });
-      onExamplePhraseSelect?.(phrase);
+      if (onExamplePhraseSelect) {
+        onExamplePhraseSelect(phrase);
+        return;
+      }
+      requestTextTimelineExamplePhraseSelect(sessionId, phrase);
     },
-    [onExamplePhraseSelect, trackTimelineEvent]
+    [onExamplePhraseSelect, requestTextTimelineExamplePhraseSelect, sessionId, trackTimelineEvent]
   );
 
   const handleExamplePrev = useCallback(() => {
@@ -2392,7 +2442,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           tool.id === pendingApproval.id);
       if (hasActivePendingApproval && isClickedPendingTool) {
         setSelectedTool(null);
-        onOpenApprovalDialog?.();
+        handleOpenApprovalDialog();
         return;
       }
       setSelectedTool(tool);
@@ -2402,7 +2452,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     },
     [
       hydrateToolDetailExecution,
-      onOpenApprovalDialog,
+      handleOpenApprovalDialog,
       pendingApproval?.id,
       pendingApproval?.status,
       trackTimelineEvent,
@@ -2517,12 +2567,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
     const container = scrollContainerRef.current;
-    if (
-      !restoreState ||
-      !restoreState.pending ||
-      !container ||
-      effectiveLoadingOlderHistory
-    ) {
+    if (!restoreState || !restoreState.pending || !container || effectiveLoadingOlderHistory) {
       return;
     }
 
@@ -2590,7 +2635,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const isFinalAnswer = isAssistantFinalMessage(messageData as SessionMessage);
     const isActivelyStreaming = isLatest && !isFinalAnswer && isAssistantTurnActive;
     const shouldTruncate =
-      isAssistant && !isFinalAnswer && !isActivelyStreaming && !showHiddenMessages;
+      isAssistant && !isFinalAnswer && !isActivelyStreaming && !effectiveShowHiddenMessages;
 
     return (
       <MessageItem
@@ -2768,7 +2813,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     shouldVirtualizeTimeline && displayItems.length > 0 && virtualItems.length === 0;
 
   const hidePrewarmStreaming =
-    !showHiddenMessages &&
+    !effectiveShowHiddenMessages &&
     session.sessionContext?.hiddenUntilUserMessage === true &&
     !hasVisibleUserMessage;
 
@@ -2922,7 +2967,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   if (displayItems.length === 0) {
     // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
     const pendingApprovalBanner =
-      pendingApproval && onOpenApprovalDialog ? (
+      pendingApproval && canOpenApprovalDialog ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
           <div className="chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div className="min-w-0 flex-1">
@@ -2940,7 +2985,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             <button
               type="button"
               className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
-              onClick={onOpenApprovalDialog}
+              onClick={handleOpenApprovalDialog}
             >
               {t('chat.timeline.review')}
             </button>
@@ -2977,7 +3022,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       ) : null;
     const awaitingReplyBanner =
-      !isSessionHydrating &&
+      !effectiveIsSessionHydrating &&
       isAwaitingUserMessage &&
       !prewarmGreeting &&
       !pendingApprovalBanner &&
@@ -2997,14 +3042,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className={`flex w-full h-full flex-col items-start justify-start ${timelineEmptyStatePaddingClass} text-left text-slate-300 overflow-y-auto`}
       >
         <div className={`flex flex-col items-start ${timelineEmptyStateGapClass} my-auto w-full`}>
-          {isSessionHydrating ? (
+          {effectiveIsSessionHydrating ? (
             <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-200 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
                 {t('chat.timeline.loadingConversation')}
               </div>
             </div>
           ) : null}
-          {prewarmGreeting && !shouldHidePrewarmGreeting && !isSessionHydrating ? (
+          {prewarmGreeting && !shouldHidePrewarmGreeting && !effectiveIsSessionHydrating ? (
             <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
                 {prewarmGreeting}
@@ -3012,8 +3057,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             </div>
           ) : null}
           {awaitingReplyBanner}
-          {showExampleChipsInEmptyState &&
-          !isSessionHydrating &&
+          {effectiveShowExampleChipsInEmptyState &&
+          !effectiveIsSessionHydrating &&
+          !showStreamingBanner &&
           trimmedExamplePhrases.length > 0 ? (
             <div
               ref={exampleCarouselContainerRef}
@@ -3157,11 +3203,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               : t('chat.timeline.reviewRequestApproveReject')}
           </p>
         </div>
-        {onOpenApprovalDialog ? (
+        {canOpenApprovalDialog ? (
           <button
             type="button"
             className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
-            onClick={onOpenApprovalDialog}
+            onClick={handleOpenApprovalDialog}
           >
             {t('chat.timeline.review')}
           </button>

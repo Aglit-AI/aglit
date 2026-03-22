@@ -2,7 +2,7 @@
  * Voice Session Store
  *
  * Zustand store for voice/avatar mode state management.
- * Eliminates prop drilling between ChatDialog and VoiceChatContainer.
+ * Eliminates prop drilling between ChatDialog and VoiceChat.
  *
  * State is keyed by sessionId to support multiple concurrent voice sessions.
  * Uses crossWindowSync for overlay window support.
@@ -53,7 +53,7 @@ export function getTTSPlayer(sessionId: string): TTSPlayerFn | undefined {
 
 /**
  * Register approval handlers for a voice session.
- * Called by ChatDialog to provide the handlers that VoiceChatContainer will invoke.
+ * Called by ChatDialog to provide the handlers that VoiceChat will invoke.
  */
 export function registerApprovalHandlers(sessionId: string, handlers: ApprovalHandlers): void {
   approvalHandlersMap.set(sessionId, handlers);
@@ -141,19 +141,22 @@ export interface VoiceSessionState {
   textTimelineLoadOlderHistoryRequestNonce: number;
   textTimelineAssistantDialogOpenRequestNonce: number;
   textTimelineTodoDialogOpenRequestNonce: number;
+  textTimelineApprovalDialogOpenRequestNonce: number;
+  textTimelineExamplePhraseSelectRequestNonce: number;
+  textTimelineExamplePhraseSelectValue: string | null;
 
-  // UI configuration (set by parent, read by VoiceChatContainer)
+  // UI configuration (set by parent, read by VoiceChat)
   voiceServerLoopEnabled: boolean;
   isCompact: boolean;
   greetingTrigger: number;
 
-  // Action triggers (set by VoiceChatContainer, consumed by ChatDialog)
+  // Action triggers (set by VoiceChat, consumed by ChatDialog)
   // These replace callback props - ChatDialog listens and handles
   pendingStreamClick: string | null;
   pendingSuggestion: string | null;
   showReasoningDialog: boolean;
 
-  // Queued message filler trigger (set by controller, consumed by VoiceChatContainer)
+  // Queued message filler trigger (set by controller, consumed by VoiceChat)
   pendingQueuedMessageFiller: string | null;
 }
 
@@ -222,6 +225,8 @@ interface VoiceSessionActions {
   requestTextTimelineLoadOlderHistory: (sessionId: string) => void;
   requestTextTimelineAssistantDialogOpen: (sessionId: string) => void;
   requestTextTimelineTodoDialogOpen: (sessionId: string) => void;
+  requestTextTimelineApprovalDialogOpen: (sessionId: string) => void;
+  requestTextTimelineExamplePhraseSelect: (sessionId: string, phrase: string) => void;
 
   // UI configuration
   setUIConfig: (
@@ -230,14 +235,14 @@ interface VoiceSessionActions {
   ) => void;
   triggerGreeting: (sessionId: string) => void;
 
-  // Action triggers (VoiceChatContainer calls these, ChatDialog listens)
+  // Action triggers (VoiceChat calls these, ChatDialog listens)
   triggerStreamClick: (sessionId: string, streamId: string) => void;
   clearStreamClick: (sessionId: string) => void;
   triggerSuggestion: (sessionId: string, text: string) => void;
   clearSuggestion: (sessionId: string) => void;
   setShowReasoningDialog: (sessionId: string, show: boolean) => void;
 
-  // Queued message filler (controller triggers, VoiceChatContainer consumes)
+  // Queued message filler (controller triggers, VoiceChat consumes)
   triggerQueuedMessageFiller: (sessionId: string, fillerText: string) => void;
   clearQueuedMessageFiller: (sessionId: string) => void;
 
@@ -289,6 +294,9 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   textTimelineLoadOlderHistoryRequestNonce: 0,
   textTimelineAssistantDialogOpenRequestNonce: 0,
   textTimelineTodoDialogOpenRequestNonce: 0,
+  textTimelineApprovalDialogOpenRequestNonce: 0,
+  textTimelineExamplePhraseSelectRequestNonce: 0,
+  textTimelineExamplePhraseSelectValue: null,
   voiceServerLoopEnabled: false,
   isCompact: false,
   greetingTrigger: 0,
@@ -773,6 +781,33 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
       }));
     },
 
+    requestTextTimelineApprovalDialogOpen: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineApprovalDialogOpenRequestNonce:
+              (store.sessions[sessionId]?.textTimelineApprovalDialogOpenRequestNonce ?? 0) + 1,
+          },
+        },
+      }));
+    },
+
+    requestTextTimelineExamplePhraseSelect: (sessionId, phrase) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            textTimelineExamplePhraseSelectRequestNonce:
+              (store.sessions[sessionId]?.textTimelineExamplePhraseSelectRequestNonce ?? 0) + 1,
+            textTimelineExamplePhraseSelectValue: phrase,
+          },
+        },
+      }));
+    },
+
     setUIConfig: (sessionId, config) => {
       set(store => ({
         sessions: {
@@ -910,7 +945,7 @@ const noopHandlers: ApprovalHandlers = {
 /**
  * Hook to get approval handlers for a voice session.
  * Returns stable callbacks that look up the current handlers from the map.
- * This allows VoiceChatContainer to call handlers registered by ChatDialog.
+ * This allows VoiceChat to call handlers registered by ChatDialog.
  */
 export function useApprovalHandlers(sessionId: string | undefined): ApprovalHandlers {
   const onApproveTool = useCallback(() => {

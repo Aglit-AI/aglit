@@ -85,8 +85,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   const [selectedStartFrame, setSelectedStartFrame] = useState<StartFrameSpec | null>(
     defaultStartFrame
   );
-  // WebRTC viewer should only start after an explicit user "go live" action.
-  const [webRtcRequested, setWebRtcRequested] = useState(false);
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
       state =>
@@ -105,15 +103,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     effectiveLiveEvent.sessionId ?? event.sessionId,
     effectiveLiveEvent.streamId ?? event.streamId
   );
-
-  useEffect(() => {
-    setSelectedStartFrame(defaultStartFrame);
-  }, [defaultStartFrame, event.streamId]);
-
-  useEffect(() => {
-    setWebRtcRequested(false);
-  }, [event.streamId]);
-
   const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
     appId: event.appId,
     variant,
@@ -123,6 +112,35 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     streamType: visualStreamType,
     windowId: event.windowId,
   });
+  const shouldAutoRequestWebRtc = useCallback((): boolean => {
+    if (!eligibleForDedicatedWebRtcViewer || variant !== 'full') {
+      return false;
+    }
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    const chatMode = (window as any).__CHAT_MODE__;
+    const pathname = window.location.pathname ?? '';
+    const isPublicRemoteContext =
+      chatMode === 'public' ||
+      pathname === '/remote-access/public' ||
+      pathname.startsWith('/remote-access/public/');
+    return isPublicRemoteContext && window.innerWidth >= 1024;
+  }, [eligibleForDedicatedWebRtcViewer, variant]);
+  const [webRtcRequested, setWebRtcRequested] = useState(() => shouldAutoRequestWebRtc());
+
+  useEffect(() => {
+    setSelectedStartFrame(defaultStartFrame);
+  }, [defaultStartFrame, event.streamId]);
+
+  useEffect(() => {
+    const shouldAutoRequest = shouldAutoRequestWebRtc();
+    if (shouldAutoRequest) {
+      requestWebRtcRetryForStream(webRtcStreamKey);
+      setSelectedStartFrame(null);
+    }
+    setWebRtcRequested(shouldAutoRequest);
+  }, [event.streamId, shouldAutoRequestWebRtc, webRtcStreamKey]);
 
   const handleChangeStartFrame = useCallback(
     (nextStartFrame: StartFrameSpec | null) => {

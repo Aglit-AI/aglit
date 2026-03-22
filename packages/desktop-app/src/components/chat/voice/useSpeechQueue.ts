@@ -1,6 +1,6 @@
 /**
  * Speech queue hook for managing TTS playback priority
- * Extracted from VoiceChatContainer.tsx to reduce file size.
+ * Extracted from VoiceChat.tsx to reduce file size.
  *
  * This hook manages a priority queue of speech items and processes them
  * sequentially via the p1_avatar tool.

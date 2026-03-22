@@ -9,6 +9,7 @@
       (function() {
         var path = window.location.pathname || '';
         var search = window.location.search || '';
+        var params = new URLSearchParams(search);
         var isRemoteChat =
           path.indexOf('/remote-access') !== -1 ||
           path.indexOf('/public-') !== -1 ||
@@ -16,12 +17,20 @@
           /^\/agents\/[^/]+\/chats/.test(path) ||
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
+        var workspaceReference = params.get('aglitReferenceId');
+        var hasWorkspaceReference =
+          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
+        var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
+        var isRemoteWorkspace = hasWorkspaceReference || workspaceSurface === 'home';
         var isMobileEmbedded =
           search.indexOf('client=mobile') !== -1 ||
           search.indexOf('client%3Dmobile') !== -1 ||
           /Aglit-Mobile/i.test(navigator.userAgent || '');
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
+        }
+        if (isRemoteWorkspace) {
+          document.documentElement.classList.add('remote-workspace-mode');
         }
         if (isMobileEmbedded) {
           document.documentElement.classList.add('mobile-embedded-mode');
@@ -53,7 +62,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #071326 !important;
+        background: #081527 !important;
         color: #dbeafe;
         overflow: hidden;
         transition: opacity 540ms ease-out, visibility 540ms ease-out;
@@ -120,7 +129,7 @@
         background:
           radial-gradient(circle at 18% 18%, rgba(56, 189, 248, 0.2), transparent 28%),
           radial-gradient(circle at 82% 82%, rgba(37, 99, 235, 0.2), transparent 30%),
-          #071326;
+          #081527;
         transition: opacity 540ms ease-out, transform 760ms ease-out;
       }
       .startup-screen .startup-video-shell::after {
@@ -139,6 +148,28 @@
         object-position: center center;
         filter: saturate(1.06) contrast(1.03) brightness(0.98);
         transform: scale(1.025);
+      }
+      html.remote-workspace-mode .startup-screen .startup-video-shell,
+      body.remote-workspace-mode .startup-screen .startup-video-shell {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: clamp(14px, 2.4vw, 28px);
+        background: #081527;
+        background-image: none;
+      }
+      html.remote-workspace-mode .startup-screen .startup-video-shell::after,
+      body.remote-workspace-mode .startup-screen .startup-video-shell::after {
+        display: none;
+      }
+      html.remote-workspace-mode .startup-screen .startup-video,
+      body.remote-workspace-mode .startup-screen .startup-video {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+        transform: none;
+        filter: none;
+        background: #081527;
       }
       .startup-screen.startup-hidden .startup-video-shell {
         opacity: 0;
@@ -361,12 +392,18 @@
     <script>
       // Detect remote chat mode and apply mobile-matching styles
       (function() {
+        var params = new URLSearchParams(window.location.search || '');
         var isRemoteChat = window.location.pathname.indexOf('/remote-access') !== -1 ||
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('agentId=') !== -1 ||
           /^\/agents\/[^/]+\/chats/.test(window.location.pathname) ||
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
+        var workspaceReference = params.get('aglitReferenceId');
+        var hasWorkspaceReference =
+          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
+        var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
+        var isRemoteWorkspace = hasWorkspaceReference || workspaceSurface === 'home';
         var isMobileEmbedded =
           window.location.search.indexOf('client=mobile') !== -1 ||
           window.location.search.indexOf('client%3Dmobile') !== -1 ||
@@ -374,6 +411,10 @@
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
           document.body.classList.add('remote-chat-mode');
+        }
+        if (isRemoteWorkspace) {
+          document.documentElement.classList.add('remote-workspace-mode');
+          document.body.classList.add('remote-workspace-mode');
         }
         if (isMobileEmbedded) {
           document.documentElement.classList.add('mobile-embedded-mode');

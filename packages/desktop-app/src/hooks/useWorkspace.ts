@@ -7,8 +7,8 @@ import {
   type AglitWebsiteBrandingFont,
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
-import { getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
-import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
+import { getApiUrl, getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
+import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -235,6 +235,111 @@ const dedupeReferencesByIdForSourceMode = (
   return Array.from(dedupedByScope.values());
 };
 
+const resolveScopeFromActiveAccess = (
+  access: ActiveWorkspaceAccess
+): {
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+} => {
+  if (toTrimmedString(access.teamId)) {
+    return {
+      scopeType: 'team',
+      scopeId: toTrimmedString(access.teamId),
+    };
+  }
+  if (toTrimmedString(access.organizationId)) {
+    return {
+      scopeType: 'organization',
+      scopeId: toTrimmedString(access.organizationId),
+    };
+  }
+  if (toTrimmedString(access.companyId)) {
+    return {
+      scopeType: 'company',
+      scopeId: toTrimmedString(access.companyId),
+    };
+  }
+  return {};
+};
+
+const buildReferenceFromActiveAccess = (
+  access: ActiveWorkspaceAccess
+): AglitReferenceSummary | null => {
+  const referenceId = toTrimmedString(access.referenceId);
+  const slug = toTrimmedString(access.slug);
+  if (!referenceId || !slug) {
+    return null;
+  }
+
+  const scope = resolveScopeFromActiveAccess(access);
+  return {
+    id: referenceId,
+    slug,
+    displayName: toTrimmedString(access.displayName),
+    scopeType: scope.scopeType,
+    scopeId: scope.scopeId,
+    companyId: toTrimmedString(access.companyId),
+    organizationId: toTrimmedString(access.organizationId),
+    teamId: toTrimmedString(access.teamId),
+    companyName: toTrimmedString(access.companyName) || toTrimmedString(access.displayName),
+    organizationName: toTrimmedString(access.organizationName),
+    teamName: toTrimmedString(access.teamName),
+    companyLogoUrl: toTrimmedString(access.companyLogoUrl),
+    websiteBranding: access.websiteBranding,
+  };
+};
+
+const mergeReferenceWithActiveAccess = (
+  reference: AglitReferenceSummary,
+  access: ActiveWorkspaceAccess
+): AglitReferenceSummary => {
+  const scope = resolveScopeFromActiveAccess(access);
+  return {
+    ...reference,
+    scopeType: reference.scopeType ?? scope.scopeType,
+    scopeId: reference.scopeId ?? scope.scopeId,
+    displayName: reference.displayName || toTrimmedString(access.displayName),
+    companyId: reference.companyId || toTrimmedString(access.companyId),
+    organizationId: reference.organizationId || toTrimmedString(access.organizationId),
+    teamId: reference.teamId || toTrimmedString(access.teamId),
+    companyName:
+      reference.companyName ||
+      toTrimmedString(access.companyName) ||
+      toTrimmedString(access.displayName),
+    organizationName: reference.organizationName || toTrimmedString(access.organizationName),
+    teamName: reference.teamName || toTrimmedString(access.teamName),
+    companyLogoUrl: reference.companyLogoUrl || toTrimmedString(access.companyLogoUrl),
+    websiteBranding: reference.websiteBranding ?? access.websiteBranding,
+  };
+};
+
+const includeActiveAccessReference = (
+  references: readonly AglitReferenceSummary[],
+  activeAccess: ActiveWorkspaceAccess | null
+): AglitReferenceSummary[] => {
+  if (!activeAccess) {
+    return [...references];
+  }
+
+  const activeReference = buildReferenceFromActiveAccess(activeAccess);
+  if (!activeReference) {
+    return [...references];
+  }
+
+  const normalizedActiveReferenceId = activeReference.id.trim().toLowerCase();
+  const existingIndex = references.findIndex(
+    reference => reference.id.trim().toLowerCase() === normalizedActiveReferenceId
+  );
+
+  if (existingIndex < 0) {
+    return [...references, activeReference];
+  }
+
+  const merged = [...references];
+  merged[existingIndex] = mergeReferenceWithActiveAccess(merged[existingIndex], activeAccess);
+  return merged;
+};
+
 const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -265,6 +370,29 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   return window.location.pathname.includes('/remote-access/');
 };
 
+const buildRemoteApiCandidateUrls = (path: string): string[] => {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+
+  const primaryUrl = getApiUrl(path);
+  const urls = new Set<string>([primaryUrl]);
+  const desktopDirectUrl = getDesktopDirectUrl();
+
+  if (desktopDirectUrl) {
+    try {
+      const directOrigin = new URL(desktopDirectUrl).origin;
+      const resolvedPrimary = new URL(primaryUrl, window.location.origin);
+      const directUrl = `${directOrigin}${resolvedPrimary.pathname}${resolvedPrimary.search}`;
+      urls.add(directUrl);
+    } catch {
+      // Ignore malformed direct URL and keep primary route.
+    }
+  }
+
+  return Array.from(urls);
+};
+
 const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | null> => {
   if (!shouldUseDirectRemoteReferenceFetch()) {
     return null;
@@ -272,32 +400,29 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
 
   const params = new URLSearchParams(window.location.search ?? '');
   const aglitReferenceId = params.get('aglitReferenceId')?.trim() || '';
-  const candidateBases = Array.from(
-    new Set([getDesktopDirectUrl(), window.location.origin].filter(Boolean) as string[])
+  const searchParams = new URLSearchParams();
+  searchParams.set('includeInternal', '1');
+  if (aglitReferenceId) {
+    searchParams.set('referenceId', aglitReferenceId);
+  }
+  const queryString = `?${searchParams.toString()}`;
+  const candidateUrls = buildRemoteApiCandidateUrls(
+    `/system/package-resources/references${queryString}`
   );
-  if (candidateBases.length === 0) {
+  if (candidateUrls.length === 0) {
     return null;
   }
 
-  for (const baseUrl of candidateBases) {
+  for (const targetUrl of candidateUrls) {
     try {
-      const searchParams = new URLSearchParams();
-      searchParams.set('includeInternal', '1');
-      if (aglitReferenceId) {
-        searchParams.set('referenceId', aglitReferenceId);
-      }
-      const queryString = `?${searchParams.toString()}`;
-      const response = await fetch(
-        `${baseUrl.replace(/\/$/, '')}/system/package-resources/references${queryString}`,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            ...getRemoteUserAuthHeaders(),
-          },
-          credentials: 'include',
-        }
-      );
+      const response = await fetch(targetUrl, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...getRemoteUserAuthHeaders(),
+        },
+        credentials: 'include',
+      });
 
       if (!response.ok) {
         continue;
@@ -318,28 +443,25 @@ const syncDirectRemoteReferences = async (): Promise<boolean> => {
     return false;
   }
 
-  const candidateBases = Array.from(
-    new Set([getDesktopDirectUrl(), window.location.origin].filter(Boolean) as string[])
+  const candidateUrls = buildRemoteApiCandidateUrls(
+    '/system/package-resources/references/sync-server'
   );
-  if (candidateBases.length === 0) {
+  if (candidateUrls.length === 0) {
     return false;
   }
 
-  for (const baseUrl of candidateBases) {
+  for (const targetUrl of candidateUrls) {
     try {
-      const response = await fetch(
-        `${baseUrl.replace(/\/$/, '')}/system/package-resources/references/sync-server`,
-        {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            ...getRemoteUserAuthHeaders(),
-          },
-          credentials: 'include',
-          body: JSON.stringify({}),
-        }
-      );
+      const response = await fetch(targetUrl, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...getRemoteUserAuthHeaders(),
+        },
+        credentials: 'include',
+        body: JSON.stringify({}),
+      });
 
       if (!response.ok) {
         continue;
@@ -485,9 +607,27 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     [agents]
   );
 
+  const shouldApplyActiveAccessReference = useMemo(() => {
+    if (!activeAccess) {
+      return false;
+    }
+    if (options?.forcedReferenceId) {
+      return true;
+    }
+    return shouldUseDirectRemoteReferenceFetch();
+  }, [activeAccess, options?.forcedReferenceId]);
+
+  const resolvedReferences = useMemo(
+    () =>
+      shouldApplyActiveAccessReference
+        ? includeActiveAccessReference(references, activeAccess)
+        : [...references],
+    [activeAccess, references, shouldApplyActiveAccessReference]
+  );
+
   const workspaces = useMemo(
-    () => buildAglitWorkspaces(references, agents, rootAgent, { activeAccess }),
-    [activeAccess, agents, references, rootAgent]
+    () => buildAglitWorkspaces(resolvedReferences, agents, rootAgent, { activeAccess }),
+    [activeAccess, agents, resolvedReferences, rootAgent]
   );
 
   const forcedReferenceId = options?.forcedReferenceId?.trim() || null;
@@ -549,7 +689,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     canShowWorkspaceSelector,
     loading,
     refreshing,
-    references,
+    references: resolvedReferences,
     refreshWorkspaces,
     workspaces,
     selectedWorkspace,

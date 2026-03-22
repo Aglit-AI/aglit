@@ -2084,6 +2084,10 @@ export function AgentsPage() {
     handleCopyGeneratedKey,
     chatPreferences,
     requireApiKey,
+    authMode,
+    allowedEmailPatterns,
+    updatingEmailPatterns,
+    updateAllowedEmailPatterns,
     handlePreferenceToggle,
     isPreferenceDisabled,
     chatConfigError,
@@ -3885,7 +3889,7 @@ export function AgentsPage() {
         onClick: () => handleEnhanceAgent(),
         disabled: isSystemAgent || isManagedAgent,
         tooltip: isManagedAgent
-          ? 'Managed agents are read-only. Update them from the Aglits page.'
+          ? 'Managed agents are read-only. Update them from the Workspaces page.'
           : 'Use an AI agent to help you improve this agent',
         dropdownActions: enhancePhrases.map(phrase => ({
           id: `enhance-${phrase.phrase}`,
@@ -4620,6 +4624,10 @@ export function AgentsPage() {
           onCopyGeneratedKey={handleCopyGeneratedKey}
           chatPreferences={chatPreferences}
           requireApiKey={requireApiKey}
+          authMode={authMode}
+          allowedEmailPatterns={allowedEmailPatterns}
+          updatingEmailPatterns={updatingEmailPatterns}
+          onUpdateEmailPatterns={updateAllowedEmailPatterns}
           onTogglePreference={handlePreferenceToggle}
           isPreferenceDisabled={isPreferenceDisabled}
           chatConfigError={chatConfigError}

@@ -1,8 +1,8 @@
-import { chatAPI } from '../../api/chat-api';
+import { chatAPI, getChatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
-import { getPublicChatAuthSessionId } from '../../config/api';
+import { getPublicChatAuthSessionId, getPublicChatSessionOwnerToken } from '../../config/api';
 import { createConversationPipeline } from '../useConversationPipeline';
 import {
   decryptPayload,
@@ -698,6 +698,32 @@ class SessionEventsManager {
       try {
         // Use ChatAPI for consistent URL generation across all contexts
         let url = chatAPI.getSessionEventsStreamUrl(sessionId);
+        const isPublicRemoteContext =
+          typeof window !== 'undefined' &&
+          (((window as any).__CHAT_MODE__ === 'public' ||
+            window.location.pathname === '/remote-access/public' ||
+            window.location.pathname.startsWith('/remote-access/public/')) ??
+            false);
+
+        const ensurePublicOwnerToken = async (forceRefresh = false): Promise<void> => {
+          if (!isPublicRemoteContext) {
+            return;
+          }
+          const existingOwnerToken = getPublicChatSessionOwnerToken(sessionId);
+          if (!forceRefresh && existingOwnerToken) {
+            return;
+          }
+          try {
+            await getChatAPI().checkAuth(sessionId);
+          } catch (error) {
+            sessionEventsDebugWarn(
+              '⚠️ [SessionEventsManager] Failed to refresh public session owner token:',
+              error
+            );
+          }
+        };
+
+        await ensurePublicOwnerToken(false);
 
         if (urlNeedsSigning(url)) {
           try {
@@ -726,21 +752,28 @@ class SessionEventsManager {
           return null;
         })();
 
-        // Use ChatAPI for consistent header construction including:
-        // - OAuth authorization headers
-        // - 2FA session token (X-Aglit-Remote-Session)
-        // - Public chat API key
-        const headers = await chatAPI.getRequestHeaders('GET', undefined, {
-          agentId: resolvedAgentId || undefined,
-          sessionId,
-        });
-        headers['Accept'] = 'text/event-stream';
+        const requestStream = async (): Promise<Response> =>
+          fetch(url, {
+            signal: controller.signal,
+            credentials: 'include',
+            headers: {
+              ...(await chatAPI.getRequestHeaders('GET', undefined, {
+                agentId: resolvedAgentId || undefined,
+                sessionId,
+              })),
+              Accept: 'text/event-stream',
+            },
+          });
 
-        const response = await fetch(url, {
-          signal: controller.signal,
-          credentials: 'include',
-          headers,
-        });
+        let response = await requestStream();
+        if (
+          (!response.ok || !response.body) &&
+          (response.status === 403 || response.status === 401) &&
+          isPublicRemoteContext
+        ) {
+          await ensurePublicOwnerToken(true);
+          response = await requestStream();
+        }
 
         if (ENABLE_SESSION_EVENTS_DEBUG_LOGS || ENABLE_TERMINAL_EVENT_LOGS) {
           console.log(
@@ -803,14 +836,12 @@ class SessionEventsManager {
 
             try {
               let event = JSON.parse(payload);
-              if (isEncryptedStream && isEncryptedEnvelope(event)) {
+              if (isEncryptedStream && isPublicRemoteContext && publicAuthSessionId) {
+                if (isSymmetricEncryptedPayload(event)) {
+                  event = await decryptSymmetricBody(publicAuthSessionId, event);
+                }
+              } else if (isEncryptedStream && isEncryptedEnvelope(event)) {
                 event = await decryptPayload(event as EncryptedPayloadEnvelope);
-              } else if (
-                isEncryptedStream &&
-                publicAuthSessionId &&
-                isSymmetricEncryptedPayload(event)
-              ) {
-                event = await decryptSymmetricBody(publicAuthSessionId, event);
               }
               eventCount++;
               if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {

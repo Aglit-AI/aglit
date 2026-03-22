@@ -1,10 +1,13 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-} from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import type { LiveStream, SessionConversation } from '@aglit-ai/types';
+import {
+  getVisualFrames,
+  isDesktopStream,
+  isFileStream,
+  isStreamRunning,
+  isTerminalStream,
+} from '../../../stores/liveStreamStore';
 
 type SessionContextEntry = {
   liveStreamSnapshots?: Record<string, LiveStream> | null;
@@ -80,6 +83,189 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     );
   }, [liveStreamMap, resolveActivityTimestamp]);
 
+  const resolveStreamEntryRecency = useCallback((entry: LiveStream): number => {
+    if (
+      typeof entry.latestAnnotationTimestamp === 'number' &&
+      Number.isFinite(entry.latestAnnotationTimestamp)
+    ) {
+      return entry.latestAnnotationTimestamp;
+    }
+    if (entry.annotations && entry.annotations.length > 0) {
+      const latestAnnotation = entry.annotations[entry.annotations.length - 1];
+      if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
+        return latestAnnotation.timestamp;
+      }
+    }
+    if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
+      return entry.updatedAt;
+    }
+    if (typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)) {
+      return entry.timestamp;
+    }
+    if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
+      return entry.createdAt;
+    }
+    return 0;
+  }, []);
+
+  const orderedStreams = useMemo(() => {
+    const normalizeIdentityValue = (value: unknown): string | null => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(Math.trunc(value));
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      }
+      return null;
+    };
+
+    const isBrowserLikeStream = (stream: LiveStream): boolean => {
+      const streamType = typeof stream.type === 'string' ? stream.type.toLowerCase() : '';
+      if (streamType === 'browser') {
+        return true;
+      }
+      const appId = normalizeIdentityValue(stream.appId)?.toLowerCase() ?? '';
+      return (
+        appId.includes('chrome') ||
+        appId.includes('safari') ||
+        appId.includes('firefox') ||
+        appId.includes('edge') ||
+        appId.includes('brave') ||
+        appId.includes('opera') ||
+        appId.includes('browser')
+      );
+    };
+
+    const resolveTabIdentity = (stream: LiveStream): string | null => {
+      const rawTabId = normalizeIdentityValue(stream.tabId);
+      if (rawTabId) {
+        const tabMatch = rawTabId.match(/tab:(\d+)/i);
+        return tabMatch?.[1] ?? rawTabId;
+      }
+      const rawWindowId = normalizeIdentityValue(stream.windowId);
+      if (rawWindowId && /^\d+$/.test(rawWindowId) && isBrowserLikeStream(stream)) {
+        return rawWindowId;
+      }
+      const rawStreamId =
+        typeof stream.streamId === 'string' ? stream.streamId.trim() : String(stream.streamId);
+      if (!rawStreamId) {
+        return null;
+      }
+      const streamTabMatch = rawStreamId.match(/tab:(\d+)(?::|$)/i);
+      if (streamTabMatch?.[1]) {
+        return streamTabMatch[1];
+      }
+      if (/^\d+$/.test(rawStreamId) && isBrowserLikeStream(stream)) {
+        return rawStreamId;
+      }
+      return null;
+    };
+
+    const resolveWindowIdentity = (stream: LiveStream): string | null => {
+      const rawWindowId =
+        typeof stream.windowId === 'string'
+          ? stream.windowId.trim()
+          : typeof stream.windowId === 'number'
+            ? String(stream.windowId)
+            : '';
+      if (rawWindowId) {
+        return `window:${rawWindowId}`;
+      }
+      const rawStreamId =
+        typeof stream.streamId === 'string' ? stream.streamId.trim() : String(stream.streamId);
+      if (!rawStreamId) {
+        return null;
+      }
+      const windowMatch = rawStreamId.match(/window:(\d+)(?::|$)/i);
+      if (windowMatch?.[1]) {
+        return `window:${windowMatch[1]}`;
+      }
+      const directNumericMatch = rawStreamId.match(/^(\d+)$/);
+      if (directNumericMatch?.[1]) {
+        return `window:${directNumericMatch[1]}`;
+      }
+      return null;
+    };
+
+    const resolveAppIdentity = (stream: LiveStream): string | null => {
+      const appId = normalizeIdentityValue(stream.appId);
+      return appId ? appId.toLowerCase() : null;
+    };
+
+    const resolvePriorityIdentityKey = (stream: LiveStream): string | null => {
+      const tabKey = resolveTabIdentity(stream);
+      if (tabKey) {
+        return `tab:${tabKey}`;
+      }
+      const windowKey = resolveWindowIdentity(stream);
+      if (windowKey) {
+        return windowKey;
+      }
+      const appKey = resolveAppIdentity(stream);
+      if (appKey) {
+        return `app:${appKey}`;
+      }
+      return null;
+    };
+
+    const seenStreamKeys = new Set<string>();
+    const dedupedStreams = liveStreams.filter(stream => {
+      const sessionKey = stream.sessionId ?? 'unknown-session';
+      const streamKey = `${sessionKey}:${stream.streamId}`;
+      if (seenStreamKeys.has(streamKey)) {
+        return false;
+      }
+      seenStreamKeys.add(streamKey);
+      return true;
+    });
+
+    const normalizedStreams: LiveStream[] = [];
+    const identityKeyIndex = new Map<string, number>();
+    dedupedStreams.forEach(stream => {
+      const identityKey = resolvePriorityIdentityKey(stream);
+      if (!identityKey) {
+        normalizedStreams.push(stream);
+        return;
+      }
+      const existingIndex = identityKeyIndex.get(identityKey);
+      if (existingIndex === undefined) {
+        identityKeyIndex.set(identityKey, normalizedStreams.length);
+        normalizedStreams.push(stream);
+        return;
+      }
+      const existingStream = normalizedStreams[existingIndex];
+      const existingRecency = resolveStreamEntryRecency(existingStream);
+      const candidateRecency = resolveStreamEntryRecency(stream);
+      const existingFrames = existingStream.frames?.length ?? 0;
+      const candidateFrames = stream.frames?.length ?? 0;
+      const preferCandidate =
+        (candidateFrames > existingFrames && candidateFrames > 0) ||
+        (candidateFrames > 0 && existingFrames === 0) ||
+        (candidateFrames === existingFrames && candidateRecency > existingRecency);
+      if (preferCandidate) {
+        normalizedStreams[existingIndex] = stream;
+      }
+    });
+
+    return normalizedStreams.sort(
+      (a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a)
+    );
+  }, [liveStreams, resolveStreamEntryRecency]);
+
+  const visualStreams = useMemo(() => {
+    return orderedStreams.filter(stream => {
+      if (isTerminalStream(stream) || isFileStream(stream)) return false;
+      return getVisualFrames(stream).length > 0;
+    });
+  }, [orderedStreams]);
+
+  const desktopStream = useMemo(() => {
+    const candidates = orderedStreams.filter(isDesktopStream);
+    if (candidates.length === 0) return null;
+    return candidates.find(isStreamRunning) ?? candidates[0];
+  }, [orderedStreams]);
+
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
     const targetAgentId = currentSession?.agentId ?? agentId ?? null;
@@ -116,5 +302,8 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
   return {
     liveStreams,
+    orderedStreams,
+    visualStreams,
+    desktopStream,
   };
 };

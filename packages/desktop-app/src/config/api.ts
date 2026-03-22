@@ -65,9 +65,18 @@ const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
     if (chatMode === 'public') {
       return REMOTE_ACCESS_PREFIXES.public;
     }
-    if (chatMode === 'user') {
+    if (chatMode === 'user' || chatMode === 'two-factor') {
       return REMOTE_ACCESS_PREFIXES.user;
     }
+
+    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+    if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
+      return REMOTE_ACCESS_PREFIXES.public;
+    }
+    if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
+      return REMOTE_ACCESS_PREFIXES.user;
+    }
+
     return null;
   };
 
@@ -177,6 +186,9 @@ const isRemoteApiPath = (pathname: string): boolean =>
   pathname.startsWith(REMOTE_ACCESS_PREFIXES.user) ||
   pathname.startsWith(REMOTE_ACCESS_PREFIXES.public);
 
+const isPublicRemoteApiPath = (pathname: string): boolean =>
+  pathname.startsWith(REMOTE_ACCESS_PREFIXES.public);
+
 const ensureRemoteAgentQuery = (value: string): string => {
   if (typeof window === 'undefined') {
     return value;
@@ -192,13 +204,14 @@ const ensureRemoteAgentQuery = (value: string): string => {
     if (!isRemoteApiPath(pathname)) {
       return `${pathname}${search}${hash}`;
     }
+    const shouldAppendAgentId = !isPublicRemoteApiPath(pathname);
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
     const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
     const hasDeviceParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'deviceid');
     const hasReferenceParam = Array.from(params.keys()).some(
       key => key.toLowerCase() === 'aglitreferenceid'
     );
-    if (agentId && !hasAgentParam) {
+    if (shouldAppendAgentId && agentId && !hasAgentParam) {
       params.append('agentId', agentId);
     }
     if (deviceId && !hasDeviceParam) {
@@ -217,6 +230,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
       if (!isRemoteApiPath(url.pathname)) {
         return value;
       }
+      const shouldAppendAgentId = !isPublicRemoteApiPath(url.pathname);
       const params = url.searchParams;
       const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
       const hasDeviceParam = Array.from(params.keys()).some(
@@ -225,7 +239,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
       const hasReferenceParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'aglitreferenceid'
       );
-      if (agentId && !hasAgentParam) {
+      if (shouldAppendAgentId && agentId && !hasAgentParam) {
         params.append('agentId', agentId);
       }
       if (deviceId && !hasDeviceParam) {

@@ -8,7 +8,11 @@ import { Loader2 } from 'lucide-react';
 import App from '../App';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
-import { getRemoteUserAuthHeaders, setDesktopDirectUrl } from '../config/api';
+import {
+  getRemoteUserAuthHeaders,
+  setDesktopDirectUrl,
+  setPublicChatSessionOwnerToken,
+} from '../config/api';
 import type { View } from '../stores/pageStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
@@ -54,6 +58,18 @@ const getInitialRemoteViewFromUrl = (): View => {
   return normalized === 'home' ? 'home' : 'new-chat';
 };
 
+const getSessionIdFromUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const raw = new URLSearchParams(window.location.search).get('sessionId');
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 export function RemoteWorkspacePage() {
   const { t } = useTypedTranslation();
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
@@ -67,6 +83,7 @@ export function RemoteWorkspacePage() {
 
   const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
+  const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
 
   const isPublicChatMode = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -141,7 +158,10 @@ export function RemoteWorkspacePage() {
         baseUrl: resolvedBaseUrl,
         endpoint: ChatApiEndpoint.CHECK_AUTH,
         params: {},
-        query: { aglitReferenceId: workspaceReferenceId },
+        query: {
+          aglitReferenceId: workspaceReferenceId,
+          ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
+        },
         context: isPublicChatMode ? 'public' : 'user',
         headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
         credentials: 'include',
@@ -157,6 +177,18 @@ export function RemoteWorkspacePage() {
 
       if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
         applyWorkspaceAccess((payload as { aglitAccess?: unknown }).aglitAccess);
+      }
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        typeof (payload as { sessionOwnerSessionId?: unknown }).sessionOwnerSessionId ===
+          'string' &&
+        typeof (payload as { sessionOwnerToken?: unknown }).sessionOwnerToken === 'string'
+      ) {
+        setPublicChatSessionOwnerToken(
+          (payload as { sessionOwnerSessionId: string }).sessionOwnerSessionId,
+          (payload as { sessionOwnerToken: string }).sessionOwnerToken
+        );
       }
 
       if (response.ok && payload?.authenticated === true) {
@@ -193,6 +225,7 @@ export function RemoteWorkspacePage() {
     applyWorkspaceAccess,
     clearActiveWorkspaceAccess,
     isPublicChatMode,
+    requestedSessionId,
     remoteChatApiBasePath,
     t,
   ]);

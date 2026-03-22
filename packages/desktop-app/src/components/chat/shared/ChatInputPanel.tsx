@@ -6,6 +6,7 @@ import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
@@ -31,15 +32,20 @@ export interface TodoProps {
   onQueueClick?: () => void | Promise<void>;
   onEnqueueClick?: () => void | Promise<void>;
   onQueuePendingMessage?: () => void | Promise<void>;
+  onOpenDialogRequest?: () => void | Promise<void>;
   queueDisabled?: boolean;
   queueing?: boolean;
   queuedMessages?: SessionTodoItem[];
   queuedPendingCount?: number;
-  queueDialogSignal?: number;
   dialogProps?: Omit<TodoListDialogProps, 'isOpen' | 'onClose' | 'todos'>;
 }
 export interface SuggestionProps {
-  suggestedFollowUps?: string[];
+  suggestedFollowUps?: readonly string[] | null;
+  followUpSuggestions?: readonly string[] | null;
+  prewarmSuggestions?: readonly string[] | null;
+  learnedSuggestions?: readonly string[] | null;
+  examplePhrases?: readonly string[] | null;
+  awaitingUserMessage?: boolean;
   onSuggestionClick?: (value: string) => void;
 }
 export interface QuotaNoticeProps {
@@ -55,7 +61,7 @@ export interface ChatInputPanelProps {
   sessionId: string;
   showUnsafeWarning: boolean;
   followUpMessage: string;
-  placeholder: string;
+  placeholder?: string;
   onMessageChange: (value: string) => void;
   onAbort?: () => void;
   onSendClick: () => void;
@@ -103,12 +109,38 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   quotaNotice,
   provider,
 }: ChatInputPanelProps) {
+  const MAX_FOLLOW_UP_SUGGESTIONS = 6;
+  const sanitizeSuggestionList = (input: readonly string[] | null | undefined): string[] => {
+    if (!Array.isArray(input)) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    input.forEach(entry => {
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        return;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      normalized.push(trimmed);
+    });
+    return normalized.slice(0, MAX_FOLLOW_UP_SUGGESTIONS);
+  };
+
   const { t } = useTypedTranslation();
   const requestVoiceStart = useVoiceSessionStore(state => state.requestVoiceStart);
   const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
   const requestDictationStart = useVoiceSessionStore(state => state.requestDictationStart);
   const requestDictationStop = useVoiceSessionStore(state => state.requestDictationStop);
+  const clearSuggestion = useVoiceSessionStore(state => state.clearSuggestion);
   const voiceState = useVoiceSession(sessionId);
+  const pendingSuggestion = useVoiceSessionStore(
+    state => state.sessions[sessionId]?.pendingSuggestion ?? null
+  );
   const recordingState = useMemo((): RecordingState => {
     const storeState = voiceState.recordingState;
     if (storeState === 'recording') return 'recording';
@@ -136,8 +168,22 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     activeSessionEntry?.hasPendingApproval,
   ]);
   const isSending = isStreaming;
+  const placeholderHints = useMemo(() => ['Aa'], []);
+  const rotatingPlaceholder = useIntervalRotation(placeholderHints, 8000);
+  const resolvedPlaceholder = useMemo(() => {
+    if (typeof placeholder === 'string' && placeholder.trim().length > 0) {
+      return placeholder;
+    }
+    if (rotatingPlaceholder && rotatingPlaceholder.trim().length > 0) {
+      return rotatingPlaceholder.trim();
+    }
+    return 'Ask a follow-up question…';
+  }, [placeholder, rotatingPlaceholder]);
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
-  const externalQueueSignalRef = useRef<number | null>(null);
+  const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
+  const textTimelineTodoDialogOpenRequestNonce = useVoiceSessionStore(
+    state => state.sessions[sessionId]?.textTimelineTodoDialogOpenRequestNonce ?? 0
+  );
   const lastInputLagTrackedAtRef = useRef<number>(0);
   const handleInputLatencySample = useCallback(
     ({ latencyMs, textLength }: { latencyMs: number; textLength: number }) => {
@@ -206,25 +252,66 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     sessionId,
   ]);
   const trimmedMessage = followUpMessage.trim();
-  const hasSuggestedFollowUps = Boolean(suggestions?.suggestedFollowUps?.length);
+  const visibleFollowUpSuggestions = useMemo(() => {
+    const directSuggestions = sanitizeSuggestionList(
+      suggestions?.suggestedFollowUps ?? suggestions?.followUpSuggestions
+    );
+    if (directSuggestions.length > 0) {
+      return directSuggestions;
+    }
+    if (!suggestions?.awaitingUserMessage) {
+      return [];
+    }
+    const prewarmSuggestions = sanitizeSuggestionList(suggestions?.prewarmSuggestions);
+    if (prewarmSuggestions.length > 0) {
+      return prewarmSuggestions;
+    }
+    const learnedSuggestions = sanitizeSuggestionList(suggestions?.learnedSuggestions);
+    if (learnedSuggestions.length > 0) {
+      return learnedSuggestions;
+    }
+    return sanitizeSuggestionList(suggestions?.examplePhrases);
+  }, [
+    suggestions?.awaitingUserMessage,
+    suggestions?.examplePhrases,
+    suggestions?.followUpSuggestions,
+    suggestions?.learnedSuggestions,
+    suggestions?.prewarmSuggestions,
+  ]);
+  const hasSuggestedFollowUps = visibleFollowUpSuggestions.length > 0;
   const canQueueCurrentMessage =
     !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
   const enqueuePendingMessage = todo?.onQueuePendingMessage ?? todo?.onEnqueueClick;
   useEffect(() => {
-    if (typeof todo?.queueDialogSignal !== 'number') return;
-    if (externalQueueSignalRef.current === null) {
-      externalQueueSignalRef.current = todo.queueDialogSignal;
+    const lastHandled = lastHandledTodoDialogRequestRef.current;
+    if (!lastHandled || lastHandled.sessionId !== sessionId) {
+      lastHandledTodoDialogRequestRef.current = {
+        sessionId,
+        nonce: textTimelineTodoDialogOpenRequestNonce,
+      };
       return;
     }
-    if (todo.queueDialogSignal !== externalQueueSignalRef.current) {
-      externalQueueSignalRef.current = todo.queueDialogSignal;
-      analyticsService.trackEvent('chat_queue_dialog_opened', {
-        session_id: sessionId,
-        source: 'external_signal',
-      });
-      setQueueDialogOpen(true);
+    if (textTimelineTodoDialogOpenRequestNonce <= lastHandled.nonce) {
+      return;
     }
-  }, [todo?.queueDialogSignal, sessionId]);
+    lastHandledTodoDialogRequestRef.current = {
+      sessionId,
+      nonce: textTimelineTodoDialogOpenRequestNonce,
+    };
+    analyticsService.trackEvent('chat_queue_dialog_opened', {
+      session_id: sessionId,
+      source: 'voice_request',
+    });
+    setQueueDialogOpen(true);
+    void todo?.onOpenDialogRequest?.();
+  }, [sessionId, textTimelineTodoDialogOpenRequestNonce, todo]);
+  useEffect(() => {
+    if (!sessionId || !pendingSuggestion) {
+      return;
+    }
+    clearSuggestion(sessionId);
+    suggestions?.onSuggestionClick?.(pendingSuggestion);
+  }, [clearSuggestion, pendingSuggestion, sessionId, suggestions]);
   const handleQueueButton = useCallback(() => {
     if (canQueueCurrentMessage && todo?.onEnqueueClick) {
       analyticsService.trackEvent('chat_queue_button_clicked', {
@@ -386,7 +473,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       <div className="flex flex-col gap-2">
         <div className="-mx-1 flex overflow-x-auto pb-1">
           <div className="flex flex-nowrap items-center gap-2 px-1">
-            {suggestions.suggestedFollowUps!.map((suggestion, index) => (
+            {visibleFollowUpSuggestions.map((suggestion, index) => (
               <button
                 key={`${suggestion}-${index}`}
                 type="button"
@@ -509,7 +596,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               onChange={onMessageChange}
               onInputLatencySample={handleInputLatencySample}
               onKeyDown={handleKeyDown}
-              placeholder={placeholder}
+              placeholder={resolvedPlaceholder}
               className={`${textareaBaseClasses} ${textareaSizeClasses}`}
             />
           </div>

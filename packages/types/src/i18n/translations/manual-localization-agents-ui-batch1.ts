@@ -10,7 +10,7 @@ export const manualLocalizationAgentsUiBatch1 = {
           loadFailed: 'Failed to load agent memories. Please try again.',
         },
         messages: {
-          managedReadOnly: 'This managed agent is read-only. Update it from the Aglits page.',
+          managedReadOnly: 'This managed agent is read-only. Update it from the Workspaces page.',
           managedReadOnlyCannotDelete: 'This managed agent is read-only and cannot be deleted.',
           skillsUpdated: 'Skills updated',
           skillsUpdateFailed: 'Failed to update skills',
@@ -34,7 +34,7 @@ export const manualLocalizationAgentsUiBatch1 = {
           loadFailed: 'Failed to load agent memories. Please try again.',
         },
         messages: {
-          managedReadOnly: 'This managed agent is read-only. Update it from the Aglits page.',
+          managedReadOnly: 'This managed agent is read-only. Update it from the Workspaces page.',
           managedReadOnlyCannotDelete: 'This managed agent is read-only and cannot be deleted.',
           skillsUpdated: 'Skills updated',
           skillsUpdateFailed: 'Failed to update skills',

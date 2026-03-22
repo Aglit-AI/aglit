@@ -76,6 +76,8 @@ interface RemoteChatConfigPayload {
   browserSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   terminalSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   requireApiKey?: boolean;
+  authMode?: 'api_key' | 'email';
+  allowedEmailPatterns?: string[];
   activeSessionId?: string | null;
   /** Default mode for remote chat: true = voice/avatar, false = text chat */
   defaultVoiceMode?: boolean;
@@ -234,6 +236,8 @@ const sanitizeConfigForCache = (
     initialMessage: config.initialMessage ?? null,
     customThemeCss: config.customThemeCss ?? null,
     requireApiKey: config.requireApiKey,
+    authMode: config.authMode,
+    allowedEmailPatterns: config.allowedEmailPatterns,
     activeSessionId: config.activeSessionId ?? null,
     defaultVoiceMode: config.defaultVoiceMode,
   };
@@ -763,6 +767,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const [hasInjectedAgent, setHasInjectedAgent] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
+  const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
     browser?: boolean;
     app?: boolean;
@@ -2054,6 +2059,15 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         }
         const trimmedBody = typeof responseBodyText === 'string' ? responseBodyText.trim() : '';
         const receivedHtmlDocument = isHtmlDocumentPayload(trimmedBody);
+        const payloadAuthMode =
+          payload?.authMode === 'email'
+            ? 'email'
+            : payload?.authMode === 'api_key'
+              ? 'api_key'
+              : null;
+        if (isPublicChat && payloadAuthMode) {
+          setPublicAuthMode(payloadAuthMode);
+        }
 
         if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
           setPublicChatAuthSessionId(payload.sessionId);
@@ -2080,6 +2094,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           clearRetryState();
           publicCryptoUpgradeAttemptedRef.current = true;
           clearPublicChatAuthSessionId();
+          setPublicAuthMode('api_key');
           setShowLoginDialog(true);
           setIsAuthenticated(false);
           return;
@@ -2323,98 +2338,118 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           if (sessionIdFromPayload) {
             setRemoteSessionId(sessionIdFromPayload);
           }
-          const serverPublicKey =
-            typeof payload.serverEncryptionPublicKey === 'string' &&
-            payload.serverEncryptionPublicKey.trim().length > 0
-              ? payload.serverEncryptionPublicKey.trim()
-              : null;
-          if (serverPublicKey) {
-            try {
-              await setServerEncryptionPublicKey(serverPublicKey);
-            } catch (error) {
-              const errorMessage = error instanceof Error ? error.message : String(error);
-              console.warn('[RemoteChat] Failed to persist server encryption key:', errorMessage);
-              // If the error is because encryption keys are missing, we need to re-auth
-              // The server thinks we're authenticated but we can't encrypt requests
-              if (
-                errorMessage.includes('Encryption key not found') ||
-                errorMessage.includes('complete 2FA setup')
-              ) {
+          if (isPublicChat) {
+            // Public/API-key sessions do not use desktop 2FA asymmetric keys.
+            if (
+              payload?.requiresApiKey === true &&
+              payload?.cryptoEnabled === true &&
+              sessionIdFromPayload
+            ) {
+              const hasPublicSessionKey = await hasCryptoKey(sessionIdFromPayload);
+              if (!hasPublicSessionKey) {
                 clearRetryState();
-                console.log('[RemoteChat] Encryption keys missing, redirecting to 2FA');
-                clearRemoteSessionToken();
-                setRemoteSessionId(null);
-                setRequiresTwoFactor(true);
+                clearPublicChatAuthSessionId();
+                setPublicAuthMode('api_key');
+                setShowLoginDialog(true);
                 setIsAuthenticated(false);
-                setShowLoginDialog(false);
-                setTwoFactorError('Session encryption expired. Approve the device again.');
-                setTwoFactorChallenge(null);
+                setRequiresTwoFactor(false);
                 return;
               }
             }
-          }
-          // Before marking authenticated, verify we have encryption keys
-          // This prevents the infinite loop where server says authenticated
-          // but we can't actually make encrypted API calls
-          let hasKeys = false;
-          try {
-            hasKeys = await hasEncryptionKey();
-          } catch (keyError) {
-            console.warn('[RemoteChat] Failed to check encryption keys:', keyError);
-          }
-          if (!hasKeys) {
-            clearRetryState();
-            console.log('[RemoteChat] Server authenticated but no encryption keys, need 2FA');
-            clearRemoteSessionToken();
-            setRemoteSessionId(null);
-            setRequiresTwoFactor(true);
-            setIsAuthenticated(false);
-            setShowLoginDialog(false);
-            setTwoFactorError('Session encryption expired. Approve the device again.');
-            setTwoFactorChallenge(null);
-            return;
-          }
-
-          const serverStoredClientKey =
-            typeof payload.clientEncryptionPublicKey === 'string' &&
-            payload.clientEncryptionPublicKey.trim().length > 0
-              ? payload.clientEncryptionPublicKey.trim()
-              : null;
-          if (serverStoredClientKey) {
-            // Mobile embed uses native key material injected into the WebView, so skip
-            // the IndexedDB-based mismatch check to avoid reauth loops.
-            const injectedEncryptionKeys =
-              typeof window !== 'undefined'
-                ? (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__
+          } else {
+            const serverPublicKey =
+              typeof payload.serverEncryptionPublicKey === 'string' &&
+              payload.serverEncryptionPublicKey.trim().length > 0
+                ? payload.serverEncryptionPublicKey.trim()
                 : null;
-            const isMobileContext =
-              isMobileEmbed ||
-              detectMobileEmbed() ||
-              Boolean(injectedEncryptionKeys && injectedEncryptionKeys.aesKeyBase64);
-            if (!isMobileContext) {
+            if (serverPublicKey) {
               try {
-                const keyInfo = await getEncryptionKeyInfo();
-                if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
+                await setServerEncryptionPublicKey(serverPublicKey);
+              } catch (error) {
+                const errorMessage = error instanceof Error ? error.message : String(error);
+                console.warn('[RemoteChat] Failed to persist server encryption key:', errorMessage);
+                // If the error is because encryption keys are missing, we need to re-auth
+                // The server thinks we're authenticated but we can't encrypt requests
+                if (
+                  errorMessage.includes('Encryption key not found') ||
+                  errorMessage.includes('complete 2FA setup')
+                ) {
                   clearRetryState();
-                  console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
-                    localKeyPrefix: keyInfo.publicKeyBase64.slice(0, 20),
-                    serverKeyPrefix: serverStoredClientKey.slice(0, 20),
-                  });
+                  console.log('[RemoteChat] Encryption keys missing, redirecting to 2FA');
                   clearRemoteSessionToken();
                   setRemoteSessionId(null);
-                  await clearEncryptionKey();
                   setRequiresTwoFactor(true);
                   setIsAuthenticated(false);
                   setShowLoginDialog(false);
-                  setTwoFactorError('Session encryption mismatch. Approve the device again.');
+                  setTwoFactorError('Session encryption expired. Approve the device again.');
                   setTwoFactorChallenge(null);
                   return;
                 }
-              } catch (keyError) {
-                console.warn('[RemoteChat] Failed to validate encryption keys:', keyError);
               }
-            } else {
-              console.log('[RemoteChat] Skipping encryption mismatch check for mobile embed');
+            }
+            // Before marking authenticated, verify we have encryption keys
+            // This prevents the infinite loop where server says authenticated
+            // but we can't actually make encrypted API calls
+            let hasKeys = false;
+            try {
+              hasKeys = await hasEncryptionKey();
+            } catch (keyError) {
+              console.warn('[RemoteChat] Failed to check encryption keys:', keyError);
+            }
+            if (!hasKeys) {
+              clearRetryState();
+              console.log('[RemoteChat] Server authenticated but no encryption keys, need 2FA');
+              clearRemoteSessionToken();
+              setRemoteSessionId(null);
+              setRequiresTwoFactor(true);
+              setIsAuthenticated(false);
+              setShowLoginDialog(false);
+              setTwoFactorError('Session encryption expired. Approve the device again.');
+              setTwoFactorChallenge(null);
+              return;
+            }
+
+            const serverStoredClientKey =
+              typeof payload.clientEncryptionPublicKey === 'string' &&
+              payload.clientEncryptionPublicKey.trim().length > 0
+                ? payload.clientEncryptionPublicKey.trim()
+                : null;
+            if (serverStoredClientKey) {
+              // Mobile embed uses native key material injected into the WebView, so skip
+              // the IndexedDB-based mismatch check to avoid reauth loops.
+              const injectedEncryptionKeys =
+                typeof window !== 'undefined'
+                  ? (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__
+                  : null;
+              const isMobileContext =
+                isMobileEmbed ||
+                detectMobileEmbed() ||
+                Boolean(injectedEncryptionKeys && injectedEncryptionKeys.aesKeyBase64);
+              if (!isMobileContext) {
+                try {
+                  const keyInfo = await getEncryptionKeyInfo();
+                  if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
+                    clearRetryState();
+                    console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
+                      localKeyPrefix: keyInfo.publicKeyBase64.slice(0, 20),
+                      serverKeyPrefix: serverStoredClientKey.slice(0, 20),
+                    });
+                    clearRemoteSessionToken();
+                    setRemoteSessionId(null);
+                    await clearEncryptionKey();
+                    setRequiresTwoFactor(true);
+                    setIsAuthenticated(false);
+                    setShowLoginDialog(false);
+                    setTwoFactorError('Session encryption mismatch. Approve the device again.');
+                    setTwoFactorChallenge(null);
+                    return;
+                  }
+                } catch (keyError) {
+                  console.warn('[RemoteChat] Failed to validate encryption keys:', keyError);
+                }
+              } else {
+                console.log('[RemoteChat] Skipping encryption mismatch check for mobile embed');
+              }
             }
           }
 
@@ -2433,24 +2468,26 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
         const reason = typeof payload?.reason === 'string' ? payload.reason : null;
         const requiresTwoFactorAuth =
-          payload?.requiresTwoFactor === true ||
-          reason === 'challenge_required' ||
-          reason === 'missing_session' ||
-          reason === 'invalid_session' ||
-          reason === 'revoked' ||
-          reason === 'expired' ||
-          reason === 'no_encryption_key' ||
-          reason === 'client_key_mismatch' ||
-          reason === 'e2e_decrypt_failed' ||
-          reason === 'signature_required' ||
-          reason === 'invalid_signature' ||
-          reason === 'signature_expired' ||
-          reason === 'invalid_timestamp' ||
-          reason === 'nonce_reused' ||
-          reason === 'no_signing_key' ||
-          reason === 'signing_key_missing';
+          !isPublicChat &&
+          (payload?.requiresTwoFactor === true ||
+            reason === 'challenge_required' ||
+            reason === 'missing_session' ||
+            reason === 'invalid_session' ||
+            reason === 'revoked' ||
+            reason === 'expired' ||
+            reason === 'no_encryption_key' ||
+            reason === 'client_key_mismatch' ||
+            reason === 'e2e_decrypt_failed' ||
+            reason === 'signature_required' ||
+            reason === 'invalid_signature' ||
+            reason === 'signature_expired' ||
+            reason === 'invalid_timestamp' ||
+            reason === 'nonce_reused' ||
+            reason === 'no_signing_key' ||
+            reason === 'signing_key_missing');
 
         if (
+          !isPublicChat &&
           reason === 'no_encryption_key' &&
           payload?.serverEncryptionPublicKey &&
           !encryptionRepairAttemptedRef.current
@@ -2637,6 +2674,18 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           clearRemoteSessionToken();
           setRemoteSessionId(null);
           clearPublicChatAuthSessionId();
+          setPublicAuthMode('api_key');
+          setShowLoginDialog(true);
+          setIsAuthenticated(false);
+          return;
+        }
+
+        if (payload?.requiresEmail === true) {
+          clearRetryState();
+          clearRemoteSessionToken();
+          setRemoteSessionId(null);
+          clearPublicChatAuthSessionId();
+          setPublicAuthMode('email');
           setShowLoginDialog(true);
           setIsAuthenticated(false);
           return;
@@ -2670,6 +2719,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         clearRetryState();
         setIsAuthenticated(false);
         if (isPublicChat) {
+          setPublicAuthMode(payloadAuthMode ?? publicAuthMode);
           setShowLoginDialog(true);
         } else {
           const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
@@ -2749,7 +2799,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         }
       }
     },
-    [remoteChatAuthPath, isPublicChat, t]
+    [publicAuthMode, remoteChatAuthPath, isPublicChat, t]
   );
 
   useEffect(() => {
@@ -3641,6 +3691,14 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   }, []);
 
   useEffect(() => {
+    if (!persistedSnapshotConfig) {
+      return;
+    }
+    const modeFromConfig = persistedSnapshotConfig.authMode === 'email' ? 'email' : 'api_key';
+    setPublicAuthMode(modeFromConfig);
+  }, [persistedSnapshotConfig]);
+
+  useEffect(() => {
     const preferences = persistedSnapshotConfig?.preferences;
     if (!preferences) {
       setStreamPreferencesOverride(null);
@@ -4323,13 +4381,21 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     );
   }
 
+  const rootContainerClassName = embedded
+    ? `flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden ${
+        showBackground ? 'bg-slate-950' : 'bg-transparent'
+      }`
+    : `remote-chat-page safe-area-container flex w-full flex-col min-h-screen ${
+        showBackground ? 'bg-slate-950' : 'bg-transparent'
+      }`;
+
   return (
-    <div
-      className={`remote-chat-page safe-area-container flex w-full flex-col ${
-        embedded ? 'h-full min-h-0' : 'min-h-screen'
-      } ${showBackground ? 'bg-slate-950' : 'bg-transparent'}`}
-    >
-      <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
+    <div className={rootContainerClassName}>
+      <ApiKeyLoginDialog
+        isOpen={showLoginDialog}
+        onSuccess={handleLoginSuccess}
+        authMode={publicAuthMode}
+      />
       {showSessionLoading ? (
         shouldUseStartupSplashLoader || suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
