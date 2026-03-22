@@ -8,6 +8,7 @@ import {
   DEFAULT_TERMINAL_PROFILE_IDS,
   ROOT_AGENT_ID,
   type Provider,
+  type SessionContext,
 } from '@aglit-ai/types';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
@@ -41,6 +42,7 @@ export interface InitSessionParams {
   aglitReferenceId?: string | null;
   userInitiated?: boolean;
   autoApproveTools?: boolean;
+  remoteAuth?: SessionContext['remoteAuth'];
 }
 
 export interface InitSessionResult {
@@ -165,13 +167,62 @@ const resolveAgentTerminalProfileId = async (
   }
 };
 
+const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth'] | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const record = value as Record<string, unknown>;
+  const authModeRaw = typeof record.authMode === 'string' ? record.authMode.trim() : '';
+  const authMode =
+    authModeRaw === 'api_key' || authModeRaw === 'email' || authModeRaw === 'user'
+      ? authModeRaw
+      : undefined;
+  const apiKeyId =
+    typeof record.apiKeyId === 'string' && record.apiKeyId.trim().length > 0
+      ? record.apiKeyId.trim()
+      : undefined;
+  const apiKeyName =
+    typeof record.apiKeyName === 'string' && record.apiKeyName.trim().length > 0
+      ? record.apiKeyName.trim()
+      : undefined;
+  const apiKeyHint =
+    typeof record.apiKeyHint === 'string' && record.apiKeyHint.trim().length > 0
+      ? record.apiKeyHint.trim()
+      : undefined;
+  const userEmail =
+    typeof record.userEmail === 'string' && record.userEmail.trim().length > 0
+      ? record.userEmail.trim().toLowerCase()
+      : undefined;
+
+  if (!authMode && !apiKeyId && !apiKeyName && !apiKeyHint && !userEmail) {
+    return undefined;
+  }
+
+  return {
+    ...(authMode ? { authMode } : {}),
+    ...(apiKeyId ? { apiKeyId } : {}),
+    ...(apiKeyName ? { apiKeyName } : {}),
+    ...(apiKeyHint ? { apiKeyHint } : {}),
+    ...(userEmail ? { userEmail } : {}),
+  };
+};
+
 export async function initializeAgentSession(
   params: InitSessionParams,
   deps: InitSessionDeps
 ): Promise<InitSessionResult> {
   const initStart = performance.now();
-  const { agentId, provider, model, context, aglitReferenceId, userInitiated, autoApproveTools } =
-    params;
+  const {
+    agentId,
+    provider,
+    model,
+    context,
+    aglitReferenceId,
+    userInitiated,
+    autoApproveTools,
+    remoteAuth,
+  } = params;
   const { agentManagementService, systemSettingsService, storageManager, warmSessionManager } =
     deps;
 
@@ -193,6 +244,7 @@ export async function initializeAgentSession(
       const trimmedReferenceId = aglitReferenceId.trim();
       normalizedAglitReferenceId = trimmedReferenceId.length > 0 ? trimmedReferenceId : null;
     }
+    const normalizedRemoteAuth = normalizeRemoteAuthMetadata(remoteAuth);
 
     const agentFetchStart = performance.now();
     const [agentConfig, systemSettings] = await Promise.all([
@@ -321,6 +373,7 @@ export async function initializeAgentSession(
       ...(normalizedAglitReferenceId ? { aglitReferenceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
       ...(typeof autoApproveTools === 'boolean' ? { autoApproveTools } : {}),
+      ...(normalizedRemoteAuth ? { remoteAuth: normalizedRemoteAuth } : {}),
       toolIds: toolIdsSnapshot,
       ...(resolvedTerminalProfileId
         ? {

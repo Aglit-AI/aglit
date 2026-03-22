@@ -143,7 +143,10 @@ export function createRemoteAccessManagementRouter(
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const config = await remoteAccessService.getChatConfig(agentId);
 
-      res.json({ success: true, config: RemoteAccessChatPageService.sanitizeChatConfigForClient(config) });
+      res.json({
+        success: true,
+        config: RemoteAccessChatPageService.sanitizeChatConfigForClient(config),
+      });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to fetch chat config:', error);
       res.status(500).json({
@@ -189,6 +192,13 @@ export function createRemoteAccessManagementRouter(
 
       const requireApiKeyUpdate =
         typeof req.body?.requireApiKey === 'boolean' ? req.body.requireApiKey : undefined;
+      const authModeUpdate =
+        req.body?.authMode === 'api_key' || req.body?.authMode === 'email'
+          ? req.body.authMode
+          : undefined;
+      const allowedEmailPatternsUpdate = Array.isArray(req.body?.allowedEmailPatterns)
+        ? req.body.allowedEmailPatterns
+        : undefined;
       const initialMessageUpdate =
         typeof req.body?.initialMessage === 'string' ? req.body.initialMessage : undefined;
       const customThemeCssUpdate =
@@ -197,6 +207,8 @@ export function createRemoteAccessManagementRouter(
       const config = await remoteAccessService.updateChatSettings(agentId, {
         preferences: hasPreferences ? preferenceUpdates : undefined,
         requireApiKey: requireApiKeyUpdate,
+        authMode: authModeUpdate,
+        allowedEmailPatterns: allowedEmailPatternsUpdate,
         initialMessage: initialMessageUpdate,
         customThemeCss: customThemeCssUpdate,
       });

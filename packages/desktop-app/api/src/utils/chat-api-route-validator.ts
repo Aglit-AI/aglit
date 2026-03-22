@@ -12,13 +12,18 @@
  * - Base (Desktop): Core chat routes
  * - User Remote: Base + user-only routes (OAuth + 2FA)
  * - Public: Subset of base routes (API key)
+ * - Workspace: Scoped package-resource routes for remote workspace surfaces
  */
 
 import { createRequire } from 'module';
 import path from 'path';
 
 import type { Application, Router, Request, Response, NextFunction } from 'express';
-import { USER_ROUTES, PUBLIC_ROUTES } from '@aglit-ai/types/generated/chat-api-types';
+import {
+  USER_ROUTES,
+  PUBLIC_ROUTES,
+  WORKSPACE_ROUTES,
+} from '@aglit-ai/types/generated/chat-api-types';
 
 const ROUTE_MODULE_ID = '@aglit-ai/types/generated/chat-api-types';
 const shouldReloadRoutes =
@@ -28,6 +33,7 @@ const requireRoutes = createRequire(path.join(process.cwd(), 'package.json'));
 type RouteModule = {
   USER_ROUTES: RouteInfo[];
   PUBLIC_ROUTES: RouteInfo[];
+  WORKSPACE_ROUTES: RouteInfo[];
 };
 
 function loadRoutes(context: Context): RouteInfo[] {
@@ -38,7 +44,12 @@ function loadRoutes(context: Context): RouteInfo[] {
         delete requireRoutes.cache[resolved];
       }
       const mod = requireRoutes(ROUTE_MODULE_ID) as RouteModule;
-      const routes = context === 'user' ? mod.USER_ROUTES : mod.PUBLIC_ROUTES;
+      const routes =
+        context === 'user'
+          ? mod.USER_ROUTES
+          : context === 'public'
+            ? mod.PUBLIC_ROUTES
+            : mod.WORKSPACE_ROUTES;
       if (Array.isArray(routes) && routes.length > 0) {
         return routes;
       }
@@ -47,7 +58,7 @@ function loadRoutes(context: Context): RouteInfo[] {
     }
   }
 
-  return context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;
+  return context === 'user' ? USER_ROUTES : context === 'public' ? PUBLIC_ROUTES : WORKSPACE_ROUTES;
 }
 
 interface RouteInfo {
@@ -55,7 +66,27 @@ interface RouteInfo {
   path: string;
 }
 
-type Context = 'user' | 'public';
+type Context = 'user' | 'public' | 'workspace';
+
+const getContextDisplayName = (context: Context): string => {
+  if (context === 'user') {
+    return 'User Remote';
+  }
+  if (context === 'public') {
+    return 'Public';
+  }
+  return 'Workspace';
+};
+
+const getSchemaNameForContext = (context: Context): string => {
+  if (context === 'user') {
+    return 'remote-user-api.openapi.yaml';
+  }
+  if (context === 'public') {
+    return 'remote-public-api.openapi.yaml';
+  }
+  return 'remote-workspace-api.openapi.yaml';
+};
 
 /**
  * Extract routes from an Express app or router.
@@ -164,9 +195,8 @@ export function validateChatApiRoutes(router: Router, context: Context, routePre
   }
 
   if (undocumentedRoutes.length > 0) {
-    const contextName = context === 'user' ? 'User Remote' : 'Public';
-    const schemaName =
-      context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
+    const contextName = getContextDisplayName(context);
+    const schemaName = getSchemaNameForContext(context);
     throw new Error(
       `\n` +
         `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
@@ -223,9 +253,8 @@ export function validateAppRoutes(app: Application, routePrefix: string, context
   }
 
   if (undocumentedRoutes.length > 0) {
-    const contextName = context === 'user' ? 'User Remote' : 'Public';
-    const schemaName =
-      context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
+    const contextName = getContextDisplayName(context);
+    const schemaName = getSchemaNameForContext(context);
     throw new Error(
       `\n` +
         `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
@@ -288,8 +317,10 @@ function extractRoutesFromApp(app: Application): RouteInfo[] {
 // Cache the allowed routes per context for runtime validation
 let cachedUserRoutes: Set<string> | null = null;
 let cachedPublicRoutes: Set<string> | null = null;
+let cachedWorkspaceRoutes: Set<string> | null = null;
 let cachedUserPatterns: string[] | null = null;
 let cachedPublicPatterns: string[] | null = null;
+let cachedWorkspacePatterns: string[] | null = null;
 let lastCacheRefreshAt = 0;
 const DEV_CACHE_REFRESH_INTERVAL_MS = 1000;
 
@@ -300,25 +331,31 @@ const DEV_CACHE_REFRESH_INTERVAL_MS = 1000;
 export function initializeRouteCache(): void {
   const previousUserSize = cachedUserRoutes?.size ?? null;
   const previousPublicSize = cachedPublicRoutes?.size ?? null;
+  const previousWorkspaceSize = cachedWorkspaceRoutes?.size ?? null;
 
   cachedUserRoutes = getAllowedRoutes('user');
   cachedPublicRoutes = getAllowedRoutes('public');
+  cachedWorkspaceRoutes = getAllowedRoutes('workspace');
   cachedUserPatterns = getAllPathPatterns('user');
   cachedPublicPatterns = getAllPathPatterns('public');
+  cachedWorkspacePatterns = getAllPathPatterns('workspace');
   lastCacheRefreshAt = Date.now();
 
   const userCount = cachedUserRoutes.size;
   const publicCount = cachedPublicRoutes.size;
+  const workspaceCount = cachedWorkspaceRoutes.size;
   const shouldLog =
     previousUserSize === null ||
     previousPublicSize === null ||
+    previousWorkspaceSize === null ||
     previousUserSize !== userCount ||
-    previousPublicSize !== publicCount;
+    previousPublicSize !== publicCount ||
+    previousWorkspaceSize !== workspaceCount;
 
   if (shouldLog) {
     console.log(
       `\u2705 [ChatApiRouteValidator] Route cache initialized: ` +
-        `${userCount} user routes, ${publicCount} public routes`
+        `${userCount} user routes, ${publicCount} public routes, ${workspaceCount} workspace routes`
     );
   }
 }
@@ -388,9 +425,39 @@ function isRouteAllowed(method: string, path: string, context: Context): boolean
   if (context === 'public' && method.toUpperCase() === 'GET' && path === '/chats') {
     return true;
   }
+  // Temporary compatibility shim: public WebRTC session cleanup route can lag
+  // generated OpenAPI route metadata during local HMR.
+  if (
+    context === 'public' &&
+    method.toUpperCase() === 'DELETE' &&
+    /^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/[^/]+$/.test(path)
+  ) {
+    return true;
+  }
 
-  const routes = context === 'user' ? cachedUserRoutes : cachedPublicRoutes;
-  const patterns = context === 'user' ? cachedUserPatterns : cachedPublicPatterns;
+  // Temporary compatibility shim: package resource media/icon routes are mounted
+  // in remote routers but can lag OpenAPI route generation during HMR.
+  if (
+    method.toUpperCase() === 'GET' &&
+    /^\/system\/package-resources\/references\/[^/]+\/(?:icon|assets\/.+|widgets\/[^/]+\/icon|widgets\/[^/]+\/media\/[^/]+)$/.test(
+      path
+    )
+  ) {
+    return true;
+  }
+
+  const routes =
+    context === 'user'
+      ? cachedUserRoutes
+      : context === 'public'
+        ? cachedPublicRoutes
+        : cachedWorkspaceRoutes;
+  const patterns =
+    context === 'user'
+      ? cachedUserPatterns
+      : context === 'public'
+        ? cachedPublicPatterns
+        : cachedWorkspacePatterns;
 
   if (!routes || !patterns) {
     console.warn('\u26A0\uFE0F [ChatApiRouteValidator] Route cache not initialized');
@@ -412,12 +479,25 @@ function isRouteAllowed(method: string, path: string, context: Context): boolean
  * Rejects requests to routes not documented in the Chat API schema.
  */
 export function createRouteValidationMiddleware(
-  context: Context
+  context: Context,
+  options?: {
+    onlyPathPrefixes?: readonly string[];
+    skipPathPrefixes?: readonly string[];
+  }
 ): (req: Request, res: Response, next: NextFunction) => void {
   // Ensure cache is initialized
-  if (!cachedUserRoutes || !cachedPublicRoutes) {
+  if (!cachedUserRoutes || !cachedPublicRoutes || !cachedWorkspaceRoutes) {
     initializeRouteCache();
   }
+
+  const onlyPathPrefixes =
+    options?.onlyPathPrefixes?.filter(
+      (value): value is string => typeof value === 'string' && value.length > 0
+    ) ?? [];
+  const skipPathPrefixes =
+    options?.skipPathPrefixes?.filter(
+      (value): value is string => typeof value === 'string' && value.length > 0
+    ) ?? [];
 
   return (req: Request, res: Response, next: NextFunction) => {
     maybeRefreshRouteCache();
@@ -425,13 +505,20 @@ export function createRouteValidationMiddleware(
     const method = req.method;
     const path = req.path;
 
+    if (onlyPathPrefixes.length > 0 && !onlyPathPrefixes.some(prefix => path.startsWith(prefix))) {
+      return next();
+    }
+    if (skipPathPrefixes.length > 0 && skipPathPrefixes.some(prefix => path.startsWith(prefix))) {
+      return next();
+    }
+
     // Skip common utility endpoints
     if (method === 'OPTIONS' || method === 'HEAD' || path === '/health' || path === '/ping') {
       return next();
     }
 
     if (!isRouteAllowed(method, path, context)) {
-      const contextName = context === 'user' ? 'User Remote' : 'Public';
+      const contextName = getContextDisplayName(context);
       console.warn(
         `\uD83D\uDEAB [ChatApiRouteValidator] Blocked undocumented route: ${method} ${path} (${contextName})`
       );
@@ -451,7 +538,12 @@ export function createRouteValidationMiddleware(
  * Useful for debugging and documentation.
  */
 export function getDocumentedRoutes(context: Context): string[] {
-  const routes = context === 'user' ? cachedUserRoutes : cachedPublicRoutes;
+  const routes =
+    context === 'user'
+      ? cachedUserRoutes
+      : context === 'public'
+        ? cachedPublicRoutes
+        : cachedWorkspaceRoutes;
   if (!routes) {
     initializeRouteCache();
     return getDocumentedRoutes(context);

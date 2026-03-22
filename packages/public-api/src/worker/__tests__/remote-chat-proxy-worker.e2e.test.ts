@@ -30,6 +30,13 @@ const mockAuthService = {
   getCsrfCookieName: jest.fn(() => 'aglit_csrf_token'),
   getSecureCookieOptions: jest.fn(() => 'Path=/; HttpOnly; SameSite=Strict; Secure'),
   getCsrfCookieOptions: jest.fn(() => 'Path=/; SameSite=Strict; Secure'),
+  extractSessionFromCookie: jest.fn((cookieHeader?: string | null) => {
+    if (!cookieHeader) {
+      return null;
+    }
+    const match = cookieHeader.match(/aglit_session_id=([^;]+)/);
+    return match?.[1] ?? null;
+  }),
   validateSession: jest.fn(async () => authState.session),
   validateCsrfToken: jest.fn(() => authState.csrfValid),
   storeSessionTokens: jest.fn(async () => undefined),
@@ -308,6 +315,224 @@ describe('Remote chat proxy session sync security', () => {
           'X-Aglit-Authorization': 'Bearer evil-token',
           Cookie:
             'evil=1; aglit_session_id=session-123; aglit_access_token=access-cookie; aglit_remote_session=remote-session; other=2',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    fetchSpy.mockRestore();
+  });
+
+  it('applies spoofEmail query for @aglit.ai actors when proxying remote user API requests', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:aglit_emp_1',
+      JSON.stringify({
+        id: 'aglit_emp_1',
+        userId: 'public-aglit-1',
+        email: 'allen@aglit.ai',
+        firstName: 'Allen',
+        lastName: 'Aglit',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'aglit_emp_1');
+    await env.USER_TUNNELS.put(
+      'aglit_emp_1',
+      JSON.stringify({
+        userId: 'aglit_emp_1',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+    authState.session = {
+      sessionId: 'session-emp-1',
+      userId: 'aglit_emp_1',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.endsWith('/remote-access/user/api/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const headers = request?.headers ?? new Headers();
+      expect(headers.get('x-aglit-user-email')).toBe('allen@aglit.ai');
+      expect(headers.get('x-aglit-user-id')).toBe('aglit_emp_1');
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active?agentId=agent-1&spoofEmail=allen@aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Cookie: 'aglit_session_id=session-emp-1',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    fetchSpy.mockRestore();
+  });
+
+  it('ignores spoofEmail query for non-@aglit.ai actors', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:user_1',
+      JSON.stringify({
+        id: 'user_1',
+        userId: 'public-user-1',
+        email: 'user@example.com',
+        firstName: 'User',
+        lastName: 'One',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'user_1');
+    await env.USER_TUNNELS.put(
+      'user_1',
+      JSON.stringify({
+        userId: 'user_1',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+    authState.session = {
+      sessionId: 'session-user-1',
+      userId: 'user_1',
+      email: 'user@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.endsWith('/remote-access/user/api/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const headers = request?.headers ?? new Headers();
+      expect(headers.get('x-aglit-user-email')).toBe('user@example.com');
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active?agentId=agent-1&spoofEmail=allen@aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Cookie: 'aglit_session_id=session-user-1',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    fetchSpy.mockRestore();
+  });
+
+  it('applies spoofEmail from referer query for @aglit.ai actors', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:aglit_emp_2',
+      JSON.stringify({
+        id: 'aglit_emp_2',
+        userId: 'public-aglit-2',
+        email: 'demo@aglit.ai',
+        firstName: 'Demo',
+        lastName: 'Aglit',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('demo@aglit.ai', 'aglit_emp_2');
+    await env.USER_TUNNELS.put(
+      'aglit_emp_2',
+      JSON.stringify({
+        userId: 'aglit_emp_2',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+    authState.session = {
+      sessionId: 'session-emp-2',
+      userId: 'aglit_emp_2',
+      email: 'demo@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.endsWith('/remote-access/user/api/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const headers = request?.headers ?? new Headers();
+      expect(headers.get('x-aglit-user-email')).toBe('allen@aglit.ai');
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active?agentId=agent-1',
+      {
+        method: 'GET',
+        headers: {
+          Cookie: 'aglit_session_id=session-emp-2',
+          Referer: 'https://app.aglit.ai/remote-access/user?spoofEmail=allen@aglit.ai',
           Accept: 'application/json',
         },
       },

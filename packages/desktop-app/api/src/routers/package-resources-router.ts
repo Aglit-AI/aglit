@@ -48,6 +48,14 @@ const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'desktopAppProfiles',
 ];
 
+const COMPANY_NAME_OVERRIDES_BY_ID: Record<string, string> = {
+  'meridian.ai': 'Meridian AI',
+};
+
+const PRIMARY_ASSISTANT_NAME_OVERRIDES_BY_SLUG: Record<string, string> = {
+  'handshake-aglit': 'Handy',
+};
+
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
 type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
@@ -3606,6 +3614,34 @@ function normalizePathForComparison(value: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+function resolveCanonicalCompanyName(
+  companyId: string | undefined,
+  companyName: string | undefined
+): string | undefined {
+  const normalizedCompanyId = toOptionalTrimmedString(companyId)?.toLowerCase();
+  if (normalizedCompanyId) {
+    const overrideName = COMPANY_NAME_OVERRIDES_BY_ID[normalizedCompanyId];
+    if (overrideName) {
+      return overrideName;
+    }
+  }
+  return toOptionalTrimmedString(companyName);
+}
+
+function resolveCanonicalPrimaryAssistantName(
+  slug: string | undefined,
+  primaryAssistantName: string | undefined
+): string | undefined {
+  const normalizedSlug = toOptionalTrimmedString(slug)?.toLowerCase();
+  if (normalizedSlug) {
+    const overrideName = PRIMARY_ASSISTANT_NAME_OVERRIDES_BY_SLUG[normalizedSlug];
+    if (overrideName) {
+      return overrideName;
+    }
+  }
+  return toOptionalTrimmedString(primaryAssistantName);
+}
+
 function parseReferenceRecency(record: PackageReferenceRecord): number {
   return Date.parse(record.lastCheckedAt || record.lastSyncedAt || '') || 0;
 }
@@ -3690,7 +3726,10 @@ async function listReferences(
         scopeType,
         scopeId: firstNonEmptyString(record.scopeId, defaultScopeId),
         companyId: context.manifest.companyId,
-        companyName: context.manifest.companyName,
+        companyName: resolveCanonicalCompanyName(
+          context.manifest.companyId,
+          context.manifest.companyName
+        ),
         organizationId: firstNonEmptyString(
           context.manifest.organizationId,
           record.organizationId,
@@ -3711,9 +3750,9 @@ async function listReferences(
           context.manifest.primaryAssistantAgentId,
           record.primaryAssistantAgentId
         ),
-        primaryAssistantName: firstNonEmptyString(
-          context.manifest.primaryAssistantName,
-          record.primaryAssistantName
+        primaryAssistantName: resolveCanonicalPrimaryAssistantName(
+          context.manifest.slug,
+          firstNonEmptyString(context.manifest.primaryAssistantName, record.primaryAssistantName)
         ),
         primaryAssistantShortDescription: firstNonEmptyString(
           context.manifest.primaryAssistantShortDescription,
@@ -3756,15 +3795,21 @@ async function listReferences(
       organizationId,
       teamId,
       resourceSelection: normalizeReferenceResourceSelection(record.resourceSelection),
-      companyName: firstNonEmptyString(
-        record.companyName,
-        companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
+      companyName: resolveCanonicalCompanyName(
+        companyId,
+        firstNonEmptyString(
+          record.companyName,
+          companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
+        )
       ),
       organizationName: firstNonEmptyString(record.organizationName),
       teamName: firstNonEmptyString(record.teamName),
       companyLogoUrl: firstNonEmptyString(record.companyLogoUrl),
       primaryAssistantAgentId: firstNonEmptyString(record.primaryAssistantAgentId),
-      primaryAssistantName: firstNonEmptyString(record.primaryAssistantName),
+      primaryAssistantName: resolveCanonicalPrimaryAssistantName(
+        record.slug,
+        firstNonEmptyString(record.primaryAssistantName)
+      ),
       primaryAssistantShortDescription: firstNonEmptyString(
         record.primaryAssistantShortDescription
       ),
@@ -4068,7 +4113,10 @@ async function buildReferenceRecordFromContext(
     companyId: firstNonEmptyString(context.manifest.companyId, existingCompanyId),
     organizationId: firstNonEmptyString(context.manifest.organizationId, existingOrganizationId),
     teamId: firstNonEmptyString(context.manifest.teamId, existingTeamId),
-    companyName: firstNonEmptyString(context.manifest.companyName, existing?.companyName),
+    companyName: resolveCanonicalCompanyName(
+      context.manifest.companyId,
+      firstNonEmptyString(context.manifest.companyName, existing?.companyName)
+    ),
     organizationName: firstNonEmptyString(
       context.manifest.organizationName,
       existing?.organizationName
@@ -4079,9 +4127,9 @@ async function buildReferenceRecordFromContext(
       context.manifest.primaryAssistantAgentId,
       existing?.primaryAssistantAgentId
     ),
-    primaryAssistantName: firstNonEmptyString(
-      context.manifest.primaryAssistantName,
-      existing?.primaryAssistantName
+    primaryAssistantName: resolveCanonicalPrimaryAssistantName(
+      context.manifest.slug,
+      firstNonEmptyString(context.manifest.primaryAssistantName, existing?.primaryAssistantName)
     ),
     primaryAssistantShortDescription: firstNonEmptyString(
       context.manifest.primaryAssistantShortDescription,
@@ -4194,7 +4242,10 @@ async function refreshReference(
       companyId: firstNonEmptyString(context.manifest.companyId, record.companyId),
       organizationId: firstNonEmptyString(context.manifest.organizationId, record.organizationId),
       teamId: firstNonEmptyString(context.manifest.teamId, record.teamId),
-      companyName: firstNonEmptyString(context.manifest.companyName, record.companyName),
+      companyName: resolveCanonicalCompanyName(
+        context.manifest.companyId,
+        firstNonEmptyString(context.manifest.companyName, record.companyName)
+      ),
       organizationName: firstNonEmptyString(
         context.manifest.organizationName,
         record.organizationName
@@ -4205,9 +4256,9 @@ async function refreshReference(
         context.manifest.primaryAssistantAgentId,
         record.primaryAssistantAgentId
       ),
-      primaryAssistantName: firstNonEmptyString(
-        context.manifest.primaryAssistantName,
-        record.primaryAssistantName
+      primaryAssistantName: resolveCanonicalPrimaryAssistantName(
+        context.manifest.slug,
+        firstNonEmptyString(context.manifest.primaryAssistantName, record.primaryAssistantName)
       ),
       primaryAssistantShortDescription: firstNonEmptyString(
         context.manifest.primaryAssistantShortDescription,
@@ -4444,9 +4495,12 @@ async function buildServerReferenceRecord(
       resolvedContext?.manifest.primaryAssistantAgentId,
       existing?.primaryAssistantAgentId
     ),
-    primaryAssistantName: firstNonEmptyString(
-      resolvedContext?.manifest.primaryAssistantName,
-      existing?.primaryAssistantName
+    primaryAssistantName: resolveCanonicalPrimaryAssistantName(
+      slug,
+      firstNonEmptyString(
+        resolvedContext?.manifest.primaryAssistantName,
+        existing?.primaryAssistantName
+      )
     ),
     primaryAssistantShortDescription: firstNonEmptyString(
       resolvedContext?.manifest.primaryAssistantShortDescription,
@@ -5031,14 +5085,20 @@ async function publishReferenceToServer(
     ...(companyId ? { companyId } : {}),
     ...(organizationId ? { organizationId } : {}),
     ...(teamId ? { teamId } : {}),
-    ...(firstNonEmptyString(
-      toOptionalTrimmedString(payload?.companyName),
-      toOptionalTrimmedString(reference.companyName)
+    ...(resolveCanonicalCompanyName(
+      companyId,
+      firstNonEmptyString(
+        toOptionalTrimmedString(payload?.companyName),
+        toOptionalTrimmedString(reference.companyName)
+      )
     )
       ? {
-          companyName: firstNonEmptyString(
-            toOptionalTrimmedString(payload?.companyName),
-            toOptionalTrimmedString(reference.companyName)
+          companyName: resolveCanonicalCompanyName(
+            companyId,
+            firstNonEmptyString(
+              toOptionalTrimmedString(payload?.companyName),
+              toOptionalTrimmedString(reference.companyName)
+            )
           ),
         }
       : {}),
@@ -5208,9 +5268,9 @@ async function publishReferenceToServer(
       companyId: firstNonEmptyString(companyId, reference.companyId),
       organizationId: firstNonEmptyString(organizationId, reference.organizationId),
       teamId: firstNonEmptyString(teamId, reference.teamId),
-      companyName: firstNonEmptyString(
-        toOptionalTrimmedString(payload?.companyName),
-        reference.companyName
+      companyName: resolveCanonicalCompanyName(
+        firstNonEmptyString(companyId, reference.companyId),
+        firstNonEmptyString(toOptionalTrimmedString(payload?.companyName), reference.companyName)
       ),
       organizationName: firstNonEmptyString(
         toOptionalTrimmedString(payload?.organizationName),
@@ -5471,7 +5531,7 @@ export function createPackageResourcesRouter(
 
         const hasScopedAdminRole = hasAdminRole(scopedRoles);
         const hasTeamAdminRole = scopedRoles.some(role => role.role === 'team_admin');
-        const canAccessAglitsPage = isAglitEmployee || hasScopedAdminRole;
+        const canAccessWorkspacePage = isAglitEmployee || hasScopedAdminRole;
 
         res.json({
           success: true,
@@ -5479,7 +5539,7 @@ export function createPackageResourcesRouter(
           isAglitEmployee,
           hasScopedAdminRole,
           hasTeamAdminRole,
-          canAccessAglitsPage,
+          canAccessWorkspacePage,
         });
       },
     },
@@ -5900,6 +5960,10 @@ export function createPackageResourcesRouter(
           existing?.companyName,
           effectiveCompanyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
         );
+        const normalizedEffectiveCompanyName = resolveCanonicalCompanyName(
+          effectiveCompanyId,
+          effectiveCompanyName
+        );
 
         const record = await buildReferenceRecordFromContext(context, updatePreference, existing);
         let scopedRecord: PackageReferenceRecord = {
@@ -5919,7 +5983,7 @@ export function createPackageResourcesRouter(
             existing?.teamId,
             record.teamId
           ),
-          companyName: effectiveCompanyName,
+          companyName: normalizedEffectiveCompanyName,
           organizationName: firstNonEmptyString(
             organizationName,
             context.manifest.organizationName,
@@ -6096,7 +6160,10 @@ export function createPackageResourcesRouter(
             companyId: firstNonEmptyString(companyId, record.companyId),
             organizationId: firstNonEmptyString(organizationId, record.organizationId),
             teamId: firstNonEmptyString(teamId, record.teamId),
-            companyName: firstNonEmptyString(companyName, record.companyName),
+            companyName: resolveCanonicalCompanyName(
+              firstNonEmptyString(companyId, record.companyId),
+              firstNonEmptyString(companyName, record.companyName)
+            ),
             organizationName: firstNonEmptyString(organizationName, record.organizationName),
             teamName: firstNonEmptyString(teamName, record.teamName),
             companyLogoUrl: firstNonEmptyString(companyLogoUrl, record.companyLogoUrl),
@@ -6160,7 +6227,10 @@ export function createPackageResourcesRouter(
             existing?.organizationId
           ),
           teamId: firstNonEmptyString(teamId, record.teamId, existing?.teamId),
-          companyName: firstNonEmptyString(companyName, record.companyName, existing?.companyName),
+          companyName: resolveCanonicalCompanyName(
+            firstNonEmptyString(companyId, record.companyId, existing?.companyId),
+            firstNonEmptyString(companyName, record.companyName, existing?.companyName)
+          ),
           organizationName: firstNonEmptyString(
             organizationName,
             record.organizationName,

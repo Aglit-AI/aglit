@@ -1049,6 +1049,25 @@ export class TaskTool extends BaseTool {
     });
 
     const run = await this.taskService.getTaskRunDetail(taskId, runResult.runId);
+    const runRecord =
+      run?.run && typeof run.run === 'object' && !Array.isArray(run.run)
+        ? (run.run as Record<string, unknown>)
+        : null;
+    const actionSnapshot =
+      runRecord?.actionSnapshot &&
+      typeof runRecord.actionSnapshot === 'object' &&
+      !Array.isArray(runRecord.actionSnapshot)
+        ? (runRecord.actionSnapshot as Record<string, unknown>)
+        : null;
+    const workflowContext =
+      actionSnapshot?.workflowContext &&
+      typeof actionSnapshot.workflowContext === 'object' &&
+      !Array.isArray(actionSnapshot.workflowContext)
+        ? (actionSnapshot.workflowContext as Record<string, unknown>)
+        : null;
+    const resolvedSessionId = parseOptionalNonEmptyString(
+      workflowContext?.sessionId ?? runRecord?.sessionId
+    );
 
     return this.createSuccessResult({
       success: true,
@@ -1056,6 +1075,7 @@ export class TaskTool extends BaseTool {
       taskId,
       runId: runResult.runId,
       run: run?.run,
+      ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
     });
   }
 

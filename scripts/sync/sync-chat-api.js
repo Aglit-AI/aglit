@@ -27,6 +27,7 @@ const apiSchemaPath = path.join(schemaDir, 'api.openapi.yaml');
 const baseSchemaPath = path.join(schemaDir, 'chat-api.openapi.yaml');
 const userSchemaPath = path.join(schemaDir, 'remote-user-api.openapi.yaml');
 const publicSchemaPath = path.join(schemaDir, 'remote-public-api.openapi.yaml');
+const workspaceSchemaPath = path.join(schemaDir, 'remote-workspace-api.openapi.yaml');
 
 const optional = (property, schema) => !((schema.required || []).includes(property));
 
@@ -57,6 +58,7 @@ const resolveRef = (ref, schemas, allSpecs) => {
     if (specName === 'chat-api') targetSpec = allSpecs.base;
     else if (specName === 'remote-user-api') targetSpec = allSpecs.user;
     else if (specName === 'remote-public-api') targetSpec = allSpecs.public;
+    else if (specName === 'remote-workspace-api') targetSpec = allSpecs.workspace;
     else if (specName === 'api') targetSpec = allSpecs.api;
 
     if (!targetSpec) return null;
@@ -376,7 +378,7 @@ const extractParams = (path) => {
   return matches.map(m => m.slice(1, -1));
 };
 
-const buildContextRoutes = (baseOps, userOps, publicOps) => {
+const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   const lines = [];
 
   lines.push('');
@@ -428,6 +430,15 @@ const buildContextRoutes = (baseOps, userOps, publicOps) => {
   lines.push('];');
   lines.push('');
 
+  // Workspace routes (resource-scoped subset)
+  lines.push('/** Routes available in the Remote Workspace API */');
+  lines.push('export const WORKSPACE_ROUTES: Array<{ method: string; path: string }> = [');
+  for (const op of workspaceOps) {
+    lines.push(`  { method: '${op.method}', path: '${op.path}' },`);
+  }
+  lines.push('];');
+  lines.push('');
+
   // Build route definitions with full path info
   lines.push('// =============================================================================');
   lines.push('// Route Definitions (with full path info)');
@@ -440,7 +451,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps) => {
 
   // Combine all unique operations
   const uniqueOps = new Map();
-  for (const op of [...baseOps, ...userOps, ...publicOps]) {
+  for (const op of [...baseOps, ...userOps, ...publicOps, ...workspaceOps]) {
     if (!uniqueOps.has(op.operationId)) {
       uniqueOps.set(op.operationId, op);
     }
@@ -581,7 +592,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps) => {
   lines.push(' * Get all routes available for a given context.');
   lines.push(' */');
   lines.push('export function getRoutesForContext(');
-  lines.push('  context: \'base\' | RemoteAccessContext');
+  lines.push("  context: 'base' | RemoteAccessContext | 'workspace'");
   lines.push('): Array<{ operationId: ChatApiEndpointType; method: string; path: string }> {');
   lines.push('  if (context === \'base\') {');
   lines.push('    return BASE_ROUTES.map(r => {');
@@ -592,7 +603,9 @@ const buildContextRoutes = (baseOps, userOps, publicOps) => {
   lines.push('    }).filter((r): r is NonNullable<typeof r> => r !== null);');
   lines.push('  }');
   lines.push('');
-  lines.push('  const routes = context === \'user\' ? USER_ROUTES : PUBLIC_ROUTES;');
+  lines.push(
+    "  const routes = context === 'workspace' ? WORKSPACE_ROUTES : context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;"
+  );
   lines.push('  return routes.map(r => {');
   lines.push('    const op = Object.entries(CHAT_API_ROUTE_DEFS).find(');
   lines.push('      ([_, def]) => def.method === r.method && def.openApiPath === r.path');
@@ -625,8 +638,17 @@ const main = () => {
   const publicSpec = fs.existsSync(publicSchemaPath)
     ? yaml.parse(fs.readFileSync(publicSchemaPath, 'utf-8'))
     : null;
+  const workspaceSpec = fs.existsSync(workspaceSchemaPath)
+    ? yaml.parse(fs.readFileSync(workspaceSchemaPath, 'utf-8'))
+    : null;
 
-  const allSpecs = { base: baseSpec, user: userSpec, public: publicSpec, api: apiSpec };
+  const allSpecs = {
+    base: baseSpec,
+    user: userSpec,
+    public: publicSpec,
+    workspace: workspaceSpec,
+    api: apiSpec,
+  };
 
   // Merge schemas from all specs (base takes precedence)
   const schemas = {
@@ -648,14 +670,24 @@ const main = () => {
       }
     }
   }
+  if (workspaceSpec?.components?.schemas) {
+    for (const [name, schema] of Object.entries(workspaceSpec.components.schemas)) {
+      if (!schema.$ref) {
+        schemas[name] = schema;
+      }
+    }
+  }
 
   // Extract operations from each context
   const baseOps = extractOperations(baseSpec.paths || {}, allSpecs, 'base');
   const userOps = userSpec ? extractOperations(userSpec.paths || {}, allSpecs, 'user') : [];
   const publicOps = publicSpec ? extractOperations(publicSpec.paths || {}, allSpecs, 'public') : [];
+  const workspaceOps = workspaceSpec
+    ? extractOperations(workspaceSpec.paths || {}, allSpecs, 'workspace')
+    : [];
 
   // Combine all operations
-  const allOperations = [...baseOps, ...userOps, ...publicOps];
+  const allOperations = [...baseOps, ...userOps, ...publicOps, ...workspaceOps];
 
   const output = [];
 
@@ -665,6 +697,7 @@ const main = () => {
   output.push('//   - packages/types/schema/chat-api.openapi.yaml (base)');
   output.push('//   - packages/types/schema/remote-user-api.openapi.yaml (user)');
   output.push('//   - packages/types/schema/remote-public-api.openapi.yaml (public)');
+  output.push('//   - packages/types/schema/remote-workspace-api.openapi.yaml (workspace)');
   output.push('// Run: node scripts/sync/sync-chat-api.js');
   output.push('// =============================================================================');
   output.push('');
@@ -711,7 +744,7 @@ const main = () => {
   output.push(buildEndpointEnum(allOperations));
 
   // Generate context-specific route lists
-  output.push(buildContextRoutes(baseOps, userOps, publicOps));
+  output.push(buildContextRoutes(baseOps, userOps, publicOps, workspaceOps));
 
   // Write output
   const outputDir = path.dirname(typeOutputPath);
@@ -725,6 +758,7 @@ const main = () => {
   console.log(`[sync-chat-api] Base operations: ${baseOps.length}`);
   console.log(`[sync-chat-api] User operations: ${userOps.length}`);
   console.log(`[sync-chat-api] Public operations: ${publicOps.length}`);
+  console.log(`[sync-chat-api] Workspace operations: ${workspaceOps.length}`);
 };
 
 main();

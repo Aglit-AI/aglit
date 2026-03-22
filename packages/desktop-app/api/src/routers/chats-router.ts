@@ -1170,7 +1170,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
       return res.status(400).json({ error: 'agentId is required' });
     }
-    const { provider, model, context, userInitiated, focus, autoApproveTools } = req.body ?? {};
+    const { provider, model, context, userInitiated, focus, autoApproveTools, remoteAuth } =
+      req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const normalizedAgentId = agentId.trim();
     const result = await initializeAgentSession(
@@ -1181,6 +1182,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         context,
         userInitiated,
         autoApproveTools,
+        remoteAuth,
       },
       {
         agentManagementService,

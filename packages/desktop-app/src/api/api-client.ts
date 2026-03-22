@@ -2,6 +2,7 @@ import {
   getApiUrl,
   getPublicChatApiKey,
   getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -16,6 +17,9 @@ import {
 } from '../utils/requestEncryption';
 import {
   decryptBody as decryptSymmetricBody,
+  encryptBody as encryptSymmetricBody,
+  getSigningHeaders as getSymmetricSigningHeaders,
+  hasCryptoKey,
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../utils/symmetricCrypto';
 
@@ -191,6 +195,18 @@ class ApiClient {
     );
   }
 
+  private extractChatSessionIdFromPath(path: string): string | null {
+    const match = path.match(/\/chats\/([^/?#]+)/i);
+    if (!match || typeof match[1] !== 'string') {
+      return null;
+    }
+    try {
+      return decodeURIComponent(match[1]).trim() || null;
+    } catch {
+      return match[1].trim() || null;
+    }
+  }
+
   private isElectron(): boolean {
     return !!(window.electronAPI && typeof window.electronAPI === 'object');
   }
@@ -349,7 +365,11 @@ class ApiClient {
         }
       }
 
-      const isUserRemoteChat = isRemoteUserChat();
+      const isPublicRemotePath =
+        typeof window !== 'undefined' &&
+        (window.location.pathname === '/remote-access/public' ||
+          window.location.pathname.startsWith('/remote-access/public/'));
+      const isUserRemoteChat = !isPublicRemotePath && isRemoteUserChat();
       if (isUserRemoteChat) {
         const clientInstanceId = getRemoteSessionClientId();
         if (clientInstanceId && !this.hasHeader(headers, 'x-aglit-client-instance')) {
@@ -358,16 +378,24 @@ class ApiClient {
       }
 
       const isPublicChatMode =
-        typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
+        typeof window !== 'undefined' &&
+        ((window as any).__CHAT_MODE__ === 'public' || isPublicRemotePath);
       const publicChatApiKey = getPublicChatApiKey();
       const publicChatSessionId = getPublicChatAuthSessionId();
+      const hasPublicSymmetricKey =
+        isPublicChatMode && publicChatSessionId ? await hasCryptoKey(publicChatSessionId) : false;
       const normalizedResolvedPath = resolvedPath.startsWith('/')
         ? resolvedPath
         : `/${resolvedPath}`;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
         normalizedResolvedPath === '/remote-access/public/api/chats/auth';
-      const shouldAttachKeyHeader = !publicChatSessionId || isPublicAuthPath;
+      const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
+      const ownerTokenForSession = chatSessionId
+        ? getPublicChatSessionOwnerToken(chatSessionId)
+        : null;
+      const shouldAttachKeyHeader =
+        !hasPublicSymmetricKey || isPublicAuthPath || !ownerTokenForSession;
       if (
         isPublicChatMode &&
         publicChatApiKey &&
@@ -377,13 +405,17 @@ class ApiClient {
       ) {
         headers['x-api-key'] = publicChatApiKey;
       }
+      if (isPublicChatMode) {
+        if (chatSessionId && !this.hasHeader(headers, 'x-aglit-session-owner')) {
+          if (ownerTokenForSession) {
+            headers['x-aglit-session-owner'] = ownerTokenForSession;
+          }
+        }
+      }
       let body: BodyInit | undefined;
 
       // Add request signing headers for ALL requests in remote session mode (2FA)
       // This protects both read (GET) and write (POST/PUT/DELETE) operations
-      const shouldSignRemoteRequests = isUserRemoteChat && !request.isFormData;
-      const shouldEncryptRemoteRequests = isUserRemoteChat && !request.isFormData;
-
       // For requests in remote session mode, we need to ensure body consistency:
       // - Sign {} for empty bodies on mutating requests
       // - Send {} as actual body so server receives what was signed
@@ -391,6 +423,17 @@ class ApiClient {
       // and the server must verify JSON.stringify(req.body) + nonce matches the signature
       const isMutatingRequest =
         request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
+      const shouldSignRemoteRequests =
+        !request.isFormData &&
+        (isUserRemoteChat ||
+          (isPublicChatMode &&
+            Boolean(publicChatSessionId) &&
+            hasPublicSymmetricKey &&
+            isMutatingRequest));
+      const shouldEncryptRemoteRequests =
+        !request.isFormData &&
+        (isUserRemoteChat ||
+          (isPublicChatMode && Boolean(publicChatSessionId) && hasPublicSymmetricKey));
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&
@@ -400,7 +443,11 @@ class ApiClient {
 
       if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
-          payloadToSend = await encryptPayload(payloadToSend);
+          if (isPublicChatMode && publicChatSessionId && hasPublicSymmetricKey) {
+            payloadToSend = await encryptSymmetricBody(publicChatSessionId, payloadToSend);
+          } else {
+            payloadToSend = await encryptPayload(payloadToSend);
+          }
         } catch (encryptionError) {
           console.warn('[API] Failed to encrypt request payload:', encryptionError);
           throw encryptionError;
@@ -439,13 +486,16 @@ class ApiClient {
               : canonicalBody !== undefined
                 ? canonicalBody
                 : {};
-          const signingHeaders = await getSigningHeaders(signingTarget ?? {});
+          const signingHeaders =
+            isPublicChatMode && publicChatSessionId && hasPublicSymmetricKey
+              ? await getSymmetricSigningHeaders(publicChatSessionId, signingTarget ?? {})
+              : await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
           } else {
             console.warn(
-              `[API] No signing key found for device (user-remote request: ${request.method} ${resolvedPath})`
+              `[API] No signing key found for request (${request.method} ${resolvedPath})`
             );
           }
         } catch (signingError) {

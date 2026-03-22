@@ -126,6 +126,50 @@ type AuthenticatedUser = {
   accessToken?: string;
 };
 
+const SPOOF_EMAIL_QUERY_PARAM = 'spoofEmail';
+const SPOOF_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const isAglitEmployeeEmail = (email: string): boolean =>
+  email.trim().toLowerCase().endsWith('@aglit.ai');
+
+const normalizeSpoofEmail = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized || !SPOOF_EMAIL_RE.test(normalized)) {
+    return null;
+  }
+  return normalized;
+};
+
+const extractSpoofEmailFromReferer = (refererHeader: string | null): string | null => {
+  if (!refererHeader || refererHeader.trim().length === 0) {
+    return null;
+  }
+  try {
+    const refererUrl = new URL(refererHeader);
+    return normalizeSpoofEmail(refererUrl.searchParams.get(SPOOF_EMAIL_QUERY_PARAM));
+  } catch {
+    return null;
+  }
+};
+
+const resolveSpoofEmailForRequest = (
+  c: HonoRequestContext,
+  authenticatedUser: AuthenticatedUser
+): string | null => {
+  if (!isAglitEmployeeEmail(authenticatedUser.email)) {
+    return null;
+  }
+  const requestUrl = new URL(c.req.url);
+  const fromQuery = normalizeSpoofEmail(requestUrl.searchParams.get(SPOOF_EMAIL_QUERY_PARAM));
+  if (fromQuery) {
+    return fromQuery;
+  }
+  return extractSpoofEmailFromReferer(c.req.header('referer') ?? c.req.header('Referer') ?? null);
+};
+
 interface RemoteChatEnv {
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
@@ -2849,6 +2893,21 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   }
 
+  const spoofEmail = resolveSpoofEmailForRequest(c, authenticatedUser);
+  const proxiedAuthenticatedUser: AuthenticatedUser = spoofEmail
+    ? { ...authenticatedUser, email: spoofEmail }
+    : authenticatedUser;
+  const forwardedSearchParams = new URLSearchParams(url.searchParams);
+  forwardedSearchParams.delete(SPOOF_EMAIL_QUERY_PARAM);
+  const forwardedSearchSuffix = forwardedSearchParams.toString();
+  const forwardedSearch = forwardedSearchSuffix ? `?${forwardedSearchSuffix}` : '';
+
+  infoLog('[RemoteChatProxy] Identity context', {
+    actorEmail: authenticatedUser.email,
+    spoofEmail: spoofEmail ?? null,
+    forwardedEmail: proxiedAuthenticatedUser.email,
+  });
+
   const userService = c.get('userService') as UserInformationService;
   let user = await userService.getUserByEmail(authenticatedUser.email);
   if (!user) {
@@ -3106,7 +3165,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const target = new URL(base);
       // Preserve all query params except deviceId (handled by proxy routing).
       for (const [key, value] of url.searchParams.entries()) {
-        if (key === 'deviceId') {
+        if (key === 'deviceId' || key === SPOOF_EMAIL_QUERY_PARAM) {
           continue;
         }
         target.searchParams.append(key, value);
@@ -3185,7 +3244,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const proxyRequest = createProxiedRequest(
           c.req.raw,
           targetUrl,
-          authenticatedUser,
+          proxiedAuthenticatedUser,
           agentId,
           authBodyBuffer,
           {
@@ -3221,7 +3280,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   infoLog('[RemoteChatProxy] Resolving agent base URL:', {
-    authenticatedUserEmail: authenticatedUser.email,
+    authenticatedUserEmail: proxiedAuthenticatedUser.email,
     authenticatedUserId: authenticatedUser.id,
     lookedUpUserId: user.id,
     agentId,
@@ -3230,7 +3289,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const agentBaseOrResponse = await resolveAgentBaseUrl(
     c,
-    authenticatedUser,
+    proxiedAuthenticatedUser,
     user,
     agentId,
     nonce,
@@ -3345,13 +3404,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     infoLog('[RemoteChatProxy]   agentBaseUrl (tunnel):', currentAgentBaseUrl);
     infoLog('[RemoteChatProxy]   agentId:', agentId);
     infoLog('[RemoteChatProxy]   authenticatedUser:', {
-      email: authenticatedUser.email,
+      email: proxiedAuthenticatedUser.email,
       id: authenticatedUser.id,
       source: authenticatedUser.source,
     });
 
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
-    const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
+    const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
     if (agentIdForDesktop && !target.searchParams.has('agentId')) {
       // Use original agentId (without device suffix) when proxying to desktop
       target.searchParams.set('agentId', agentIdForDesktop);
@@ -3401,7 +3460,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       wsHeaders.set('x-aglit-remote-session', wsRemoteSessionToken);
     }
     // Add user info for desktop validation
-    wsHeaders.set('x-aglit-user-email', authenticatedUser.email);
+    wsHeaders.set('x-aglit-user-email', proxiedAuthenticatedUser.email);
     if (authenticatedUser.id) {
       wsHeaders.set('x-aglit-user-id', authenticatedUser.id);
     }
@@ -3438,8 +3497,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         wsTarget.searchParams.set('remoteSession', wsRemoteSessionToken);
       }
       // Add user email for logging/validation
-      if (authenticatedUser.email) {
-        wsTarget.searchParams.set('userEmail', authenticatedUser.email);
+      if (proxiedAuthenticatedUser.email) {
+        wsTarget.searchParams.set('userEmail', proxiedAuthenticatedUser.email);
       }
       const wsTargetUrl = wsTarget.toString();
       infoLog('[RemoteChatProxy] Local dev WebSocket target:', urlForLog(wsTargetUrl));
@@ -3693,7 +3752,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   while (true) {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
-    const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
+    const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
     if (agentIdForDesktop && !target.searchParams.has('agentId')) {
       // Use original agentId (without device suffix) when proxying to desktop
       target.searchParams.set('agentId', agentIdForDesktop);
@@ -3708,14 +3767,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     infoLog('[RemoteChatProxy] Proxying request', {
       targetUrl: urlForLog(targetUrl),
       agentBaseUrl: currentAgentBaseUrl,
-      userEmail: authenticatedUser.email,
-      authSource: authenticatedUser.source,
+      userEmail: proxiedAuthenticatedUser.email,
+      authSource: proxiedAuthenticatedUser.source,
     });
 
     try {
       // Buffer body for retry support - ReadableStream can only be consumed once
       const buildRequest = () =>
-        createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId, bodyBuffer, {
+        createProxiedRequest(c.req.raw, targetUrl, proxiedAuthenticatedUser, agentId, bodyBuffer, {
           stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
           remoteSessionOverride: remoteSessionHeaderOverride,
         });

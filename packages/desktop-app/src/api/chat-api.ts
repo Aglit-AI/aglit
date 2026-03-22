@@ -249,6 +249,8 @@ export interface AuthCheckResponse {
   sessionId?: string;
   cryptoEnabled?: boolean;
   keyHint?: string;
+  sessionOwnerSessionId?: string;
+  sessionOwnerToken?: string;
   error?: string;
 }
 
@@ -294,7 +296,7 @@ const detectContext = (): ChatContext => {
   if (chatMode === 'public') {
     return 'public-remote';
   }
-  if (chatMode === 'user') {
+  if (chatMode === 'user' || chatMode === 'two-factor') {
     return 'user-remote';
   }
 
@@ -308,6 +310,14 @@ const detectContext = (): ChatContext => {
     (window as any).__REMOTE_CHAT_API_BASE_PATH__ || (window as any).__REMOTE_CHAT_BASE_PATH__;
 
   if (hasRemoteBase) {
+    return 'user-remote';
+  }
+
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
+    return 'public-remote';
+  }
+  if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
     return 'user-remote';
   }
 
@@ -437,7 +447,7 @@ const parseResponsePayload = async (
 
 const buildHeaders = async (
   context: ChatContext,
-  _path: string, // Reserved for path-specific header logic
+  _path: string,
   _method: string, // Reserved for method-specific header logic
   body?: any,
   options?: { sessionId?: string }
@@ -467,21 +477,55 @@ const buildHeaders = async (
 
   // Add public chat API key
   if (context === 'public-remote') {
+    const normalizedPath = (() => {
+      if (!_path) {
+        return '';
+      }
+      try {
+        if (_path.startsWith('http://') || _path.startsWith('https://')) {
+          return new URL(_path).pathname;
+        }
+      } catch {
+        // Fall through to string split normalization.
+      }
+      return _path.split('?')[0] ?? _path;
+    })();
+    const isPublicAuthPath =
+      normalizedPath === '/chats/auth' ||
+      normalizedPath.endsWith('/chats/auth') ||
+      normalizedPath === '/remote-access/public/api/chats/auth';
+    const sessionIdFromPath = (() => {
+      if (!_path) {
+        return null;
+      }
+      try {
+        const query =
+          _path.startsWith('http://') || _path.startsWith('https://')
+            ? new URL(_path).searchParams
+            : new URLSearchParams(_path.includes('?') ? _path.slice(_path.indexOf('?') + 1) : '');
+        const raw = query.get('sessionId');
+        if (typeof raw !== 'string') {
+          return null;
+        }
+        const trimmed = raw.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      } catch {
+        return null;
+      }
+    })();
+    const sessionId = options?.sessionId?.trim() || sessionIdFromPath || null;
+    const ownerToken = sessionId ? getPublicChatSessionOwnerToken(sessionId) : null;
     const authSessionId = getPublicChatAuthSessionId();
     const hasSymmetricKey = authSessionId ? await hasCryptoKey(authSessionId) : false;
-    if (!hasSymmetricKey) {
+    const shouldAttachApiKey = !hasSymmetricKey || isPublicAuthPath || !ownerToken;
+    if (shouldAttachApiKey) {
       const apiKey = getPublicChatApiKey();
       if (apiKey) {
         headers['x-api-key'] = apiKey;
       }
     }
-
-    const sessionId = options?.sessionId?.trim();
-    if (sessionId) {
-      const ownerToken = getPublicChatSessionOwnerToken(sessionId);
-      if (ownerToken) {
-        headers['x-aglit-session-owner'] = ownerToken;
-      }
+    if (ownerToken) {
+      headers['x-aglit-session-owner'] = ownerToken;
     }
 
     if (authSessionId && hasSymmetricKey) {
@@ -1188,11 +1232,25 @@ export class ChatAPI {
   /**
    * Check authentication status.
    */
-  async checkAuth(): Promise<AuthCheckResponse> {
+  async checkAuth(requestedSessionId?: string): Promise<AuthCheckResponse> {
     const basePath = this.getRoutePath(ChatApiEndpoint.CHECK_AUTH);
     const path = this.appendAgentIdParam(basePath);
+    const pathWithSession = (() => {
+      if (this.context !== 'public-remote' || typeof window === 'undefined') {
+        return path;
+      }
+      const sessionIdFromArg =
+        typeof requestedSessionId === 'string' ? requestedSessionId.trim() : '';
+      const sessionId =
+        sessionIdFromArg || new URLSearchParams(window.location.search).get('sessionId')?.trim();
+      if (!sessionId) {
+        return path;
+      }
+      const separator = path.includes('?') ? '&' : '?';
+      return `${path}${separator}sessionId=${encodeURIComponent(sessionId)}`;
+    })();
     try {
-      const response = await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
+      const response = await makeRequest<AuthCheckResponse>(this.context, 'GET', pathWithSession);
       if (this.context === 'public-remote' && response.sessionId) {
         setPublicChatAuthSessionId(response.sessionId);
         if (response.cryptoEnabled) {
@@ -1204,6 +1262,12 @@ export class ChatAPI {
               console.warn('[ChatAPI] Failed to refresh public chat API key:', error);
             }
           }
+        }
+        if (response.sessionOwnerSessionId && response.sessionOwnerToken) {
+          setPublicChatSessionOwnerToken(
+            response.sessionOwnerSessionId,
+            response.sessionOwnerToken
+          );
         }
       }
       return response;

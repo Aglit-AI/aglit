@@ -121,4 +121,14 @@ describe('Public API worker security and CORS', () => {
     const payload = (await response.json()) as { message: string };
     expect(payload.message).toContain('valid email');
   });
+
+  it('does not expose a public email send route', async () => {
+    const response = await app.request('/api/emails/send', { method: 'POST' }, createEnv());
+    expect(response.status).toBe(404);
+  });
+
+  it('does not expose an internal email send route', async () => {
+    const response = await app.request('/api/internal/email/send', { method: 'POST' }, createEnv());
+    expect(response.status).toBe(404);
+  });
 });

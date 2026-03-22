@@ -1,0 +1,247 @@
+# =============================================================================
+# Remote Workspace API Schema
+# =============================================================================
+# Scoped workspace resource API for remote workspace surfaces.
+# This schema is validated at runtime for /system/package-resources/* routes.
+#
+# Security: API key (public) OR OAuth + 2FA (user remote)
+#
+# To regenerate types:
+#   node scripts/sync/sync-chat-api.js
+# =============================================================================
+
+openapi: 3.1.0
+info:
+  title: Aglit Remote Workspace API
+  version: 1.0.0
+  description: |
+    Workspace resource endpoints shared by remote public and user surfaces.
+
+    Includes:
+    - Workspace reference listing
+    - Workspace home widget listing
+    - Workspace package asset/icon/media delivery
+    - Workspace reference sync trigger (user scope)
+
+servers:
+  - url: http://127.0.0.1:{port}/remote-access/public/api
+    description: Public Remote Access
+    variables:
+      port:
+        default: '49218'
+  - url: http://127.0.0.1:{port}/remote-access/user/api
+    description: User Remote Access
+    variables:
+      port:
+        default: '49218'
+
+tags:
+  - name: Workspace
+    description: Workspace package resources
+
+security:
+  - apiKey: []
+  - oauth: []
+    twoFactor: []
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key for public workspace access
+    oauth:
+      type: http
+      scheme: bearer
+      description: OAuth token from Cloudflare Access
+    twoFactor:
+      type: apiKey
+      in: header
+      name: X-Aglit-Remote-Session
+      description: 2FA session token
+
+paths:
+  /system/package-resources/references:
+    get:
+      operationId: listWorkspacePackageReferences
+      summary: List workspace package references
+      tags: [Workspace]
+      parameters:
+        - name: referenceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: includeInternal
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Workspace package reference payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  references:
+                    type: array
+                    items:
+                      type: object
+                required:
+                  - success
+
+  /system/package-resources/references/sync-server:
+    post:
+      operationId: syncWorkspacePackageReferences
+      summary: Sync workspace package references from server
+      tags: [Workspace]
+      responses:
+        '200':
+          description: Sync result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+
+  /system/package-resources/home-widgets:
+    get:
+      operationId: listWorkspaceHomeWidgets
+      summary: List workspace home widgets
+      tags: [Workspace]
+      parameters:
+        - name: referenceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: includeData
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Workspace home widgets payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  widgets:
+                    type: array
+                    items:
+                      type: object
+                required:
+                  - success
+
+  /system/package-resources/references/{referenceId}/assets/{assetPath}:
+    get:
+      operationId: getWorkspaceReferenceAsset
+      summary: Fetch workspace package asset
+      tags: [Workspace]
+      parameters:
+        - name: referenceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: assetPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Asset binary
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+
+  /system/package-resources/references/{referenceId}/icon:
+    get:
+      operationId: getWorkspaceReferenceIcon
+      summary: Fetch workspace reference icon
+      tags: [Workspace]
+      parameters:
+        - name: referenceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Icon binary
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+
+  /system/package-resources/references/{referenceId}/widgets/{widgetId}/icon:
+    get:
+      operationId: getWorkspaceWidgetIcon
+      summary: Fetch workspace widget icon
+      tags: [Workspace]
+      parameters:
+        - name: referenceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: widgetId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Widget icon binary
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+
+  /system/package-resources/references/{referenceId}/widgets/{widgetId}/media/{mediaIndex}:
+    get:
+      operationId: getWorkspaceWidgetMedia
+      summary: Fetch workspace widget media asset
+      tags: [Workspace]
+      parameters:
+        - name: referenceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: widgetId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: mediaIndex
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Widget media binary
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary

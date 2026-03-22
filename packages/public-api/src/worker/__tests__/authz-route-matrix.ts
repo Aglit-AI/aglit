@@ -134,6 +134,15 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   },
   {
     worker: 'user-management-worker',
+    method: 'GET',
+    path: '/me/demo-eligibility',
+    authn: 'Session cookie or bearer token via requireAuth.',
+    authz:
+      'Authenticated user only. Eligibility is derived from the caller email domain against the registered company allowlist.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
     method: 'PUT',
     path: '/me',
     authn: 'Session cookie or bearer token via requireAuth.',

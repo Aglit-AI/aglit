@@ -37,6 +37,9 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   STRIPE_ENTERPRISE_PRICE_ID: string;
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
+  GOOGLE_OAUTH_REFRESH_TOKEN?: string;
+  GOOGLE_OAUTH_ACCESS_TOKEN?: string;
+  GOOGLE_OAUTH_FROM_EMAIL?: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   // APNs Push Notification secrets (APPLE_BUNDLE_ID is shared with Sign In)
   APNS_KEY?: string;

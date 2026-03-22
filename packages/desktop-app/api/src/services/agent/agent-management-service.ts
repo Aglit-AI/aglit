@@ -121,6 +121,31 @@ const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
+const AGENT_NAME_OVERRIDES_BY_ID: Record<string, string> = {
+  'handshake-lucas-agent': 'Handy',
+};
+
+function resolveCanonicalAgentName(
+  agentId: string | undefined,
+  agentName: string | undefined
+): string | undefined {
+  const normalizedId =
+    typeof agentId === 'string' && agentId.trim().length > 0
+      ? agentId.trim().toLowerCase()
+      : undefined;
+  if (normalizedId) {
+    const override = AGENT_NAME_OVERRIDES_BY_ID[normalizedId];
+    if (override) {
+      return override;
+    }
+  }
+  if (typeof agentName !== 'string') {
+    return undefined;
+  }
+  const trimmedName = agentName.trim();
+  return trimmedName.length > 0 ? trimmedName : undefined;
+}
+
 const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'wait',
   'wait_for_message',
@@ -3017,8 +3042,12 @@ try {
   private ensureAlwaysEnabledTools(agent: AgentConfig): AgentConfig {
     const sourceToolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
     const toolIds = sourceToolIds.filter(toolId => !DISABLED_AGENT_TOOL_IDS.has(toolId as ToolId));
+    const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
     let changed = false;
     if (toolIds.length !== sourceToolIds.length) {
+      changed = true;
+    }
+    if (canonicalAgentName && canonicalAgentName !== agent.name) {
       changed = true;
     }
 
@@ -3035,6 +3064,7 @@ try {
 
     return {
       ...agent,
+      ...(canonicalAgentName ? { name: canonicalAgentName } : {}),
       toolIds,
     };
   }

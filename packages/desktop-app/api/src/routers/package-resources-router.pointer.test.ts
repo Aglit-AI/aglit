@@ -478,10 +478,6 @@ describe('package-resources router pointer mode', () => {
       updatePreference: 'latest',
       companyId: 'aglit.ai',
       companyName: 'Aglit AI',
-      organizationId: 'engineering',
-      organizationName: 'Engineering',
-      teamId: 'platform',
-      teamName: 'Platform',
       companyLogoUrl: 'https://app.aglit.ai/logo.png',
     });
 
@@ -492,8 +488,6 @@ describe('package-resources router pointer mode', () => {
       expect.objectContaining({
         sourcePath: packagePath,
         companyId: 'aglit.ai',
-        organizationId: 'engineering',
-        teamId: 'platform',
       })
     );
 
@@ -506,12 +500,7 @@ describe('package-resources router pointer mode', () => {
           sourcePath: packagePath,
           sourceType: 'local_path',
           companyId: 'aglit.ai',
-          organizationId: 'engineering',
-          teamId: 'platform',
           companyName: 'Aglit AI',
-          organizationName: 'Engineering',
-          teamName: 'Platform',
-          companyLogoUrl: 'https://app.aglit.ai/logo.png',
         }),
       ])
     );
@@ -1104,10 +1093,6 @@ describe('package-resources router pointer mode', () => {
     metadata.companyId = 'joinhandshake.com';
     metadata.companyName = 'Handshake';
     metadata.companyLogoUrl = 'https://joinhandshake.com/favicon.ico';
-    metadata.organizationId = 'default-org';
-    metadata.organizationName = 'Default';
-    metadata.teamId = 'default-team';
-    metadata.teamName = 'Default Team';
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
 
     const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(workspaceRoot);
@@ -1126,10 +1111,6 @@ describe('package-resources router pointer mode', () => {
             companyId: 'joinhandshake.com',
             companyName: 'Handshake',
             companyLogoUrl: 'https://joinhandshake.com/favicon.ico',
-            organizationId: 'default-org',
-            organizationName: 'Default',
-            teamId: 'default-team',
-            teamName: 'Default Team',
           }),
         ])
       );
@@ -1177,7 +1158,7 @@ describe('package-resources router pointer mode', () => {
       metadata.slug = 'meridian-ai-workspace';
       metadata.displayName = 'Meridian';
       metadata.companyId = 'meridian.ai';
-      metadata.companyName = 'Longitude Labs';
+      metadata.companyName = 'Meridian AI';
       metadata.companyLogoUrl = 'assets/company-logo.png';
       fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
       fs.mkdirSync(path.join(standalonePackageRoot, 'dist', 'defaults', 'assets'), {
@@ -1232,7 +1213,7 @@ describe('package-resources router pointer mode', () => {
           expect.objectContaining({
             id: 'aglref_meridian_legacy',
             slug: 'meridian-ai-workspace',
-            companyName: 'Longitude Labs',
+            companyName: 'Meridian AI',
             companyLogoUrl: 'assets/company-logo.png',
           }),
         ])
@@ -1580,7 +1561,7 @@ describe('package-resources router pointer mode', () => {
               enabled: true,
               metadata: {
                 companyId: 'meridian.ai',
-                companyName: 'Longitude Labs',
+                companyName: 'Meridian AI',
                 companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
               },
             },
@@ -1688,7 +1669,7 @@ describe('package-resources router pointer mode', () => {
                 enabled: true,
                 metadata: {
                   companyId: 'meridian.ai',
-                  companyName: 'Longitude Labs',
+                  companyName: 'Meridian AI',
                   companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
                 },
               },
@@ -1776,7 +1757,7 @@ describe('package-resources router pointer mode', () => {
               enabled: true,
               metadata: {
                 companyId: 'meridian.ai',
-                companyName: 'Longitude Labs',
+                companyName: 'Meridian AI',
                 companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
               },
             },

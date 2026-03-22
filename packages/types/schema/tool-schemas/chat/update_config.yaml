@@ -20,6 +20,18 @@ $defs:
       requireApiKey:
         type: boolean
         description: Require API key.
+      authMode:
+        type: string
+        enum:
+          - api_key
+          - email
+        description: Public auth mode.
+      allowedEmailPatterns:
+        type: array
+        items:
+          type: string
+          pattern: '^([^\s@]+@[^\s@]+\.[^\s@]+|\*@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$'
+        description: Allowed email list/patterns for email auth mode.
       customThemeCss:
         type: string
         description: Theme CSS.
@@ -58,6 +70,18 @@ $defs:
       requireApiKey:
         type: boolean
         description: Require API key.
+      authMode:
+        type: string
+        enum:
+          - api_key
+          - email
+        description: Public auth mode.
+      allowedEmailPatterns:
+        type: array
+        items:
+          type: string
+          pattern: '^([^\s@]+@[^\s@]+\.[^\s@]+|\*@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$'
+        description: Allowed email list/patterns for email auth mode.
       customThemeCss:
         type: string
         description: Custom theme css.

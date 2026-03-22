@@ -141,6 +141,27 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
   return undefined;
 };
 
+const withRemoteTaskRunFocusSuppressed = (
+  args: Record<string, unknown> | null
+): Record<string, unknown> | null => {
+  if (!args) {
+    return null;
+  }
+
+  if (pickNonEmptyString(args.action)?.toLowerCase() !== 'run') {
+    return args;
+  }
+
+  const executionContext = asRecord(args.executionContext);
+  return {
+    ...args,
+    executionContext: {
+      ...(executionContext ?? {}),
+      suppressDesktopFocus: true,
+    },
+  };
+};
+
 const normalizeAgentIdForRouting = (rawAgentId: string): string => {
   const trimmed = rawAgentId.trim();
   const atIndex = trimmed.lastIndexOf('@');
@@ -2133,6 +2154,21 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const mainServerPort = getMainServerPort();
         const targetPath = `/agents/${encodeURIComponent(agentId)}/sessions/init`;
         const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+        const baseBody =
+          req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+            ? (req.body as Record<string, unknown>)
+            : {};
+        const remoteAuth =
+          typeof req.remoteUser?.email === 'string' && req.remoteUser.email.trim().length > 0
+            ? {
+                authMode: 'user' as const,
+                userEmail: req.remoteUser.email.trim().toLowerCase(),
+              }
+            : null;
+        const proxiedBody = {
+          ...baseBody,
+          ...(remoteAuth ? { remoteAuth } : {}),
+        };
 
         console.log(`🔄 [UserChat] Proxying session init to: ${targetUrl}`);
 
@@ -2142,7 +2178,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             'Content-Type': 'application/json',
             'X-Aglit-Remote-Chat': '1',
           },
-          body: JSON.stringify(req.body ?? {}),
+          body: JSON.stringify(proxiedBody),
         });
 
         const contentType = response.headers.get('content-type') ?? '';
@@ -2954,6 +2990,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const parsedOffset =
           typeof req.query?.offset === 'string' ? parseInt(req.query.offset, 10) : NaN;
         const offset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
+        const remoteAuthApiKey =
+          typeof req.query?.authApiKey === 'string' && req.query.authApiKey.trim().length > 0
+            ? req.query.authApiKey.trim()
+            : undefined;
+        const remoteAuthUserEmail =
+          typeof req.query?.authUserEmail === 'string' && req.query.authUserEmail.trim().length > 0
+            ? req.query.authUserEmail.trim().toLowerCase()
+            : undefined;
 
         const query: SessionHistoryQuery = {
           ...(agentId ? { agentId } : {}),
@@ -2963,6 +3007,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           sortOrder: 'desc',
           includeMessages: false,
           includeToolExecutions: false,
+          ...(remoteAuthApiKey ? { remoteAuthApiKey } : {}),
+          ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
         };
 
         const sessionHistoryService = container.resolve(ChatHistoryService);
@@ -2985,7 +3031,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         ).map(summary => {
           const sessionContext =
             typeof summary.sessionContext === 'object' && summary.sessionContext !== null
-              ? ({ ...(summary.sessionContext as Record<string, unknown>) } as Record<string, unknown>)
+              ? ({ ...(summary.sessionContext as Record<string, unknown>) } as Record<
+                  string,
+                  unknown
+                >)
               : undefined;
           const rawRecentPreviewFramePath =
             typeof sessionContext?.recentPreviewFramePath === 'string' &&
@@ -3552,10 +3601,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
       const requestBody = asRecord(req.body);
       const paramsRecord = asRecord(requestBody?.params);
+      const toolName = pickNonEmptyString(paramsRecord?.name)?.toLowerCase();
       const existingArgs = asRecord(paramsRecord?.arguments);
+      const argsWithRemoteFocusPolicy =
+        toolName === 'p1_task' ? withRemoteTaskRunFocusSuppressed(existingArgs) : existingArgs;
       const requestedReferenceId = pickNonEmptyString(
         req.query?.aglitReferenceId,
-        existingArgs?.aglitReferenceId
+        argsWithRemoteFocusPolicy?.aglitReferenceId
       );
       if (hasScopedReferenceMismatch(requestedReferenceId, scopedReferenceId)) {
         return res.status(403).json({
@@ -3566,9 +3618,11 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       }
       if (paramsRecord && scopedReferenceId) {
         paramsRecord.arguments = {
-          ...(existingArgs ?? {}),
+          ...(argsWithRemoteFocusPolicy ?? {}),
           aglitReferenceId: scopedReferenceId,
         };
+      } else if (paramsRecord && argsWithRemoteFocusPolicy) {
+        paramsRecord.arguments = argsWithRemoteFocusPolicy;
       }
 
       console.log(`🔧 [UserChat] Direct tool execution for agent: ${agentId}`, {

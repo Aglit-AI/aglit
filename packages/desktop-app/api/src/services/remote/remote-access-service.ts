@@ -109,6 +109,8 @@ export interface ChatStreamPreferences {
   hideToolUse: boolean;
 }
 
+export type PublicChatAuthMode = 'api_key' | 'email';
+
 export type PersistedStreamSnapshot = LiveStream;
 
 export interface FileStreamHistoryEntry {
@@ -126,6 +128,8 @@ export interface FileStreamHistoryEntry {
 export interface RemoteAccessChatConfig {
   preferences: ChatStreamPreferences;
   requireApiKey: boolean;
+  authMode: PublicChatAuthMode;
+  allowedEmailPatterns: string[];
   browserSnapshotsBySession: Record<string, PersistedStreamSnapshot[]>;
   terminalSnapshotsBySession: Record<string, PersistedStreamSnapshot[]>;
   activeSessionId?: string | null;
@@ -169,6 +173,8 @@ export interface RemoteAccessMapping {
   browserSnapshotsBySession?: Record<string, Record<string, PersistedStreamSnapshot>> | null;
   terminalSnapshotsBySession?: Record<string, Record<string, PersistedStreamSnapshot>> | null;
   publicRequireApiKey?: boolean;
+  publicChatAuthMode?: PublicChatAuthMode;
+  publicAllowedEmailPatterns?: string[];
   initialMessage?: string | null;
   /** Default mode for remote chat: true = voice/avatar, false = text chat */
   defaultVoiceMode?: boolean;
@@ -207,6 +213,9 @@ export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const PUBLIC_CHAT_SESSION_OWNER_TTL_MS = PUBLIC_CHAT_SESSION_TTL_MS;
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
+const PUBLIC_CHAT_EMAIL_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const PUBLIC_CHAT_EMAIL_CHALLENGE_MAX_ATTEMPTS = 3;
+const PUBLIC_CHAT_EMAIL_CODE_RE = /^\d{6}$/;
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
@@ -241,7 +250,9 @@ const shallowObjectEqual = (
 interface PublicChatSession {
   sessionId: string;
   agentId: string;
-  apiKey: string;
+  authMode: PublicChatAuthMode;
+  apiKey?: string;
+  authenticatedEmail?: string;
   createdAt: number;
   lastUsedAt: number;
   expiresAt: number;
@@ -260,6 +271,15 @@ interface PublicChatSessionOwner {
   createdAt: number;
   lastUsedAt: number;
   expiresAt: number;
+}
+
+interface PublicChatEmailChallenge {
+  agentId: string;
+  email: string;
+  codeHash: string;
+  createdAt: number;
+  expiresAt: number;
+  attempts: number;
 }
 
 export interface AgentRemoteStatus {
@@ -960,6 +980,8 @@ export class RemoteAccessService extends EventEmitter {
 
   private publicChatSessions = new Map<string, Map<string, PublicChatSession>>();
   private publicChatSessionOwners = new Map<string, Map<string, PublicChatSessionOwner>>();
+  private publicChatEmailChallenges = new Map<string, Map<string, PublicChatEmailChallenge>>();
+  private publicChatEmailCodeSecret = crypto.randomBytes(32).toString('hex');
   private ensuringUserRemoteAccess: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
@@ -1197,6 +1219,36 @@ export class RemoteAccessService extends EventEmitter {
     };
   }
 
+  private normalizePublicAuthMode(authMode: unknown): PublicChatAuthMode {
+    if (authMode === 'api_key' || authMode === 'email') {
+      return authMode;
+    }
+    return 'api_key';
+  }
+
+  private normalizePublicAllowedEmailPatterns(patterns: unknown): string[] {
+    if (!Array.isArray(patterns)) {
+      return [];
+    }
+    const exactEmailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const domainWildcardRe = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+    const unique = new Set<string>();
+    for (const raw of patterns) {
+      if (typeof raw !== 'string') {
+        continue;
+      }
+      const trimmed = raw.trim().toLowerCase();
+      if (!trimmed) {
+        continue;
+      }
+      if (!exactEmailRe.test(trimmed) && !domainWildcardRe.test(trimmed)) {
+        continue;
+      }
+      unique.add(trimmed);
+    }
+    return Array.from(unique);
+  }
+
   createPublicChatSession(
     agentId: string,
     apiKey: string,
@@ -1228,6 +1280,7 @@ export class RemoteAccessService extends EventEmitter {
     sessionMap.set(sessionId, {
       sessionId,
       agentId: trimmedAgentId,
+      authMode: 'api_key',
       apiKey: trimmedApiKey,
       createdAt: now,
       lastUsedAt: now,
@@ -1240,11 +1293,132 @@ export class RemoteAccessService extends EventEmitter {
     return { sessionId, expiresAt, keyHint, cryptoEnabled };
   }
 
+  createPublicChatEmailSession(
+    agentId: string,
+    authenticatedEmail: string
+  ): { sessionId: string; expiresAt: number } {
+    const trimmedAgentId = agentId?.trim();
+    const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
+
+    if (!trimmedAgentId) {
+      throw new Error('Agent ID is required to create a public chat session');
+    }
+    if (!normalizedEmail) {
+      throw new Error('Email is required to create a public chat session');
+    }
+
+    this.pruneExpiredPublicChatSessions(trimmedAgentId);
+
+    const sessionMap = this.getOrCreatePublicChatSessionMap(trimmedAgentId);
+    if (sessionMap.size >= PUBLIC_CHAT_SESSION_MAX_PER_AGENT) {
+      this.evictOldestPublicChatSession(sessionMap);
+    }
+
+    const sessionId = crypto.randomBytes(32).toString('hex');
+    const now = Date.now();
+    const expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+
+    sessionMap.set(sessionId, {
+      sessionId,
+      agentId: trimmedAgentId,
+      authMode: 'email',
+      authenticatedEmail: normalizedEmail,
+      createdAt: now,
+      lastUsedAt: now,
+      expiresAt,
+      cryptoEnabled: false,
+      aglitAccess: null,
+    });
+
+    return { sessionId, expiresAt };
+  }
+
+  createPublicChatEmailChallenge(
+    agentId: string,
+    authenticatedEmail: string
+  ): { code: string; expiresAt: number } {
+    const trimmedAgentId = agentId?.trim();
+    const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
+    if (!trimmedAgentId) {
+      throw new Error('Agent ID is required to create an email challenge');
+    }
+    if (!normalizedEmail) {
+      throw new Error('Email is required to create an email challenge');
+    }
+
+    this.pruneExpiredPublicChatEmailChallenges(trimmedAgentId);
+
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const now = Date.now();
+    const expiresAt = now + PUBLIC_CHAT_EMAIL_CHALLENGE_TTL_MS;
+    const challengeMap = this.getOrCreatePublicChatEmailChallengeMap(trimmedAgentId);
+    challengeMap.set(normalizedEmail, {
+      agentId: trimmedAgentId,
+      email: normalizedEmail,
+      codeHash: this.hashPublicChatEmailCode(trimmedAgentId, normalizedEmail, code),
+      createdAt: now,
+      expiresAt,
+      attempts: 0,
+    });
+    return { code, expiresAt };
+  }
+
+  verifyPublicChatEmailChallenge(
+    agentId: string,
+    authenticatedEmail: string,
+    code: string
+  ): boolean {
+    const trimmedAgentId = agentId?.trim();
+    const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
+    const trimmedCode = code?.trim();
+    if (!trimmedAgentId || !normalizedEmail || !trimmedCode) {
+      return false;
+    }
+
+    const challengeMap = this.publicChatEmailChallenges.get(trimmedAgentId);
+    if (!challengeMap) {
+      return false;
+    }
+    const challenge = challengeMap.get(normalizedEmail);
+    if (!challenge) {
+      return false;
+    }
+
+    if (challenge.expiresAt <= Date.now()) {
+      challengeMap.delete(normalizedEmail);
+      return false;
+    }
+
+    challenge.attempts += 1;
+    if (!PUBLIC_CHAT_EMAIL_CODE_RE.test(trimmedCode)) {
+      if (challenge.attempts >= PUBLIC_CHAT_EMAIL_CHALLENGE_MAX_ATTEMPTS) {
+        challengeMap.delete(normalizedEmail);
+      }
+      return false;
+    }
+
+    const expectedHash = this.hashPublicChatEmailCode(trimmedAgentId, normalizedEmail, trimmedCode);
+    const isMatch =
+      expectedHash.length === challenge.codeHash.length &&
+      crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(challenge.codeHash));
+    if (!isMatch) {
+      if (challenge.attempts >= PUBLIC_CHAT_EMAIL_CHALLENGE_MAX_ATTEMPTS) {
+        challengeMap.delete(normalizedEmail);
+      }
+      return false;
+    }
+
+    challengeMap.delete(normalizedEmail);
+    return true;
+  }
+
   validatePublicChatSession(
     agentId: string,
     sessionId: string
   ): {
-    apiKey: string;
+    authMode: PublicChatAuthMode;
+    apiKey: string | null;
+    authenticatedEmail: string | null;
     expiresAt: number;
     cryptoEnabled: boolean;
     keyHint?: string;
@@ -1276,7 +1450,9 @@ export class RemoteAccessService extends EventEmitter {
     session.lastUsedAt = now;
     session.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
     return {
-      apiKey: session.apiKey,
+      authMode: session.authMode,
+      apiKey: session.apiKey ?? null,
+      authenticatedEmail: session.authenticatedEmail ?? null,
       expiresAt: session.expiresAt,
       cryptoEnabled: session.cryptoEnabled,
       keyHint: session.keyHint,
@@ -1296,8 +1472,16 @@ export class RemoteAccessService extends EventEmitter {
 
     const ownerMap = this.getOrCreatePublicChatSessionOwnerMap(trimmedAgentId);
     const now = Date.now();
-    const ownerToken = crypto.randomBytes(32).toString('hex');
     const expiresAt = now + PUBLIC_CHAT_SESSION_OWNER_TTL_MS;
+
+    const existing = ownerMap.get(trimmedSessionId);
+    if (existing && existing.expiresAt > now) {
+      existing.lastUsedAt = now;
+      existing.expiresAt = expiresAt;
+      return existing.ownerToken;
+    }
+
+    const ownerToken = crypto.randomBytes(32).toString('hex');
 
     ownerMap.set(trimmedSessionId, {
       sessionId: trimmedSessionId,
@@ -1365,7 +1549,7 @@ export class RemoteAccessService extends EventEmitter {
    */
   getPublicChatSessionCrypto(agentId: string, sessionId: string): SymmetricSessionCrypto | null {
     const session = this.validatePublicChatSession(agentId, sessionId);
-    if (!session || !session.cryptoEnabled) {
+    if (!session || !session.cryptoEnabled || session.authMode !== 'api_key' || !session.apiKey) {
       return null;
     }
     return new SymmetricSessionCrypto(session.apiKey, sessionId);
@@ -1397,6 +1581,7 @@ export class RemoteAccessService extends EventEmitter {
 
     this.publicChatSessions.delete(trimmedAgentId);
     this.publicChatSessionOwners.delete(trimmedAgentId);
+    this.publicChatEmailChallenges.delete(trimmedAgentId);
   }
 
   private getOrCreatePublicChatSessionMap(agentId: string): Map<string, PublicChatSession> {
@@ -1417,6 +1602,24 @@ export class RemoteAccessService extends EventEmitter {
       this.publicChatSessionOwners.set(agentId, ownerMap);
     }
     return ownerMap;
+  }
+
+  private getOrCreatePublicChatEmailChallengeMap(
+    agentId: string
+  ): Map<string, PublicChatEmailChallenge> {
+    let challengeMap = this.publicChatEmailChallenges.get(agentId);
+    if (!challengeMap) {
+      challengeMap = new Map();
+      this.publicChatEmailChallenges.set(agentId, challengeMap);
+    }
+    return challengeMap;
+  }
+
+  private hashPublicChatEmailCode(agentId: string, email: string, code: string): string {
+    return crypto
+      .createHmac('sha256', this.publicChatEmailCodeSecret)
+      .update(`${agentId}:${email}:${code}`)
+      .digest('hex');
   }
 
   private pruneExpiredPublicChatSessions(agentId: string): void {
@@ -1459,6 +1662,19 @@ export class RemoteAccessService extends EventEmitter {
     for (const [sessionId, owner] of ownerMap.entries()) {
       if (owner.expiresAt <= now) {
         ownerMap.delete(sessionId);
+      }
+    }
+  }
+
+  private pruneExpiredPublicChatEmailChallenges(agentId: string): void {
+    const challengeMap = this.publicChatEmailChallenges.get(agentId);
+    if (!challengeMap) {
+      return;
+    }
+    const now = Date.now();
+    for (const [email, challenge] of challengeMap.entries()) {
+      if (challenge.expiresAt <= now) {
+        challengeMap.delete(email);
       }
     }
   }
@@ -1603,7 +1819,20 @@ export class RemoteAccessService extends EventEmitter {
 
     mapping.browserSnapshotsBySession = browserSnapshotsBySession;
     mapping.terminalSnapshotsBySession = terminalSnapshotsBySession;
-    mapping.publicRequireApiKey = mapping.publicRequireApiKey !== false;
+    const explicitAuthMode = mapping.publicChatAuthMode;
+    const resolvedAuthMode = this.normalizePublicAuthMode(explicitAuthMode);
+    const normalizedEmailPatterns = this.normalizePublicAllowedEmailPatterns(
+      mapping.publicAllowedEmailPatterns
+    );
+    const effectiveAuthMode: PublicChatAuthMode =
+      resolvedAuthMode === 'email' && normalizedEmailPatterns.length === 0
+        ? 'api_key'
+        : resolvedAuthMode;
+
+    mapping.publicChatAuthMode = effectiveAuthMode;
+    mapping.publicRequireApiKey = effectiveAuthMode === 'api_key';
+    mapping.publicAllowedEmailPatterns =
+      effectiveAuthMode === 'email' ? normalizedEmailPatterns : [];
     mapping.webhookEnabled = mapping.webhookEnabled === true;
     mapping.initialMessage =
       typeof mapping.initialMessage === 'string'
@@ -1688,7 +1917,9 @@ export class RemoteAccessService extends EventEmitter {
 
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
-      requireApiKey: normalized.publicRequireApiKey !== false,
+      requireApiKey: normalized.publicChatAuthMode !== 'email',
+      authMode: normalized.publicChatAuthMode ?? 'api_key',
+      allowedEmailPatterns: normalized.publicAllowedEmailPatterns ?? [],
       browserSnapshotsBySession,
       terminalSnapshotsBySession,
       activeSessionId: null,
@@ -2120,6 +2351,10 @@ export class RemoteAccessService extends EventEmitter {
           typeof existingMapping?.publicRequireApiKey === 'boolean'
             ? existingMapping.publicRequireApiKey
             : true,
+        publicChatAuthMode: this.normalizePublicAuthMode(existingMapping?.publicChatAuthMode),
+        publicAllowedEmailPatterns: this.normalizePublicAllowedEmailPatterns(
+          existingMapping?.publicAllowedEmailPatterns
+        ),
         remoteMcpEnabled: options?.remoteMcpEnabled ?? existingMapping?.remoteMcpEnabled ?? false,
         publicChatEnabled:
           options?.publicChatEnabled ?? existingMapping?.publicChatEnabled ?? false,
@@ -2507,6 +2742,8 @@ export class RemoteAccessService extends EventEmitter {
     updates: {
       preferences?: Partial<ChatStreamPreferences>;
       requireApiKey?: boolean;
+      authMode?: PublicChatAuthMode;
+      allowedEmailPatterns?: string[];
       initialMessage?: string | null;
       customThemeCss?: string | null;
       defaultVoiceMode?: boolean;
@@ -2526,16 +2763,34 @@ export class RemoteAccessService extends EventEmitter {
         ? undefined
         : this.normalizeThemeCss(updates.customThemeCss);
 
-    const previousRequireApiKey =
-      typeof mapping.publicRequireApiKey === 'boolean' ? mapping.publicRequireApiKey : true;
-
     const normalizedMapping = this.applyMappingDefaults({ ...mapping });
+    const currentAuthMode = normalizedMapping.publicChatAuthMode ?? 'api_key';
+    const updatedAuthMode: PublicChatAuthMode =
+      updates.authMode === 'api_key' || updates.authMode === 'email'
+        ? updates.authMode
+        : typeof updates.requireApiKey === 'boolean'
+          ? updates.requireApiKey
+            ? 'api_key'
+            : 'email'
+          : currentAuthMode;
+
+    const updatedAllowedEmailPatterns =
+      updates.allowedEmailPatterns !== undefined
+        ? this.normalizePublicAllowedEmailPatterns(updates.allowedEmailPatterns)
+        : this.normalizePublicAllowedEmailPatterns(normalizedMapping.publicAllowedEmailPatterns);
+
+    if (updatedAuthMode === 'email' && updatedAllowedEmailPatterns.length === 0) {
+      throw new Error(
+        'Email auth mode requires at least one allowed email entry (`user@domain` or `*@domain`).'
+      );
+    }
 
     const updatedMapping: RemoteAccessMapping = {
       ...normalizedMapping,
       chatStreamPreferences: mergedPreferences,
-      publicRequireApiKey:
-        typeof updates.requireApiKey === 'boolean' ? updates.requireApiKey : previousRequireApiKey,
+      publicChatAuthMode: updatedAuthMode,
+      publicRequireApiKey: updatedAuthMode === 'api_key',
+      publicAllowedEmailPatterns: updatedAuthMode === 'email' ? updatedAllowedEmailPatterns : [],
       initialMessage:
         typeof updates.initialMessage === 'string'
           ? updates.initialMessage
@@ -3561,15 +3816,15 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const activeSession = unifiedStorage
-        ? Object.values(unifiedStorage.userSessions)
+        ? (Object.values(unifiedStorage.userSessions)
             .filter(session => session.session.isActive)
             .sort(
               (a, b) =>
                 new Date(b.session.lastActivity).getTime() -
                 new Date(a.session.lastActivity).getTime()
             )
-            .find(session => session.publicApiSession?.sessionId)
-          ?? OAuthStorageHelper.getMostRecentSession(unifiedStorage)
+            .find(session => session.publicApiSession?.sessionId) ??
+          OAuthStorageHelper.getMostRecentSession(unifiedStorage))
         : null;
       const publicApiSession = activeSession?.publicApiSession;
 

@@ -74,6 +74,22 @@ const hashPushToken = async (token: string): Promise<string> => {
     .join('');
 };
 
+const resolveFetchUrl = (input: Parameters<typeof fetch>[0]): string => {
+  if (typeof input === 'string') {
+    return input;
+  }
+  if (input instanceof URL) {
+    return input.toString();
+  }
+  return input.url;
+};
+
+const decodeBase64UrlUtf8 = (value: string): string => {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const paddingLength = (4 - (normalized.length % 4)) % 4;
+  return Buffer.from(`${normalized}${'='.repeat(paddingLength)}`, 'base64').toString('utf8');
+};
+
 const authState: {
   session: MockSession | null;
   bearerUser: MockGoogleUser | null;
@@ -94,6 +110,15 @@ const globalWithCrypto = globalThis as typeof globalThis & {
   crypto?: Crypto;
   atob?: (input: string) => string;
   btoa?: (input: string) => string;
+  EmailMessage?: new (
+    from: string,
+    to: string,
+    raw: unknown
+  ) => {
+    from: string;
+    to: string;
+    raw: unknown;
+  };
 };
 
 beforeAll(() => {
@@ -105,6 +130,19 @@ beforeAll(() => {
   }
   if (!globalWithCrypto.btoa) {
     globalWithCrypto.btoa = (input: string) => Buffer.from(input, 'binary').toString('base64');
+  }
+  if (!globalWithCrypto.EmailMessage) {
+    globalWithCrypto.EmailMessage = class {
+      from: string;
+      to: string;
+      raw: unknown;
+
+      constructor(from: string, to: string, raw: unknown) {
+        this.from = from;
+        this.to = to;
+        this.raw = raw;
+      }
+    };
   }
 });
 
@@ -193,6 +231,9 @@ const createEnv = () => ({
   APNS_KEY: 'REDACTED PRIVATE KEY',
   APNS_KEY_ID: 'apns-key-id',
   APNS_TEAM_ID: 'apns-team',
+  AGLIT_EMAIL_LOGIN_SIGNING_KEY: 'email-login-signing-secret',
+  GOOGLE_OAUTH_REFRESH_TOKEN: 'gmail-refresh-token',
+  GOOGLE_OAUTH_FROM_EMAIL: 'no-reply@aglit.ai',
   DOMAIN_NAME: 'example.aglit.ai',
   STRIPE_SECRET_KEY: 'sk_test_dummy',
   STRIPE_PRO_PRICE_ID: 'stripe-pro',
@@ -478,6 +519,81 @@ describe('User management auth routes', () => {
     );
     expect(defaultOrgMembership).toBeTruthy();
     expect(defaultTeamMembership).toBeTruthy();
+  });
+
+  it('returns demo eligibility when the user email domain is allow-listed', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })
+    );
+
+    authState.bearerUser = {
+      id: 'google-81',
+      email: 'allen@aglit.ai',
+      given_name: 'Meridian',
+      family_name: 'User',
+    };
+
+    const response = await app.request(
+      '/me/demo-eligibility',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      eligible?: boolean;
+      companyDomain?: string | null;
+      companyId?: string;
+      companyName?: string;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.eligible).toBe(true);
+    expect(payload.companyDomain).toBe('meridian.ai');
+    expect(payload.companyId).toBe('meridian.ai');
+    expect(payload.companyName).toBe('meridian.ai');
+  });
+
+  it('returns demo ineligible when the user email domain is not allow-listed', async () => {
+    authState.bearerUser = {
+      id: 'google-82',
+      email: 'allen@aglit.ai',
+      given_name: 'Unknown',
+      family_name: 'User',
+    };
+
+    const response = await app.request(
+      '/me/demo-eligibility',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      eligible?: boolean;
+      companyDomain?: string | null;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.eligible).toBe(false);
+    expect(payload.companyDomain).toBe('unknown-domain.dev');
   });
 
   it('keeps organizationId optional and includes it only when membership provides it', async () => {
@@ -1003,6 +1119,254 @@ describe('User management auth routes', () => {
     const storedUser = await env.USER_REGISTRY.get('user:google_google-123', 'json');
     expect(storedUser?.email).toBe('google@example.com');
     expect(storedUser?.googleRefreshToken).toBe('refresh-token');
+  });
+
+  it('requests an email login code and links verification to an existing user by email', async () => {
+    const env = createEnv();
+    await putUserRecord(env, {
+      id: 'google_existing-1',
+      userId: 'public-existing-1',
+      email: 'linked@example.com',
+      firstName: 'Linked',
+      lastName: 'User',
+      provider: 'google',
+    });
+
+    let sentRawMime = '';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = resolveFetchUrl(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'gmail-access-token' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { raw?: string };
+        sentRawMime = payload.raw ? decodeBase64UrlUtf8(payload.raw) : '';
+        return new Response(JSON.stringify({ id: 'gmail-message-1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      throw new Error(`Unexpected fetch URL in test: ${url}`);
+    });
+
+    try {
+      const requestCodeResponse = await app.request(
+        '/auth/email/request-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'Linked@Example.com ' }),
+        },
+        env
+      );
+
+      expect(requestCodeResponse.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(sentRawMime).toContain('To: linked@example.com');
+      expect(sentRawMime).toContain('Your Aglit AI sign in code');
+      expect(sentRawMime).toContain('Expires in 5 minutes');
+      const codeMatch = sentRawMime.match(/Aglit AI sign in code:\s*(\d{6})/);
+      expect(codeMatch).toBeTruthy();
+
+      const verifyCodeResponse = await app.request(
+        '/auth/email/verify-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'linked@example.com',
+            code: codeMatch?.[1],
+          }),
+        },
+        env
+      );
+
+      expect(verifyCodeResponse.status).toBe(201);
+      const payload = (await verifyCodeResponse.json()) as {
+        user?: { id?: string; email?: string };
+      };
+      expect(payload.user?.id).toBe('google_existing-1');
+      expect(payload.user?.email).toBe('linked@example.com');
+      expect(mockAuthService.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'google_existing-1', email: 'linked@example.com' })
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('links Google OAuth sign-in to an account first created via email code', async () => {
+    const env = createEnv();
+
+    let sentRawMime = '';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = resolveFetchUrl(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'gmail-access-token' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { raw?: string };
+        sentRawMime = payload.raw ? decodeBase64UrlUtf8(payload.raw) : '';
+        return new Response(JSON.stringify({ id: 'gmail-message-linking' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected fetch URL in test: ${url}`);
+    });
+
+    try {
+      const requestCodeResponse = await app.request(
+        '/auth/email/request-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'bridge@example.com' }),
+        },
+        env
+      );
+      expect(requestCodeResponse.status).toBe(200);
+      const codeMatch = sentRawMime.match(/Aglit AI sign in code:\s*(\d{6})/);
+      expect(codeMatch).toBeTruthy();
+
+      const verifyCodeResponse = await app.request(
+        '/auth/email/verify-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'bridge@example.com',
+            code: codeMatch?.[1],
+          }),
+        },
+        env
+      );
+      expect(verifyCodeResponse.status).toBe(201);
+      const verifiedPayload = (await verifyCodeResponse.json()) as {
+        user?: { id?: string; email?: string };
+      };
+      const linkedUserId = verifiedPayload.user?.id;
+      expect(linkedUserId).toBeTruthy();
+      expect(verifiedPayload.user?.email).toBe('bridge@example.com');
+
+      authState.tokenResult = {
+        accessToken: 'oauth-access-token',
+        refreshToken: 'oauth-refresh-token',
+        expiresIn: 3600,
+        userInfo: {
+          id: 'google-bridge-123',
+          email: 'bridge@example.com',
+          given_name: 'Bridge',
+          family_name: 'User',
+        },
+      };
+
+      const oauthResponse = await app.request(
+        '/create-with-oauth',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: 'google',
+            authorizationCode: 'auth-code',
+            redirectUri: 'http://localhost:6173/auth/callback',
+          }),
+        },
+        env
+      );
+      expect(oauthResponse.status).toBe(201);
+      const oauthPayload = (await oauthResponse.json()) as {
+        user?: { id?: string; email?: string };
+      };
+      expect(oauthPayload.user?.id).toBe(linkedUserId);
+      expect(oauthPayload.user?.email).toBe('bridge@example.com');
+
+      const persistedUser = linkedUserId
+        ? await env.USER_REGISTRY.get(`user:${linkedUserId}`, 'json')
+        : null;
+      expect(persistedUser?.googleRefreshToken).toBe('oauth-refresh-token');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('enforces verification retry limits for email login codes', async () => {
+    const env = createEnv();
+    let sentRawMime = '';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = resolveFetchUrl(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'gmail-access-token' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { raw?: string };
+        sentRawMime = payload.raw ? decodeBase64UrlUtf8(payload.raw) : '';
+        return new Response(JSON.stringify({ id: 'gmail-message-2' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      throw new Error(`Unexpected fetch URL in test: ${url}`);
+    });
+
+    try {
+      const requestCodeResponse = await app.request(
+        '/auth/email/request-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'retry@example.com' }),
+        },
+        env
+      );
+      expect(requestCodeResponse.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const codeMatch = sentRawMime.match(/Aglit AI sign in code:\s*(\d{6})/);
+      expect(codeMatch).toBeTruthy();
+      const validCode = codeMatch?.[1] as string;
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const invalidResponse = await app.request(
+          '/auth/email/verify-code',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'retry@example.com', code: '000000' }),
+          },
+          env
+        );
+        expect(invalidResponse.status).toBe(401);
+      }
+
+      const finalAttemptResponse = await app.request(
+        '/auth/email/verify-code',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'retry@example.com', code: validCode }),
+        },
+        env
+      );
+      expect(finalAttemptResponse.status).toBe(401);
+      expect(mockAuthService.createSession).not.toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'retry@example.com' })
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('creates a user with facebook oauth code flow', async () => {

@@ -131,6 +131,10 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   APNS_KEY_ID: string;
   APNS_TEAM_ID: string;
   APNS_USE_SANDBOX?: string;
+  AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
+  GOOGLE_OAUTH_REFRESH_TOKEN?: string;
+  GOOGLE_OAUTH_ACCESS_TOKEN?: string;
+  GOOGLE_OAUTH_FROM_EMAIL?: string;
   // FCM Push Notification configuration (Android)
   FCM_SERVICE_ACCOUNT_JSON?: string;
   FCM_PROJECT_ID?: string;
@@ -2738,6 +2742,8 @@ const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
+  buildRouteMatcher('POST', /^\/auth\/email\/request-code$/),
+  buildRouteMatcher('POST', /^\/auth\/email\/verify-code$/),
   buildRouteMatcher('POST', /^\/oauth\/meta\/exchange$/),
   buildRouteMatcher('POST', /^\/refresh-token$/),
   buildRouteMatcher('POST', /^\/telemetry$/),
@@ -2891,6 +2897,261 @@ const resolveMicrosoftLoginOauthCredentials = (
 };
 
 const buildSyntheticXEmail = (xId: string): string => `x_${xId}@users.x.aglit.local`;
+
+const EMAIL_LOGIN_SIGNING_SECRET_ENV = 'AGLIT_EMAIL_LOGIN_SIGNING_KEY';
+const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
+const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
+const EMAIL_LOGIN_CODE_TTL_SECONDS = 5 * 60;
+const EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS = 3;
+const EMAIL_LOGIN_REQUEST_WINDOW_SECONDS = 5 * 60;
+const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW = 5;
+const EMAIL_LOGIN_MAX_REQUESTS_PER_IP_WINDOW = 20;
+const EMAIL_LOGIN_VERIFY_WINDOW_SECONDS = 5 * 60;
+const EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW = 30;
+const EMAIL_LOGIN_CHALLENGE_PREFIX = 'email-login:challenge:';
+const EMAIL_LOGIN_RATE_PREFIX = 'email-login:rate:';
+const EMAIL_LOGIN_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_LOGIN_CODE_RE = /^\d{6}$/;
+
+type EmailLoginChallengeRecord = {
+  email: string;
+  codeHash: string;
+  createdAt: number;
+  expiresAt: number;
+  attempts: number;
+};
+
+const normalizeEmailAddress = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized || !EMAIL_LOGIN_ADDRESS_RE.test(normalized)) {
+    return null;
+  }
+  return normalized;
+};
+
+const resolveClientIp = (req: WorkerContext['req']): string => {
+  const cfIp = req.header('cf-connecting-ip')?.trim();
+  if (cfIp) {
+    return cfIp;
+  }
+  const forwarded = req.header('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded
+      .split(',')
+      .map(part => part.trim())
+      .find(Boolean);
+    if (first) {
+      return first;
+    }
+  }
+  return 'unknown';
+};
+
+const challengeKeyForEmail = (email: string): string => `${EMAIL_LOGIN_CHALLENGE_PREFIX}${email}`;
+
+const rateLimitKey = (
+  scope: 'request_ip' | 'request_email' | 'verify_ip',
+  identifier: string,
+  windowSeconds: number
+): string => {
+  const bucket = Math.floor(Date.now() / (windowSeconds * 1000));
+  return `${EMAIL_LOGIN_RATE_PREFIX}${scope}:${identifier}:${bucket}`;
+};
+
+const incrementRateLimit = async (
+  kv: KVNamespace,
+  key: string,
+  ttlSeconds: number
+): Promise<number> => {
+  const currentRaw = await kv.get(key, 'text');
+  const current = Number.parseInt(currentRaw || '0', 10);
+  const next = Number.isFinite(current) && current >= 0 ? current + 1 : 1;
+  await kv.put(key, String(next), { expirationTtl: Math.max(1, ttlSeconds * 2) });
+  return next;
+};
+
+const generateEmailLoginCode = (): string => {
+  const random = crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000;
+  return String(random).padStart(6, '0');
+};
+
+const hashEmailLoginCode = async (secret: string, email: string, code: string): Promise<string> => {
+  const encoder = new TextEncoder();
+  const payload = encoder.encode(`${secret}:${email}:${code}`);
+  const digest = await crypto.subtle.digest('SHA-256', payload);
+  const bytes = new Uint8Array(digest);
+  return Array.from(bytes)
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+};
+
+const timingSafeEqualHex = (left: string, right: string): boolean => {
+  if (left.length !== right.length) {
+    return false;
+  }
+  let mismatch = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    mismatch |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return mismatch === 0;
+};
+
+const sanitizeHeaderValue = (value: string): string =>
+  value.replace(/\r/g, ' ').replace(/\n/g, ' ').trim();
+
+const escapeHtmlText = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const buildMimeMessage = (payload: {
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): string => {
+  const boundary = `aglit_alt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const headers = [
+    `From: ${sanitizeHeaderValue(payload.from)}`,
+    `To: ${sanitizeHeaderValue(payload.to)}`,
+    `Subject: ${sanitizeHeaderValue(payload.subject)}`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+  ];
+
+  const parts = [
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: 7bit',
+    '',
+    payload.text,
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: 7bit',
+    '',
+    payload.html,
+    `--${boundary}--`,
+    '',
+  ];
+
+  return [...headers, ...parts].join('\r\n');
+};
+
+const buildEmailLoginCodeContent = (code: string): { text: string; html: string } => {
+  const safeCode = escapeHtmlText(code.trim());
+  return {
+    text: `Aglit AI sign in code: ${code.trim()}\n\nThis code expires in 5 minutes.\nIf you did not request this, you can ignore this email.`,
+    html: `<!doctype html>
+<html>
+  <body style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;">
+            <tr>
+              <td align="center" style="padding-bottom:16px;">
+                <img src="https://app.aglit.ai/logo-icon.png" alt="Aglit AI" width="42" height="42" style="display:block;border-radius:10px;" />
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="font-size:22px;line-height:28px;font-weight:600;padding-bottom:8px;">Your sign in code</td>
+            </tr>
+            <tr>
+              <td align="center" style="font-size:14px;line-height:20px;color:#475569;padding-bottom:14px;">
+                Enter this code to continue signing in.
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:8px 0 18px 0;">
+                <div style="display:inline-block;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:30px;line-height:34px;letter-spacing:0.24em;font-weight:700;color:#0f172a;">
+                  ${safeCode}
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="font-size:13px;line-height:20px;color:#64748b;">
+                Expires in 5 minutes. Do not share this code.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`,
+  };
+};
+
+const sendEmailLoginCode = async (env: Env, to: string, code: string): Promise<void> => {
+  const refreshToken = env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
+  if (!refreshToken) {
+    throw new Error('Google OAuth refresh token is not configured.');
+  }
+
+  const content = buildEmailLoginCodeContent(code);
+  const fromAddress = env.GOOGLE_OAUTH_FROM_EMAIL?.trim() || EMAIL_LOGIN_FROM;
+  const raw = buildMimeMessage({
+    from: fromAddress,
+    to,
+    subject: EMAIL_LOGIN_SUBJECT,
+    text: content.text,
+    html: content.html,
+  });
+
+  const tokenBody = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    client_secret: env.GOOGLE_CLIENT_SECRET,
+    refresh_token: refreshToken,
+    grant_type: 'refresh_token',
+  });
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: tokenBody.toString(),
+  });
+  if (!tokenResponse.ok) {
+    const tokenError = await tokenResponse.text().catch(() => '');
+    throw new Error(`Failed to refresh Google OAuth token: ${tokenError || tokenResponse.status}`);
+  }
+  const tokenPayload = (await tokenResponse.json()) as { access_token?: string };
+  const accessToken = tokenPayload.access_token?.trim() || env.GOOGLE_OAUTH_ACCESS_TOKEN?.trim();
+  if (!accessToken) {
+    throw new Error('Google OAuth access token is unavailable.');
+  }
+
+  const sendResponse = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      raw: base64urlEncode(new TextEncoder().encode(raw)),
+    }),
+  });
+  if (!sendResponse.ok) {
+    const sendError = await sendResponse.text().catch(() => '');
+    throw new Error(`Failed to send Gmail message: ${sendError || sendResponse.status}`);
+  }
+};
+
+const deriveEmailLoginNames = (email: string): { firstName: string; lastName: string } => {
+  const local = (email.split('@')[0] || '').trim();
+  const compact = local.replace(/[^a-z0-9._-]/gi, '').trim();
+  const firstName = compact.length > 0 ? compact.slice(0, 64) : 'Aglit';
+  return {
+    firstName,
+    lastName: 'User',
+  };
+};
 
 app.use('*', createDefaultDenyAuthMiddleware(USER_WORKER_PUBLIC_ROUTES, requireAuth));
 
@@ -3422,6 +3683,279 @@ app.get('/oauth/x/request-token', async c => {
     return c.json(requestToken);
   } catch (error) {
     console.error('X request token error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// POST /auth/email/request-code - Request a one-time email login code
+app.post('/auth/email/request-code', async c => {
+  try {
+    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string };
+    const normalizedEmail = normalizeEmailAddress(requestBody.email);
+    if (!normalizedEmail) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'A valid email is required.',
+        },
+        400
+      );
+    }
+
+    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
+    if (!signingSecret) {
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message: `${EMAIL_LOGIN_SIGNING_SECRET_ENV} is not configured`,
+        },
+        503
+      );
+    }
+
+    const clientIp = resolveClientIp(c.req);
+    const requestIpCount = await incrementRateLimit(
+      c.env.USER_SESSIONS,
+      rateLimitKey('request_ip', clientIp, EMAIL_LOGIN_REQUEST_WINDOW_SECONDS),
+      EMAIL_LOGIN_REQUEST_WINDOW_SECONDS
+    );
+    if (requestIpCount > EMAIL_LOGIN_MAX_REQUESTS_PER_IP_WINDOW) {
+      return c.json(
+        {
+          error: 'Too Many Requests',
+          message: 'Too many code requests. Please wait before trying again.',
+          retryAfterSeconds: EMAIL_LOGIN_REQUEST_WINDOW_SECONDS,
+        },
+        429
+      );
+    }
+
+    const requestEmailCount = await incrementRateLimit(
+      c.env.USER_SESSIONS,
+      rateLimitKey('request_email', normalizedEmail, EMAIL_LOGIN_REQUEST_WINDOW_SECONDS),
+      EMAIL_LOGIN_REQUEST_WINDOW_SECONDS
+    );
+    if (requestEmailCount > EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW) {
+      return c.json(
+        {
+          error: 'Too Many Requests',
+          message: 'Too many code requests for this email. Please wait before trying again.',
+          retryAfterSeconds: EMAIL_LOGIN_REQUEST_WINDOW_SECONDS,
+        },
+        429
+      );
+    }
+
+    const code = generateEmailLoginCode();
+    const now = Date.now();
+    const expiresAt = now + EMAIL_LOGIN_CODE_TTL_SECONDS * 1000;
+    const challenge: EmailLoginChallengeRecord = {
+      email: normalizedEmail,
+      codeHash: await hashEmailLoginCode(signingSecret, normalizedEmail, code),
+      createdAt: now,
+      expiresAt,
+      attempts: 0,
+    };
+
+    await c.env.USER_SESSIONS.put(
+      challengeKeyForEmail(normalizedEmail),
+      JSON.stringify(challenge),
+      {
+        expirationTtl: EMAIL_LOGIN_CODE_TTL_SECONDS + 60,
+      }
+    );
+
+    try {
+      await sendEmailLoginCode(c.env, normalizedEmail, code);
+    } catch (error) {
+      await c.env.USER_SESSIONS.delete(challengeKeyForEmail(normalizedEmail));
+      throw error;
+    }
+
+    return c.json({
+      success: true,
+      codeSent: true,
+      expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
+    });
+  } catch (error) {
+    console.error('Email login code request error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// POST /auth/email/verify-code - Verify one-time code and create a user session
+app.post('/auth/email/verify-code', async c => {
+  try {
+    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string };
+    const normalizedEmail = normalizeEmailAddress(requestBody.email);
+    const normalizedCode = typeof requestBody.code === 'string' ? requestBody.code.trim() : '';
+
+    if (!normalizedEmail) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'A valid email is required.',
+        },
+        400
+      );
+    }
+
+    if (!EMAIL_LOGIN_CODE_RE.test(normalizedCode)) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'A valid 6-digit code is required.',
+        },
+        400
+      );
+    }
+
+    const signingSecret = c.env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
+    if (!signingSecret) {
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message: `${EMAIL_LOGIN_SIGNING_SECRET_ENV} is not configured`,
+        },
+        503
+      );
+    }
+
+    const clientIp = resolveClientIp(c.req);
+    const verifyIpCount = await incrementRateLimit(
+      c.env.USER_SESSIONS,
+      rateLimitKey('verify_ip', clientIp, EMAIL_LOGIN_VERIFY_WINDOW_SECONDS),
+      EMAIL_LOGIN_VERIFY_WINDOW_SECONDS
+    );
+    if (verifyIpCount > EMAIL_LOGIN_MAX_VERIFY_ATTEMPTS_PER_IP_WINDOW) {
+      return c.json(
+        {
+          error: 'Too Many Requests',
+          message: 'Too many verification attempts. Please wait before trying again.',
+          retryAfterSeconds: EMAIL_LOGIN_VERIFY_WINDOW_SECONDS,
+        },
+        429
+      );
+    }
+
+    const challengeKey = challengeKeyForEmail(normalizedEmail);
+    const challengeRaw = await c.env.USER_SESSIONS.get(challengeKey, 'text');
+    if (!challengeRaw) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired verification code.',
+        },
+        401
+      );
+    }
+
+    let challenge: EmailLoginChallengeRecord;
+    try {
+      challenge = JSON.parse(challengeRaw) as EmailLoginChallengeRecord;
+    } catch {
+      await c.env.USER_SESSIONS.delete(challengeKey);
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired verification code.',
+        },
+        401
+      );
+    }
+
+    const now = Date.now();
+    if (challenge.expiresAt <= now) {
+      await c.env.USER_SESSIONS.delete(challengeKey);
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired verification code.',
+        },
+        401
+      );
+    }
+
+    const expectedHash = await hashEmailLoginCode(signingSecret, normalizedEmail, normalizedCode);
+    const matches = timingSafeEqualHex(expectedHash, challenge.codeHash);
+    if (!matches) {
+      challenge.attempts = Number.isFinite(challenge.attempts) ? challenge.attempts + 1 : 1;
+      if (challenge.attempts >= EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS) {
+        await c.env.USER_SESSIONS.delete(challengeKey);
+      } else {
+        const remainingTtlSeconds = Math.max(1, Math.floor((challenge.expiresAt - now) / 1000));
+        await c.env.USER_SESSIONS.put(challengeKey, JSON.stringify(challenge), {
+          expirationTtl: remainingTtlSeconds,
+        });
+      }
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired verification code.',
+        },
+        401
+      );
+    }
+
+    await c.env.USER_SESSIONS.delete(challengeKey);
+
+    const userService = c.get('userService');
+    const authService = c.get('authService');
+    let user = await userService.getUserByEmail(normalizedEmail);
+    if (!user) {
+      const names = deriveEmailLoginNames(normalizedEmail);
+      const createResult = await userService.createUser(
+        {
+          email: normalizedEmail,
+          firstName: names.firstName,
+          lastName: names.lastName,
+          provider: 'google',
+        },
+        'google',
+        `email_${crypto.randomUUID()}`
+      );
+      user = createResult.user;
+    }
+
+    const session = await authService.createSession(user);
+    const isSecure = isSecureRequest(c.req.url);
+    const hostSessionOptions = authService.getSecureCookieOptions({
+      secure: isSecure,
+      sameSite: 'Lax',
+    });
+    const hostCsrfOptions = authService.getCsrfCookieOptions({
+      secure: isSecure,
+      sameSite: 'Lax',
+    });
+    const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`;
+    const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`;
+    c.header('Set-Cookie', sessionCookie);
+    c.header('Set-Cookie', csrfCookie, { append: true });
+
+    return c.json(
+      {
+        user,
+        sessionId: session.sessionId,
+        csrfToken: session.csrfToken,
+        message: 'User authenticated successfully',
+        authMethod: 'email_code',
+      },
+      201
+    );
+  } catch (error) {
+    console.error('Email login code verification error:', error);
     return c.json(
       {
         error: 'Internal Server Error',
@@ -3984,6 +4518,17 @@ app.post('/create-with-oauth', async c => {
     }
 
     // ==================== Common User Creation/Update Logic ====================
+    const normalizedUserEmail = normalizeEmailAddress(userEmail);
+    if (!normalizedUserEmail) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'OAuth provider did not return a valid email.',
+        },
+        400
+      );
+    }
+    userEmail = normalizedUserEmail;
 
     // Check if user already exists
     let user = await userService.getUserByEmail(userEmail);
@@ -4834,6 +5379,46 @@ app.get('/me', requireAuth, async c => {
       ...effectiveUser,
       ...(associatedCompany ? { company: associatedCompany } : {}),
     },
+  });
+});
+
+// GET /me/demo-eligibility - Check whether current user is eligible for instant demo access
+app.get('/me/demo-eligibility', requireAuth, async c => {
+  const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+  if (!authenticatedUser?.email) {
+    return c.json(
+      {
+        success: false,
+        error: 'User context missing after authentication',
+      },
+      401
+    );
+  }
+
+  const companyDomain = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
+  if (!companyDomain) {
+    return c.json({
+      success: true,
+      eligible: false,
+      companyDomain: null,
+    });
+  }
+
+  const registeredCompany = await resolveRegisteredCompany(c.env, companyDomain);
+  if (!registeredCompany) {
+    return c.json({
+      success: true,
+      eligible: false,
+      companyDomain,
+    });
+  }
+
+  return c.json({
+    success: true,
+    eligible: true,
+    companyDomain,
+    companyId: registeredCompany.companyId,
+    companyName: registeredCompany.companyName,
   });
 });
 

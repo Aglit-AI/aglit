@@ -240,6 +240,13 @@ export interface SessionContext {
     terminalProfileId?: string;
     desktopAppProfileId?: string;
   };
+  remoteAuth?: {
+    authMode?: 'api_key' | 'email' | 'user';
+    apiKeyId?: string;
+    apiKeyName?: string;
+    apiKeyHint?: string;
+    userEmail?: string;
+  };
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
@@ -575,6 +582,13 @@ export interface SanitizedSessionContext {
   providerSettings?: ProviderModelSettings;
   hasPendingApproval?: boolean;
   hasError?: boolean;
+  remoteAuth?: {
+    authMode?: 'api_key' | 'email' | 'user';
+    apiKeyId?: string;
+    apiKeyName?: string;
+    apiKeyHint?: string;
+    userEmail?: string;
+  };
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   recentPreviewFramePath?: string;
   recentPreviewFirstMessage?: string;
@@ -712,6 +726,8 @@ export interface SessionHistoryQuery {
   includeMessages?: boolean; // Whether to include full message history
   includeToolExecutions?: boolean; // Whether to include tool execution details
   includeHidden?: boolean; // Include hidden/ephemeral sessions and agents
+  remoteAuthApiKey?: string; // Filter by remote auth API key id/name/hint
+  remoteAuthUserEmail?: string; // Filter by remote auth user email
 }
 
 /**

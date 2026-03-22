@@ -6,6 +6,7 @@ import {
   ProviderModelSettings,
   SessionBugReport,
   SessionConversation,
+  SessionContext,
   SessionHistoryQuery,
   SessionHistoryResponse,
   SessionMessage,
@@ -71,6 +72,31 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'TASK TO COMPLETE:',
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
+const AGENT_NAME_OVERRIDES_BY_ID: Record<string, string> = {
+  'handshake-lucas-agent': 'Handy',
+};
+
+const resolveCanonicalAgentName = (
+  agentId: string | undefined,
+  agentName: string | null | undefined
+): string | null => {
+  const normalizedId =
+    typeof agentId === 'string' && agentId.trim().length > 0
+      ? agentId.trim().toLowerCase()
+      : undefined;
+  if (normalizedId) {
+    const override = AGENT_NAME_OVERRIDES_BY_ID[normalizedId];
+    if (override) {
+      return override;
+    }
+  }
+
+  if (typeof agentName !== 'string') {
+    return null;
+  }
+  const trimmed = agentName.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
 
 const getLatestVisualFramePathFromLiveStream = (
   stream: LiveStream | null | undefined
@@ -266,6 +292,7 @@ type ExtractedLLMInfo = {
   };
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
+  remoteAuth?: SessionContext['remoteAuth'];
   channel?: 'task';
   contextText?: string | null;
   autoApproveTools?: boolean;
@@ -389,6 +416,36 @@ const deriveChannelFromContext = (contextText?: string | null): 'task' | undefin
     return 'task';
   }
   return undefined;
+};
+
+const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth'] | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const record = value as Record<string, unknown>;
+  const authModeRaw = pickNonEmptyString(record.authMode);
+  const authMode =
+    authModeRaw === 'api_key' || authModeRaw === 'email' || authModeRaw === 'user'
+      ? authModeRaw
+      : undefined;
+  const apiKeyId = pickNonEmptyString(record.apiKeyId);
+  const apiKeyName = pickNonEmptyString(record.apiKeyName);
+  const apiKeyHint = pickNonEmptyString(record.apiKeyHint);
+  const userEmailRaw = pickNonEmptyString(record.userEmail);
+  const userEmail = userEmailRaw ? userEmailRaw.toLowerCase() : undefined;
+
+  if (!authMode && !apiKeyId && !apiKeyName && !apiKeyHint && !userEmail) {
+    return undefined;
+  }
+
+  return {
+    ...(authMode ? { authMode } : {}),
+    ...(apiKeyId ? { apiKeyId } : {}),
+    ...(apiKeyName ? { apiKeyName } : {}),
+    ...(apiKeyHint ? { apiKeyHint } : {}),
+    ...(userEmail ? { userEmail } : {}),
+  };
 };
 
 const normalizeDisplayName = (value: unknown): string | null => {
@@ -529,7 +586,19 @@ export class ChatHistoryService {
       includeMessages = false,
       includeToolExecutions = false,
       includeHidden = false,
+      remoteAuthApiKey,
+      remoteAuthUserEmail,
     } = query;
+    const normalizedRemoteAuthApiKey =
+      typeof remoteAuthApiKey === 'string' && remoteAuthApiKey.trim().length > 0
+        ? remoteAuthApiKey.trim().toLowerCase()
+        : '';
+    const normalizedRemoteAuthUserEmail =
+      typeof remoteAuthUserEmail === 'string' && remoteAuthUserEmail.trim().length > 0
+        ? remoteAuthUserEmail.trim().toLowerCase()
+        : '';
+    const hasRemoteAuthFilter =
+      normalizedRemoteAuthApiKey.length > 0 || normalizedRemoteAuthUserEmail.length > 0;
 
     // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
@@ -626,6 +695,15 @@ export class ChatHistoryService {
           }
           continue;
         }
+        if (
+          hasRemoteAuthFilter &&
+          !this.matchesRemoteAuthFilters(conversation, {
+            apiKeyFilter: normalizedRemoteAuthApiKey,
+            userEmailFilter: normalizedRemoteAuthUserEmail,
+          })
+        ) {
+          continue;
+        }
         matchedConversationCount += 1;
         if (matchedConversationCount <= normalizedOffset) {
           continue;
@@ -657,7 +735,7 @@ export class ChatHistoryService {
 
     return {
       conversations,
-      totalCount: sessionMetadataGroups.length,
+      totalCount: hasRemoteAuthFilter ? matchedConversationCount : sessionMetadataGroups.length,
       hasMore,
       scannedPaths: sessionMetadataGroups.flatMap(group =>
         group.map(metadata => metadata.sessionPath)
@@ -802,6 +880,64 @@ export class ChatHistoryService {
     }
 
     return false;
+  }
+
+  private matchesRemoteAuthFilters(
+    conversation: SessionConversation,
+    filters: {
+      apiKeyFilter: string;
+      userEmailFilter: string;
+    }
+  ): boolean {
+    const sessionContext =
+      conversation.sessionContext && typeof conversation.sessionContext === 'object'
+        ? (conversation.sessionContext as Record<string, unknown>)
+        : undefined;
+    const remoteAuth =
+      sessionContext?.remoteAuth && typeof sessionContext.remoteAuth === 'object'
+        ? (sessionContext.remoteAuth as Record<string, unknown>)
+        : undefined;
+
+    if (!remoteAuth) {
+      return false;
+    }
+
+    const hasApiKeyFilter = filters.apiKeyFilter.length > 0;
+    const hasUserEmailFilter = filters.userEmailFilter.length > 0;
+
+    let apiKeyMatches = false;
+    let userEmailMatches = false;
+
+    if (filters.apiKeyFilter) {
+      const apiKeyCandidates = [
+        pickNonEmptyString(remoteAuth.apiKeyId),
+        pickNonEmptyString(remoteAuth.apiKeyName),
+        pickNonEmptyString(remoteAuth.apiKeyHint),
+      ]
+        .filter((value): value is string => Boolean(value))
+        .map(value => value.toLowerCase());
+      apiKeyMatches = apiKeyCandidates.some(value => value.includes(filters.apiKeyFilter));
+    }
+
+    if (filters.userEmailFilter) {
+      const remoteAuthUserEmail = pickNonEmptyString(remoteAuth.userEmail)?.toLowerCase() ?? '';
+      userEmailMatches =
+        remoteAuthUserEmail.length > 0 && remoteAuthUserEmail.includes(filters.userEmailFilter);
+    }
+
+    if (hasApiKeyFilter && hasUserEmailFilter) {
+      return apiKeyMatches || userEmailMatches;
+    }
+
+    if (hasApiKeyFilter) {
+      return apiKeyMatches;
+    }
+
+    if (hasUserEmailFilter) {
+      return userEmailMatches;
+    }
+
+    return true;
   }
 
   private isHiddenSessionConversation(conversation: SessionConversation): boolean {
@@ -2227,6 +2363,7 @@ ${toolsList}
       ...(profiles ? { profiles } : {}),
       ...(toolIds ? { toolIds } : {}),
       ...(securitySnapshot ? { securitySnapshot } : {}),
+      ...(extractedInfo.remoteAuth ? { remoteAuth: extractedInfo.remoteAuth } : {}),
       ...(channel ? { channel } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
       ...(voiceMode !== undefined ? { voiceMode } : {}),
@@ -3346,9 +3483,14 @@ ${toolsList}
         const content = fs.readFileSync(agentsMdPath, 'utf-8');
         const nameMatch = content.match(/- \*\*Agent Name\*\*: (.+)/);
         if (nameMatch) {
-          const extractedName = nameMatch[1].trim();
-          if (extractedName && extractedName !== 'N/A' && extractedName !== agentId) {
-            return extractedName;
+          const extractedName = typeof nameMatch[1] === 'string' ? nameMatch[1].trim() : '';
+          const canonicalExtractedName = resolveCanonicalAgentName(agentId, extractedName);
+          if (
+            canonicalExtractedName &&
+            canonicalExtractedName !== 'N/A' &&
+            canonicalExtractedName !== agentId
+          ) {
+            return canonicalExtractedName;
           }
         }
       } catch (error) {
@@ -3356,27 +3498,51 @@ ${toolsList}
       }
     }
 
-    const resolvedName = await this.getAgentNameFromConfig(agentId);
+    const resolvedName = resolveCanonicalAgentName(
+      agentId,
+      await this.getAgentNameFromConfig(agentId)
+    );
     if (resolvedName) {
       return resolvedName;
     }
 
+    const canonicalOverride = resolveCanonicalAgentName(agentId, null);
+    if (canonicalOverride) {
+      return canonicalOverride;
+    }
+
     // Fallback to agent ID with title case
-    return agentId
-      .split('-')
-      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(' ');
+    return (
+      resolveCanonicalAgentName(
+        agentId,
+        agentId
+          .split('-')
+          .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+          .join(' ')
+      ) ??
+      agentId
+        .split('-')
+        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(' ')
+    );
   }
 
   private async getAgentNameFromConfig(agentId: string): Promise<string | null> {
     if (this.agentNameCache.has(agentId)) {
-      return this.agentNameCache.get(agentId)!;
+      const cachedAgentName = resolveCanonicalAgentName(agentId, this.agentNameCache.get(agentId));
+      if (cachedAgentName) {
+        this.agentNameCache.set(agentId, cachedAgentName);
+      }
+      return cachedAgentName;
     }
 
-    const defaultAgent = DefaultAgentService.getAgentById(agentId);
-    if (defaultAgent?.name) {
-      this.agentNameCache.set(agentId, defaultAgent.name);
-      return defaultAgent.name;
+    const defaultAgentName = resolveCanonicalAgentName(
+      agentId,
+      DefaultAgentService.getAgentById(agentId)?.name
+    );
+    if (defaultAgentName) {
+      this.agentNameCache.set(agentId, defaultAgentName);
+      return defaultAgentName;
     }
 
     if (!this.userAgentCacheLoaded) {
@@ -3384,8 +3550,12 @@ ${toolsList}
         const storedAgents = await this.storageManager.get<AgentConfig[]>('agents', 'list');
         if (storedAgents) {
           for (const agent of storedAgents) {
-            if (agent?.id && agent.name) {
-              this.agentNameCache.set(agent.id, agent.name);
+            if (!agent?.id) {
+              continue;
+            }
+            const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
+            if (canonicalAgentName) {
+              this.agentNameCache.set(agent.id, canonicalAgentName);
             }
           }
         }
@@ -3396,7 +3566,7 @@ ${toolsList}
       }
     }
 
-    return this.agentNameCache.get(agentId) || null;
+    return resolveCanonicalAgentName(agentId, this.agentNameCache.get(agentId));
   }
 
   /**
@@ -3420,6 +3590,7 @@ ${toolsList}
       typeof sessionConfig?.source === 'string' && sessionConfig.source.trim().length > 0
         ? sessionConfig.source.trim()
         : undefined;
+    const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
     const configTitle =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? stripPastedTags(sessionConfig.title).trim()
@@ -3499,6 +3670,7 @@ ${toolsList}
           ...(configToolIds ? { toolIds: configToolIds } : {}),
           ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
           ...(sessionSource ? { source: sessionSource } : {}),
+          ...(remoteAuth ? { remoteAuth } : {}),
           ...(contextText ? { contextText } : {}),
           ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
           ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -3561,6 +3733,7 @@ ${toolsList}
                 ...(configToolIds ? { toolIds: configToolIds } : {}),
                 ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
                 ...(detectedSource ? { source: detectedSource } : {}),
+                ...(remoteAuth ? { remoteAuth } : {}),
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -3595,6 +3768,7 @@ ${toolsList}
             ...(configToolIds ? { toolIds: configToolIds } : {}),
             ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
             ...(detectedSource ? { source: detectedSource } : {}),
+            ...(remoteAuth ? { remoteAuth } : {}),
             ...(contextText ? { contextText } : {}),
             ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
             ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -3625,6 +3799,7 @@ ${toolsList}
         ...(visionModel ? { visionModel } : {}),
       },
       ...(sessionSource ? { source: sessionSource } : {}),
+      ...(remoteAuth ? { remoteAuth } : {}),
       ...(configProfiles ? { profiles: configProfiles } : {}),
       ...(configToolIds ? { toolIds: configToolIds } : {}),
       ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),

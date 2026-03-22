@@ -196,6 +196,8 @@ export const sanitizeChatConfigForClient = (
     hideToolUse?: boolean;
   };
   requireApiKey: boolean;
+  authMode: 'api_key' | 'email';
+  allowedEmailPatterns: string[];
   activeSessionId: string | null;
   initialMessage: string | null;
   customThemeCss: string | null;
@@ -262,6 +264,10 @@ export const sanitizeChatConfigForClient = (
   return {
     preferences,
     requireApiKey: config.requireApiKey !== false,
+    authMode: config.authMode === 'email' ? 'email' : 'api_key',
+    allowedEmailPatterns: Array.isArray(config.allowedEmailPatterns)
+      ? config.allowedEmailPatterns
+      : [],
     activeSessionId,
     initialMessage,
     customThemeCss,

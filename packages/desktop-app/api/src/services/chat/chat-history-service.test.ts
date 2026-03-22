@@ -78,7 +78,8 @@ describe('ChatHistoryService', () => {
       timestamp: now,
       metadata: { provider: 'mcp', isExecuting: false },
     };
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(sessionPath);
     appendSessionTimelineEntry(sessionPath, toolStart);
     appendSessionTimelineEntry(sessionPath, toolDone);
@@ -99,6 +100,36 @@ describe('ChatHistoryService', () => {
         }),
       ])
     );
+  });
+
+  it('canonicalizes legacy Handshake assistant names to Handy in conversation metadata', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'handshake-lucas-agent';
+    const sessionId = 'session-handy-canonical';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Handy (Handshake)\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Hello',
+      timestamp: '2026-03-21T02:00:00.000Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+
+    expect(conversation).not.toBeNull();
+    expect(conversation?.agentName).toBe('Handy');
   });
 
   it('includes resume_user_message in LLM context by default', async () => {
@@ -149,7 +180,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(sessionPath);
     appendSessionTimelineEntry(sessionPath, {
       role: 'tool',
@@ -196,7 +228,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(sessionPath);
     appendSessionTimelineEntry(sessionPath, {
       role: 'user',
@@ -242,7 +275,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(delegatedSessionPath);
     ensureSessionTimeline(rootSessionPath);
 
@@ -305,7 +339,11 @@ describe('ChatHistoryService', () => {
     fs.mkdirSync(delegatedSessionPath, { recursive: true });
     fs.mkdirSync(rootSessionPath, { recursive: true });
 
-    fs.writeFileSync(delegatedSessionPath + '/agents.md', '- **Agent Name**: Delegated Agent\n', 'utf-8');
+    fs.writeFileSync(
+      delegatedSessionPath + '/agents.md',
+      '- **Agent Name**: Delegated Agent\n',
+      'utf-8'
+    );
     fs.writeFileSync(rootSessionPath + '/agents.md', '- **Agent Name**: Root Agent\n', 'utf-8');
     fs.writeFileSync(
       path.join(delegatedSessionPath, 'session-config.json'),
@@ -318,7 +356,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(delegatedSessionPath);
     ensureSessionTimeline(rootSessionPath);
 
@@ -386,11 +425,7 @@ describe('ChatHistoryService', () => {
     fs.mkdirSync(secondarySessionPath, { recursive: true });
 
     fs.writeFileSync(primarySessionPath + '/agents.md', '- **Agent Name**: Root Agent\n', 'utf-8');
-    fs.writeFileSync(
-      secondarySessionPath + '/agents.md',
-      '- **Agent Name**: Myra\n',
-      'utf-8'
-    );
+    fs.writeFileSync(secondarySessionPath + '/agents.md', '- **Agent Name**: Myra\n', 'utf-8');
     fs.writeFileSync(
       path.join(primarySessionPath, 'session-config.json'),
       JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
@@ -402,7 +437,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(primarySessionPath);
     ensureSessionTimeline(secondarySessionPath);
 
@@ -453,7 +489,8 @@ describe('ChatHistoryService', () => {
   it('returns hasMore=true when more sessions exist beyond the page limit', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
 
     for (let index = 0; index < 2; index += 1) {
       const sessionId = `session-pagination-${index}`;
@@ -514,7 +551,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(sessionPath);
     appendSessionTimelineEntry(sessionPath, {
       role: 'user',
@@ -533,7 +571,9 @@ describe('ChatHistoryService', () => {
     });
 
     const firstResult = await service.getRecentConversations({ agentId, limit: 10 });
-    const firstConversation = firstResult.conversations.find(conversation => conversation.id === sessionId);
+    const firstConversation = firstResult.conversations.find(
+      conversation => conversation.id === sessionId
+    );
     const firstContext =
       (firstConversation?.sessionContext as Record<string, unknown> | undefined) ?? undefined;
     expect(firstContext?.recentPreviewFramePath).toBeUndefined();
@@ -575,7 +615,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(sessionPath);
     appendSessionTimelineEntry(sessionPath, {
       role: 'user',
@@ -618,7 +659,8 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const { ensureSessionTimeline, appendSessionTimelineEntry } = await import('./session-timeline-log');
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
     ensureSessionTimeline(sessionPath);
     appendSessionTimelineEntry(sessionPath, {
       role: 'user',

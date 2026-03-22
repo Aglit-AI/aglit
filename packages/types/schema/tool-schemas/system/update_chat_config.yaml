@@ -24,6 +24,16 @@ $defs:
         additionalProperties: false
       requireApiKey:
         type: boolean
+      authMode:
+        type: string
+        enum:
+          - api_key
+          - email
+      allowedEmailPatterns:
+        type: array
+        items:
+          type: string
+          pattern: '^([^\s@]+@[^\s@]+\.[^\s@]+|\*@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$'
       initialMessage:
         type: string
       customThemeCss:

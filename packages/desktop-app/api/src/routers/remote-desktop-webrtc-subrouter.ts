@@ -1,6 +1,7 @@
 import { Response, Router, RequestHandler } from 'express';
 import { container } from 'tsyringe';
 import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
+import { emitEventToSession } from '../services/chat/chat-orchestrator-service.js';
 import {
   RemoteDesktopWebRtcService,
   type RemoteDesktopWebRtcSessionTarget,
@@ -99,8 +100,25 @@ export function addRemoteDesktopWebRtcRoutes(
           return res.status(400).json({ success: false, error: 'streamId is required' });
         }
 
+        const requestedTarget = getRequestedTarget(req.body);
         const webrtc = getRemoteDesktopWebRtcService();
-        const session = webrtc.createSession(chatSessionId, streamId, getRequestedTarget(req.body));
+        const session = webrtc.createSession(chatSessionId, streamId, requestedTarget);
+        emitEventToSession(chatSessionId, {
+          type: 'remote_desktop_webrtc_request',
+          sessionId: chatSessionId,
+          data: {
+            streamId,
+            webrtcSessionId: session.sessionId,
+            chatSessionId,
+            ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
+            ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
+            ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
+            ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
+            ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
+            ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
+          },
+          timestamp: new Date().toISOString(),
+        });
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
         );
