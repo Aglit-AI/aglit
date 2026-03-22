@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   hasStoredRemoteSessionForDevice,
@@ -9,6 +9,7 @@ import {
 export function useMobileRemoteDevices(props: any) {
   const {
     hasSession,
+    refreshKey,
     apiBaseUrl,
     buildAuthHeaders,
     activeRemoteDeviceIdRef,
@@ -142,6 +143,14 @@ export function useMobileRemoteDevices(props: any) {
     remoteSessionIdRef,
     remoteSessionTokenRef,
   ]);
+
+  useEffect(() => {
+    if (!hasSession) {
+      setRemoteDevices([]);
+      return;
+    }
+    void loadRemoteDevices();
+  }, [hasSession, loadRemoteDevices, refreshKey]);
 
   return {
     remoteDevices,

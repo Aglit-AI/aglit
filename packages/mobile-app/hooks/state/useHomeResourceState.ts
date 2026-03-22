@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type {
   AgentSummary,
@@ -7,6 +7,7 @@ import type {
   TaskSummary,
 } from '../../types/mobileApp';
 import type { MobileHomeWidgetItem } from '../../components/home/MobileHomeWidgetsSection';
+import { useMobileChatHistoryStateStore } from '../../stores/mobile-chat-history-state-store';
 
 type UseHomeResourceStateProps = {
   defaultHomeScopeValue: string;
@@ -17,11 +18,16 @@ export function useHomeResourceState({
   defaultHomeScopeValue,
   defaultChatFetchLimit,
 }: UseHomeResourceStateProps) {
+  const setChatHistoryDrawerInputState = useMobileChatHistoryStateStore(
+    state => state.setDrawerInputState
+  );
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
 
-  const [availableHomeReferences, setAvailableHomeReferences] = useState<HomeTrackedReference[]>([]);
+  const [availableHomeReferences, setAvailableHomeReferences] = useState<HomeTrackedReference[]>(
+    []
+  );
   const [selectedHomeScopeValue, setSelectedHomeScopeValue] = useState(defaultHomeScopeValue);
   const hasLoadedHomeScopePreferenceRef = useRef(false);
   const hasLoadedChatLandingWorkspacePreferenceRef = useRef(false);
@@ -41,6 +47,27 @@ export function useHomeResourceState({
   const [homeWidgets, setHomeWidgets] = useState<MobileHomeWidgetItem[]>([]);
   const [homeWidgetsLoading, setHomeWidgetsLoading] = useState(false);
   const homeWidgetsRefreshInFlightRef = useRef(false);
+
+  useEffect(() => {
+    setChatHistoryDrawerInputState({
+      chatsLoading,
+      chatsError,
+      chats,
+      totalChatCount,
+      chatFetchLimit,
+      chatFetchInFlightRef,
+      isLoadingMoreChats,
+    });
+  }, [
+    chatFetchInFlightRef,
+    chatFetchLimit,
+    chats,
+    chatsError,
+    chatsLoading,
+    isLoadingMoreChats,
+    setChatHistoryDrawerInputState,
+    totalChatCount,
+  ]);
 
   return {
     agents,

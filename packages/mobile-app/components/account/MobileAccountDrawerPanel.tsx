@@ -1,11 +1,19 @@
+import { Dimensions, PixelRatio, useWindowDimensions } from 'react-native';
+
+import { useMobileAccountDrawerStore } from '../../stores/mobile-account-drawer-store';
 import { MobileAccountDrawer } from './MobileAccountDrawer';
 
+const isTablet = () => {
+  const { width, height } = Dimensions.get('window');
+  const screenDiagonalInches = Math.sqrt(width * width + height * height) / PixelRatio.get() / 160;
+  return screenDiagonalInches >= 7;
+};
+
 export function MobileAccountDrawerPanel(props: any) {
+  const { width: windowWidth } = useWindowDimensions();
+  const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
   const {
-    showAccountDrawer,
     closeAccountDrawer,
-    windowWidth,
-    isTablet,
     styles,
     t,
     userEmail,
@@ -61,7 +69,10 @@ export function MobileAccountDrawerPanel(props: any) {
   } = props;
 
   const isTabletDevice = isTablet();
-  const drawerWidth = Math.min(windowWidth * (isTabletDevice ? 0.6 : 0.8), isTabletDevice ? 400 : 320);
+  const drawerWidth = Math.min(
+    windowWidth * (isTabletDevice ? 0.6 : 0.8),
+    isTabletDevice ? 400 : 320
+  );
 
   return (
     <MobileAccountDrawer

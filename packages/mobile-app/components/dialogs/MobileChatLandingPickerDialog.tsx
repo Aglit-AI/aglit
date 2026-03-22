@@ -1,34 +1,36 @@
+import { useChatLandingPickerStateStore } from '../../stores/chat-landing-picker-state-store';
 import { ChatLandingAglitPickerModal } from '../home/MobileAuxiliaryDialogs';
-import { useChatLandingPickerDialogStoreState } from '../../stores/chat-landing-picker-dialog-store';
 
 export function MobileChatLandingPickerDialog() {
-  const dialogState = useChatLandingPickerDialogStoreState(state => state.dialogState);
-  if (!dialogState) {
-    return null;
-  }
+  const visible = useChatLandingPickerStateStore(state => state.showChatLandingAglitPicker);
+  const refreshing = useChatLandingPickerStateStore(state => state.chatLandingAglitRefreshing);
+  const tab = useChatLandingPickerStateStore(state => state.chatLandingPickerTab);
+  const setVisible = useChatLandingPickerStateStore(state => state.setShowChatLandingAglitPicker);
+  const setTab = useChatLandingPickerStateStore(state => state.setChatLandingPickerTab);
+  const dialogData = useChatLandingPickerStateStore(state => state.dialogData);
 
   return (
     <ChatLandingAglitPickerModal
-      visible={dialogState.visible}
-      styles={dialogState.styles}
-      refreshing={dialogState.refreshing}
-      sections={dialogState.sections}
-      selectedId={dialogState.selectedId}
-      tab={dialogState.tab}
-      onTabChange={dialogState.setTab}
-      devices={dialogState.devices}
-      remoteDevicesLoading={dialogState.remoteDevicesLoading}
-      activeDeviceId={dialogState.activeDeviceId}
-      linkedDeviceIds={dialogState.linkedDeviceIds}
-      currentComputerName={dialogState.currentComputerName}
-      onClose={() => dialogState.setVisible(false)}
+      visible={visible}
+      styles={dialogData.styles}
+      refreshing={refreshing}
+      sections={dialogData.sections}
+      selectedId={dialogData.selectedId}
+      tab={tab}
+      onTabChange={setTab}
+      devices={dialogData.devices}
+      remoteDevicesLoading={dialogData.remoteDevicesLoading}
+      activeDeviceId={dialogData.activeDeviceId}
+      linkedDeviceIds={dialogData.linkedDeviceIds}
+      currentComputerName={dialogData.currentComputerName}
+      onClose={() => setVisible(false)}
       onRefresh={() => {
-        void dialogState.refresh();
+        void dialogData.refresh();
       }}
-      onSelect={dialogState.selectWorkspace}
+      onSelect={dialogData.selectWorkspace}
       onSelectDevice={(device, isLinked) => {
-        dialogState.setVisible(false);
-        dialogState.selectDevice(device, isLinked);
+        setVisible(false);
+        dialogData.selectDevice(device, isLinked);
       }}
     />
   );

@@ -1,35 +1,38 @@
+import { useRef } from 'react';
+import type { TextInput } from 'react-native';
+
+import { CONNECTION_LOST, DESKTOP_UNREACHABLE } from '../../config/mobileRuntimeConfig';
+import { useTypedTranslation } from '../../i18n';
+import { useAnywhereAccessStore } from '../../stores/anywhere-access-store';
+import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileTwoFactorAuthDialog } from '../remote-access/MobileTwoFactorAuthDialog';
-import { useAnywhereAccessDialogStoreState } from '../../stores/anywhere-access-dialog-store';
 
 export function MobileAnywhereAccessDialog() {
-  const dialogState = useAnywhereAccessDialogStoreState(state => state.dialogState);
-  if (!dialogState) {
-    return null;
-  }
+  const { t } = useTypedTranslation();
+  const visible = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
+  const { agentsError, chatsError, requestChallenge, verifyCode, onClose, onRetry, onReconnect } =
+    useAnywhereAccessStore(state => state.dialogBindings);
+  const pinInputRefs = useRef<Array<TextInput | null>>([null, null, null, null, null, null]);
 
   return (
     <MobileTwoFactorAuthDialog
-      visible={dialogState.visible}
+      visible={visible}
       isDesktopUnreachable={
-        dialogState.agentsError === dialogState.desktopUnreachableError ||
-        dialogState.chatsError === dialogState.desktopUnreachableError
+        agentsError === DESKTOP_UNREACHABLE || chatsError === DESKTOP_UNREACHABLE
       }
-      isConnectionLost={
-        dialogState.agentsError === dialogState.connectionLostError ||
-        dialogState.chatsError === dialogState.connectionLostError
-      }
+      isConnectionLost={agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST}
       onRequestChallenge={() => {
-        void dialogState.requestChallenge();
+        void requestChallenge();
       }}
       onVerify={() => {
-        void dialogState.verifyCode();
+        void verifyCode();
       }}
-      onClose={dialogState.onClose}
-      onRetry={dialogState.onRetry}
-      onReconnect={dialogState.onReconnect}
-      t={dialogState.t}
-      styles={dialogState.styles}
-      pinInputRefs={dialogState.pinInputRefs}
+      onClose={onClose}
+      onRetry={onRetry}
+      onReconnect={onReconnect}
+      t={t}
+      styles={styles}
+      pinInputRefs={pinInputRefs}
       setupImageSource={require('../../assets/anywhere-access-setup.png')}
     />
   );

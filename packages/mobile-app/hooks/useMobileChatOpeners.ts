@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { Alert } from 'react-native';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { useApprovalsDialogStateStore } from '../stores/approvals-dialog-state-store';
+import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-state-store';
 
 type ChatProviderOverride = 'codex' | 'claude' | 'gemini';
 
@@ -80,9 +81,9 @@ export function useMobileChatOpeners(props: any) {
     t,
     chats,
   } = props;
-  const setShowApprovalDialog = useApprovalsDialogStateStore(
-    state => state.setShowApprovalDialog
-  );
+  const setShowApprovalDialog = useApprovalsDialogStateStore(state => state.setShowApprovalDialog);
+  const setOpenApproval = useApprovalsDialogStateStore(state => state.setOpenApproval);
+  const setDrawerInputState = useMobileChatHistoryStateStore(state => state.setDrawerInputState);
 
   const ensureRemoteSessionForDevice = useCallback(
     (deviceId: string | null) => {
@@ -405,12 +406,23 @@ export function useMobileChatOpeners(props: any) {
     [chats, openConversationChat, setShowApprovalDialog]
   );
 
+  useEffect(() => {
+    setOpenApproval(approval => {
+      void handleOpenApproval(approval);
+    });
+  }, [handleOpenApproval, setOpenApproval]);
+
+  useEffect(() => {
+    setDrawerInputState({
+      openConversationChat,
+    });
+  }, [openConversationChat, setDrawerInputState]);
+
   return {
     ensureRemoteSessionForDevice,
     openAgentChat,
     openChatLandingAgent,
     handleSubmitChatLanding,
     openConversationChat,
-    handleOpenApproval,
   };
 }

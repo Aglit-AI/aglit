@@ -1,27 +1,34 @@
+import { useChatLandingPickerStateStore } from '../../stores/chat-landing-picker-state-store';
+import { useRemoteDevicePickerStateStore } from '../../stores/remote-device-picker-state-store';
 import { RemoteDevicePickerModal } from '../remote-access/RemoteDevicePickerModal';
-import { useRemoteDevicePickerDialogStoreState } from '../../stores/remote-device-picker-dialog-store';
 
 export function MobileRemoteDevicePickerDialog() {
-  const dialogState = useRemoteDevicePickerDialogStoreState(state => state.dialogState);
-  if (!dialogState) {
-    return null;
-  }
+  const visible = useRemoteDevicePickerStateStore(state => state.showDevicePicker);
+  const mode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
+  const deletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
+    state => state.deletingRemoteDeviceIds
+  );
+  const setVisible = useRemoteDevicePickerStateStore(state => state.setShowDevicePicker);
+  const dialogData = useRemoteDevicePickerStateStore(state => state.dialogData);
+  const setChatLandingPickerVisible = useChatLandingPickerStateStore(
+    state => state.setShowChatLandingAglitPicker
+  );
 
   return (
     <RemoteDevicePickerModal
-      visible={dialogState.visible}
-      mode={dialogState.mode}
-      devices={dialogState.devices}
-      remoteDevicesLoading={dialogState.remoteDevicesLoading}
-      linkedDeviceIds={dialogState.linkedDeviceIds}
-      deletingRemoteDeviceIds={dialogState.deletingRemoteDeviceIds}
-      onClose={() => dialogState.setVisible(false)}
+      visible={visible}
+      mode={mode}
+      devices={dialogData.devices}
+      remoteDevicesLoading={dialogData.remoteDevicesLoading}
+      linkedDeviceIds={dialogData.linkedDeviceIds}
+      deletingRemoteDeviceIds={deletingRemoteDeviceIds}
+      onClose={() => setVisible(false)}
       onPressDevice={(device, isLinked) => {
-        dialogState.setChatLandingPickerVisible(false);
-        dialogState.onPressDevice(device, isLinked);
+        setChatLandingPickerVisible(false);
+        dialogData.onPressDevice(device, isLinked);
       }}
-      onDeleteDevice={dialogState.onDeleteDevice}
-      styles={dialogState.styles}
+      onDeleteDevice={dialogData.onDeleteDevice}
+      styles={dialogData.styles}
     />
   );
 }

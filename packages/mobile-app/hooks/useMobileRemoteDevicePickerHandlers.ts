@@ -1,6 +1,7 @@
 import { InteractionManager } from 'react-native';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 
+import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
 
 export function useMobileRemoteDevicePickerHandlers(props: any) {
@@ -14,9 +15,17 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
     pinnedRemoteDeviceIdRef,
     applyRemoteSessionForDevice,
     deleteRemoteDevice,
+    styles,
+    devices,
+    remoteDevicesLoading,
+    linkedDeviceIds,
   } = props;
   const setShowDevicePicker = useRemoteDevicePickerStateStore(state => state.setShowDevicePicker);
   const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
+  const setDialogData = useRemoteDevicePickerStateStore(state => state.setDialogData);
+  const setChatLandingPickerDialogData = useChatLandingPickerStateStore(
+    state => state.setDialogData
+  );
 
   const handleDevicePickerPress = useCallback(
     (device: any, isLinked: boolean) => {
@@ -89,8 +98,32 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
     [deleteRemoteDevice, logAppEvent]
   );
 
+  useEffect(() => {
+    setDialogData({
+      styles,
+      devices,
+      remoteDevicesLoading,
+      linkedDeviceIds,
+      onPressDevice: handleDevicePickerPress,
+      onDeleteDevice: handleDevicePickerDelete,
+    });
+  }, [
+    devices,
+    handleDevicePickerDelete,
+    handleDevicePickerPress,
+    linkedDeviceIds,
+    remoteDevicesLoading,
+    setDialogData,
+    styles,
+  ]);
+
+  useEffect(() => {
+    setChatLandingPickerDialogData({
+      selectDevice: handleDevicePickerPress,
+    });
+  }, [handleDevicePickerPress, setChatLandingPickerDialogData]);
+
   return {
     handleDevicePickerPress,
-    handleDevicePickerDelete,
   };
 }

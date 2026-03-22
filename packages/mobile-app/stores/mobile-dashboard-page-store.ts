@@ -1,5 +1,56 @@
 import { create } from 'zustand';
-import type { HomePageViewState } from '../hooks/pages/useHomePageStore';
+import type { ComponentType, RefObject } from 'react';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView as ScrollViewType,
+} from 'react-native';
+
+import type { MobileHomeWidgetItem } from '../components/home/MobileHomeWidgetsSection';
+import type { AgentSummary, TaskSummary } from '../types/mobileApp';
+
+export type HomeBuildShortcutItem = {
+  key: string;
+  title: string;
+  description: string;
+  icon: ComponentType<{
+    size?: number;
+    color?: string;
+    strokeWidth?: number;
+  }>;
+  onPress: () => void;
+};
+
+export type HomePageViewState = {
+  sectionMaxWidth: number;
+  scopedHomeWidgets: MobileHomeWidgetItem[];
+  homeWidgetsLoading: boolean;
+  widgetCardWidth: number;
+  handleOpenHomeWidgetLink: (url: string) => void;
+  homeTasks: TaskSummary[];
+  taskCardWidth: number | `${number}%`;
+  agentsSectionTitle: string;
+  agentsLoading: boolean;
+  agentsError: string | null;
+  displayedAgents: AgentSummary[];
+  agentPages: AgentSummary[][];
+  agentsPagerRef: RefObject<ScrollViewType | null>;
+  agentPageWidth: number;
+  agentCardWidth: number | `${number}%`;
+  handleAgentsPagerMomentumEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  openTwoFactorDialogForDevice: (
+    deviceId: string | null,
+    options?: { allowAnyDevice?: boolean }
+  ) => void;
+  openAgentChat: (agent: AgentSummary, mode?: 'chat' | 'speak' | 'voice') => void;
+  homeBuildShortcuts: HomeBuildShortcutItem[];
+  buildCardSize: number;
+  hasPersistentComputerFooter: boolean;
+  currentComputerName: string | null;
+  canSwitchComputers: boolean;
+  openWorkspaceComputerPicker: (tab: 'workspaces' | 'computers') => void;
+  chatsError: string | null;
+};
 
 type MobileDashboardPageStoreState = {
   pageState: HomePageViewState | null;

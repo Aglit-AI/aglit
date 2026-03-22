@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import type { ConversationSearchResult } from '@aglit-ai/types';
 
@@ -44,6 +44,11 @@ type UseMobileChatSearchNavigationProps = {
     }
   ) => Promise<void>;
   chatFetchLimit: number;
+  accessTokenVersion: number;
+  remoteSessionCookieResetKey: number;
+  activeRemoteDeviceId: string | null;
+  fetchChatPreviewDataUrl: (value: string) => Promise<string | null>;
+  previewDebug: (message: string, details?: Record<string, unknown>) => void;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -65,8 +70,14 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
     totalChatCount,
     loadChats,
     chatFetchLimit,
+    accessTokenVersion,
+    remoteSessionCookieResetKey,
+    activeRemoteDeviceId,
+    fetchChatPreviewDataUrl,
+    previewDebug,
   } = props;
   const setChatPage = useMobileChatHistoryStateStore(state => state.setChatPage);
+  const setDrawerInputState = useMobileChatHistoryStateStore(state => state.setDrawerInputState);
   const setSelectedMainSection = useMobileMainSectionStore(state => state.setSelectedMainSection);
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
   const setSearchResults = useMobileChatSearchStore(state => state.setSearchResults);
@@ -243,6 +254,35 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
     },
     [closeNavDrawer, setSelectedMainSection]
   );
+
+  useEffect(() => {
+    setDrawerInputState({
+      closeNavDrawer,
+      handleSelectMainSection,
+      handleSearchChange,
+      clearSearch,
+      loadChats,
+      logAppEvent,
+      accessTokenVersion,
+      remoteSessionCookieResetKey,
+      activeRemoteDeviceId,
+      fetchChatPreviewDataUrl,
+      previewDebug,
+    });
+  }, [
+    accessTokenVersion,
+    activeRemoteDeviceId,
+    clearSearch,
+    closeNavDrawer,
+    fetchChatPreviewDataUrl,
+    handleSearchChange,
+    handleSelectMainSection,
+    loadChats,
+    logAppEvent,
+    previewDebug,
+    remoteSessionCookieResetKey,
+    setDrawerInputState,
+  ]);
 
   return {
     handleSearchChange,

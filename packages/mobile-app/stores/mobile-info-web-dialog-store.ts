@@ -1,12 +1,11 @@
 import { create } from 'zustand';
-import type { InfoWebDialogViewState } from '../hooks/dialogs/useInfoWebDialogStore';
 
 type MobileInfoWebDialogStoreState = {
-  dialogState: InfoWebDialogViewState | null;
-  setDialogState: (value: InfoWebDialogViewState) => void;
+  infoModal: { title: string; url: string } | null;
+  setInfoModal: (value: { title: string; url: string } | null) => void;
 };
 
 export const useMobileInfoWebDialogStore = create<MobileInfoWebDialogStoreState>(set => ({
-  dialogState: null,
-  setDialogState: value => set({ dialogState: value }),
+  infoModal: null,
+  setInfoModal: value => set({ infoModal: value }),
 }));

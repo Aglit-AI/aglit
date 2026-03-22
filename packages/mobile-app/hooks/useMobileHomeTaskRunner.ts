@@ -1,8 +1,200 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, type MutableRefObject } from 'react';
 import { Alert } from 'react-native';
+import type { MobileAnalyticsParams } from '../analytics';
+import type { TypedTFunction } from '../i18n';
 import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
 
-export function useMobileHomeTaskRunner(props: any) {
+type TaskRecord = {
+  id: string;
+  name?: string;
+  agentId?: unknown;
+};
+
+type TaskRunPayload = Record<string, unknown>;
+
+type UseMobileHomeTaskRunnerProps = {
+  runningTaskId: string | null;
+  isRestoringSession: boolean;
+  tasksLoading: boolean;
+  setRunningTaskId: (value: string | null | ((current: string | null) => string | null)) => void;
+  logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
+  executeTaskTool: (args: Record<string, unknown>, reason: string) => Promise<TaskRunPayload>;
+  selectedChatLandingAgentIdRef: MutableRefObject<string | null>;
+  selectedChatLandingAglitIdRef: MutableRefObject<string | null>;
+  resolveAgentTarget: (
+    agentId: string,
+    fallbackDeviceId: string | null
+  ) => { agentId: string; baseAgentId: string; deviceId: string | null };
+  activeRemoteDeviceIdRef: MutableRefObject<string | null>;
+  rootAgentId: string;
+  queueActiveChat: (target: {
+    agentId: string;
+    title: string;
+    sessionId: string;
+    mode: 'chat';
+    openLoadingImmediately: boolean;
+  }) => void;
+  loadTasks: () => Promise<void> | void;
+  loadHomeReferences: () => Promise<void> | void;
+  loadHomeWidgets: () => Promise<void> | void;
+  t: TypedTFunction;
+};
+
+const toTrimmedString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const toObjectRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const extractTaskRunSessionId = (payload: TaskRunPayload): string | null => {
+  const isTaskSessionId = (value: string | null): value is string =>
+    Boolean(value && value.startsWith('task-'));
+
+  const top = toObjectRecord(payload);
+  if (!top) {
+    return null;
+  }
+  const run = toObjectRecord(top.run);
+  const actionSnapshot = toObjectRecord(top.actionSnapshot);
+  const triggerSnapshot = toObjectRecord(top.triggerSnapshot);
+  const topMeta = toObjectRecord(top._meta);
+
+  const directCandidates = [
+    toTrimmedString(run?.sessionId),
+    toTrimmedString(run?.session_id),
+    toTrimmedString(run?.taskSessionId),
+    toTrimmedString(run?.task_session_id),
+    toTrimmedString(actionSnapshot?.sessionId),
+    toTrimmedString(actionSnapshot?.session_id),
+    toTrimmedString(triggerSnapshot?.sessionId),
+    toTrimmedString(triggerSnapshot?.session_id),
+    toTrimmedString(topMeta?.sessionId),
+    toTrimmedString(topMeta?.session_id),
+    toTrimmedString(top.sessionId),
+    toTrimmedString(top.session_id),
+  ];
+  for (const candidate of directCandidates) {
+    if (isTaskSessionId(candidate)) {
+      return candidate;
+    }
+  }
+
+  const taskId =
+    toTrimmedString(top.taskId) ??
+    toTrimmedString(top.task_id) ??
+    toTrimmedString(run?.taskId) ??
+    toTrimmedString(run?.task_id);
+  const runId =
+    toTrimmedString(top.runId) ??
+    toTrimmedString(top.run_id) ??
+    toTrimmedString(run?.runId) ??
+    toTrimmedString(run?.run_id) ??
+    toTrimmedString(run?.id);
+  if (taskId && runId) {
+    return `task-${taskId}-${runId}`;
+  }
+
+  // Last-resort walk: only accept task-prefixed session ids to avoid opening unrelated chats.
+  const seen = new Set<unknown>();
+  const walk = (value: unknown, depth: number): string | null => {
+    if (depth > 7 || value == null) {
+      return null;
+    }
+    const direct = toTrimmedString(value);
+    if (isTaskSessionId(direct)) {
+      return direct;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const nested = walk(item, depth + 1);
+        if (nested) {
+          return nested;
+        }
+      }
+      return null;
+    }
+    if (typeof value !== 'object') {
+      return null;
+    }
+    if (seen.has(value)) {
+      return null;
+    }
+    seen.add(value);
+
+    const record = value as Record<string, unknown>;
+    const nestedPriority = [
+      record.run,
+      record.actionSnapshot,
+      record.triggerSnapshot,
+      record._meta,
+      record.result,
+      record.metadata,
+    ];
+    for (const item of nestedPriority) {
+      const nested = walk(item, depth + 1);
+      if (nested) {
+        return nested;
+      }
+    }
+    for (const item of Object.values(record)) {
+      const nested = walk(item, depth + 1);
+      if (nested) {
+        return nested;
+      }
+    }
+    return null;
+  };
+
+  return walk(payload, 0);
+};
+
+const extractTaskRunId = (payload: TaskRunPayload): string | null => {
+  const top = toObjectRecord(payload);
+  if (!top) {
+    return null;
+  }
+  const run = toObjectRecord(top.run);
+  return (
+    toTrimmedString(top.runId) ??
+    toTrimmedString(top.run_id) ??
+    toTrimmedString(run?.runId) ??
+    toTrimmedString(run?.run_id) ??
+    toTrimmedString(run?.id)
+  );
+};
+
+const extractTaskRunAgentId = (payload: TaskRunPayload): string | null => {
+  const top = toObjectRecord(payload);
+  if (!top) {
+    return null;
+  }
+  const run = toObjectRecord(top.run);
+  const actionSnapshot = toObjectRecord(top.actionSnapshot);
+  const triggerSnapshot = toObjectRecord(top.triggerSnapshot);
+  const topMeta = toObjectRecord(top._meta);
+
+  return (
+    toTrimmedString(run?.agentId) ??
+    toTrimmedString(run?.agent_id) ??
+    toTrimmedString(actionSnapshot?.agentId) ??
+    toTrimmedString(actionSnapshot?.agent_id) ??
+    toTrimmedString(triggerSnapshot?.agentId) ??
+    toTrimmedString(triggerSnapshot?.agent_id) ??
+    toTrimmedString(topMeta?.agentId) ??
+    toTrimmedString(topMeta?.agent_id) ??
+    toTrimmedString(top.agentId) ??
+    toTrimmedString(top.agent_id)
+  );
+};
+
+export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
   const {
     runningTaskId,
     isRestoringSession,
@@ -10,10 +202,6 @@ export function useMobileHomeTaskRunner(props: any) {
     setRunningTaskId,
     logAppEvent,
     executeTaskTool,
-    extractTaskRunSessionId,
-    extractTaskRunAgentId,
-    extractTaskRunId,
-    toTrimmedString,
     selectedChatLandingAgentIdRef,
     selectedChatLandingAglitIdRef,
     resolveAgentTarget,
@@ -28,7 +216,7 @@ export function useMobileHomeTaskRunner(props: any) {
   const setTaskRunnerState = useMobileTaskRunnerStore(state => state.setTaskRunnerState);
 
   const runTaskFromHome = useCallback(
-    async (task: any) => {
+    async (task: TaskRecord) => {
       if (runningTaskId || isRestoringSession) {
         return;
       }
@@ -57,7 +245,7 @@ export function useMobileHomeTaskRunner(props: any) {
         let launchedSessionId = extractTaskRunSessionId(runResult);
         let launchedAgentId =
           extractTaskRunAgentId(runResult) ??
-          toTrimmedString((task as Record<string, unknown>).agentId) ??
+          toTrimmedString(task.agentId) ??
           selectedChatLandingAgentIdRef.current ??
           null;
         const runId = extractTaskRunId(runResult);
@@ -150,13 +338,12 @@ export function useMobileHomeTaskRunner(props: any) {
       selectedChatLandingAglitIdRef,
       setRunningTaskId,
       t,
-      toTrimmedString,
     ]
   );
 
   useEffect(() => {
     setTaskRunnerState({
-      runTask: runTaskFromHome,
+      runTask: runTaskFromHome as (task: unknown) => Promise<void>,
       runningTaskId,
       isRestoringSession,
       tasksLoading,

@@ -5,6 +5,20 @@ import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 
+import {
+  parseFacebookOAuthDeepLink,
+  parseGoogleOAuthDeepLink,
+  parseXOAuthDeepLink,
+} from '../auth/mobileOAuth';
+import {
+  FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS,
+  FACEBOOK_NATIVE_STATE_MARKER,
+  GOOGLE_NATIVE_OAUTH_STATE_TTL_MS,
+  GOOGLE_NATIVE_STATE_MARKER,
+  X_OAUTH_REQUEST_TTL_MS,
+} from '../config/mobileRuntimeConfig';
+import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '../crypto';
+import { parseDeepLink } from '../links/mobileDeepLinks';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 
@@ -16,16 +30,8 @@ export function useMobileDeepLinkNotifications(props: any) {
     logAppEvent,
     setActiveChat,
     defaultTextChatMode,
-    parseGoogleOAuthDeepLink,
-    parseFacebookOAuthDeepLink,
-    parseXOAuthDeepLink,
-    googleNativeStateMarker,
-    googleNativeOauthStateTtlMs,
-    facebookNativeStateMarker,
-    facebookNativeOauthStateTtlMs,
     pendingGoogleBrowserOAuthStateRef,
     pendingFacebookBrowserOAuthStateRef,
-    xOauthRequestTtlMs,
     pendingXOAuthRequestRef,
     xOAuthRequestStorageKey,
     setAuthError,
@@ -34,14 +40,10 @@ export function useMobileDeepLinkNotifications(props: any) {
     finalizeWithXOAuth1Ref,
     finalizeWithXAuthorizationCodeRef,
     setIsSigningIn,
-    parseDeepLink,
     hasSession,
     pendingDeepLinkRef,
     encryptionKeysRef,
     encryptionKeysStorageKey,
-    deriveAESKey,
-    decryptPayload,
-    isEncryptedEnvelope,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
     appendRemoteAccessDeviceId,
@@ -52,8 +54,6 @@ export function useMobileDeepLinkNotifications(props: any) {
     signingKeysRef,
     signingKeysStorageKey,
     inferSigningAlgorithm,
-    setShowAnywhereAccessDialog,
-    openedAnywhereAccessDialogRef,
   } = props;
   const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
@@ -193,7 +193,7 @@ export function useMobileDeepLinkNotifications(props: any) {
         const callbackState = googleOAuthPayload.state;
         const pendingBrowserOAuthState = pendingGoogleBrowserOAuthStateRef.current;
         const hasNativeMarker =
-          typeof callbackState === 'string' && callbackState.includes(googleNativeStateMarker);
+          typeof callbackState === 'string' && callbackState.includes(GOOGLE_NATIVE_STATE_MARKER);
 
         if (!callbackState || !hasNativeMarker) {
           pendingGoogleBrowserOAuthStateRef.current = null;
@@ -206,7 +206,7 @@ export function useMobileDeepLinkNotifications(props: any) {
           return;
         }
 
-        if (Date.now() - pendingBrowserOAuthState.createdAtMs > googleNativeOauthStateTtlMs) {
+        if (Date.now() - pendingBrowserOAuthState.createdAtMs > GOOGLE_NATIVE_OAUTH_STATE_TTL_MS) {
           pendingGoogleBrowserOAuthStateRef.current = null;
           setAuthError('Google Sign-In session expired. Please try signing in again.');
           return;
@@ -254,7 +254,7 @@ export function useMobileDeepLinkNotifications(props: any) {
         const callbackState = facebookOAuthPayload.state;
         const pendingBrowserOAuthState = pendingFacebookBrowserOAuthStateRef.current;
         const hasNativeMarker =
-          typeof callbackState === 'string' && callbackState.includes(facebookNativeStateMarker);
+          typeof callbackState === 'string' && callbackState.includes(FACEBOOK_NATIVE_STATE_MARKER);
 
         if (!callbackState || !hasNativeMarker) {
           pendingFacebookBrowserOAuthStateRef.current = null;
@@ -267,7 +267,10 @@ export function useMobileDeepLinkNotifications(props: any) {
           return;
         }
 
-        if (Date.now() - pendingBrowserOAuthState.createdAtMs > facebookNativeOauthStateTtlMs) {
+        if (
+          Date.now() - pendingBrowserOAuthState.createdAtMs >
+          FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS
+        ) {
           pendingFacebookBrowserOAuthStateRef.current = null;
           setAuthError('Facebook Sign-In session expired. Please try signing in again.');
           return;
@@ -327,7 +330,7 @@ export function useMobileDeepLinkNotifications(props: any) {
             return;
           }
 
-          if (Date.now() - pendingXOAuthRequest.createdAtMs > xOauthRequestTtlMs) {
+          if (Date.now() - pendingXOAuthRequest.createdAtMs > X_OAUTH_REQUEST_TTL_MS) {
             await clearPendingXOAuthRequest();
             setAuthError('X Sign-In session expired. Please try signing in again.');
             return;
@@ -443,10 +446,10 @@ export function useMobileDeepLinkNotifications(props: any) {
       finalizeWithFacebookAuthorizationCodeRef,
       finalizeWithXOAuth1Ref,
       finalizeWithXAuthorizationCodeRef,
-      facebookNativeOauthStateTtlMs,
-      facebookNativeStateMarker,
-      googleNativeOauthStateTtlMs,
-      googleNativeStateMarker,
+      FACEBOOK_NATIVE_OAUTH_STATE_TTL_MS,
+      FACEBOOK_NATIVE_STATE_MARKER,
+      GOOGLE_NATIVE_OAUTH_STATE_TTL_MS,
+      GOOGLE_NATIVE_STATE_MARKER,
       hasSession,
       logAppEvent,
       openDeepLinkTarget,
@@ -458,7 +461,7 @@ export function useMobileDeepLinkNotifications(props: any) {
       pendingDeepLinkRef,
       pendingGoogleBrowserOAuthStateRef,
       readPendingXOAuthRequest,
-      xOauthRequestTtlMs,
+      X_OAUTH_REQUEST_TTL_MS,
       setAuthError,
       setIsSigningIn,
     ]
@@ -831,8 +834,6 @@ export function useMobileDeepLinkNotifications(props: any) {
     remoteSessionTokenRef,
     remoteSessionTokenStorageKey,
     resolveAgentTarget,
-    setShowAnywhereAccessDialog,
-    openedAnywhereAccessDialogRef,
     signingKeysRef,
     signingKeysStorageKey,
   ]);

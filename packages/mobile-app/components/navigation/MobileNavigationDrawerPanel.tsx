@@ -1,45 +1,63 @@
+import { Dimensions, PixelRatio, useWindowDimensions } from 'react-native';
+
+import {
+  CONNECTION_LOST,
+  DESKTOP_UNREACHABLE,
+  DEVICE_SETUP_REQUIRED,
+} from '../../config/mobileRuntimeConfig';
+import { useTypedTranslation } from '../../i18n';
+import {
+  firstNonEmptyString,
+  formatRelativeTime,
+  formatToolExecutionCount,
+  resolveConversationToolExecutionCount,
+  stripPastedTags,
+} from '../../lib/mobileAppHelpers';
+import { resolveConversationPreviewParts } from '../../lib/mobilePreviewHelpers';
+import { useMobileActiveSessionsStore } from '../../stores/mobile-active-sessions-store';
+import { useMobileMainSectionStore } from '../../stores/mobile-main-section-store';
+import { useMobileNavDrawerStore } from '../../stores/mobile-nav-drawer-store';
+import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileNavigationDrawer } from './MobileNavigationDrawer';
 
+const isTablet = () => {
+  const { width, height } = Dimensions.get('window');
+  const screenDiagonalInches = Math.sqrt(width * width + height * height) / PixelRatio.get() / 160;
+  return screenDiagonalInches >= 7;
+};
+
 export function MobileNavigationDrawerPanel(props: any) {
+  const { t } = useTypedTranslation();
+  const { width: windowWidth } = useWindowDimensions();
+  const showNavDrawer = useMobileNavDrawerStore(state => state.showNavDrawer);
+  const selectedMainSection = useMobileMainSectionStore(state => state.selectedMainSection);
+  const activeSessions = useMobileActiveSessionsStore(state => state.activeSessions);
   const {
-    showNavDrawer,
     closeNavDrawer,
-    windowWidth,
-    isTablet,
-    styles,
     showSearchResults,
     chatsLoading,
     chatsError,
     chats,
     chatPreviewImageBySessionId,
     handleChatListEndReached,
-    selectedMainSection,
     handleSelectMainSection,
-    t,
     searchQuery,
     handleSearchChange,
     clearSearch,
     isSearching,
     isLoadingMoreChats,
-    activeSessions,
     resolveConversationPreviewFramePath,
-    resolveConversationPreviewParts,
-    stripPastedTags,
-    firstNonEmptyString,
-    formatToolExecutionCount,
-    resolveConversationToolExecutionCount,
-    formatRelativeTime,
     previewDebug,
     openConversationChat,
     searchResults,
     openTwoFactorDialogForDevice,
-    DEVICE_SETUP_REQUIRED,
-    DESKTOP_UNREACHABLE,
-    CONNECTION_LOST,
   } = props;
 
   const isTabletDevice = isTablet();
-  const drawerWidth = Math.min(windowWidth * (isTabletDevice ? 0.5 : 0.88), isTabletDevice ? 420 : 360);
+  const drawerWidth = Math.min(
+    windowWidth * (isTabletDevice ? 0.5 : 0.88),
+    isTabletDevice ? 420 : 360
+  );
 
   return (
     <MobileNavigationDrawer

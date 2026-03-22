@@ -1,20 +1,28 @@
-import { Text, TouchableOpacity, View } from 'react-native';
+import { View } from 'react-native';
 
+import {
+  CONNECTION_LOST,
+  DESKTOP_UNREACHABLE,
+  DEVICE_SETUP_REQUIRED,
+} from '../../config/mobileRuntimeConfig';
+import { useTypedTranslation } from '../../i18n';
 import { useMobileChatPageStore } from '../../stores/mobile-chat-page-store';
+import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
 import { MobileNewChatSuggestionsSection } from '../home/MobileNewChatSuggestionsSection';
 import { MobileNewChatTitleSection } from '../home/MobileNewChatTitleSection';
 import { MobileSelectedComputerFooter } from '../home/MobileSelectedComputerFooter';
+import { VoiceBarsIcon } from '../icons/VoiceBarsIcon';
 import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
 export function MobileNewChatPage() {
+  const { t } = useTypedTranslation();
   const state = useMobileChatPageStore(store => store.pageState);
   if (!state) {
     return null;
   }
 
   const {
-    styles,
     sectionMaxWidth,
     windowHeight,
     chatLandingTitleLabel,
@@ -29,7 +37,6 @@ export function MobileNewChatPage() {
     chatLandingSubmitting,
     openChatLandingAgent,
     handleSubmitChatLanding,
-    VoiceIconComponent,
     chatLandingDisplayedSuggestionItems,
     chatLandingPrimaryMusicPreview,
     chatLandingMusicPreviews,
@@ -44,13 +51,9 @@ export function MobileNewChatPage() {
     setChatLandingPersonalizeDialogOpen,
     handleShuffleChatLandingSuggestions,
     handlePersonalizeChatLandingSuggestions,
-    t,
     agentsError,
     chatsError,
     openTwoFactorDialogForDevice,
-    CONNECTION_LOST,
-    DEVICE_SETUP_REQUIRED,
-    DESKTOP_UNREACHABLE,
     hasPersistentComputerFooter,
     currentComputerName,
     canSwitchComputers,
@@ -113,7 +116,7 @@ export function MobileNewChatPage() {
           onSubmit={() => {
             void handleSubmitChatLanding();
           }}
-          VoiceIconComponent={VoiceIconComponent}
+          VoiceIconComponent={VoiceBarsIcon}
         />
 
         <MobileNewChatSuggestionsSection

@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
 
 export function useMobileAccountActions(props: any) {
   const {
@@ -10,14 +11,16 @@ export function useMobileAccountActions(props: any) {
     logAppEvent,
     hasSession,
     t,
-    isDeletingAccount,
-    setIsDeletingAccount,
     fetchWithRetry,
     apiBaseUrl,
     buildAuthHeaders,
     refreshAccessTokenSafely,
   } = props;
   const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
+  const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
+    state => state.setDrawerState
+  );
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -123,6 +126,14 @@ export function useMobileAccountActions(props: any) {
     setShowAccountDrawer,
     t,
   ]);
+
+  useEffect(() => {
+    setAccountSettingsDrawerState({
+      closeAccountDrawer,
+      handleAccountSignOut,
+      isDeletingAccount,
+    });
+  }, [closeAccountDrawer, handleAccountSignOut, isDeletingAccount, setAccountSettingsDrawerState]);
 
   return {
     openAccountDrawer,

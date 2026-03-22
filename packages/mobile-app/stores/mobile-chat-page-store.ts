@@ -1,5 +1,58 @@
 import { create } from 'zustand';
-import type { NewChatPageViewState } from '../hooks/pages/useNewChatPageStore';
+import type { MutableRefObject } from 'react';
+import type {
+  MobileChatLandingMusicPreview,
+  MobileChatLandingSuggestionItem,
+} from '../components/home/chatLandingSuggestions';
+
+export type NewChatPageViewState = {
+  sectionMaxWidth: number;
+  windowHeight: number;
+  chatLandingTitleLabel: string;
+  chatLandingDescription: string;
+  canCycleWorkspaceAgents: boolean;
+  cycleWorkspaceAgent: (direction: -1 | 1) => void;
+  chatLandingThemeStyles: {
+    title: Record<string, unknown>;
+    subtitle: Record<string, unknown>;
+    composer: Record<string, unknown>;
+    gradientColors: [string, string, string];
+  };
+  chatLandingDraft: string;
+  setChatLandingDraft: (value: string) => void;
+  selectedChatLandingAgentName: string;
+  chatLandingComposerPlaceholder: string;
+  chatLandingSubmitting: boolean;
+  openChatLandingAgent: (mode?: 'text' | 'voice') => void;
+  handleSubmitChatLanding: (
+    message?: string,
+    options?: { provider?: 'codex' | 'claude' | 'gemini' }
+  ) => Promise<void>;
+  chatLandingDisplayedSuggestionItems: MobileChatLandingSuggestionItem[];
+  chatLandingPrimaryMusicPreview: MobileChatLandingMusicPreview | null;
+  chatLandingMusicPreviews: MobileChatLandingMusicPreview[];
+  chatLandingPreviewImageHeaders: Record<string, string>;
+  ignoreSuggestionPressUntilRef: MutableRefObject<number>;
+  setMainScrollEnabled: (value: boolean) => void;
+  appendChatLandingSuggestionBatch: () => void;
+  chatLandingUseWorkspaceTaskRailOnly: boolean;
+  chatLandingRefreshingSuggestions: boolean;
+  hasActiveChatLandingPersonalizationRun: boolean;
+  chatLandingPersonalizeDialogOpen: boolean;
+  setChatLandingPersonalizeDialogOpen: (value: boolean) => void;
+  handleShuffleChatLandingSuggestions: () => void;
+  handlePersonalizeChatLandingSuggestions: () => Promise<void>;
+  agentsError: string | null;
+  chatsError: string | null;
+  openTwoFactorDialogForDevice: (
+    deviceId: string | null,
+    options?: { allowAnyDevice?: boolean }
+  ) => void;
+  hasPersistentComputerFooter: boolean;
+  currentComputerName: string | null;
+  canSwitchComputers: boolean;
+  openWorkspaceComputerPicker: (tab: 'workspaces' | 'computers') => void;
+};
 
 type MobileChatPageStoreState = {
   pageState: NewChatPageViewState | null;

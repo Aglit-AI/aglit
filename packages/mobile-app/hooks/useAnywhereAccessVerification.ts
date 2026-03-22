@@ -1,61 +1,72 @@
 import { useCallback, useEffect } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
+import {
+  CONNECTION_LOST,
+  DESKTOP_UNREACHABLE,
+  REMOTE_ACCESS_API_URL,
+  TWO_FACTOR_REQUEST_TIMEOUT_MS,
+} from '../config/mobileRuntimeConfig';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+
+const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
+const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
+const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
+const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
+const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
+const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+const CHAT_FETCH_LIMIT = 20;
 
 export function useAnywhereAccessVerification(props: any) {
   const {
     hasSession,
     agentsError,
     chatsError,
-    desktopUnreachable,
-    connectionLost,
     accessTokenRef,
     buildAuthHeaders,
     clientInstanceIdRef,
-    clientInstanceStorageKey,
     generateNonce,
     twoFactorTargetDeviceIdRef,
     pinnedRemoteDeviceIdRef,
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     sharedKeychainModule,
-    pushTokenStorageKey,
     userEmail,
     registerDeviceWithBackend,
     inferSigningAlgorithm,
     deriveAESKey,
     generateEd25519KeyPair,
     generateECDHKeyPair,
-    remoteAccessApiUrl,
-    twoFactorRequestTimeoutMs,
-    remoteSessionIdStorageKey,
-    remoteSessionTokenStorageKey,
-    signingKeysStorageKey,
-    encryptionKeysStorageKey,
     loadAgents,
     loadChats,
     loadTasks,
     loadHomeReferences,
     loadHomeWidgets,
-    chatFetchLimit,
     setRemoteDevices,
-    setTwoFactorDeviceLabel,
-    setIsTwoFactorLoading,
-    setIsTwoFactorVerifying,
-    isTwoFactorLoading,
-    twoFactorError,
     applyRemoteSessionForDevice,
     applyChallengeTargetFromPayload,
     buildDefaultDeviceLabel,
     persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
-    twoFactorChallenge,
-    twoFactorCode,
-    twoFactorDeviceLabel,
     runtime,
   } = props;
+  const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
+  const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
+  const setShowAnywhereAccessDialog = useAnywhereAccessStore(
+    state => state.setShowAnywhereAccessDialog
+  );
+  const twoFactorChallenge = useAnywhereAccessStore(state => state.twoFactorChallenge);
+  const setTwoFactorChallenge = useAnywhereAccessStore(state => state.setTwoFactorChallenge);
+  const twoFactorCode = useAnywhereAccessStore(state => state.twoFactorCode);
+  const setTwoFactorCode = useAnywhereAccessStore(state => state.setTwoFactorCode);
+  const twoFactorDeviceLabel = useAnywhereAccessStore(state => state.twoFactorDeviceLabel);
+  const setTwoFactorDeviceLabel = useAnywhereAccessStore(state => state.setTwoFactorDeviceLabel);
+  const twoFactorError = useAnywhereAccessStore(state => state.twoFactorError);
+  const setTwoFactorError = useAnywhereAccessStore(state => state.setTwoFactorError);
+  const isTwoFactorLoading = useAnywhereAccessStore(state => state.isTwoFactorLoading);
+  const setIsTwoFactorLoading = useAnywhereAccessStore(state => state.setIsTwoFactorLoading);
+  const setIsTwoFactorVerifying = useAnywhereAccessStore(state => state.setIsTwoFactorVerifying);
   const {
-    showAnywhereAccessDialog,
     allowAnyDeviceForTwoFactorRef,
     twoFactorFlowRef,
     autoTwoFactorRequestedRef,
@@ -69,10 +80,6 @@ export function useAnywhereAccessVerification(props: any) {
     reconnectAttemptRef,
     reconnectTimeoutRef,
     hadValidSessionRef,
-    setShowAnywhereAccessDialog,
-    setTwoFactorChallenge,
-    setTwoFactorCode,
-    setTwoFactorError,
     setAgentsError,
     setChatsError,
     setWebViewReloadKey,
@@ -84,7 +91,7 @@ export function useAnywhereAccessVerification(props: any) {
       return clientInstanceIdRef.current;
     }
     try {
-      const stored = await SecureStore.getItemAsync(clientInstanceStorageKey);
+      const stored = await SecureStore.getItemAsync(CLIENT_INSTANCE_STORAGE_KEY);
       if (stored && stored.trim().length > 0) {
         clientInstanceIdRef.current = stored.trim();
         return stored.trim();
@@ -94,9 +101,9 @@ export function useAnywhereAccessVerification(props: any) {
     }
     const newId = generateNonce();
     clientInstanceIdRef.current = newId;
-    void SecureStore.setItemAsync(clientInstanceStorageKey, newId).catch(() => {});
+    void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, newId).catch(() => {});
     return newId;
-  }, [clientInstanceIdRef, clientInstanceStorageKey, generateNonce]);
+  }, [clientInstanceIdRef, CLIENT_INSTANCE_STORAGE_KEY, generateNonce]);
 
   const handleAnywhereAccessComplete = useCallback(() => {
     setShowAnywhereAccessDialog(false);
@@ -123,14 +130,14 @@ export function useAnywhereAccessVerification(props: any) {
       had_challenge: Boolean(twoFactorChallenge),
     });
     void loadAgents();
-    void loadChats(chatFetchLimit, { reset: true });
+    void loadChats(CHAT_FETCH_LIMIT, { reset: true });
     void loadTasks();
     void loadHomeReferences();
     void loadHomeWidgets();
   }, [
     allowAnyDeviceForTwoFactorRef,
     autoTwoFactorRequestedRef,
-    chatFetchLimit,
+    CHAT_FETCH_LIMIT,
     forceNewChallengeRef,
     hadValidSessionRef,
     loadAgents,
@@ -172,7 +179,7 @@ export function useAnywhereAccessVerification(props: any) {
     try {
       const fetchWithTimeout = async (url: string, init: RequestInit) => {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), twoFactorRequestTimeoutMs);
+        const timeoutId = setTimeout(() => controller.abort(), TWO_FACTOR_REQUEST_TIMEOUT_MS);
         try {
           return await fetch(url, {
             ...init,
@@ -209,8 +216,8 @@ export function useAnywhereAccessVerification(props: any) {
       }
       const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
       const authUrl = targetDeviceId
-        ? `${remoteAccessApiUrl}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
-        : `${remoteAccessApiUrl}/chats/auth`;
+        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
+        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
 
       const headers: Record<string, string> = {
         'X-Requested-With': 'XMLHttpRequest',
@@ -366,7 +373,7 @@ export function useAnywhereAccessVerification(props: any) {
                 payloadServerPublicKey
               );
               void SecureStore.setItemAsync(
-                encryptionKeysStorageKey,
+                ENCRYPTION_KEYS_STORAGE_KEY,
                 JSON.stringify(encryptionKeysRef.current)
               ).catch(() => {});
             }
@@ -485,14 +492,14 @@ export function useAnywhereAccessVerification(props: any) {
     deriveAESKey,
     derivedAesKeyRef,
     encryptionKeysRef,
-    encryptionKeysStorageKey,
+    ENCRYPTION_KEYS_STORAGE_KEY,
     forceNewChallengeRef,
     getClientInstanceId,
     logAppEvent,
     persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
     pinnedRemoteDeviceIdRef,
-    remoteAccessApiUrl,
+    REMOTE_ACCESS_API_URL,
     remoteSessionByDeviceRef,
     remoteSessionTokenRef,
     setIsTwoFactorLoading,
@@ -503,7 +510,7 @@ export function useAnywhereAccessVerification(props: any) {
     twoFactorChallenge,
     twoFactorDeviceLabel,
     twoFactorFlowRef,
-    twoFactorRequestTimeoutMs,
+    TWO_FACTOR_REQUEST_TIMEOUT_MS,
     twoFactorTargetDeviceIdRef,
     handleAnywhereAccessComplete,
   ]);
@@ -583,8 +590,8 @@ export function useAnywhereAccessVerification(props: any) {
       });
 
       const authUrl = targetDeviceId
-        ? `${remoteAccessApiUrl}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
-        : `${remoteAccessApiUrl}/chats/auth`;
+        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
+        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
       const body = {
         challengeId: twoFactorChallenge.challengeId,
         code: twoFactorCode.trim(),
@@ -725,18 +732,18 @@ export function useAnywhereAccessVerification(props: any) {
 
       const persistTasks: Array<Promise<void>> = [];
       if (shouldActivateSession) {
-        persistTasks.push(SecureStore.setItemAsync(remoteSessionIdStorageKey, sessionId));
-        persistTasks.push(SecureStore.setItemAsync(remoteSessionTokenStorageKey, sessionToken));
+        persistTasks.push(SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId));
+        persistTasks.push(SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken));
       }
       if (signingKeysRef.current) {
         persistTasks.push(
-          SecureStore.setItemAsync(signingKeysStorageKey, JSON.stringify(signingKeysRef.current))
+          SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeysRef.current))
         );
       }
       if (shouldUpdateEncryptionContext && encryptionKeysRef.current) {
         persistTasks.push(
           SecureStore.setItemAsync(
-            encryptionKeysStorageKey,
+            ENCRYPTION_KEYS_STORAGE_KEY,
             JSON.stringify(encryptionKeysRef.current)
           )
         );
@@ -757,7 +764,7 @@ export function useAnywhereAccessVerification(props: any) {
       }
 
       try {
-        const storedToken = await SecureStore.getItemAsync(pushTokenStorageKey);
+        const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
         const accessToken = accessTokenRef.current;
         const encryptionPublicKey = encryptionKeysRef.current?.publicKeyBase64 ?? null;
         if (
@@ -803,7 +810,7 @@ export function useAnywhereAccessVerification(props: any) {
             );
             if (updated) {
               await SecureStore.setItemAsync(
-                pushTokenStorageKey,
+                PUSH_TOKEN_STORAGE_KEY,
                 JSON.stringify(storedRegistration)
               );
             }
@@ -854,14 +861,14 @@ export function useAnywhereAccessVerification(props: any) {
     persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
     pinnedRemoteDeviceIdRef,
-    pushTokenStorageKey,
+    PUSH_TOKEN_STORAGE_KEY,
     registerDeviceWithBackend,
-    remoteAccessApiUrl,
+    REMOTE_ACCESS_API_URL,
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
-    remoteSessionIdStorageKey,
+    REMOTE_SESSION_ID_STORAGE_KEY,
     remoteSessionTokenRef,
-    remoteSessionTokenStorageKey,
+    REMOTE_SESSION_TOKEN_STORAGE_KEY,
     setIsTwoFactorVerifying,
     setTwoFactorChallenge,
     setTwoFactorCode,
@@ -869,20 +876,30 @@ export function useAnywhereAccessVerification(props: any) {
     setTwoFactorError,
     sharedKeychainModule,
     signingKeysRef,
-    signingKeysStorageKey,
+    SIGNING_KEYS_STORAGE_KEY,
     twoFactorChallenge,
     twoFactorCode,
     twoFactorDeviceLabel,
     twoFactorFlowRef,
     twoFactorTargetDeviceIdRef,
-    encryptionKeysStorageKey,
+    ENCRYPTION_KEYS_STORAGE_KEY,
     handleAnywhereAccessComplete,
     userEmail,
   ]);
 
   const isDialogForDesktopUnreachable =
-    agentsError === desktopUnreachable || chatsError === desktopUnreachable;
-  const isDialogForConnectionLost = agentsError === connectionLost || chatsError === connectionLost;
+    agentsError === DESKTOP_UNREACHABLE || chatsError === DESKTOP_UNREACHABLE;
+  const isDialogForConnectionLost =
+    agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
+
+  useEffect(() => {
+    setDialogBindings({
+      agentsError,
+      chatsError,
+      requestChallenge: requestTwoFactorChallenge,
+      verifyCode: verifyTwoFactorCode,
+    });
+  }, [agentsError, chatsError, requestTwoFactorChallenge, setDialogBindings, verifyTwoFactorCode]);
 
   useEffect(() => {
     const shouldRequest =
@@ -924,9 +941,4 @@ export function useAnywhereAccessVerification(props: any) {
     showAnywhereAccessDialog,
     twoFactorChallenge,
   ]);
-
-  return {
-    requestTwoFactorChallenge,
-    verifyTwoFactorCode,
-  };
 }

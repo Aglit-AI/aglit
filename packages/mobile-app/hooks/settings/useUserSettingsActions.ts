@@ -1,14 +1,13 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 
+import { useMobileAccountSettingsDrawerStore } from '../../stores/mobile-account-settings-drawer-store';
 import { useMobileChatHistoryStateStore } from '../../stores/mobile-chat-history-state-store';
 import { useMobileChatSearchStore } from '../../stores/mobile-chat-search-store';
 
 export function useUserSettingsActions(props: any) {
   const {
     hasSession,
-    isClearingSessionData,
-    setIsClearingSessionData,
     t,
     deleteAccount,
     executeChatTool,
@@ -21,7 +20,11 @@ export function useUserSettingsActions(props: any) {
     chatFetchLimitDefault,
   } = props;
   const setChatPage = useMobileChatHistoryStateStore(state => state.setChatPage);
+  const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
+    state => state.setDrawerState
+  );
   const clearSearchState = useMobileChatSearchStore(state => state.clearSearchState);
+  const [isClearingSessionData, setIsClearingSessionData] = useState(false);
 
   const confirmDeleteAccount = useCallback(() => {
     if (!hasSession) {
@@ -105,6 +108,19 @@ export function useUserSettingsActions(props: any) {
       },
     ]);
   }, [clearSessionData, hasSession, t]);
+
+  useEffect(() => {
+    setAccountSettingsDrawerState({
+      isClearingSessionData,
+      confirmClearSessionData,
+      confirmDeleteAccount,
+    });
+  }, [
+    confirmClearSessionData,
+    confirmDeleteAccount,
+    isClearingSessionData,
+    setAccountSettingsDrawerState,
+  ]);
 
   return {
     clearSessionData,

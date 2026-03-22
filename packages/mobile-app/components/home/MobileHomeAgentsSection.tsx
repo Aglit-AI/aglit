@@ -1,32 +1,46 @@
+import type { ComponentType, RefObject } from 'react';
 import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView as ScrollViewType,
+} from 'react-native';
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { MessageSquare, Sparkles, WifiOff } from 'lucide-react-native';
 
 import { useMobileTaskRunner } from '../../hooks/useMobileTaskRunner';
-import type { HomePageViewState } from '../../hooks/pages/useHomePageStore';
+import type { TypedTFunction } from '../../i18n';
+import { mobileAppStyles } from '../../styles/mobileAppStyles';
+import type { AgentSummary } from '../../types/mobileApp';
 
-type MobileHomeAgentsSectionProps = Pick<
-  HomePageViewState,
-  | 'styles'
-  | 't'
-  | 'sectionMaxWidth'
-  | 'agentsSectionTitle'
-  | 'agentsLoading'
-  | 'agentsError'
-  | 'displayedAgents'
-  | 'agentPages'
-  | 'agentsPagerRef'
-  | 'agentPageWidth'
-  | 'agentCardWidth'
-  | 'handleAgentsPagerMomentumEnd'
-  | 'openTwoFactorDialogForDevice'
-  | 'openAgentChat'
-  | 'VoiceIconComponent'
-  | 'CONNECTION_LOST'
-  | 'DEVICE_SETUP_REQUIRED'
-  | 'DESKTOP_UNREACHABLE'
->;
+type MobileHomeAgentsSectionProps = {
+  styles: typeof mobileAppStyles;
+  t: TypedTFunction;
+  sectionMaxWidth: number;
+  agentsSectionTitle: string;
+  agentsLoading: boolean;
+  agentsError: string | null;
+  displayedAgents: AgentSummary[];
+  agentPages: AgentSummary[][];
+  agentsPagerRef: RefObject<ScrollViewType | null>;
+  agentPageWidth: number;
+  agentCardWidth: number | `${number}%`;
+  handleAgentsPagerMomentumEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  openTwoFactorDialogForDevice: (
+    deviceId: string | null,
+    options?: { allowAnyDevice?: boolean }
+  ) => void;
+  openAgentChat: (agent: AgentSummary, mode?: 'chat' | 'speak' | 'voice') => void;
+  VoiceIconComponent: ComponentType<{
+    size?: number;
+    color?: string;
+    strokeWidth?: number;
+  }>;
+  CONNECTION_LOST: string;
+  DEVICE_SETUP_REQUIRED: string;
+  DESKTOP_UNREACHABLE: string;
+};
 
 export function MobileHomeAgentsSection({
   styles,
@@ -110,7 +124,10 @@ export function MobileHomeAgentsSection({
             accessibilityLabel={t('mobileApp.accessibility.publishedAgentsCarousel')}
           >
             {agentPages.map((pageAgents, pageIndex) => (
-              <View key={`agent-page-${pageIndex}`} style={[styles.agentsPage, { width: agentPageWidth }]}>
+              <View
+                key={`agent-page-${pageIndex}`}
+                style={[styles.agentsPage, { width: agentPageWidth }]}
+              >
                 <View style={styles.agentWideCardWrapper}>
                   {pageAgents.map(agent => (
                     <View key={agent.id} style={[styles.agentCard, { width: agentCardWidth }]}>
@@ -119,7 +136,9 @@ export function MobileHomeAgentsSection({
                           {agent.name}
                         </Text>
                         <Text style={styles.agentCardSubtitle} numberOfLines={3}>
-                          {agent.shortDescription || agent.description || t('home.defaultAgentDescription')}
+                          {agent.shortDescription ||
+                            agent.description ||
+                            t('home.defaultAgentDescription')}
                         </Text>
                       </View>
                       <View style={styles.agentLaunchRow}>
@@ -132,7 +151,9 @@ export function MobileHomeAgentsSection({
                           onPress={() => openAgentChat(agent, 'chat')}
                           disabled={isRestoringSession}
                           activeOpacity={0.9}
-                          accessibilityLabel={t('mobileApp.agents.openChatFor', { name: agent.name })}
+                          accessibilityLabel={t('mobileApp.agents.openChatFor', {
+                            name: agent.name,
+                          })}
                           accessibilityHint={t('mobileApp.agents.chatHint')}
                         >
                           <LinearGradient
@@ -148,7 +169,9 @@ export function MobileHomeAgentsSection({
                             <View style={styles.agentLaunchIconSlot}>
                               <MessageSquare size={16} color="#f8fafc" strokeWidth={2.2} />
                             </View>
-                            <Text style={styles.agentLaunchButtonLabel}>{t('toolRequest.chat')}</Text>
+                            <Text style={styles.agentLaunchButtonLabel}>
+                              {t('toolRequest.chat')}
+                            </Text>
                           </LinearGradient>
                         </TouchableOpacity>
                         <TouchableOpacity
@@ -160,7 +183,9 @@ export function MobileHomeAgentsSection({
                           onPress={() => openAgentChat(agent, 'speak')}
                           disabled={isRestoringSession}
                           activeOpacity={0.9}
-                          accessibilityLabel={t('mobileApp.agents.openSpeakFor', { name: agent.name })}
+                          accessibilityLabel={t('mobileApp.agents.openSpeakFor', {
+                            name: agent.name,
+                          })}
                           accessibilityHint={t('mobileApp.agents.speakHint')}
                         >
                           <LinearGradient
@@ -172,7 +197,9 @@ export function MobileHomeAgentsSection({
                             <View style={styles.agentLaunchIconSlot}>
                               <VoiceIconComponent size={16} color="#f8fafc" strokeWidth={2.2} />
                             </View>
-                            <Text style={styles.agentLaunchButtonLabel}>{t('webApp.appPortal.speak')}</Text>
+                            <Text style={styles.agentLaunchButtonLabel}>
+                              {t('webApp.appPortal.speak')}
+                            </Text>
                           </LinearGradient>
                         </TouchableOpacity>
                       </View>

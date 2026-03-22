@@ -8,6 +8,7 @@ import {
   runMobilePersonalizationRefresh,
 } from '../components/home/mobilePersonalizationRefresh';
 import { useChatLandingSuggestions } from '../components/home/useChatLandingSuggestions';
+import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { useMobileChatLandingBackgroundSelection } from './useMobileChatLandingBackgroundSelection';
 import { useMobileChatLandingMediaAssets } from './useMobileChatLandingMediaAssets';
 import { useMobileChatLandingPickerEffects } from './useMobileChatLandingPickerEffects';
@@ -19,11 +20,6 @@ type TaskRecord = {
   description?: string;
   imageUrl?: string;
   isPersonalized?: boolean;
-  [key: string]: unknown;
-};
-
-type ActiveSessionRecord = {
-  agentId?: string;
   [key: string]: unknown;
 };
 
@@ -60,7 +56,7 @@ const resolveProviderOverrideFromPhrase = (
   return null;
 };
 
-const shuffleItems = <T,>(items: readonly T[]): T[] => {
+const shuffleItems = <T>(items: readonly T[]): T[] => {
   const next = [...items];
   for (let index = next.length - 1; index > 0; index -= 1) {
     const swapIndex = Math.floor(Math.random() * (index + 1));
@@ -141,13 +137,16 @@ export function useNewChatPage(props: Record<string, unknown>) {
   ) => string | null | undefined;
   const runTaskFromHome = props.runTaskFromHome as (task: TaskRecord) => Promise<void> | void;
   const t = props.t as (key: string, options?: Record<string, unknown>) => string;
-  const chatLandingPersonalization = (props.chatLandingPersonalization ?? null) as
-    | Record<string, unknown>
-    | null;
+  const chatLandingPersonalization = (props.chatLandingPersonalization ?? null) as Record<
+    string,
+    unknown
+  > | null;
   const defaultChatLandingBackgroundPersonalization =
     props.defaultChatLandingBackgroundPersonalization;
-  const selectedChatLandingAglit = (props.selectedChatLandingAglit ??
-    {}) as Record<string, unknown>;
+  const selectedChatLandingAglit = (props.selectedChatLandingAglit ?? {}) as Record<
+    string,
+    unknown
+  >;
   const handleSubmitChatLanding = props.handleSubmitChatLanding as (
     message?: string,
     options?: { provider?: unknown }
@@ -160,9 +159,8 @@ export function useNewChatPage(props: Record<string, unknown>) {
   const chatLandingMobilePhotos = (props.chatLandingMobilePhotos as unknown[]) ?? [];
   const chatLandingUseWorkspaceTaskRailOnly =
     (props.chatLandingUseWorkspaceTaskRailOnly as boolean) ?? false;
-  const loadMoreChatLandingMobilePhotos = props.loadMoreChatLandingMobilePhotos as () => Promise<
-    unknown
-  >;
+  const loadMoreChatLandingMobilePhotos =
+    props.loadMoreChatLandingMobilePhotos as () => Promise<unknown>;
   const hasSession = (props.hasSession as boolean) ?? false;
   const mobileHomeBackgroundRotateIntervalMs =
     (props.mobileHomeBackgroundRotateIntervalMs as number) ?? 0;
@@ -177,7 +175,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
   const isProtectedSessionAssetUrl = props.isProtectedSessionAssetUrl as (
     value?: string | null
   ) => boolean;
-  const activeSessions = (props.activeSessions as Map<string, ActiveSessionRecord>) ?? new Map();
+  const activeSessions = useMobileActiveSessionsStore(state => state.activeSessions);
   const chatLandingRefreshingSuggestions =
     (props.chatLandingRefreshingSuggestions as boolean) ?? false;
   const setChatLandingRefreshingSuggestions = props.setChatLandingRefreshingSuggestions as (
@@ -428,10 +426,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
       ...renderableChatLandingSuggestionItems,
       ...chatLandingExamplePhraseSuggestionItems,
     ]);
-  }, [
-    chatLandingExamplePhraseSuggestionItems,
-    renderableChatLandingSuggestionItems,
-  ]);
+  }, [chatLandingExamplePhraseSuggestionItems, renderableChatLandingSuggestionItems]);
 
   const hasActiveChatLandingPersonalizationRun = useMemo(
     () =>

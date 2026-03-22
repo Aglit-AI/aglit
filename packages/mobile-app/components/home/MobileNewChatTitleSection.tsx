@@ -2,17 +2,21 @@ import { Text, TouchableOpacity, View } from 'react-native';
 
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 
-import type { NewChatPageViewState } from '../../hooks/pages/useNewChatPageStore';
+import { mobileAppStyles } from '../../styles/mobileAppStyles';
 
-type MobileNewChatTitleSectionProps = Pick<
-  NewChatPageViewState,
-  | 'styles'
-  | 'chatLandingThemeStyles'
-  | 'chatLandingTitleLabel'
-  | 'chatLandingDescription'
-  | 'canCycleWorkspaceAgents'
-  | 'cycleWorkspaceAgent'
->;
+type MobileNewChatTitleSectionProps = {
+  styles: typeof mobileAppStyles;
+  chatLandingThemeStyles: {
+    title: Record<string, unknown>;
+    subtitle: Record<string, unknown>;
+    composer: Record<string, unknown>;
+    gradientColors: [string, string, string];
+  };
+  chatLandingTitleLabel: string;
+  chatLandingDescription: string;
+  canCycleWorkspaceAgents: boolean;
+  cycleWorkspaceAgent: (direction: -1 | 1) => void;
+};
 
 export function MobileNewChatTitleSection({
   styles,

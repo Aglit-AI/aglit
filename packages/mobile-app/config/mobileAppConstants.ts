@@ -1,0 +1,142 @@
+import { type BuilderShortcutKey, type RootAgentContextId } from '@aglit-ai/types';
+import Constants from 'expo-constants';
+import { NativeModules, Platform, StatusBar as RNStatusBar } from 'react-native';
+
+import { API_BASE_URL } from './mobileRuntimeConfig';
+import {
+  type PushRegistration,
+  registerDeviceWithBackend as registerDeviceWithBackendWithContext,
+} from '../notifications/mobilePushRegistration';
+
+export const APP_VERSION =
+  Constants.expoConfig?.version ||
+  ((Constants.manifest2?.extra as { expoClient?: { version?: string } } | undefined)?.expoClient
+    ?.version ??
+    '0.1.0');
+
+export const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.';
+
+export const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
+export const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
+export const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
+export const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
+export const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
+export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
+export const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
+export const REMOTE_SESSION_MAP_STORAGE_KEY = 'aglit_remote_session_by_device';
+export const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
+export const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
+export const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+export const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
+export const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
+export const HOME_RESOURCE_SCOPE_ALL_VALUE = '__all_resources__';
+
+interface SharedKeychainModuleInterface {
+  storeEncryptionKey(privateKeyBase64: string): Promise<boolean>;
+  getEncryptionKey(): Promise<string | null>;
+  deleteEncryptionKey(): Promise<boolean>;
+  hasEncryptionKey(): Promise<boolean>;
+}
+
+export const SharedKeychainModule: SharedKeychainModuleInterface | undefined =
+  Platform.OS === 'ios' || Platform.OS === 'android'
+    ? NativeModules.SharedKeychainModule
+    : undefined;
+
+export const AGENTS_PER_ROW = 2;
+export const DEVICE_SWIPE_ACTION_WIDTH = 86;
+
+export const registerDeviceWithBackend = (
+  registration: PushRegistration,
+  accessToken: string,
+  userEmail: string,
+  encryptionPublicKey?: string | null
+): Promise<boolean> =>
+  registerDeviceWithBackendWithContext({
+    registration,
+    accessToken,
+    userEmail,
+    encryptionPublicKey,
+    apiBaseUrl: API_BASE_URL,
+    appVersion: APP_VERSION,
+  });
+
+export const CHAT_PAGE_SIZE = 10;
+export const CHAT_FETCH_LIMIT = 20;
+export const CHAT_FETCH_STEP = 20;
+export const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
+  'build-agents',
+  'build-tools',
+  'build-tasks',
+];
+export const ROOT_AGENT_ID = 'root-agent';
+export const ROOT_AGENT_NAME = 'Lucas';
+export const DEFAULT_CHAT_LANDING_AGLIT_ID = '__default__';
+export const DESKTOP_TITLE_FONT_FAMILY = 'Sora';
+export const DESKTOP_BODY_FONT_FAMILY = 'Manrope';
+export const DESKTOP_CHAT_TITLE_FONT_FAMILY = DESKTOP_TITLE_FONT_FAMILY;
+export const CHAT_LANDING_SUGGESTION_CARD_WIDTH = 232;
+export const CHAT_LANDING_SUGGESTION_CARD_HEIGHT = 60;
+export const CHAT_LANDING_SUGGESTION_TALL_CARD_WIDTH = 224;
+export const CHAT_LANDING_SUGGESTION_TALL_CARD_HEIGHT = 88;
+export const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
+export const CHAT_LANDING_SUGGESTION_LOOP_COPY_COUNT = 3;
+export const CHAT_LANDING_SUGGESTION_SCROLL_SPEED_PX_PER_SECOND = 30;
+export const MOBILE_HOME_BACKGROUND_ROTATE_INTERVAL_MS = 12000;
+export const MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS = 6;
+export const MAX_RAIL_EXAMPLE_PHRASE_CHARS = 80;
+export const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
+export const ANDROID_STATUS_BAR_HEIGHT =
+  Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+
+export const ROOT_AGENT_CONTEXT_IDS = {
+  agentBuilder: 'agent_builder' as RootAgentContextId,
+  taskBuilder: 'task_builder' as RootAgentContextId,
+  toolBuilder: 'tool_builder' as RootAgentContextId,
+  toolBuilderShell: 'tool_builder_shell' as RootAgentContextId,
+  toolBuilderBrowser: 'tool_builder_browser' as RootAgentContextId,
+  toolBuilderApp: 'tool_builder_app' as RootAgentContextId,
+  toolBuilderMcp: 'tool_builder_mcp' as RootAgentContextId,
+  browserProfile: 'browser_profile_builder' as RootAgentContextId,
+  terminalProfile: 'container_profile_builder' as RootAgentContextId,
+  chatBuilder: 'chat_builder' as RootAgentContextId,
+  agentEvaluator: 'agent_evaluator' as RootAgentContextId,
+  mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
+} as const;
+
+export const BUILDER_AGENT_IDS = new Set([
+  'agent-builder',
+  'task-builder',
+  'tool-builder',
+  'browser-profile-builder',
+  'container-profile-builder',
+  'browser-tool-builder',
+  'container-builder',
+  'mcp-tool-builder',
+  'chat-builder',
+  'app-tool-builder',
+  'shell-script-tool-builder',
+]);
+
+export const CHAT_OPEN_FALLBACK_DELAY_MS = 320;
+export const SLIDE_OVER_ANIMATION_DURATION_MS = 240;
+export const CHAT_WARM_OPEN_TIMEOUT_MS = 8000;
+
+export const inferSigningAlgorithm = (
+  publicKeyBase64?: string | null
+): 'Ed25519' | 'RSA-SHA256' | undefined => {
+  if (!publicKeyBase64) {
+    return undefined;
+  }
+  const trimmed = publicKeyBase64.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.startsWith('MCowBQYDK2Vw')) {
+    return 'Ed25519';
+  }
+  if (trimmed.startsWith('MIIBIjANBgkq')) {
+    return 'RSA-SHA256';
+  }
+  return undefined;
+};

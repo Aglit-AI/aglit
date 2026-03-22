@@ -1,22 +1,46 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
-export function useAnywhereAccessDialogHandlers(props: any) {
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+
+type UseAnywhereAccessDialogHandlersProps = {
+  anywhereAccess: {
+    openedAnywhereAccessDialogRef: MutableRefObject<boolean>;
+    allowAnyDeviceForTwoFactorRef: MutableRefObject<boolean>;
+    reconnectAttemptRef: MutableRefObject<number>;
+    hadValidSessionRef: MutableRefObject<boolean>;
+    forceNewChallengeRef: MutableRefObject<boolean>;
+  };
+  suppressAutoTwoFactorDialogRef: MutableRefObject<boolean>;
+  setAgentsError: Dispatch<SetStateAction<string | null>>;
+  setChatsError: Dispatch<SetStateAction<string | null>>;
+  loadAgents: () => Promise<void> | void;
+  loadChats: () => Promise<void> | void;
+};
+
+export function useAnywhereAccessDialogHandlers(props: UseAnywhereAccessDialogHandlersProps) {
   const {
-    setShowAnywhereAccessDialog,
-    openedAnywhereAccessDialogRef,
+    anywhereAccess,
     suppressAutoTwoFactorDialogRef,
-    allowAnyDeviceForTwoFactorRef,
-    setTwoFactorChallenge,
-    setTwoFactorCode,
-    setTwoFactorError,
     setAgentsError,
     setChatsError,
     loadAgents,
     loadChats,
+  } = props;
+  const {
+    openedAnywhereAccessDialogRef,
+    allowAnyDeviceForTwoFactorRef,
     reconnectAttemptRef,
     hadValidSessionRef,
     forceNewChallengeRef,
-  } = props;
+  } = anywhereAccess;
+  const setShowAnywhereAccessDialog = useAnywhereAccessStore(
+    state => state.setShowAnywhereAccessDialog
+  );
+  const setTwoFactorChallenge = useAnywhereAccessStore(state => state.setTwoFactorChallenge);
+  const setTwoFactorCode = useAnywhereAccessStore(state => state.setTwoFactorCode);
+  const setTwoFactorError = useAnywhereAccessStore(state => state.setTwoFactorError);
+  const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
 
   const handleCloseAnywhereAccessDialog = useCallback(() => {
     suppressAutoTwoFactorDialogRef.current = true;
@@ -90,9 +114,16 @@ export function useAnywhereAccessDialogHandlers(props: any) {
     suppressAutoTwoFactorDialogRef,
   ]);
 
-  return {
+  useEffect(() => {
+    setDialogBindings({
+      onClose: handleCloseAnywhereAccessDialog,
+      onRetry: handleRetryAnywhereAccessDialog,
+      onReconnect: handleReconnectAnywhereAccessDialog,
+    });
+  }, [
     handleCloseAnywhereAccessDialog,
-    handleRetryAnywhereAccessDialog,
     handleReconnectAnywhereAccessDialog,
-  };
+    handleRetryAnywhereAccessDialog,
+    setDialogBindings,
+  ]);
 }

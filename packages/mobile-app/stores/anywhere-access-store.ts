@@ -2,6 +2,16 @@ import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 
+export type DialogBindings = {
+  agentsError: string | null;
+  chatsError: string | null;
+  requestChallenge: () => Promise<void>;
+  verifyCode: () => Promise<void>;
+  onClose: () => void;
+  onRetry: () => void;
+  onReconnect: () => void;
+};
+
 export type RemoteTwoFactorChallenge = {
   challengeId: string;
   deviceLabel: string;
@@ -18,6 +28,7 @@ type AnywhereAccessStoreState = {
   twoFactorError: string | null;
   isTwoFactorLoading: boolean;
   isTwoFactorVerifying: boolean;
+  dialogBindings: DialogBindings;
   setShowAnywhereAccessDialog: (value: boolean) => void;
   setTwoFactorChallenge: (value: RemoteTwoFactorChallenge | null) => void;
   setTwoFactorCode: (value: string) => void;
@@ -25,6 +36,7 @@ type AnywhereAccessStoreState = {
   setTwoFactorError: (value: string | null) => void;
   setIsTwoFactorLoading: (value: boolean) => void;
   setIsTwoFactorVerifying: (value: boolean) => void;
+  setDialogBindings: (value: Partial<DialogBindings>) => void;
   resetTwoFactorForm: () => void;
 };
 
@@ -44,6 +56,15 @@ export const useAnywhereAccessStore = create<AnywhereAccessStoreState>(set => ({
   twoFactorError: null,
   isTwoFactorLoading: false,
   isTwoFactorVerifying: false,
+  dialogBindings: {
+    agentsError: null,
+    chatsError: null,
+    requestChallenge: async () => {},
+    verifyCode: async () => {},
+    onClose: () => {},
+    onRetry: () => {},
+    onReconnect: () => {},
+  },
   setShowAnywhereAccessDialog: value => set({ showAnywhereAccessDialog: value }),
   setTwoFactorChallenge: value => set({ twoFactorChallenge: value }),
   setTwoFactorCode: value => set({ twoFactorCode: value }),
@@ -51,6 +72,8 @@ export const useAnywhereAccessStore = create<AnywhereAccessStoreState>(set => ({
   setTwoFactorError: value => set({ twoFactorError: value }),
   setIsTwoFactorLoading: value => set({ isTwoFactorLoading: value }),
   setIsTwoFactorVerifying: value => set({ isTwoFactorVerifying: value }),
+  setDialogBindings: value =>
+    set(state => ({ dialogBindings: { ...state.dialogBindings, ...value } })),
   resetTwoFactorForm: () =>
     set({
       twoFactorChallenge: null,

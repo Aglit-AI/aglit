@@ -15,6 +15,7 @@ import {
   setLanguagePreference,
 } from '../i18n';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
+import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
 
 export function useMobileProviderSettings({
   apiBaseUrl,
@@ -30,6 +31,9 @@ export function useMobileProviderSettings({
   loadRemoteDevices: () => Promise<void> | void;
 }) {
   const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
+  const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
+    state => state.setDrawerState
+  );
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
   const [modelName, setModelName] = useState('');
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
@@ -250,6 +254,65 @@ export function useMobileProviderSettings({
   const visionModels = visionProvider
     ? (providerModels[visionProvider] || []).filter(model => model.supportsVision)
     : [];
+
+  useEffect(() => {
+    setAccountSettingsDrawerState({
+      providerSettingsLoading,
+      providerSettingsError,
+      selectedProvider,
+      showProviderDropdown,
+      setShowProviderDropdown,
+      handleProviderSelect,
+      modelName,
+      chatModels,
+      showModelDropdown,
+      setShowModelDropdown,
+      handleModelSelect,
+      visionProvider,
+      aglitRouteTargets,
+      showVisionProviderDropdown,
+      setShowVisionProviderDropdown,
+      handleVisionProviderSelect,
+      visionModelName,
+      visionModels,
+      showVisionModelDropdown,
+      setShowVisionModelDropdown,
+      handleVisionModelSelect,
+      handleAglitRouteTargetToggle,
+      showLanguageDropdown,
+      setShowLanguageDropdown,
+      languagePreference,
+      handleLanguageChange,
+    });
+  }, [
+    aglitRouteTargets,
+    chatModels,
+    handleAglitRouteTargetToggle,
+    handleLanguageChange,
+    handleModelSelect,
+    handleProviderSelect,
+    handleVisionModelSelect,
+    handleVisionProviderSelect,
+    languagePreference,
+    modelName,
+    providerSettingsError,
+    providerSettingsLoading,
+    selectedProvider,
+    setAccountSettingsDrawerState,
+    setShowLanguageDropdown,
+    setShowModelDropdown,
+    setShowProviderDropdown,
+    setShowVisionModelDropdown,
+    setShowVisionProviderDropdown,
+    showLanguageDropdown,
+    showModelDropdown,
+    showProviderDropdown,
+    showVisionModelDropdown,
+    showVisionProviderDropdown,
+    visionModelName,
+    visionModels,
+    visionProvider,
+  ]);
 
   return {
     selectedProvider,

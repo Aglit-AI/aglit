@@ -3,12 +3,17 @@ import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { ChevronRight, Sparkles } from 'lucide-react-native';
 
 import { useMobileTaskRunner } from '../../hooks/useMobileTaskRunner';
-import type { HomePageViewState } from '../../hooks/pages/useHomePageStore';
+import type { TypedTFunction } from '../../i18n';
+import type { HomeBuildShortcutItem } from '../../stores/mobile-dashboard-page-store';
+import { mobileAppStyles } from '../../styles/mobileAppStyles';
 
-type MobileHomeBuildSectionProps = Pick<
-  HomePageViewState,
-  'styles' | 't' | 'sectionMaxWidth' | 'homeBuildShortcuts' | 'buildCardSize'
->;
+type MobileHomeBuildSectionProps = {
+  styles: typeof mobileAppStyles;
+  t: TypedTFunction;
+  sectionMaxWidth: number;
+  homeBuildShortcuts: HomeBuildShortcutItem[];
+  buildCardSize: number;
+};
 
 export function MobileHomeBuildSection({
   styles,

@@ -5,13 +5,23 @@ import type { WebViewMessageEvent } from 'react-native-webview';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 
+import {
+  CONNECTION_LOST,
+  MAX_RECONNECT_ATTEMPTS,
+  RECONNECT_BACKOFF_MS,
+} from '../config/mobileRuntimeConfig';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+
+const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
+const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
+const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
+const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+
 export function useMobileChatWebViewBridge(props: any) {
   const {
     chatWebViewRef,
     renderedChatTargetKey,
     notificationsEnabled,
-    authRepairInProgressRef,
-    handledSessionNotificationsRef,
     sharedKeychainModule,
     inferSigningAlgorithm,
     deriveAESKey,
@@ -28,17 +38,16 @@ export function useMobileChatWebViewBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
-    signingKeysStorageKey,
-    encryptionKeysStorageKey,
-    remoteSessionTokenStorageKey,
-    remoteSessionIdStorageKey,
-    connectionLost,
-    maxReconnectAttempts,
-    reconnectBackoffMs,
     runtime,
   } = props;
+  const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
+  const setShowAnywhereAccessDialog = useAnywhereAccessStore(
+    state => state.setShowAnywhereAccessDialog
+  );
+  const setTwoFactorChallenge = useAnywhereAccessStore(state => state.setTwoFactorChallenge);
+  const setTwoFactorCode = useAnywhereAccessStore(state => state.setTwoFactorCode);
+  const setTwoFactorError = useAnywhereAccessStore(state => state.setTwoFactorError);
   const {
-    showAnywhereAccessDialog,
     allowAnyDeviceForTwoFactorRef,
     twoFactorFlowRef,
     autoTwoFactorRequestedRef,
@@ -49,13 +58,11 @@ export function useMobileChatWebViewBridge(props: any) {
     encryptionKeysRef,
     derivedAesKeyRef,
     forceNewChallengeRef,
+    authRepairInProgressRef,
+    handledSessionNotificationsRef,
     reconnectAttemptRef,
     reconnectTimeoutRef,
     hadValidSessionRef,
-    setShowAnywhereAccessDialog,
-    setTwoFactorChallenge,
-    setTwoFactorCode,
-    setTwoFactorError,
     setAgentsError,
     setChatsError,
     setWebViewReloadKey,
@@ -220,7 +227,7 @@ export function useMobileChatWebViewBridge(props: any) {
         if (token && token.length > 0) {
           console.log('[2FA] Received remote session token from WebView');
           remoteSessionTokenRef.current = token;
-          void SecureStore.setItemAsync(remoteSessionTokenStorageKey, token).catch(err =>
+          void SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, token).catch(err =>
             console.warn('[2FA] Failed to persist remote session token:', err)
           );
           syncRemoteSessionMapForActiveDevice(undefined, token);
@@ -302,13 +309,13 @@ export function useMobileChatWebViewBridge(props: any) {
           console.log('[2FA] Received signing keys from WebView');
           signingKeysRef.current = { privateKeyBase64, publicKeyBase64, algorithm };
           void SecureStore.setItemAsync(
-            signingKeysStorageKey,
+            SIGNING_KEYS_STORAGE_KEY,
             JSON.stringify({ privateKeyBase64, publicKeyBase64, algorithm })
           ).catch(err => console.warn('[2FA] Failed to persist signing keys:', err));
         }
         if (sessionId) {
           remoteSessionIdRef.current = sessionId;
-          void SecureStore.setItemAsync(remoteSessionIdStorageKey, sessionId).catch(err =>
+          void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId).catch(err =>
             console.warn('[2FA] Failed to persist remote session id:', err)
           );
         }
@@ -338,20 +345,20 @@ export function useMobileChatWebViewBridge(props: any) {
         const isConnectionLost = hadValidSessionRef.current;
         const currentAttempt = reconnectAttemptRef.current;
 
-        if (isConnectionLost && currentAttempt >= maxReconnectAttempts) {
+        if (isConnectionLost && currentAttempt >= MAX_RECONNECT_ATTEMPTS) {
           console.warn(
-            `[2FA] Max reconnect attempts (${maxReconnectAttempts}) exceeded, showing connection lost dialog`
+            `[2FA] Max reconnect attempts (${MAX_RECONNECT_ATTEMPTS}) exceeded, showing connection lost dialog`
           );
           signingKeysRef.current = null;
           encryptionKeysRef.current = null;
           derivedAesKeyRef.current = null;
           forceNewChallengeRef.current = true;
-          void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
-          void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
-          void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
+          void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+          void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+          void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
           remoteSessionTokenRef.current = null;
-          setAgentsError(connectionLost);
-          setChatsError(connectionLost);
+          setAgentsError(CONNECTION_LOST);
+          setChatsError(CONNECTION_LOST);
           closeChatModal();
           return;
         }
@@ -368,9 +375,9 @@ export function useMobileChatWebViewBridge(props: any) {
           }
           reconnectAttemptRef.current = currentAttempt + 1;
           const backoffDelay =
-            reconnectBackoffMs[Math.min(currentAttempt, reconnectBackoffMs.length - 1)];
+            RECONNECT_BACKOFF_MS[Math.min(currentAttempt, RECONNECT_BACKOFF_MS.length - 1)];
           console.log(
-            `[2FA] Re-injected keys failed, scheduling retry ${currentAttempt + 1}/${maxReconnectAttempts} in ${backoffDelay}ms`
+            `[2FA] Re-injected keys failed, scheduling retry ${currentAttempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${backoffDelay}ms`
           );
           reconnectTimeoutRef.current = setTimeout(() => {
             reconnectTimeoutRef.current = null;
@@ -383,7 +390,9 @@ export function useMobileChatWebViewBridge(props: any) {
         authRepairInProgressRef.current = true;
         void (async () => {
           try {
-            const storedEncryptionKeys = await SecureStore.getItemAsync(encryptionKeysStorageKey);
+            const storedEncryptionKeys = await SecureStore.getItemAsync(
+              ENCRYPTION_KEYS_STORAGE_KEY
+            );
             if (storedEncryptionKeys) {
               const storedParsed = JSON.parse(storedEncryptionKeys);
               if (
@@ -408,7 +417,7 @@ export function useMobileChatWebViewBridge(props: any) {
                       console.warn('[2FA] Failed to sync encryption key to shared keychain:', err)
                     );
                 }
-                const storedSigningKeys = await SecureStore.getItemAsync(signingKeysStorageKey);
+                const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
                 if (storedSigningKeys) {
                   const signingParsed = JSON.parse(storedSigningKeys);
                   if (signingParsed.privateKeyBase64 && signingParsed.publicKeyBase64) {
@@ -435,8 +444,8 @@ export function useMobileChatWebViewBridge(props: any) {
             authRepairInProgressRef.current = false;
             if (isConnectionLost) {
               console.warn('[2FA] Keys not in SecureStore but had valid session - connection lost');
-              setAgentsError(connectionLost);
-              setChatsError(connectionLost);
+              setAgentsError(CONNECTION_LOST);
+              setChatsError(CONNECTION_LOST);
             } else {
               console.warn('[2FA] Keys not in SecureStore, forcing re-auth');
               forceNewChallengeRef.current = true;
@@ -444,9 +453,9 @@ export function useMobileChatWebViewBridge(props: any) {
             signingKeysRef.current = null;
             encryptionKeysRef.current = null;
             derivedAesKeyRef.current = null;
-            void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
-            void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
-            void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
+            void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+            void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+            void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
             remoteSessionTokenRef.current = null;
             closeChatModal();
           } catch (err) {
@@ -543,27 +552,27 @@ export function useMobileChatWebViewBridge(props: any) {
       authRepairInProgressRef,
       chatWebViewRef,
       closeChatModal,
-      connectionLost,
+      CONNECTION_LOST,
       deriveAESKey,
       derivedAesKeyRef,
       encryptionKeysRef,
-      encryptionKeysStorageKey,
+      ENCRYPTION_KEYS_STORAGE_KEY,
       forceNewChallengeRef,
       handledSessionNotificationsRef,
       hadValidSessionRef,
       inferSigningAlgorithm,
       logAppEvent,
-      maxReconnectAttempts,
+      MAX_RECONNECT_ATTEMPTS,
       normalizeAgentIdForMatch,
       notificationsEnabled,
       openedAnywhereAccessDialogRef,
       reconnectAttemptRef,
-      reconnectBackoffMs,
+      RECONNECT_BACKOFF_MS,
       reconnectTimeoutRef,
       remoteSessionIdRef,
-      remoteSessionIdStorageKey,
+      REMOTE_SESSION_ID_STORAGE_KEY,
       remoteSessionTokenRef,
-      remoteSessionTokenStorageKey,
+      REMOTE_SESSION_TOKEN_STORAGE_KEY,
       renderedChatTargetKey,
       requestCameraPermission,
       requestMicrophonePermission,
@@ -584,7 +593,7 @@ export function useMobileChatWebViewBridge(props: any) {
       signRawWithKey,
       signRequestWithKey,
       signingKeysRef,
-      signingKeysStorageKey,
+      SIGNING_KEYS_STORAGE_KEY,
       syncRemoteSessionMapForActiveDevice,
       toAbsoluteUrl,
       twoFactorFlowRef,

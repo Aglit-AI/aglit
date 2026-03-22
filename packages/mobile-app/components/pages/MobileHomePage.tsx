@@ -1,20 +1,27 @@
+import {
+  CONNECTION_LOST,
+  DESKTOP_UNREACHABLE,
+  DEVICE_SETUP_REQUIRED,
+} from '../../config/mobileRuntimeConfig';
+import { useTypedTranslation } from '../../i18n';
 import { useMobileDashboardPageStore } from '../../stores/mobile-dashboard-page-store';
+import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileHomeAgentsSection } from '../home/MobileHomeAgentsSection';
 import { MobileHomeBuildSection } from '../home/MobileHomeBuildSection';
 import { MobileHomeTasksSection } from '../home/MobileHomeTasksSection';
 import { MobileHomeWidgetsSection } from '../home/MobileHomeWidgetsSection';
 import { MobileSelectedComputerFooter } from '../home/MobileSelectedComputerFooter';
+import { VoiceBarsIcon } from '../icons/VoiceBarsIcon';
 import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
 export function MobileHomePage() {
+  const { t } = useTypedTranslation();
   const state = useMobileDashboardPageStore(store => store.pageState);
   if (!state) {
     return null;
   }
 
   const {
-    styles,
-    t,
     sectionMaxWidth,
     scopedHomeWidgets,
     homeWidgetsLoading,
@@ -33,16 +40,12 @@ export function MobileHomePage() {
     handleAgentsPagerMomentumEnd,
     openTwoFactorDialogForDevice,
     openAgentChat,
-    VoiceIconComponent,
     homeBuildShortcuts,
     buildCardSize,
     hasPersistentComputerFooter,
     currentComputerName,
     canSwitchComputers,
     openWorkspaceComputerPicker,
-    CONNECTION_LOST,
-    DEVICE_SETUP_REQUIRED,
-    DESKTOP_UNREACHABLE,
     chatsError,
   } = state;
 
@@ -104,7 +107,7 @@ export function MobileHomePage() {
         handleAgentsPagerMomentumEnd={handleAgentsPagerMomentumEnd}
         openTwoFactorDialogForDevice={openTwoFactorDialogForDevice}
         openAgentChat={openAgentChat}
-        VoiceIconComponent={VoiceIconComponent}
+        VoiceIconComponent={VoiceBarsIcon}
         CONNECTION_LOST={CONNECTION_LOST}
         DEVICE_SETUP_REQUIRED={DEVICE_SETUP_REQUIRED}
         DESKTOP_UNREACHABLE={DESKTOP_UNREACHABLE}

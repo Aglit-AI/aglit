@@ -3,12 +3,17 @@ import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'rea
 import { CalendarClock, ClipboardCheck } from 'lucide-react-native';
 
 import { useMobileTaskRunner } from '../../hooks/useMobileTaskRunner';
-import type { HomePageViewState } from '../../hooks/pages/useHomePageStore';
+import type { TypedTFunction } from '../../i18n';
+import { mobileAppStyles } from '../../styles/mobileAppStyles';
+import type { TaskSummary } from '../../types/mobileApp';
 
-type MobileHomeTasksSectionProps = Pick<
-  HomePageViewState,
-  'styles' | 't' | 'sectionMaxWidth' | 'homeTasks' | 'taskCardWidth'
->;
+type MobileHomeTasksSectionProps = {
+  styles: typeof mobileAppStyles;
+  t: TypedTFunction;
+  sectionMaxWidth: number;
+  homeTasks: TaskSummary[];
+  taskCardWidth: number | `${number}%`;
+};
 
 export function MobileHomeTasksSection({
   styles,
@@ -55,7 +60,10 @@ export function MobileHomeTasksSection({
                   {taskName}
                 </Text>
                 <TouchableOpacity
-                  style={[styles.homeTaskRunButton, disableLaunch && styles.homeTaskRunButtonDisabled]}
+                  style={[
+                    styles.homeTaskRunButton,
+                    disableLaunch && styles.homeTaskRunButtonDisabled,
+                  ]}
                   disabled={disableLaunch}
                   onPress={() => {
                     if (!runTask) {

@@ -260,7 +260,6 @@ export function useMobileChatLandingSelection(props: any) {
   const {
     agents,
     availableHomeReferences,
-    rootChatLandingAssistant,
     rootAgentId,
     rootAgentName,
     rootAgentTagline,
@@ -293,6 +292,17 @@ export function useMobileChatLandingSelection(props: any) {
     resetRemoteAccessCredentials,
   } = props;
   const shouldPrewarmPersistentChat = false;
+  const rootChatLandingAssistant = useMemo(
+    () =>
+      agents.find((agent: AgentSummary) => agent.id === rootAgentId) ??
+      ({
+        id: rootAgentId,
+        name: rootAgentName,
+        shortDescription: rootAgentTagline,
+        description: rootAgentTagline,
+      } as AgentSummary),
+    [agents, rootAgentId, rootAgentName, rootAgentTagline]
+  );
 
   const {
     chatLandingAglitOptions,
@@ -313,8 +323,10 @@ export function useMobileChatLandingSelection(props: any) {
   });
 
   const workspacePrimaryAssistantId =
-    firstNonEmptyString(selectedChatLandingAglit.primaryAssistantAgentId, rootChatLandingAssistant.id) ??
-    rootAgentId;
+    firstNonEmptyString(
+      selectedChatLandingAglit.primaryAssistantAgentId,
+      rootChatLandingAssistant.id
+    ) ?? rootAgentId;
   const isSystemChatLandingAgent = useCallback(
     (agent: any): boolean =>
       matchesAgentId(agent?.id, rootAgentId) ||
@@ -369,16 +381,16 @@ export function useMobileChatLandingSelection(props: any) {
     selectedChatLandingAglit,
     workspacePrimaryAssistantId,
   ]);
-  const [selectedWorkspaceAgentId, setSelectedWorkspaceAgentId] = useState(workspacePrimaryAssistantId);
+  const [selectedWorkspaceAgentId, setSelectedWorkspaceAgentId] = useState(
+    workspacePrimaryAssistantId
+  );
 
   useEffect(() => {
     setSelectedWorkspaceAgentId(workspacePrimaryAssistantId);
   }, [selectedChatLandingAglit.id, workspacePrimaryAssistantId]);
 
   useEffect(() => {
-    if (
-      workspaceAgents.some((agent: any) => matchesAgentId(selectedWorkspaceAgentId, agent.id))
-    ) {
+    if (workspaceAgents.some((agent: any) => matchesAgentId(selectedWorkspaceAgentId, agent.id))) {
       return;
     }
     setSelectedWorkspaceAgentId(
@@ -609,7 +621,10 @@ export function useMobileChatLandingSelection(props: any) {
     ]
   );
   const selectedWorkspaceAgentIndex = useMemo(
-    () => workspaceAgents.findIndex((agent: any) => matchesAgentId(selectedChatLandingAgentId, agent.id)),
+    () =>
+      workspaceAgents.findIndex((agent: any) =>
+        matchesAgentId(selectedChatLandingAgentId, agent.id)
+      ),
     [matchesAgentId, selectedChatLandingAgentId, workspaceAgents]
   );
   const canCycleWorkspaceAgents = workspaceAgents.length > 1;

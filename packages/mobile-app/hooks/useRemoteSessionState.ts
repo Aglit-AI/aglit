@@ -1,0 +1,248 @@
+import { useCallback, type MutableRefObject } from 'react';
+
+import * as SecureStore from 'expo-secure-store';
+
+import type { RemoteSessionRecord } from '../remote-access/deviceSessionSelection';
+
+type SigningKeys = {
+  privateKeyBase64: string;
+  publicKeyBase64: string;
+  algorithm?: 'Ed25519' | 'RSA-SHA256';
+} | null;
+
+type EncryptionKeys = {
+  privateKeyBase64: string;
+  publicKeyBase64: string;
+  serverPublicKeyBase64: string;
+} | null;
+
+type UseRemoteSessionStateProps = {
+  activeRemoteDeviceIdRef: MutableRefObject<string | null>;
+  setActiveRemoteDeviceId: (value: string | null) => void;
+  remoteSessionByDeviceRef: MutableRefObject<Record<string, RemoteSessionRecord>>;
+  setRemoteSessionByDevice: (value: Record<string, RemoteSessionRecord>) => void;
+  remoteSessionTokenRef: MutableRefObject<string | null>;
+  remoteSessionIdRef: MutableRefObject<string | null>;
+  signingKeysRef: MutableRefObject<SigningKeys>;
+  encryptionKeysRef: MutableRefObject<EncryptionKeys>;
+  derivedAesKeyRef: MutableRefObject<Uint8Array | null>;
+  forceNewChallengeRef: MutableRefObject<boolean>;
+  setRemoteSessionCookieResetKey: (value: number | ((current: number) => number)) => void;
+  setWebViewReloadKey: (value: number | ((current: number) => number)) => void;
+  deriveAESKey: (privateKeyBase64: string, serverPublicKeyBase64: string) => Uint8Array;
+  remoteSessionMapStorageKey: string;
+  activeRemoteDeviceStorageKey: string;
+  signingKeysStorageKey: string;
+  encryptionKeysStorageKey: string;
+  remoteSessionTokenStorageKey: string;
+  remoteSessionIdStorageKey: string;
+};
+
+export function useRemoteSessionState(props: UseRemoteSessionStateProps) {
+  const {
+    activeRemoteDeviceIdRef,
+    setActiveRemoteDeviceId,
+    remoteSessionByDeviceRef,
+    setRemoteSessionByDevice,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    forceNewChallengeRef,
+    setRemoteSessionCookieResetKey,
+    setWebViewReloadKey,
+    deriveAESKey,
+    remoteSessionMapStorageKey,
+    activeRemoteDeviceStorageKey,
+    signingKeysStorageKey,
+    encryptionKeysStorageKey,
+    remoteSessionTokenStorageKey,
+    remoteSessionIdStorageKey,
+  } = props;
+
+  const persistRemoteSessionMap = useCallback(
+    (nextMap: Record<string, RemoteSessionRecord>) => {
+      remoteSessionByDeviceRef.current = nextMap;
+      setRemoteSessionByDevice(nextMap);
+      void SecureStore.setItemAsync(remoteSessionMapStorageKey, JSON.stringify(nextMap)).catch(
+        err => console.warn('[remote-access] Failed to persist session map:', err)
+      );
+    },
+    [remoteSessionByDeviceRef, remoteSessionMapStorageKey, setRemoteSessionByDevice]
+  );
+
+  const applyRemoteSessionForDevice = useCallback(
+    (deviceId: string | null, options?: { reloadWebView?: boolean }) => {
+      activeRemoteDeviceIdRef.current = deviceId;
+      setActiveRemoteDeviceId(deviceId);
+      if (deviceId && deviceId.trim().length > 0) {
+        void SecureStore.setItemAsync(activeRemoteDeviceStorageKey, deviceId).catch(err =>
+          console.warn('[remote-access] Failed to persist active device id:', err)
+        );
+      } else {
+        void SecureStore.deleteItemAsync(activeRemoteDeviceStorageKey).catch(() => {});
+      }
+
+      const session = deviceId ? remoteSessionByDeviceRef.current[deviceId] : null;
+      if (session?.sessionToken && session.sessionId) {
+        remoteSessionTokenRef.current = session.sessionToken;
+        remoteSessionIdRef.current = session.sessionId;
+        void SecureStore.setItemAsync(remoteSessionTokenStorageKey, session.sessionToken).catch(
+          () => {}
+        );
+        void SecureStore.setItemAsync(remoteSessionIdStorageKey, session.sessionId).catch(() => {});
+      } else {
+        remoteSessionTokenRef.current = null;
+        remoteSessionIdRef.current = null;
+        void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
+        void SecureStore.deleteItemAsync(remoteSessionIdStorageKey).catch(() => {});
+      }
+
+      const serverPublicKey = session?.serverPublicKey;
+      if (serverPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+        if (encryptionKeysRef.current.serverPublicKeyBase64 !== serverPublicKey) {
+          encryptionKeysRef.current = {
+            ...encryptionKeysRef.current,
+            serverPublicKeyBase64: serverPublicKey,
+          };
+          derivedAesKeyRef.current = deriveAESKey(
+            encryptionKeysRef.current.privateKeyBase64,
+            serverPublicKey
+          );
+          void SecureStore.setItemAsync(
+            encryptionKeysStorageKey,
+            JSON.stringify(encryptionKeysRef.current)
+          ).catch(() => {});
+        }
+      }
+
+      if (options?.reloadWebView !== false) {
+        setWebViewReloadKey(prev => prev + 1);
+      }
+    },
+    [
+      activeRemoteDeviceIdRef,
+      activeRemoteDeviceStorageKey,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      encryptionKeysStorageKey,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      remoteSessionIdStorageKey,
+      remoteSessionTokenRef,
+      remoteSessionTokenStorageKey,
+      setActiveRemoteDeviceId,
+      setWebViewReloadKey,
+    ]
+  );
+
+  const syncRemoteSessionMapForActiveDevice = useCallback(
+    (sessionIdOverride?: string | null, sessionTokenOverride?: string | null) => {
+      const deviceId = activeRemoteDeviceIdRef.current;
+      if (!deviceId) {
+        return false;
+      }
+      const sessionId = sessionIdOverride ?? remoteSessionIdRef.current;
+      const sessionToken = sessionTokenOverride ?? remoteSessionTokenRef.current;
+      if (!sessionId || !sessionToken) {
+        return false;
+      }
+      const existing = remoteSessionByDeviceRef.current[deviceId];
+      if (existing?.sessionId === sessionId && existing?.sessionToken === sessionToken) {
+        return true;
+      }
+      const serverPublicKey =
+        encryptionKeysRef.current?.serverPublicKeyBase64 ?? existing?.serverPublicKey;
+      const nextMap = {
+        ...remoteSessionByDeviceRef.current,
+        [deviceId]: {
+          sessionId,
+          sessionToken,
+          serverPublicKey,
+        },
+      };
+      persistRemoteSessionMap(nextMap);
+      return true;
+    },
+    [
+      activeRemoteDeviceIdRef,
+      encryptionKeysRef,
+      persistRemoteSessionMap,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      remoteSessionTokenRef,
+    ]
+  );
+
+  const resetRemoteAccessCredentials = useCallback(
+    (reason?: string) => {
+      const hasCredentials =
+        !!remoteSessionTokenRef.current ||
+        !!remoteSessionIdRef.current ||
+        !!signingKeysRef.current ||
+        !!encryptionKeysRef.current ||
+        !!derivedAesKeyRef.current;
+
+      if (!hasCredentials) {
+        return false;
+      }
+      console.warn('[remote-access] Clearing device credentials to re-run 2FA', {
+        reason,
+      });
+      signingKeysRef.current = null;
+      encryptionKeysRef.current = null;
+      derivedAesKeyRef.current = null;
+      remoteSessionTokenRef.current = null;
+      remoteSessionIdRef.current = null;
+      const activeDeviceId = activeRemoteDeviceIdRef.current;
+      if (activeDeviceId && remoteSessionByDeviceRef.current[activeDeviceId]) {
+        const nextMap = { ...remoteSessionByDeviceRef.current };
+        delete nextMap[activeDeviceId];
+        remoteSessionByDeviceRef.current = nextMap;
+        setRemoteSessionByDevice(nextMap);
+        if (Object.keys(nextMap).length > 0) {
+          void SecureStore.setItemAsync(remoteSessionMapStorageKey, JSON.stringify(nextMap)).catch(
+            () => {}
+          );
+        } else {
+          void SecureStore.deleteItemAsync(remoteSessionMapStorageKey).catch(() => {});
+        }
+      }
+      forceNewChallengeRef.current = true;
+      setRemoteSessionCookieResetKey(prev => prev + 1);
+      setWebViewReloadKey(prev => prev + 1);
+      void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
+      void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
+      void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
+      void SecureStore.deleteItemAsync(remoteSessionIdStorageKey).catch(() => {});
+      return true;
+    },
+    [
+      activeRemoteDeviceIdRef,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      encryptionKeysStorageKey,
+      forceNewChallengeRef,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      remoteSessionIdStorageKey,
+      remoteSessionMapStorageKey,
+      remoteSessionTokenRef,
+      remoteSessionTokenStorageKey,
+      setRemoteSessionByDevice,
+      setRemoteSessionCookieResetKey,
+      setWebViewReloadKey,
+      signingKeysRef,
+      signingKeysStorageKey,
+    ]
+  );
+
+  return {
+    resetRemoteAccessCredentials,
+    persistRemoteSessionMap,
+    applyRemoteSessionForDevice,
+    syncRemoteSessionMapForActiveDevice,
+  };
+}

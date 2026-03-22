@@ -1,10 +1,11 @@
 import type { MutableRefObject } from 'react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 
-import type { ActiveSessionSnapshot } from '@aglit-ai/types';
-
 import type { TypedTFunction } from '../i18n';
+import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
+import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
+import { useApprovalsDialogStateStore } from '../stores/approvals-dialog-state-store';
 import { useStopAllDialogStateStore } from '../stores/stop-all-dialog-state-store';
 
 type AnalyticsValue = string | number | boolean | null | undefined;
@@ -35,7 +36,6 @@ type BuildSignedRequest = (
 };
 
 type UseMobileActiveSessionControlsProps = {
-  activeSessions: Map<string, ActiveSessionSnapshot>;
   logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
   remoteAccessApiUrl: string;
@@ -49,8 +49,6 @@ type UseMobileActiveSessionControlsProps = {
   ) => Promise<void>;
   chatFetchLimit: number;
   hasSession: boolean;
-  isEmergencyKillInFlight: boolean;
-  setIsEmergencyKillInFlight: (value: boolean) => void;
   accessTokenRef: MutableRefObject<string | null>;
   refreshAccessTokenSafely: () => Promise<void>;
   fetchWithRetry: FetchWithRetry;
@@ -60,7 +58,6 @@ type UseMobileActiveSessionControlsProps = {
 
 export function useMobileActiveSessionControls(props: UseMobileActiveSessionControlsProps) {
   const {
-    activeSessions,
     logAppEvent,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
@@ -68,18 +65,21 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     loadChats,
     chatFetchLimit,
     hasSession,
-    isEmergencyKillInFlight,
-    setIsEmergencyKillInFlight,
     accessTokenRef,
     refreshAccessTokenSafely,
     fetchWithRetry,
     buildSignedRequest,
     t,
   } = props;
+  const activeSessions = useMobileActiveSessionsStore(state => state.activeSessions);
   const setShowStopAllConfirm = useStopAllDialogStateStore(state => state.setShowStopAllConfirm);
   const setIsStoppingAll = useStopAllDialogStateStore(state => state.setIsStoppingAll);
-
-  const hasActiveSessions = activeSessions.size > 0;
+  const setConfirmStopAll = useStopAllDialogStateStore(state => state.setConfirmStopAll);
+  const setPendingApprovals = useApprovalsDialogStateStore(state => state.setPendingApprovals);
+  const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
+    state => state.setDrawerState
+  );
+  const [isEmergencyKillInFlight, setIsEmergencyKillInFlight] = useState(false);
 
   const pendingApprovals = useMemo(() => {
     const approvals: Array<{
@@ -100,8 +100,6 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     }
     return approvals;
   }, [activeSessions]);
-
-  const hasPendingApprovals = pendingApprovals.length > 0;
 
   const handleStopAllSessions = useCallback(async () => {
     if (activeSessions.size === 0) {
@@ -260,11 +258,22 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
     );
   }, [performEmergencyKillSwitch, t]);
 
+  useEffect(() => {
+    setConfirmStopAll(handleStopAllSessions);
+  }, [handleStopAllSessions, setConfirmStopAll]);
+
+  useEffect(() => {
+    setPendingApprovals(pendingApprovals);
+  }, [pendingApprovals, setPendingApprovals]);
+
+  useEffect(() => {
+    setAccountSettingsDrawerState({
+      isEmergencyKillInFlight,
+      confirmEmergencyKillSwitch,
+    });
+  }, [confirmEmergencyKillSwitch, isEmergencyKillInFlight, setAccountSettingsDrawerState]);
+
   return {
-    hasActiveSessions,
-    pendingApprovals,
-    hasPendingApprovals,
-    handleStopAllSessions,
     confirmEmergencyKillSwitch,
   };
 }

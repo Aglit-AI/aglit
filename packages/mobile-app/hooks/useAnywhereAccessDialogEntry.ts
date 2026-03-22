@@ -1,25 +1,21 @@
 import { Platform } from 'react-native';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import * as Device from 'expo-device';
+import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
+import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-state-store';
 
 export function useAnywhereAccessDialogEntry(props: any) {
   const {
     remoteDevicesRef,
     remoteSessionByDeviceRef,
     pickPreferredRemoteDesktopDeviceId,
-    allowAnyDeviceForTwoFactorRef,
-    twoFactorFlowRef,
+    anywhereAccess,
     twoFactorTargetDeviceIdRef,
     pinnedRemoteDeviceIdRef,
     activeRemoteDeviceIdRef,
     applyRemoteSessionForDevice,
-    setTwoFactorChallenge,
-    setTwoFactorCode,
-    setTwoFactorError,
     logAppEvent,
-    setShowAnywhereAccessDialog,
-    openedAnywhereAccessDialogRef,
     hasSession,
     isRestoringSession,
     suppressAutoTwoFactorDialogRef,
@@ -34,8 +30,21 @@ export function useAnywhereAccessDialogEntry(props: any) {
     desktopUnreachable,
     connectionLost,
   } = props;
-
-  const autoTwoFactorRequestedRef = useRef(false);
+  const {
+    allowAnyDeviceForTwoFactorRef,
+    twoFactorFlowRef,
+    openedAnywhereAccessDialogRef,
+    autoTwoFactorRequestedRef,
+  } = anywhereAccess;
+  const setShowAnywhereAccessDialog = useAnywhereAccessStore(
+    state => state.setShowAnywhereAccessDialog
+  );
+  const setTwoFactorChallenge = useAnywhereAccessStore(state => state.setTwoFactorChallenge);
+  const setTwoFactorCode = useAnywhereAccessStore(state => state.setTwoFactorCode);
+  const setTwoFactorError = useAnywhereAccessStore(state => state.setTwoFactorError);
+  const setChatHistoryDrawerInputState = useMobileChatHistoryStateStore(
+    state => state.setDrawerInputState
+  );
 
   const pickPreferredRemoteDeviceId = useCallback(
     (excludeId?: string | null): string | null => {
@@ -208,6 +217,12 @@ export function useAnywhereAccessDialogEntry(props: any) {
     hasSession && !isRestoringSession && hasAnyRemoteAuthArtifact && !hasCompleteRemoteAuthState;
 
   useEffect(() => {
+    setChatHistoryDrawerInputState({
+      openTwoFactorDialogForDevice,
+    });
+  }, [openTwoFactorDialogForDevice, setChatHistoryDrawerInputState]);
+
+  useEffect(() => {
     if (
       needsSetupDialog &&
       !openedAnywhereAccessDialogRef.current &&
@@ -247,7 +262,6 @@ export function useAnywhereAccessDialogEntry(props: any) {
   ]);
 
   return {
-    autoTwoFactorRequestedRef,
     pickPreferredRemoteDeviceId,
     selectFallbackRemoteDeviceId,
     openTwoFactorDialogForDevice,

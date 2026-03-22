@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import type { ImageSourcePropType } from 'react-native';
 import type { ChatLandingAglitOption } from '../types/mobileApp';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
@@ -49,6 +49,10 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     setSelectedChatLandingAglitId,
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
+    styles,
+    remoteDevicesLoading,
+    selectedChatLandingAglitId,
+    refreshChatLandingAglits,
   } = props;
   const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
   const setDevicePickerMode = useRemoteDevicePickerStateStore(state => state.setDevicePickerMode);
@@ -58,6 +62,9 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   );
   const setChatLandingPickerTab = useChatLandingPickerStateStore(
     state => state.setChatLandingPickerTab
+  );
+  const setChatLandingPickerDialogData = useChatLandingPickerStateStore(
+    state => state.setDialogData
   );
 
   const unlinkedRemoteDevices = useMemo(
@@ -175,12 +182,47 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       setShowChatLandingAglitPicker,
     ]
   );
-  const openWorkspaceComputerPicker = useCallback((tab: 'workspaces' | 'computers') => {
-    setDevicePickerMode('switch');
-    setShowDevicePicker(false);
-    setChatLandingPickerTab(tab);
-    setShowChatLandingAglitPicker(true);
-  }, [setChatLandingPickerTab, setDevicePickerMode, setShowChatLandingAglitPicker, setShowDevicePicker]);
+  const openWorkspaceComputerPicker = useCallback(
+    (tab: 'workspaces' | 'computers') => {
+      setDevicePickerMode('switch');
+      setShowDevicePicker(false);
+      setChatLandingPickerTab(tab);
+      setShowChatLandingAglitPicker(true);
+    },
+    [
+      setChatLandingPickerTab,
+      setDevicePickerMode,
+      setShowChatLandingAglitPicker,
+      setShowDevicePicker,
+    ]
+  );
+
+  useEffect(() => {
+    setChatLandingPickerDialogData({
+      styles,
+      sections: chatLandingPickerSections,
+      selectedId: selectedChatLandingAglitId,
+      devices: devicePickerDevices,
+      remoteDevicesLoading,
+      activeDeviceId: activeRemoteDeviceId ?? null,
+      linkedDeviceIds,
+      currentComputerName,
+      refresh: refreshChatLandingAglits,
+      selectWorkspace: handleSelectChatLandingAglit,
+    });
+  }, [
+    activeRemoteDeviceId,
+    chatLandingPickerSections,
+    currentComputerName,
+    devicePickerDevices,
+    handleSelectChatLandingAglit,
+    linkedDeviceIds,
+    refreshChatLandingAglits,
+    remoteDevicesLoading,
+    selectedChatLandingAglitId,
+    setChatLandingPickerDialogData,
+    styles,
+  ]);
 
   return {
     devicePickerDevices,

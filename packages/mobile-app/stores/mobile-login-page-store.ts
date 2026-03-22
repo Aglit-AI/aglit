@@ -1,5 +1,17 @@
 import { create } from 'zustand';
-import type { LoginPageViewState } from '../hooks/pages/useLoginPageStore';
+
+export type LoginPageViewState = {
+  requirementNote: string;
+  authError: string | null;
+  isSigningIn: boolean;
+  isAppleAuthAvailable: boolean;
+  onSignIn: () => void;
+  onXSignIn: () => void;
+  onFacebookSignIn: () => void;
+  onAppleSignIn: () => void;
+  onOpenTerms: () => void;
+  onOpenPrivacy: () => void;
+};
 
 type MobileLoginPageStoreState = {
   pageState: LoginPageViewState | null;

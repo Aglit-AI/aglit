@@ -1,24 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { MobileNavigationDrawerPanel } from '../navigation/MobileNavigationDrawerPanel';
+import { useRecentChatHistory } from '../../hooks/useRecentChatHistory';
+import {
+  isRenderableRecentPreviewFramePath,
+  resolveConversationPreviewFramePath,
+  toMobileSessionPreviewUrl,
+} from '../../lib/mobilePreviewHelpers';
 import {
   type ChatHistoryDrawerInputState,
-} from '../../hooks/dialogs/useChatHistoryDrawerStore';
-import { useRecentChatHistory } from '../../hooks/useRecentChatHistory';
-import { useMobileChatHistoryDrawerInputStore } from '../../stores/mobile-chat-history-drawer-input-store';
-import { useMobileChatHistoryStateStore } from '../../stores/mobile-chat-history-state-store';
+  useMobileChatHistoryStateStore,
+} from '../../stores/mobile-chat-history-state-store';
 import { useMobileChatSearchStore } from '../../stores/mobile-chat-search-store';
+import { MobileNavigationDrawerPanel } from '../navigation/MobileNavigationDrawerPanel';
 
 const NOOP_LOAD_CHATS = async () => {};
 const NOOP_LOG_APP_EVENT = () => {};
 const NOOP_PREVIEW_DEBUG = () => {};
 const EMPTY_FETCH_IN_FLIGHT_REF: { current: boolean } = { current: false };
-const RETURN_NULL_STRING = () => null;
 const RETURN_NULL_ASYNC = async () => null;
-const RETURN_FALSE = () => false;
 
 export function MobileChatHistoryDrawer() {
-  const drawerInput = useMobileChatHistoryDrawerInputStore(store => store.inputState);
+  const drawerInput = useMobileChatHistoryStateStore(state => state.drawerInputState);
   const hasDrawerInput = Boolean(drawerInput);
   const safeDrawerInput: Partial<ChatHistoryDrawerInputState> = drawerInput ?? {};
   const chats = safeDrawerInput.chats ?? [];
@@ -80,20 +82,13 @@ export function MobileChatHistoryDrawer() {
       (safeDrawerInput.previewDebug as
         | ((message: string, details?: Record<string, unknown>) => void)
         | undefined) ?? NOOP_PREVIEW_DEBUG,
-    resolveConversationPreviewFramePath:
-      (safeDrawerInput.resolveConversationPreviewFramePath as
-        | ((conversation?: unknown | null) => string | null)
-        | undefined) ?? RETURN_NULL_STRING,
-    isRenderableRecentPreviewFramePath:
-      (safeDrawerInput.isRenderableRecentPreviewFramePath as
-        | ((value?: string | null) => boolean)
-        | undefined) ?? RETURN_FALSE,
-    toMobileSessionPreviewUrl:
-      (safeDrawerInput.toMobileSessionPreviewUrl as ((value?: string | null) => string | null) | undefined) ??
-      RETURN_NULL_STRING,
+    resolveConversationPreviewFramePath,
+    isRenderableRecentPreviewFramePath,
+    toMobileSessionPreviewUrl,
     fetchChatPreviewDataUrl:
-      (safeDrawerInput.fetchChatPreviewDataUrl as ((value: string) => Promise<string | null>) | undefined) ??
-      RETURN_NULL_ASYNC,
+      (safeDrawerInput.fetchChatPreviewDataUrl as
+        | ((value: string) => Promise<string | null>)
+        | undefined) ?? RETURN_NULL_ASYNC,
   });
 
   if (!drawerInput) {

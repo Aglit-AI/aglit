@@ -1,13 +1,26 @@
+import { ActivityIndicator, Image, View } from 'react-native';
+
+import { useTypedTranslation } from '../../i18n';
+import { useMobileInfoWebDialogStore } from '../../stores/mobile-info-web-dialog-store';
+import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileInfoModal } from '../home/MobileAuxiliaryDialogs';
-import { useMobileInfoWebDialog } from '../../hooks/dialogs/useMobileInfoWebDialog';
 
 export function MobileInfoWebDialog() {
-  const dialogState = useMobileInfoWebDialog();
-  if (!dialogState) {
-    return null;
-  }
+  const { t } = useTypedTranslation();
+  const infoModal = useMobileInfoWebDialogStore(state => state.infoModal);
+  const setInfoModal = useMobileInfoWebDialogStore(state => state.setInfoModal);
 
-  const { infoModal, styles, t, renderChatLoadingScreen, onCloseInfoModal } = dialogState;
+  const renderInfoLoading = () => (
+    <View style={styles.chatLoader} pointerEvents="none">
+      <View style={styles.loaderBackground} />
+      <View style={styles.loaderContent}>
+        <View style={styles.loaderLogoBox}>
+          <Image source={require('../../assets/icon.png')} style={styles.loaderLogo} />
+        </View>
+        <ActivityIndicator size="small" color="#38bdf8" />
+      </View>
+    </View>
+  );
 
   return (
     <MobileInfoModal
@@ -16,8 +29,8 @@ export function MobileInfoWebDialog() {
       title={infoModal?.title || ''}
       url={infoModal?.url ?? null}
       backLabel={t('common.action.back')}
-      renderLoading={renderChatLoadingScreen}
-      onClose={onCloseInfoModal}
+      renderLoading={renderInfoLoading}
+      onClose={() => setInfoModal(null)}
     />
   );
 }
