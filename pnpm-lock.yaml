@@ -109,7 +109,7 @@ importers:
     dependencies:
       '@aglit-ai/template-workspace':
         specifier: workspace:*
-        version: link:../template-aglit
+        version: link:../template-workspace
       '@aglit-ai/types':
         specifier: workspace:*
         version: file:packages/types(zod@4.3.6)
@@ -138,14 +138,45 @@ importers:
         specifier: ^5.3.3
         version: 5.9.3
 
+  packages/default-workspace:
+    dependencies:
+      '@aglit-ai/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: file:packages/types(zod@4.3.6)
+      adm-zip:
+        specifier: ^0.5.10
+        version: 0.5.16
+    devDependencies:
+      '@types/adm-zip':
+        specifier: ^0.5.5
+        version: 0.5.7
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.33
+      '@types/uuid':
+        specifier: ^10.0.0
+        version: 10.0.0
+      chokidar:
+        specifier: ^3.5.3
+        version: 3.6.0
+      ts-node:
+        specifier: ^10.9.2
+        version: 10.9.2(@swc/core@1.15.11(@swc/helpers@0.5.18))(@types/node@20.19.33)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
   packages/desktop-app:
     dependencies:
       '@aglit-ai/crypto':
         specifier: workspace:*
         version: link:../crypto
-      '@aglit-ai/published-agents':
+      '@aglit-ai/default-workspace':
         specifier: workspace:*
-        version: link:../published-agents
+        version: link:../default-workspace
       '@aglit-ai/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -611,6 +642,19 @@ importers:
         specifier: ^0.34.5
         version: 0.34.5
 
+  packages/enterprise-workspace:
+    dependencies:
+      '@aglit-ai/template-workspace':
+        specifier: workspace:*
+        version: link:../template-workspace
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: file:packages/types(zod@4.3.6)
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
   packages/mobile-app:
     dependencies:
       '@aglit-ai/types':
@@ -798,37 +842,6 @@ importers:
       wrangler:
         specifier: ^4.42.1
         version: 4.67.0(@cloudflare/workers-types@4.20260228.0)
-
-  packages/published-agents:
-    dependencies:
-      '@aglit-ai/sdk':
-        specifier: workspace:*
-        version: link:../sdk
-      '@aglit-ai/types':
-        specifier: workspace:*
-        version: file:packages/types(zod@4.3.6)
-      adm-zip:
-        specifier: ^0.5.10
-        version: 0.5.16
-    devDependencies:
-      '@types/adm-zip':
-        specifier: ^0.5.5
-        version: 0.5.7
-      '@types/node':
-        specifier: ^20.0.0
-        version: 20.19.33
-      '@types/uuid':
-        specifier: ^10.0.0
-        version: 10.0.0
-      chokidar:
-        specifier: ^3.5.3
-        version: 3.6.0
-      ts-node:
-        specifier: ^10.9.2
-        version: 10.9.2(@swc/core@1.15.11(@swc/helpers@0.5.18))(@types/node@20.19.33)(typescript@5.9.3)
-      typescript:
-        specifier: ^5.0.0
-        version: 5.9.3
 
   packages/safari-extension: {}
 
@@ -1052,9 +1065,6 @@ packages:
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  '@aglit-ai/sdk@file:packages/sdk':
-    resolution: {directory: packages/sdk, type: directory}
-
   '@aglit-ai/shared-ui@file:packages/shared-ui':
     resolution: {directory: packages/shared-ui, type: directory}
     peerDependencies:
@@ -1062,9 +1072,6 @@ packages:
       react: 19.1.0
       react-dom: 19.1.0
       react-markdown: '>=9.0.0'
-
-  '@aglit-ai/testing@file:packages/testing':
-    resolution: {directory: packages/testing, type: directory}
 
   '@aglit-ai/types@file:packages/types':
     resolution: {directory: packages/types, type: directory}
@@ -13276,14 +13283,6 @@ snapshots:
     dependencies:
       zod: 3.25.76
 
-  '@aglit-ai/sdk@file:packages/sdk':
-    dependencies:
-      '@aglit-ai/types': file:packages/types
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - supports-color
-      - zod
-
   '@aglit-ai/shared-ui@file:packages/shared-ui(lucide-react@0.454.0(react@19.1.0))(react-dom@19.1.0(react@19.1.0))(react-markdown@10.1.0(@types/react@19.2.6)(react@19.1.0))(react@19.1.0)(zod@4.3.6)':
     dependencies:
       '@aglit-ai/types': file:packages/types(zod@4.3.6)
@@ -13291,23 +13290,6 @@ snapshots:
       react: 19.1.0
       react-dom: 19.1.0(react@19.1.0)
       react-markdown: 10.1.0(@types/react@19.2.6)(react@19.1.0)
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - supports-color
-      - zod
-
-  '@aglit-ai/testing@file:packages/testing':
-    dependencies:
-      '@aglit-ai/sdk': file:packages/sdk
-      '@aglit-ai/types': file:packages/types
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - supports-color
-      - zod
-
-  '@aglit-ai/types@file:packages/types':
-    dependencies:
-      '@modelcontextprotocol/sdk': 1.27.1
     transitivePeerDependencies:
       - '@cfworker/json-schema'
       - supports-color
@@ -16413,27 +16395,6 @@ snapshots:
       raw-body: 3.0.2
       zod: 4.3.6
       zod-to-json-schema: 3.25.1(zod@4.3.6)
-    transitivePeerDependencies:
-      - supports-color
-
-  '@modelcontextprotocol/sdk@1.27.1':
-    dependencies:
-      '@hono/node-server': 1.19.11(hono@4.12.5)
-      ajv: 8.18.0
-      ajv-formats: 3.0.1(ajv@8.18.0)
-      content-type: 1.0.5
-      cors: 2.8.6
-      cross-spawn: 7.0.6
-      eventsource: 3.0.7
-      eventsource-parser: 3.0.6
-      express: 5.2.1
-      express-rate-limit: 8.3.0(express@5.2.1)
-      hono: 4.12.5
-      jose: 6.2.0
-      json-schema-typed: 8.0.2
-      pkce-challenge: 5.0.1
-      raw-body: 3.0.2
-      zod-to-json-schema: 3.25.1(zod@3.25.76)
     transitivePeerDependencies:
       - supports-color
 

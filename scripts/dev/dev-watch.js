@@ -890,6 +890,12 @@ async function main() {
     );
     await runCommand(
       'pnpm',
+      ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'build'],
+      ROOT_DIR,
+      'ENTERPRISE-WORKSPACE-BUILD'
+    );
+    await runCommand(
+      'pnpm',
       ['--filter', '@aglit-ai/default-workspace', 'run', 'build'],
       ROOT_DIR,
       'DEFAULT-WORKSPACE-BUILD'
@@ -934,6 +940,15 @@ async function main() {
         ['--filter', '@aglit-ai/aglit-workspace', 'run', 'watch'],
         ROOT_DIR,
         'AGLIT-AGLIT-WATCH'
+      )
+    );
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    watchers.push(
+      runCommandBackground(
+        'pnpm',
+        ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'watch'],
+        ROOT_DIR,
+        'ENTERPRISE-WORKSPACE-WATCH'
       )
     );
     await new Promise(resolve => setTimeout(resolve, 2000));
