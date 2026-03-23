@@ -46,6 +46,7 @@ export interface AglitRepoPackageManifest {
   displayName: string;
   companyId: string;
   companyName: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription?: string;

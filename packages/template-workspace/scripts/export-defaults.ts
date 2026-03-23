@@ -6,10 +6,47 @@ import { assertExportSanity } from './export-sanity-checks.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_DOMAIN_WILDCARD_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const COMPANY_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 
 async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, JSON.stringify(value, null, 2), 'utf8');
+}
+
+function normalizeRemoteAccessAllowedEmailPatterns(
+  value: unknown,
+  companyId: string
+): string[] {
+  const unique = new Set<string>();
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const normalized = entry.trim().toLowerCase();
+      if (!normalized) {
+        continue;
+      }
+      if (
+        !EMAIL_EXACT_PATTERN_RE.test(normalized) &&
+        !EMAIL_DOMAIN_WILDCARD_RE.test(normalized)
+      ) {
+        continue;
+      }
+      unique.add(normalized);
+    }
+  }
+
+  if (unique.size === 0) {
+    const normalizedCompanyId = companyId.trim().toLowerCase();
+    if (COMPANY_DOMAIN_RE.test(normalizedCompanyId)) {
+      unique.add(`*@${normalizedCompanyId}`);
+    }
+  }
+
+  return Array.from(unique);
 }
 
 async function run(): Promise<void> {
@@ -37,6 +74,10 @@ async function run(): Promise<void> {
     displayName: PACKAGE_MANIFEST.displayName,
     companyId: PACKAGE_MANIFEST.companyId,
     companyName: PACKAGE_MANIFEST.companyName,
+    remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+      PACKAGE_MANIFEST.remoteAccessAllowedEmailPatterns,
+      PACKAGE_MANIFEST.companyId
+    ),
     primaryAssistantAgentId: PACKAGE_MANIFEST.primaryAssistantAgentId,
     primaryAssistantName: PACKAGE_MANIFEST.primaryAssistantName,
     ...(typeof PACKAGE_MANIFEST.primaryAssistantShortDescription === 'string' &&
