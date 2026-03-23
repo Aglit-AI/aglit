@@ -94,11 +94,11 @@ export class UpdateHomeMusicTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const referenceId =
-      typeof args.referenceId === 'string' && args.referenceId.trim().length > 0
-        ? args.referenceId.trim()
+    const workspaceId =
+      typeof args.workspaceId === 'string' && args.workspaceId.trim().length > 0
+        ? args.workspaceId.trim()
         : undefined;
-    const scopeId = buildHomePersonalizationScopeId(referenceId);
+    const scopeId = buildHomePersonalizationScopeId(workspaceId);
     if (!Array.isArray(args.items)) {
       return this.createErrorResult('items is required and must be an array.', {
         windowId: 'system',

@@ -3494,14 +3494,14 @@ describe('User management auth routes', () => {
     const created = (await createResponse.json()) as {
       reference?: { id?: string };
     };
-    const referenceId = created.reference?.id;
-    expect(referenceId).toBeTruthy();
-    if (!referenceId) {
+    const workspaceId = created.reference?.id;
+    expect(workspaceId).toBeTruthy();
+    if (!workspaceId) {
       return;
     }
 
     const updateResponse = await app.request(
-      `/me/aglits/references/${encodeURIComponent(referenceId)}`,
+      `/me/aglits/references/${encodeURIComponent(workspaceId)}`,
       {
         method: 'PUT',
         headers: {
@@ -3519,7 +3519,7 @@ describe('User management auth routes', () => {
     expect(updateResponse.status).toBe(200);
 
     const historyResponse = await app.request(
-      `/me/aglits/references/${encodeURIComponent(referenceId)}/history?scopeType=company&scopeId=aglit.ai`,
+      `/me/aglits/references/${encodeURIComponent(workspaceId)}/history?scopeType=company&scopeId=aglit.ai`,
       {
         method: 'GET',
         headers: {

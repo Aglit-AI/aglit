@@ -9,7 +9,7 @@ const getResultData = (result: any) => result?.rawResult?._meta?.result ?? resul
 describe('Widget tool (p1_widget) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
-  let referenceId: string | null = null;
+  let workspaceId: string | null = null;
   let createdReference = false;
   let widgetId: string | null = null;
   let initialData: Record<string, unknown> | null = null;
@@ -45,13 +45,13 @@ describe('Widget tool (p1_widget) E2E', () => {
     const trackPayload = (await trackResponse.json()) as {
       reference?: { id?: string };
     };
-    referenceId = trackPayload.reference?.id ?? null;
-    if (!referenceId) {
+    workspaceId = trackPayload.reference?.id ?? null;
+    if (!workspaceId) {
       throw new Error('Reference id was not returned from package tracking route.');
     }
 
     const resourcesResponse = await fetch(
-      `${harness.baseUrl}/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+      `${harness.baseUrl}/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
     );
     if (!resourcesResponse.ok) {
       throw new Error(`Failed to read reference resources: ${await resourcesResponse.text()}`);
@@ -99,8 +99,8 @@ describe('Widget tool (p1_widget) E2E', () => {
       );
     }
 
-    if (createdReference && referenceId) {
-      await fetch(`${harness.baseUrl}/system/package-resources/references/${referenceId}`, {
+    if (createdReference && workspaceId) {
+      await fetch(`${harness.baseUrl}/system/package-resources/references/${workspaceId}`, {
         method: 'DELETE',
       });
     }

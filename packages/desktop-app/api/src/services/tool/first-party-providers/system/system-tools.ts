@@ -6516,11 +6516,11 @@ export class SystemToolsProvider {
   }
 
   private resolveHomePersonalizationScopeId(args: Record<string, any>): string {
-    const referenceId =
-      typeof args.referenceId === 'string' && args.referenceId.trim().length > 0
-        ? args.referenceId.trim()
+    const workspaceId =
+      typeof args.workspaceId === 'string' && args.workspaceId.trim().length > 0
+        ? args.workspaceId.trim()
         : undefined;
-    return buildHomePersonalizationScopeId(referenceId);
+    return buildHomePersonalizationScopeId(workspaceId);
   }
 
   private tokenizeMemoryQuery(query: string): string[] {

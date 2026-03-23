@@ -8187,6 +8187,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       if (cdpSession) {
+        const activeCdpSession = cdpSession;
         try {
           await CdpBrowserAutomationService.runCdpTypingSequence({
             text,
@@ -8197,7 +8198,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
             processEscapeSequences: value => this.processEscapeSequences(value),
             dispatchKeyEvent: async params => {
               throwIfAbortRequested();
-              await cdpSession.send('Input.dispatchKeyEvent', params);
+              await activeCdpSession.send('Input.dispatchKeyEvent', params);
             },
           });
           typingMethod = 'playwright-cdp-dispatch';
@@ -8206,7 +8207,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
             `⚠️ [BrowserService] Playwright CDP typing failed; falling back to keyboard events: ${cdpTypingError}`
           );
         } finally {
-          await cdpSession.detach().catch(() => undefined);
+          await activeCdpSession.detach().catch(() => undefined);
         }
       }
 

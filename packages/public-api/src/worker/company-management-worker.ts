@@ -82,7 +82,7 @@ type ProposalRejectionRecord = {
 
 type AglitProposalRecord = {
   id: string;
-  referenceId: string;
+  workspaceId: string;
   scopeType: ScopeType;
   scopeId: string;
   companyId: string;
@@ -1411,7 +1411,7 @@ app.post('/aglits/proposals', requireAuth, async c => {
     const memberships = await loadMembershipsForUser(c.env, authenticatedUser.id);
 
     const body = await c.req.json<{
-      referenceId?: string;
+      workspaceId?: string;
       scopeType?: ScopeType;
       scopeId?: string;
       companyId?: string;
@@ -1421,7 +1421,7 @@ app.post('/aglits/proposals', requireAuth, async c => {
       proposedChange?: Record<string, unknown>;
     }>();
 
-    const referenceId = trimString(body.referenceId);
+    const workspaceId = trimString(body.workspaceId);
     const scopeType = normalizeScopeType(body.scopeType);
     const summary = trimString(body.summary);
     const proposedChange =
@@ -1431,11 +1431,11 @@ app.post('/aglits/proposals', requireAuth, async c => {
         ? (body.proposedChange as Record<string, unknown>)
         : null;
 
-    if (!referenceId || !scopeType || !summary || !proposedChange) {
+    if (!workspaceId || !scopeType || !summary || !proposedChange) {
       return c.json(
         {
           success: false,
-          error: 'referenceId, scopeType, summary, and proposedChange are required.',
+          error: 'workspaceId, scopeType, summary, and proposedChange are required.',
         },
         400
       );
@@ -1471,7 +1471,7 @@ app.post('/aglits/proposals', requireAuth, async c => {
     const nowIso = new Date().toISOString();
     const proposal: AglitProposalRecord = {
       id: `agprop_${crypto.randomUUID().replace(/-/g, '').slice(0, 18)}`,
-      referenceId,
+      workspaceId,
       scopeType,
       scopeId: normalizedScope.scopeId,
       companyId: normalizedScope.companyId,

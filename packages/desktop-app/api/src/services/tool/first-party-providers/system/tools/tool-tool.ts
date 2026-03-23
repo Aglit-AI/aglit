@@ -16,7 +16,7 @@
  * - open_directory: Open tool directory in Finder
  */
 
-import { CallToolResult, ToolBuilderRequest } from '@aglit-ai/types';
+import { CallToolResult, P1ToolInput, ToolBuilderRequest } from '@aglit-ai/types';
 import { exec } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -35,25 +35,27 @@ import {
 } from '../../../shared/tool-filesystem';
 import { commitToolVersion } from '../../../shared/tool-git';
 import { OAuthManager } from '../../../auth/oauth-manager';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { ToolMetricsService } from '../../../tool-metrics-service';
 import { ToolsProviderService } from '../../../tools-provider-service';
-import { LocalToolsProviderService } from '../../../local-tools-provider-service';
+import {
+  LocalToolsProviderService,
+  type CustomToolApiModel,
+} from '../../../local-tools-provider-service';
 import { ToolExecutionContext, buildToolId, normalizeToolName } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+import {
+  getCustomToolWorkspaceId,
+  resolveWorkspaceScope,
+  sanitizeWorkspaceToolSessionId,
+} from './workspace-scope';
 
 type ToolAction =
-  | 'create'
-  | 'update'
-  | 'delete'
-  | 'clone'
-  | 'test'
-  | 'list'
-  | 'get'
-  | 'list_versions'
-  | 'get_metadata'
-  | 'rollback'
-  | 'metrics'
-  | 'open_directory';
+  P1ToolInput['action'];
+
+type FlattenGeneratedInput<T> = {
+  [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
+};
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -64,12 +66,32 @@ const DEFAULT_CUSTOM_CATEGORY = 'Desktop';
 const HIDDEN_TEST_TOOL_ID = 'system-test-tool';
 const execAsync = promisify(exec);
 
+const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+type ToolToolArgs = FlattenGeneratedInput<P1ToolInput> & {
+  _defaultWorkspaceId?: string;
+  // Runtime extension: allow staged "proposedTool" testing path.
+  proposedTool?: ProposedToolUpdate;
+};
+
+const getScopedWorkspaceId = (args: ToolToolArgs): string | undefined =>
+  parseOptionalNonEmptyString(args.workspaceId);
+
+const getDefaultWorkspaceId = (args: ToolToolArgs): string | undefined =>
+  parseOptionalNonEmptyString(args._defaultWorkspaceId);
+
 /**
  * Deep merge utility
  */
-function deepMergeWithNull<T extends Record<string, any>>(
+function deepMergeWithNull<T extends Record<string, unknown>>(
   base: T,
-  updates: Record<string, any>
+  updates: Record<string, unknown>
 ): T {
   const result = { ...base };
 
@@ -85,7 +107,10 @@ function deepMergeWithNull<T extends Record<string, any>>(
       !Array.isArray((result as any)[key]) &&
       (result as any)[key] !== null
     ) {
-      (result as any)[key] = deepMergeWithNull((result as any)[key], value);
+      (result as any)[key] = deepMergeWithNull(
+        (result as any)[key] as Record<string, unknown>,
+        value as Record<string, unknown>
+      );
     } else if (value !== undefined) {
       (result as any)[key] = value;
     }
@@ -142,10 +167,11 @@ export class ToolTool extends BaseAgentBuilderTool {
   }
 
   async execute(
-    args: Record<string, any>,
+    args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { action } = args;
+    const inputArgs = args as ToolToolArgs;
+    const { action } = inputArgs;
 
     if (!action) {
       return this.createErrorResult(
@@ -154,34 +180,43 @@ export class ToolTool extends BaseAgentBuilderTool {
     }
 
     try {
+      const storageManager = container.resolve(FileStorageManager);
+      const workspaceScope = await resolveWorkspaceScope(storageManager, inputArgs, context);
+      const scopedArgs: ToolToolArgs = {
+        ...inputArgs,
+        ...(workspaceScope.workspaceId ? { workspaceId: workspaceScope.workspaceId } : {}),
+        ...(workspaceScope.defaultWorkspaceId
+          ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
+          : {}),
+      };
       const typedAction = action as ToolAction;
 
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
         case 'create':
-          return await this.createTool(args, context);
+          return await this.createTool(scopedArgs, context);
         case 'update':
-          return await this.updateTool(args, context);
+          return await this.updateTool(scopedArgs, context);
         case 'delete':
-          return await this.deleteTool(args, context);
+          return await this.deleteTool(scopedArgs, context);
         case 'clone':
-          return await this.cloneTool(args, context);
+          return await this.cloneTool(scopedArgs, context);
         case 'test':
-          return await this.testTool(args, context);
+          return await this.testTool(scopedArgs, context);
         case 'list':
-          return await this.listTools();
+          return await this.listTools(scopedArgs);
         case 'get':
-          return await this.getTool(args);
+          return await this.getTool(scopedArgs);
         case 'list_versions':
-          return await this.listToolVersions(args);
+          return await this.listToolVersions(scopedArgs);
         case 'get_metadata':
-          return await this.getToolMetadata(args);
+          return await this.getToolMetadata(scopedArgs);
         case 'rollback':
-          return await this.rollbackTool(args);
+          return await this.rollbackTool(scopedArgs);
         case 'metrics':
           return await this.getToolMetrics();
         case 'open_directory':
-          return await this.openToolDirectory(args, context);
+          return await this.openToolDirectory(scopedArgs, context);
         default:
           // TypeScript will error here if any ToolAction is not handled
           return assertNever(typedAction);
@@ -192,12 +227,32 @@ export class ToolTool extends BaseAgentBuilderTool {
     }
   }
 
+  private isCustomToolAccessibleForWorkspace(
+    customTool: Record<string, unknown> | null | undefined,
+    args: ToolToolArgs
+  ): boolean {
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    if (!scopedWorkspaceId) {
+      return true;
+    }
+    return (
+      getCustomToolWorkspaceId(customTool, getDefaultWorkspaceId(args)) === scopedWorkspaceId
+    );
+  }
+
+  private resolveWorkspaceSessionId(
+    args: ToolToolArgs,
+    fallbackSessionId?: string
+  ): string | undefined {
+    return sanitizeWorkspaceToolSessionId(getScopedWorkspaceId(args), fallbackSessionId);
+  }
+
   // ─────────────────────────────────────────────────────────────
   // CREATE
   // ─────────────────────────────────────────────────────────────
 
   private async createTool(
-    args: Record<string, any>,
+    args: ToolToolArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const {
@@ -212,6 +267,8 @@ export class ToolTool extends BaseAgentBuilderTool {
       website,
     } = args;
     const template = (useTemplate as 'typescript' | 'bash') || 'typescript';
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const scopedSessionId = this.resolveWorkspaceSessionId(args, context?.sessionId);
 
     if (!name || !description) {
       return this.createErrorResult('name and description are required for creating a new tool.');
@@ -233,7 +290,7 @@ export class ToolTool extends BaseAgentBuilderTool {
       return this.createErrorResult('outputSchema is required for new tools.');
     }
 
-    const existingToolSummary = await this.getExistingToolSummary();
+    const existingToolSummary = await this.getExistingToolSummary(args);
     const normalizedName = name.trim().toLowerCase();
     if (existingToolSummary.names.has(normalizedName)) {
       return this.createErrorResult(
@@ -251,7 +308,8 @@ export class ToolTool extends BaseAgentBuilderTool {
       website: typeof website === 'string' ? website : undefined,
       script: typeof script === 'string' ? script : undefined,
       useTemplate: template,
-      sessionId: context?.sessionId,
+      sessionId: scopedSessionId,
+      workspaceId: scopedWorkspaceId,
       existingToolIds: existingToolSummary.ids,
       isUpdate: false,
     });
@@ -261,7 +319,11 @@ export class ToolTool extends BaseAgentBuilderTool {
         // Pass through all tool fields from args, preserving any extra fields for future extensibility
         const { action: _, script: _s, useTemplate: _t, cloneFrom: _c, ...toolFields } = args;
         await this.userToolsService.saveCustomTool('default-user', {
-          tool: { ...toolFields, id: creation.toolId },
+          tool: {
+            ...toolFields,
+            ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
+            id: creation.toolId,
+          },
         });
       } catch (error) {
         console.error(`[ToolTool] Failed to persist tool:`, error);
@@ -298,16 +360,18 @@ export class ToolTool extends BaseAgentBuilderTool {
   // ─────────────────────────────────────────────────────────────
 
   private async updateTool(
-    args: Record<string, any>,
+    args: ToolToolArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { toolId, ...updates } = args;
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const scopedSessionId = this.resolveWorkspaceSessionId(args, context?.sessionId);
 
     if (!toolId) {
       return this.createErrorResult('toolId is required for update action');
     }
 
-    const toolPath = resolveToolDirectory(toolId, context?.sessionId);
+    const toolPath = resolveToolDirectory(toolId, scopedSessionId);
     if (!toolPath) {
       return this.createErrorResult(`Tool not found: ${toolId}`);
     }
@@ -321,9 +385,15 @@ export class ToolTool extends BaseAgentBuilderTool {
         metadata = {};
       }
     }
+    if (!this.isCustomToolAccessibleForWorkspace(metadata, args)) {
+      return this.createErrorResult(`Tool not found: ${toolId}`);
+    }
 
     // Filter out action from updates
     const { action: _, ...cleanUpdates } = updates;
+    if (scopedWorkspaceId && cleanUpdates.workspaceId === undefined) {
+      cleanUpdates.workspaceId = scopedWorkspaceId;
+    }
     metadata = deepMergeWithNull(metadata, cleanUpdates);
     metadata.entryPoint = 'main.sh';
 
@@ -354,6 +424,7 @@ export class ToolTool extends BaseAgentBuilderTool {
                 categories: cleanUpdates.categories,
                 inputSchema: cleanUpdates.inputSchema,
                 outputSchema: cleanUpdates.outputSchema,
+                workspaceId: cleanUpdates.workspaceId,
               }
             ),
             testCases: existingRecord.testCases || [],
@@ -406,16 +477,17 @@ export class ToolTool extends BaseAgentBuilderTool {
   // ─────────────────────────────────────────────────────────────
 
   private async deleteTool(
-    args: Record<string, any>,
+    args: ToolToolArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { toolId, version } = args;
+    const scopedSessionId = this.resolveWorkspaceSessionId(args, context?.sessionId);
 
     if (!toolId) {
       return this.createErrorResult('toolId is required for delete action');
     }
 
-    const toolPath = resolveToolDirectory(toolId, context?.sessionId);
+    const toolPath = resolveToolDirectory(toolId, scopedSessionId);
     if (!toolPath) {
       return this.createErrorResult(`Tool not found: ${toolId}`);
     }
@@ -425,6 +497,9 @@ export class ToolTool extends BaseAgentBuilderTool {
     if (fs.existsSync(metadataPath)) {
       try {
         const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+        if (!this.isCustomToolAccessibleForWorkspace(metadata, args)) {
+          return this.createErrorResult(`Tool not found: ${toolId}`);
+        }
         toolName = metadata.name || toolId;
       } catch {}
     }
@@ -470,16 +545,18 @@ export class ToolTool extends BaseAgentBuilderTool {
   // ─────────────────────────────────────────────────────────────
 
   private async cloneTool(
-    args: Record<string, any>,
+    args: ToolToolArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { cloneFrom, ...overrides } = args;
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const scopedSessionId = this.resolveWorkspaceSessionId(args, context?.sessionId);
 
     if (!cloneFrom) {
       return this.createErrorResult('cloneFrom is required for clone action');
     }
 
-    const sourcePath = resolveToolDirectory(cloneFrom, context?.sessionId);
+    const sourcePath = resolveToolDirectory(cloneFrom, scopedSessionId);
     if (!sourcePath) {
       return this.createErrorResult(`Source tool not found: ${cloneFrom}`);
     }
@@ -491,12 +568,15 @@ export class ToolTool extends BaseAgentBuilderTool {
         sourceMetadata = JSON.parse(fs.readFileSync(sourceMetadataPath, 'utf-8'));
       } catch {}
     }
+    if (!this.isCustomToolAccessibleForWorkspace(sourceMetadata, args)) {
+      return this.createErrorResult(`Source tool not found: ${cloneFrom}`);
+    }
 
     const { action: _, ...cleanOverrides } = overrides;
     const mergedConfig = deepMergeWithNull(sourceMetadata, cleanOverrides);
     mergedConfig.name = cleanOverrides.name ?? `${sourceMetadata.name || cloneFrom} (Copy)`;
 
-    const existingToolSummary = await this.getExistingToolSummary();
+    const existingToolSummary = await this.getExistingToolSummary(args);
 
     // For cloning, preserve the source template or default to bash (since we copy files directly)
     const sourceTemplate = (sourceMetadata.template as 'typescript' | 'bash') || 'bash';
@@ -508,7 +588,8 @@ export class ToolTool extends BaseAgentBuilderTool {
       inputSchema: mergedConfig.inputSchema || {},
       outputSchema: mergedConfig.outputSchema || {},
       useTemplate: sourceTemplate,
-      sessionId: context?.sessionId,
+      sessionId: scopedSessionId,
+      workspaceId: scopedWorkspaceId,
       existingToolIds: existingToolSummary.ids,
       isUpdate: false,
     });
@@ -534,6 +615,7 @@ export class ToolTool extends BaseAgentBuilderTool {
           'inputSchema',
           'outputSchema',
           'sessionId',
+          'workspaceId',
           'storagePath',
           'entryPoint',
           'template',
@@ -557,6 +639,7 @@ export class ToolTool extends BaseAgentBuilderTool {
         await this.userToolsService.saveCustomTool('default-user', {
           tool: {
             ...toolFields,
+            ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
             id: creation.toolId,
           },
         });
@@ -583,18 +666,30 @@ export class ToolTool extends BaseAgentBuilderTool {
   // ─────────────────────────────────────────────────────────────
 
   private async openToolDirectory(
-    args: Record<string, any>,
+    args: ToolToolArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { toolId } = args;
+    const scopedSessionId = this.resolveWorkspaceSessionId(args, context?.sessionId);
 
     if (!toolId || typeof toolId !== 'string') {
       return this.createErrorResult('toolId is required for open_directory action');
     }
 
-    const toolDir = resolveToolDirectory(toolId, context?.sessionId);
+    const toolDir = resolveToolDirectory(toolId, scopedSessionId);
     if (!toolDir) {
       return this.createErrorResult(`Tool directory not found for ${toolId}`);
+    }
+    const metadataPath = path.join(toolDir, 'metadata.json');
+    if (fs.existsSync(metadataPath)) {
+      try {
+        const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+        if (!this.isCustomToolAccessibleForWorkspace(metadata, args)) {
+          return this.createErrorResult(`Tool directory not found for ${toolId}`);
+        }
+      } catch {
+        return this.createErrorResult(`Tool directory not found for ${toolId}`);
+      }
     }
 
     try {
@@ -624,7 +719,7 @@ export class ToolTool extends BaseAgentBuilderTool {
   // ─────────────────────────────────────────────────────────────
 
   private async testTool(
-    args: Record<string, any>,
+    args: ToolToolArgs,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     let cleanupTempDir: (() => Promise<void>) | undefined;
@@ -638,6 +733,7 @@ export class ToolTool extends BaseAgentBuilderTool {
         args: toolArgs,
         timeout = 30000,
       } = args;
+      const scopedSessionId = this.resolveWorkspaceSessionId(args, context?.sessionId);
 
       let toolPath: string;
       let entryPoint: any;
@@ -645,17 +741,18 @@ export class ToolTool extends BaseAgentBuilderTool {
       const resolvedCommitId = commitId as string | undefined;
 
       if (toolDefinition) {
-        toolPath = toolDefinition.toolPath;
-        if (!toolPath) {
+        const inlineToolPath = toolDefinition.toolPath;
+        if (!inlineToolPath) {
           return this.createErrorResult('toolDefinition.toolPath is required');
         }
+        toolPath = inlineToolPath;
         entryPoint = {
           relativePath: 'main.sh',
           absolutePath: `${toolPath}/main.sh`,
         };
         identifier = 'inline-definition';
       } else if (proposedTool) {
-        const preparation = await this.prepareProposedTool(proposedTool, context?.sessionId);
+        const preparation = await this.prepareProposedTool(proposedTool, scopedSessionId);
         toolPath = preparation.toolPath;
         entryPoint = resolveEntryPoint(toolPath);
         if (!entryPoint) {
@@ -673,11 +770,22 @@ export class ToolTool extends BaseAgentBuilderTool {
           );
         }
 
-        const baseToolPath = resolveToolDirectory(toolId, context?.sessionId);
+        const baseToolPath = resolveToolDirectory(toolId, scopedSessionId);
         if (!baseToolPath) {
           return this.createErrorResult(
             `Tool not found: ${toolId}. Could not resolve session-scoped directory.`
           );
+        }
+        const metadataPath = path.join(baseToolPath, 'metadata.json');
+        if (fs.existsSync(metadataPath)) {
+          try {
+            const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+            if (!this.isCustomToolAccessibleForWorkspace(metadata, args)) {
+              return this.createErrorResult(`Tool not found: ${toolId}`);
+            }
+          } catch {
+            return this.createErrorResult(`Tool not found: ${toolId}`);
+          }
         }
 
         if (resolvedCommitId) {
@@ -796,7 +904,7 @@ export class ToolTool extends BaseAgentBuilderTool {
   // QUERY
   // ─────────────────────────────────────────────────────────────
 
-  private async listTools(): Promise<CallToolResult> {
+  private async listTools(args: ToolToolArgs): Promise<CallToolResult> {
     try {
       const toolsProviderService =
         this.toolsProviderService ?? container.resolve(ToolsProviderService);
@@ -838,7 +946,15 @@ export class ToolTool extends BaseAgentBuilderTool {
         }
       }
 
-      const customTools = await userToolsService.getCustomTools();
+      const customTools = (await userToolsService.getCustomTools()).filter(
+        (entry: CustomToolApiModel) =>
+        this.isCustomToolAccessibleForWorkspace(
+          entry && typeof entry === 'object'
+            ? (entry as unknown as Record<string, unknown>)
+            : undefined,
+          args
+        )
+      );
 
       return this.createSuccessResult({
         success: true,
@@ -856,7 +972,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async getTool(args: Record<string, any>): Promise<CallToolResult> {
+  private async getTool(args: ToolToolArgs): Promise<CallToolResult> {
     const { toolId, version } = args;
     if (!toolId) {
       return this.createErrorResult('toolId is required for get action');
@@ -870,11 +986,19 @@ export class ToolTool extends BaseAgentBuilderTool {
     if (!tool) {
       return this.createErrorResult(`Tool not found: ${toolId}`);
     }
+    if (
+      !this.isCustomToolAccessibleForWorkspace(
+        tool && typeof tool === 'object' ? (tool as Record<string, unknown>) : undefined,
+        args
+      )
+    ) {
+      return this.createErrorResult(`Tool not found: ${toolId}`);
+    }
 
     return this.createSuccessResult({ success: true, action: 'get', tool });
   }
 
-  private async listToolVersions(args: Record<string, any>): Promise<CallToolResult> {
+  private async listToolVersions(args: ToolToolArgs): Promise<CallToolResult> {
     const { toolId } = args;
     if (!toolId) {
       return this.createErrorResult('toolId is required for list_versions action');
@@ -882,6 +1006,21 @@ export class ToolTool extends BaseAgentBuilderTool {
 
     if (!this.userToolsService?.getCustomToolVersions) {
       return this.createErrorResult('Custom tool service not available');
+    }
+
+    if (this.userToolsService?.getCustomTool) {
+      const scopedTool = await this.userToolsService.getCustomTool(toolId);
+      if (
+        scopedTool &&
+        !this.isCustomToolAccessibleForWorkspace(
+          scopedTool && typeof scopedTool === 'object'
+            ? (scopedTool as Record<string, unknown>)
+            : undefined,
+          args
+        )
+      ) {
+        return this.createErrorResult(`Tool not found: ${toolId}`);
+      }
     }
 
     const versions = await this.userToolsService.getCustomToolVersions(toolId);
@@ -893,7 +1032,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     });
   }
 
-  private async getToolMetadata(args: Record<string, any>): Promise<CallToolResult> {
+  private async getToolMetadata(args: ToolToolArgs): Promise<CallToolResult> {
     const { toolId } = args;
     if (!toolId) {
       return this.createErrorResult('toolId is required for get_metadata action');
@@ -901,6 +1040,21 @@ export class ToolTool extends BaseAgentBuilderTool {
 
     if (!this.userToolsService?.getCustomToolMetadata) {
       return this.createErrorResult('Custom tool service not available');
+    }
+
+    if (this.userToolsService?.getCustomTool) {
+      const scopedTool = await this.userToolsService.getCustomTool(toolId);
+      if (
+        scopedTool &&
+        !this.isCustomToolAccessibleForWorkspace(
+          scopedTool && typeof scopedTool === 'object'
+            ? (scopedTool as Record<string, unknown>)
+            : undefined,
+          args
+        )
+      ) {
+        return this.createErrorResult(`Tool metadata not found: ${toolId}`);
+      }
     }
 
     const metadata = await this.userToolsService.getCustomToolMetadata(toolId);
@@ -915,7 +1069,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     });
   }
 
-  private async rollbackTool(args: Record<string, any>): Promise<CallToolResult> {
+  private async rollbackTool(args: ToolToolArgs): Promise<CallToolResult> {
     const { toolId, version } = args;
     if (!toolId) {
       return this.createErrorResult('toolId is required for rollback action');
@@ -926,6 +1080,21 @@ export class ToolTool extends BaseAgentBuilderTool {
 
     if (!this.userToolsService?.rollbackToVersion) {
       return this.createErrorResult('Custom tool service not available');
+    }
+
+    if (this.userToolsService?.getCustomTool) {
+      const scopedTool = await this.userToolsService.getCustomTool(toolId);
+      if (
+        scopedTool &&
+        !this.isCustomToolAccessibleForWorkspace(
+          scopedTool && typeof scopedTool === 'object'
+            ? (scopedTool as Record<string, unknown>)
+            : undefined,
+          args
+        )
+      ) {
+        return this.createErrorResult(`Tool not found: ${toolId}`);
+      }
     }
 
     const tool = await this.userToolsService.rollbackToVersion(toolId, version);
@@ -958,6 +1127,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     script?: string;
     useTemplate: 'typescript' | 'bash';
     sessionId?: string;
+    workspaceId?: string;
     existingToolIds: Set<string>;
     isUpdate: boolean;
   }): Promise<WriteToolResult> {
@@ -1062,6 +1232,7 @@ exit 1
       ...(params.website ? { website: params.website } : {}),
       categories: params.categories,
       sessionId,
+      ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
       storagePath: `${sessionId}/${toolId}`,
       inputSchema: params.inputSchema,
       outputSchema: params.outputSchema,
@@ -1687,7 +1858,9 @@ const termResult = await invokeTool('p1_terminal', {
     return candidate;
   }
 
-  private async getExistingToolSummary(): Promise<{ ids: Set<string>; names: Set<string> }> {
+  private async getExistingToolSummary(
+    args?: ToolToolArgs
+  ): Promise<{ ids: Set<string>; names: Set<string> }> {
     const ids = new Set<string>();
     const names = new Set<string>();
 
@@ -1698,6 +1871,9 @@ const termResult = await invokeTool('p1_terminal', {
     try {
       const tools = await this.userToolsService.getCustomTools('default-user');
       for (const tool of tools) {
+        if (args && !this.isCustomToolAccessibleForWorkspace(tool as Record<string, unknown>, args)) {
+          continue;
+        }
         if (tool?.id) ids.add(tool.id);
         const toolName = tool?.tool?.name;
         if (toolName && typeof toolName === 'string') {

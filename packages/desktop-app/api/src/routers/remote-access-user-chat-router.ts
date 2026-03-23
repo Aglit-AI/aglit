@@ -74,8 +74,16 @@ const getMainServerPort = (): string => {
   return process.env.SERVER_PORT || process.env.PORT || '49117';
 };
 
+const getMainServerHost = (): string => {
+  const configuredHost = (process.env.SERVER_HOST || '').trim();
+  if (configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::') {
+    return configuredHost;
+  }
+  return '127.0.0.1';
+};
+
 const getMainServerUrl = (): string => {
-  return `http://localhost:${getMainServerPort()}`;
+  return `http://${getMainServerHost()}:${getMainServerPort()}`;
 };
 
 const proxyPackageResourceBinary = async (res: Response, targetPath: string): Promise<void> => {
@@ -172,12 +180,12 @@ const normalizeAgentIdForRouting = (rawAgentId: string): string => {
 };
 
 const getScopedAglitReferenceId = (req: Request): string | undefined =>
-  pickNonEmptyString(req.query?.aglitReferenceId);
+  pickNonEmptyString(req.query?.workspaceId);
 
 const getManagedReferenceId = (value: unknown): string | undefined => {
   const record = asRecord(value);
   const managedSource = asRecord(record?.managedSource);
-  return pickNonEmptyString(managedSource?.referenceId);
+  return pickNonEmptyString(managedSource?.workspaceId);
 };
 
 const isScopedReferenceAccessible = (
@@ -2211,7 +2219,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
-  // Send a message to the chat - proxies to main server's /chats/:agentId/send
+  // Send a message to the chat - proxies to main server's canonical chat send route
   apiRouter.post(
     '/agents/:agentId/send',
     userChatSecurity,
@@ -2228,39 +2236,64 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const mainServerPort = getMainServerPort();
-        const targetPath = `/chats/${encodeURIComponent(agentId)}/send`;
-        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+        const targetUrl = `http://localhost:${mainServerPort}/chats/stream?agentId=${encodeURIComponent(
+          agentId
+        )}`;
 
-        console.log(`🔄 [UserChat] Proxying message send to: ${targetUrl}`);
+        console.log(`🔄 [UserChat] Proxying message send via stream to: ${targetUrl}`);
 
         const response = await fetch(targetUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
           },
           body: JSON.stringify(req.body ?? {}),
         });
 
-        const contentType = response.headers.get('content-type') ?? '';
-        let data: any;
-
-        if (contentType.includes('application/json')) {
-          data = await response.json().catch(() => ({}));
-        } else {
-          const text = await response.text().catch(() => '');
-          data = { error: text || 'Unexpected response format' };
-        }
-
         if (!response.ok) {
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
           console.error(
-            `❌ [UserChat] Message send proxy failed: ${response.status} ${response.statusText}`,
+            `❌ [UserChat] Message send stream proxy failed: ${response.status} ${response.statusText}`,
             data
           );
           return res.status(response.status).json(data);
         }
 
-        console.log(`✅ [UserChat] Message send succeeded`);
-        res.json(data);
+        const sessionIdFromBody =
+          req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim().length > 0
+            ? req.body.sessionId.trim()
+            : null;
+        const reader = response.body?.getReader();
+        if (reader) {
+          void (async () => {
+            try {
+              while (true) {
+                const { done } = await reader.read();
+                if (done) {
+                  break;
+                }
+              }
+            } catch (error) {
+              console.warn('⚠️ [UserChat] Background send stream drain stopped:', error);
+            }
+          })();
+        }
+
+        console.log(`✅ [UserChat] Message send stream started`);
+        res.json({
+          success: true,
+          ...(sessionIdFromBody ? { sessionId: sessionIdFromBody } : {}),
+        });
       } catch (error: any) {
         console.error('❌ [UserChat] Failed to proxy message send:', error);
         res.status(500).json({
@@ -3106,8 +3139,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             const importSource = asRecord(resolvedRecord?.importSource);
             const managedSource = managedSourceRaw
               ? {
-                  ...(pickNonEmptyString(managedSourceRaw.referenceId)
-                    ? { referenceId: pickNonEmptyString(managedSourceRaw.referenceId) }
+                  ...(pickNonEmptyString(managedSourceRaw.workspaceId)
+                    ? { workspaceId: pickNonEmptyString(managedSourceRaw.workspaceId) }
                     : {}),
                   ...(pickNonEmptyString(managedSourceRaw.companyId)
                     ? { companyId: pickNonEmptyString(managedSourceRaw.companyId) }
@@ -3319,7 +3352,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       async (req: RemoteAccessRequest, res: Response) => {
         try {
           const scopedReferenceId = getScopedAglitReferenceId(req);
-          const requestedReferenceId = pickNonEmptyString(req.query?.referenceId);
+          const requestedReferenceId = pickNonEmptyString(req.query?.workspaceId);
           if (hasScopedReferenceMismatch(requestedReferenceId, scopedReferenceId)) {
             return res.status(403).json({
               success: false,
@@ -3333,8 +3366,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               searchParams.set(key, value.trim());
             }
           }
-          if (scopedReferenceId && !searchParams.has('referenceId')) {
-            searchParams.set('referenceId', scopedReferenceId);
+          if (scopedReferenceId && !searchParams.has('workspaceId')) {
+            searchParams.set('workspaceId', scopedReferenceId);
           }
 
           const queryString = searchParams.toString();
@@ -3430,7 +3463,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         try {
           const scopedReferenceId = getScopedAglitReferenceId(req);
           const searchParams = new URLSearchParams();
-          const requestedReferenceId = pickNonEmptyString(req.query?.referenceId);
+          const requestedReferenceId = pickNonEmptyString(req.query?.workspaceId);
           if (hasScopedReferenceMismatch(requestedReferenceId, scopedReferenceId)) {
             return res.status(403).json({
               success: false,
@@ -3438,9 +3471,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               message: 'Requested reference does not match the active scoped workspace',
             });
           }
-          const referenceId = requestedReferenceId ?? scopedReferenceId ?? '';
-          if (referenceId) {
-            searchParams.set('referenceId', referenceId);
+          const workspaceId = requestedReferenceId ?? scopedReferenceId ?? '';
+          if (workspaceId) {
+            searchParams.set('workspaceId', workspaceId);
           }
 
           if (typeof req.query?.includeData === 'string') {
@@ -3501,15 +3534,15 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       withMetrics(metricName, async (req: RemoteAccessRequest, res: Response) => {
         try {
           const requestedReferenceId =
-            typeof req.params?.referenceId === 'string' ? req.params.referenceId.trim() : '';
+            typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '';
           const scopedReferenceId =
-            typeof req.query?.aglitReferenceId === 'string'
-              ? req.query.aglitReferenceId.trim()
+            typeof req.query?.workspaceId === 'string'
+              ? req.query.workspaceId.trim()
               : '';
           if (!requestedReferenceId) {
             return res.status(400).json({
               success: false,
-              error: 'referenceId is required',
+              error: 'workspaceId is required',
             });
           }
           if (scopedReferenceId && scopedReferenceId !== requestedReferenceId) {
@@ -3533,8 +3566,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   };
 
   addScopedUserPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/assets/*assetPath',
-    'GET /system/package-resources/references/:referenceId/assets/*assetPath',
+    '/system/package-resources/references/:workspaceId/assets/*assetPath',
+    'GET /system/package-resources/references/:workspaceId/assets/*assetPath',
     req => {
       const rawAssetPath = Array.isArray(req.params?.assetPath)
         ? req.params.assetPath
@@ -3550,28 +3583,28 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         .split('/')
         .map(segment => encodeURIComponent(segment))
         .join('/');
-      return `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/assets/${encodedAssetPath}`;
+      return `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/assets/${encodedAssetPath}`;
     }
   );
 
   addScopedUserPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/icon',
-    'GET /system/package-resources/references/:referenceId/icon',
-    req => `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/icon`
+    '/system/package-resources/references/:workspaceId/icon',
+    'GET /system/package-resources/references/:workspaceId/icon',
+    req => `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/icon`
   );
 
   addScopedUserPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/widgets/:widgetId/icon',
-    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/icon',
+    '/system/package-resources/references/:workspaceId/widgets/:widgetId/icon',
+    'GET /system/package-resources/references/:workspaceId/widgets/:widgetId/icon',
     req =>
-      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/icon`
+      `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/icon`
   );
 
   addScopedUserPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
-    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+    '/system/package-resources/references/:workspaceId/widgets/:widgetId/media/:mediaIndex',
+    'GET /system/package-resources/references/:workspaceId/widgets/:widgetId/media/:mediaIndex',
     req =>
-      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/media/${encodeURIComponent(req.params.mediaIndex)}`
+      `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/media/${encodeURIComponent(req.params.mediaIndex)}`
   );
 
   // Direct tool execution via AgentManagementService - no localhost HTTP proxy
@@ -3606,8 +3639,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       const argsWithRemoteFocusPolicy =
         toolName === 'p1_task' ? withRemoteTaskRunFocusSuppressed(existingArgs) : existingArgs;
       const requestedReferenceId = pickNonEmptyString(
-        req.query?.aglitReferenceId,
-        argsWithRemoteFocusPolicy?.aglitReferenceId
+        req.query?.workspaceId,
+        argsWithRemoteFocusPolicy?.workspaceId
       );
       if (hasScopedReferenceMismatch(requestedReferenceId, scopedReferenceId)) {
         return res.status(403).json({
@@ -3619,7 +3652,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       if (paramsRecord && scopedReferenceId) {
         paramsRecord.arguments = {
           ...(argsWithRemoteFocusPolicy ?? {}),
-          aglitReferenceId: scopedReferenceId,
+          workspaceId: scopedReferenceId,
         };
       } else if (paramsRecord && argsWithRemoteFocusPolicy) {
         paramsRecord.arguments = argsWithRemoteFocusPolicy;

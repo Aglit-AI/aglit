@@ -115,7 +115,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
   });
 
-  it('allows demo fallback requests with aglitReferenceId even when agent is not published', async () => {
+  it('allows demo fallback requests with workspaceId even when agent is not published', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
     (mockStorageManager.get as any).mockResolvedValue({
       id: 'aglref_demo_123',
@@ -124,9 +124,9 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=aglref_demo_123',
       headers: { host: 'u123456789ab.demo.aglit.ai' },
-      query: { aglitReferenceId: 'aglref_demo_123' },
+      query: { workspaceId: 'aglref_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);
@@ -143,13 +143,13 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=aglref_demo_123',
       headers: {
         host: 'localhost:49218',
         'x-forwarded-host': 'localhost:49218',
         'x-aglit-original-host': 'u123456789ab.demo.aglit.ai',
       },
-      query: { aglitReferenceId: 'aglref_demo_123' },
+      query: { workspaceId: 'aglref_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);
@@ -158,7 +158,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
-  it('prefers demo fallback for aglitReferenceId on localhost when subdomain resolves non-public agent', async () => {
+  it('prefers demo fallback for workspaceId on localhost when subdomain resolves non-public agent', async () => {
     (mockGetResolvedAgentId as any).mockResolvedValue('some-non-public-agent');
     (mockStorageManager.get as any).mockResolvedValue({
       id: 'aglref_demo_123',
@@ -167,11 +167,11 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=aglref_demo_123',
       headers: {
         host: 'localhost:49218',
       },
-      query: { aglitReferenceId: 'aglref_demo_123' },
+      query: { workspaceId: 'aglref_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);
@@ -181,11 +181,11 @@ describe('remote-api-access-security-middleware demo fallback', () => {
 
   it('still blocks unpublished agent when agentId is explicitly provided', async () => {
     const { res, next } = await invoke({
-      originalUrl: '/?agentId=root-agent&aglitReferenceId=aglref_demo_123',
+      originalUrl: '/?agentId=root-agent&workspaceId=aglref_demo_123',
       headers: { host: 'demo.aglit.ai' },
       query: {
         agentId: 'root-agent',
-        aglitReferenceId: 'aglref_demo_123',
+        workspaceId: 'aglref_demo_123',
       },
     });
 
@@ -198,9 +198,9 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
 
     const { res, next } = await invoke({
-      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=aglref_demo_123',
       headers: { host: 'example.com' },
-      query: { aglitReferenceId: 'aglref_demo_123' },
+      query: { workspaceId: 'aglref_demo_123' },
     });
 
     expect(next).not.toHaveBeenCalled();
@@ -223,12 +223,12 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     const { req, res, next } = await invoke({
       method: 'POST',
       path: '/chats/auth',
-      originalUrl: '/chats/auth?aglitReferenceId=aglref_demo_123',
+      originalUrl: '/chats/auth?workspaceId=aglref_demo_123',
       headers: {
         host: 'u123456789ab.demo.aglit.ai',
         'x-api-key': 'sk_demo_reference_key',
       },
-      query: { aglitReferenceId: 'aglref_demo_123' },
+      query: { workspaceId: 'aglref_demo_123' },
       body: { apiKey: 'sk_demo_reference_key' },
     });
 
@@ -259,12 +259,12 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     const { res, next } = await invoke({
       method: 'POST',
       path: '/chats/auth',
-      originalUrl: '/chats/auth?aglitReferenceId=aglref_demo_123',
+      originalUrl: '/chats/auth?workspaceId=aglref_demo_123',
       headers: {
         host: 'u123456789ab.demo.aglit.ai',
         'x-api-key': 'sk_invalid_reference_key',
       },
-      query: { aglitReferenceId: 'aglref_demo_123' },
+      query: { workspaceId: 'aglref_demo_123' },
       body: { apiKey: 'sk_invalid_reference_key' },
     });
 
@@ -281,12 +281,54 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, next } = await invoke({
-      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=aglref_demo_123',
       headers: { host: 'localhost:49218' },
-      query: { aglitReferenceId: 'aglref_demo_123' },
+      query: { workspaceId: 'aglref_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);
     expect(req.agentId).toBe('root-agent');
+  });
+
+  it('allows passive remote email headers for public chat routes', async () => {
+    (mockGetResolvedAgentId as any).mockResolvedValue('root-agent-passive');
+    (mockAgentManagementService.getAgent as any).mockResolvedValue({
+      id: 'root-agent-passive',
+      remotePublicChatEnabled: true,
+    });
+
+    const { next, res } = await invoke({
+      path: '/chats',
+      originalUrl: '/chats',
+      headers: {
+        host: 'localhost:49218',
+        'x-cloudflare-oauth-email': 'viewer@example.com',
+      },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
+  it('blocks non-user routes when remote-user auth artifacts are present', async () => {
+    (mockGetResolvedAgentId as any).mockResolvedValue('root-agent-remote-auth');
+    (mockAgentManagementService.getAgent as any).mockResolvedValue({
+      id: 'root-agent-remote-auth',
+      remotePublicChatEnabled: true,
+    });
+
+    const { next, res } = await invoke({
+      path: '/chats',
+      originalUrl: '/chats',
+      headers: {
+        host: 'localhost:49218',
+        'x-cloudflare-oauth-email': 'viewer@example.com',
+        authorization: 'Bearer test-token',
+      },
+    });
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.body?.code).toBe('REMOTE_USER_NOT_ALLOWED');
   });
 });

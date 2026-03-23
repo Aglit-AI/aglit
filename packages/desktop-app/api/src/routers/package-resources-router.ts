@@ -37,6 +37,9 @@ const MAX_WIDGET_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_REFERENCE_DIFF_BYTES = 512 * 1024;
 const HTTP_URL_PATTERN = /^https?:\/\//i;
 const UNSAFE_URL_SCHEME_PATTERN = /^(?:data|javascript|vbscript|file):/i;
+const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
   'tasks',
@@ -86,6 +89,7 @@ interface PackageResourceManifest {
   displayName?: string;
   companyId: string;
   companyName: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   organizationId?: string;
   teamId?: string;
   organizationName?: string;
@@ -197,6 +201,7 @@ interface PackageReferenceRecord {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
@@ -238,6 +243,43 @@ const normalizePrimaryAssistantExamplePhrases = (value: unknown): string[] => {
       return '';
     })
     .filter(Boolean);
+};
+
+const normalizeRemoteAccessAllowedEmailPatterns = (
+  value: unknown,
+  companyId?: string
+): string[] => {
+  const unique = new Set<string>();
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const normalized = entry.trim().toLowerCase();
+      if (!normalized) {
+        continue;
+      }
+      if (
+        !EMAIL_EXACT_PATTERN_RE.test(normalized) &&
+        !EMAIL_DOMAIN_WILDCARD_PATTERN_RE.test(normalized)
+      ) {
+        continue;
+      }
+      unique.add(normalized);
+    }
+  }
+
+  if (unique.size === 0) {
+    const normalizedCompanyId =
+      typeof companyId === 'string' && companyId.trim().length > 0
+        ? companyId.trim().toLowerCase()
+        : '';
+    if (COMPANY_DOMAIN_PATTERN_RE.test(normalizedCompanyId)) {
+      unique.add(`*@${normalizedCompanyId}`);
+    }
+  }
+
+  return Array.from(unique);
 };
 
 const normalizeWebsiteBranding = (value: unknown): WebsiteBrandingConfig | undefined => {
@@ -374,7 +416,7 @@ interface SyncServerReferencesResult {
 }
 
 interface RefreshReferenceResult {
-  referenceId: string;
+  workspaceId: string;
   slug: string;
   changed: boolean;
   applied: boolean;
@@ -733,8 +775,8 @@ function createDeterministicImportPrefixFromSeed(seed: string): string {
   return `import${hash}_`;
 }
 
-function createImportPrefixFromReferenceId(referenceId: string): string {
-  return createDeterministicImportPrefixFromSeed(`reference:${referenceId.trim()}`);
+function createImportPrefixFromReferenceId(workspaceId: string): string {
+  return createDeterministicImportPrefixFromSeed(`reference:${workspaceId.trim()}`);
 }
 
 function createGeneratedReferenceId(): string {
@@ -1276,6 +1318,65 @@ function resolveReferenceClonePath(reference: PackageReferenceRecord): string | 
   return undefined;
 }
 
+async function ensureReferenceLocalGitClone(
+  reference: PackageReferenceRecord
+): Promise<PackageReferenceRecord> {
+  const repositoryUrl = normalizeRepositoryUrl(reference.repositoryUrl || '');
+  if (!repositoryUrl) {
+    return reference;
+  }
+
+  const existingClonePath = resolveReferenceClonePath(reference);
+  if (existingClonePath && (await pathExists(path.join(existingClonePath, '.git')))) {
+    return {
+      ...reference,
+      clonePath: existingClonePath,
+      repositoryUrl,
+    };
+  }
+
+  const targetClonePath = resolveRepositoryCloneDirectory(repositoryUrl, reference.clonePath);
+  if (!targetClonePath) {
+    return reference;
+  }
+
+  const cloneTargetExists = await pathExists(targetClonePath);
+  if (!cloneTargetExists) {
+    const cloneResult = runGitCloneCommand(repositoryUrl, targetClonePath);
+    if (!cloneResult.ok) {
+      return reference;
+    }
+  } else if (!(await pathExists(path.join(targetClonePath, '.git')))) {
+    return reference;
+  }
+
+  const context = await loadPackageContext(targetClonePath);
+  if (!context) {
+    return {
+      ...reference,
+      clonePath: targetClonePath,
+      repositoryUrl,
+    };
+  }
+
+  const fingerprint = await collectFingerprint(context);
+  return {
+    ...reference,
+    clonePath: targetClonePath,
+    packageRoot: context.packageRoot,
+    defaultsRoot: context.defaultsRoot,
+    sourcePath: context.packageRoot,
+    slug: context.manifest.slug || reference.slug,
+    displayName: context.manifest.displayName || reference.displayName,
+    version: context.manifest.version || reference.version,
+    source: context.source,
+    counts: buildCounts(context),
+    contentHash: fingerprint.contentHash,
+    lastModifiedAt: fingerprint.lastModifiedAt,
+    repositoryUrl,
+  };
+}
+
 function summarizeManifestResourceList(
   entries: Array<Record<string, unknown>>,
   fallbackPrefix: string,
@@ -1439,6 +1540,10 @@ async function loadManifestFromDefaults(
       : DEFAULT_PACKAGE_SLUG;
   const companyId = toOptionalTrimmedString(metadata.companyId) || '';
   const companyName = toOptionalTrimmedString(metadata.companyName) || '';
+  const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    metadata.remoteAccessAllowedEmailPatterns,
+    companyId
+  );
   const organizationId = toOptionalTrimmedString(metadata.organizationId);
   const teamId = toOptionalTrimmedString(metadata.teamId);
   const organizationName = toOptionalTrimmedString(metadata.organizationName);
@@ -1484,6 +1589,9 @@ async function loadManifestFromDefaults(
         : undefined,
     companyId,
     companyName,
+    ...(remoteAccessAllowedEmailPatterns.length > 0
+      ? { remoteAccessAllowedEmailPatterns }
+      : {}),
     ...(organizationId ? { organizationId } : {}),
     ...(teamId ? { teamId } : {}),
     ...(organizationName ? { organizationName } : {}),
@@ -1534,6 +1642,22 @@ async function loadPackageManifest(
       const defaultsManifest = await loadManifestFromDefaults(defaultsRoot, {
         requireCompany: false,
       });
+      const resolvedCompanyId =
+        (typeof rawManifest?.companyId === 'string' && rawManifest.companyId.trim().length > 0
+          ? rawManifest.companyId.trim()
+          : defaultsManifest.companyId) || '';
+      const resolvedCompanyName =
+        (typeof rawManifest?.companyName === 'string' && rawManifest.companyName.trim().length > 0
+          ? rawManifest.companyName.trim()
+          : defaultsManifest.companyName) || '';
+      const rawManifestRemoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+        rawManifest?.remoteAccessAllowedEmailPatterns,
+        resolvedCompanyId
+      );
+      const defaultsRemoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+        defaultsManifest.remoteAccessAllowedEmailPatterns,
+        resolvedCompanyId
+      );
       const normalizedRawWebsiteBranding = normalizeWebsiteBranding(rawManifest?.websiteBranding);
       const fallbackSkills = defaultsManifest.resources.skills;
       const fallbackWidgets = defaultsManifest.resources.widgets;
@@ -1548,14 +1672,13 @@ async function loadPackageManifest(
           typeof rawManifest?.displayName === 'string' && rawManifest.displayName.trim().length > 0
             ? rawManifest.displayName.trim()
             : undefined,
-        companyId:
-          (typeof rawManifest?.companyId === 'string' && rawManifest.companyId.trim().length > 0
-            ? rawManifest.companyId.trim()
-            : defaultsManifest.companyId) || '',
-        companyName:
-          (typeof rawManifest?.companyName === 'string' && rawManifest.companyName.trim().length > 0
-            ? rawManifest.companyName.trim()
-            : defaultsManifest.companyName) || '',
+        companyId: resolvedCompanyId,
+        companyName: resolvedCompanyName,
+        ...(rawManifestRemoteAccessAllowedEmailPatterns.length > 0
+          ? { remoteAccessAllowedEmailPatterns: rawManifestRemoteAccessAllowedEmailPatterns }
+          : defaultsRemoteAccessAllowedEmailPatterns.length > 0
+            ? { remoteAccessAllowedEmailPatterns: defaultsRemoteAccessAllowedEmailPatterns }
+            : {}),
         ...(typeof rawManifest?.organizationId === 'string' &&
         rawManifest.organizationId.trim().length > 0
           ? { organizationId: rawManifest.organizationId.trim() }
@@ -1698,7 +1821,12 @@ async function loadPackageContextFromReference(
   storageManager: FileStorageManager,
   reference: PackageReferenceRecord
 ): Promise<LoadedPackageContext | null> {
-  const candidates = [reference.packageRoot, reference.sourcePath, reference.defaultsRoot]
+  const candidates = [
+    reference.clonePath,
+    reference.packageRoot,
+    reference.sourcePath,
+    reference.defaultsRoot,
+  ]
     .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
     .filter(candidate => candidate.length > 0);
 
@@ -1723,6 +1851,24 @@ async function loadPackageContextFromReference(
   }
 
   if (reference.sourceType === 'zip_url') {
+    const preferredClonePath = toTrimmedString(reference.clonePath);
+    if (preferredClonePath) {
+      const cloneRoots = await resolvePackageRootsFromCandidate(preferredClonePath);
+      if (cloneRoots) {
+        const loaded = await loadPackageManifest(cloneRoots.packageRoot, cloneRoots.defaultsRoot);
+        const fallbackVersion = await readVersionFromPackageJson(cloneRoots.packageRoot);
+        return {
+          packageRoot: cloneRoots.packageRoot,
+          defaultsRoot: cloneRoots.defaultsRoot,
+          manifest: {
+            ...loaded.manifest,
+            version: loaded.manifest.version ?? fallbackVersion,
+          },
+          source: loaded.source,
+        };
+      }
+    }
+
     const session = await getCurrentOAuthSession(storageManager);
     let roots: Awaited<ReturnType<typeof resolveRemoteZipPackageRoots>> = null;
     try {
@@ -1733,7 +1879,7 @@ async function loadPackageContextFromReference(
       });
     } catch (error) {
       console.warn('[PackageResourcesRouter] Failed to resolve remote zip package roots', {
-        referenceId: reference.id,
+        workspaceId: reference.id,
         sourceType: reference.sourceType,
         sourceReference:
           typeof reference.sourceReference === 'string' ? reference.sourceReference : undefined,
@@ -1800,6 +1946,7 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   hash.update(context.manifest.organizationName || '');
   hash.update(context.manifest.teamName || '');
   hash.update(context.manifest.companyLogoUrl || '');
+  hash.update(JSON.stringify(context.manifest.remoteAccessAllowedEmailPatterns || []));
   hash.update(context.manifest.primaryAssistantAgentId || '');
   hash.update(context.manifest.primaryAssistantName || '');
   hash.update(context.manifest.primaryAssistantShortDescription || '');
@@ -2325,14 +2472,14 @@ function buildCompanyRolesEndpointCandidates(baseUrl: string): string[] {
 
 function buildScopedReferenceArtifactEndpointCandidates(
   baseUrl: string,
-  referenceId: string,
+  workspaceId: string,
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string
 ): string[] {
   const endpoints = buildScopedReferencesEndpointCandidates(baseUrl);
   return endpoints.map(endpoint => {
     const url = new URL(
-      `${endpoint.replace(/\/$/, '')}/${encodeURIComponent(referenceId)}/artifact`
+      `${endpoint.replace(/\/$/, '')}/${encodeURIComponent(workspaceId)}/artifact`
     );
     url.searchParams.set('scopeType', scopeType);
     url.searchParams.set('scopeId', scopeId);
@@ -2743,8 +2890,8 @@ function normalizeLocalHistoryEntry(entry: ReferenceChangeEntry): UnifiedReferen
   };
 }
 
-function buildReferenceHistoryEndpointCandidates(referenceId: string): string[] {
-  const encodedReferenceId = encodeURIComponent(referenceId);
+function buildReferenceHistoryEndpointCandidates(workspaceId: string): string[] {
+  const encodedReferenceId = encodeURIComponent(workspaceId);
   return buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl())
     .map(candidate => {
       if (candidate.endsWith('/me/aglits')) {
@@ -3138,6 +3285,7 @@ function extractChangedFields(
     'organizationName',
     'teamName',
     'companyLogoUrl',
+    'remoteAccessAllowedEmailPatterns',
     'primaryAssistantAgentId',
     'primaryAssistantName',
     'primaryAssistantShortDescription',
@@ -3426,15 +3574,15 @@ async function buildReferenceResourceDigest(
     : EMPTY_REFERENCE_RESOURCE_GROUPS;
 
   const agents = snapshot.agents
-    .filter(entry => entry.source.referenceId === reference.id)
+    .filter(entry => entry.source.workspaceId === reference.id)
     .map(entry => buildReferenceDigestResourceEntry(entry.id, entry.agent.name, entry.agent))
     .sort((left, right) => left.id.localeCompare(right.id));
   const tasks = snapshot.tasks
-    .filter(entry => entry.source.referenceId === reference.id)
+    .filter(entry => entry.source.workspaceId === reference.id)
     .map(entry => buildReferenceDigestResourceEntry(entry.id, entry.task.name, entry.task))
     .sort((left, right) => left.id.localeCompare(right.id));
   const customTools = snapshot.customTools
-    .filter(entry => entry.source.referenceId === reference.id)
+    .filter(entry => entry.source.workspaceId === reference.id)
     .map(entry => {
       const toolRecord = toRecord(entry.record?.tool);
       const toolName = toTrimmedString(toolRecord?.name);
@@ -3442,7 +3590,7 @@ async function buildReferenceResourceDigest(
     })
     .sort((left, right) => left.id.localeCompare(right.id));
   const skills = snapshot.skills
-    .filter(entry => entry.source.referenceId === reference.id)
+    .filter(entry => entry.source.workspaceId === reference.id)
     .map(entry =>
       buildReferenceDigestResourceEntry(
         entry.id,
@@ -3452,7 +3600,7 @@ async function buildReferenceResourceDigest(
     )
     .sort((left, right) => left.id.localeCompare(right.id));
   const widgets = snapshot.widgets
-    .filter(entry => entry.source.referenceId === reference.id)
+    .filter(entry => entry.source.workspaceId === reference.id)
     .map(entry => buildReferenceDigestResourceEntry(entry.id, entry.widget.name, entry.widget))
     .sort((left, right) => left.id.localeCompare(right.id));
 
@@ -3580,8 +3728,8 @@ function diffReferenceResourceDigests(
   return changes;
 }
 
-function buildReferenceApiKeyScopeId(referenceId: string): string {
-  return `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${referenceId}`;
+function buildReferenceApiKeyScopeId(workspaceId: string): string {
+  return `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${workspaceId}`;
 }
 
 function sanitizeApiKeysForList(
@@ -3746,6 +3894,11 @@ async function listReferences(
         ),
         teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
         companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
+        remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+          context.manifest.remoteAccessAllowedEmailPatterns ||
+            record.remoteAccessAllowedEmailPatterns,
+          context.manifest.companyId
+        ),
         primaryAssistantAgentId: firstNonEmptyString(
           context.manifest.primaryAssistantAgentId,
           record.primaryAssistantAgentId
@@ -3805,6 +3958,10 @@ async function listReferences(
       organizationName: firstNonEmptyString(record.organizationName),
       teamName: firstNonEmptyString(record.teamName),
       companyLogoUrl: firstNonEmptyString(record.companyLogoUrl),
+      remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+        record.remoteAccessAllowedEmailPatterns,
+        companyId
+      ),
       primaryAssistantAgentId: firstNonEmptyString(record.primaryAssistantAgentId),
       primaryAssistantName: resolveCanonicalPrimaryAssistantName(
         record.slug,
@@ -3891,11 +4048,11 @@ async function ensureWorkspacePackageReferencesDiscovered(
       continue;
     }
 
-    const referenceId = createDeterministicReferenceIdFromSeed(
+    const workspaceId = createDeterministicReferenceIdFromSeed(
       `workspace:${normalizePathForComparison(context.packageRoot)}`
     );
     const record = await buildReferenceRecordFromContext(context, 'latest', null, {
-      referenceId,
+      workspaceId,
     });
     const discoveredRecord = appendReferenceHistory(
       record,
@@ -3909,7 +4066,7 @@ async function ensureWorkspacePackageReferencesDiscovered(
 
     await storageManager.put(
       PACKAGE_TRACKING_DATABASE,
-      `${REFERENCE_KEY_PREFIX}${referenceId}`,
+      `${REFERENCE_KEY_PREFIX}${workspaceId}`,
       discoveredRecord
     );
   }
@@ -4049,13 +4206,13 @@ async function buildReferenceRecordFromContext(
   updatePreference: UpdatePreference,
   existing: PackageReferenceRecord | null,
   options?: {
-    referenceId?: string;
+    workspaceId?: string;
   }
 ): Promise<PackageReferenceRecord> {
   const nowIso = new Date().toISOString();
-  const referenceId =
+  const workspaceId =
     toOptionalTrimmedString(existing?.id) ||
-    toOptionalTrimmedString(options?.referenceId) ||
+    toOptionalTrimmedString(options?.workspaceId) ||
     createGeneratedReferenceId();
   const fingerprint = await collectFingerprint(context);
   const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
@@ -4083,7 +4240,7 @@ async function buildReferenceRecordFromContext(
   const repositoryUrl = await readRepositoryUrlFromPackageJson(context.packageRoot);
 
   return {
-    id: referenceId,
+    id: workspaceId,
     slug: context.manifest.slug,
     displayName: context.manifest.displayName,
     packageName: firstNonEmptyString(packageName, existing?.packageName),
@@ -4097,7 +4254,7 @@ async function buildReferenceRecordFromContext(
     origin: existing?.origin || 'local',
     importPrefix:
       toOptionalTrimmedString(existing?.importPrefix) ||
-      createImportPrefixFromReferenceId(referenceId),
+      createImportPrefixFromReferenceId(workspaceId),
     version: context.manifest.version,
     source: context.source,
     updatePreference,
@@ -4123,6 +4280,10 @@ async function buildReferenceRecordFromContext(
     ),
     teamName: firstNonEmptyString(context.manifest.teamName, existing?.teamName),
     companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, existing?.companyLogoUrl),
+    remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+      context.manifest.remoteAccessAllowedEmailPatterns || existing?.remoteAccessAllowedEmailPatterns,
+      context.manifest.companyId
+    ),
     primaryAssistantAgentId: firstNonEmptyString(
       context.manifest.primaryAssistantAgentId,
       existing?.primaryAssistantAgentId
@@ -4188,7 +4349,7 @@ async function refreshReference(
     );
 
     return {
-      referenceId: record.id,
+      workspaceId: record.id,
       slug: record.slug,
       changed: false,
       applied: true,
@@ -4252,6 +4413,10 @@ async function refreshReference(
       ),
       teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
       companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
+      remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+        context.manifest.remoteAccessAllowedEmailPatterns || record.remoteAccessAllowedEmailPatterns,
+        context.manifest.companyId
+      ),
       primaryAssistantAgentId: firstNonEmptyString(
         context.manifest.primaryAssistantAgentId,
         record.primaryAssistantAgentId
@@ -4290,7 +4455,7 @@ async function refreshReference(
     );
 
     return {
-      referenceId: updatedRecord.id,
+      workspaceId: updatedRecord.id,
       slug: updatedRecord.slug,
       changed,
       applied: true,
@@ -4325,7 +4490,7 @@ async function refreshReference(
   }
 
   return {
-    referenceId: record.id,
+    workspaceId: record.id,
     slug: context.manifest.slug,
     changed,
     applied: changed ? applyUpdates : true,
@@ -4344,6 +4509,7 @@ function resolveScopedNames(payload: ScopedReferencePayload): {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
 } {
   const metadata = toRecord(payload.metadata) || {};
   const companyId =
@@ -4359,6 +4525,10 @@ function resolveScopedNames(payload: ScopedReferencePayload): {
   const organizationName = toOptionalTrimmedString(metadata.organizationName);
   const teamName = toOptionalTrimmedString(metadata.teamName);
   const companyLogoUrl = toOptionalTrimmedString(metadata.companyLogoUrl);
+  const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    metadata.remoteAccessAllowedEmailPatterns,
+    companyId
+  );
 
   return {
     ...(companyId ? { companyId } : {}),
@@ -4368,6 +4538,9 @@ function resolveScopedNames(payload: ScopedReferencePayload): {
     ...(organizationName ? { organizationName } : {}),
     ...(teamName ? { teamName } : {}),
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
+    ...(remoteAccessAllowedEmailPatterns.length > 0
+      ? { remoteAccessAllowedEmailPatterns }
+      : {}),
   };
 }
 
@@ -4381,7 +4554,7 @@ async function buildServerReferenceRecord(
   const sourceReference = payload.source.trim();
   const sourceType = payload.sourceType;
   const seed = `${payload.scopeType}:${payload.scopeId}:${sourceType}:${sourceReference}:${normalizedSlug}`;
-  const referenceId =
+  const workspaceId =
     toOptionalTrimmedString(payload.id) ||
     toOptionalTrimmedString(existing?.id) ||
     createGeneratedReferenceId();
@@ -4413,7 +4586,7 @@ async function buildServerReferenceRecord(
     }
   } else if (sourceType === 'package') {
     const sourceContext = await loadPackageContextFromReference(storageManager, {
-      id: referenceId,
+      id: workspaceId,
       slug: normalizedSlug,
       sourceType,
       sourceReference,
@@ -4440,7 +4613,7 @@ async function buildServerReferenceRecord(
   const importPrefix =
     toOptionalTrimmedString(payload.idPrefix) ||
     existing?.importPrefix ||
-    createImportPrefixFromReferenceId(referenceId);
+    createImportPrefixFromReferenceId(workspaceId);
 
   const displayName =
     toOptionalTrimmedString(payload.displayName) ||
@@ -4460,9 +4633,15 @@ async function buildServerReferenceRecord(
   const companyLogoUrl =
     scopedNames.companyLogoUrl ||
     (companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_LOGO_URL : existing?.companyLogoUrl);
+  const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    scopedNames.remoteAccessAllowedEmailPatterns ||
+      resolvedContext?.manifest.remoteAccessAllowedEmailPatterns ||
+      existing?.remoteAccessAllowedEmailPatterns,
+    companyId
+  );
 
   return {
-    id: referenceId,
+    id: workspaceId,
     slug,
     displayName,
     sourceType,
@@ -4491,6 +4670,7 @@ async function buildServerReferenceRecord(
     organizationName: scopedNames.organizationName || existing?.organizationName,
     teamName: scopedNames.teamName || existing?.teamName,
     companyLogoUrl,
+    remoteAccessAllowedEmailPatterns,
     primaryAssistantAgentId: firstNonEmptyString(
       resolvedContext?.manifest.primaryAssistantAgentId,
       existing?.primaryAssistantAgentId
@@ -4717,16 +4897,25 @@ async function syncServerReferences(
           sourceReference: reference.source,
           slug: seedSlug,
         });
-    const referenceId =
+    const workspaceId =
       explicitReferenceId || toOptionalTrimmedString(existing?.id) || createGeneratedReferenceId();
     let normalized = await buildServerReferenceRecord(
       storageManager,
       {
         ...reference,
-        id: referenceId,
+        id: workspaceId,
       },
       existing
     );
+    try {
+      normalized = await ensureReferenceLocalGitClone(normalized);
+    } catch (error) {
+      console.warn('[PackageResourcesRouter] Failed to hydrate local git clone for workspace', {
+        workspaceId: normalized.id,
+        repositoryUrl: normalized.repositoryUrl,
+        error,
+      });
+    }
     normalized = appendReferenceHistory(
       normalized,
       createHistoryEntry({
@@ -4968,6 +5157,7 @@ async function publishReferenceToServer(
     organizationName?: string;
     teamName?: string;
     companyLogoUrl?: string;
+    remoteAccessAllowedEmailPatterns?: string[];
     sourceType?: ReferenceSourceType;
     source?: string;
     displayName?: string;
@@ -5135,6 +5325,27 @@ async function publishReferenceToServer(
           ),
         }
       : {}),
+    ...(normalizeRemoteAccessAllowedEmailPatterns(
+      payload?.remoteAccessAllowedEmailPatterns,
+      firstNonEmptyString(companyId, reference.companyId)
+    ).length > 0
+      ? {
+          remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+            payload?.remoteAccessAllowedEmailPatterns,
+            firstNonEmptyString(companyId, reference.companyId)
+          ),
+        }
+      : normalizeRemoteAccessAllowedEmailPatterns(
+            reference.remoteAccessAllowedEmailPatterns,
+            firstNonEmptyString(companyId, reference.companyId)
+          ).length > 0
+        ? {
+            remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+              reference.remoteAccessAllowedEmailPatterns,
+              firstNonEmptyString(companyId, reference.companyId)
+            ),
+          }
+        : {}),
   };
 
   const baseUrl = resolvePublicApiBaseUrl();
@@ -5280,6 +5491,10 @@ async function publishReferenceToServer(
       companyLogoUrl: firstNonEmptyString(
         toOptionalTrimmedString(payload?.companyLogoUrl),
         reference.companyLogoUrl
+      ),
+      remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+        payload?.remoteAccessAllowedEmailPatterns,
+        firstNonEmptyString(companyId, reference.companyId)
       ),
       displayName: firstNonEmptyString(
         toOptionalTrimmedString(payload?.displayName),
@@ -5582,7 +5797,7 @@ export function createPackageResourcesRouter(
               createDeterministicImportPrefixFromSeed(
                 `preview:${context.manifest.slug}:${path.resolve(context.packageRoot)}`
               ),
-            referenceId: toOptionalTrimmedString(tracking?.id),
+            workspaceId: toOptionalTrimmedString(tracking?.id),
             latestHash: fingerprint.contentHash,
             lastModifiedAt: fingerprint.lastModifiedAt,
             counts: buildCounts(context),
@@ -5622,26 +5837,26 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/clone',
+      path: '/references/:workspaceId/clone',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
-          `${REFERENCE_KEY_PREFIX}${referenceId}`
+          `${REFERENCE_KEY_PREFIX}${workspaceId}`
         );
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -5725,7 +5940,7 @@ export function createPackageResourcesRouter(
 
           await storageManager.put(
             PACKAGE_TRACKING_DATABASE,
-            `${REFERENCE_KEY_PREFIX}${referenceId}`,
+            `${REFERENCE_KEY_PREFIX}${workspaceId}`,
             updatedReference
           );
 
@@ -5791,27 +6006,27 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/diff',
+      path: '/references/:workspaceId/diff',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         try {
-          const referenceId = (req.params.referenceId || '').trim();
-          if (!referenceId) {
+          const workspaceId = (req.params.workspaceId || '').trim();
+          if (!workspaceId) {
             res.status(400).json({
               success: false,
-              error: 'referenceId is required.',
+              error: 'workspaceId is required.',
             });
             return;
           }
 
           const existing = await storageManager.get<PackageReferenceRecord>(
             PACKAGE_TRACKING_DATABASE,
-            `${REFERENCE_KEY_PREFIX}${referenceId}`
+            `${REFERENCE_KEY_PREFIX}${workspaceId}`
           );
           if (!existing) {
             res.status(404).json({
               success: false,
-              error: `Reference not found: ${referenceId}`,
+              error: `Reference not found: ${workspaceId}`,
             });
             return;
           }
@@ -5916,6 +6131,10 @@ export function createPackageResourcesRouter(
         const organizationName = toOptionalTrimmedString(requestBody.organizationName);
         const teamName = toOptionalTrimmedString(requestBody.teamName);
         const companyLogoUrl = toOptionalTrimmedString(requestBody.companyLogoUrl);
+        const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+          requestBody.remoteAccessAllowedEmailPatterns,
+          companyId
+        );
 
         const context = await loadPackageContext(requestedPath);
         if (!context) {
@@ -6001,6 +6220,12 @@ export function createPackageResourcesRouter(
             context.manifest.companyLogoUrl,
             existing?.companyLogoUrl,
             record.companyLogoUrl
+          ),
+          remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+            remoteAccessAllowedEmailPatterns.length > 0
+              ? remoteAccessAllowedEmailPatterns
+              : context.manifest.remoteAccessAllowedEmailPatterns,
+            firstNonEmptyString(effectiveCompanyId, record.companyId)
           ),
           websiteBranding:
             normalizeWebsiteBranding(context.manifest.websiteBranding) ||
@@ -6093,6 +6318,10 @@ export function createPackageResourcesRouter(
         const organizationName = toOptionalTrimmedString(requestBody.organizationName);
         const teamName = toOptionalTrimmedString(requestBody.teamName);
         const companyLogoUrl = toOptionalTrimmedString(requestBody.companyLogoUrl);
+        const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+          requestBody.remoteAccessAllowedEmailPatterns,
+          companyId
+        );
 
         if (sourceType !== 'local_path') {
           if (!scopeType || !scopeId || !sourceReference) {
@@ -6117,7 +6346,7 @@ export function createPackageResourcesRouter(
                 sourceReference,
                 slug: seedSlug,
               });
-          const referenceId =
+          const workspaceId =
             explicitReferenceId ||
             toOptionalTrimmedString(existing?.id) ||
             createGeneratedReferenceId();
@@ -6125,7 +6354,7 @@ export function createPackageResourcesRouter(
           const record = await buildServerReferenceRecord(
             storageManager,
             {
-              id: referenceId,
+              id: workspaceId,
               scopeType,
               scopeId,
               sourceType,
@@ -6144,6 +6373,9 @@ export function createPackageResourcesRouter(
                   ...(organizationName ? { organizationName } : {}),
                   ...(teamName ? { teamName } : {}),
                   ...(companyLogoUrl ? { companyLogoUrl } : {}),
+                  ...(remoteAccessAllowedEmailPatterns.length > 0
+                    ? { remoteAccessAllowedEmailPatterns }
+                    : {}),
                   ...(companyId ? { companyId } : {}),
                   ...(organizationId ? { organizationId } : {}),
                   ...(teamId ? { teamId } : {}),
@@ -6167,6 +6399,12 @@ export function createPackageResourcesRouter(
             organizationName: firstNonEmptyString(organizationName, record.organizationName),
             teamName: firstNonEmptyString(teamName, record.teamName),
             companyLogoUrl: firstNonEmptyString(companyLogoUrl, record.companyLogoUrl),
+            remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+              remoteAccessAllowedEmailPatterns.length > 0
+                ? remoteAccessAllowedEmailPatterns
+                : record.remoteAccessAllowedEmailPatterns,
+              firstNonEmptyString(companyId, record.companyId)
+            ),
           };
           scopedRecord = appendReferenceHistory(
             scopedRecord,
@@ -6242,6 +6480,12 @@ export function createPackageResourcesRouter(
             record.companyLogoUrl,
             existing?.companyLogoUrl
           ),
+          remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+            remoteAccessAllowedEmailPatterns.length > 0
+              ? remoteAccessAllowedEmailPatterns
+              : record.remoteAccessAllowedEmailPatterns,
+            firstNonEmptyString(companyId, record.companyId, existing?.companyId)
+          ),
         };
         scopedRecord = appendReferenceHistory(
           scopedRecord,
@@ -6274,26 +6518,26 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/publish',
+      path: '/references/:workspaceId/publish',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
-          `${REFERENCE_KEY_PREFIX}${referenceId}`
+          `${REFERENCE_KEY_PREFIX}${workspaceId}`
         );
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -6315,6 +6559,10 @@ export function createPackageResourcesRouter(
             organizationName: toOptionalTrimmedString(body.organizationName),
             teamName: toOptionalTrimmedString(body.teamName),
             companyLogoUrl: toOptionalTrimmedString(body.companyLogoUrl),
+            remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+              body.remoteAccessAllowedEmailPatterns,
+              toOptionalTrimmedString(body.companyId)
+            ),
             sourceType:
               body.sourceType === 'local_path' ||
               body.sourceType === 'zip_url' ||
@@ -6357,8 +6605,8 @@ export function createPackageResourcesRouter(
         const requestBody = (req.body ?? {}) as Record<string, unknown>;
         const actor = await getActorIdentity(storageManager);
         const all = requestBody.all === true;
-        const referenceId =
-          typeof requestBody.referenceId === 'string' ? requestBody.referenceId.trim() : '';
+        const workspaceId =
+          typeof requestBody.workspaceId === 'string' ? requestBody.workspaceId.trim() : '';
         const applyUpdates = requestBody.applyUpdates !== false;
 
         if (all) {
@@ -6375,22 +6623,22 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        if (!referenceId) {
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required when all=false.',
+            error: 'workspaceId is required when all=false.',
           });
           return;
         }
 
         const record = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
-          `${REFERENCE_KEY_PREFIX}${referenceId}`
+          `${REFERENCE_KEY_PREFIX}${workspaceId}`
         );
         if (!record) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -6403,19 +6651,19 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/history',
+      path: '/references/:workspaceId/history',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -6423,7 +6671,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -6442,7 +6690,7 @@ export function createPackageResourcesRouter(
 
         res.json({
           success: true,
-          referenceId,
+          workspaceId,
           history: mergedHistory,
           sources: {
             local: localHistory.length,
@@ -6456,13 +6704,13 @@ export function createPackageResourcesRouter(
       path: '/home-widgets',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId =
-          typeof req.query?.referenceId === 'string' ? req.query.referenceId.trim() : '';
+        const workspaceId =
+          typeof req.query?.workspaceId === 'string' ? req.query.workspaceId.trim() : '';
         const includeData = req.query?.includeData !== 'false';
         const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
 
         const scopedWidgets = snapshot.widgets.filter(widget =>
-          referenceId ? widget.source.referenceId === referenceId : true
+          workspaceId ? widget.source.workspaceId === workspaceId : true
         );
 
         const widgets: HomeWidgetItem[] = [];
@@ -6494,7 +6742,7 @@ export function createPackageResourcesRouter(
                   const runtimePath =
                     typeof mediaEntry?.path === 'string' ? mediaEntry.path.trim() : '';
                   const runtimeUrl = runtimePath
-                    ? `/system/package-resources/references/${encodeURIComponent(entry.source.referenceId)}/widgets/${encodeURIComponent(entry.id)}/media/${mediaIndex}`
+                    ? `/system/package-resources/references/${encodeURIComponent(entry.source.workspaceId)}/widgets/${encodeURIComponent(entry.id)}/media/${mediaIndex}`
                     : null;
                   const resolvedUrl = httpUrl || runtimeUrl;
                   if (!resolvedUrl) {
@@ -6549,7 +6797,7 @@ export function createPackageResourcesRouter(
                 : 'metric_tiles',
             icon,
             iconUrl: icon
-              ? `/system/package-resources/references/${encodeURIComponent(entry.source.referenceId)}/widgets/${encodeURIComponent(entry.id)}/icon`
+              ? `/system/package-resources/references/${encodeURIComponent(entry.source.workspaceId)}/widgets/${encodeURIComponent(entry.id)}/icon`
               : undefined,
             dataFilePath,
             updateTaskId:
@@ -6603,26 +6851,26 @@ export function createPackageResourcesRouter(
 
         res.json({
           success: true,
-          referenceId: referenceId || undefined,
+          workspaceId: workspaceId || undefined,
           widgets,
           generatedAt: snapshot.generatedAt,
         });
       },
     },
     {
-      path: '/references/:referenceId/resources',
+      path: '/references/:workspaceId/resources',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -6630,7 +6878,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -6654,7 +6902,7 @@ export function createPackageResourcesRouter(
         if (!context) {
           res.json({
             success: true,
-            referenceId,
+            workspaceId,
             resources: EMPTY_REFERENCE_RESOURCE_GROUPS,
             resourceSelection:
               normalizeReferenceResourceSelection(existing.resourceSelection) || {},
@@ -6669,7 +6917,7 @@ export function createPackageResourcesRouter(
 
         res.json({
           success: true,
-          referenceId,
+          workspaceId,
           resources: buildReferenceResourceGroups(existing, context),
           resourceSelection: normalizeReferenceResourceSelection(existing.resourceSelection) || {},
           publishStatus,
@@ -6677,19 +6925,19 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/resource-selection',
+      path: '/references/:workspaceId/resource-selection',
       method: 'PUT',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -6697,7 +6945,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -6738,26 +6986,26 @@ export function createPackageResourcesRouter(
 
         res.json({
           success: true,
-          referenceId,
+          workspaceId,
           resourceSelection: nextSelection || {},
           publishStatus,
         });
       },
     },
     {
-      path: '/references/:referenceId/publish-status',
+      path: '/references/:workspaceId/publish-status',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -6765,7 +7013,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -6792,7 +7040,7 @@ export function createPackageResourcesRouter(
 
         res.json({
           success: true,
-          referenceId,
+          workspaceId,
           ...publishStatus,
           currentDigest: digest,
           digestChanges,
@@ -6800,19 +7048,19 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/source-zip',
+      path: '/references/:workspaceId/source-zip',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -6820,7 +7068,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -6895,20 +7143,20 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/widgets/:widgetId/icon',
+      path: '/references/:workspaceId/widgets/:widgetId/icon',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
+        const workspaceId = (req.params.workspaceId || '').trim();
         const widgetId = (req.params.widgetId || '').trim();
-        if (!referenceId || !widgetId) {
+        if (!workspaceId || !widgetId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId and widgetId are required.',
+            error: 'workspaceId and widgetId are required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -6916,7 +7164,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -7027,22 +7275,22 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+      path: '/references/:workspaceId/widgets/:widgetId/media/:mediaIndex',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
+        const workspaceId = (req.params.workspaceId || '').trim();
         const widgetId = (req.params.widgetId || '').trim();
         const mediaIndexRaw = (req.params.mediaIndex || '').trim();
         const mediaIndex = Number.parseInt(mediaIndexRaw, 10);
-        if (!referenceId || !widgetId || !Number.isInteger(mediaIndex) || mediaIndex < 0) {
+        if (!workspaceId || !widgetId || !Number.isInteger(mediaIndex) || mediaIndex < 0) {
           res.status(400).json({
             success: false,
-            error: 'referenceId, widgetId, and a valid mediaIndex are required.',
+            error: 'workspaceId, widgetId, and a valid mediaIndex are required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -7050,7 +7298,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -7173,10 +7421,10 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/assets/*assetPath',
+      path: '/references/:workspaceId/assets/*assetPath',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
+        const workspaceId = (req.params.workspaceId || '').trim();
         const rawAssetPath = Array.isArray(req.params?.assetPath)
           ? req.params.assetPath
               .map(segment => String(segment))
@@ -7198,15 +7446,15 @@ export function createPackageResourcesRouter(
           }
         })();
 
-        if (!referenceId || !assetPath) {
+        if (!workspaceId || !assetPath) {
           res.status(400).json({
             success: false,
-            error: 'referenceId and asset path are required.',
+            error: 'workspaceId and asset path are required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -7214,7 +7462,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -7266,19 +7514,19 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/icon',
+      path: '/references/:workspaceId/icon',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -7286,7 +7534,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -7371,19 +7619,19 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId/api-keys',
+      path: '/references/:workspaceId/api-keys',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -7391,34 +7639,34 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
 
         const apiKeyService = getApiKeyService();
-        const keys = await apiKeyService.getApiKeys(buildReferenceApiKeyScopeId(referenceId));
+        const keys = await apiKeyService.getApiKeys(buildReferenceApiKeyScopeId(workspaceId));
         res.json({
           success: true,
-          referenceId,
+          workspaceId,
           apiKeys: sanitizeApiKeysForList(keys),
         });
       },
     },
     {
-      path: '/references/:referenceId/api-keys',
+      path: '/references/:workspaceId/api-keys',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -7426,7 +7674,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -7435,32 +7683,32 @@ export function createPackageResourcesRouter(
         const name = toOptionalTrimmedString(requestBody.name) || `${existing.slug} key`;
         const apiKeyService = getApiKeyService();
         const created = await apiKeyService.createApiKey(
-          buildReferenceApiKeyScopeId(referenceId),
+          buildReferenceApiKeyScopeId(workspaceId),
           name
         );
 
         res.status(201).json({
           success: true,
-          referenceId,
+          workspaceId,
           apiKey: created,
         });
       },
     },
     {
-      path: '/references/:referenceId/api-keys/:keyId',
+      path: '/references/:workspaceId/api-keys/:keyId',
       method: 'DELETE',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
+        const workspaceId = (req.params.workspaceId || '').trim();
         const keyId = (req.params.keyId || '').trim();
-        if (!referenceId || !keyId) {
+        if (!workspaceId || !keyId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId and keyId are required.',
+            error: 'workspaceId and keyId are required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -7468,14 +7716,14 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
 
         const apiKeyService = getApiKeyService();
         const removed = await apiKeyService.deleteApiKey(
-          buildReferenceApiKeyScopeId(referenceId),
+          buildReferenceApiKeyScopeId(workspaceId),
           keyId
         );
 
@@ -7490,7 +7738,7 @@ export function createPackageResourcesRouter(
         res.json({
           success: true,
           removed: true,
-          referenceId,
+          workspaceId,
           keyId,
         });
       },
@@ -7540,19 +7788,19 @@ export function createPackageResourcesRouter(
       },
     },
     {
-      path: '/references/:referenceId',
+      path: '/references/:workspaceId',
       method: 'DELETE',
       handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
+        const workspaceId = (req.params.workspaceId || '').trim();
+        if (!workspaceId) {
           res.status(400).json({
             success: false,
-            error: 'referenceId is required.',
+            error: 'workspaceId is required.',
           });
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
         const existing = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           key
@@ -7560,7 +7808,7 @@ export function createPackageResourcesRouter(
         if (!existing) {
           res.status(404).json({
             success: false,
-            error: `Reference not found: ${referenceId}`,
+            error: `Reference not found: ${workspaceId}`,
           });
           return;
         }
@@ -7570,7 +7818,7 @@ export function createPackageResourcesRouter(
         res.json({
           success: true,
           removed: true,
-          referenceId,
+          workspaceId,
         });
       },
     },

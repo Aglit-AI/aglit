@@ -45,6 +45,7 @@ interface AvatarWindowState {
     streamData?: Record<string, unknown>;
   } | null;
   dialogPanelWindow?: BrowserWindow | null; // Companion window for expanded dialogs (left side)
+  stickyChatWindow?: boolean; // Whether this overlay should stay always-on-top
 }
 
 // Queued event for when overlay window is being recreated
@@ -225,6 +226,27 @@ const DIALOG_PANEL_GAP = 8; // Gap between panels
 
 const getOverlayAlwaysOnTopLevel = (): 'screen-saver' | 'floating' =>
   process.platform === 'win32' ? 'screen-saver' : 'floating';
+
+const isStickyChatWindowEnabled = (windowState: AvatarWindowState | null | undefined): boolean =>
+  windowState?.stickyChatWindow !== false;
+
+const applyAlwaysOnTop = (window: BrowserWindow | null | undefined, enabled: boolean): void => {
+  if (!window || window.isDestroyed()) {
+    return;
+  }
+  if (enabled) {
+    window.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
+    return;
+  }
+  window.setAlwaysOnTop(false);
+};
+
+const applyStickyChatWindowState = (windowState: AvatarWindowState, enabled: boolean): void => {
+  windowState.stickyChatWindow = enabled;
+  applyAlwaysOnTop(windowState.window, enabled);
+  applyAlwaysOnTop(windowState.streamDockWindow ?? null, enabled);
+  applyAlwaysOnTop(windowState.dialogPanelWindow ?? null, enabled);
+};
 
 const removeWindowStateForWindow = (targetWindow: BrowserWindow): string | null => {
   for (const [key, ws] of state.windows.entries()) {
@@ -444,11 +466,14 @@ function createAvatarWindow(
       'streamDock:',
       !!windowState?.streamDockWindow
     );
+    const stickyEnabled = isStickyChatWindowEnabled(windowState);
     if (windowState?.streamDockWindow && !windowState.streamDockWindow.isDestroyed()) {
       const dock = windowState.streamDockWindow;
-      console.log('[SessionOverlay] Raising stream dock to top');
-      dock.setAlwaysOnTop(false);
-      dock.setAlwaysOnTop(true, alwaysOnTopLevel);
+      if (stickyEnabled) {
+        console.log('[SessionOverlay] Raising stream dock to top');
+        dock.setAlwaysOnTop(false);
+        dock.setAlwaysOnTop(true, alwaysOnTopLevel);
+      }
     } else if (windowState?.streamDockPayload?.streams?.length) {
       console.log('[SessionOverlay] No stream dock found - recreating');
       showStreamDock(
@@ -459,12 +484,12 @@ function createAvatarWindow(
     } else {
       console.log('[SessionOverlay] No stream dock found for this window');
     }
-    if (windowState?.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
+    if (stickyEnabled && windowState?.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
       const dialog = windowState.dialogPanelWindow;
       dialog.setAlwaysOnTop(false);
       dialog.setAlwaysOnTop(true, alwaysOnTopLevel);
     }
-    if (!avatarWindow.isDestroyed()) {
+    if (stickyEnabled && !avatarWindow.isDestroyed()) {
       avatarWindow.setAlwaysOnTop(false);
       avatarWindow.setAlwaysOnTop(true, alwaysOnTopLevel);
     }
@@ -850,6 +875,7 @@ export async function enableSessionOverlay(
       skipIntroPhrase,
       hideLiveStreams,
       wakeWordDetected,
+      stickyChatWindow: true,
     });
     console.log(
       `[SessionOverlay] Windows map now has ${state.windows.size} entries:`,
@@ -1314,7 +1340,7 @@ export function showStreamDock(
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
-    alwaysOnTop: true,
+    alwaysOnTop: isStickyChatWindowEnabled(windowState),
     skipTaskbar: true,
     resizable: false,
     hasShadow: false,
@@ -1328,7 +1354,7 @@ export function showStreamDock(
     },
   });
 
-  streamDock.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
+  applyAlwaysOnTop(streamDock, isStickyChatWindowEnabled(windowState));
   attachOverlayDiagnostics(streamDock, 'stream-dock');
 
   // Enable click-through by default - renderer will toggle based on mouse position
@@ -1523,7 +1549,7 @@ export function showDialogOverlay(
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
-    alwaysOnTop: true,
+    alwaysOnTop: isStickyChatWindowEnabled(windowState),
     skipTaskbar: true,
     resizable: false,
     hasShadow: false,
@@ -1536,7 +1562,7 @@ export function showDialogOverlay(
     },
   });
 
-  dialogPanel.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
+  applyAlwaysOnTop(dialogPanel, isStickyChatWindowEnabled(windowState));
   attachOverlayDiagnostics(dialogPanel, 'dialog-panel');
 
   // Enable click-through by default - renderer will toggle based on content visibility
@@ -2091,6 +2117,8 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'stream-dock:close',
     'stream-dock:set-ignore-mouse',
     'session-overlay:set-ignore-mouse',
+    'session-overlay:get-sticky-chat-window',
+    'session-overlay:set-sticky-chat-window',
     'dialog-panel:set-ignore-mouse',
     'session-overlay:is-focused',
     'session-overlay:toggle-fullscreen',
@@ -2503,6 +2531,37 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       return { success: false };
     }
   });
+
+  ipcMain.handle('session-overlay:get-sticky-chat-window', _event => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      if (!sender || sender.windowKey === 'preloaded') {
+        return { success: false, enabled: false };
+      }
+      return { success: true, enabled: isStickyChatWindowEnabled(sender) };
+    } catch (error) {
+      console.error('[SessionOverlay] IPC session-overlay:get-sticky-chat-window error:', error);
+      return { success: false, enabled: false };
+    }
+  });
+
+  ipcMain.handle(
+    'session-overlay:set-sticky-chat-window',
+    (_event, payload: { enabled?: boolean } | undefined) => {
+      try {
+        const sender = findSenderWindowState(_event.sender);
+        if (!sender || sender.windowKey === 'preloaded') {
+          return { success: false, enabled: false };
+        }
+        const nextEnabled = payload?.enabled === true;
+        applyStickyChatWindowState(sender, nextEnabled);
+        return { success: true, enabled: nextEnabled };
+      } catch (error) {
+        console.error('[SessionOverlay] IPC session-overlay:set-sticky-chat-window error:', error);
+        return { success: false, enabled: false };
+      }
+    }
+  );
 
   ipcMain.handle(
     'session-overlay:begin-drag',

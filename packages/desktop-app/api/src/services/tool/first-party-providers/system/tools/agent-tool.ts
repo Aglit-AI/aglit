@@ -17,6 +17,7 @@ import {
   AgentConfig,
   AgentExamplePhrase,
   CallToolResult,
+  P1AgentInput,
   Provider,
   TOOL_IDS,
 } from '@aglit-ai/types';
@@ -50,115 +51,40 @@ import { AgentSyncService } from '../../../../default/agent-sync-service';
 import { RemoteAccessMapping, RemoteAccessService } from '../../../../remote/remote-access-service';
 import { ApiKeyService } from '../../../../auth/api-key-service';
 import { ClaudeDesktopAgentManager } from '../../../../agent/claude-desktop-agent-manager';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 
 type AgentAction =
-  | 'create'
-  | 'update'
-  | 'delete'
-  | 'clone'
-  | 'import'
-  | 'get'
-  | 'list'
-  | 'test'
-  | 'publish'
-  | 'unpublish'
-  | 'list_versions'
-  | 'get_version'
-  | 'compare_versions'
-  | 'create_api_key'
-  | 'list_api_keys'
-  | 'delete_api_key'
-  | 'get_memories'
-  | 'view_other_agent_memories'
-  | 'update_memories'
-  | 'clear_memories'
-  | 'get_skills'
-  | 'update_skills'
-  | 'clear_skills'
-  | 'get_suggested_phrases'
-  | 'clear_suggested_phrases'
-  | 'status'
-  | 'statuses'
-  | 'configure_claude'
-  | 'configure_chatgpt'
-  // Evaluation actions (merged from p1_system_evaluation)
-  | 'get_evaluation'
-  | 'clear_evaluation'
-  // Prompt set & evaluation run actions
-  | 'create_prompt_set'
-  | 'list_prompt_sets'
-  | 'get_prompt_set'
-  | 'archive_prompt_set'
-  | 'evaluate'
-  | 'get_evaluation_run'
-  | 'list_evaluation_runs'
-  | 'cancel_evaluation';
+  Exclude<P1AgentInput['action'], 'update_scenario' | 'delete_scenario' | 'preview'>;
+
+type FlattenGeneratedInput<T> = {
+  [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
+};
+
+type AgentToolRuntimeArgs = {
+  _defaultWorkspaceId?: string;
+  agentConfig?: AgentConfig;
+  updates?: Partial<AgentConfig>;
+  skillsText?: string;
+  // Backward-compatible aliases accepted by runtime.
+  name?: string;
+  expiresIn?: string;
+  scopes?: string[];
+  prompts?: string[] | Array<{ text: string }>;
+};
 
 // Exhaustive check helper
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
 }
 
-interface AgentToolInput {
-  action: AgentAction;
-  agentId?: string;
-  cloneFrom?: string;
-  importUrl?: string;
-  importOwnerId?: string;
-  importAgentId?: string;
-  includeUserCreated?: boolean;
-  // For test action
-  agentConfig?: AgentConfig;
-  updates?: Partial<AgentConfig>;
-  /** Test prompts for the agent test action */
-  prompts?: string[] | Array<{ text: string }>;
-  sessionId?: string;
-  maxPrompts?: number;
-  waitSeconds?: number;
-  /** Filter example phrases by tags (e.g., ['osworld', 'benchmark'] for OSWorld benchmark) */
-  filterTags?: string[];
-  /** Provider to use for test (e.g., 'codex', 'claude', 'gemini') */
-  provider?: string;
-  // For unpublish action
-  publicAgentId?: string;
-  // For version actions
-  versionId?: number;
-  fromVersion?: number;
-  toVersion?: number;
-  // For create_api_key action
-  name?: string;
-  expiresIn?: string;
-  scopes?: string[];
-  // For delete_api_key action
-  apiKeyId?: string;
-  // For memory actions
-  memoryText?: string;
-  // For skills actions
-  skillsText?: string;
-  // For configure actions
-  autoRestart?: boolean;
-  version?: string;
-  // For evaluation actions (merged from p1_system_evaluation)
-  includeAddressed?: boolean;
-  limit?: number;
-  evaluationIds?: string[];
-  // For prompt set actions (prompts already defined above with union type)
-  description?: string;
-  includeArchived?: boolean;
-  promptSetId?: string;
-  // For evaluation run actions
-  promptSetVersionId?: string;
-  runMode?: 'all' | 'failed_only' | 'unevaluated_only';
-  existingRunId?: string;
-  waitSecondsBetweenPrompts?: number;
-  runId?: string;
-  status?: string[];
-  // Agent config fields for create/update
-  [key: string]: any;
-}
+type AgentToolInput = FlattenGeneratedInput<Extract<P1AgentInput, { action: AgentAction }>> &
+  AgentToolRuntimeArgs;
+
+type AgentConfigFields = Partial<AgentConfig> & Record<string, unknown>;
 
 interface ParsedEvent {
   type: string;
@@ -176,9 +102,9 @@ const HIDDEN_TEST_AGENT_ID = 'system-test-agent';
  * - Overrides only the deepest level (leaf values)
  * - Arrays are replaced, not merged
  */
-function deepMergeWithNull<T extends Record<string, any>>(
+function deepMergeWithNull<T extends Record<string, unknown>>(
   base: T,
-  updates: Record<string, any>
+  updates: Record<string, unknown>
 ): T {
   const result = { ...base };
 
@@ -194,7 +120,10 @@ function deepMergeWithNull<T extends Record<string, any>>(
       !Array.isArray((result as any)[key]) &&
       (result as any)[key] !== null
     ) {
-      (result as any)[key] = deepMergeWithNull((result as any)[key], value);
+      (result as any)[key] = deepMergeWithNull(
+        (result as any)[key] as Record<string, unknown>,
+        value as Record<string, unknown>
+      );
     } else if (value !== undefined) {
       (result as any)[key] = value;
     }
@@ -202,6 +131,20 @@ function deepMergeWithNull<T extends Record<string, any>>(
 
   return result;
 }
+
+const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const getScopedWorkspaceId = (args: AgentToolInput): string | undefined =>
+  parseOptionalNonEmptyString(args.workspaceId);
+
+const getDefaultWorkspaceId = (args: AgentToolInput): string | undefined =>
+  parseOptionalNonEmptyString(args._defaultWorkspaceId);
 
 export class AgentTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -233,10 +176,19 @@ export class AgentTool extends BaseAgentBuilderTool {
   }
 
   async execute(
-    rawArgs: Record<string, any>,
+    rawArgs: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const args = rawArgs as AgentToolInput;
+    const initialArgs = rawArgs as AgentToolInput;
+    const storageManager = container.resolve(FileStorageManager);
+    const workspaceScope = await resolveWorkspaceScope(storageManager, rawArgs, context);
+    const args = {
+      ...initialArgs,
+      ...(workspaceScope.workspaceId ? { workspaceId: workspaceScope.workspaceId } : {}),
+      ...(workspaceScope.defaultWorkspaceId
+        ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
+        : {}),
+    } as AgentToolInput;
     const { action } = args;
 
     if (!action) {
@@ -343,6 +295,18 @@ export class AgentTool extends BaseAgentBuilderTool {
     }
   }
 
+  private resolveAgentWorkspaceId(agent: AgentConfig, args: AgentToolInput): string | undefined {
+    return getAgentWorkspaceId(agent, getDefaultWorkspaceId(args));
+  }
+
+  private isAgentAccessibleForWorkspace(agent: AgentConfig, args: AgentToolInput): boolean {
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    if (!scopedWorkspaceId) {
+      return true;
+    }
+    return this.resolveAgentWorkspaceId(agent, args) === scopedWorkspaceId;
+  }
+
   // ─────────────────────────────────────────────────────────────
   // CREATE
   // ─────────────────────────────────────────────────────────────
@@ -350,6 +314,7 @@ export class AgentTool extends BaseAgentBuilderTool {
   private async createAgent(args: AgentToolInput): Promise<CallToolResult> {
     const configFields = this.extractConfigFields(args);
     const { name, systemPrompt, toolIds } = configFields;
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
 
     if (!name || !systemPrompt || !Array.isArray(toolIds)) {
       return this.createErrorResult(
@@ -362,6 +327,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       ...configFields,
       id: agentId,
       shortDescription: configFields.shortDescription || systemPrompt.substring(0, 100),
+      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
     };
 
     this.logExecution('Creating new agent', { agentId, name, toolCount: toolIds.length });
@@ -389,6 +355,9 @@ export class AgentTool extends BaseAgentBuilderTool {
     if (!existingAgent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
+    if (!this.isAgentAccessibleForWorkspace(existingAgent, args)) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
 
     const updates = this.extractConfigFields(args);
     this.logExecution('Updating agent', { agentId, updateFields: Object.keys(updates) });
@@ -407,7 +376,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       }
     }
 
-    const changes: any[] = [];
+      const changes: Array<{ field: string; action: 'removed' | 'updated'; from: unknown; to?: unknown }> = [];
     for (const [key, newValue] of Object.entries(updates)) {
       const oldValue = (existingAgent as any)[key];
       if (newValue === null) {
@@ -448,6 +417,11 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     this.logExecution('Deleting agent', { agentId });
     let cleanedUpRemoteAccess = false;
+
+    const existingAgent = await this.agentManagementService!.getAgent(agentId);
+    if (!existingAgent || !this.isAgentAccessibleForWorkspace(existingAgent, args)) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
 
     try {
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -505,6 +479,9 @@ export class AgentTool extends BaseAgentBuilderTool {
     if (!sourceAgent) {
       return this.createErrorResult(`Source agent not found: ${cloneFrom}`);
     }
+    if (!this.isAgentAccessibleForWorkspace(sourceAgent, args)) {
+      return this.createErrorResult(`Source agent not found: ${cloneFrom}`);
+    }
 
     const overrides = this.extractConfigFields(args);
     this.logExecution('Cloning agent', {
@@ -514,9 +491,15 @@ export class AgentTool extends BaseAgentBuilderTool {
     });
 
     const agentId = `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
     const clonedConfig = deepMergeWithNull(
       { ...sourceAgent },
-      { ...overrides, id: agentId, name: overrides.name ?? `${sourceAgent.name} (Copy)` }
+      {
+        ...overrides,
+        ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
+        id: agentId,
+        name: overrides.name ?? `${sourceAgent.name} (Copy)`,
+      }
     );
 
     if (Array.isArray(clonedConfig.categories)) {
@@ -617,6 +600,13 @@ export class AgentTool extends BaseAgentBuilderTool {
         result,
       });
     }
+    if (!this.isAgentAccessibleForWorkspace(agent, args)) {
+      return this.createErrorResult(`Agent not found: ${agentId}`, {
+        windowId: 'system',
+        toolName: 'agent',
+        result: { agent: null, found: false },
+      });
+    }
 
     return this.createSuccessResult(
       result,
@@ -633,13 +623,14 @@ export class AgentTool extends BaseAgentBuilderTool {
     const { includeUserCreated = true } = args;
 
     // Don't log list operations - they're too frequent
-    const agents = await this.agentManagementService!.getAllAgents();
-    const result = { agents, total: agents.length };
+    const agents = (await this.agentManagementService!.getAllAgents()) as AgentConfig[];
+    const filteredAgents = agents.filter(agent => this.isAgentAccessibleForWorkspace(agent, args));
+    const filteredResult = { agents: filteredAgents, total: filteredAgents.length };
 
     return this.createSuccessResult(
-      result,
+      filteredResult,
       'system',
-      `Found ${agents.length} agents:\n\n${JSON.stringify(result, null, 2)}`
+      `Found ${filteredAgents.length} agents:\n\n${JSON.stringify(filteredResult, null, 2)}`
     );
   }
 
@@ -686,7 +677,7 @@ export class AgentTool extends BaseAgentBuilderTool {
           ? args.sessionId.trim()
           : undefined;
 
-      const sendMessageArgs: Record<string, any> = {
+      const sendMessageArgs: Record<string, unknown> = {
         action: 'send_message',
         message: promptsToRun[0],
         agentId: hiddenAgent.id,
@@ -806,7 +797,7 @@ export class AgentTool extends BaseAgentBuilderTool {
   // HELPERS
   // ─────────────────────────────────────────────────────────────
 
-  private extractConfigFields(args: AgentToolInput): Record<string, any> {
+  private extractConfigFields(args: AgentToolInput): AgentConfigFields {
     const {
       action,
       agentId,
@@ -831,7 +822,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     ]);
 
     // Filter out internal fields
-    const filtered: Record<string, any> = {};
+    const filtered: AgentConfigFields = {};
     for (const [key, value] of Object.entries(configFields)) {
       if (!key.startsWith('x_aglit_ai_') && !executionOnlyFields.has(key)) {
         filtered[key] = value;
@@ -864,6 +855,9 @@ export class AgentTool extends BaseAgentBuilderTool {
       if (!baseAgent) {
         return { isError: true as const, error: `Agent not found: ${agentId}` };
       }
+      if (!this.isAgentAccessibleForWorkspace(baseAgent, args)) {
+        return { isError: true as const, error: `Agent not found: ${agentId}` };
+      }
 
       resolvedConfig =
         updates && Object.keys(updates).length > 0
@@ -890,8 +884,23 @@ export class AgentTool extends BaseAgentBuilderTool {
     resolvedConfig = this.normalizeAgentConfig(resolvedConfig, memoryText);
 
     // Normalize prompts to string[] format for test action
-    const normalizedPrompts = prompts?.map(p => (typeof p === 'string' ? p : p.text));
-    const collectedPrompts = this.collectPrompts(normalizedPrompts, resolvedConfig, filterTags);
+    const promptInputs = Array.isArray(prompts) ? (prompts as unknown[]) : [];
+    const normalizedPrompts =
+      promptInputs.length > 0
+        ? promptInputs
+            .map((prompt: unknown) => {
+              if (typeof prompt === 'string') {
+                return prompt;
+              }
+              if (prompt && typeof prompt === 'object' && 'text' in prompt) {
+                const text = (prompt as { text?: unknown }).text;
+                return typeof text === 'string' ? text : undefined;
+              }
+              return undefined;
+            })
+            .filter((prompt: string | undefined): prompt is string => typeof prompt === 'string')
+        : undefined;
+    const collectedPrompts = this.collectPrompts(normalizedPrompts ?? [], resolvedConfig, filterTags);
     if (collectedPrompts.length === 0) {
       const tagInfo = filterTags?.length ? ` with tags [${filterTags.join(', ')}]` : '';
       return {
@@ -1357,8 +1366,8 @@ export class AgentTool extends BaseAgentBuilderTool {
     }
 
     const keyName =
-      args.apiKeyName ||
-      args.name ||
+      parseOptionalNonEmptyString(args.apiKeyName) ||
+      parseOptionalNonEmptyString(args.name) ||
       `API Key ${new Date().toISOString().replace('T', ' ').replace('Z', '')}`;
 
     try {
@@ -1765,7 +1774,7 @@ export class AgentTool extends BaseAgentBuilderTool {
         await Promise.allSettled(statusSeedPromises);
       }
 
-      const statuses: Record<string, any> = {};
+      const statuses: Record<string, unknown> = {};
       agents.forEach((agent: AgentConfig) => {
         const remoteMapping = mappingByAgentId.get(agent.id);
         const agentStatus = remoteAccessService.getAgentStatus(agent.id);
@@ -2111,12 +2120,28 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         return this.createErrorResult('name is required for create_prompt_set action');
       }
 
-      if (!prompts || prompts.length === 0) {
+      const promptInputs = Array.isArray(prompts) ? (prompts as unknown[]) : [];
+      if (promptInputs.length === 0) {
         return this.createErrorResult('prompts is required for create_prompt_set action');
       }
 
       // Normalize prompts to { text: string }[] format
-      const normalizedPrompts = prompts.map(p => (typeof p === 'string' ? { text: p } : p));
+      const normalizedPrompts = promptInputs
+        .map((prompt: unknown) => {
+          if (typeof prompt === 'string') {
+            return { text: prompt };
+          }
+          if (prompt && typeof prompt === 'object' && 'text' in prompt) {
+            const text = (prompt as { text?: unknown }).text;
+            if (typeof text === 'string') {
+              return { text };
+            }
+          }
+          return null;
+        })
+        .filter((prompt: { text: string } | null): prompt is { text: string } =>
+          Boolean(prompt?.text)
+        );
 
       const promptSet = await storageService.createPromptSetVersion({
         name,

@@ -5063,7 +5063,7 @@ async function initializeServices() {
       // IMPORTANT: Keep in sync with index.html meta CSP - browsers enforce the intersection of both
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
 
         // DEBUG: Log CSP for HTML requests to help diagnose VRM loading issues
@@ -8291,7 +8291,7 @@ async function handleDeepLink(url: string): Promise<void> {
       taskId?: string;
       containerProfileId?: string;
       browserProfileId?: string;
-      referenceId?: string;
+      workspaceId?: string;
       resourceType?: 'agent' | 'task' | 'custom_tool';
       resourceId?: string;
     }): Promise<void> => {
@@ -8459,11 +8459,11 @@ async function handleDeepLink(url: string): Promise<void> {
     }
 
     // Handle Aglits deep links.
-    // - aglit-ai://aglits/{referenceId}?resourceType=agent|task|custom_tool&resourceId=<id>
+    // - aglit-ai://aglits/{workspaceId}?resourceType=agent|task|custom_tool&resourceId=<id>
     // - aglit-ai://aglits => navigate to Aglits page
     const aglitsSegments = matchResourcePath('aglits');
     if (aglitsSegments) {
-      const referenceId = aglitsSegments[0]?.trim()
+      const workspaceId = aglitsSegments[0]?.trim()
         ? decodeSegment(aglitsSegments[0].trim())
         : null;
       const resourceTypeRaw = parsed.searchParams.get('resourceType')?.trim().toLowerCase() || '';
@@ -8479,7 +8479,7 @@ async function handleDeepLink(url: string): Promise<void> {
       await navigateToView({
         view: 'aglits',
         sourceUrl: url,
-        ...(referenceId ? { referenceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         ...(resourceType ? { resourceType } : {}),
         ...(resourceId ? { resourceId } : {}),
       });

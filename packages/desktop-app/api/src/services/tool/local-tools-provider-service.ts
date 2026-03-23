@@ -3252,9 +3252,15 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
   }
 
-  async getUserTools(userId?: string) {
+  async getUserTools(userId?: string): Promise<{
+    tools: ProviderTool[];
+    unavailableTools: Array<ProviderTool & { reason: string }>;
+    total: number;
+    available: number;
+    unavailable: number;
+  }> {
     const toolsProvider = this.getToolsProvider();
-    const allTools = await toolsProvider.getAllProviderTools();
+    const allTools: ProviderTool[] = await toolsProvider.getAllProviderTools();
 
     const availableTools: ProviderTool[] = [];
     const unavailableTools: Array<ProviderTool & { reason: string }> = [];

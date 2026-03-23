@@ -33,7 +33,9 @@ interface RemoteDesktopWebRtcSession {
   events: RemoteDesktopWebRtcSignalEvent[];
 }
 
-const SESSION_TTL_MS = 10 * 60 * 1000;
+// Keep stale sessions short-lived so abandoned remote viewers do not leave
+// capture loops running indefinitely.
+const SESSION_TTL_MS = 90 * 1000;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 
 const randomId = (): string =>
@@ -166,6 +168,12 @@ export class RemoteDesktopWebRtcService {
   ): { events: RemoteDesktopWebRtcSignalEvent[]; session: RemoteDesktopWebRtcSession } | null {
     const session = this.getSession(sessionId);
     if (!session) return null;
+
+    // Viewer polling acts as a heartbeat for active sessions.
+    // Do not refresh on host-only polling so abandoned viewers can expire quickly.
+    if (forRole === 'viewer') {
+      session.updatedAt = Date.now();
+    }
 
     const oppositeRole: WebRtcRole = forRole === 'host' ? 'viewer' : 'host';
     const events = session.events.filter(

@@ -4,6 +4,9 @@ import { FileStorageManager } from '../core/file-storage-manager.js';
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';
 const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
+const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 
 interface PackageReferenceRecord {
   id: string;
@@ -17,6 +20,7 @@ interface PackageReferenceRecord {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: unknown;
 }
 
@@ -41,7 +45,7 @@ interface AglitWebsiteBranding {
 }
 
 export interface AglitReferenceAccess {
-  referenceId: string;
+  workspaceId: string;
   slug: string;
   displayName?: string;
   companyId?: string;
@@ -51,6 +55,7 @@ export interface AglitReferenceAccess {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
@@ -149,15 +154,52 @@ const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefi
   };
 };
 
-const buildReferenceApiKeyScopeId = (referenceId: string): string =>
-  `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${referenceId}`;
+const buildReferenceApiKeyScopeId = (workspaceId: string): string =>
+  `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${workspaceId}`;
+
+const normalizeRemoteAccessAllowedEmailPatterns = (
+  value: unknown,
+  companyId?: string
+): string[] => {
+  const unique = new Set<string>();
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const normalized = entry.trim().toLowerCase();
+      if (!normalized) {
+        continue;
+      }
+      if (
+        !EMAIL_EXACT_PATTERN_RE.test(normalized) &&
+        !EMAIL_DOMAIN_WILDCARD_PATTERN_RE.test(normalized)
+      ) {
+        continue;
+      }
+      unique.add(normalized);
+    }
+  }
+
+  if (unique.size === 0) {
+    const normalizedCompanyId =
+      typeof companyId === 'string' && companyId.trim().length > 0
+        ? companyId.trim().toLowerCase()
+        : '';
+    if (COMPANY_DOMAIN_PATTERN_RE.test(normalizedCompanyId)) {
+      unique.add(`*@${normalizedCompanyId}`);
+    }
+  }
+
+  return Array.from(unique);
+};
 
 const toAglitReferenceAccess = (
   record: PackageReferenceRecord,
   apiKeyId?: string,
   apiKeyName?: string
 ): AglitReferenceAccess => ({
-  referenceId: record.id,
+  workspaceId: record.id,
   slug: record.slug,
   displayName: trimOptionalString(record.displayName),
   companyId: trimOptionalString(record.companyId),
@@ -167,6 +209,10 @@ const toAglitReferenceAccess = (
   organizationName: trimOptionalString(record.organizationName),
   teamName: trimOptionalString(record.teamName),
   companyLogoUrl: trimOptionalString(record.companyLogoUrl),
+  remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+    record.remoteAccessAllowedEmailPatterns,
+    trimOptionalString(record.companyId)
+  ),
   websiteBranding: normalizeWebsiteBranding(record.websiteBranding),
   apiKeyId: trimOptionalString(apiKeyId),
   apiKeyName: trimOptionalString(apiKeyName),

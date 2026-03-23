@@ -16,42 +16,53 @@
 import {
   CallToolResult,
   CreateTaskRequest,
+  P1TaskInput,
   Task,
   TaskRunDetail,
   TaskStatus,
   UpdateTaskRequest,
 } from '@aglit-ai/types';
 
+import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TaskService } from '../../../../task/task-service';
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { container } from 'tsyringe';
+import {
+  buildTaskWorkspaceSource,
+  getTaskWorkspaceId,
+  resolveWorkspaceScope,
+} from './workspace-scope';
 
-type TaskAction =
-  | 'create'
-  | 'create_ephemeral_browser_link_task'
-  | 'create_ephemeral_native_link_task'
-  | 'create_ephemeral_play_music_task'
-  | 'create_ephemeral_play_video_task'
-  | 'update'
-  | 'delete'
-  | 'clone'
-  | 'list'
-  | 'get'
-  | 'run'
-  | 'cancel'
-  | 'list_runs'
-  | 'get_run'
-  | 'record_run'
-  | 'get_config'
-  | 'enable'
-  | 'disable'
-  | 'list_api_keys'
-  | 'create_api_key'
-  | 'rename_api_key'
-  | 'delete_api_key';
+type FlattenGeneratedInput<T> = {
+  [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
+};
+
+type TaskAction = P1TaskInput['action'];
+
+type TaskToolRuntimeArgs = {
+  // Aliases supported by runtime for weather-style ephemeral links.
+  weatherLocation?: string;
+  location?: string;
+  weatherQuery?: string;
+  query?: string;
+  weatherCondition?: string;
+  condition?: string;
+  weatherTemperature?: string;
+  temperature?: string;
+  weatherHigh?: string;
+  weatherLow?: string;
+  weatherDate?: string;
+  dateLabel?: string;
+  weatherSummary?: string;
+};
+
+type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
+  TaskToolRuntimeArgs & {
+  _defaultWorkspaceId?: string;
+};
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -65,9 +76,9 @@ function assertNever(x: never): never {
  * - Overrides only the deepest level (leaf values)
  * - Arrays are replaced, not merged
  */
-function deepMergeWithNull<T extends Record<string, any>>(
+function deepMergeWithNull<T extends Record<string, unknown>>(
   base: T,
-  updates: Record<string, any>
+  updates: Record<string, unknown>
 ): T {
   const result = { ...base };
 
@@ -83,7 +94,10 @@ function deepMergeWithNull<T extends Record<string, any>>(
       !Array.isArray((result as any)[key]) &&
       (result as any)[key] !== null
     ) {
-      (result as any)[key] = deepMergeWithNull((result as any)[key], value);
+      (result as any)[key] = deepMergeWithNull(
+        (result as any)[key] as Record<string, unknown>,
+        value as Record<string, unknown>
+      );
     } else if (value !== undefined) {
       (result as any)[key] = value;
     }
@@ -98,25 +112,18 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
-const getScopedReferenceId = (args: Record<string, any>): string | undefined =>
-  parseOptionalNonEmptyString(args.aglitReferenceId);
+const getScopedWorkspaceId = (args: TaskToolArgs): string | undefined =>
+  parseOptionalNonEmptyString(args.workspaceId);
 
-const getTaskManagedReferenceId = (task: Task): string | undefined => {
-  const taskRecord =
-    task && typeof task === 'object' && !Array.isArray(task)
-      ? (task as Record<string, unknown>)
-      : null;
-  const managedSource =
-    taskRecord?.managedSource &&
-    typeof taskRecord.managedSource === 'object' &&
-    !Array.isArray(taskRecord.managedSource)
-      ? (taskRecord.managedSource as Record<string, unknown>)
-      : null;
-  return parseOptionalNonEmptyString(managedSource?.referenceId);
-};
+const getDefaultWorkspaceId = (args: TaskToolArgs): string | undefined =>
+  parseOptionalNonEmptyString(args._defaultWorkspaceId);
 
-const isTaskAccessibleForReference = (task: Task, scopedReferenceId: string | undefined): boolean =>
-  !scopedReferenceId || getTaskManagedReferenceId(task) === scopedReferenceId;
+const isTaskAccessibleForWorkspace = (
+  task: Task,
+  scopedWorkspaceId: string | undefined,
+  defaultWorkspaceId: string | undefined
+): boolean =>
+  !scopedWorkspaceId || getTaskWorkspaceId(task, defaultWorkspaceId) === scopedWorkspaceId;
 
 const truncateLabel = (value: string, maxLength: number): string =>
   value.length > maxLength ? `${value.slice(0, Math.max(1, maxLength - 1)).trim()}…` : value;
@@ -230,10 +237,11 @@ export class TaskTool extends BaseTool {
   }
 
   async execute(
-    args: Record<string, any>,
-    _context?: ToolExecutionContext
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { action } = args;
+    const inputArgs = args as TaskToolArgs;
+    const { action } = inputArgs;
 
     if (!action) {
       return this.createErrorResult(
@@ -242,40 +250,49 @@ export class TaskTool extends BaseTool {
     }
 
     try {
+      const storageManager = container.resolve(FileStorageManager);
+      const workspaceScope = await resolveWorkspaceScope(storageManager, inputArgs, context);
+      const scopedArgs: TaskToolArgs = {
+        ...inputArgs,
+        ...(workspaceScope.workspaceId ? { workspaceId: workspaceScope.workspaceId } : {}),
+        ...(workspaceScope.defaultWorkspaceId
+          ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
+          : {}),
+      };
       const typedAction = action as TaskAction;
 
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
         case 'create':
-          return await this.createTask(args);
+          return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':
-          return await this.createEphemeralBrowserLinkTask(args);
+          return await this.createEphemeralBrowserLinkTask(scopedArgs);
         case 'create_ephemeral_native_link_task':
-          return await this.createEphemeralNativeLinkTask(args);
+          return await this.createEphemeralNativeLinkTask(scopedArgs);
         case 'create_ephemeral_play_music_task':
-          return await this.createEphemeralPlayMusicTask(args);
+          return await this.createEphemeralPlayMusicTask(scopedArgs);
         case 'create_ephemeral_play_video_task':
-          return await this.createEphemeralPlayVideoTask(args);
+          return await this.createEphemeralPlayVideoTask(scopedArgs);
         case 'update':
-          return await this.updateTask(args);
+          return await this.updateTask(scopedArgs);
         case 'delete':
-          return await this.deleteTask(args);
+          return await this.deleteTask(scopedArgs);
         case 'clone':
-          return await this.cloneTask(args);
+          return await this.cloneTask(scopedArgs);
         case 'list':
-          return await this.listTasks(args);
+          return await this.listTasks(scopedArgs);
         case 'get':
-          return await this.getTask(args);
+          return await this.getTask(scopedArgs);
         case 'run':
-          return await this.runTask(args);
+          return await this.runTask(scopedArgs);
         case 'cancel':
-          return await this.cancelTask(args);
+          return await this.cancelTask(scopedArgs);
         case 'list_runs':
-          return await this.listTaskRuns(args);
+          return await this.listTaskRuns(scopedArgs);
         case 'get_run':
-          return await this.getTaskRun(args);
+          return await this.getTaskRun(scopedArgs);
         case 'record_run':
-          return await this.recordTaskRun(args);
+          return await this.recordTaskRun(scopedArgs);
         case 'get_config':
           return await this.getWebhookConfig();
         case 'enable':
@@ -285,11 +302,11 @@ export class TaskTool extends BaseTool {
         case 'list_api_keys':
           return await this.listWebhookApiKeys();
         case 'create_api_key':
-          return await this.createWebhookApiKey(args);
+          return await this.createWebhookApiKey(scopedArgs);
         case 'rename_api_key':
-          return await this.renameWebhookApiKey(args);
+          return await this.renameWebhookApiKey(scopedArgs);
         case 'delete_api_key':
-          return await this.deleteWebhookApiKey(args);
+          return await this.deleteWebhookApiKey(scopedArgs);
         default:
           // TypeScript will error here if any TaskAction is not handled
           return assertNever(typedAction);
@@ -304,7 +321,7 @@ export class TaskTool extends BaseTool {
   // CREATE
   // ─────────────────────────────────────────────────────────────
 
-  private async createTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async createTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { name, description, categories, status, trigger, sequence } = args;
 
     if (!name) {
@@ -321,16 +338,20 @@ export class TaskTool extends BaseTool {
           })
         : sequence;
 
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
+    const explicitSource = parseOptionalNonEmptyString(args.source);
+
     const payload: CreateTaskRequest = {
       name: String(name),
       description: description ? String(description) : undefined,
       categories: Array.isArray(categories) ? categories.map(String) : undefined,
-      source: parseOptionalNonEmptyString(args.source),
+      source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       status: status as TaskStatus | undefined,
-      trigger,
-      sequence: sequenceWithPreview,
+      trigger: trigger as CreateTaskRequest['trigger'],
+      sequence: sequenceWithPreview as CreateTaskRequest['sequence'],
     };
 
     const task = await this.taskService.createTask(payload);
@@ -340,23 +361,23 @@ export class TaskTool extends BaseTool {
     );
   }
 
-  private async createEphemeralBrowserLinkTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async createEphemeralBrowserLinkTask(args: TaskToolArgs): Promise<CallToolResult> {
     return this.createEphemeralLinkTask(args, { openMode: 'browser-tool' });
   }
 
-  private async createEphemeralNativeLinkTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async createEphemeralNativeLinkTask(args: TaskToolArgs): Promise<CallToolResult> {
     return this.createEphemeralLinkTask(args, { openMode: 'native-browser' });
   }
 
-  private async createEphemeralPlayMusicTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async createEphemeralPlayMusicTask(args: TaskToolArgs): Promise<CallToolResult> {
     return this.createEphemeralPlaybackTask(args, { mediaType: 'music' });
   }
 
-  private async createEphemeralPlayVideoTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async createEphemeralPlayVideoTask(args: TaskToolArgs): Promise<CallToolResult> {
     return this.createEphemeralPlaybackTask(args, { mediaType: 'video' });
   }
 
-  private resolveEphemeralExpiry(args: Record<string, any>): string {
+  private resolveEphemeralExpiry(args: TaskToolArgs): string {
     const explicit = typeof args.expiresAt === 'string' ? args.expiresAt.trim() : '';
     if (explicit) {
       const parsed = Date.parse(explicit);
@@ -380,10 +401,12 @@ export class TaskTool extends BaseTool {
   }
 
   private async createEphemeralLinkTask(
-    args: Record<string, any>,
+    args: TaskToolArgs,
     options: { openMode: 'browser-tool' | 'native-browser' }
   ): Promise<CallToolResult> {
     const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const actionName =
       options.openMode === 'native-browser'
         ? 'create_ephemeral_native_link_task'
@@ -476,6 +499,7 @@ export class TaskTool extends BaseTool {
       name,
       description,
       categories,
+      source: workspaceSource || sourceRaw,
       status: 'draft',
       trigger: [
         {
@@ -560,13 +584,15 @@ export class TaskTool extends BaseTool {
   }
 
   private async createEphemeralPlaybackTask(
-    args: Record<string, any>,
+    args: TaskToolArgs,
     options: { mediaType: 'music' | 'video' }
   ): Promise<CallToolResult> {
     const actionName =
       options.mediaType === 'music'
         ? 'create_ephemeral_play_music_task'
         : 'create_ephemeral_play_video_task';
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const rawUrl =
       parseOptionalNonEmptyString(args.url) ??
       (options.mediaType === 'music'
@@ -672,6 +698,7 @@ export class TaskTool extends BaseTool {
       name: truncateLabel(name, 96),
       description,
       categories,
+      source: workspaceSource || sourceRaw,
       status: 'draft',
       trigger: [
         {
@@ -743,9 +770,10 @@ export class TaskTool extends BaseTool {
   // UPDATE
   // ─────────────────────────────────────────────────────────────
 
-  private async updateTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async updateTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId, ...updates } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for update action');
@@ -755,7 +783,7 @@ export class TaskTool extends BaseTool {
     if (!existingTask) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForReference(existingTask, scopedReferenceId)) {
+    if (!isTaskAccessibleForWorkspace(existingTask, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -815,9 +843,10 @@ export class TaskTool extends BaseTool {
   // DELETE
   // ─────────────────────────────────────────────────────────────
 
-  private async deleteTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async deleteTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for delete action');
@@ -827,7 +856,7 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForReference(task, scopedReferenceId)) {
+    if (!isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -842,9 +871,10 @@ export class TaskTool extends BaseTool {
   // CLONE
   // ─────────────────────────────────────────────────────────────
 
-  private async cloneTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async cloneTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { cloneFrom, ...overrides } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!cloneFrom) {
       return this.createErrorResult('cloneFrom is required for clone action');
@@ -854,7 +884,7 @@ export class TaskTool extends BaseTool {
     if (!sourceTask) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
-    if (!isTaskAccessibleForReference(sourceTask, scopedReferenceId)) {
+    if (!isTaskAccessibleForWorkspace(sourceTask, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
 
@@ -882,6 +912,10 @@ export class TaskTool extends BaseTool {
       categories: Array.isArray(mergedConfig.categories)
         ? mergedConfig.categories.map(String)
         : undefined,
+      source:
+        buildTaskWorkspaceSource(scopedWorkspaceId) ||
+        parseOptionalNonEmptyString(cleanOverrides.source) ||
+        parseOptionalNonEmptyString(sourceTask.source),
       status: (cleanOverrides.status ?? sourceTask.status) as TaskStatus | undefined,
       trigger: mergedConfig.trigger,
       sequence: mergedConfig.sequence,
@@ -898,14 +932,15 @@ export class TaskTool extends BaseTool {
   // LIST
   // ─────────────────────────────────────────────────────────────
 
-  private async listTasks(args: Record<string, any>): Promise<CallToolResult> {
-    const scopedReferenceId = getScopedReferenceId(args);
+  private async listTasks(args: TaskToolArgs): Promise<CallToolResult> {
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
 
     const tasks = await this.taskService.listTasks();
     const filtered = tasks.filter(task => {
-      if (!isTaskAccessibleForReference(task, scopedReferenceId)) {
+      if (!isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
         return false;
       }
       const matchesStatus = statusFilter ? task.status === statusFilter : true;
@@ -927,9 +962,10 @@ export class TaskTool extends BaseTool {
   // GET
   // ─────────────────────────────────────────────────────────────
 
-  private async getTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async getTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for get action');
@@ -939,7 +975,7 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForReference(task, scopedReferenceId)) {
+    if (!isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -953,16 +989,17 @@ export class TaskTool extends BaseTool {
   // RUN
   // ─────────────────────────────────────────────────────────────
 
-  private async runTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async runTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for run action');
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1083,16 +1120,17 @@ export class TaskTool extends BaseTool {
   // CANCEL
   // ─────────────────────────────────────────────────────────────
 
-  private async cancelTask(args: Record<string, any>): Promise<CallToolResult> {
+  private async cancelTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for cancel action');
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1111,16 +1149,17 @@ export class TaskTool extends BaseTool {
   // RUNS
   // ─────────────────────────────────────────────────────────────
 
-  private async listTaskRuns(args: Record<string, any>): Promise<CallToolResult> {
+  private async listTaskRuns(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for list_runs action');
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1133,9 +1172,10 @@ export class TaskTool extends BaseTool {
     });
   }
 
-  private async getTaskRun(args: Record<string, any>): Promise<CallToolResult> {
+  private async getTaskRun(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId, runId } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for get_run action');
@@ -1145,7 +1185,7 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1162,9 +1202,10 @@ export class TaskTool extends BaseTool {
     });
   }
 
-  private async recordTaskRun(args: Record<string, any>): Promise<CallToolResult> {
+  private async recordTaskRun(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId, run } = args;
-    const scopedReferenceId = getScopedReferenceId(args);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for record_run action');
@@ -1179,7 +1220,7 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForReference(task, scopedReferenceId)) {
+    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1212,7 +1253,7 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult({ success: true, keys });
   }
 
-  private async createWebhookApiKey(args: Record<string, any>): Promise<CallToolResult> {
+  private async createWebhookApiKey(args: TaskToolArgs): Promise<CallToolResult> {
     const name = typeof args.name === 'string' ? args.name.trim() : '';
     if (!name) {
       return this.createErrorResult('name is required to create an API key');
@@ -1221,8 +1262,9 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult({ success: true, key });
   }
 
-  private async renameWebhookApiKey(args: Record<string, any>): Promise<CallToolResult> {
-    const keyId = typeof args.keyId === 'string' ? args.keyId.trim() : '';
+  private async renameWebhookApiKey(args: TaskToolArgs): Promise<CallToolResult> {
+    const rawKeyId = (args as Record<string, unknown>).keyId;
+    const keyId = typeof rawKeyId === 'string' ? rawKeyId.trim() : '';
     const name = typeof args.name === 'string' ? args.name.trim() : '';
     if (!keyId) {
       return this.createErrorResult('keyId is required to rename an API key');
@@ -1234,8 +1276,9 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult({ success: true, key });
   }
 
-  private async deleteWebhookApiKey(args: Record<string, any>): Promise<CallToolResult> {
-    const keyId = typeof args.keyId === 'string' ? args.keyId.trim() : '';
+  private async deleteWebhookApiKey(args: TaskToolArgs): Promise<CallToolResult> {
+    const rawKeyId = (args as Record<string, unknown>).keyId;
+    const keyId = typeof rawKeyId === 'string' ? rawKeyId.trim() : '';
     if (!keyId) {
       return this.createErrorResult('keyId is required to delete an API key');
     }

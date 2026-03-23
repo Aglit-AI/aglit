@@ -139,7 +139,7 @@ describe('Subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://demo.aglit.ai/remote-access/public?hash=agent123&aglitReferenceId=aglref_123',
+      'https://demo.aglit.ai/remote-access/public?hash=agent123&workspaceId=aglref_123',
       {
         method: 'GET',
       },
@@ -149,7 +149,7 @@ describe('Subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [proxyUrl, init] = fetchSpy.mock.calls[0] ?? [];
     expect(proxyUrl).toBe(
-      'https://tunnel.example/remote-access/public?hash=agent123&aglitReferenceId=aglref_123'
+      'https://tunnel.example/remote-access/public?hash=agent123&workspaceId=aglref_123'
     );
     const headers = init?.headers as Headers;
     expect(headers.get('x-forwarded-host')).toBe('demo.aglit.ai');

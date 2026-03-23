@@ -1,9 +1,9 @@
 export const DEFAULT_HOME_PERSONALIZATION_SCOPE_ID = 'home-default-aglit';
 export const HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX = 'home-reference-aglit-';
 
-export const buildHomePersonalizationScopeId = (referenceId?: string | null): string => {
+export const buildHomePersonalizationScopeId = (workspaceId?: string | null): string => {
   const normalizedReferenceId =
-    typeof referenceId === 'string' ? referenceId.trim().toLowerCase() : '';
+    typeof workspaceId === 'string' ? workspaceId.trim().toLowerCase() : '';
   if (!normalizedReferenceId) {
     return DEFAULT_HOME_PERSONALIZATION_SCOPE_ID;
   }

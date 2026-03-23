@@ -64,7 +64,7 @@ describe('AglitTool', () => {
     const tool = new AglitTool();
     const result = await tool.execute({
       action: 'get_source_zip_url',
-      referenceId: 'ref-123',
+      workspaceId: 'ref-123',
     });
 
     expect(result.isError).toBe(false);
@@ -86,7 +86,7 @@ describe('AglitTool', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const tool = new AglitTool();
-    const result = await tool.execute({ action: 'get_diff', referenceId: 'ref-123' });
+    const result = await tool.execute({ action: 'get_diff', workspaceId: 'ref-123' });
 
     expect(result.isError).toBe(false);
     expect(fetchMock).toHaveBeenCalledWith(
@@ -111,7 +111,7 @@ describe('AglitTool', () => {
     const tool = new AglitTool();
     const result = await tool.execute({
       action: 'clone_repo',
-      referenceId: 'ref-123',
+      workspaceId: 'ref-123',
       clonePath: '/tmp/example',
     });
 

@@ -11,6 +11,9 @@ const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
 const DEFAULT_PACKAGE_SLUG = 'default-workspace';
 const SNAPSHOT_CACHE_TTL_MS = 2_000;
+const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
@@ -124,6 +127,7 @@ export interface PackageReferenceRecord {
   sourceReference?: string;
   packageRoot?: string;
   defaultsRoot?: string;
+  clonePath?: string;
   importPrefix: string;
   version?: string;
   source?: SourceMode;
@@ -153,11 +157,12 @@ export interface PackageReferenceRecord {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   resourceSelection?: ReferenceResourceSelection;
 }
 
 export interface ManagedSourceDescriptor {
-  referenceId: string;
+  workspaceId: string;
   slug: string;
   displayName?: string;
   importPrefix: string;
@@ -171,6 +176,7 @@ export interface ManagedSourceDescriptor {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   deepLink: string;
 }
 
@@ -372,6 +378,43 @@ function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
 }
 
+function normalizeRemoteAccessAllowedEmailPatterns(
+  value: unknown,
+  companyId?: string
+): string[] {
+  const unique = new Set<string>();
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const normalized = entry.trim().toLowerCase();
+      if (!normalized) {
+        continue;
+      }
+      if (
+        !EMAIL_EXACT_PATTERN_RE.test(normalized) &&
+        !EMAIL_DOMAIN_WILDCARD_PATTERN_RE.test(normalized)
+      ) {
+        continue;
+      }
+      unique.add(normalized);
+    }
+  }
+
+  if (unique.size === 0) {
+    const normalizedCompanyId =
+      typeof companyId === 'string' && companyId.trim().length > 0
+        ? companyId.trim().toLowerCase()
+        : '';
+    if (COMPANY_DOMAIN_PATTERN_RE.test(normalizedCompanyId)) {
+      unique.add(`*@${normalizedCompanyId}`);
+    }
+  }
+
+  return Array.from(unique);
+}
+
 function deriveScopeFields(reference: PackageReferenceRecord): {
   companyId?: string;
   organizationId?: string;
@@ -409,9 +452,13 @@ function deriveScopeFields(reference: PackageReferenceRecord): {
 function buildManagedSourceDescriptor(reference: PackageReferenceRecord): ManagedSourceDescriptor {
   const scope = deriveScopeFields(reference);
   const deepLink = `aglit-ai://aglits/${encodeURIComponent(reference.id)}`;
+  const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    reference.remoteAccessAllowedEmailPatterns,
+    scope.companyId
+  );
 
   return {
-    referenceId: reference.id,
+    workspaceId: reference.id,
     slug: reference.slug,
     displayName: reference.displayName,
     importPrefix: reference.importPrefix,
@@ -437,6 +484,9 @@ function buildManagedSourceDescriptor(reference: PackageReferenceRecord): Manage
       typeof reference.companyLogoUrl === 'string' && reference.companyLogoUrl.trim().length > 0
         ? reference.companyLogoUrl.trim()
         : undefined,
+    ...(remoteAccessAllowedEmailPatterns.length > 0
+      ? { remoteAccessAllowedEmailPatterns }
+      : {}),
     deepLink,
   };
 }
@@ -448,7 +498,7 @@ export function buildManagedSourceUrl(
   prefixedId: string
 ): string {
   const url = new URL(source.deepLink);
-  url.searchParams.set('referenceId', source.referenceId);
+  url.searchParams.set('workspaceId', source.workspaceId);
   url.searchParams.set('slug', source.slug);
   url.searchParams.set('resourceType', resourceType);
   url.searchParams.set('resourceId', prefixedId);
@@ -484,7 +534,7 @@ function buildManagedSourceMetadata(
   prefixedId: string
 ): Record<string, unknown> {
   return {
-    referenceId: source.referenceId,
+    workspaceId: source.workspaceId,
     slug: source.slug,
     displayName: source.displayName,
     resourceType,
@@ -499,6 +549,10 @@ function buildManagedSourceMetadata(
     ...(source.organizationName ? { organizationName: source.organizationName } : {}),
     ...(source.teamName ? { teamName: source.teamName } : {}),
     ...(source.companyLogoUrl ? { companyLogoUrl: source.companyLogoUrl } : {}),
+    ...(Array.isArray(source.remoteAccessAllowedEmailPatterns) &&
+    source.remoteAccessAllowedEmailPatterns.length > 0
+      ? { remoteAccessAllowedEmailPatterns: source.remoteAccessAllowedEmailPatterns }
+      : {}),
   };
 }
 
@@ -824,6 +878,7 @@ async function resolvePackageRootsFromReference(
   }
 
   const rawPackageRoot =
+    (typeof reference.clonePath === 'string' && reference.clonePath.trim()) ||
     (typeof reference.packageRoot === 'string' && reference.packageRoot.trim()) ||
     (typeof reference.sourcePath === 'string' && reference.sourcePath.trim()) ||
     (reference.sourceType === 'local_path' && sourceReference ? sourceReference : '');
@@ -886,7 +941,7 @@ async function loadPackageContextFromReference(
       });
     } catch (error) {
       console.warn('[ManagedAglitPointer] Failed to resolve remote zip package roots', {
-        referenceId: reference.id,
+        workspaceId: reference.id,
         sourceType: reference.sourceType,
         sourceReference:
           typeof reference.sourceReference === 'string' ? reference.sourceReference : undefined,
@@ -1308,7 +1363,7 @@ export async function getManagedResourcesSnapshot(
   const widgets: ManagedWidgetResource[] = [];
   const conflicts: ManagedResourceConflict[] = [];
   const effectiveReferences: PackageReferenceRecord[] = [];
-  const seenReferenceOrigins = new Map<string, { referenceId: string; importPrefix: string }>();
+  const seenReferenceOrigins = new Map<string, { workspaceId: string; importPrefix: string }>();
 
   const seenAgentIds = new Map<string, string>();
   const seenTaskIds = new Map<string, string>();
@@ -1338,7 +1393,7 @@ export async function getManagedResourcesSnapshot(
       }
       if (!existing) {
         seenReferenceOrigins.set(referenceDedupKey, {
-          referenceId: effectiveReference.id,
+          workspaceId: effectiveReference.id,
           importPrefix: effectiveReference.importPrefix,
         });
       }
@@ -1390,11 +1445,11 @@ export async function getManagedResourcesSnapshot(
           resourceType: 'agent',
           resourceId: managedAgent.id,
           keptReferenceId: existing,
-          discardedReferenceId: source.referenceId,
+          discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenAgentIds.set(managedAgent.id, source.referenceId);
+      seenAgentIds.set(managedAgent.id, source.workspaceId);
       agents.push(managedAgent);
     });
 
@@ -1416,11 +1471,11 @@ export async function getManagedResourcesSnapshot(
           resourceType: 'task',
           resourceId: managedTask.id,
           keptReferenceId: existing,
-          discardedReferenceId: source.referenceId,
+          discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenTaskIds.set(managedTask.id, source.referenceId);
+      seenTaskIds.set(managedTask.id, source.workspaceId);
       tasks.push(managedTask);
     });
 
@@ -1431,11 +1486,11 @@ export async function getManagedResourcesSnapshot(
           resourceType: 'custom_tool',
           resourceId: managedTool.id,
           keptReferenceId: existing,
-          discardedReferenceId: source.referenceId,
+          discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenCustomToolIds.set(managedTool.id, source.referenceId);
+      seenCustomToolIds.set(managedTool.id, source.workspaceId);
       customTools.push(managedTool);
     });
 
@@ -1455,11 +1510,11 @@ export async function getManagedResourcesSnapshot(
           resourceType: 'skill',
           resourceId: managedSkill.id,
           keptReferenceId: existing,
-          discardedReferenceId: source.referenceId,
+          discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenSkillIds.set(managedSkill.id, source.referenceId);
+      seenSkillIds.set(managedSkill.id, source.workspaceId);
       skills.push(managedSkill);
     });
 
@@ -1482,11 +1537,11 @@ export async function getManagedResourcesSnapshot(
           resourceType: 'widget',
           resourceId: managedWidget.id,
           keptReferenceId: existing,
-          discardedReferenceId: source.referenceId,
+          discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenWidgetIds.set(managedWidget.id, source.referenceId);
+      seenWidgetIds.set(managedWidget.id, source.workspaceId);
       widgets.push(managedWidget);
     });
   }

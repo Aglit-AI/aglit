@@ -39,7 +39,7 @@ export interface InitSessionParams {
   provider?: string;
   model?: string;
   context?: string | null;
-  aglitReferenceId?: string | null;
+  workspaceId?: string | null;
   userInitiated?: boolean;
   autoApproveTools?: boolean;
   remoteAuth?: SessionContext['remoteAuth'];
@@ -218,7 +218,7 @@ export async function initializeAgentSession(
     provider,
     model,
     context,
-    aglitReferenceId,
+    workspaceId,
     userInitiated,
     autoApproveTools,
     remoteAuth,
@@ -237,11 +237,11 @@ export async function initializeAgentSession(
     }
 
     let normalizedAglitReferenceId: string | null = null;
-    if (aglitReferenceId !== undefined && aglitReferenceId !== null) {
-      if (typeof aglitReferenceId !== 'string') {
-        return { status: 400, body: { error: 'aglitReferenceId must be a string' } };
+    if (workspaceId !== undefined && workspaceId !== null) {
+      if (typeof workspaceId !== 'string') {
+        return { status: 400, body: { error: 'workspaceId must be a string' } };
       }
-      const trimmedReferenceId = aglitReferenceId.trim();
+      const trimmedReferenceId = workspaceId.trim();
       normalizedAglitReferenceId = trimmedReferenceId.length > 0 ? trimmedReferenceId : null;
     }
     const normalizedRemoteAuth = normalizeRemoteAuthMetadata(remoteAuth);
@@ -370,7 +370,7 @@ export async function initializeAgentSession(
       createdAt: now,
       updatedAt: now,
       context: sessionContext,
-      ...(normalizedAglitReferenceId ? { aglitReferenceId: normalizedAglitReferenceId } : {}),
+      ...(normalizedAglitReferenceId ? { workspaceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
       ...(typeof autoApproveTools === 'boolean' ? { autoApproveTools } : {}),
       ...(normalizedRemoteAuth ? { remoteAuth: normalizedRemoteAuth } : {}),

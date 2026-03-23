@@ -664,11 +664,11 @@ describe('package-resources router pointer mode', () => {
     });
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const iconResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/icon`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`
     );
     expect(iconResponse.status).toBe(200);
     expect(iconResponse.header['content-type']).toContain('image/png');
@@ -704,11 +704,11 @@ describe('package-resources router pointer mode', () => {
     });
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const iconResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/icon`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`
     );
     expect(iconResponse.status).toBe(415);
     expect(iconResponse.body.success).toBe(false);
@@ -739,8 +739,8 @@ describe('package-resources router pointer mode', () => {
     });
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const originalFetch = global.fetch;
     const pngBytes = Buffer.from(
@@ -761,7 +761,7 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const iconResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(referenceId)}/icon`
+        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`
       );
       expect(iconResponse.status).toBe(200);
       expect(iconResponse.header['content-type']).toContain('image/png');
@@ -800,8 +800,8 @@ describe('package-resources router pointer mode', () => {
     });
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const widgetsDir = path.join(storage.userDataPath, 'widgets');
     fs.mkdirSync(path.join(widgetsDir, 'media'), { recursive: true });
@@ -852,7 +852,7 @@ describe('package-resources router pointer mode', () => {
     );
 
     const widgetsResponse = await request(app).get(
-      `/system/package-resources/home-widgets?referenceId=${encodeURIComponent(referenceId)}`
+      `/system/package-resources/home-widgets?workspaceId=${encodeURIComponent(workspaceId)}`
     );
     expect(widgetsResponse.status).toBe(200);
     expect(widgetsResponse.body.success).toBe(true);
@@ -868,7 +868,7 @@ describe('package-resources router pointer mode', () => {
             expect.objectContaining({
               id: 'screenshot',
               url: expect.stringContaining(
-                `/system/package-resources/references/${encodeURIComponent(referenceId)}/widgets/`
+                `/system/package-resources/references/${encodeURIComponent(workspaceId)}/widgets/`
               ),
             }),
           ]),
@@ -880,7 +880,7 @@ describe('package-resources router pointer mode', () => {
     expect(widgetId).toBeTruthy();
 
     const mediaResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/widgets/${encodeURIComponent(widgetId)}/media/1`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/widgets/${encodeURIComponent(widgetId)}/media/1`
     );
     expect(mediaResponse.status).toBe(200);
     expect(mediaResponse.header['content-type']).toContain('image/png');
@@ -1050,7 +1050,7 @@ describe('package-resources router pointer mode', () => {
       expect.objectContaining({
         id: expect.stringMatching(/^import_new_/),
         source: expect.objectContaining({
-          referenceId: 'aglref_new',
+          workspaceId: 'aglref_new',
         }),
       })
     );
@@ -1272,11 +1272,11 @@ describe('package-resources router pointer mode', () => {
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
 
-    const referenceId = importResponse.body.reference?.id;
-    expect(typeof referenceId).toBe('string');
+    const workspaceId = importResponse.body.reference?.id;
+    expect(typeof workspaceId).toBe('string');
 
     const iconResponse = await request(app).get(
-      `/system/package-resources/references/${referenceId}/icon`
+      `/system/package-resources/references/${workspaceId}/icon`
     );
     expect(iconResponse.status).toBe(200);
     expect(iconResponse.headers['content-type']).toMatch(/^image\//);
@@ -1308,11 +1308,11 @@ describe('package-resources router pointer mode', () => {
       companyLogoUrl: 'https://example.com/logo.png',
     });
     expect(importResponse.status).toBe(200);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const createKeyResponse = await request(app)
-      .post(`/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`)
+      .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`)
       .send({
         name: 'Company scope key',
       });
@@ -1322,7 +1322,7 @@ describe('package-resources router pointer mode', () => {
 
     const rawApiKey = createKeyResponse.body.apiKey.key as string;
     const listKeysResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`
     );
     expect(listKeysResponse.status).toBe(200);
     expect(listKeysResponse.body.success).toBe(true);
@@ -1344,7 +1344,7 @@ describe('package-resources router pointer mode', () => {
     expect(resolveResponse.body.success).toBe(true);
     expect(resolveResponse.body.reference).toEqual(
       expect.objectContaining({
-        id: referenceId,
+        id: workspaceId,
         companyName: 'Aglit AI',
         companyLogoUrl: 'https://example.com/logo.png',
       })
@@ -1402,11 +1402,11 @@ describe('package-resources router pointer mode', () => {
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
     expect(importResponse.body.reference?.counts?.skills).toBe(1);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const resourcesResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
     );
     expect(resourcesResponse.status).toBe(200);
     expect(resourcesResponse.body.success).toBe(true);
@@ -1507,11 +1507,11 @@ describe('package-resources router pointer mode', () => {
     });
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const resourcesResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
     );
     expect(resourcesResponse.status).toBe(200);
     expect(resourcesResponse.body.success).toBe(true);
@@ -2041,8 +2041,8 @@ describe('package-resources router pointer mode', () => {
       companyName: 'Aglit AI',
     });
     expect(importResponse.status).toBe(200);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     await storage.put('oauth', 'sessions', {
       userSessions: {
@@ -2063,11 +2063,11 @@ describe('package-resources router pointer mode', () => {
       json: async () => ({
         success: true,
         reference: {
-          id: referenceId,
+          id: workspaceId,
           scopeType: 'company',
           scopeId: 'aglit.ai',
           sourceType: 'zip_url',
-          source: `https://app.aglit.ai/api/users/me/aglits/references/${referenceId}/artifact?scopeType=company&scopeId=aglit.ai`,
+          source: `https://app.aglit.ai/api/users/me/aglits/references/${workspaceId}/artifact?scopeType=company&scopeId=aglit.ai`,
           slug: 'fixture-workspace',
           displayName: 'Fixture Aglit',
         },
@@ -2077,7 +2077,7 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const publishResponse = await request(app)
-        .post(`/system/package-resources/references/${encodeURIComponent(referenceId)}/publish`)
+        .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/publish`)
         .send({
           scopeType: 'company',
           scopeId: 'aglit.ai',
@@ -2096,7 +2096,7 @@ describe('package-resources router pointer mode', () => {
 
       const [endpoint, options] = fetchMock.mock.calls[0];
       expect(String(endpoint)).toContain(
-        `/users/me/aglits/references/${encodeURIComponent(referenceId)}/artifact`
+        `/users/me/aglits/references/${encodeURIComponent(workspaceId)}/artifact`
       );
       expect((options as RequestInit).method).toBe('PUT');
       const headers = (options as RequestInit).headers as Record<string, string>;
@@ -2197,11 +2197,11 @@ describe('package-resources router pointer mode', () => {
       idPrefix: 'importzip_',
     });
     expect(createResponse.status).toBe(201);
-    const referenceId = createResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = createResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const noAuthResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
     );
     expect(noAuthResponse.status).toBe(401);
     expect(noAuthResponse.body?.success).toBe(false);
@@ -2235,7 +2235,7 @@ describe('package-resources router pointer mode', () => {
           effectiveFetchCount >= 2
             ? [
                 {
-                  id: referenceId,
+                  id: workspaceId,
                   scopeType: 'company',
                   scopeId: 'aglit.ai',
                   sourceType: 'package',
@@ -2263,13 +2263,13 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const unauthorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
       );
       expect(unauthorizedResponse.status).toBe(403);
       expect(unauthorizedResponse.body?.success).toBe(false);
 
       const authorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
       );
       expect(authorizedResponse.status).toBe(200);
       expect(authorizedResponse.body?.success).toBe(true);
@@ -2309,8 +2309,8 @@ describe('package-resources router pointer mode', () => {
       idPrefix: 'importzipsource_',
     });
     expect(createResponse.status).toBe(201);
-    const referenceId = createResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = createResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     await storage.put('oauth', 'sessions', {
       userSessions: {
@@ -2342,7 +2342,7 @@ describe('package-resources router pointer mode', () => {
           success: true,
           effectiveReferences: [
             {
-              id: referenceId,
+              id: workspaceId,
               scopeType: 'company',
               scopeId: 'aglit.ai',
               sourceType: 'zip_url',
@@ -2375,12 +2375,12 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const unauthorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(referenceId)}/source-zip`
+        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/source-zip`
       );
       expect(unauthorizedResponse.status).toBe(403);
 
       const authorizedResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(referenceId)}/source-zip`
+        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/source-zip`
       );
       expect(authorizedResponse.status).toBe(200);
       expect(authorizedResponse.headers['content-type']).toContain('application/zip');
@@ -2415,8 +2415,8 @@ describe('package-resources router pointer mode', () => {
       companyName: 'Aglit AI',
     });
     expect(importResponse.status).toBe(200);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     updateFixtureMetadataVersion(packagePath, '1.0.1');
 
@@ -2432,7 +2432,7 @@ describe('package-resources router pointer mode', () => {
     const listResponse = await request(app).get('/system/package-resources/references');
     expect(listResponse.status).toBe(200);
     const updated = (listResponse.body?.references || []).find(
-      (entry: any) => entry.id === referenceId
+      (entry: any) => entry.id === workspaceId
     );
     expect(updated?.version).toBe('1.0.1');
   });
@@ -2597,11 +2597,11 @@ describe('package-resources router pointer mode', () => {
       companyName: 'Aglit AI',
     });
     expect(importResponse.status).toBe(200);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const historyResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
     );
     expect(historyResponse.status).toBe(200);
     expect(historyResponse.body.success).toBe(true);
@@ -2660,11 +2660,11 @@ describe('package-resources router pointer mode', () => {
       companyName: 'Aglit AI',
     });
     expect(importResponse.status).toBe(200);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const historyResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
     );
     expect(historyResponse.status).toBe(200);
     expect(historyResponse.body.success).toBe(true);
@@ -2717,8 +2717,8 @@ describe('package-resources router pointer mode', () => {
       idPrefix: 'importserveraudit_',
     });
     expect(createResponse.status).toBe(201);
-    const referenceId = createResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = createResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const originalFetch = global.fetch;
     const fetchMock = jest.fn().mockResolvedValue({
@@ -2745,7 +2745,7 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const historyResponse = await request(app).get(
-        `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`
+        `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
       );
       expect(historyResponse.status).toBe(200);
       expect(historyResponse.body.success).toBe(true);
@@ -2807,11 +2807,11 @@ describe('package-resources router pointer mode', () => {
       companyName: 'Aglit AI',
     });
     expect(importResponse.status).toBe(200);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const cloneResponse = await request(app)
-      .post(`/system/package-resources/references/${encodeURIComponent(referenceId)}/clone`)
+      .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/clone`)
       .send({
         repositoryUrl: pathToFileURL(bareRepoPath).toString(),
         clonePath: cloneTargetPath,
@@ -2822,7 +2822,7 @@ describe('package-resources router pointer mode', () => {
     expect(cloneResponse.body.clonePath).toBe(cloneTargetPath);
     expect(cloneResponse.body.reference).toEqual(
       expect.objectContaining({
-        id: referenceId,
+        id: workspaceId,
         clonePath: cloneTargetPath,
         repositoryUrl: pathToFileURL(bareRepoPath)
           .toString()
@@ -2874,11 +2874,11 @@ describe('package-resources router pointer mode', () => {
       companyName: 'Aglit AI',
     });
     expect(importResponse.status).toBe(200);
-    const referenceId = importResponse.body?.reference?.id as string;
-    expect(referenceId).toBeTruthy();
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
 
     const cloneResponse = await request(app)
-      .post(`/system/package-resources/references/${encodeURIComponent(referenceId)}/clone`)
+      .post(`/system/package-resources/references/${encodeURIComponent(workspaceId)}/clone`)
       .send({
         repositoryUrl: pathToFileURL(bareRepoPath).toString(),
         clonePath: cloneTargetPath,
@@ -2888,7 +2888,7 @@ describe('package-resources router pointer mode', () => {
     updateFixtureMetadataVersion(cloneTargetPath, '2.0.0-dev');
 
     const diffResponse = await request(app).get(
-      `/system/package-resources/references/${encodeURIComponent(referenceId)}/diff`
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/diff`
     );
 
     expect(diffResponse.status).toBe(200);

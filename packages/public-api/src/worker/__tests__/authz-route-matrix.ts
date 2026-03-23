@@ -415,7 +415,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'PUT',
-    path: '/me/aglits/references/:referenceId',
+    path: '/me/aglits/references/:workspaceId',
     authn: 'Bearer token via requireAuth.',
     authz: 'Same exact scoped admin requirement as reference creation.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
@@ -423,7 +423,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'POST',
-    path: '/me/aglits/references/:referenceId/refresh',
+    path: '/me/aglits/references/:workspaceId/refresh',
     authn: 'Bearer token via requireAuth.',
     authz: 'Same exact scoped admin requirement as reference creation.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
@@ -431,7 +431,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'PUT',
-    path: '/me/aglits/references/:referenceId/artifact',
+    path: '/me/aglits/references/:workspaceId/artifact',
     authn: 'Bearer token via requireAuth.',
     authz:
       'Same exact scoped admin requirement as reference creation. Upload also requires allow-listed company metadata where applicable.',
@@ -440,7 +440,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'GET',
-    path: '/me/aglits/references/:referenceId/artifact',
+    path: '/me/aglits/references/:workspaceId/artifact',
     authn: 'Bearer token via requireAuth.',
     authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
@@ -448,7 +448,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'GET',
-    path: '/me/aglits/references/:referenceId/history',
+    path: '/me/aglits/references/:workspaceId/history',
     authn: 'Bearer token via requireAuth.',
     authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
@@ -456,7 +456,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'DELETE',
-    path: '/me/aglits/references/:referenceId',
+    path: '/me/aglits/references/:workspaceId',
     authn: 'Bearer token via requireAuth.',
     authz: 'Same exact scoped admin requirement as reference creation.',
     coveredBy: ['user-management-auth.e2e.test.ts'],

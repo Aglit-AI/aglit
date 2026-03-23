@@ -18,6 +18,7 @@ import {
   RemoteAccessService,
 } from '../services/remote/remote-access-service.js';
 import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service.js';
+import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service.js';
 import {
   DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
   HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX,
@@ -253,6 +254,161 @@ function extractOptionalQueryString(value: unknown): string | null {
   return null;
 }
 
+function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
+  const fromQuery = extractOptionalQueryString(req.query?.workspaceId);
+  if (fromQuery) {
+    return fromQuery;
+  }
+
+  const body = req.body;
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const fromBody = extractOptionalQueryString((body as { workspaceId?: unknown }).workspaceId);
+    if (fromBody) {
+      return fromBody;
+    }
+  }
+
+  const refererHeader = normalizeHeaderValue(req.headers?.referer);
+  if (refererHeader) {
+    try {
+      const refererUrl = new URL(refererHeader);
+      const fromReferer = refererUrl.searchParams.get('workspaceId')?.trim();
+      if (fromReferer) {
+        return fromReferer;
+      }
+    } catch {
+      // Ignore malformed referer.
+    }
+  }
+
+  return null;
+}
+
+async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<string | null> {
+  const trimmedWorkspaceId = workspaceId.trim();
+  if (!trimmedWorkspaceId) {
+    return null;
+  }
+
+  try {
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const record = await storageManager.get<{
+      id?: unknown;
+      enabled?: unknown;
+      primaryAssistantAgentId?: unknown;
+      importPrefix?: unknown;
+      defaultsRoot?: unknown;
+      sourcePath?: unknown;
+    }>(PACKAGE_TRACKING_DATABASE, `${PACKAGE_REFERENCE_KEY_PREFIX}${trimmedWorkspaceId}`);
+    if (!record || record.enabled === false) {
+      return null;
+    }
+
+    const importPrefix =
+      typeof record.importPrefix === 'string' && record.importPrefix.trim().length > 0
+        ? record.importPrefix.trim()
+        : '';
+    const toManagedAgentId = (candidate: string): string => {
+      const normalized = normalizeAgentId(candidate);
+      if (!importPrefix || normalized.startsWith(importPrefix)) {
+        return normalized;
+      }
+      return `${importPrefix}${normalized}`;
+    };
+
+    if (
+      typeof record.primaryAssistantAgentId === 'string' &&
+      record.primaryAssistantAgentId.trim().length > 0
+    ) {
+      return toManagedAgentId(record.primaryAssistantAgentId);
+    }
+
+    const defaultsRoot =
+      typeof record.defaultsRoot === 'string' && record.defaultsRoot.trim().length > 0
+        ? record.defaultsRoot.trim()
+        : typeof record.sourcePath === 'string' && record.sourcePath.trim().length > 0
+          ? path.join(record.sourcePath.trim(), 'dist/defaults')
+          : null;
+
+    if (!defaultsRoot) {
+      return null;
+    }
+
+    try {
+      const metadata = JSON.parse(
+        await fs.readFile(path.join(defaultsRoot, 'metadata.json'), 'utf8')
+      ) as { primaryAssistantAgentId?: unknown };
+      if (
+        typeof metadata.primaryAssistantAgentId === 'string' &&
+        metadata.primaryAssistantAgentId.trim().length > 0
+      ) {
+        return toManagedAgentId(metadata.primaryAssistantAgentId);
+      }
+    } catch {
+      // Ignore missing metadata and fall back to exported agents list.
+    }
+
+    try {
+      const agents = JSON.parse(
+        await fs.readFile(path.join(defaultsRoot, 'agents/user-agents.json'), 'utf8')
+      ) as Array<{ id?: unknown }>;
+      const firstAgent = Array.isArray(agents)
+        ? agents.find(agent => typeof agent?.id === 'string' && agent.id.trim().length > 0)
+        : null;
+      if (typeof firstAgent?.id === 'string' && firstAgent.id.trim().length > 0) {
+        return toManagedAgentId(firstAgent.id);
+      }
+    } catch {
+      return null;
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️ [RemoteAccessSec] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
+      error
+    );
+  }
+
+  return null;
+}
+
+async function resolveWorkspaceAgentFromApiKey(
+  apiKey: string,
+  expectedWorkspaceId: string | null
+): Promise<{ agentId: string; workspaceId: string; aglitAccess: unknown } | null> {
+  const trimmedApiKey = apiKey.trim();
+  if (!trimmedApiKey) {
+    return null;
+  }
+
+  try {
+    const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const aglitAccess = await resolveAglitReferenceAccessByApiKey(
+      trimmedApiKey,
+      apiKeyService,
+      storageManager,
+      {
+        expectedReferenceId: expectedWorkspaceId ?? undefined,
+      }
+    );
+    const workspaceId =
+      typeof aglitAccess?.workspaceId === 'string' ? aglitAccess.workspaceId.trim() : '';
+    if (!workspaceId) {
+      return null;
+    }
+
+    const agentId = await resolveWorkspaceReferenceAgentId(workspaceId);
+    if (!agentId) {
+      return null;
+    }
+
+    return { agentId, workspaceId, aglitAccess };
+  } catch (error) {
+    console.warn('⚠️ [RemoteAccessSec] Failed to resolve workspace agent from API key:', error);
+    return null;
+  }
+}
+
 function isDemoHost(req: SubdomainRequest): boolean {
   const hostCandidates = [
     normalizeHeaderValue(req.headers?.['x-aglit-original-host']),
@@ -292,92 +448,11 @@ async function resolveDemoFallbackAgentId(req: RemoteAccessRequest): Promise<str
     return null;
   }
 
-  const referenceId = extractOptionalQueryString(req.query?.aglitReferenceId);
-  if (referenceId) {
-    try {
-      const storageManager = container.resolve<FileStorageManager>('StorageManager');
-      const record = await storageManager.get<{
-        id?: unknown;
-        enabled?: unknown;
-        primaryAssistantAgentId?: unknown;
-        importPrefix?: unknown;
-        defaultsRoot?: unknown;
-        sourcePath?: unknown;
-      }>(PACKAGE_TRACKING_DATABASE, `${PACKAGE_REFERENCE_KEY_PREFIX}${referenceId}`);
-      const resolvedAgentId = await (async () => {
-        if (!record || record.enabled === false) {
-          return null;
-        }
-
-        const importPrefix =
-          typeof record.importPrefix === 'string' && record.importPrefix.trim().length > 0
-            ? record.importPrefix.trim()
-            : '';
-        const toManagedAgentId = (candidate: string): string => {
-          const normalized = normalizeAgentId(candidate);
-          if (!importPrefix || normalized.startsWith(importPrefix)) {
-            return normalized;
-          }
-          return `${importPrefix}${normalized}`;
-        };
-
-        if (
-          typeof record.primaryAssistantAgentId === 'string' &&
-          record.primaryAssistantAgentId.trim().length > 0
-        ) {
-          return toManagedAgentId(record.primaryAssistantAgentId);
-        }
-
-        const defaultsRoot =
-          typeof record.defaultsRoot === 'string' && record.defaultsRoot.trim().length > 0
-            ? record.defaultsRoot.trim()
-            : typeof record.sourcePath === 'string' && record.sourcePath.trim().length > 0
-              ? path.join(record.sourcePath.trim(), 'dist/defaults')
-              : null;
-
-        if (!defaultsRoot) {
-          return null;
-        }
-
-        try {
-          const metadata = JSON.parse(
-            await fs.readFile(path.join(defaultsRoot, 'metadata.json'), 'utf8')
-          ) as { primaryAssistantAgentId?: unknown };
-          if (
-            typeof metadata.primaryAssistantAgentId === 'string' &&
-            metadata.primaryAssistantAgentId.trim().length > 0
-          ) {
-            return toManagedAgentId(metadata.primaryAssistantAgentId);
-          }
-        } catch {
-          // Ignore missing metadata and fall back to the exported agents list.
-        }
-
-        try {
-          const agents = JSON.parse(
-            await fs.readFile(path.join(defaultsRoot, 'agents/user-agents.json'), 'utf8')
-          ) as Array<{ id?: unknown }>;
-          const firstAgent = Array.isArray(agents)
-            ? agents.find(agent => typeof agent?.id === 'string' && agent.id.trim().length > 0)
-            : null;
-          if (typeof firstAgent?.id === 'string' && firstAgent.id.trim().length > 0) {
-            return toManagedAgentId(firstAgent.id);
-          }
-        } catch {
-          return null;
-        }
-
-        return null;
-      })();
-
-      if (resolvedAgentId) {
-        return resolvedAgentId;
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [RemoteAccessSec] Failed to resolve primary assistant for aglit reference ${referenceId}:`,
-        error
-      );
+  const workspaceId = extractRequestedWorkspaceId(req);
+  if (workspaceId) {
+    const resolvedAgentId = await resolveWorkspaceReferenceAgentId(workspaceId);
+    if (resolvedAgentId) {
+      return resolvedAgentId;
     }
     return DEMO_AGENT_ID;
   }
@@ -530,7 +605,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let agentId: string | null = null;
       let usedDemoAgentFallback = false;
 
-      const requestedReferenceId = extractOptionalQueryString(req.query?.aglitReferenceId);
+      let requestedReferenceId = extractRequestedWorkspaceId(req);
       const queryAgentIdRaw = req.query?.agentId;
       const explicitQueryAgentId =
         typeof queryAgentIdRaw === 'string' && queryAgentIdRaw.trim().length > 0
@@ -540,7 +615,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         typeof req.params?.agentId === 'string' && req.params.agentId.trim().length > 0
           ? req.params.agentId.trim()
           : null;
-      const hasExplicitAgentHint = Boolean(explicitQueryAgentId || explicitParamAgentId);
 
       if (mode === 'user-chat') {
         // User chat: First try query param or route param (for Anywhere Access via Cloudflare worker)
@@ -605,10 +679,48 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
           );
         } else {
+          const apiKeyForWorkspaceResolution = normalizeHeaderValue(req.headers?.['x-api-key']);
+          if (apiKeyForWorkspaceResolution) {
+            const resolvedFromApiKey = await resolveWorkspaceAgentFromApiKey(
+              apiKeyForWorkspaceResolution,
+              requestedReferenceId
+            );
+            if (resolvedFromApiKey) {
+              agentId = resolvedFromApiKey.agentId;
+              requestedReferenceId = resolvedFromApiKey.workspaceId;
+              (req as any).aglitAccess = resolvedFromApiKey.aglitAccess;
+              if ((req.query as Record<string, unknown> | undefined) && !req.query?.workspaceId) {
+                (req.query as Record<string, unknown>).workspaceId = resolvedFromApiKey.workspaceId;
+              }
+              if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+                (req.query as Record<string, unknown>).agentId = resolvedFromApiKey.agentId;
+              }
+              console.log(
+                `✅ [RemoteAccessSec] [${requestId}] Resolved agent from API key scope: ${resolvedFromApiKey.agentId}`
+              );
+            }
+          }
+
+          if (agentId) {
+            // Resolved from API key scope.
+          } else {
           // Fall back to subdomain resolution
           try {
             agentId = await getResolvedAgentId(req);
           } catch (resolveError) {
+            if (!agentId && requestedReferenceId) {
+              const workspaceAgentId =
+                await resolveWorkspaceReferenceAgentId(requestedReferenceId);
+              if (workspaceAgentId) {
+                agentId = workspaceAgentId;
+                if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+                  (req.query as Record<string, unknown>).agentId = workspaceAgentId;
+                }
+                console.log(
+                  `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId: ${workspaceAgentId}`
+                );
+              }
+            }
             if (mode === 'remote-chat') {
               const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
               if (demoFallbackAgentId) {
@@ -634,25 +746,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               });
             }
           }
-        }
-      }
-
-      // For aglitReferenceId demo links, prefer demo fallback routing on demo hosts/localhost
-      // unless an explicit agentId was provided. This avoids accidental routing to an
-      // unpublished/non-public agent when local subdomain resolution picks a stale mapping.
-      if (mode === 'remote-chat' && requestedReferenceId && !hasExplicitAgentHint) {
-        const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
-        if (demoFallbackAgentId) {
-          if (!agentId || agentId !== demoFallbackAgentId) {
-            agentId = demoFallbackAgentId;
           }
-          usedDemoAgentFallback = true;
-          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-            (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
-          }
-          console.log(
-            `✅ [RemoteAccessSec] [${requestId}] Using demo aglitReference fallback agentId: ${demoFallbackAgentId}`
-          );
         }
       }
 
@@ -697,6 +791,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       } else if (requiredType === 'public-chat' || requiredType === 'user-chat') {
         const hasPublicChat = agent?.remotePublicChatEnabled === true;
         const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
+        const allowWorkspaceScopedPublicChatBypass =
+          requiredType === 'public-chat' && Boolean(requestedReferenceId);
         let hasUserChat = false;
 
         // For user-chat, check the system-level enableAnywhereAccess setting
@@ -731,7 +827,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         let code = 'REMOTE_CHAT_DISABLED';
 
         if (requiredType === 'public-chat') {
-          isAuthorized = hasPublicChat || allowDemoPublicChatBypass;
+          isAuthorized =
+            hasPublicChat || allowDemoPublicChatBypass || allowWorkspaceScopedPublicChatBypass;
           message = 'Remote public chat access is not enabled for this agent';
           code = 'REMOTE_PUBLIC_CHAT_DISABLED';
         } else if (requiredType === 'user-chat') {
@@ -744,7 +841,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
         if (!isAuthorized) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, demoFallback=${allowDemoPublicChatBypass}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
+            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, demoFallback=${allowDemoPublicChatBypass}, workspaceScopedFallback=${allowWorkspaceScopedPublicChatBypass}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
           );
           return res.status(403).json({
             error: 'Forbidden',
@@ -757,178 +854,190 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       const remoteUserEmail = extractRemoteUserEmail(req);
 
       if (remoteUserEmail) {
-        if (!allowRemoteUser) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote user access not permitted for this endpoint (agent: ${agentId})`
-          );
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Remote user access is not permitted for this endpoint',
-            code: 'REMOTE_USER_NOT_ALLOWED',
-          });
-        }
-
-        // Prefer bearer/OAuth token if present; otherwise require a valid remote session token
-        // Fall back to remote session token if OAuth token is expired
         const token = extractRemoteUserToken(req);
         const remoteSessionToken =
           (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
           ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
+        const sigInfo = getSignatureInfo(req);
+        const hasRemoteUserAuthArtifacts = Boolean(
+          token ||
+            remoteSessionToken ||
+            (sigInfo.nonce && sigInfo.signature && sigInfo.source === 'header') ||
+            (sigInfo.nonce && sigInfo.signature && sigInfo.timestamp && sigInfo.source === 'query')
+        );
 
-        let authenticatedViaOAuth = false;
-        let authenticatedViaDevice = false;
-
-        // Trust Cloudflare Worker's OAuth validation when headers are present
-        // The worker already validated the OAuth token with Google, so we don't need to re-validate
-        const cloudflareEmail =
-          (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-          (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-        const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
-        if (
-          cloudflareEmail &&
-          (authMode === 'oauth' || authMode === 'oauth-token') &&
-          cloudflareEmail === remoteUserEmail
-        ) {
-          // Worker already validated OAuth - trust it
-          req.remoteUser = {
-            email: cloudflareEmail,
-            id:
-              (req.headers['x-aglit-user-id'] as string | undefined) ||
-              `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
-          };
-          authenticatedViaOAuth = true;
+        if (!allowRemoteUser) {
+          if (hasRemoteUserAuthArtifacts) {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Remote user access not permitted for this endpoint (agent: ${agentId})`
+            );
+            return res.status(403).json({
+              error: 'Forbidden',
+              message: 'Remote user access is not permitted for this endpoint',
+              code: 'REMOTE_USER_NOT_ALLOWED',
+            });
+          }
           console.log(
-            `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
+            `ℹ️ [RemoteAccessSec] [${requestId}] Ignoring passive remote user email header for non-user endpoint`
           );
-        } else if (token) {
-          const verifiedUser = await verifyGoogleAccessToken(token);
-          if (!verifiedUser) {
-            // OAuth token is invalid/expired - fall back to remote session token if available
-            if (remoteSessionToken) {
-              console.log(
-                `🔄 [RemoteAccessSec] [${requestId}] OAuth token expired, falling back to remote session token for agent: ${agentId}`
-              );
-              // Fall through to remote session token validation
-            } else {
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token and no remote session for agent: ${agentId}`
-              );
-              return res.status(401).json({
-                error: 'Unauthorized',
-                message: 'Invalid or expired Google OAuth token',
-                code: 'REMOTE_USER_TOKEN_INVALID',
-              });
-            }
-          } else {
-            if (verifiedUser.email !== remoteUserEmail) {
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
-              );
-              return res.status(403).json({
-                error: 'Forbidden',
-                message: 'Authenticated token does not match requested user',
-                code: 'REMOTE_USER_EMAIL_MISMATCH',
-              });
-            }
+        } else {
+          // Prefer bearer/OAuth token if present; otherwise require a valid remote session token
+          // Fall back to remote session token if OAuth token is expired
 
+          let authenticatedViaOAuth = false;
+          let authenticatedViaDevice = false;
+
+          // Trust Cloudflare Worker's OAuth validation when headers are present
+          // The worker already validated the OAuth token with Google, so we don't need to re-validate
+          const cloudflareEmail =
+            (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+            (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+          const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+          if (
+            cloudflareEmail &&
+            (authMode === 'oauth' || authMode === 'oauth-token') &&
+            cloudflareEmail === remoteUserEmail
+          ) {
+            // Worker already validated OAuth - trust it
             req.remoteUser = {
-              email: verifiedUser.email,
-              id: verifiedUser.id,
+              email: cloudflareEmail,
+              id:
+                (req.headers['x-aglit-user-id'] as string | undefined) ||
+                `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
             };
             authenticatedViaOAuth = true;
-
-            // Remove sensitive token header before downstream handlers
-            const mutableHeaders = req.headers as Record<string, unknown>;
-            delete mutableHeaders['x-aglit-user-token'];
-          }
-        }
-
-        if (!authenticatedViaOAuth && !remoteSessionToken) {
-          const remoteSessionService = container.resolve(RemoteSessionService);
-          const userAgent = normalizeHeaderValue(req.headers?.['user-agent']) ?? undefined;
-          const ipAddress = req.ip;
-          const sigInfo = getSignatureInfo(req);
-
-          if (!sigInfo.signature || !sigInfo.nonce || !sigInfo.source) {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Device session requires signed request (agent: ${agentId})`
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
             );
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'Signed request required for device session',
-              code: 'REMOTE_USER_SIGNATURE_REQUIRED',
-            });
+          } else if (token) {
+            const verifiedUser = await verifyGoogleAccessToken(token);
+            if (!verifiedUser) {
+              // OAuth token is invalid/expired - fall back to remote session token if available
+              if (remoteSessionToken) {
+                console.log(
+                  `🔄 [RemoteAccessSec] [${requestId}] OAuth token expired, falling back to remote session token for agent: ${agentId}`
+                );
+                // Fall through to remote session token validation
+              } else {
+                console.warn(
+                  `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token and no remote session for agent: ${agentId}`
+                );
+                return res.status(401).json({
+                  error: 'Unauthorized',
+                  message: 'Invalid or expired Google OAuth token',
+                  code: 'REMOTE_USER_TOKEN_INVALID',
+                });
+              }
+            } else {
+              if (verifiedUser.email !== remoteUserEmail) {
+                console.warn(
+                  `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
+                );
+                return res.status(403).json({
+                  error: 'Forbidden',
+                  message: 'Authenticated token does not match requested user',
+                  code: 'REMOTE_USER_EMAIL_MISMATCH',
+                });
+              }
+
+              req.remoteUser = {
+                email: verifiedUser.email,
+                id: verifiedUser.id,
+              };
+              authenticatedViaOAuth = true;
+
+              // Remove sensitive token header before downstream handlers
+              const mutableHeaders = req.headers as Record<string, unknown>;
+              delete mutableHeaders['x-aglit-user-token'];
+            }
           }
 
-          let signatureMatch;
-          if (sigInfo.source === 'header') {
-            signatureMatch = await remoteSessionService.findSessionBySignature({
-              userEmail: remoteUserEmail,
-              nonce: sigInfo.nonce,
-              signature: sigInfo.signature,
-              source: 'header',
-              body: req.body ?? {},
-              userAgent,
-              ipAddress,
-            });
-          } else {
-            if (!sigInfo.timestamp) {
+          if (!authenticatedViaOAuth && !remoteSessionToken) {
+            const remoteSessionService = container.resolve(RemoteSessionService);
+            const userAgent = normalizeHeaderValue(req.headers?.['user-agent']) ?? undefined;
+            const ipAddress = req.ip;
+
+            if (!sigInfo.signature || !sigInfo.nonce || !sigInfo.source) {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Device session requires signed request (agent: ${agentId})`
+              );
               return res.status(401).json({
                 error: 'Unauthorized',
-                message: 'Signed request missing timestamp',
+                message: 'Signed request required for device session',
+                code: 'REMOTE_USER_SIGNATURE_REQUIRED',
+              });
+            }
+
+            let signatureMatch;
+            if (sigInfo.source === 'header') {
+              signatureMatch = await remoteSessionService.findSessionBySignature({
+                userEmail: remoteUserEmail,
+                nonce: sigInfo.nonce,
+                signature: sigInfo.signature,
+                source: 'header',
+                body: req.body ?? {},
+                userAgent,
+                ipAddress,
+              });
+            } else {
+              if (!sigInfo.timestamp) {
+                return res.status(401).json({
+                  error: 'Unauthorized',
+                  message: 'Signed request missing timestamp',
+                  code: 'REMOTE_USER_SIGNATURE_INVALID',
+                });
+              }
+              const originalPath = req.originalUrl.split('?')[0];
+              signatureMatch = await remoteSessionService.findSessionBySignature({
+                userEmail: remoteUserEmail,
+                nonce: sigInfo.nonce,
+                signature: sigInfo.signature,
+                source: 'query',
+                path: originalPath,
+                timestamp: sigInfo.timestamp,
+                userAgent,
+                ipAddress,
+              });
+            }
+
+            console.log(`🔐 [RemoteAccessSec] [${requestId}] Device signature auth`, {
+              agentId,
+              userEmail: remoteUserEmail,
+              source: sigInfo.source,
+              path: sigInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path,
+              matched: Boolean(signatureMatch.session),
+              reason: signatureMatch.reason ?? null,
+            });
+
+            if (!signatureMatch.session) {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid device signature (agent: ${agentId}, reason=${signatureMatch.reason})`
+              );
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Invalid request signature for device session',
                 code: 'REMOTE_USER_SIGNATURE_INVALID',
               });
             }
-            const originalPath = req.originalUrl.split('?')[0];
-            signatureMatch = await remoteSessionService.findSessionBySignature({
-              userEmail: remoteUserEmail,
-              nonce: sigInfo.nonce,
-              signature: sigInfo.signature,
-              source: 'query',
-              path: originalPath,
-              timestamp: sigInfo.timestamp,
-              userAgent,
-              ipAddress,
-            });
+
+            authenticatedViaDevice = true;
+            req.remoteUser = { email: remoteUserEmail };
+            req.remoteSession = signatureMatch.session;
           }
 
-          console.log(`🔐 [RemoteAccessSec] [${requestId}] Device signature auth`, {
-            agentId,
-            userEmail: remoteUserEmail,
-            source: sigInfo.source,
-            path: sigInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path,
-            matched: Boolean(signatureMatch.session),
-            reason: signatureMatch.reason ?? null,
-          });
-
-          if (!signatureMatch.session) {
+          if (!authenticatedViaOAuth && remoteSessionToken) {
+            // Allow established remote session (issued by desktop) without Google verification
+            req.remoteUser = { email: remoteUserEmail };
+          } else if (!authenticatedViaOAuth && !remoteSessionToken && !authenticatedViaDevice) {
             console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Invalid device signature (agent: ${agentId}, reason=${signatureMatch.reason})`
+              `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`
             );
             return res.status(401).json({
               error: 'Unauthorized',
-              message: 'Invalid request signature for device session',
-              code: 'REMOTE_USER_SIGNATURE_INVALID',
+              message: 'Remote user authentication is required for this endpoint',
+              code: 'REMOTE_USER_REQUIRED',
             });
           }
-
-          authenticatedViaDevice = true;
-          req.remoteUser = { email: remoteUserEmail };
-          req.remoteSession = signatureMatch.session;
-        }
-
-        if (!authenticatedViaOAuth && remoteSessionToken) {
-          // Allow established remote session (issued by desktop) without Google verification
-          req.remoteUser = { email: remoteUserEmail };
-        } else if (!authenticatedViaOAuth && !remoteSessionToken && !authenticatedViaDevice) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`
-          );
-          return res.status(401).json({
-            error: 'Unauthorized',
-            message: 'Remote user authentication is required for this endpoint',
-            code: 'REMOTE_USER_REQUIRED',
-          });
         }
       } else if (requireRemoteUser) {
         console.warn(

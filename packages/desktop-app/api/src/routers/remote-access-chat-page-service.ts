@@ -305,7 +305,7 @@ export async function loadChatResources(agentId: string): Promise<ChatResources>
   return { chatConfig, fullAgentConfig: agentWithDefaults };
 }
 
-export type RemoteChatScope = 'public' | 'user';
+export type RemoteChatScope = 'public' | 'user' | 'workspace';
 
 export interface RenderChatPageOptions {
   agentId: string;
@@ -323,8 +323,8 @@ const loadRemoteChatIndexHtml = async (
   fallbackErrorMessage: string
 ): Promise<string> => {
   const distIndexPath = resolveDesktopIndexHtmlPath();
-  const viteOrigin = `http://localhost:${VITE_DEV_PORT}`;
-  const absolutizeViteDevPaths = (markup: string): string => {
+  const viteOrigins = [`http://localhost:${VITE_DEV_PORT}`];
+  const absolutizeViteDevPaths = (markup: string, viteOrigin: string): string => {
     const prefixPatterns = [
       '/@vite/',
       '/@vite-plugin-checker-runtime',
@@ -347,35 +347,35 @@ const loadRemoteChatIndexHtml = async (
       (_match, prefix: string, filename: string, suffix: string) =>
         `${prefix}${viteOrigin}/${filename}${suffix}`
     );
+    // Normalize absolute Vite dev URLs that may be emitted with 127.0.0.1 so CSP
+    // allows module/HMR scripts under the localhost allow-list.
+    const absoluteViteOriginPattern = new RegExp(
+      `https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):${VITE_DEV_PORT}`,
+      'gi'
+    );
+    output = output.replace(absoluteViteOriginPattern, viteOrigin);
     return output;
   };
 
   if (process.env.NODE_ENV !== 'production') {
-    try {
-      const response = await fetch(`${viteOrigin}/`);
-      if (response.ok) {
-        const viteHtml = await response.text();
-        const referencesUnproxiedViteModules =
-          viteHtml.includes('/@vite/client') ||
-          viteHtml.includes('/@react-refresh') ||
-          /\/src\/main\.[jt]sx?(?:[?"][^"']*)?/.test(viteHtml);
-
-        if (!referencesUnproxiedViteModules) {
-          console.log(`🧭 [${contextLabel}] Using Vite dev HTML from ${viteOrigin}/`);
-          return viteHtml;
+    for (const viteOrigin of viteOrigins) {
+      try {
+        const response = await fetch(`${viteOrigin}/`, { cache: 'no-store' });
+        if (!response.ok) {
+          console.warn(
+            `⚠️ [${contextLabel}] Failed to fetch Vite dev HTML from ${viteOrigin}: ${response.status} ${response.statusText}`
+          );
+          continue;
         }
 
-        console.warn(
-          `⚠️ [${contextLabel}] Vite dev HTML contains module paths (/src, /@vite, /@react-refresh); rewriting to absolute Vite origin for remote chat dev mode.`
-        );
-        return absolutizeViteDevPaths(viteHtml);
-      } else {
-        console.warn(
-          `⚠️ [${contextLabel}] Failed to fetch Vite dev HTML: ${response.status} ${response.statusText}`
-        );
+        const viteHtml = await response.text();
+        console.log(`🧭 [${contextLabel}] Using Vite dev HTML from ${viteOrigin}/`);
+        // Always rewrite root-relative module paths to the Vite origin so remote pages
+        // load modules from the live dev server and receive HMR updates.
+        return absolutizeViteDevPaths(viteHtml, viteOrigin);
+      } catch (error) {
+        console.warn(`⚠️ [${contextLabel}] Failed to reach Vite dev server at ${viteOrigin}:`, error);
       }
-    } catch (error) {
-      console.warn(`⚠️ [${contextLabel}] Failed to reach Vite dev server:`, error);
     }
   }
 
@@ -409,8 +409,14 @@ export async function renderChatPage({
     ''
   );
 
-  const basePath = scope === 'user' ? '/remote-access/user' : '/remote-access/public';
+  const basePath =
+    scope === 'user'
+      ? '/remote-access/user'
+      : scope === 'workspace'
+        ? '/remote-access/workspace'
+        : '/remote-access/public';
   const apiBasePath = `${basePath}/api`;
+  const chatMode = scope === 'user' ? 'user' : 'public';
 
   const bootstrapStyle = `
     <style id="remote-chat-bootstrap-style">
@@ -444,9 +450,12 @@ export async function renderChatPage({
   const serializedChatConfig = safeJsonForScript(sanitizeChatConfigForClient(_chatConfig));
   const serializedAgentId = safeJsonForScript(agentId);
   const serializedScope = safeJsonForScript(scope);
+  const serializedChatMode = safeJsonForScript(chatMode);
   const serializedBasePath = safeJsonForScript(basePath);
   const serializedApiBasePath = safeJsonForScript(apiBasePath);
   const serializedAglitAccess = safeJsonForScript(aglitAccess);
+  const disableCloudflareAnalytics =
+    process.env.NODE_ENV !== 'production' ? 'true' : 'false';
 
   // Bootstrap script MUST be injected into <head> BEFORE the React bundle loads
   // to set __CHAT_MODE__ before agentStore.ts module initialization runs.
@@ -455,23 +464,26 @@ export async function renderChatPage({
   const injectedHeadScript = `
     <link rel="icon" type="image/png" href="/favicon.png" />
     <script>
-      window.__CHAT_MODE__ = ${serializedScope};
+      window.__CHAT_MODE__ = ${serializedChatMode};
       window.__AGENT_ID__ = ${serializedAgentId};
       window.__REMOTE_CHAT_SCOPE__ = ${serializedScope};
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__REMOTE_CHAT_LOGO_PATH__ = '/logo.png';
       window.__AGLIT_ACCESS__ = ${serializedAglitAccess};
+      if (${disableCloudflareAnalytics}) {
+        window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = true;
+      }
       (function() {
         if (window.__CHAT_MODE__ !== 'public') {
           return;
         }
 
         const publicApiBasePath = ${serializedApiBasePath};
-        const referenceId = (function() {
+        const workspaceId = (function() {
           try {
             const params = new URLSearchParams(window.location.search);
-            const value = params.get('aglitReferenceId');
+            const value = params.get('workspaceId');
             return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
           } catch {
             return null;
@@ -480,7 +492,14 @@ export async function renderChatPage({
         const blockedHeaderNames = new Set([
           'authorization',
           'x-aglit-authorization',
+          'x-aglit-user-token',
           'x-aglit-user-email',
+          'x-cloudflare-oauth-email',
+          'cf-access-authenticated-user-email',
+          'x-aglit-auth-mode',
+          'x-aglit-user-id',
+          'x-aglit-remote-session',
+          'x-aglit-client-instance',
         ]);
 
         const normalizePath = function(pathname) {
@@ -508,7 +527,7 @@ export async function renderChatPage({
         };
 
         const withReferenceId = function(inputUrl) {
-          if (!referenceId) {
+          if (!workspaceId) {
             return inputUrl;
           }
           try {
@@ -525,8 +544,8 @@ export async function renderChatPage({
               return inputUrl;
             }
 
-            if (!target.searchParams.has('aglitReferenceId')) {
-              target.searchParams.set('aglitReferenceId', referenceId);
+            if (!target.searchParams.has('workspaceId')) {
+              target.searchParams.set('workspaceId', workspaceId);
             }
 
             if (
@@ -833,6 +852,8 @@ export async function render2FAPage({
   const serializedExternalPublicKey = externalPublicKey
     ? JSON.stringify(externalPublicKey).replace(/</g, '\\u003c')
     : 'null';
+  const disableCloudflareAnalytics =
+    process.env.NODE_ENV !== 'production' ? 'true' : 'false';
 
   // Bootstrap script for 2FA page - sets mode to 'two-factor' so main.tsx can route appropriately
   const injectedHeadScript = `
@@ -843,6 +864,9 @@ export async function render2FAPage({
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__2FA_EXTERNAL_PUBLIC_KEY__ = ${serializedExternalPublicKey};
+      if (${disableCloudflareAnalytics}) {
+        window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = true;
+      }
       (function() {
         try {
           const origin =

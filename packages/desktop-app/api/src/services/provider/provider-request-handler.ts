@@ -2686,7 +2686,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             providerSource?: string;
             project?: string;
             workingDirectory?: string;
-            aglitReferenceId?: string;
+            workspaceId?: string;
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
@@ -2713,10 +2713,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
           }
           if (
-            typeof parsed.aglitReferenceId === 'string' &&
-            parsed.aglitReferenceId.trim().length > 0
+            typeof parsed.workspaceId === 'string' &&
+            parsed.workspaceId.trim().length > 0
           ) {
-            sessionAglitReferenceId = parsed.aglitReferenceId.trim();
+            sessionAglitReferenceId = parsed.workspaceId.trim();
           }
         } catch {
           // Ignore parse errors - will use agent/system defaults

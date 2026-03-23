@@ -1778,8 +1778,8 @@ const assertCanAdminAglitScope = async (
 const buildAglitReferenceKey = (
   scopeType: AglitReferenceScopeType,
   scopeId: string,
-  referenceId: string
-): string => `${AGLIT_REFERENCE_PREFIX}${scopeType}:${scopeId}:${referenceId}`;
+  workspaceId: string
+): string => `${AGLIT_REFERENCE_PREFIX}${scopeType}:${scopeId}:${workspaceId}`;
 
 const buildAglitReferenceScopePrefix = (
   scopeType: AglitReferenceScopeType,
@@ -1789,19 +1789,19 @@ const buildAglitReferenceScopePrefix = (
 const buildAglitArtifactKey = (
   scopeType: AglitReferenceScopeType,
   scopeId: string,
-  referenceId: string,
+  workspaceId: string,
   checksum: string
 ): string =>
-  `${AGLIT_ARTIFACT_PREFIX}${scopeType}/${encodeURIComponent(scopeId)}/${encodeURIComponent(referenceId)}/${checksum}.zip`;
+  `${AGLIT_ARTIFACT_PREFIX}${scopeType}/${encodeURIComponent(scopeId)}/${encodeURIComponent(workspaceId)}/${checksum}.zip`;
 
 const buildAglitArtifactDownloadUrl = (
   requestUrl: string,
-  referenceId: string,
+  workspaceId: string,
   scopeType: AglitReferenceScopeType,
   scopeId: string
 ): string => {
   const url = new URL(requestUrl);
-  url.pathname = `/api/users/me/aglits/references/${encodeURIComponent(referenceId)}/artifact`;
+  url.pathname = `/api/users/me/aglits/references/${encodeURIComponent(workspaceId)}/artifact`;
   url.search = '';
   url.searchParams.set('scopeType', scopeType);
   url.searchParams.set('scopeId', scopeId);
@@ -8989,18 +8989,18 @@ app.post('/me/aglits/references', requireAuth, async c => {
     const slug =
       typeof body.slug === 'string' && body.slug.trim().length > 0 ? body.slug.trim() : undefined;
     const stableSeed = `${scopeTypeRaw}:${scopeId}:${slug || ''}:${sourceTypeRaw}:${source}`;
-    const referenceId =
+    const workspaceId =
       typeof body.id === 'string' && body.id.trim().length > 0
         ? body.id.trim()
         : await createAglitReferenceId(stableSeed);
 
-    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
     const existing = existingRaw ? (JSON.parse(existingRaw) as AglitScopedReference) : null;
     const nowIso = new Date().toISOString();
 
     const baseRecord: AglitScopedReference = {
-      id: referenceId,
+      id: workspaceId,
       scopeType: scopeTypeRaw,
       scopeId,
       sourceType: sourceTypeRaw,
@@ -9077,10 +9077,10 @@ app.post('/me/aglits/references', requireAuth, async c => {
 });
 
 /**
- * PUT /me/aglits/references/:referenceId
+ * PUT /me/aglits/references/:workspaceId
  * Update metadata for a scoped aglit reference.
  */
-app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
+app.put('/me/aglits/references/:workspaceId', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userId = authenticatedUser?.id;
@@ -9089,9 +9089,9 @@ app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
 
-    const referenceId = (c.req.param('referenceId') || '').trim();
-    if (!referenceId) {
-      return c.json({ success: false, error: 'referenceId is required' }, 400);
+    const workspaceId = (c.req.param('workspaceId') || '').trim();
+    if (!workspaceId) {
+      return c.json({ success: false, error: 'workspaceId is required' }, 400);
     }
 
     const body = await c.req.json<{
@@ -9127,7 +9127,7 @@ app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
       }
     }
 
-    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
     if (!existingRaw) {
       return c.json({ success: false, error: 'Reference not found' }, 404);
@@ -9222,10 +9222,10 @@ app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
 });
 
 /**
- * POST /me/aglits/references/:referenceId/refresh
+ * POST /me/aglits/references/:workspaceId/refresh
  * Update latest version/checksum/index status for an existing scoped reference.
  */
-app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
+app.post('/me/aglits/references/:workspaceId/refresh', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userId = authenticatedUser?.id;
@@ -9234,9 +9234,9 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
 
-    const referenceId = (c.req.param('referenceId') || '').trim();
-    if (!referenceId) {
-      return c.json({ success: false, error: 'referenceId is required' }, 400);
+    const workspaceId = (c.req.param('workspaceId') || '').trim();
+    if (!workspaceId) {
+      return c.json({ success: false, error: 'workspaceId is required' }, 400);
     }
 
     const body = await c.req.json<{
@@ -9284,7 +9284,7 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
       }
     }
 
-    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
     if (!existingRaw) {
       return c.json({ success: false, error: 'Reference not found' }, 404);
@@ -9371,10 +9371,10 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
 });
 
 /**
- * PUT /me/aglits/references/:referenceId/artifact?scopeType=...&scopeId=...
+ * PUT /me/aglits/references/:workspaceId/artifact?scopeType=...&scopeId=...
  * Upload or replace the hosted ZIP artifact for a scoped aglit reference.
  */
-app.put('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
+app.put('/me/aglits/references/:workspaceId/artifact', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userService = c.get('userService') as UserInformationService;
@@ -9394,12 +9394,12 @@ app.put('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
       );
     }
 
-    const referenceId = (c.req.param('referenceId') || '').trim();
+    const workspaceId = (c.req.param('workspaceId') || '').trim();
     const scopeTypeRaw = (c.req.query('scopeType') || '').trim();
     const scopeId = (c.req.query('scopeId') || '').trim();
-    if (!referenceId || !isScopeType(scopeTypeRaw) || !scopeId) {
+    if (!workspaceId || !isScopeType(scopeTypeRaw) || !scopeId) {
       return c.json(
-        { success: false, error: 'referenceId, scopeType, and scopeId are required' },
+        { success: false, error: 'workspaceId, scopeType, and scopeId are required' },
         400
       );
     }
@@ -9450,15 +9450,15 @@ app.put('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
     const checksumHeader =
       typeof publishMetadata.checksum === 'string' ? publishMetadata.checksum.trim() : '';
     const checksum = checksumHeader || (await sha256Hex(artifactArrayBuffer));
-    const artifactKey = buildAglitArtifactKey(scopeTypeRaw, scopeId, referenceId, checksum);
+    const artifactKey = buildAglitArtifactKey(scopeTypeRaw, scopeId, workspaceId, checksum);
     const artifactUrl = buildAglitArtifactDownloadUrl(
       c.req.url,
-      referenceId,
+      workspaceId,
       scopeTypeRaw,
       scopeId
     );
     const nowIso = new Date().toISOString();
-    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
     const existing = existingRaw ? (JSON.parse(existingRaw) as AglitScopedReference) : null;
 
@@ -9468,7 +9468,7 @@ app.put('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
         contentDisposition: `attachment; filename="${(typeof publishMetadata.slug === 'string' &&
         publishMetadata.slug.trim().length > 0
           ? publishMetadata.slug.trim()
-          : referenceId
+          : workspaceId
         ).replace(/"/g, '')}.zip"`,
       },
     });
@@ -9477,7 +9477,7 @@ app.put('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
     }
 
     const baseRecord: AglitScopedReference = {
-      id: referenceId,
+      id: workspaceId,
       scopeType: scopeTypeRaw,
       scopeId,
       sourceType: 'zip_url',
@@ -9556,22 +9556,22 @@ app.put('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
 });
 
 /**
- * GET /me/aglits/references/:referenceId/artifact?scopeType=...&scopeId=...
+ * GET /me/aglits/references/:workspaceId/artifact?scopeType=...&scopeId=...
  * Download the hosted ZIP artifact for a scoped aglit reference.
  */
-app.get('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
+app.get('/me/aglits/references/:workspaceId/artifact', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.email) {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
 
-    const referenceId = (c.req.param('referenceId') || '').trim();
+    const workspaceId = (c.req.param('workspaceId') || '').trim();
     const scopeTypeRaw = (c.req.query('scopeType') || '').trim();
     const scopeId = (c.req.query('scopeId') || '').trim();
-    if (!referenceId || !isScopeType(scopeTypeRaw) || !scopeId) {
+    if (!workspaceId || !isScopeType(scopeTypeRaw) || !scopeId) {
       return c.json(
-        { success: false, error: 'referenceId, scopeType, and scopeId are required' },
+        { success: false, error: 'workspaceId, scopeType, and scopeId are required' },
         400
       );
     }
@@ -9589,7 +9589,7 @@ app.get('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
       );
     }
 
-    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
     if (!existingRaw) {
       return c.json({ success: false, error: 'Reference not found' }, 404);
@@ -9605,7 +9605,7 @@ app.get('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
       return c.json({ success: false, error: 'Hosted artifact not found.' }, 404);
     }
 
-    const filename = `${(existing.slug || referenceId).replace(/[^a-zA-Z0-9._-]+/g, '_')}.zip`;
+    const filename = `${(existing.slug || workspaceId).replace(/[^a-zA-Z0-9._-]+/g, '_')}.zip`;
     const headers = new Headers();
     headers.set('Content-Type', object.httpMetadata?.contentType || 'application/zip');
     headers.set('Content-Length', String(object.size));
@@ -9632,25 +9632,25 @@ app.get('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
 });
 
 /**
- * GET /me/aglits/references/:referenceId/history?scopeType=...&scopeId=...
+ * GET /me/aglits/references/:workspaceId/history?scopeType=...&scopeId=...
  * Returns the audit history for a scoped aglit reference.
  */
-app.get('/me/aglits/references/:referenceId/history', requireAuth, async c => {
+app.get('/me/aglits/references/:workspaceId/history', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.email) {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
 
-    const referenceId = (c.req.param('referenceId') || '').trim();
+    const workspaceId = (c.req.param('workspaceId') || '').trim();
     const scopeTypeRaw = (c.req.query('scopeType') || '').trim();
     const scopeId = (c.req.query('scopeId') || '').trim();
 
-    if (!referenceId || !isScopeType(scopeTypeRaw) || !scopeId) {
+    if (!workspaceId || !isScopeType(scopeTypeRaw) || !scopeId) {
       return c.json(
         {
           success: false,
-          error: 'referenceId, scopeType, and scopeId are required',
+          error: 'workspaceId, scopeType, and scopeId are required',
         },
         400
       );
@@ -9679,7 +9679,7 @@ app.get('/me/aglits/references/:referenceId/history', requireAuth, async c => {
       );
     }
 
-    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
     if (!existingRaw) {
       return c.json({ success: false, error: 'Reference not found' }, 404);
@@ -9689,7 +9689,7 @@ app.get('/me/aglits/references/:referenceId/history', requireAuth, async c => {
     const history = Array.isArray(existing.auditLog) ? existing.auditLog : [];
     return c.json({
       success: true,
-      referenceId,
+      workspaceId,
       history,
     });
   } catch (error) {
@@ -9704,22 +9704,22 @@ app.get('/me/aglits/references/:referenceId/history', requireAuth, async c => {
 });
 
 /**
- * DELETE /me/aglits/references/:referenceId?scopeType=...&scopeId=...
+ * DELETE /me/aglits/references/:workspaceId?scopeType=...&scopeId=...
  */
-app.delete('/me/aglits/references/:referenceId', requireAuth, async c => {
+app.delete('/me/aglits/references/:workspaceId', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.email) {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
 
-    const referenceId = (c.req.param('referenceId') || '').trim();
+    const workspaceId = (c.req.param('workspaceId') || '').trim();
     const scopeTypeRaw = (c.req.query('scopeType') || '').trim();
     const scopeId = (c.req.query('scopeId') || '').trim();
 
-    if (!referenceId || !isScopeType(scopeTypeRaw) || !scopeId) {
+    if (!workspaceId || !isScopeType(scopeTypeRaw) || !scopeId) {
       return c.json(
-        { success: false, error: 'referenceId, scopeType, and scopeId are required' },
+        { success: false, error: 'workspaceId, scopeType, and scopeId are required' },
         400
       );
     }
@@ -9737,7 +9737,7 @@ app.delete('/me/aglits/references/:referenceId', requireAuth, async c => {
       }
     }
 
-    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
     if (!existingRaw) {
       return c.json({ success: false, error: 'Reference not found' }, 404);
@@ -9767,7 +9767,7 @@ app.delete('/me/aglits/references/:referenceId', requireAuth, async c => {
     }
 
     await c.env.USER_REGISTRY.delete(key);
-    return c.json({ success: true, removed: true, referenceId });
+    return c.json({ success: true, removed: true, workspaceId });
   } catch (error) {
     return c.json(
       {

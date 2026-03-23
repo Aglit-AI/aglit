@@ -730,7 +730,7 @@ describe('global-skills-service seed skills', () => {
       expect(managed?.readOnly).toBe(true);
       expect(managed?.managedSource).toEqual(
         expect.objectContaining({
-          referenceId: 'aglref_fixture',
+          workspaceId: 'aglref_fixture',
           resourceType: 'skill',
         })
       );

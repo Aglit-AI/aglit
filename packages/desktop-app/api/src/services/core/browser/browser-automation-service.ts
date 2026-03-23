@@ -3671,17 +3671,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               ? sessionTabId
               : undefined;
 
-        let cachedTabs: Awaited<ReturnType<typeof this.chromeExtensionService.listTabs>> | null =
-          null;
-        const getTabs = async () => {
+        type ExtensionTabSummary = {
+          id?: number;
+          windowId?: number;
+          active?: boolean;
+          url?: string;
+        };
+        let cachedTabs: ExtensionTabSummary[] | null = null;
+        const getTabs = async (): Promise<ExtensionTabSummary[]> => {
           if (cachedTabs) return cachedTabs;
-          cachedTabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+          cachedTabs = (await this.chromeExtensionService.listTabs(
+            this.withExtensionAvailability()
+          )) as ExtensionTabSummary[];
           return cachedTabs;
         };
         const pickScriptableTab = (
-          tabs: Awaited<ReturnType<typeof this.chromeExtensionService.listTabs>>,
+          tabs: ExtensionTabSummary[],
           preferredBrowserWindowId?: number
-        ) => {
+        ): ExtensionTabSummary | undefined => {
           const scriptableTabs = tabs.filter(
             tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
           );

@@ -106,16 +106,16 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           : undefined;
       const focus = typeof requestBody.focus === 'boolean' ? requestBody.focus : undefined;
       const bodyAglitReferenceId =
-        typeof requestBody.aglitReferenceId === 'string' &&
-        requestBody.aglitReferenceId.trim().length > 0
-          ? requestBody.aglitReferenceId.trim()
+        typeof requestBody.workspaceId === 'string' &&
+        requestBody.workspaceId.trim().length > 0
+          ? requestBody.workspaceId.trim()
           : undefined;
       const queryAglitReferenceId =
-        typeof req.query?.aglitReferenceId === 'string' &&
-        req.query.aglitReferenceId.trim().length > 0
-          ? req.query.aglitReferenceId.trim()
+        typeof req.query?.workspaceId === 'string' &&
+        req.query.workspaceId.trim().length > 0
+          ? req.query.workspaceId.trim()
           : undefined;
-      const aglitReferenceId = bodyAglitReferenceId ?? queryAglitReferenceId;
+      const workspaceId = bodyAglitReferenceId ?? queryAglitReferenceId;
       const focusRequested = parseSessionFocusFlag(focus);
       const result = await initializeAgentSession(
         {
@@ -123,7 +123,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           provider,
           model,
           context,
-          aglitReferenceId,
+          workspaceId,
           userInitiated,
           autoApproveTools,
         },

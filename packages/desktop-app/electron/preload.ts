@@ -85,7 +85,7 @@ type DeepLinkNavigatePayload = {
   taskId?: string;
   containerProfileId?: string;
   browserProfileId?: string;
-  referenceId?: string;
+  workspaceId?: string;
   resourceType?: 'agent' | 'task' | 'custom_tool';
   resourceId?: string;
 };

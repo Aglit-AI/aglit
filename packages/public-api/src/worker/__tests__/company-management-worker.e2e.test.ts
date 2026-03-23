@@ -257,7 +257,7 @@ describe('Company management worker', () => {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
-          referenceId: 'aglref_meridian_1',
+          workspaceId: 'aglref_meridian_1',
           scopeType: 'team',
           scopeId: 'team-alpha',
           companyId: 'meridian.ai',
@@ -1150,7 +1150,7 @@ describe('Company management worker', () => {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
-          referenceId: 'aglref_team_alpha',
+          workspaceId: 'aglref_team_alpha',
           scopeType: 'team',
           scopeId: 'team-alpha',
           companyId: 'meridian.ai',

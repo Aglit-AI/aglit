@@ -408,14 +408,14 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   });
 
   app.get('/', (req: RemoteAccessRequest, res, next) => {
-    const rawReferenceId = req.query?.aglitReferenceId;
-    const referenceId =
+    const rawReferenceId = req.query?.workspaceId;
+    const workspaceId =
       typeof rawReferenceId === 'string'
         ? rawReferenceId.trim()
         : Array.isArray(rawReferenceId) && typeof rawReferenceId[0] === 'string'
           ? rawReferenceId[0].trim()
           : '';
-    if (req.resolvedAgent?.agentId || referenceId) {
+    if (req.resolvedAgent?.agentId || workspaceId) {
       return servePublicChatPage(req, res, next);
     }
 

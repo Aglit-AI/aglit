@@ -1295,28 +1295,28 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const homePersonalizationHandler = async (req: Request, res: Response) => {
     const queryReferenceId =
-      typeof req.query?.referenceId === 'string' ? req.query.referenceId : undefined;
+      typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : undefined;
     const bodyReferenceId =
-      typeof req.body?.referenceId === 'string' ? req.body.referenceId : undefined;
+      typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : undefined;
     const queryScopeId = typeof req.query?.scopeId === 'string' ? req.query.scopeId : undefined;
     const bodyScopeId = typeof req.body?.scopeId === 'string' ? req.body.scopeId : undefined;
-    const referenceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
+    const workspaceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
     const explicitScopeId = (bodyScopeId ?? queryScopeId ?? '').trim();
-    const scopeId = explicitScopeId || buildHomePersonalizationScopeId(referenceId || undefined);
+    const scopeId = explicitScopeId || buildHomePersonalizationScopeId(workspaceId || undefined);
 
     try {
       const personalization = await personalizationService.read(scopeId);
       return res.status(200).json({
         success: true,
         scopeId,
-        ...(referenceId ? { referenceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         personalization,
       });
     } catch (error) {
       return res.status(500).json({
         success: false,
         scopeId,
-        ...(referenceId ? { referenceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         personalization: null,
         error: error instanceof Error ? error.message : 'Failed to load home personalization',
       });
@@ -1372,7 +1372,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       task.managedSource && typeof task.managedSource === 'object'
         ? (task.managedSource as Record<string, unknown>)
         : null;
-    const directReferenceId = readTaskPreviewString(managedSource, 'referenceId');
+    const directReferenceId = readTaskPreviewString(managedSource, 'workspaceId');
     if (directReferenceId) {
       return directReferenceId;
     }
@@ -1387,8 +1387,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
     try {
       const url = new URL(sourceUrl);
-      const referenceId = url.searchParams.get('referenceId')?.trim();
-      return referenceId && referenceId.length > 0 ? referenceId : null;
+      const workspaceId = url.searchParams.get('workspaceId')?.trim();
+      return workspaceId && workspaceId.length > 0 ? workspaceId : null;
     } catch {
       return null;
     }
@@ -1396,12 +1396,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const railFeedHandler = async (req: Request, res: Response) => {
     const queryReferenceId =
-      typeof req.query?.referenceId === 'string' ? req.query.referenceId : undefined;
+      typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : undefined;
     const bodyReferenceId =
-      typeof req.body?.referenceId === 'string' ? req.body.referenceId : undefined;
-    const referenceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
-    const normalizedReferenceId = referenceId.length > 0 ? referenceId.toLowerCase() : null;
-    const scopeId = buildHomePersonalizationScopeId(referenceId || undefined);
+      typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : undefined;
+    const workspaceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
+    const normalizedReferenceId = workspaceId.length > 0 ? workspaceId.toLowerCase() : null;
+    const scopeId = buildHomePersonalizationScopeId(workspaceId || undefined);
     const useWorkspaceTaskRailOnly = normalizedReferenceId !== null;
 
     try {
@@ -1437,7 +1437,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return res.status(200).json({
         success: true,
         scopeId,
-        ...(referenceId ? { referenceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         useWorkspaceTaskRailOnly,
         personalization,
         taskItems: scopedTaskItems,
@@ -1446,7 +1446,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return res.status(500).json({
         success: false,
         scopeId,
-        ...(referenceId ? { referenceId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         error: error instanceof Error ? error.message : 'Failed to load rail feed',
         personalization: null,
         taskItems: [],

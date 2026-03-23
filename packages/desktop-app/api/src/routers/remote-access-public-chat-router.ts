@@ -63,7 +63,14 @@ const getStorageManager = (): FileStorageManager => {
   }
 };
 const getMainServerPort = (): string => process.env.SERVER_PORT || process.env.PORT || '49117';
-const getMainServerUrl = (): string => `http://localhost:${getMainServerPort()}`;
+const getMainServerHost = (): string => {
+  const configuredHost = (process.env.SERVER_HOST || '').trim();
+  if (configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::') {
+    return configuredHost;
+  }
+  return '127.0.0.1';
+};
+const getMainServerUrl = (): string => `http://${getMainServerHost()}:${getMainServerPort()}`;
 
 const proxyDesktopSessionRequest = async (
   req: RemoteAccessRequest,
@@ -113,6 +120,10 @@ const proxyDesktopSessionRequest = async (
 export interface RemoteAccessPublicChatRouters {
   staticRouter: Router;
   apiRouter: Router;
+}
+
+interface CreateRemoteAccessPublicChatRoutersOptions {
+  scope?: 'public' | 'workspace';
 }
 
 interface ResolvedSession {
@@ -414,7 +425,7 @@ const extractExpectedAglitReferenceId = (
   req: RemoteAccessRequest,
   body?: unknown
 ): string | undefined => {
-  const rawQuery = req.query?.aglitReferenceId;
+  const rawQuery = req.query?.workspaceId;
   const queryValue = Array.isArray(rawQuery) ? rawQuery[0] : rawQuery;
   if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
     return queryValue.trim();
@@ -423,11 +434,11 @@ const extractExpectedAglitReferenceId = (
   if (
     body &&
     typeof body === 'object' &&
-    'aglitReferenceId' in body &&
-    typeof (body as { aglitReferenceId?: unknown }).aglitReferenceId === 'string' &&
-    (body as { aglitReferenceId: string }).aglitReferenceId.trim().length > 0
+    'workspaceId' in body &&
+    typeof (body as { workspaceId?: unknown }).workspaceId === 'string' &&
+    (body as { workspaceId: string }).workspaceId.trim().length > 0
   ) {
-    return (body as { aglitReferenceId: string }).aglitReferenceId.trim();
+    return (body as { workspaceId: string }).workspaceId.trim();
   }
 
   return undefined;
@@ -959,7 +970,10 @@ function publicChatCryptoMiddleware(
 
 const AUTH_ROUTE = '/chats/auth';
 
-export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRouters {
+export function createRemoteAccessPublicChatRouters(
+  options: CreateRemoteAccessPublicChatRoutersOptions = {}
+): RemoteAccessPublicChatRouters {
+  const pageScope = options.scope ?? 'public';
   const staticRouter = Router();
   const apiRouter = Router();
 
@@ -1371,7 +1385,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
         const expectedReferenceId =
           extractExpectedAglitReferenceId(req) ??
-          (session.aglitAccess?.referenceId ? session.aglitAccess.referenceId : undefined);
+          (session.aglitAccess?.workspaceId ? session.aglitAccess.workspaceId : undefined);
         const validation = await validatePublicChatApiKey(
           agentId,
           session.apiKey,
@@ -1478,7 +1492,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         agent: renderAgent,
         chatConfig,
         res,
-        scope: 'public',
+        scope: pageScope,
         aglitAccess,
       });
     } catch (error) {
@@ -1556,12 +1570,11 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           return;
         }
 
-        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
         const targetPath = `/agents/${encodeURIComponent(agentId)}/sessions/init`;
-        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+        const targetUrl = `${getMainServerUrl()}${targetPath}`;
         const scopedReferenceId =
           authResult.authMode === 'api_key'
-            ? (validatedAglitAccess?.referenceId ?? expectedReferenceId)
+            ? (validatedAglitAccess?.workspaceId ?? expectedReferenceId)
             : undefined;
         const remoteAuth =
           authResult.authMode === 'api_key'
@@ -1587,8 +1600,8 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             : {};
         const proxiedBody = {
           ...baseBody,
-          ...(scopedReferenceId ? { aglitReferenceId: scopedReferenceId } : {}),
-          ...(Object.keys(remoteAuth).length > 1 ? { remoteAuth } : {}),
+          ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
+          remoteAuth,
         };
 
         console.log(`🔄 [PublicChat] Proxying session init to: ${targetUrl}`);
@@ -1678,13 +1691,28 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           typeof req.query?.authUserEmail === 'string' && req.query.authUserEmail.trim().length > 0
             ? req.query.authUserEmail.trim().toLowerCase()
             : undefined;
-        const remoteAuthApiKey =
-          remoteAuthApiKeyFromQuery ??
-          authResult.aglitAccess?.apiKeyId ??
-          authResult.aglitAccess?.apiKeyName ??
-          authResult.keyHint;
-        const remoteAuthUserEmail =
-          remoteAuthUserEmailFromQuery ?? authResult.authenticatedEmail ?? undefined;
+
+        const authForListing: PublicRouteAuthResult =
+          remoteAuthApiKeyFromQuery || remoteAuthUserEmailFromQuery
+            ? {
+                ...authResult,
+                ...(remoteAuthUserEmailFromQuery
+                  ? { authenticatedEmail: remoteAuthUserEmailFromQuery }
+                  : {}),
+                ...(remoteAuthApiKeyFromQuery
+                  ? {
+                      keyHint: remoteAuthApiKeyFromQuery,
+                      aglitAccess: authResult.aglitAccess
+                        ? {
+                            ...authResult.aglitAccess,
+                            apiKeyId: remoteAuthApiKeyFromQuery,
+                            apiKeyName: remoteAuthApiKeyFromQuery,
+                          }
+                        : authResult.aglitAccess,
+                    }
+                  : {}),
+              }
+            : authResult;
 
         const sessionsService = getChatHistoryService();
         const result = await sessionsService.getRecentConversations({
@@ -1694,11 +1722,14 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           sortOrder: 'desc',
           includeMessages: false,
           includeToolExecutions: false,
-          ...(remoteAuthApiKey ? { remoteAuthApiKey } : {}),
-          ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
         });
 
-        const conversations = (result.conversations ?? []).slice(0, limit).map(conversation => {
+        const conversations: Array<Record<string, unknown>> = [];
+        for (const conversation of result.conversations ?? []) {
+          if (!isSessionAuthorizedForPublicAuth(conversation, authForListing)) {
+            continue;
+          }
+
           const startTime =
             conversation && typeof conversation === 'object' && 'startTime' in conversation
               ? (conversation as { startTime?: unknown }).startTime
@@ -1719,7 +1750,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
               error
             );
           }
-          return {
+          conversations.push({
             id: conversation.id,
             agentId: conversation.agentId,
             agentName: conversation.agentName,
@@ -1727,8 +1758,11 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             startTime,
             lastActivity: conversation.lastActivity,
             ...(ownerToken ? { sessionOwnerToken: ownerToken } : {}),
-          };
-        });
+          });
+          if (conversations.length >= limit) {
+            break;
+          }
+        }
 
         res.json({
           success: true,
@@ -1744,6 +1778,76 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         });
       }
     })
+  );
+
+  apiRouter.get(
+    '/chats/home-personalization',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics(
+      'GET /chats/home-personalization',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          if (!agentId || agentId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'Agent ID is required',
+            });
+          }
+
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
+          if (!authResult) {
+            return;
+          }
+
+          const scopeId = getTrimmedQueryParam(req, 'scopeId');
+          const requestedWorkspaceId = getTrimmedQueryParam(req, 'workspaceId');
+          const expectedWorkspaceId = extractExpectedAglitReferenceId(req);
+          const scopedWorkspaceId = requestedWorkspaceId ?? expectedWorkspaceId ?? undefined;
+
+          const searchParams = new URLSearchParams();
+          searchParams.set('agentId', agentId);
+          if (scopeId) {
+            searchParams.set('scopeId', scopeId);
+          }
+          if (scopedWorkspaceId) {
+            searchParams.set('workspaceId', scopedWorkspaceId);
+          }
+
+          const targetUrl = `${getMainServerUrl()}/chats/home-personalization?${searchParams.toString()}`;
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { success: false, error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            return res.status(response.status).json(data);
+          }
+
+          res.json(data);
+        } catch (error) {
+          console.error('❌ [PublicChat] Failed to proxy home personalization:', error);
+          res.status(500).json({
+            success: false,
+            error:
+              error instanceof Error ? error.message : 'Failed to fetch home personalization',
+          });
+        }
+      }
+    )
   );
 
   apiRouter.get(
@@ -1813,7 +1917,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     })
   );
 
-  // Send a message to the chat - proxies to main server's /chats/:agentId/send
+  // Send a message to the chat - proxies to main server's canonical chat send route
   apiRouter.post(
     '/chats/send',
     remoteChatSecurity,
@@ -1835,41 +1939,67 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         if (!authResult) {
           return;
         }
+        const sessionIdFromBody =
+          req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim().length > 0
+            ? req.body.sessionId.trim()
+            : null;
+        if (sessionIdFromBody && !requirePublicSessionOwner(req, res, sessionIdFromBody)) {
+          return;
+        }
 
-        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-        const targetPath = `/chats/${encodeURIComponent(agentId)}/send`;
-        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+        const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(
+          agentId
+        )}`;
 
-        console.log(`🔄 [PublicChat] Proxying message send to: ${targetUrl}`);
+        console.log(`🔄 [PublicChat] Proxying message send via stream to: ${targetUrl}`);
 
         const response = await fetch(targetUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
           },
           body: JSON.stringify(req.body ?? {}),
         });
 
-        const contentType = response.headers.get('content-type') ?? '';
-        let data: any;
-
-        if (contentType.includes('application/json')) {
-          data = await response.json().catch(() => ({}));
-        } else {
-          const text = await response.text().catch(() => '');
-          data = { error: text || 'Unexpected response format' };
-        }
-
         if (!response.ok) {
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
           console.error(
-            `❌ [PublicChat] Message send proxy failed: ${response.status} ${response.statusText}`,
+            `❌ [PublicChat] Message send stream proxy failed: ${response.status} ${response.statusText}`,
             data
           );
           return res.status(response.status).json(data);
         }
 
-        console.log(`✅ [PublicChat] Message send succeeded`);
-        res.json(data);
+        const reader = response.body?.getReader();
+        if (reader) {
+          void (async () => {
+            try {
+              while (true) {
+                const { done } = await reader.read();
+                if (done) {
+                  break;
+                }
+              }
+            } catch (error) {
+              console.warn('⚠️ [PublicChat] Background send stream drain stopped:', error);
+            }
+          })();
+        }
+
+        console.log(`✅ [PublicChat] Message send stream started`);
+        res.json({
+          success: true,
+          ...(sessionIdFromBody ? { sessionId: sessionIdFromBody } : {}),
+        });
       } catch (error: any) {
         console.error('❌ [PublicChat] Failed to proxy message send:', error);
         res.status(500).json({
@@ -1909,8 +2039,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           return;
         }
 
-        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-        const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(trimmedSessionId)}/queue?agentId=${encodeURIComponent(agentId)}`;
+        const targetUrl = `${getMainServerUrl()}/chats/${encodeURIComponent(trimmedSessionId)}/queue?agentId=${encodeURIComponent(agentId)}`;
 
         const response = await fetch(targetUrl, {
           method: 'GET',
@@ -2141,7 +2270,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             return;
           }
 
-          const requestedReferenceId = getTrimmedQueryParam(req, 'referenceId');
+          const requestedReferenceId = getTrimmedQueryParam(req, 'workspaceId');
           const expectedReferenceId = extractExpectedAglitReferenceId(req);
           const includeInternal = getTrimmedQueryParam(req, 'includeInternal');
           let scopedReferenceId = requestedReferenceId;
@@ -2149,9 +2278,9 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           if (authResult.authMode === 'api_key') {
             const validatedAglitAccess = authResult.aglitAccess ?? null;
             const validatedReferenceId =
-              typeof validatedAglitAccess?.referenceId === 'string' &&
-              validatedAglitAccess.referenceId.trim().length > 0
-                ? validatedAglitAccess.referenceId.trim()
+              typeof validatedAglitAccess?.workspaceId === 'string' &&
+              validatedAglitAccess.workspaceId.trim().length > 0
+                ? validatedAglitAccess.workspaceId.trim()
                 : null;
             const allowedReferenceId = validatedReferenceId ?? expectedReferenceId ?? null;
 
@@ -2200,7 +2329,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
           const searchParams = new URLSearchParams();
           if (scopedReferenceId) {
-            searchParams.set('referenceId', scopedReferenceId);
+            searchParams.set('workspaceId', scopedReferenceId);
           }
           if (includeInternal) {
             searchParams.set('includeInternal', includeInternal);
@@ -2271,7 +2400,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             return;
           }
 
-          const requestedReferenceId = getTrimmedQueryParam(req, 'referenceId');
+          const requestedReferenceId = getTrimmedQueryParam(req, 'workspaceId');
           const expectedReferenceId = extractExpectedAglitReferenceId(req);
           const includeData = getTrimmedQueryParam(req, 'includeData');
           let scopedReferenceId = requestedReferenceId;
@@ -2279,9 +2408,9 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           if (authResult.authMode === 'api_key') {
             const validatedAglitAccess = authResult.aglitAccess ?? null;
             const validatedReferenceId =
-              typeof validatedAglitAccess?.referenceId === 'string' &&
-              validatedAglitAccess.referenceId.trim().length > 0
-                ? validatedAglitAccess.referenceId.trim()
+              typeof validatedAglitAccess?.workspaceId === 'string' &&
+              validatedAglitAccess.workspaceId.trim().length > 0
+                ? validatedAglitAccess.workspaceId.trim()
                 : null;
             const allowedReferenceId = validatedReferenceId ?? expectedReferenceId ?? null;
             if (
@@ -2321,7 +2450,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
           const searchParams = new URLSearchParams();
           if (scopedReferenceId) {
-            searchParams.set('referenceId', scopedReferenceId);
+            searchParams.set('workspaceId', scopedReferenceId);
           }
           if (includeData) {
             searchParams.set('includeData', includeData);
@@ -2382,11 +2511,11 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             return;
           }
           const requestedReferenceId =
-            typeof req.params?.referenceId === 'string' ? req.params.referenceId.trim() : '';
+            typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '';
           if (!requestedReferenceId) {
             return res.status(400).json({
               success: false,
-              error: 'referenceId is required',
+              error: 'workspaceId is required',
             });
           }
 
@@ -2399,7 +2528,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           }
 
           const validatedAglitAccess = authResult.aglitAccess ?? null;
-          if (validatedAglitAccess?.referenceId !== requestedReferenceId) {
+          if (validatedAglitAccess?.workspaceId !== requestedReferenceId) {
             return res.status(403).json({
               success: false,
               error: 'reference_scope_mismatch',
@@ -2420,8 +2549,8 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   };
 
   addScopedPublicPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/assets/*assetPath',
-    'GET /system/package-resources/references/:referenceId/assets/*assetPath',
+    '/system/package-resources/references/:workspaceId/assets/*assetPath',
+    'GET /system/package-resources/references/:workspaceId/assets/*assetPath',
     req => {
       const rawAssetPath = Array.isArray(req.params?.assetPath)
         ? req.params.assetPath
@@ -2437,28 +2566,28 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         .split('/')
         .map(segment => encodeURIComponent(segment))
         .join('/');
-      return `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/assets/${encodedAssetPath}`;
+      return `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/assets/${encodedAssetPath}`;
     }
   );
 
   addScopedPublicPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/icon',
-    'GET /system/package-resources/references/:referenceId/icon',
-    req => `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/icon`
+    '/system/package-resources/references/:workspaceId/icon',
+    'GET /system/package-resources/references/:workspaceId/icon',
+    req => `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/icon`
   );
 
   addScopedPublicPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/widgets/:widgetId/icon',
-    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/icon',
+    '/system/package-resources/references/:workspaceId/widgets/:widgetId/icon',
+    'GET /system/package-resources/references/:workspaceId/widgets/:widgetId/icon',
     req =>
-      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/icon`
+      `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/icon`
   );
 
   addScopedPublicPackageAssetRoute(
-    '/system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
-    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+    '/system/package-resources/references/:workspaceId/widgets/:widgetId/media/:mediaIndex',
+    'GET /system/package-resources/references/:workspaceId/widgets/:widgetId/media/:mediaIndex',
     req =>
-      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/media/${encodeURIComponent(req.params.mediaIndex)}`
+      `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/media/${encodeURIComponent(req.params.mediaIndex)}`
   );
 
   // Proxy tool execution to main server - needed for live stream interact mode
@@ -2548,8 +2677,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           ? getRemoteAccessService().getPublicChatSessionCrypto(agentId, cookieSessionId)
           : null;
 
-      const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-      const targetUrl = `http://localhost:${mainServerPort}/chats/stream?agentId=${encodeURIComponent(
+      const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(
         agentId
       )}`;
 
@@ -2697,9 +2825,8 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             return;
           }
 
-          const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
           const targetPath = `/session-live-streams/${encodeURIComponent(agentId)}/${encodeURIComponent(trimmedSessionId)}`;
-          const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+          const targetUrl = `${getMainServerUrl()}${targetPath}`;
 
           console.log(`🔄 [PublicChat] Proxying live stream state to: ${targetUrl}`);
 

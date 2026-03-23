@@ -172,7 +172,9 @@ export class LegacyScenarioTaskMigrationService {
     if (!trigger || !isRecord(trigger)) {
       return null;
     }
-    const scenarioId = typeof trigger.scenarioId === 'string' ? trigger.scenarioId.trim() : '';
+    const triggerRecord = trigger as Record<string, unknown>;
+    const scenarioId =
+      typeof triggerRecord.scenarioId === 'string' ? triggerRecord.scenarioId.trim() : '';
     return scenarioId.length > 0 ? scenarioId : null;
   }
 

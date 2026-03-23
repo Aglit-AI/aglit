@@ -24,7 +24,7 @@ type AglitAction =
 
 type AglitToolInput = {
   action: AglitAction;
-  referenceId?: string;
+  workspaceId?: string;
   keyId?: string;
   name?: string;
   packagePath?: string;
@@ -145,57 +145,57 @@ export class AglitTool extends BaseTool {
         return this.requestJson('GET', '/system/package-resources/references');
 
       case 'get_resources': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for get_resources.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for get_resources.');
         }
         return this.requestJson(
           'GET',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources`
         );
       }
 
       case 'get_history': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for get_history.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for get_history.');
         }
         return this.requestJson(
           'GET',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/history`
         );
       }
 
       case 'get_diff': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for get_diff.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for get_diff.');
         }
         return this.requestJson(
           'GET',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/diff`
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/diff`
         );
       }
 
       case 'list_api_keys': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for list_api_keys.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for list_api_keys.');
         }
         return this.requestJson(
           'GET',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`
         );
       }
 
       case 'create_api_key': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for create_api_key.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for create_api_key.');
         }
         return this.requestJson(
           'POST',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`,
           pickDefined({
             name: trimToUndefined(args.name),
           })
@@ -203,14 +203,14 @@ export class AglitTool extends BaseTool {
       }
 
       case 'delete_api_key': {
-        const referenceId = trimToUndefined(args.referenceId);
+        const workspaceId = trimToUndefined(args.workspaceId);
         const keyId = trimToUndefined(args.keyId);
-        if (!referenceId || !keyId) {
-          throw new Error('referenceId and keyId are required for delete_api_key.');
+        if (!workspaceId || !keyId) {
+          throw new Error('workspaceId and keyId are required for delete_api_key.');
         }
         return this.requestJson(
           'DELETE',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys/${encodeURIComponent(keyId)}`
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys/${encodeURIComponent(keyId)}`
         );
       }
 
@@ -234,13 +234,13 @@ export class AglitTool extends BaseTool {
         );
 
       case 'clone_repo': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for clone_repo.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for clone_repo.');
         }
         return this.requestJson(
           'POST',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/clone`,
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/clone`,
           pickDefined({
             clonePath: trimToUndefined(args.clonePath),
             repositoryUrl: trimToUndefined(args.repositoryUrl),
@@ -273,13 +273,13 @@ export class AglitTool extends BaseTool {
         );
 
       case 'publish': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for publish.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for publish.');
         }
         return this.requestJson(
           'POST',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/publish`,
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/publish`,
           pickDefined({
             scopeType: args.scopeType,
             scopeId: trimToUndefined(args.scopeId),
@@ -300,24 +300,24 @@ export class AglitTool extends BaseTool {
       }
 
       case 'get_publish_status': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for get_publish_status.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for get_publish_status.');
         }
         return this.requestJson(
           'GET',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/publish-status`
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/publish-status`
         );
       }
 
       case 'update_resource_selection': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for update_resource_selection.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for update_resource_selection.');
         }
         return this.requestJson(
           'PUT',
-          `/system/package-resources/references/${encodeURIComponent(referenceId)}/resource-selection`,
+          `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resource-selection`,
           {
             resourceSelection:
               args.resourceSelection && typeof args.resourceSelection === 'object'
@@ -333,7 +333,7 @@ export class AglitTool extends BaseTool {
           '/system/package-resources/references/refresh',
           pickDefined({
             all: args.all === true,
-            referenceId: trimToUndefined(args.referenceId),
+            workspaceId: trimToUndefined(args.workspaceId),
             applyUpdates: args.applyUpdates,
           })
         );
@@ -350,14 +350,14 @@ export class AglitTool extends BaseTool {
         );
 
       case 'get_source_zip_url': {
-        const referenceId = trimToUndefined(args.referenceId);
-        if (!referenceId) {
-          throw new Error('referenceId is required for get_source_zip_url.');
+        const workspaceId = trimToUndefined(args.workspaceId);
+        if (!workspaceId) {
+          throw new Error('workspaceId is required for get_source_zip_url.');
         }
-        const path = `/system/package-resources/references/${encodeURIComponent(referenceId)}/source-zip`;
+        const path = `/system/package-resources/references/${encodeURIComponent(workspaceId)}/source-zip`;
         return {
           success: true,
-          referenceId,
+          workspaceId,
           sourceZipUrl: `${this.getInternalApiBaseUrls()[0]}${path}`,
         };
       }
