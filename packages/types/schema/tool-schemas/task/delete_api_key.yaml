@@ -1,0 +1,36 @@
+$defs:
+  P1TaskDeleteApiKeyInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - keyId
+    properties:
+      action:
+        type: string
+        const: delete_api_key
+        description: Action to perform.
+      workspaceId:
+        type: string
+        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
+      keyId:
+        type: string
+        description: API key ID.
+  P1TaskDeleteApiKeyOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: delete_api_key
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      deleted:
+        type: boolean
+        description: Whether the key was deleted.
+    additionalProperties: false

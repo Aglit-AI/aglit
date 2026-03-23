@@ -1,0 +1,51 @@
+$defs:
+  P1TaskRenameApiKeyInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - keyId
+      - name
+    properties:
+      action:
+        type: string
+        const: rename_api_key
+        description: Action to perform.
+      workspaceId:
+        type: string
+        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
+      keyId:
+        type: string
+        description: API key ID.
+      name:
+        type: string
+        description: New API key name.
+  P1TaskRenameApiKeyOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: rename_api_key
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      key:
+        type: object
+        properties:
+          id:
+            type: string
+            description: API key ID.
+          name:
+            type: string
+            description: API key name.
+          createdAt:
+            type: string
+            description: Created timestamp.
+        additionalProperties: false
+        description: Updated API key.
+    additionalProperties: false

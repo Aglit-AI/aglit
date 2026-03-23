@@ -184,7 +184,10 @@ p1_task:
       - $ref: ./get_config.yaml#/$defs/P1TaskGetConfigInput
       - $ref: ./enable.yaml#/$defs/P1TaskEnableInput
       - $ref: ./disable.yaml#/$defs/P1TaskDisableInput
+      - $ref: ./list_api_keys.yaml#/$defs/P1TaskListApiKeysInput
       - $ref: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyInput
+      - $ref: ./rename_api_key.yaml#/$defs/P1TaskRenameApiKeyInput
+      - $ref: ./delete_api_key.yaml#/$defs/P1TaskDeleteApiKeyInput
       - $ref: ./create_ephemeral_browser_link_task.yaml#/$defs/P1TaskCreateEphemeralBrowserLinkTaskInput
       - $ref: ./create_ephemeral_native_link_task.yaml#/$defs/P1TaskCreateEphemeralNativeLinkTaskInput
       - $ref: ./create_ephemeral_play_music_task.yaml#/$defs/P1TaskCreateEphemeralPlayMusicTaskInput
@@ -206,7 +209,10 @@ p1_task:
         get_config: ./get_config.yaml#/$defs/P1TaskGetConfigInput
         enable: ./enable.yaml#/$defs/P1TaskEnableInput
         disable: ./disable.yaml#/$defs/P1TaskDisableInput
+        list_api_keys: ./list_api_keys.yaml#/$defs/P1TaskListApiKeysInput
         create_api_key: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyInput
+        rename_api_key: ./rename_api_key.yaml#/$defs/P1TaskRenameApiKeyInput
+        delete_api_key: ./delete_api_key.yaml#/$defs/P1TaskDeleteApiKeyInput
         create_ephemeral_browser_link_task: ./create_ephemeral_browser_link_task.yaml#/$defs/P1TaskCreateEphemeralBrowserLinkTaskInput
         create_ephemeral_native_link_task: ./create_ephemeral_native_link_task.yaml#/$defs/P1TaskCreateEphemeralNativeLinkTaskInput
         create_ephemeral_play_music_task: ./create_ephemeral_play_music_task.yaml#/$defs/P1TaskCreateEphemeralPlayMusicTaskInput
@@ -325,7 +331,10 @@ p1_task:
       - $ref: ./get_config.yaml#/$defs/P1TaskGetConfigOutput
       - $ref: ./enable.yaml#/$defs/P1TaskEnableOutput
       - $ref: ./disable.yaml#/$defs/P1TaskDisableOutput
+      - $ref: ./list_api_keys.yaml#/$defs/P1TaskListApiKeysOutput
       - $ref: ./create_api_key.yaml#/$defs/P1TaskCreateApiKeyOutput
+      - $ref: ./rename_api_key.yaml#/$defs/P1TaskRenameApiKeyOutput
+      - $ref: ./delete_api_key.yaml#/$defs/P1TaskDeleteApiKeyOutput
       - $ref: ./create_ephemeral_browser_link_task.yaml#/$defs/P1TaskCreateEphemeralBrowserLinkTaskOutput
       - $ref: ./create_ephemeral_native_link_task.yaml#/$defs/P1TaskCreateEphemeralNativeLinkTaskOutput
       - $ref: ./create_ephemeral_play_music_task.yaml#/$defs/P1TaskCreateEphemeralPlayMusicTaskOutput

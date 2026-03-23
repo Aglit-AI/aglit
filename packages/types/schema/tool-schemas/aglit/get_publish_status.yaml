@@ -5,11 +5,11 @@ $defs:
       action:
         type: string
         const: get_publish_status
-      referenceId:
+      workspaceId:
         type: string
     required:
       - action
-      - referenceId
+      - workspaceId
     additionalProperties: true
   P1AglitGetPublishStatusOutput:
     type: object

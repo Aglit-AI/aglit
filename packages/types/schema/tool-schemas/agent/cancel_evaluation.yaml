@@ -1,0 +1,39 @@
+$defs:
+  P1AgentCancelEvaluationInput:
+    type: object
+    required:
+      - action
+      - runId
+    properties:
+      action:
+        type: string
+        const: cancel_evaluation
+        description: Action to perform.
+      workspaceId:
+        type: string
+        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
+      runId:
+        type: string
+        description: Evaluation run ID.
+    additionalProperties: false
+  P1AgentCancelEvaluationOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: cancel_evaluation
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      run:
+        type: object
+        description: Updated evaluation run summary.
+      message:
+        type: string
+        description: Status message.
+    additionalProperties: false

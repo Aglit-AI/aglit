@@ -393,6 +393,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('export const REMOTE_ACCESS_PREFIXES = {');
   lines.push("  user: '/remote-access/user/api',");
   lines.push("  public: '/remote-access/public/api',");
+  lines.push("  workspace: '/remote-access/workspace/api',");
   lines.push('} as const;');
   lines.push('');
   lines.push('export type RemoteAccessContext = keyof typeof REMOTE_ACCESS_PREFIXES;');
@@ -448,6 +449,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   // Create user ops map for checking availability
   const userOpIds = new Set(userOps.map(o => o.operationId));
   const publicOpIds = new Set(publicOps.map(o => o.operationId));
+  const workspaceOpIds = new Set(workspaceOps.map(o => o.operationId));
 
   // Combine all unique operations
   const uniqueOps = new Map();
@@ -469,6 +471,8 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('  userPath: string | null;');
   lines.push('  /** Full path for public remote access context */');
   lines.push('  publicPath: string | null;');
+  lines.push('  /** Full path for workspace remote access context */');
+  lines.push('  workspacePath: string | null;');
   lines.push('}');
   lines.push('');
 
@@ -480,6 +484,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
     const params = extractParams(op.path);
     const inUser = userOpIds.has(opId);
     const inPublic = publicOpIds.has(opId);
+    const inWorkspace = workspaceOpIds.has(opId);
 
     lines.push(`  ${opId}: {`);
     lines.push(`    method: '${op.method}',`);
@@ -488,6 +493,9 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    userPath: ${inUser ? `REMOTE_ACCESS_PREFIXES.user + '${expressPath}'` : 'null'},`);
     lines.push(`    publicPath: ${inPublic ? `REMOTE_ACCESS_PREFIXES.public + '${expressPath}'` : 'null'},`);
+    lines.push(
+      `    workspacePath: ${inWorkspace ? `REMOTE_ACCESS_PREFIXES.workspace + '${expressPath}'` : 'null'},`
+    );
     lines.push('  },');
   }
 
@@ -592,7 +600,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push(' * Get all routes available for a given context.');
   lines.push(' */');
   lines.push('export function getRoutesForContext(');
-  lines.push("  context: 'base' | RemoteAccessContext | 'workspace'");
+  lines.push("  context: 'base' | RemoteAccessContext");
   lines.push('): Array<{ operationId: ChatApiEndpointType; method: string; path: string }> {');
   lines.push('  if (context === \'base\') {');
   lines.push('    return BASE_ROUTES.map(r => {');

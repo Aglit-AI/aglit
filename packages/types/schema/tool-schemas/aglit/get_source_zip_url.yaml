@@ -5,11 +5,11 @@ $defs:
       action:
         type: string
         const: get_source_zip_url
-      referenceId:
+      workspaceId:
         type: string
     required:
       - action
-      - referenceId
+      - workspaceId
     additionalProperties: true
   P1AglitGetSourceZipUrlOutput:
     type: object

@@ -166,6 +166,8 @@ p1_agent:
       - $ref: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesInput
       - $ref: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesInput
       - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
+      - $ref: ./update_skills.yaml#/$defs/P1AgentUpdateSkillsInput
+      - $ref: ./clear_skills.yaml#/$defs/P1AgentClearSkillsInput
       - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
       - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
       - $ref: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationInput
@@ -177,6 +179,7 @@ p1_agent:
       - $ref: ./evaluate.yaml#/$defs/P1AgentEvaluateInput
       - $ref: ./get_evaluation_run.yaml#/$defs/P1AgentGetEvaluationRunInput
       - $ref: ./list_evaluation_runs.yaml#/$defs/P1AgentListEvaluationRunsInput
+      - $ref: ./cancel_evaluation.yaml#/$defs/P1AgentCancelEvaluationInput
       - $ref: ./status.yaml#/$defs/P1AgentStatusInput
       - $ref: ./statuses.yaml#/$defs/P1AgentStatusesInput
       - $ref: ./configure_claude.yaml#/$defs/P1AgentConfigureClaudeInput
@@ -208,6 +211,8 @@ p1_agent:
         update_memories: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesInput
         clear_memories: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesInput
         get_skills: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
+        update_skills: ./update_skills.yaml#/$defs/P1AgentUpdateSkillsInput
+        clear_skills: ./clear_skills.yaml#/$defs/P1AgentClearSkillsInput
         get_suggested_phrases: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
         clear_suggested_phrases: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
         get_evaluation: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationInput
@@ -219,6 +224,7 @@ p1_agent:
         evaluate: ./evaluate.yaml#/$defs/P1AgentEvaluateInput
         get_evaluation_run: ./get_evaluation_run.yaml#/$defs/P1AgentGetEvaluationRunInput
         list_evaluation_runs: ./list_evaluation_runs.yaml#/$defs/P1AgentListEvaluationRunsInput
+        cancel_evaluation: ./cancel_evaluation.yaml#/$defs/P1AgentCancelEvaluationInput
         status: ./status.yaml#/$defs/P1AgentStatusInput
         statuses: ./statuses.yaml#/$defs/P1AgentStatusesInput
         configure_claude: ./configure_claude.yaml#/$defs/P1AgentConfigureClaudeInput
@@ -1209,6 +1215,8 @@ p1_agent:
       - $ref: ./update_memories.yaml#/$defs/P1AgentUpdateMemoriesOutput
       - $ref: ./clear_memories.yaml#/$defs/P1AgentClearMemoriesOutput
       - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsOutput
+      - $ref: ./update_skills.yaml#/$defs/P1AgentUpdateSkillsOutput
+      - $ref: ./clear_skills.yaml#/$defs/P1AgentClearSkillsOutput
       - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesOutput
       - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesOutput
       - $ref: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationOutput
@@ -1220,6 +1228,7 @@ p1_agent:
       - $ref: ./evaluate.yaml#/$defs/P1AgentEvaluateOutput
       - $ref: ./get_evaluation_run.yaml#/$defs/P1AgentGetEvaluationRunOutput
       - $ref: ./list_evaluation_runs.yaml#/$defs/P1AgentListEvaluationRunsOutput
+      - $ref: ./cancel_evaluation.yaml#/$defs/P1AgentCancelEvaluationOutput
       - $ref: ./status.yaml#/$defs/P1AgentStatusOutput
       - $ref: ./statuses.yaml#/$defs/P1AgentStatusesOutput
       - $ref: ./configure_claude.yaml#/$defs/P1AgentConfigureClaudeOutput

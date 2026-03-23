@@ -4,7 +4,7 @@
 # Scoped workspace resource API for remote workspace surfaces.
 # This schema is validated at runtime for /system/package-resources/* routes.
 #
-# Security: API key (public) OR OAuth + 2FA (user remote)
+# Security: API key (workspace remote) OR OAuth + 2FA (user remote)
 #
 # To regenerate types:
 #   node scripts/sync/sync-chat-api.js
@@ -15,7 +15,7 @@ info:
   title: Aglit Remote Workspace API
   version: 1.0.0
   description: |
-    Workspace resource endpoints shared by remote public and user surfaces.
+    Workspace resource endpoints shared by remote workspace and user surfaces.
 
     Includes:
     - Workspace reference listing
@@ -24,8 +24,8 @@ info:
     - Workspace reference sync trigger (user scope)
 
 servers:
-  - url: http://127.0.0.1:{port}/remote-access/public/api
-    description: Public Remote Access
+  - url: http://127.0.0.1:{port}/remote-access/workspace/api
+    description: Workspace Remote Access
     variables:
       port:
         default: '49218'
@@ -68,7 +68,7 @@ paths:
       summary: List workspace package references
       tags: [Workspace]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: query
           required: false
           schema:
@@ -119,7 +119,7 @@ paths:
       summary: List workspace home widgets
       tags: [Workspace]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: query
           required: false
           schema:
@@ -146,13 +146,13 @@ paths:
                 required:
                   - success
 
-  /system/package-resources/references/{referenceId}/assets/{assetPath}:
+  /system/package-resources/references/{workspaceId}/assets/{assetPath}:
     get:
       operationId: getWorkspaceReferenceAsset
       summary: Fetch workspace package asset
       tags: [Workspace]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: path
           required: true
           schema:
@@ -171,13 +171,13 @@ paths:
                 type: string
                 format: binary
 
-  /system/package-resources/references/{referenceId}/icon:
+  /system/package-resources/references/{workspaceId}/icon:
     get:
       operationId: getWorkspaceReferenceIcon
       summary: Fetch workspace reference icon
       tags: [Workspace]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: path
           required: true
           schema:
@@ -191,13 +191,13 @@ paths:
                 type: string
                 format: binary
 
-  /system/package-resources/references/{referenceId}/widgets/{widgetId}/icon:
+  /system/package-resources/references/{workspaceId}/widgets/{widgetId}/icon:
     get:
       operationId: getWorkspaceWidgetIcon
       summary: Fetch workspace widget icon
       tags: [Workspace]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: path
           required: true
           schema:
@@ -216,13 +216,13 @@ paths:
                 type: string
                 format: binary
 
-  /system/package-resources/references/{referenceId}/widgets/{widgetId}/media/{mediaIndex}:
+  /system/package-resources/references/{workspaceId}/widgets/{widgetId}/media/{mediaIndex}:
     get:
       operationId: getWorkspaceWidgetMedia
       summary: Fetch workspace widget media asset
       tags: [Workspace]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: path
           required: true
           schema:

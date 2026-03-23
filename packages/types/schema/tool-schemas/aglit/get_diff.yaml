@@ -5,11 +5,11 @@ $defs:
       action:
         type: string
         const: get_diff
-      referenceId:
+      workspaceId:
         type: string
     required:
       - action
-      - referenceId
+      - workspaceId
     additionalProperties: true
   P1AglitGetDiffOutput:
     type: object

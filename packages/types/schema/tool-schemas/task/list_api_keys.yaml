@@ -1,0 +1,45 @@
+$defs:
+  P1TaskListApiKeysInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: list_api_keys
+        description: Action to perform.
+      workspaceId:
+        type: string
+        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
+  P1TaskListApiKeysOutput:
+    type: object
+    required:
+      - success
+      - action
+    properties:
+      action:
+        type: string
+        const: list_api_keys
+        description: Action to perform.
+      success:
+        type: boolean
+        const: true
+        description: Success.
+      keys:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: API key ID.
+            name:
+              type: string
+              description: API key name.
+            createdAt:
+              type: string
+              description: Created timestamp.
+          additionalProperties: false
+        description: API keys.
+    additionalProperties: false

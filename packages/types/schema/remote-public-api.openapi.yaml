@@ -436,7 +436,7 @@ paths:
       summary: List package-managed home widgets (scoped by API key/reference)
       tags: [Agents]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: query
           required: false
           schema:

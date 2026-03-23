@@ -608,7 +608,7 @@ paths:
       summary: List package-managed home widgets
       tags: [Management]
       parameters:
-        - name: referenceId
+        - name: workspaceId
           in: query
           required: false
           schema:

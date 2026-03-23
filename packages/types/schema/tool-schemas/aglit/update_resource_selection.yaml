@@ -5,11 +5,11 @@ $defs:
       action:
         type: string
         const: update_resource_selection
-      referenceId:
+      workspaceId:
         type: string
     required:
       - action
-      - referenceId
+      - workspaceId
     additionalProperties: true
   P1AglitUpdateResourceSelectionOutput:
     type: object

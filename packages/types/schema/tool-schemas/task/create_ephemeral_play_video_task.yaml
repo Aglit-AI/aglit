@@ -14,6 +14,9 @@ $defs:
         type: string
         const: create_ephemeral_play_video_task
         description: Action to perform.
+      workspaceId:
+        type: string
+        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
       path:
         type: string
         description: Local video path to play with the built-in media player.

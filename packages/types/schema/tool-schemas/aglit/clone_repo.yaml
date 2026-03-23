@@ -5,11 +5,11 @@ $defs:
       action:
         type: string
         const: clone_repo
-      referenceId:
+      workspaceId:
         type: string
     required:
       - action
-      - referenceId
+      - workspaceId
     additionalProperties: true
   P1AglitCloneRepoOutput:
     type: object
