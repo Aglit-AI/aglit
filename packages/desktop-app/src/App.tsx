@@ -176,12 +176,12 @@ const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFu
   return normalized.replace(/[-_]+/g, ' ');
 };
 
-const resolveWorkspaceLogoSrc = (referenceId?: string, companyLogoUrl?: string): string | null => {
+const resolveWorkspaceLogoSrc = (workspaceId?: string, companyLogoUrl?: string): string | null => {
   const rawLogo = typeof companyLogoUrl === 'string' ? companyLogoUrl.trim() : '';
   if (!rawLogo) {
     return null;
   }
-  const normalizedReferenceId = typeof referenceId === 'string' ? referenceId.trim() : '';
+  const normalizedReferenceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
   if (!normalizedReferenceId) {
     return null;
   }
@@ -246,6 +246,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const { coolingActive } = useRendererCoolingMode();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(false);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -461,7 +462,9 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     typeof window !== 'undefined' &&
     (((window as any).__CHAT_MODE__ === 'public' ||
       window.location.pathname === '/remote-access/public' ||
-      window.location.pathname.startsWith('/remote-access/public/')) ??
+      window.location.pathname.startsWith('/remote-access/public/') ||
+      window.location.pathname === '/remote-access/workspace' ||
+      window.location.pathname.startsWith('/remote-access/workspace/')) ??
       false);
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
@@ -498,6 +501,20 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       setCurrentView(initialView);
     }
   }, [currentView, initialView, remoteScoped, setCurrentView]);
+
+  useEffect(() => {
+    if (currentView !== 'new-chat' || hasMountedNewChatOnce) {
+      return;
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      setHasMountedNewChatOnce(true);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [currentView, hasMountedNewChatOnce]);
 
   useActiveSessionsStream(
     (isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved) && !isPublicRemoteContext
@@ -867,7 +884,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
               taskId?: string;
               containerProfileId?: string;
               browserProfileId?: string;
-              referenceId?: string;
+              workspaceId?: string;
               resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
               resourceId?: string;
             }) => void
@@ -901,9 +918,9 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
           return;
         }
         usePageStore.getState().requestAglitNavigation({
-          referenceId:
-            typeof data.referenceId === 'string' && data.referenceId.trim().length > 0
-              ? data.referenceId.trim()
+          workspaceId:
+            typeof data.workspaceId === 'string' && data.workspaceId.trim().length > 0
+              ? data.workspaceId.trim()
               : undefined,
           resourceType:
             data.resourceType === 'agent' ||
@@ -2355,10 +2372,10 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const activeWorkspaceLogoSrc = useMemo(
     () =>
       resolveWorkspaceLogoSrc(
-        activeWorkspaceAccess?.referenceId,
+        activeWorkspaceAccess?.workspaceId,
         activeWorkspaceAccess?.companyLogoUrl
       ),
-    [activeWorkspaceAccess?.companyLogoUrl, activeWorkspaceAccess?.referenceId]
+    [activeWorkspaceAccess?.companyLogoUrl, activeWorkspaceAccess?.workspaceId]
   );
   const showWorkspaceBanner =
     Boolean(activeWorkspaceAccess && activeWorkspaceBannerText) &&
@@ -2555,7 +2572,18 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                           showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
-                        <NewChatPage />
+                        {!hasMountedNewChatOnce ? (
+                          <div className="flex h-full w-full items-center justify-center px-6">
+                            <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-950/35 px-5 py-6 text-center shadow-[0_18px_60px_-34px_rgba(15,23,42,0.9)] backdrop-blur-md">
+                              <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-cyan-200/35 border-t-cyan-200" />
+                              <p className="text-sm font-medium text-slate-100/92">
+                                Preparing new chat...
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <NewChatPage />
+                        )}
                       </div>
                     )}
                     {currentView === 'home' && (

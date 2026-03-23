@@ -70,7 +70,7 @@ export function getRemoteScopedReferenceIdFromUrl(): string | null {
   if (typeof window === 'undefined') {
     return null;
   }
-  const value = new URLSearchParams(window.location.search).get('aglitReferenceId');
+  const value = new URLSearchParams(window.location.search).get('workspaceId');
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 

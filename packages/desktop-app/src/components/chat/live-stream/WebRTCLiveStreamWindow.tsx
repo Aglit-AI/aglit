@@ -156,7 +156,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const showTimeline =
     !isPreview && visualFrames.length > 0 && typeof onChangeStartFrame === 'function';
-  const allowFrameFallback = status === 'running' || isPublicRemoteChat();
+  const allowFrameFallback = status === 'running' && !isPublicRemoteChat();
   const {
     fallbackToFrames,
     restartNonce,
@@ -465,7 +465,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'flex flex-col overflow-visible rounded-xl border border-slate-800/70 max-h-[85vh]';
+    : 'flex h-full min-h-0 flex-col overflow-visible rounded-xl border border-slate-800/70';
 
   if (!shouldUseDedicatedWebRtc || (fallbackToFrames && allowFrameFallback)) {
     return <VisualLiveStreamWindow {...props} />;

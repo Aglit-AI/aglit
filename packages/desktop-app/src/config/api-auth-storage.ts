@@ -253,10 +253,17 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
     return {};
   }
 
+  const mode = (window as any).__CHAT_MODE__;
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  const isUserRemoteSurface =
+    mode === 'user' ||
+    mode === 'two-factor' ||
+    pathname === '/remote-access/user' ||
+    pathname.startsWith('/remote-access/user/');
+
   const token = sanitizeToken(
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
   );
-  const hasToken = Boolean(token);
 
   const headers: Record<string, string> = {};
 
@@ -296,18 +303,11 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
       // Ignore URL parsing errors
     }
 
-    if (!hasToken) {
-      const host = window.location.hostname;
-      if (host === 'localhost' || host === '127.0.0.1') {
-        return 'local-dev@aglit.ai';
-      }
-    }
-
     return null;
   };
 
   const email = resolveRemoteUserEmail();
-  if (email) {
+  if (email && (isUserRemoteSurface || Boolean(token))) {
     headers['X-Aglit-User-Email'] = email;
   }
 

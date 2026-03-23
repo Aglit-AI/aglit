@@ -154,7 +154,7 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
 
   const containerClasses = [
     'overflow-hidden rounded-xl border border-slate-700/60 bg-slate-900/95 shadow-[0_0_24px_rgba(15,23,42,0.55)]',
-    isPreview ? 'w-full' : 'w-full h-full min-h-[420px] flex flex-col',
+    isPreview ? 'w-full' : 'w-full h-full min-h-0 flex flex-col',
     className || '',
   ]
     .filter(Boolean)

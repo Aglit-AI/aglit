@@ -208,7 +208,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
   };
   const loadChatLandingFeed = props.loadChatLandingFeed as (
     agentId?: string | null,
-    referenceId?: string | null
+    workspaceId?: string | null
   ) => Promise<void> | void;
 
   const chatLandingTaskItems = useMemo(() => {

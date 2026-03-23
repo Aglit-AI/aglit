@@ -130,6 +130,7 @@ describe('ChatAPI.initSession', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
+    window.history.replaceState({}, '', '/');
     jest.clearAllMocks();
   });
 
@@ -146,6 +147,24 @@ describe('ChatAPI.initSession', () => {
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/public/api/chats/init');
+    expect(String(url)).not.toContain('agentId=');
+  });
+
+  test('public-remote: appends workspaceId query param from URL context', async () => {
+    window.history.replaceState({}, '', '/remote-access/public?workspaceId=aglref_demo_123');
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { success: true, sessionId: 'public-init-2' },
+      })
+    );
+
+    const api = new ChatAPI({ context: 'public-remote', agentId: 'root-agent' });
+    await api.initSession({ agentId: 'root-agent' });
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/remote-access/public/api/chats/init');
+    expect(String(url)).toContain('workspaceId=aglref_demo_123');
     expect(String(url)).not.toContain('agentId=');
   });
 

@@ -4,7 +4,7 @@ import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceMode
 const STORAGE_KEY = 'aglit-active-access';
 
 export interface ActiveWorkspaceAccess {
-  referenceId: string;
+  workspaceId: string;
   slug: string;
   displayName?: string;
   companyId?: string;
@@ -14,6 +14,7 @@ export interface ActiveWorkspaceAccess {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
@@ -41,7 +42,7 @@ const readInitialAccess = (): ActiveWorkspaceAccess | null => {
     if (!parsed || typeof parsed !== 'object') {
       return null;
     }
-    if (typeof parsed.referenceId !== 'string' || parsed.referenceId.trim().length === 0) {
+    if (typeof parsed.workspaceId !== 'string' || parsed.workspaceId.trim().length === 0) {
       return null;
     }
     if (typeof parsed.slug !== 'string' || parsed.slug.trim().length === 0) {

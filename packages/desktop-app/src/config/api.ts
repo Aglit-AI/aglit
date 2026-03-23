@@ -52,6 +52,10 @@ const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
   }
 
   const resolveBase = (): string | null => {
+    const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
+    if (remoteScope === 'workspace') {
+      return REMOTE_ACCESS_PREFIXES.workspace;
+    }
     const explicit = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof explicit === 'string' && explicit.trim().length > 0) {
       return explicit.trim();
@@ -75,6 +79,12 @@ const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
     }
     if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
       return REMOTE_ACCESS_PREFIXES.user;
+    }
+    if (
+      pathname === '/remote-access/workspace' ||
+      pathname.startsWith('/remote-access/workspace/')
+    ) {
+      return REMOTE_ACCESS_PREFIXES.workspace;
     }
 
     return null;
@@ -168,7 +178,7 @@ const getRemoteWorkspaceReferenceId = (): string | null => {
   }
   try {
     const params = new URLSearchParams(window.location.search);
-    const queryReferenceId = normalizeAgentId(params.get('aglitReferenceId'));
+    const queryReferenceId = normalizeAgentId(params.get('workspaceId'));
     if (queryReferenceId) {
       return queryReferenceId;
     }
@@ -177,17 +187,19 @@ const getRemoteWorkspaceReferenceId = (): string | null => {
   }
   const injected = (window as any).__AGLIT_ACCESS__;
   if (injected && typeof injected === 'object') {
-    return normalizeAgentId((injected as { referenceId?: unknown }).referenceId);
+    return normalizeAgentId((injected as { workspaceId?: unknown }).workspaceId);
   }
   return null;
 };
 
 const isRemoteApiPath = (pathname: string): boolean =>
   pathname.startsWith(REMOTE_ACCESS_PREFIXES.user) ||
-  pathname.startsWith(REMOTE_ACCESS_PREFIXES.public);
+  pathname.startsWith(REMOTE_ACCESS_PREFIXES.public) ||
+  pathname.startsWith(REMOTE_ACCESS_PREFIXES.workspace);
 
 const isPublicRemoteApiPath = (pathname: string): boolean =>
-  pathname.startsWith(REMOTE_ACCESS_PREFIXES.public);
+  pathname.startsWith(REMOTE_ACCESS_PREFIXES.public) ||
+  pathname.startsWith(REMOTE_ACCESS_PREFIXES.workspace);
 
 const ensureRemoteAgentQuery = (value: string): string => {
   if (typeof window === 'undefined') {
@@ -195,8 +207,8 @@ const ensureRemoteAgentQuery = (value: string): string => {
   }
   const agentId = getRemoteAgentId();
   const deviceId = getRemoteDeviceId();
-  const aglitReferenceId = getRemoteWorkspaceReferenceId();
-  if (!agentId && !deviceId && !aglitReferenceId) {
+  const workspaceId = getRemoteWorkspaceReferenceId();
+  if (!agentId && !deviceId && !workspaceId) {
     return value;
   }
 
@@ -217,8 +229,8 @@ const ensureRemoteAgentQuery = (value: string): string => {
     if (deviceId && !hasDeviceParam) {
       params.append('deviceId', deviceId);
     }
-    if (aglitReferenceId && !hasReferenceParam) {
-      params.append('aglitReferenceId', aglitReferenceId);
+    if (workspaceId && !hasReferenceParam) {
+      params.append('workspaceId', workspaceId);
     }
     const query = params.toString();
     return `${pathname}${query ? `?${query}` : ''}${hash}`;
@@ -245,8 +257,8 @@ const ensureRemoteAgentQuery = (value: string): string => {
       if (deviceId && !hasDeviceParam) {
         params.append('deviceId', deviceId);
       }
-      if (aglitReferenceId && !hasReferenceParam) {
-        params.append('aglitReferenceId', aglitReferenceId);
+      if (workspaceId && !hasReferenceParam) {
+        params.append('workspaceId', workspaceId);
       }
       url.search = params.toString();
       return url.toString();
@@ -378,10 +390,10 @@ export const getApiUrl = (path: string = '') => {
   return ensureRemoteAgentQuery(joinBaseWithPath(getApiBaseUrlInternal(), normalizedPath));
 };
 
-export const getScopedPackageResourceUrl = (path: string, referenceId?: string | null): string => {
+export const getScopedPackageResourceUrl = (path: string, workspaceId?: string | null): string => {
   const baseUrl = getApiUrl(path);
   const normalizedReferenceId =
-    typeof referenceId === 'string' && referenceId.trim().length > 0 ? referenceId.trim() : null;
+    typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
   if (!normalizedReferenceId || typeof window === 'undefined') {
     return baseUrl;
   }
@@ -397,8 +409,8 @@ export const getScopedPackageResourceUrl = (path: string, referenceId?: string |
 
   try {
     const url = new URL(baseUrl, window.location.origin);
-    if (!url.searchParams.has('aglitReferenceId')) {
-      url.searchParams.set('aglitReferenceId', normalizedReferenceId);
+    if (!url.searchParams.has('workspaceId')) {
+      url.searchParams.set('workspaceId', normalizedReferenceId);
     }
     return url.toString();
   } catch {

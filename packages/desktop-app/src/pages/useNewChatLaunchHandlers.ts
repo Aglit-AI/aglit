@@ -156,7 +156,7 @@ export const useNewChatLaunchHandlers = ({
         try {
           const initResult = await chatAPI.initSession({
             agentId,
-            aglitReferenceId: forcedReferenceId,
+            workspaceId: forcedReferenceId,
             userInitiated: true,
             focus: false,
           });
@@ -232,7 +232,7 @@ export const useNewChatLaunchHandlers = ({
         const trimmedDraft = draft.trim();
         const response = await chatAPI.initSession({
           agentId,
-          aglitReferenceId: forcedReferenceId,
+          workspaceId: forcedReferenceId,
           userInitiated: true,
           focus: false,
         });

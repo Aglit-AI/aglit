@@ -81,7 +81,7 @@ type HomeWidgetItem = {
 
 type HomeWidgetsResponse = {
   success: boolean;
-  referenceId?: string;
+  workspaceId?: string;
   widgets?: HomeWidgetItem[];
   generatedAt?: string;
 };
@@ -476,9 +476,9 @@ const widgetMatchesScope = (
 
   const managedSource = asRecord(widget.managedSource);
   if (kind === 'default') {
-    const referenceId =
-      typeof managedSource?.referenceId === 'string' ? managedSource.referenceId.trim() : '';
-    return referenceId.length === 0;
+    const workspaceId =
+      typeof managedSource?.workspaceId === 'string' ? managedSource.workspaceId.trim() : '';
+    return workspaceId.length === 0;
   }
   if (!managedSource) {
     return false;
@@ -489,7 +489,7 @@ const widgetMatchesScope = (
   }
   if (kind === 'reference') {
     return (
-      normalizeScopeToken(managedSource.referenceId) === normalizeScopeToken(scopeFilter?.scopeId)
+      normalizeScopeToken(managedSource.workspaceId) === normalizeScopeToken(scopeFilter?.scopeId)
     );
   }
   if (kind === 'company') {
@@ -504,7 +504,7 @@ const widgetMatchesScope = (
 
 const normalizeWidgetAssetUrl = (
   url: string | undefined,
-  referenceId?: string | undefined
+  workspaceId?: string | undefined
 ): string | undefined => {
   if (typeof url !== 'string' || url.trim().length === 0) {
     return undefined;
@@ -512,27 +512,27 @@ const normalizeWidgetAssetUrl = (
   if (!url.startsWith('/system/package-resources/')) {
     return url;
   }
-  return getScopedPackageResourceUrl(url, referenceId);
+  return getScopedPackageResourceUrl(url, workspaceId);
 };
 
 const normalizeWidgetAssetUrls = (widget: HomeWidgetItem): HomeWidgetItem => {
   const managedSource = asRecord(widget.managedSource);
-  const referenceId =
-    typeof managedSource?.referenceId === 'string' && managedSource.referenceId.trim().length > 0
-      ? managedSource.referenceId.trim()
+  const workspaceId =
+    typeof managedSource?.workspaceId === 'string' && managedSource.workspaceId.trim().length > 0
+      ? managedSource.workspaceId.trim()
       : undefined;
 
   return {
     ...widget,
-    iconUrl: normalizeWidgetAssetUrl(widget.iconUrl, referenceId),
+    iconUrl: normalizeWidgetAssetUrl(widget.iconUrl, workspaceId),
     media: Array.isArray(widget.media)
       ? widget.media.map(media => ({
           ...media,
-          url: normalizeWidgetAssetUrl(media.url, referenceId) ?? media.url,
+          url: normalizeWidgetAssetUrl(media.url, workspaceId) ?? media.url,
           ...(typeof media.thumbnailUrl === 'string'
             ? {
                 thumbnailUrl:
-                  normalizeWidgetAssetUrl(media.thumbnailUrl, referenceId) ?? media.thumbnailUrl,
+                  normalizeWidgetAssetUrl(media.thumbnailUrl, workspaceId) ?? media.thumbnailUrl,
               }
             : {}),
         }))

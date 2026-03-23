@@ -62,7 +62,7 @@ type HomeWidgetItem = {
 
 type HomeWidgetsResponse = {
   success: boolean;
-  referenceId?: string;
+  workspaceId?: string;
   widgets?: HomeWidgetItem[];
   generatedAt?: string;
 };

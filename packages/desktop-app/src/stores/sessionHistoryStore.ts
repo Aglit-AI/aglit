@@ -115,7 +115,7 @@ const loadRecentConversationSummaries = async (
   lastScanTime: Date | null;
   hasMore: boolean;
 }> => {
-  const aglitReferenceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
+  const workspaceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   const remoteAuthApiKey =
     typeof options?.remoteAuthApiKey === 'string' && options.remoteAuthApiKey.trim().length > 0
@@ -132,7 +132,7 @@ const loadRecentConversationSummaries = async (
     offset: String(normalizedOffset),
     ...(agentId ? { agentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
-    ...(aglitReferenceId ? { aglitReferenceId } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
     ...(remoteAuthApiKey ? { authApiKey: remoteAuthApiKey } : {}),
     ...(remoteAuthUserEmail ? { authUserEmail: remoteAuthUserEmail } : {}),
   });
@@ -188,7 +188,7 @@ const buildRecentConversationRequestKey = (
   offset?: number,
   options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
 ): string => {
-  const aglitReferenceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
+  const workspaceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   const remoteAuthApiKey =
     typeof options?.remoteAuthApiKey === 'string' && options.remoteAuthApiKey.trim().length > 0
@@ -204,7 +204,7 @@ const buildRecentConversationRequestKey = (
     offset: offset ?? 0,
     agentId: agentId ?? null,
     showHiddenChats,
-    aglitReferenceId: aglitReferenceId ?? null,
+    workspaceId: workspaceId ?? null,
     remoteAuthApiKey,
     remoteAuthUserEmail,
   });

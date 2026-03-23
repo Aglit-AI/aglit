@@ -11,7 +11,7 @@ describe('aglitWorkspace managed source identity', () => {
     const source = resolveManagedTaskSource({
       id: 'import6ce4fd8b7a_meridian-smoke-test-on-demand',
       managedSource: {
-        referenceId: 'aglref_6ce4fd8b7ad2',
+        workspaceId: 'aglref_6ce4fd8b7ad2',
         resourceType: 'task',
         originalId: 'meridian-smoke-test-on-demand',
         resourceId: 'import6ce4fd8b7a_meridian-smoke-test-on-demand',
@@ -28,11 +28,11 @@ describe('aglitWorkspace managed source identity', () => {
     const source = resolveManagedTaskSource({
       id: 'importoldprefix_meridian-smoke-test-on-demand',
       managedSourceUrl:
-        'aglit-ai://aglits/aglref_6ce4fd8b7ad2?referenceId=aglref_6ce4fd8b7ad2&slug=meridian-ai-aglit&resourceType=task&resourceId=importoldprefix_meridian-smoke-test-on-demand&originalId=meridian-smoke-test-on-demand',
+        'aglit-ai://aglits/aglref_6ce4fd8b7ad2?workspaceId=aglref_6ce4fd8b7ad2&slug=meridian-ai-aglit&resourceType=task&resourceId=importoldprefix_meridian-smoke-test-on-demand&originalId=meridian-smoke-test-on-demand',
     });
 
     expect(source).toMatchObject({
-      referenceId: 'aglref_6ce4fd8b7ad2',
+      workspaceId: 'aglref_6ce4fd8b7ad2',
       slug: 'meridian-ai-aglit',
       resourceType: 'task',
       originalId: 'meridian-smoke-test-on-demand',
@@ -48,9 +48,9 @@ describe('aglitWorkspace managed source identity', () => {
       id: 'importnewprefix_meridian-lucas',
       name: 'Lucas (Meridian)',
       managedSource: {
-        referenceId: 'aglref_6ce4fd8b7ad2',
+        workspaceId: 'aglref_6ce4fd8b7ad2',
         sourceUrl:
-          'aglit-ai://aglits/aglref_6ce4fd8b7ad2?referenceId=aglref_6ce4fd8b7ad2&slug=meridian-ai-aglit&resourceType=agent&resourceId=importnewprefix_meridian-lucas&originalId=meridian-lucas',
+          'aglit-ai://aglits/aglref_6ce4fd8b7ad2?workspaceId=aglref_6ce4fd8b7ad2&slug=meridian-ai-aglit&resourceType=agent&resourceId=importnewprefix_meridian-lucas&originalId=meridian-lucas',
       },
     } as any);
 
@@ -86,7 +86,7 @@ describe('aglitWorkspace managed source identity', () => {
     );
 
     expect(source).toMatchObject({
-      referenceId: 'aglref_cf676e1914e9',
+      workspaceId: 'aglref_cf676e1914e9',
       slug: 'aglit-workspace',
       resourceType: 'agent',
       originalId: 'aglit-lucas-agent',

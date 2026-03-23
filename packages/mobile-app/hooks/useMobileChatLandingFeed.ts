@@ -112,11 +112,11 @@ export function useMobileChatLandingFeed(props: any) {
   } = props;
 
   const loadChatLandingFeed = useCallback(
-    async (agentId?: string | null, referenceId?: string | null) => {
+    async (agentId?: string | null, workspaceId?: string | null) => {
       const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
       const requestId = ++chatLandingFeedRequestIdRef.current;
       const normalizedReferenceId =
-        typeof referenceId === 'string' && referenceId.trim().length > 0 ? referenceId.trim() : '';
+        typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : '';
       const requestFeedKey = `${normalizedAgentId}::${normalizedReferenceId || defaultChatLandingAglitId}`;
       if (!hasSession || !normalizedAgentId) {
         setChatLandingPersonalization(null);
@@ -166,7 +166,7 @@ export function useMobileChatLandingFeed(props: any) {
         const query = new URLSearchParams();
         query.set('agentId', resolvedAgent.baseAgentId);
         if (normalizedReferenceId) {
-          query.set('referenceId', normalizedReferenceId);
+          query.set('workspaceId', normalizedReferenceId);
         }
         const feedUrl = appendRemoteAccessDeviceId(
           `${remoteAccessApiUrl}/chats/rail-feed?${query.toString()}`,
@@ -222,7 +222,7 @@ export function useMobileChatLandingFeed(props: any) {
 
         console.log('[mobile chat landing] feed load summary', {
           agentId: resolvedAgent.baseAgentId,
-          referenceId: normalizedReferenceId || null,
+          workspaceId: normalizedReferenceId || null,
           railBackgroundCount: data?.personalization?.backgrounds?.length ?? 0,
           toolBackgroundCount: primaryPersonalization?.backgrounds?.length ?? 0,
           myraBackgroundCount: 0,

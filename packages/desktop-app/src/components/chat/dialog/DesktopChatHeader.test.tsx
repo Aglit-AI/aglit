@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react';
 import path from 'node:path';
 
-import type { ApiAgent } from '../../../types/api';
 import { DesktopChatHeader } from './DesktopChatHeader';
 
 jest.mock('react', () =>
@@ -63,15 +62,9 @@ describe('DesktopChatHeader', () => {
   });
 
   it('renders agent info and action buttons in default mode', async () => {
-    // Default headers should include publish + docs actions.
+    // Default header should render uniform controls.
     providerSettingsState.developerModeEnabled = true;
     const onAgentClick = jest.fn();
-    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() =>
-      Promise.resolve({
-        id: 'agent-1',
-        name: 'Atlas',
-      })
-    );
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
         agent={{
@@ -84,35 +77,23 @@ describe('DesktopChatHeader', () => {
         agentId="agent-1"
         allowSessionActions={true}
         onAgentClick={onAgentClick}
-        loadPublishAgent={loadPublishAgent}
-        docsBaseUrl="https://example.com/docs"
         sessionId="session-1"
       />
     );
 
     expect(host.textContent).toContain('Atlas');
     expect(host.textContent).toContain('Short');
-    expect(host.textContent).toContain('Publish');
-    expect(host.textContent).toContain('Docs');
+    expect(host.textContent).not.toContain('Publish');
+    expect(host.textContent).not.toContain('Docs');
 
-    const publishButton = Array.from(host.querySelectorAll('button')).find(
-      button => button.textContent === 'Publish'
-    );
     const settingsButton = host.querySelector('button[aria-label^="Chat settings"]');
 
     expect(settingsButton).not.toBeNull();
-    if (publishButton) {
-      await act(async () => {
-        fireEvent.click(publishButton);
-      });
-    }
-    expect(loadPublishAgent).toHaveBeenCalled();
 
     await cleanup();
   });
 
   it('hides settings and memory controls when developer mode is disabled', async () => {
-    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
         agent={{
@@ -125,7 +106,6 @@ describe('DesktopChatHeader', () => {
         agentId="agent-1"
         allowSessionActions={true}
         variant="publicChat"
-        loadPublishAgent={loadPublishAgent}
         sessionId="session-1"
       />
     );
@@ -139,7 +119,6 @@ describe('DesktopChatHeader', () => {
   it('uses public chat layout and shows a back button', async () => {
     // Public chat headers hide publish/docs and show back navigation.
     const onBack = jest.fn();
-    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
         agent={null}
@@ -147,7 +126,6 @@ describe('DesktopChatHeader', () => {
         allowSessionActions={false}
         variant="publicChat"
         onBack={onBack}
-        loadPublishAgent={loadPublishAgent}
       />
     );
 
@@ -168,7 +146,6 @@ describe('DesktopChatHeader', () => {
   });
 
   it('shows the chat title as subtitle in windowed mode', async () => {
-    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const onAutopilotToggle = jest.fn();
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
@@ -184,7 +161,6 @@ describe('DesktopChatHeader', () => {
         variant="windowed"
         chatTitle="Sprint planning notes"
         onAutopilotToggle={onAutopilotToggle}
-        loadPublishAgent={loadPublishAgent}
         sessionId="session-1"
       />
     );
@@ -198,7 +174,6 @@ describe('DesktopChatHeader', () => {
   });
 
   it('shows the chat title as subtitle in public chat mode', async () => {
-    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const onAutopilotToggle = jest.fn();
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
@@ -214,7 +189,6 @@ describe('DesktopChatHeader', () => {
         variant="publicChat"
         chatTitle="Remote incident triage"
         onAutopilotToggle={onAutopilotToggle}
-        loadPublishAgent={loadPublishAgent}
         sessionId="session-1"
       />
     );
@@ -228,7 +202,6 @@ describe('DesktopChatHeader', () => {
   });
 
   it('prefers an explicit chat subtitle over chat title and agent description', async () => {
-    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
         agent={{
@@ -243,7 +216,6 @@ describe('DesktopChatHeader', () => {
         variant="windowed"
         chatTitle="Session title"
         chatSubtitle="First real user message"
-        loadPublishAgent={loadPublishAgent}
         sessionId="session-1"
       />
     );
@@ -256,7 +228,6 @@ describe('DesktopChatHeader', () => {
 
   it('shows Report Issue in the agent menu and calls the callback', async () => {
     providerSettingsState.developerModeEnabled = true;
-    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const onReportIssue = jest.fn();
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
@@ -269,7 +240,6 @@ describe('DesktopChatHeader', () => {
         }}
         agentId="agent-1"
         allowSessionActions={true}
-        loadPublishAgent={loadPublishAgent}
         sessionId="session-1"
         onReportIssue={onReportIssue}
       />

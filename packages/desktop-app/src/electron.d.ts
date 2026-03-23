@@ -284,7 +284,7 @@ interface ElectronAPI {
       taskId?: string;
       containerProfileId?: string;
       browserProfileId?: string;
-      referenceId?: string;
+      workspaceId?: string;
       resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
       resourceId?: string;
     }) => void

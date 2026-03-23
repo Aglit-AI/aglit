@@ -32,6 +32,7 @@ interface UseRemoteChatPublishOptions {
 
 const EXACT_EMAIL_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 
 const normalizeAllowedEmailPatterns = (patterns: string[]): string[] => {
   const unique = new Set<string>();
@@ -48,7 +49,38 @@ const normalizeAllowedEmailPatterns = (patterns: string[]): string[] => {
   return Array.from(unique);
 };
 
+const resolveWorkspaceAllowedEmailPatterns = (agent: ApiAgent | null): string[] => {
+  const managedSource =
+    agent && typeof agent === 'object'
+      ? ((agent as Record<string, unknown>).managedSource as Record<string, unknown> | null)
+      : null;
+  const companyIdRaw =
+    managedSource && typeof managedSource.companyId === 'string'
+      ? managedSource.companyId
+      : undefined;
+  const companyId = companyIdRaw?.trim().toLowerCase() || '';
+
+  const explicit = normalizeAllowedEmailPatterns(
+    Array.isArray(managedSource?.remoteAccessAllowedEmailPatterns)
+      ? managedSource.remoteAccessAllowedEmailPatterns.filter(
+          (entry: unknown): entry is string => typeof entry === 'string'
+        )
+      : []
+  );
+  if (explicit.length > 0) {
+    return explicit;
+  }
+  if (COMPANY_DOMAIN_PATTERN_RE.test(companyId)) {
+    return [`*@${companyId}`];
+  }
+  return [];
+};
+
 export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
+  const workspaceAllowedEmailPatterns = useMemo(
+    () => resolveWorkspaceAllowedEmailPatterns(agent),
+    [agent]
+  );
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
   const [pollingTempUrl, setPollingTempUrl] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -252,14 +284,17 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           });
           setRequireApiKey(resultData.requireApiKey !== false);
           setAuthMode(resultData.authMode === 'email' ? 'email' : 'api_key');
-          setAllowedEmailPatterns(
-            Array.isArray(resultData.allowedEmailPatterns)
-              ? normalizeAllowedEmailPatterns(
-                  resultData.allowedEmailPatterns.filter(
-                    (value: unknown): value is string => typeof value === 'string'
-                  )
+          const configuredAllowedEmailPatterns = Array.isArray(resultData.allowedEmailPatterns)
+            ? normalizeAllowedEmailPatterns(
+                resultData.allowedEmailPatterns.filter(
+                  (value: unknown): value is string => typeof value === 'string'
                 )
-              : []
+              )
+            : [];
+          setAllowedEmailPatterns(
+            configuredAllowedEmailPatterns.length > 0
+              ? configuredAllowedEmailPatterns
+              : workspaceAllowedEmailPatterns
           );
           const themeCss =
             typeof resultData.customThemeCss === 'string' ? resultData.customThemeCss : null;
@@ -272,7 +307,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           });
           setRequireApiKey(true);
           setAuthMode('api_key');
-          setAllowedEmailPatterns([]);
+          setAllowedEmailPatterns(workspaceAllowedEmailPatterns);
           setCustomThemeCss(null);
         }
       })
@@ -287,7 +322,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           });
           setRequireApiKey(true);
           setAuthMode('api_key');
-          setAllowedEmailPatterns([]);
+          setAllowedEmailPatterns(workspaceAllowedEmailPatterns);
           setCustomThemeCss(null);
         } else {
           console.warn('⚠️ Failed to load chat stream preferences:', caughtError);
@@ -303,7 +338,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     return () => {
       isSubscribed = false;
     };
-  }, [agentId, configRefreshIndex, defaultChatPreferences]);
+  }, [agentId, configRefreshIndex, defaultChatPreferences, workspaceAllowedEmailPatterns]);
 
   const updateChatConfig = useCallback(
     async (changes: Partial<Record<PublishPreference, boolean>>) => {
@@ -377,7 +412,20 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
             : 'email'
           : authMode;
       const effectiveAllowedEmailPatterns =
-        nextAuthMode === 'email' ? normalizeAllowedEmailPatterns(allowedEmailPatterns) : [];
+        nextAuthMode === 'email'
+          ? normalizeAllowedEmailPatterns(
+              allowedEmailPatterns.length > 0
+                ? allowedEmailPatterns
+                : workspaceAllowedEmailPatterns
+            )
+          : [];
+      if (
+        nextAuthMode === 'email' &&
+        allowedEmailPatterns.length === 0 &&
+        effectiveAllowedEmailPatterns.length > 0
+      ) {
+        setAllowedEmailPatterns(effectiveAllowedEmailPatterns);
+      }
       if (nextAuthMode === 'email' && effectiveAllowedEmailPatterns.length === 0) {
         setChatConfigError('Add at least one allowed email rule (`user@domain` or `*@domain`).');
         setUpdatingPreference(prev => {
@@ -490,6 +538,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       chatPreferences,
       defaultChatPreferences,
       requireApiKey,
+      workspaceAllowedEmailPatterns,
     ]
   );
 

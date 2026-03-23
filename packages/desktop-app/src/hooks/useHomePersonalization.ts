@@ -6,14 +6,37 @@ import { chatAPI } from '../api/chat-api';
 
 const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
 
+const shouldSkipRemoteChatSurfacePersonalization = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const isRemoteScoped =
+    (window as any).__CHAT_MODE__ === 'public' ||
+    (window as any).__CHAT_MODE__ === 'user' ||
+    window.location?.pathname?.includes('/remote-access/');
+  if (!isRemoteScoped) {
+    return false;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const surface = params.get('surface')?.trim().toLowerCase();
+  const hasSessionId = Boolean(params.get('sessionId')?.trim());
+  return surface === 'chat' || hasSessionId;
+};
+
 export function useHomePersonalization(
-  referenceId?: string | null,
+  workspaceId?: string | null,
   options?: { scopeId?: string | null }
 ) {
   const [personalization, setPersonalization] = useState<HomePersonalization | null>(null);
 
   const refreshPersonalization = useCallback(async () => {
-    const normalizedReferenceId = typeof referenceId === 'string' ? referenceId.trim() : '';
+    if (shouldSkipRemoteChatSurfacePersonalization()) {
+      return;
+    }
+
+    const normalizedReferenceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
     const normalizedScopeId = typeof options?.scopeId === 'string' ? options.scopeId.trim() : '';
 
     try {
@@ -34,11 +57,22 @@ export function useHomePersonalization(
         return previous.updatedAt === next.updatedAt ? previous : next;
       });
     } catch (error) {
-      console.warn('[useHomePersonalization] Failed to refresh personalization:', error);
+      const message = error instanceof Error ? error.message : String(error ?? '');
+      const normalized = message.toLowerCase();
+      const isExpectedRemoteChatScopeError =
+        normalized.includes('session owner token is required') ||
+        normalized.includes('session_owner_required');
+      if (!isExpectedRemoteChatScopeError) {
+        console.warn('[useHomePersonalization] Failed to refresh personalization:', error);
+      }
     }
-  }, [options?.scopeId, referenceId]);
+  }, [options?.scopeId, workspaceId]);
 
   useEffect(() => {
+    if (shouldSkipRemoteChatSurfacePersonalization()) {
+      return;
+    }
+
     let active = true;
     const runImmediate = async () => {
       if (!active) {

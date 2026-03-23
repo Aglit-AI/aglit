@@ -696,13 +696,29 @@ class SessionEventsManager {
       }
 
       try {
+        const resolvedAgentId = (() => {
+          const injected =
+            typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
+              ? ((window as any).__AGENT_ID__ as string).trim()
+              : '';
+          if (injected) {
+            return injected;
+          }
+          if (agentId && agentId.trim().length > 0) {
+            return agentId.trim();
+          }
+          return null;
+        })();
+
         // Use ChatAPI for consistent URL generation across all contexts
-        let url = chatAPI.getSessionEventsStreamUrl(sessionId);
+        let url = chatAPI.getSessionEventsStreamUrl(sessionId, resolvedAgentId ?? undefined);
         const isPublicRemoteContext =
           typeof window !== 'undefined' &&
           (((window as any).__CHAT_MODE__ === 'public' ||
             window.location.pathname === '/remote-access/public' ||
-            window.location.pathname.startsWith('/remote-access/public/')) ??
+            window.location.pathname.startsWith('/remote-access/public/') ||
+            window.location.pathname === '/remote-access/workspace' ||
+            window.location.pathname.startsWith('/remote-access/workspace/')) ??
             false);
 
         const ensurePublicOwnerToken = async (forceRefresh = false): Promise<void> => {
@@ -737,20 +753,6 @@ class SessionEventsManager {
         }
 
         sessionEventsDebugLog(`🔌 [SessionEventsManager] Connecting to: ${url}`);
-
-        const resolvedAgentId = (() => {
-          const injected =
-            typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
-              ? ((window as any).__AGENT_ID__ as string).trim()
-              : '';
-          if (injected) {
-            return injected;
-          }
-          if (agentId && agentId.trim().length > 0) {
-            return agentId.trim();
-          }
-          return null;
-        })();
 
         const requestStream = async (): Promise<Response> =>
           fetch(url, {

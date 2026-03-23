@@ -41,6 +41,7 @@ export type AglitReferenceSummary = {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
@@ -52,7 +53,7 @@ export type AglitWorkspace = {
   id: string;
   kind: 'default' | 'reference';
   label: string;
-  referenceId?: string;
+  workspaceId?: string;
   slug?: string;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
@@ -63,6 +64,7 @@ export type AglitWorkspace = {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
@@ -71,7 +73,7 @@ export type AglitWorkspace = {
 };
 
 type PreferredWorkspaceScope = {
-  referenceId?: string | null;
+  workspaceId?: string | null;
 };
 
 const DEFAULT_ASSISTANT_DESCRIPTION =
@@ -349,7 +351,7 @@ const resolvePrimaryAssistant = (
       id: reference.id,
       kind: 'reference',
       label: reference.displayName?.trim() || reference.companyName?.trim() || reference.slug,
-      referenceId: reference.id,
+      workspaceId: reference.id,
       slug: reference.slug,
       primaryAssistantAgentId: ROOT_AGENT_ID,
       primaryAssistantName: 'Lucas',
@@ -414,7 +416,7 @@ export const createReferenceWorkspaces = (
         id: reference.id,
         kind: 'reference' as const,
         label: buildWorkspaceHierarchyLabel(reference),
-        referenceId: reference.id,
+        workspaceId: reference.id,
         slug: reference.slug,
         scopeType: reference.scopeType,
         scopeId: reference.scopeId,
@@ -425,6 +427,7 @@ export const createReferenceWorkspaces = (
         organizationName: reference.organizationName,
         teamName: reference.teamName,
         companyLogoUrl: reference.companyLogoUrl,
+        remoteAccessAllowedEmailPatterns: reference.remoteAccessAllowedEmailPatterns,
         websiteBranding: reference.websiteBranding,
         ...assistant,
       };
@@ -476,12 +479,12 @@ export const getPreferredInitialAglitWorkspaceId = (
   workspaces: readonly AglitWorkspace[],
   preferredScope?: PreferredWorkspaceScope | null
 ): string => {
-  const normalizedReferenceId = preferredScope?.referenceId?.trim().toLowerCase() || '';
+  const normalizedReferenceId = preferredScope?.workspaceId?.trim().toLowerCase() || '';
   if (normalizedReferenceId) {
     const exactReferenceWorkspace = workspaces.find(
       workspace =>
         workspace.kind === 'reference' &&
-        workspace.referenceId?.trim().toLowerCase() === normalizedReferenceId
+        workspace.workspaceId?.trim().toLowerCase() === normalizedReferenceId
     );
     if (exactReferenceWorkspace) {
       return exactReferenceWorkspace.id;

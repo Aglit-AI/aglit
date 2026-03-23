@@ -146,7 +146,7 @@ function formatStatus(status: TaskStatus): string {
 }
 
 type ManagedTaskSource = {
-  referenceId?: string;
+  workspaceId?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;
@@ -177,7 +177,7 @@ const parseManagedScopeFromUrl = (sourceUrl: string | undefined): Partial<Manage
       return value || undefined;
     };
     return {
-      referenceId: read('referenceId'),
+      workspaceId: read('workspaceId'),
       companyId: read('companyId'),
       organizationId: read('organizationId'),
       teamId: read('teamId'),
@@ -210,7 +210,7 @@ const getManagedTaskSource = (task: Task | null | undefined): ManagedTaskSource 
   const organizationId =
     typeof source.organizationId === 'string' ? source.organizationId.trim() : '';
   const teamId = typeof source.teamId === 'string' ? source.teamId.trim() : '';
-  const referenceId = typeof source.referenceId === 'string' ? source.referenceId.trim() : '';
+  const workspaceId = typeof source.workspaceId === 'string' ? source.workspaceId.trim() : '';
   const companyName = typeof source.companyName === 'string' ? source.companyName.trim() : '';
   const organizationName =
     typeof source.organizationName === 'string' ? source.organizationName.trim() : '';
@@ -221,14 +221,14 @@ const getManagedTaskSource = (task: Task | null | undefined): ManagedTaskSource 
     typeof (task as any).managedSourceUrl === 'string' ? (task as any).managedSourceUrl : '';
   const parsedUrlScope = parseManagedScopeFromUrl(sourceUrl);
   if (
-    !referenceId &&
+    !workspaceId &&
     !companyId &&
     !organizationId &&
     !teamId &&
     !companyName &&
     !organizationName &&
     !teamName &&
-    !parsedUrlScope.referenceId &&
+    !parsedUrlScope.workspaceId &&
     !parsedUrlScope.companyName &&
     !parsedUrlScope.organizationName &&
     !parsedUrlScope.teamName
@@ -236,8 +236,8 @@ const getManagedTaskSource = (task: Task | null | undefined): ManagedTaskSource 
     return null;
   }
   return {
-    ...(referenceId || parsedUrlScope.referenceId
-      ? { referenceId: referenceId || parsedUrlScope.referenceId }
+    ...(workspaceId || parsedUrlScope.workspaceId
+      ? { workspaceId: workspaceId || parsedUrlScope.workspaceId }
       : {}),
     ...(companyId || parsedUrlScope.companyId
       ? { companyId: companyId || parsedUrlScope.companyId }
@@ -2137,14 +2137,14 @@ export function TasksPage() {
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
 
   const tasks = useMemo(() => {
-    if (!activeWorkspaceAccess?.referenceId) {
+    if (!activeWorkspaceAccess?.workspaceId) {
       return visibleTasks;
     }
     return visibleTasks.filter(task => {
       const source = getManagedTaskSource(task);
-      return source?.referenceId === activeWorkspaceAccess.referenceId;
+      return source?.workspaceId === activeWorkspaceAccess.workspaceId;
     });
-  }, [activeWorkspaceAccess?.referenceId, visibleTasks]);
+  }, [activeWorkspaceAccess?.workspaceId, visibleTasks]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');

@@ -31,6 +31,7 @@ const {
   isConversationHistoryFullyHydrated,
   getUnprocessedSessionEventStartIndex,
   shouldSuppressSlowTextFillers,
+  toAgentSummary,
 } = require('./chatDialogStateHelpers');
 const {
   shouldQueueTextInputForPendingApproval,
@@ -208,6 +209,45 @@ describe('isStalePendingApprovalError', () => {
 
   it('returns false for unrelated approval failures', () => {
     expect(isStalePendingApprovalError('Touch ID is required to approve tools.')).toBe(false);
+  });
+});
+
+describe('toAgentSummary', () => {
+  it('strips trailing managed company suffix from agent name', () => {
+    const summary = toAgentSummary({
+      id: 'handshake-lucas-agent',
+      name: 'Handy (Handshake)',
+      managedSource: {
+        companyName: 'Handshake',
+        companyId: 'joinhandshake.com',
+        slug: 'handshake-aglit',
+      },
+    });
+
+    expect(summary?.name).toBe('Handy');
+  });
+
+  it('keeps trailing parenthetical when it is not a managed company suffix', () => {
+    const summary = toAgentSummary({
+      id: 'handshake-lucas-agent',
+      name: 'Handy (Preview)',
+      managedSource: {
+        companyName: 'Handshake',
+        companyId: 'joinhandshake.com',
+        slug: 'handshake-aglit',
+      },
+    });
+
+    expect(summary?.name).toBe('Handy (Preview)');
+  });
+
+  it('strips Handshake suffix from legacy agent payloads without managedSource metadata', () => {
+    const summary = toAgentSummary({
+      id: 'import123_handshake-lucas-agent',
+      name: 'Handy (Handshake)',
+    });
+
+    expect(summary?.name).toBe('Handy');
   });
 });
 

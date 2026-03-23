@@ -27,7 +27,7 @@ interface ApiKeyLoginDialogProps {
 }
 
 interface WorkspaceAccessPayload {
-  referenceId: string;
+  workspaceId: string;
   slug: string;
   displayName?: string;
   companyId?: string;
@@ -37,6 +37,7 @@ interface WorkspaceAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
@@ -88,16 +89,31 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     });
   }, []);
 
+  const isWorkspaceSurface = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    const pathname = window.location.pathname || '';
+    const hasReferenceId = Boolean(
+      new URLSearchParams(window.location.search).get('workspaceId')?.trim().length
+    );
+    return (
+      pathname === '/remote-access/workspace' ||
+      pathname.startsWith('/remote-access/workspace/') ||
+      hasReferenceId
+    );
+  }, []);
+
   const remoteChatApiBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return '/remote-access/public/api';
+      return isWorkspaceSurface ? '/remote-access/workspace/api' : '/remote-access/public/api';
     }
     const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
-    return '/remote-access/public/api';
-  }, []);
+    return isWorkspaceSurface ? '/remote-access/workspace/api' : '/remote-access/public/api';
+  }, [isWorkspaceSurface]);
 
   const isPublicChatMode = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -106,11 +122,18 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     return (window as any).__CHAT_MODE__ === 'public';
   }, []);
 
-  const aglitReferenceId = useMemo(() => {
+  const remoteContext = useMemo<'workspace' | 'public' | 'user'>(() => {
+    if (!isPublicChatMode) {
+      return 'user';
+    }
+    return isWorkspaceSurface ? 'workspace' : 'public';
+  }, [isPublicChatMode, isWorkspaceSurface]);
+
+  const workspaceId = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
     }
-    const value = new URLSearchParams(window.location.search).get('aglitReferenceId');
+    const value = new URLSearchParams(window.location.search).get('workspaceId');
     if (!value || value.trim().length === 0) {
       return null;
     }
@@ -129,11 +152,11 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   }, []);
 
   const canManageReferenceApiKeys = useMemo(() => {
-    if (!aglitReferenceId || typeof window === 'undefined') {
+    if (!workspaceId || typeof window === 'undefined') {
       return false;
     }
     return typeof window.electronAPI?.invoke === 'function';
-  }, [aglitReferenceId]);
+  }, [workspaceId]);
 
   const invokeDesktopApi = useCallback(
     async <T,>(request: { method: string; path: string; body?: unknown }): Promise<T> => {
@@ -148,7 +171,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   );
 
   const loadReferenceApiKeys = useCallback(async () => {
-    if (!aglitReferenceId || !canManageReferenceApiKeys) {
+    if (!workspaceId || !canManageReferenceApiKeys) {
       return;
     }
 
@@ -161,7 +184,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         apiKeys?: ReferenceApiKeySummary[];
       }>({
         method: 'GET',
-        path: `/system/package-resources/references/${encodeURIComponent(aglitReferenceId)}/api-keys`,
+        path: `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`,
       });
 
       if (!response?.success) {
@@ -176,11 +199,11 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     } finally {
       setReferenceKeysLoading(false);
     }
-  }, [aglitReferenceId, canManageReferenceApiKeys, invokeDesktopApi]);
+  }, [workspaceId, canManageReferenceApiKeys, invokeDesktopApi]);
 
   const generateReferenceApiKey = useCallback(
     async (apiKeyName: string): Promise<GeneratedReferenceApiKey> => {
-      if (!aglitReferenceId) {
+      if (!workspaceId) {
         throw new Error('Missing aglit reference ID');
       }
 
@@ -190,7 +213,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         apiKey?: GeneratedReferenceApiKey;
       }>({
         method: 'POST',
-        path: `/system/package-resources/references/${encodeURIComponent(aglitReferenceId)}/api-keys`,
+        path: `/system/package-resources/references/${encodeURIComponent(workspaceId)}/api-keys`,
         body: { name: apiKeyName },
       });
 
@@ -201,7 +224,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       await loadReferenceApiKeys();
       return response.apiKey;
     },
-    [aglitReferenceId, invokeDesktopApi, loadReferenceApiKeys]
+    [workspaceId, invokeDesktopApi, loadReferenceApiKeys]
   );
 
   const submitApiKey = useCallback(
@@ -227,12 +250,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           baseUrl: resolvedBaseUrl,
           endpoint: ChatApiEndpoint.AUTHENTICATE,
           params: {},
-          context: isPublicChatMode ? 'public' : 'user',
+          context: remoteContext,
           query:
             typeof window !== 'undefined'
               ? {
-                  aglitReferenceId:
-                    new URLSearchParams(window.location.search).get('aglitReferenceId') ||
+                  workspaceId:
+                    new URLSearchParams(window.location.search).get('workspaceId') ||
                     undefined,
                 }
               : undefined,
@@ -260,9 +283,9 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
             | WorkspaceAccessPayload
             | null
             | undefined;
-          if (aglitAccess?.referenceId && aglitAccess?.slug) {
+          if (aglitAccess?.workspaceId && aglitAccess?.slug) {
             setActiveWorkspaceAccess({
-              referenceId: aglitAccess.referenceId,
+              workspaceId: aglitAccess.workspaceId,
               slug: aglitAccess.slug,
               displayName: aglitAccess.displayName,
               companyId: aglitAccess.companyId,
@@ -272,6 +295,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               organizationName: aglitAccess.organizationName,
               teamName: aglitAccess.teamName,
               companyLogoUrl: aglitAccess.companyLogoUrl,
+              remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
               websiteBranding: aglitAccess.websiteBranding,
               apiKeyId: aglitAccess.apiKeyId,
               apiKeyName: aglitAccess.apiKeyName,
@@ -322,6 +346,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       setActiveWorkspaceAccess,
       clearActiveWorkspaceAccess,
       isPublicChatMode,
+      remoteContext,
     ]
   );
 
@@ -342,7 +367,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           baseUrl: resolvedBaseUrl,
           endpoint: ChatApiEndpoint.AUTHENTICATE,
           params: {},
-          context: isPublicChatMode ? 'public' : 'user',
+          context: remoteContext,
           body: { email: normalizedEmail, requestCode: true },
           credentials: 'include',
         });
@@ -367,7 +392,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setRequestingCode(false);
       }
     },
-    [isPublicChatMode, remoteChatApiBasePath]
+    [remoteContext, remoteChatApiBasePath]
   );
 
   const verifyEmailCode = useCallback(async () => {
@@ -388,7 +413,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         baseUrl: resolvedBaseUrl,
         endpoint: ChatApiEndpoint.AUTHENTICATE,
         params: {},
-        context: isPublicChatMode ? 'public' : 'user',
+        context: remoteContext,
         body: { email: normalizedEmail, code },
         credentials: 'include',
       });
@@ -423,8 +448,8 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   }, [
     clearActiveWorkspaceAccess,
     email,
-    isPublicChatMode,
     onSuccess,
+    remoteContext,
     remoteChatApiBasePath,
     verificationCode,
   ]);

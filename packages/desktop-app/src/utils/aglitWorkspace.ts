@@ -3,7 +3,7 @@ import type { Agent } from '@/stores/agentStore';
 import type { AglitReferenceSummary, AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 
 export type ManagedSource = {
-  referenceId?: string;
+  workspaceId?: string;
   slug?: string;
   resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
   originalId?: string;
@@ -72,7 +72,7 @@ const readTrimmedString = (
 const parseManagedSourceUrl = (
   value: unknown
 ): {
-  referenceId?: string;
+  workspaceId?: string;
   slug?: string;
   resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
   originalId?: string;
@@ -110,7 +110,7 @@ const parseManagedSourceUrl = (
     };
 
     return {
-      referenceId: read('referenceId'),
+      workspaceId: read('workspaceId'),
       slug: read('slug'),
       resourceType,
       originalId: read('originalId'),
@@ -167,8 +167,8 @@ export const resolveManagedAgentSource = (
     readTrimmedString(managedSource, 'sourceUrl') ||
     readTrimmedString(importSource, 'sourceUrl') ||
     undefined;
-  const referenceId =
-    readTrimmedString(managedSource, 'referenceId') || parsedManagedSourceUrl?.referenceId;
+  const workspaceId =
+    readTrimmedString(managedSource, 'workspaceId') || parsedManagedSourceUrl?.workspaceId;
   const importSourceAgentId = readTrimmedString(importSource, 'agentId');
   const originalId =
     readTrimmedString(managedSource, 'originalId') ||
@@ -189,9 +189,9 @@ export const resolveManagedAgentSource = (
       ? resourceTypeRaw
       : 'agent';
 
-  if (referenceId || sourceUrl?.startsWith('aglit-ai://aglits')) {
+  if (workspaceId || sourceUrl?.startsWith('aglit-ai://aglits')) {
     return {
-      referenceId,
+      workspaceId,
       slug:
         readTrimmedString(managedSource, 'slug') ||
         parsedManagedSourceUrl?.slug ||
@@ -239,7 +239,7 @@ export const resolveManagedAgentSource = (
     options?.referencesBySlug?.get(packageSlug) ||
     (options?.activeAccess?.slug?.trim().toLowerCase() === packageSlug
       ? {
-          id: options.activeAccess.referenceId,
+          id: options.activeAccess.workspaceId,
           slug: options.activeAccess.slug,
           companyId: options.activeAccess.companyId,
           organizationId: options.activeAccess.organizationId,
@@ -256,7 +256,7 @@ export const resolveManagedAgentSource = (
   }
 
   return {
-    referenceId: matchedReference.id,
+    workspaceId: matchedReference.id,
     slug: matchedReference.slug,
     resourceType: 'agent',
     originalId: importSourceAgentId || parsedImportSourceUrl?.originalId || agent.id,
@@ -291,11 +291,11 @@ export const resolveManagedTaskSource = (task: unknown): ManagedSource | null =>
     return null;
   }
 
-  const referenceId =
-    readTrimmedString(source, 'referenceId') || parsedManagedSourceUrl?.referenceId;
+  const workspaceId =
+    readTrimmedString(source, 'workspaceId') || parsedManagedSourceUrl?.workspaceId;
 
   return {
-    referenceId,
+    workspaceId,
     slug:
       readTrimmedString(source, 'slug') ||
       parsedManagedSourceUrl?.slug ||
@@ -339,7 +339,7 @@ export const buildManagedSourceStableKey = (
     return normalizedFallback ? `local:${normalizedFallback}` : null;
   }
 
-  const referenceId = source.referenceId?.trim().toLowerCase();
+  const workspaceId = source.workspaceId?.trim().toLowerCase();
   const resourceType = source.resourceType?.trim().toLowerCase();
   const stableResourceId =
     source.originalId?.trim().toLowerCase() ||
@@ -356,8 +356,8 @@ export const buildManagedSourceStableKey = (
     return `${logicalScopeIdentity}:${resourceType}:${stableResourceId}`;
   }
 
-  if (referenceId && resourceType && stableResourceId) {
-    return `${referenceId}:${resourceType}:${stableResourceId}`;
+  if (workspaceId && resourceType && stableResourceId) {
+    return `${workspaceId}:${resourceType}:${stableResourceId}`;
   }
 
   const sourceUrl = source.sourceUrl?.trim().toLowerCase();
@@ -381,8 +381,8 @@ export const matchesWorkspace = (
   if (workspace.kind === 'default') {
     return false;
   }
-  const sourceReferenceId = source.referenceId?.trim().toLowerCase();
-  const workspaceReferenceId = workspace.referenceId?.trim().toLowerCase();
+  const sourceReferenceId = source.workspaceId?.trim().toLowerCase();
+  const workspaceReferenceId = workspace.workspaceId?.trim().toLowerCase();
   if (sourceReferenceId && workspaceReferenceId && sourceReferenceId === workspaceReferenceId) {
     return true;
   }

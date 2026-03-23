@@ -3,6 +3,7 @@ import {
   getPublicChatApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
+  setPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -33,6 +34,7 @@ export interface APIRequest<TBody = unknown> {
   rawResponse?: boolean;
   isFormData?: boolean; // Flag to indicate FormData body
   skipCache?: boolean; // Skip cache for this request
+  sessionOwnerRetryAttempted?: boolean; // Internal: prevent infinite retry loops
 }
 
 // Simple in-memory cache for IPC responses (replaces HTTP caching)
@@ -150,6 +152,121 @@ class ApiClient {
     return Object.keys(headers).some(headerName => headerName.toLowerCase() === target);
   }
 
+  private isSessionOwnerTokenError(value: unknown): boolean {
+    if (!this.isRecord(value)) {
+      return false;
+    }
+
+    const topLevelError = typeof value.error === 'string' ? value.error.toLowerCase() : '';
+    const topLevelMessage = typeof value.message === 'string' ? value.message.toLowerCase() : '';
+    const nestedError = this.isRecord(value.error) ? value.error : null;
+    const nestedCode = typeof nestedError?.code === 'string' ? nestedError.code.toLowerCase() : '';
+    const nestedMessage =
+      typeof nestedError?.message === 'string' ? nestedError.message.toLowerCase() : '';
+
+    return (
+      topLevelError === 'session_owner_invalid' ||
+      topLevelError === 'session_owner_required' ||
+      nestedCode === 'session_owner_invalid' ||
+      nestedCode === 'session_owner_required' ||
+      topLevelMessage.includes('session owner token') ||
+      nestedMessage.includes('session owner token')
+    );
+  }
+
+  private async refreshPublicSessionOwnerToken(
+    sessionId: string,
+    requestHeaders?: Record<string, string>,
+    requestPath?: string
+  ): Promise<boolean> {
+    const trimmedSessionId = sessionId.trim();
+    if (!trimmedSessionId || typeof window === 'undefined') {
+      return false;
+    }
+
+    const extractAgentIdFromPath = (candidatePath?: string): string | null => {
+      if (!candidatePath || typeof candidatePath !== 'string') {
+        return null;
+      }
+      try {
+        const parsed = new URL(candidatePath, 'http://localhost');
+        const value = parsed.searchParams.get('agentId');
+        if (!value) {
+          return null;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      } catch {
+        return null;
+      }
+    };
+    const scopedAgentId =
+      extractAgentIdFromPath(requestPath) ||
+      (typeof (window as any).__AGENT_ID__ === 'string' &&
+      (window as any).__AGENT_ID__.trim().length > 0
+        ? (window as any).__AGENT_ID__.trim()
+        : null);
+    const authPath = `/chats/auth?sessionId=${encodeURIComponent(trimmedSessionId)}${
+      scopedAgentId ? `&agentId=${encodeURIComponent(scopedAgentId)}` : ''
+    }`;
+    const apiKey = getPublicChatApiKey();
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...getRemoteUserAuthHeaders(),
+    };
+
+    if (apiKey && !this.hasHeader(headers, 'x-api-key')) {
+      headers['x-api-key'] = apiKey;
+    }
+
+    if (requestHeaders) {
+      for (const [key, value] of Object.entries(requestHeaders)) {
+        const lower = key.toLowerCase();
+        if (lower === 'x-aglit-session-owner') {
+          continue;
+        }
+        if (!this.hasHeader(headers, key)) {
+          headers[key] = value;
+        }
+      }
+    }
+
+    try {
+      const response = await fetch(this.getApiUrl(authPath), {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        return false;
+      }
+
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!payload || typeof payload !== 'object') {
+        return false;
+      }
+
+      const ownerToken =
+        typeof payload.sessionOwnerToken === 'string' && payload.sessionOwnerToken.trim().length > 0
+          ? payload.sessionOwnerToken.trim()
+          : null;
+      const ownerSessionId =
+        typeof payload.sessionOwnerSessionId === 'string' &&
+        payload.sessionOwnerSessionId.trim().length > 0
+          ? payload.sessionOwnerSessionId.trim()
+          : trimmedSessionId;
+
+      if (!ownerToken) {
+        return false;
+      }
+
+      setPublicChatSessionOwnerToken(ownerSessionId, ownerToken);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private isWebRtcViewerEventsPath(path: string): boolean {
     return (
       path.includes('/remote-desktop/webrtc/sessions/') &&
@@ -190,8 +307,7 @@ class ApiClient {
     }
     return (
       normalized.startsWith('/remote-access/public') ||
-      normalized.startsWith('/sessions') ||
-      normalized.startsWith('/agents/')
+      normalized.startsWith('/remote-access/workspace')
     );
   }
 
@@ -368,7 +484,9 @@ class ApiClient {
       const isPublicRemotePath =
         typeof window !== 'undefined' &&
         (window.location.pathname === '/remote-access/public' ||
-          window.location.pathname.startsWith('/remote-access/public/'));
+          window.location.pathname.startsWith('/remote-access/public/') ||
+          window.location.pathname === '/remote-access/workspace' ||
+          window.location.pathname.startsWith('/remote-access/workspace/'));
       const isUserRemoteChat = !isPublicRemotePath && isRemoteUserChat();
       if (isUserRemoteChat) {
         const clientInstanceId = getRemoteSessionClientId();
@@ -389,7 +507,8 @@ class ApiClient {
         : `/${resolvedPath}`;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
-        normalizedResolvedPath === '/remote-access/public/api/chats/auth';
+        normalizedResolvedPath === '/remote-access/public/api/chats/auth' ||
+        normalizedResolvedPath === '/remote-access/workspace/api/chats/auth';
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
       const ownerTokenForSession = chatSessionId
         ? getPublicChatSessionOwnerToken(chatSessionId)
@@ -603,6 +722,27 @@ class ApiClient {
           errorMessage = isHtmlError ? `Tunnel Error (HTTP ${response.status})` : trimmed;
         } else {
           errorMessage = `REST API error: ${response.status} ${response.statusText}`;
+        }
+
+        const shouldRetryWithFreshOwnerToken =
+          isPublicChatMode &&
+          Boolean(chatSessionId) &&
+          request.sessionOwnerRetryAttempted !== true &&
+          !normalizedResolvedPath.includes('/chats/auth') &&
+          response.status === 403 &&
+          this.isSessionOwnerTokenError(errorBody);
+        if (shouldRetryWithFreshOwnerToken && chatSessionId) {
+          const refreshed = await this.refreshPublicSessionOwnerToken(
+            chatSessionId,
+            headers,
+            normalizedResolvedPath
+          );
+          if (refreshed) {
+            return this.call({
+              ...request,
+              sessionOwnerRetryAttempted: true,
+            });
+          }
         }
 
         const error = new Error(errorMessage);

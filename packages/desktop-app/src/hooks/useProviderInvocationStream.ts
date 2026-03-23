@@ -66,8 +66,9 @@ export async function streamProviderInvocation(
   };
 
   const isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  const isDesktopContext = chatAPI.getContext() === 'desktop';
 
-  if (isElectron) {
+  if (isElectron && isDesktopContext) {
     const electronAPI = (window as any).electronAPI;
     if (!electronAPI?.agentSessions?.executeOneShot) {
       throw new Error('Provider invocation IPC is not available');

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
     <title>Aglit AI</title>
     <script>
       (function() {
@@ -17,7 +17,7 @@
           /^\/agents\/[^/]+\/chats/.test(path) ||
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
-        var workspaceReference = params.get('aglitReferenceId');
+        var workspaceReference = params.get('workspaceId');
         var hasWorkspaceReference =
           typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
@@ -62,7 +62,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #081527 !important;
+        background: #08132B !important;
         color: #dbeafe;
         overflow: hidden;
         transition: opacity 540ms ease-out, visibility 540ms ease-out;
@@ -129,7 +129,7 @@
         background:
           radial-gradient(circle at 18% 18%, rgba(56, 189, 248, 0.2), transparent 28%),
           radial-gradient(circle at 82% 82%, rgba(37, 99, 235, 0.2), transparent 30%),
-          #081527;
+          #08132B;
         transition: opacity 540ms ease-out, transform 760ms ease-out;
       }
       .startup-screen .startup-video-shell::after {
@@ -155,7 +155,7 @@
         align-items: center;
         justify-content: center;
         padding: clamp(14px, 2.4vw, 28px);
-        background: #081527;
+        background: #08132B;
         background-image: none;
       }
       html.remote-workspace-mode .startup-screen .startup-video-shell::after,
@@ -169,7 +169,7 @@
         object-fit: contain;
         transform: none;
         filter: none;
-        background: #081527;
+        background: #08132B;
       }
       .startup-screen.startup-hidden .startup-video-shell {
         opacity: 0;
@@ -264,7 +264,7 @@
       /* Remote chat mode keeps the landscape composition on wide screens and switches to vertical on portrait/narrow screens */
       html.remote-chat-mode .startup-screen,
       body.remote-chat-mode .startup-screen {
-        background: #071326 !important;
+        background: #08132B !important;
       }
       html.remote-chat-mode .startup-screen .startup-ambient,
       body.remote-chat-mode .startup-screen .startup-ambient {
@@ -399,7 +399,7 @@
           /^\/agents\/[^/]+\/chats/.test(window.location.pathname) ||
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
-        var workspaceReference = params.get('aglitReferenceId');
+        var workspaceReference = params.get('workspaceId');
         var hasWorkspaceReference =
           typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();

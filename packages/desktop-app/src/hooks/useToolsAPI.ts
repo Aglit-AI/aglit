@@ -210,8 +210,12 @@ export async function executeTool<
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-  // Use "hidden" session ID for UI tool calls - these are filtered from recents
-  const effectiveSessionId = sessionId || 'hidden';
+  const normalizedSessionId =
+    typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
+  // Keep hidden session defaults for local desktop UI tooling, but in remote chat
+  // contexts do not force "hidden" so server-side auth/session routing can apply.
+  const effectiveSessionId =
+    normalizedSessionId ?? (isRemoteChatMode ? undefined : 'hidden');
 
   const request: ToolExecutionRequest = {
     jsonrpc: '2.0',

@@ -24,6 +24,9 @@ import {
   requestWebRtcRetryForStream,
 } from '../live-stream/webRtcLiveStreamState';
 
+const LAST_ACTIVE_STREAM_STORAGE_PREFIX = 'aglit:last-live-stream:';
+const WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX = 1024;
+
 interface UseLiveStreamUIOptions {
   /** Initial active stream ID (e.g., from URL params) */
   initialActiveStreamId?: string | null;
@@ -158,6 +161,47 @@ export function resolvePendingStreamActivation(
   return streamExists ? pendingStreamId : null;
 }
 
+export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const normalizedSessionId = normalizeNonEmptyString(sessionId);
+  if (!normalizedSessionId) {
+    return null;
+  }
+  try {
+    const value = window.localStorage.getItem(
+      `${LAST_ACTIVE_STREAM_STORAGE_PREFIX}${normalizedSessionId}`
+    );
+    const normalized = normalizeNonEmptyString(value);
+    return normalized ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function persistLastLiveStreamId(
+  sessionId: string | null | undefined,
+  streamId: string | null | undefined
+): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const normalizedSessionId = normalizeNonEmptyString(sessionId);
+  const normalizedStreamId = normalizeNonEmptyString(streamId);
+  if (!normalizedSessionId || !normalizedStreamId) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      `${LAST_ACTIVE_STREAM_STORAGE_PREFIX}${normalizedSessionId}`,
+      normalizedStreamId
+    );
+  } catch {
+    // Ignore storage write failures.
+  }
+}
+
 export function useLiveStreamUI({
   initialActiveStreamId = null,
   sessionId,
@@ -199,11 +243,27 @@ export function useLiveStreamUI({
   const publicDesktopAutostartSessionRef = useRef<string | null>(null);
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipPersistedRestoreRef = useRef(false);
+  const lastPersistedStreamRef = useRef<{ sessionId: string | null; streamId: string | null }>({
+    sessionId: null,
+    streamId: null,
+  });
+  const streamSelectionSessionId = useMemo(
+    () => sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? sessionId ?? null,
+    [fallbackSessionId, sessionId, sessionIdForStreams, timelineSessionId]
+  );
   const voiceSessionKey = sessionIdForStreams ?? timelineSessionId ?? '';
   const pendingStreamClick = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.pendingStreamClick ?? null
   );
   const clearStreamClick = useVoiceSessionStore(state => state.clearStreamClick);
+  const [isWindowWideEnoughForPersistedRestore, setIsWindowWideEnoughForPersistedRestore] =
+    useState(() => {
+      if (!windowed || typeof window === 'undefined') {
+        return true;
+      }
+      return window.innerWidth >= WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX;
+    });
 
   const pendingExpandedStreamRef = useRef<string | null>(null);
   const openStreamOrQueue = useCallback(
@@ -229,15 +289,35 @@ export function useLiveStreamUI({
     }
   }, [initialActiveStreamId, isOpen, openStreamOrQueue]);
 
-  // Reset layout state when session changes
+  // Reset transient stream UI state when selected session changes.
   useEffect(() => {
-    if (!sessionId || !agentId) {
-      pendingExpandedStreamRef.current = null;
+    pendingExpandedStreamRef.current = null;
+    skipPersistedRestoreRef.current = false;
+  }, [streamSelectionSessionId]);
+
+  useEffect(() => {
+    if (isOpen) {
       return;
     }
+    skipPersistedRestoreRef.current = false;
+  }, [isOpen]);
 
-    pendingExpandedStreamRef.current = null;
-  }, [sessionId, agentId]);
+  useEffect(() => {
+    if (!windowed || typeof window === 'undefined') {
+      setIsWindowWideEnoughForPersistedRestore(true);
+      return;
+    }
+    const handleResize = () => {
+      setIsWindowWideEnoughForPersistedRestore(
+        window.innerWidth >= WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX
+      );
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [windowed]);
 
   // Clear activeStreamId if the stream is no longer available
   useEffect(() => {
@@ -412,6 +492,53 @@ export function useLiveStreamUI({
   }, [activeStream, activeStreamId]);
 
   useEffect(() => {
+    if (windowed && !isWindowWideEnoughForPersistedRestore) {
+      return;
+    }
+    if (skipPersistedRestoreRef.current) {
+      return;
+    }
+    if (!isOpen || activeStreamId || initialActiveStreamId) {
+      return;
+    }
+    const restoreSessionId = normalizeNonEmptyString(streamSelectionSessionId);
+    if (!restoreSessionId) {
+      return;
+    }
+    const persistedStreamId = getPersistedLastLiveStreamId(restoreSessionId);
+    if (!persistedStreamId) {
+      return;
+    }
+    openStreamOrQueue(persistedStreamId);
+  }, [
+    activeStreamId,
+    initialActiveStreamId,
+    isOpen,
+    isWindowWideEnoughForPersistedRestore,
+    openStreamOrQueue,
+    windowed,
+    streamSelectionSessionId,
+  ]);
+
+  useEffect(() => {
+    if (!streamSelectionSessionId || !activeStreamId) {
+      return;
+    }
+    const previous = lastPersistedStreamRef.current;
+    if (
+      previous.sessionId === streamSelectionSessionId &&
+      previous.streamId === activeStreamId
+    ) {
+      return;
+    }
+    persistLastLiveStreamId(streamSelectionSessionId, activeStreamId);
+    lastPersistedStreamRef.current = {
+      sessionId: streamSelectionSessionId,
+      streamId: activeStreamId,
+    };
+  }, [activeStreamId, streamSelectionSessionId]);
+
+  useEffect(() => {
     if (!activeStreamId || !sessionIdForStreams || !forceHydrateLiveStreams) {
       return;
     }
@@ -437,6 +564,7 @@ export function useLiveStreamUI({
       if (e.detail?.type === 'live_stream_expand' && e.detail.streamId) {
         openStreamOrQueue(e.detail.streamId);
       } else if (e.detail?.type === 'live_stream_collapse') {
+        skipPersistedRestoreRef.current = true;
         setActiveStreamId(null);
         setExpandedStreamStartFrame(null);
         pendingExpandedStreamRef.current = null;
@@ -459,6 +587,7 @@ export function useLiveStreamUI({
   );
 
   const handleCloseLiveStream = useCallback(() => {
+    skipPersistedRestoreRef.current = true;
     setActiveStreamId(null);
     setExpandedStreamStartFrame(null);
   }, []);

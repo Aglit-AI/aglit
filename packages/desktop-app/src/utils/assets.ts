@@ -5,6 +5,11 @@
 function getRemoteScopePrefix(): string | null {
   if (typeof window === 'undefined') return null;
 
+  const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
+  if (remoteScope === 'workspace') {
+    return '/remote-access/workspace';
+  }
+
   const chatMode = (window as any).__CHAT_MODE__;
   if (chatMode === 'user') {
     return '/remote-access/user';

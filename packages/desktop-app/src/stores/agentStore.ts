@@ -235,7 +235,7 @@ const isRemoteChatEnv = (): boolean => {
   const search = window.location?.search ?? '';
   const params = new URLSearchParams(search);
   const surfaceParam = params.get('surface');
-  const workspaceReferenceIdParam = params.get('aglitReferenceId');
+  const workspaceReferenceIdParam = params.get('workspaceId');
   const hasWorkspaceReferenceId =
     typeof workspaceReferenceIdParam === 'string' && workspaceReferenceIdParam.trim().length > 0;
   const chatMode = (window as any).__CHAT_MODE__;

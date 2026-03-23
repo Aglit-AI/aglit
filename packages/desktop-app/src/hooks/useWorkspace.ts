@@ -41,6 +41,29 @@ const normalizePhraseList = (value: unknown): string[] => {
   return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
 };
 
+const normalizeRemoteAccessAllowedEmailPatterns = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const exactEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const wildcardPattern = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
+  const unique = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const normalized = entry.trim().toLowerCase();
+    if (!normalized) {
+      continue;
+    }
+    if (!exactEmailPattern.test(normalized) && !wildcardPattern.test(normalized)) {
+      continue;
+    }
+    unique.add(normalized);
+  }
+  return Array.from(unique);
+};
+
 const normalizeWebsiteBrandingFont = (value: unknown): AglitWebsiteBrandingFont | undefined => {
   if (!value || typeof value !== 'object') {
     return undefined;
@@ -140,6 +163,9 @@ const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
       organizationName: toTrimmedString(value.organizationName),
       teamName: toTrimmedString(value.teamName),
       companyLogoUrl: toTrimmedString(value.companyLogoUrl),
+      remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+        (reference as Record<string, unknown>).remoteAccessAllowedEmailPatterns
+      ),
       websiteBranding: normalizeWebsiteBranding(
         (reference as Record<string, unknown>).websiteBranding
       ),
@@ -265,15 +291,15 @@ const resolveScopeFromActiveAccess = (
 const buildReferenceFromActiveAccess = (
   access: ActiveWorkspaceAccess
 ): AglitReferenceSummary | null => {
-  const referenceId = toTrimmedString(access.referenceId);
+  const workspaceId = toTrimmedString(access.workspaceId);
   const slug = toTrimmedString(access.slug);
-  if (!referenceId || !slug) {
+  if (!workspaceId || !slug) {
     return null;
   }
 
   const scope = resolveScopeFromActiveAccess(access);
   return {
-    id: referenceId,
+    id: workspaceId,
     slug,
     displayName: toTrimmedString(access.displayName),
     scopeType: scope.scopeType,
@@ -285,6 +311,9 @@ const buildReferenceFromActiveAccess = (
     organizationName: toTrimmedString(access.organizationName),
     teamName: toTrimmedString(access.teamName),
     companyLogoUrl: toTrimmedString(access.companyLogoUrl),
+    remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+      access.remoteAccessAllowedEmailPatterns
+    ),
     websiteBranding: access.websiteBranding,
   };
 };
@@ -309,6 +338,10 @@ const mergeReferenceWithActiveAccess = (
     organizationName: reference.organizationName || toTrimmedString(access.organizationName),
     teamName: reference.teamName || toTrimmedString(access.teamName),
     companyLogoUrl: reference.companyLogoUrl || toTrimmedString(access.companyLogoUrl),
+    remoteAccessAllowedEmailPatterns:
+      reference.remoteAccessAllowedEmailPatterns?.length
+        ? reference.remoteAccessAllowedEmailPatterns
+        : normalizeRemoteAccessAllowedEmailPatterns(access.remoteAccessAllowedEmailPatterns),
     websiteBranding: reference.websiteBranding ?? access.websiteBranding,
   };
 };
@@ -346,7 +379,7 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   }
 
   const params = new URLSearchParams(window.location.search ?? '');
-  const workspaceReferenceId = params.get('aglitReferenceId');
+  const workspaceReferenceId = params.get('workspaceId');
   const hasWorkspaceReferenceId =
     typeof workspaceReferenceId === 'string' && workspaceReferenceId.trim().length > 0;
   const chatMode = (window as any).__CHAT_MODE__;
@@ -399,11 +432,11 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
   }
 
   const params = new URLSearchParams(window.location.search ?? '');
-  const aglitReferenceId = params.get('aglitReferenceId')?.trim() || '';
+  const workspaceId = params.get('workspaceId')?.trim() || '';
   const searchParams = new URLSearchParams();
   searchParams.set('includeInternal', '1');
-  if (aglitReferenceId) {
-    searchParams.set('referenceId', aglitReferenceId);
+  if (workspaceId) {
+    searchParams.set('workspaceId', workspaceId);
   }
   const queryString = `?${searchParams.toString()}`;
   const candidateUrls = buildRemoteApiCandidateUrls(
@@ -600,7 +633,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     return () => {
       cancelled = true;
     };
-  }, [activeAccess?.referenceId, loadReferences, options?.forcedReferenceId]);
+  }, [activeAccess?.workspaceId, loadReferences, options?.forcedReferenceId]);
 
   const rootAgent = useMemo(
     () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
@@ -640,16 +673,16 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const preferredWorkspaceId = useMemo(
     () =>
       getPreferredInitialAglitWorkspaceId(workspaces, {
-        referenceId: activeAccess?.referenceId,
+        workspaceId: activeAccess?.workspaceId,
       }),
-    [activeAccess?.referenceId, workspaces]
+    [activeAccess?.workspaceId, workspaces]
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
     if (forcedReferenceId) {
       return (
         workspaces.find(
-          workspace => workspace.kind === 'reference' && workspace.referenceId === forcedReferenceId
+          workspace => workspace.kind === 'reference' && workspace.workspaceId === forcedReferenceId
         ) || workspaces[0]
       );
     }

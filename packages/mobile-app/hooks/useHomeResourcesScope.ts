@@ -212,7 +212,7 @@ export function useHomeResourcesScope({
         return false;
       }
 
-      if (managedSource?.referenceId && managedSource.referenceId === selectedChatLandingAglit.id) {
+      if (managedSource?.workspaceId && managedSource.workspaceId === selectedChatLandingAglit.id) {
         return true;
       }
 

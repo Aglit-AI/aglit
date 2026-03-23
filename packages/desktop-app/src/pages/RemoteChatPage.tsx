@@ -26,6 +26,7 @@ import {
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  setPublicChatApiKey,
   setPublicChatAuthSessionId,
   setRemoteSessionId,
   setRemoteSessionToken,
@@ -732,7 +733,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     }
 
     const scope = (window as any).__REMOTE_CHAT_SCOPE__;
-    if (scope === 'user' || scope === 'public') {
+    if (scope === 'user' || scope === 'public' || scope === 'workspace') {
+      if (scope === 'workspace') {
+        return 'public';
+      }
       return scope;
     }
 
@@ -744,6 +748,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       if (apiBasePath.includes('/remote-access/public')) {
         return 'public';
       }
+      if (apiBasePath.includes('/remote-access/workspace')) {
+        return 'public';
+      }
     }
 
     const path = window.location?.pathname ?? '';
@@ -751,6 +758,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       return 'user';
     }
     if (path.includes('/remote-access/public')) {
+      return 'public';
+    }
+    if (path.includes('/remote-access/workspace')) {
       return 'public';
     }
 
@@ -1619,10 +1629,23 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     [isPublicChat]
   );
 
-  const remoteChatAuthPath = useMemo(
-    () => `${remoteChatApiBasePath}/chats/auth`,
-    [remoteChatApiBasePath]
-  );
+  const remoteChatAuthPath = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return `${remoteChatApiBasePath}/chats/auth`;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const scopedWorkspaceId = params.get('workspaceId')?.trim();
+    const scopedSessionId = params.get('sessionId')?.trim();
+    const authQuery = new URLSearchParams();
+    if (scopedWorkspaceId) {
+      authQuery.set('workspaceId', scopedWorkspaceId);
+    }
+    if (scopedSessionId) {
+      authQuery.set('sessionId', scopedSessionId);
+    }
+    const queryString = authQuery.toString();
+    return `${remoteChatApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
+  }, [remoteChatApiBasePath]);
 
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const twoFactorCodeInputId = useId();
@@ -1643,6 +1666,32 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     }
 
     const params = new URLSearchParams(window.location.search);
+    if (resolveChatMode() === 'public') {
+      const canonicalApiKey = params.get('apiKey')?.trim() || null;
+      const legacyApiKey = params.get('api_key')?.trim() || null;
+      if (!canonicalApiKey && legacyApiKey) {
+        params.set('apiKey', legacyApiKey);
+        params.delete('api_key');
+        const nextQuery = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`
+        );
+      } else if (legacyApiKey) {
+        params.delete('api_key');
+        const nextQuery = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`
+        );
+      }
+      const queryApiKey = params.get('apiKey');
+      if (queryApiKey && queryApiKey.trim().length > 0) {
+        setPublicChatApiKey(queryApiKey.trim());
+      }
+    }
     const pathParams = extractChatRouteParams(window.location.pathname);
     const forkParam = params.get('forkSession');
     const normalizedForkParam = forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null;
@@ -1997,6 +2046,22 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           'X-Requested-With': 'XMLHttpRequest',
           'Cache-Control': 'no-cache',
         };
+
+        if (isPublicChat) {
+          // Workspace/public chat auth requires API key on first handshake before cookie session exists.
+          const scopedUrlApiKey =
+            typeof window !== 'undefined'
+              ? new URLSearchParams(window.location.search).get('apiKey')?.trim() || null
+              : null;
+          const publicApiKey = scopedUrlApiKey || getPublicChatApiKey();
+          if (publicApiKey) {
+            headers['x-api-key'] = publicApiKey;
+            // Keep storage synchronized so subsequent API calls reuse the key.
+            if (scopedUrlApiKey) {
+              setPublicChatApiKey(scopedUrlApiKey);
+            }
+          }
+        }
 
         const clientInstanceId = clientInstanceIdRef.current;
         if (clientInstanceId) {
@@ -4432,7 +4497,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             }`}
             layout="public"
             allowAgentNavigation={false}
-            headerVariant="publicChat"
+            headerVariant={embedded ? 'default' : 'publicChat'}
             onBack={isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}

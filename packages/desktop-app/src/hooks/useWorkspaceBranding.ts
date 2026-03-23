@@ -26,40 +26,40 @@ const normalizeReferenceAssetRelativePath = (value: string | undefined): string 
 };
 
 const resolveWorkspaceBrandingAssetUrl = (
-  workspace: Pick<AglitWorkspace, 'kind' | 'referenceId'>,
+  workspace: Pick<AglitWorkspace, 'kind' | 'workspaceId'>,
   relativePath: string | undefined
 ): string | undefined => {
   if (workspace.kind !== 'reference') {
     return undefined;
   }
-  const referenceId = workspace.referenceId?.trim();
+  const workspaceId = workspace.workspaceId?.trim();
   const normalizedPath = normalizeReferenceAssetRelativePath(relativePath);
-  if (!referenceId || !normalizedPath) {
+  if (!workspaceId || !normalizedPath) {
     return undefined;
   }
 
   return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(referenceId)}/assets/${normalizeAssetPath(normalizedPath)}`,
-    referenceId
+    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/assets/${normalizeAssetPath(normalizedPath)}`,
+    workspaceId
   );
 };
 
 const resolveWorkspaceCompanyLogoUrl = (
-  workspace: Pick<AglitWorkspace, 'kind' | 'referenceId' | 'companyLogoUrl'>
+  workspace: Pick<AglitWorkspace, 'kind' | 'workspaceId' | 'companyLogoUrl'>
 ): string | undefined => {
   if (workspace.kind !== 'reference') {
     return undefined;
   }
-  const referenceId = workspace.referenceId?.trim();
+  const workspaceId = workspace.workspaceId?.trim();
   const logoValue = workspace.companyLogoUrl?.trim();
-  if (!referenceId || !logoValue) {
+  if (!workspaceId || !logoValue) {
     return undefined;
   }
 
   // Always derive from the same-origin icon proxy endpoint to avoid CORS-tainted canvases.
   return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(referenceId)}/icon`,
-    referenceId
+    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`,
+    workspaceId
   );
 };
 
@@ -462,7 +462,7 @@ export const useWorkspaceBranding = (
   workspace: Pick<
     AglitWorkspace,
     | 'kind'
-    | 'referenceId'
+    | 'workspaceId'
     | 'websiteBranding'
     | 'companyId'
     | 'companyName'
@@ -478,8 +478,8 @@ export const useWorkspaceBranding = (
       return [];
     }
 
-    const referenceId = workspace.referenceId?.trim();
-    if (!referenceId) {
+    const workspaceId = workspace.workspaceId?.trim();
+    if (!workspaceId) {
       return [];
     }
 
@@ -490,7 +490,7 @@ export const useWorkspaceBranding = (
         continue;
       }
       resolved.push({
-        family: `${FONT_FACE_PREFIX}-${referenceId}-${index}`,
+        family: `${FONT_FACE_PREFIX}-${workspaceId}-${index}`,
         sourceUrl,
         weight: font.weight?.trim() || undefined,
         style: font.style?.trim() || undefined,

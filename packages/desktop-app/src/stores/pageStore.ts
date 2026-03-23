@@ -33,7 +33,7 @@ export interface PendingTaskNavigation {
 }
 
 export interface PendingAglitNavigation {
-  referenceId?: string;
+  workspaceId?: string;
   resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
   resourceId?: string;
   sourceUrl?: string;

@@ -199,9 +199,9 @@ const getManagedToolReferenceId = (
   if (!managedSource) {
     return null;
   }
-  const referenceId =
-    typeof managedSource.referenceId === 'string' ? managedSource.referenceId.trim() : '';
-  return referenceId || null;
+  const workspaceId =
+    typeof managedSource.workspaceId === 'string' ? managedSource.workspaceId.trim() : '';
+  return workspaceId || null;
 };
 
 const stripImportedPrefix = (name: string | undefined): string => {
@@ -1724,7 +1724,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const dedupedTools = useMemo(() => {
     const seen = new Set<string>();
     const result: ExtendedToolListItem[] = [];
-    const activeReferenceId = activeWorkspaceAccess?.referenceId || null;
+    const activeReferenceId = activeWorkspaceAccess?.workspaceId || null;
 
     for (const tool of tools) {
       if (isSystemTool(tool)) {
@@ -1743,7 +1743,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     return result;
-  }, [activeWorkspaceAccess?.referenceId, tools]);
+  }, [activeWorkspaceAccess?.workspaceId, tools]);
 
   const filteredTools = useMemo(() => {
     let filtered = [...dedupedTools];

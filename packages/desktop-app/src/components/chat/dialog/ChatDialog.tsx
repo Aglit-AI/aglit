@@ -42,7 +42,6 @@ import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
-import { Dialog } from '../../Dialog';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
 import {
@@ -506,15 +505,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialAutopilotEnabled = false,
   } = props;
   const isPublicLayout = layout === 'public';
-  const [isPublicWideViewport, setIsPublicWideViewport] = useState(() =>
+  const isSplitLayoutEnabled = isPublicLayout || windowed;
+  const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
       ? true
       : window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX
   );
-  const [isPublicStreamPaneCollapsed, setIsPublicStreamPaneCollapsed] = useState(false);
-  const isPublicDesktopSplitLayout = isPublicLayout && isPublicWideViewport;
-  const shouldUsePublicDesktopSplitLayout =
-    isPublicDesktopSplitLayout && !isPublicStreamPaneCollapsed;
+  const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
+  const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
+  const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
@@ -526,25 +525,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const { t } = useTypedTranslation();
 
   useEffect(() => {
-    if (!isPublicLayout || typeof window === 'undefined') {
+    if (!isSplitLayoutEnabled || typeof window === 'undefined') {
       return;
     }
     const handleResize = () => {
-      setIsPublicWideViewport(window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX);
+      setIsSplitWideViewport(window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX);
     };
     handleResize();
     window.addEventListener('resize', handleResize);
     return () => {
       window.removeEventListener('resize', handleResize);
     };
-  }, [isPublicLayout]);
+  }, [isSplitLayoutEnabled]);
 
   useEffect(() => {
-    if (isPublicDesktopSplitLayout) {
+    if (isDesktopSplitLayout) {
       return;
     }
-    setIsPublicStreamPaneCollapsed(false);
-  }, [isPublicDesktopSplitLayout]);
+    setIsSplitStreamPaneCollapsed(false);
+  }, [isDesktopSplitLayout]);
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const { error: showError, info: showInfo } = useToast();
@@ -4008,7 +4007,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
-    isPublicLayout: isPublicDesktopSplitLayout,
+    isPublicLayout: isDesktopSplitLayout,
     windowed,
     allowSessionActions,
     fallbackSessionId: sessionId ?? null,
@@ -4039,20 +4038,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [activeStreamId, handleCloseLiveStream, trackChatInteraction]);
 
   const handleOpenComputerWithSplitReveal = useCallback(async () => {
-    if (isPublicDesktopSplitLayout) {
-      setIsPublicStreamPaneCollapsed(false);
+    if (isDesktopSplitLayout) {
+      if (shouldUseDesktopSplitLayout) {
+        setIsSplitStreamPaneCollapsed(true);
+        return;
+      }
+      setIsSplitStreamPaneCollapsed(false);
     }
     await handleOpenComputer();
-  }, [handleOpenComputer, isPublicDesktopSplitLayout]);
-  const isPublicComputerButtonActive = isPublicLayout
-    ? isPublicDesktopSplitLayout
-      ? shouldUsePublicDesktopSplitLayout
+  }, [handleOpenComputer, isDesktopSplitLayout, shouldUseDesktopSplitLayout]);
+  const isPublicComputerButtonActive = isSplitLayoutEnabled
+    ? isDesktopSplitLayout
+      ? shouldUseDesktopSplitLayout
       : Boolean(desktopStream?.streamId && activeStreamId === desktopStream.streamId)
     : false;
 
   const splitLayoutSessionKey = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   useEffect(() => {
-    setIsPublicStreamPaneCollapsed(false);
+    setIsSplitStreamPaneCollapsed(false);
   }, [splitLayoutSessionKey]);
 
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
@@ -4701,8 +4704,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleCollapsedPreviewExpand = useCallback(
     (previewSessionId: string, streamId: string) => {
-      if (isPublicDesktopSplitLayout) {
-        setIsPublicStreamPaneCollapsed(false);
+      if (isDesktopSplitLayout) {
+        setIsSplitStreamPaneCollapsed(false);
       }
       if (windowed || isPublicLayout || !hasElectronOverlay) {
         openLiveStreamWithTracking(previewSessionId, streamId, 'collapsed_preview');
@@ -4718,7 +4721,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [
       hasElectronOverlay,
-      isPublicDesktopSplitLayout,
+      isDesktopSplitLayout,
       isPublicLayout,
       openLiveStreamWithTracking,
       openOverlay,
@@ -4865,20 +4868,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
+  const publicPaneStream = activeStream ?? publicSelectedVisualStream;
+
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
       <button
         type="button"
-        onClick={() => setIsPublicStreamPaneCollapsed(true)}
+        onClick={() => setIsSplitStreamPaneCollapsed(true)}
         className="absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/70 bg-slate-950/70 text-slate-200 transition hover:border-slate-500 hover:bg-slate-900 hover:text-white"
         aria-label="Collapse live stream"
         title="Collapse live stream"
       >
         <X className="h-4 w-4" />
       </button>
-      {publicSelectedVisualStream ? (
+      {publicPaneStream ? (
         <LiveStreamWindow
-          event={publicSelectedVisualStream}
+          event={publicPaneStream}
           attachmentSessionId={attachmentSessionId ?? undefined}
           variant="full"
           showControls={false}
@@ -4940,7 +4945,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onReportIssue={handleReportIssue}
       onCloseWindow={windowed ? resetAndClose : undefined}
       onOpenComputer={isPublicLayout ? handleOpenComputerWithSplitReveal : undefined}
-      computerDisabled={!desktopStream && !allowSessionActions && !isPublicDesktopSplitLayout}
+      computerDisabled={!desktopStream && !allowSessionActions && !isDesktopSplitLayout}
       computerActive={isPublicComputerButtonActive}
       onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
       terminalDisabled={!allowSessionActions}
@@ -4966,9 +4971,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const mainPanel = (
     <div className={`${mainPanelClasses} relative overflow-hidden`}>
-      {!shouldUsePublicDesktopSplitLayout ? chatHeader : null}
-      {!shouldUsePublicDesktopSplitLayout && isPublicLayout ? publicErrorBanner : null}
-      {shouldUsePublicDesktopSplitLayout ? (
+      {!shouldUseDesktopSplitLayout ? chatHeader : null}
+      {!shouldUseDesktopSplitLayout && isPublicLayout ? publicErrorBanner : null}
+      {shouldUseDesktopSplitLayout ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
           <section className="flex min-h-0 min-w-0 flex-1 border-b border-slate-800/70 bg-slate-950 md:basis-2/3 md:border-b-0 md:border-r">
             {publicStreamPane}
@@ -5031,7 +5036,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
   const shouldRenderExpandedStreamDialog =
-    activeStream !== null && (!isPublicLayout || !isPublicWideViewport);
+    activeStream !== null && (!isSplitLayoutEnabled || !isSplitWideViewport);
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
     <DesktopMirroringDialog
       isOpen={true}
@@ -5051,10 +5056,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   ) : null;
   const terminalStreamDialog =
-    terminalDialogOpen && isPublicLayout ? (
+    terminalDialogOpen && isSplitLayoutEnabled ? (
       <TerminalMirroringDialog
         isOpen={true}
-        isPublicLayout={isPublicLayout}
+        isPublicLayout={isSplitLayoutEnabled}
         targetSessionId={resolveStreamSessionId(
           sessionIdForStreams,
           sessionForTimeline.id,
@@ -5115,9 +5120,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const hideOverlayDialogs = avatarOverlayActive && !isPublicLayout && !windowed;
 
-  const mainContent = isPublicLayout ? (
-    dialogContent
-  ) : windowed ? (
+  const mainContent = windowed ? (
     <div className="relative w-full h-full" style={{ borderRadius: '16px' }}>
       <div
         className="relative w-full h-full flex flex-col overflow-hidden"
@@ -5133,20 +5136,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       </div>
     </div>
   ) : !hideOverlayDialogs ? (
-    <Dialog
-      isOpen={isOpen}
-      onClose={resetAndClose}
-      maxWidth="4xl"
-      showCloseButton
-      headerContent={null}
-      zIndex={99999}
-      variant="default"
-      contentClassName="p-0"
-      overlayPaddingClassName="px-12 sm:px-16 py-12"
-      className=""
-    >
-      {mainPanel}
-    </Dialog>
+    dialogContent
   ) : null;
 
   return (
@@ -5204,7 +5194,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           />
         ) : null}
         {!hideOverlayDialogs ? rejectReasonDialog : null}
-        {isPublicLayout ? terminalStreamDialog : null}
+        {isSplitLayoutEnabled ? terminalStreamDialog : null}
         {expandedStreamDialog}
       </>
     </RemoteCameraProvider>

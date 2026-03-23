@@ -1874,7 +1874,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'flex flex-col overflow-visible rounded-xl border border-slate-800/70 max-h-[85vh]';
+    : 'flex h-full min-h-0 flex-col overflow-visible rounded-xl border border-slate-800/70';
 
   const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
     if (!isImageHighlightingAnnotation(currentAction)) {

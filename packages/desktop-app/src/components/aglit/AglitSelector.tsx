@@ -126,13 +126,13 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
     return null;
   }
   const rawLogo = workspace.companyLogoUrl?.trim() || '';
-  const referenceId = workspace.referenceId?.trim() || '';
-  if (!rawLogo || !referenceId) {
+  const workspaceId = workspace.workspaceId?.trim() || '';
+  if (!rawLogo || !workspaceId) {
     return null;
   }
   return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(referenceId)}/icon`,
-    referenceId
+    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`,
+    workspaceId
   );
 };
 

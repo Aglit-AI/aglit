@@ -1,6 +1,15 @@
-import { resolveOpenStreamState, resolvePendingStreamActivation } from './useLiveStreamUI';
+import {
+  getPersistedLastLiveStreamId,
+  persistLastLiveStreamId,
+  resolveOpenStreamState,
+  resolvePendingStreamActivation,
+} from './useLiveStreamUI';
 
 describe('useLiveStreamUI helper logic', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   it('queues stream IDs when stream is not yet available', () => {
     const result = resolveOpenStreamState('stream-pending', []);
     expect(result.activeStreamId).toBeNull();
@@ -18,5 +27,11 @@ describe('useLiveStreamUI helper logic', () => {
     expect(resolvePendingStreamActivation('stream-1', [{ streamId: 'stream-1' }] as any)).toBe(
       'stream-1'
     );
+  });
+
+  it('persists and restores the last opened stream per session', () => {
+    persistLastLiveStreamId('session-123', 'desktop-1');
+    expect(getPersistedLastLiveStreamId('session-123')).toBe('desktop-1');
+    expect(getPersistedLastLiveStreamId('session-456')).toBeNull();
   });
 });

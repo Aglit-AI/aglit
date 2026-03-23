@@ -126,7 +126,7 @@ type ReferenceResources = {
 
 type ReferenceResourcesResponse = {
   success: boolean;
-  referenceId: string;
+  workspaceId: string;
   resources?: Partial<ReferenceResources>;
   warning?: string;
 };
@@ -147,7 +147,7 @@ type ReferenceHistoryEntry = {
 
 type ReferenceHistoryResponse = {
   success: boolean;
-  referenceId: string;
+  workspaceId: string;
   history?: ReferenceHistoryEntry[];
   sources?: {
     local?: number;
@@ -219,8 +219,8 @@ type DetailsTabProps = {
   onSelectedSourceModeChange: (mode: WorkspaceSourceMode) => void;
   refreshMessage: string | null;
   copySourcePointer: (pointer: string) => Promise<void>;
-  downloadZipSource: (referenceId: string) => void;
-  onCloneRepository: (referenceId: string) => Promise<void>;
+  downloadZipSource: (workspaceId: string) => void;
+  onCloneRepository: (workspaceId: string) => Promise<void>;
   cloningReferenceId: string | null;
   diffState: {
     hasDiff: boolean;
@@ -229,9 +229,9 @@ type DetailsTabProps = {
     error?: string | null;
   };
   onOpenDiff: () => void;
-  onCreateDemo: (referenceId: string, demoFor?: string) => Promise<void>;
+  onCreateDemo: (workspaceId: string, demoFor?: string) => Promise<void>;
   onGenerateApiKey: (
-    referenceId: string,
+    workspaceId: string,
     apiKeyName: string
   ) => Promise<{
     id: string;
@@ -240,9 +240,9 @@ type DetailsTabProps = {
     createdAt: string;
     lastUsed?: string;
   }>;
-  onDeleteDemoLink: (referenceId: string, apiKeyId: string) => Promise<void>;
+  onDeleteDemoLink: (workspaceId: string, apiKeyId: string) => Promise<void>;
   apiKeysBusyReferenceId: string | null;
-  buildDemoLinkForApiKey: (referenceId: string, apiKey: string) => string;
+  buildDemoLinkForApiKey: (workspaceId: string, apiKey: string) => string;
   apiKeys: ReferenceApiKeySummary[];
   apiKeysLoading: boolean;
   apiKeysError?: string | null;
@@ -1103,7 +1103,7 @@ const redactApiKeyFromDemoUrl = (value: string): string => {
 
   try {
     const parsed = new URL(trimmed);
-    const sensitiveParamNames = ['apiKey', 'api_key'] as const;
+    const sensitiveParamNames = ['apiKey'] as const;
     for (const paramName of sensitiveParamNames) {
       const existing = parsed.searchParams.get(paramName);
       if (existing && existing.trim().length > 0) {
@@ -1117,10 +1117,7 @@ const redactApiKeyFromDemoUrl = (value: string): string => {
         /([?&]apiKey=)([^&]+)/i,
         (_match, prefix, secret) => `${prefix}${maskQuerySecret(String(secret))}`
       )
-      .replace(
-        /([?&]api_key=)([^&]+)/i,
-        (_match, prefix, secret) => `${prefix}${maskQuerySecret(String(secret))}`
-      );
+      ;
   }
 };
 
@@ -1298,7 +1295,8 @@ export function WorkspacePage() {
     }
 
     if (isLocalhostOrigin && runtimeUrl) {
-      return `${runtimeUrl.protocol}//${runtimeUrl.hostname}:${configuredRemoteAccessPort}`;
+      // Canonicalize local demo links to localhost (not 127.0.0.1) for consistency and CSP parity.
+      return `${runtimeUrl.protocol}//localhost:${configuredRemoteAccessPort}`;
     }
 
     if (runtimeOrigin && !runtimeOrigin.startsWith('file://')) {
@@ -1309,9 +1307,9 @@ export function WorkspacePage() {
   }, [demoAccountHash]);
 
   const buildDemoUrlForReference = useCallback(
-    (referenceId: string, options?: { apiKey?: string; demoFor?: string }) => {
+    (workspaceId: string, options?: { apiKey?: string; demoFor?: string }) => {
       const params = new URLSearchParams();
-      params.set('aglitReferenceId', referenceId);
+      params.set('workspaceId', workspaceId);
       if (demoAccountHash) {
         params.set('hash', demoAccountHash);
       }
@@ -1379,20 +1377,20 @@ export function WorkspacePage() {
   }, [executeWorkspaceTool, toast, t]);
 
   const loadReferenceResources = useCallback(
-    async (referenceId: string) => {
-      setResourceLoadingReferenceId(referenceId);
+    async (workspaceId: string) => {
+      setResourceLoadingReferenceId(workspaceId);
       setResourceLoadErrorByReference(prev => ({
         ...prev,
-        [referenceId]: null,
+        [workspaceId]: null,
       }));
 
       try {
         const response = await executeWorkspaceTool<ReferenceResourcesResponse>(
           {
             action: 'get_resources',
-            referenceId,
+            workspaceId,
           },
-          `UI: Load Aglit reference resources ${referenceId}`
+          `UI: Load Aglit reference resources ${workspaceId}`
         );
 
         if (!response?.success) {
@@ -1401,7 +1399,7 @@ export function WorkspacePage() {
 
         setResourcesByReference(prev => ({
           ...prev,
-          [referenceId]: normalizeResources(response.resources),
+          [workspaceId]: normalizeResources(response.resources),
         }));
       } catch (loadResourceError) {
         const message =
@@ -1410,7 +1408,7 @@ export function WorkspacePage() {
             : t('aglitsPage.errors.loadResourcesFailed');
         setResourceLoadErrorByReference(prev => ({
           ...prev,
-          [referenceId]: message,
+          [workspaceId]: message,
         }));
       } finally {
         setResourceLoadingReferenceId(null);
@@ -1420,20 +1418,20 @@ export function WorkspacePage() {
   );
 
   const loadReferenceHistory = useCallback(
-    async (referenceId: string) => {
-      setHistoryLoadingReferenceId(referenceId);
+    async (workspaceId: string) => {
+      setHistoryLoadingReferenceId(workspaceId);
       setHistoryLoadErrorByReference(prev => ({
         ...prev,
-        [referenceId]: null,
+        [workspaceId]: null,
       }));
 
       try {
         const response = await executeWorkspaceTool<ReferenceHistoryResponse>(
           {
             action: 'get_history',
-            referenceId,
+            workspaceId,
           },
-          `UI: Load Aglit reference history ${referenceId}`
+          `UI: Load Aglit reference history ${workspaceId}`
         );
 
         if (!response?.success) {
@@ -1443,7 +1441,7 @@ export function WorkspacePage() {
         const historyEntries = Array.isArray(response.history) ? response.history : [];
         setHistoryByReference(prev => ({
           ...prev,
-          [referenceId]: historyEntries,
+          [workspaceId]: historyEntries,
         }));
       } catch (loadHistoryError) {
         const message =
@@ -1452,7 +1450,7 @@ export function WorkspacePage() {
             : 'Failed to load reference history.';
         setHistoryLoadErrorByReference(prev => ({
           ...prev,
-          [referenceId]: message,
+          [workspaceId]: message,
         }));
       } finally {
         setHistoryLoadingReferenceId(null);
@@ -1462,11 +1460,11 @@ export function WorkspacePage() {
   );
 
   const loadReferenceApiKeys = useCallback(
-    async (referenceId: string) => {
-      setApiKeysLoadingReferenceId(referenceId);
+    async (workspaceId: string) => {
+      setApiKeysLoadingReferenceId(workspaceId);
       setApiKeysLoadErrorByReference(prev => ({
         ...prev,
-        [referenceId]: null,
+        [workspaceId]: null,
       }));
 
       try {
@@ -1477,9 +1475,9 @@ export function WorkspacePage() {
         }>(
           {
             action: 'list_api_keys',
-            referenceId,
+            workspaceId,
           },
-          `UI: List Aglit API keys ${referenceId}`
+          `UI: List Aglit API keys ${workspaceId}`
         );
 
         if (!response?.success) {
@@ -1488,17 +1486,17 @@ export function WorkspacePage() {
 
         setApiKeysByReference(prev => ({
           ...prev,
-          [referenceId]: Array.isArray(response.apiKeys) ? response.apiKeys : [],
+          [workspaceId]: Array.isArray(response.apiKeys) ? response.apiKeys : [],
         }));
       } catch (loadKeysError) {
         const message =
           loadKeysError instanceof Error ? loadKeysError.message : 'Failed to load API keys';
         setApiKeysLoadErrorByReference(prev => ({
           ...prev,
-          [referenceId]: message,
+          [workspaceId]: message,
         }));
       } finally {
-        setApiKeysLoadingReferenceId(current => (current === referenceId ? null : current));
+        setApiKeysLoadingReferenceId(current => (current === workspaceId ? null : current));
       }
     },
     [executeWorkspaceTool]
@@ -1535,8 +1533,8 @@ export function WorkspacePage() {
   );
 
   const loadReferenceDiff = useCallback(
-    async (referenceId: string) => {
-      const normalizedReferenceId = referenceId.trim();
+    async (workspaceId: string) => {
+      const normalizedReferenceId = workspaceId.trim();
       if (!normalizedReferenceId) {
         return;
       }
@@ -1555,7 +1553,7 @@ export function WorkspacePage() {
         const response = await executeWorkspaceTool<ReferenceDiffResponse>(
           {
             action: 'get_diff',
-            referenceId: normalizedReferenceId,
+            workspaceId: normalizedReferenceId,
           },
           `UI: Get Aglit diff ${normalizedReferenceId}`
         );
@@ -1585,8 +1583,8 @@ export function WorkspacePage() {
   );
 
   const cloneRepository = useCallback(
-    async (referenceId: string) => {
-      const normalizedReferenceId = referenceId.trim();
+    async (workspaceId: string) => {
+      const normalizedReferenceId = workspaceId.trim();
       if (!normalizedReferenceId || cloningReferenceId) {
         return;
       }
@@ -1601,7 +1599,7 @@ export function WorkspacePage() {
         }>(
           {
             action: 'clone_repo',
-            referenceId: normalizedReferenceId,
+            workspaceId: normalizedReferenceId,
           },
           `UI: Clone Aglit repository ${normalizedReferenceId}`
         );
@@ -1643,16 +1641,16 @@ export function WorkspacePage() {
         'UI: Refresh Aglit references'
       );
       await loadReferences();
-      const referenceId = typeof selectedItemId === 'string' ? selectedItemId.trim() : '';
+      const workspaceId = typeof selectedItemId === 'string' ? selectedItemId.trim() : '';
       const hasReference =
-        referenceId.length > 0 && rawReferences.some(entry => entry.id === referenceId);
+        workspaceId.length > 0 && rawReferences.some(entry => entry.id === workspaceId);
       if (hasReference) {
-        await loadReferenceResources(referenceId);
+        await loadReferenceResources(workspaceId);
         if (activeTabId === 'history') {
-          await loadReferenceHistory(referenceId);
+          await loadReferenceHistory(workspaceId);
         }
         if (activeTabId === 'details') {
-          await loadReferenceApiKeys(referenceId);
+          await loadReferenceApiKeys(workspaceId);
         }
       }
       toast.success('Workspaces refreshed.');
@@ -1677,8 +1675,8 @@ export function WorkspacePage() {
   ]);
 
   const createDemo = useCallback(
-    async (referenceId: string, demoFor?: string) => {
-      setApiKeysBusyReferenceId(referenceId);
+    async (workspaceId: string, demoFor?: string) => {
+      setApiKeysBusyReferenceId(workspaceId);
       try {
         const normalizedDemoFor = (demoFor || '').trim();
         const response = await executeWorkspaceTool<{
@@ -1694,17 +1692,17 @@ export function WorkspacePage() {
         }>(
           {
             action: 'create_api_key',
-            referenceId,
+            workspaceId,
             name: `Demo Key${normalizedDemoFor ? ` for ${normalizedDemoFor}` : ''} ${new Date().toISOString().replace(/[:.]/g, '-')}`,
           },
-          `UI: Create Aglit demo API key ${referenceId}`
+          `UI: Create Aglit demo API key ${workspaceId}`
         );
 
         if (!response?.success || !response.apiKey?.key) {
           throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
         }
 
-        const demoUrl = buildDemoUrlForReference(referenceId, {
+        const demoUrl = buildDemoUrlForReference(workspaceId, {
           apiKey: response.apiKey.key,
           demoFor: normalizedDemoFor || undefined,
         });
@@ -1712,7 +1710,7 @@ export function WorkspacePage() {
         if (navigator?.clipboard?.writeText) {
           await navigator.clipboard.writeText(clipboardPayload);
         }
-        await loadReferenceApiKeys(referenceId);
+        await loadReferenceApiKeys(workspaceId);
         setRefreshMessage(
           t('aglitsPage.messages.demoCreated', { url: redactApiKeyFromDemoUrl(demoUrl) })
         );
@@ -1729,8 +1727,8 @@ export function WorkspacePage() {
   );
 
   const deleteDemoLink = useCallback(
-    async (referenceId: string, apiKeyId: string) => {
-      const normalizedReferenceId = referenceId.trim();
+    async (workspaceId: string, apiKeyId: string) => {
+      const normalizedReferenceId = workspaceId.trim();
       const normalizedApiKeyId = apiKeyId.trim();
       if (!normalizedReferenceId || !normalizedApiKeyId) {
         return;
@@ -1743,7 +1741,7 @@ export function WorkspacePage() {
         }>(
           {
             action: 'delete_api_key',
-            referenceId: normalizedReferenceId,
+            workspaceId: normalizedReferenceId,
             keyId: normalizedApiKeyId,
           },
           `UI: Delete Aglit demo API key ${normalizedReferenceId}`
@@ -1766,7 +1764,7 @@ export function WorkspacePage() {
 
   const generateReferenceApiKey = useCallback(
     async (
-      referenceId: string,
+      workspaceId: string,
       apiKeyName: string
     ): Promise<{
       id: string;
@@ -1788,17 +1786,17 @@ export function WorkspacePage() {
       }>(
         {
           action: 'create_api_key',
-          referenceId,
+          workspaceId,
           name: apiKeyName,
         },
-        `UI: Create Aglit API key ${referenceId}`
+        `UI: Create Aglit API key ${workspaceId}`
       );
 
       if (!response?.success || !response.apiKey?.key) {
         throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
       }
 
-      await loadReferenceApiKeys(referenceId);
+      await loadReferenceApiKeys(workspaceId);
 
       return {
         id: response.apiKey.id,
@@ -2043,51 +2041,51 @@ export function WorkspacePage() {
   }, [rawReferences, references, selectedItemId]);
 
   const selectedResources = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId) {
       return EMPTY_RESOURCES;
     }
-    return resourcesByReference[referenceId] || EMPTY_RESOURCES;
+    return resourcesByReference[workspaceId] || EMPTY_RESOURCES;
   }, [resourcesByReference, selectedItem?.reference?.id]);
 
   const selectedResourceError = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId) {
       return null;
     }
-    return resourceLoadErrorByReference[referenceId] || null;
+    return resourceLoadErrorByReference[workspaceId] || null;
   }, [resourceLoadErrorByReference, selectedItem?.reference?.id]);
 
   const selectedHistory = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId) {
       return [];
     }
-    return historyByReference[referenceId] || [];
+    return historyByReference[workspaceId] || [];
   }, [historyByReference, selectedItem?.reference?.id]);
 
   const selectedHistoryError = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId) {
       return null;
     }
-    return historyLoadErrorByReference[referenceId] || null;
+    return historyLoadErrorByReference[workspaceId] || null;
   }, [historyLoadErrorByReference, selectedItem?.reference?.id]);
 
   const selectedApiKeys = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId) {
       return [];
     }
-    return apiKeysByReference[referenceId] || [];
+    return apiKeysByReference[workspaceId] || [];
   }, [apiKeysByReference, selectedItem?.reference?.id]);
 
   const selectedApiKeysError = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId) {
       return null;
     }
-    return apiKeysLoadErrorByReference[referenceId] || null;
+    return apiKeysLoadErrorByReference[workspaceId] || null;
   }, [apiKeysLoadErrorByReference, selectedItem?.reference?.id]);
 
   const selectedReference = selectedItem?.reference ?? null;
@@ -2168,15 +2166,15 @@ export function WorkspacePage() {
   );
 
   const downloadZipSource = useCallback(
-    (referenceId: string) => {
+    (workspaceId: string) => {
       void (async () => {
         try {
           const response = await executeWorkspaceTool<{ success: boolean; sourceZipUrl?: string }>(
             {
               action: 'get_source_zip_url',
-              referenceId,
+              workspaceId,
             },
-            `UI: Get Aglit source ZIP URL ${referenceId}`
+            `UI: Get Aglit source ZIP URL ${workspaceId}`
           );
           const href = typeof response.sourceZipUrl === 'string' ? response.sourceZipUrl : '';
           if (!href) {
@@ -2223,8 +2221,8 @@ export function WorkspacePage() {
           onGenerateApiKey: generateReferenceApiKey,
           onDeleteDemoLink: deleteDemoLink,
           apiKeysBusyReferenceId,
-          buildDemoLinkForApiKey: (referenceId: string, apiKey: string) =>
-            buildDemoUrlForReference(referenceId, { apiKey }),
+          buildDemoLinkForApiKey: (workspaceId: string, apiKey: string) =>
+            buildDemoUrlForReference(workspaceId, { apiKey }),
           apiKeys: selectedApiKeys,
           apiKeysLoading:
             !!selectedItem?.reference?.id &&
@@ -2332,13 +2330,13 @@ export function WorkspacePage() {
   }, [executeWorkspaceTool, packagePath]);
 
   useEffect(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId) {
       return;
     }
 
-    if (!resourcesByReference[referenceId] && resourceLoadingReferenceId !== referenceId) {
-      void loadReferenceResources(referenceId);
+    if (!resourcesByReference[workspaceId] && resourceLoadingReferenceId !== workspaceId) {
+      void loadReferenceResources(workspaceId);
     }
   }, [
     loadReferenceResources,
@@ -2348,13 +2346,13 @@ export function WorkspacePage() {
   ]);
 
   useEffect(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId || activeTabId !== 'history') {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId || activeTabId !== 'history') {
       return;
     }
 
-    if (!historyByReference[referenceId] && historyLoadingReferenceId !== referenceId) {
-      void loadReferenceHistory(referenceId);
+    if (!historyByReference[workspaceId] && historyLoadingReferenceId !== workspaceId) {
+      void loadReferenceHistory(workspaceId);
     }
   }, [
     activeTabId,
@@ -2365,17 +2363,17 @@ export function WorkspacePage() {
   ]);
 
   useEffect(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId || activeTabId !== 'details') {
+    const workspaceId = selectedItem?.reference?.id;
+    if (!workspaceId || activeTabId !== 'details') {
       return;
     }
 
     if (
-      !apiKeysByReference[referenceId] &&
-      !apiKeysLoadErrorByReference[referenceId] &&
-      apiKeysLoadingReferenceId !== referenceId
+      !apiKeysByReference[workspaceId] &&
+      !apiKeysLoadErrorByReference[workspaceId] &&
+      apiKeysLoadingReferenceId !== workspaceId
     ) {
-      void loadReferenceApiKeys(referenceId);
+      void loadReferenceApiKeys(workspaceId);
     }
   }, [
     activeTabId,
@@ -2398,17 +2396,17 @@ export function WorkspacePage() {
   }, [companyRolesByCompanyId, loadCompanyRoles, selectedReference?.companyId]);
 
   useEffect(() => {
-    const referenceId = selectedReference?.id?.trim() || '';
+    const workspaceId = selectedReference?.id?.trim() || '';
     const hasClonePath =
       typeof selectedReference?.clonePath === 'string' &&
       selectedReference.clonePath.trim().length > 0;
-    if (!referenceId || !hasClonePath) {
+    if (!workspaceId || !hasClonePath) {
       return;
     }
-    if (diffByReferenceId[referenceId]) {
+    if (diffByReferenceId[workspaceId]) {
       return;
     }
-    void loadReferenceDiff(referenceId);
+    void loadReferenceDiff(workspaceId);
   }, [diffByReferenceId, loadReferenceDiff, selectedReference?.clonePath, selectedReference?.id]);
 
   useEffect(() => {
@@ -2416,13 +2414,13 @@ export function WorkspacePage() {
       return;
     }
 
-    const referenceId = pendingAglitNavigation.referenceId?.trim();
+    const workspaceId = pendingAglitNavigation.workspaceId?.trim();
     const resourceId = pendingAglitNavigation.resourceId?.trim();
     const resourceType = pendingAglitNavigation.resourceType;
 
-    if (referenceId) {
-      setSelectedItemId(referenceId);
-      void loadReferenceResources(referenceId);
+    if (workspaceId) {
+      setSelectedItemId(workspaceId);
+      void loadReferenceResources(workspaceId);
       setActiveTabId('resources');
     }
 
@@ -2550,7 +2548,7 @@ export function WorkspacePage() {
       }>(
         {
           action: 'publish',
-          referenceId: publishReferenceId,
+          workspaceId: publishReferenceId,
           scopeType: publishScopeType,
           scopeId,
           companyId,

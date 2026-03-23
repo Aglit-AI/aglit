@@ -324,6 +324,7 @@ export function useRunTask() {
           ...(executionContext ? { executionContext } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: Run task now',
+        hiddenFromConversation: false,
       });
       if (!result.success || !result.data?.runId) {
         throw new Error(result.error || 'Failed to run task');

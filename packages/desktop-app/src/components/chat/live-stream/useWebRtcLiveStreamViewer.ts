@@ -3,7 +3,8 @@ import { useCallback, useEffect } from 'react';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import { apiClient } from '../../../api/api-client';
-import { isRemoteUserChat } from '../../../config/api';
+import { getChatAPI } from '../../../api/chat-api';
+import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { extractNumericId } from './visualStreamIdentity';
 import {
@@ -102,6 +103,29 @@ export const useWebRtcLiveStreamViewer = ({
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
+  const appendScopedAgentId = useCallback(
+    (path: string): string => {
+      if (!isPublicRemoteChat()) {
+        return path;
+      }
+      const scopedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+      if (!scopedAgentId) {
+        return path;
+      }
+      try {
+        const parsed = new URL(path, 'http://localhost');
+        if (!parsed.searchParams.has('agentId')) {
+          parsed.searchParams.set('agentId', scopedAgentId);
+        }
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      } catch {
+        const separator = path.includes('?') ? '&' : '?';
+        return `${path}${separator}agentId=${encodeURIComponent(scopedAgentId)}`;
+      }
+    },
+    [agentId]
+  );
+
   const stopWebRtcViewer = useCallback(() => {
     const nextSessionId = webRtcSessionIdRef.current;
     webRtcInstanceTokenRef.current += 1;
@@ -124,7 +148,9 @@ export const useWebRtcLiveStreamViewer = ({
       void apiClient
         .call({
           method: 'DELETE',
-          path: `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions/${encodeURIComponent(nextSessionId)}`,
+          path: appendScopedAgentId(
+            `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions/${encodeURIComponent(nextSessionId)}`
+          ),
         })
         .catch(error => {
           console.warn(
@@ -157,6 +183,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcSinceRef,
     webRtcStartingRef,
     sessionId,
+    appendScopedAgentId,
   ]);
 
   const isCurrentWebRtcInstance = useCallback(
@@ -337,12 +364,23 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcStartingRef.current = true;
     setWebRtcBootstrapping(true);
     setWebRtcUnavailableMessage(null);
-    const sessionPath = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
+    const sessionPathBase = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
 
     try {
+      if (isPublicRemoteChat() && !getPublicChatSessionOwnerToken(sessionId)) {
+        try {
+          await getChatAPI().checkAuth(sessionId);
+        } catch (ownerTokenError) {
+          console.warn(
+            '[WebRTCLiveStreamWindow] Failed to refresh session owner token before WebRTC create:',
+            ownerTokenError
+          );
+        }
+      }
+
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
-        path: sessionPath,
+        path: appendScopedAgentId(sessionPathBase),
         body: {
           streamId,
           streamType,
@@ -495,7 +533,9 @@ export const useWebRtcLiveStreamViewer = ({
         void apiClient
           .call({
             method: 'POST',
-            path: `${sessionPath}/${encodeURIComponent(webRtcSessionIdRef.current)}/ice`,
+            path: appendScopedAgentId(
+              `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/ice`
+            ),
             body: {
               from: 'viewer',
               candidate: event.candidate.toJSON(),
@@ -529,7 +569,9 @@ export const useWebRtcLiveStreamViewer = ({
 
       await apiClient.call({
         method: 'POST',
-        path: `${sessionPath}/${encodeURIComponent(webrtcSessionId)}/offer`,
+        path: appendScopedAgentId(
+          `${sessionPathBase}/${encodeURIComponent(webrtcSessionId)}/offer`
+        ),
         body: {
           from: 'viewer',
           sdp: localOffer?.sdp ?? offer.sdp,
@@ -587,7 +629,9 @@ export const useWebRtcLiveStreamViewer = ({
         try {
           const payload = await apiClient.call<{ events?: unknown[] }>({
             method: 'GET',
-            path: `${sessionPath}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`,
+            path: appendScopedAgentId(
+              `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`
+            ),
             skipCache: true,
           });
           consecutivePollFailures = 0;
@@ -705,6 +749,7 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer,
     streamId,
     streamType,
+    appendScopedAgentId,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcInstanceTokenRef,
@@ -721,6 +766,12 @@ export const useWebRtcLiveStreamViewer = ({
   ]);
 
   useEffect(() => {
+    if (fallbackToFrames && !allowFrameFallback) {
+      enableWebRtcForStream(webRtcStateKey);
+      setFallbackToFrames(false);
+      setRestartNonce(version => version + 1);
+      return;
+    }
     if (!webRtcClientActive || !shouldUseDedicatedWebRtc || fallbackToFrames) {
       stopWebRtcViewer();
       return;

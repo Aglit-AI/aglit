@@ -110,7 +110,7 @@ type AgentCategoryTab =
 const ROOT_AGENT_ID = 'root-agent';
 
 type ManagedSourceShape = {
-  referenceId?: string;
+  workspaceId?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;
@@ -156,8 +156,8 @@ const getManagedSource = (
     (typeof importSource?.sourceUrl === 'string' && importSource.sourceUrl.trim()) ||
     undefined;
 
-  const referenceId =
-    (typeof managedSource?.referenceId === 'string' && managedSource.referenceId.trim()) ||
+  const workspaceId =
+    (typeof managedSource?.workspaceId === 'string' && managedSource.workspaceId.trim()) ||
     undefined;
 
   const companyId =
@@ -181,7 +181,7 @@ const getManagedSource = (
     undefined;
 
   if (
-    !referenceId &&
+    !workspaceId &&
     !companyId &&
     !organizationId &&
     !teamId &&
@@ -191,7 +191,7 @@ const getManagedSource = (
   }
 
   return {
-    referenceId,
+    workspaceId,
     companyId,
     organizationId,
     teamId,
@@ -216,7 +216,7 @@ const parseManagedScopeFromSourceUrl = (
       return value ? value : undefined;
     };
     return {
-      referenceId: read('referenceId'),
+      workspaceId: read('workspaceId'),
       companyId: read('companyId'),
       organizationId: read('organizationId'),
       teamId: read('teamId'),
@@ -249,7 +249,7 @@ const resolveManagedSource = (
   const urlScope = parseManagedScopeFromSourceUrl(base.sourceUrl);
   const resolved: ManagedSourceShape = {
     ...base,
-    referenceId: base.referenceId || urlScope.referenceId,
+    workspaceId: base.workspaceId || urlScope.workspaceId,
     companyId: base.companyId || urlScope.companyId,
     organizationId: base.organizationId || urlScope.organizationId,
     teamId: base.teamId || urlScope.teamId,
@@ -260,7 +260,7 @@ const resolveManagedSource = (
   };
 
   if (
-    !resolved.referenceId &&
+    !resolved.workspaceId &&
     !resolved.companyId &&
     !resolved.organizationId &&
     !resolved.teamId &&
@@ -977,13 +977,13 @@ export function AgentsPage() {
         if (shouldHideAgent(agent)) {
           return false;
         }
-        if (!activeWorkspaceAccess?.referenceId) {
+        if (!activeWorkspaceAccess?.workspaceId) {
           return true;
         }
         const managedSource = getManagedSource(agent);
-        return managedSource?.referenceId === activeWorkspaceAccess.referenceId;
+        return managedSource?.workspaceId === activeWorkspaceAccess.workspaceId;
       }),
-    [activeWorkspaceAccess?.referenceId, backendAgents]
+    [activeWorkspaceAccess?.workspaceId, backendAgents]
   );
   const current: ApiAgent | null =
     filteredBackendAgents.find(agent => agent.id === currentAgentId) ?? null;

@@ -50,11 +50,11 @@ export const getChatLaunchError = (result: unknown, fallback: string): string =>
 export const resolveLatestChatSessionId = async (
   agentId?: string | null
 ): Promise<string | null> => {
-  const aglitReferenceId = getRemoteScopedReferenceIdFromUrl();
+  const workspaceId = getRemoteScopedReferenceIdFromUrl();
   const query = new URLSearchParams({
     limit: '1',
     ...(agentId ? { agentId } : {}),
-    ...(aglitReferenceId ? { aglitReferenceId } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
   });
   const data = await getChatAPI().fetchJson<{
     summaries?: Array<{ id?: string }>;

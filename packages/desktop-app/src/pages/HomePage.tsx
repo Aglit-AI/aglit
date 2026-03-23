@@ -435,7 +435,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return null;
     }
 
-    const queryValue = new URLSearchParams(window.location.search).get('aglitReferenceId');
+    const queryValue = new URLSearchParams(window.location.search).get('workspaceId');
     if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
       return queryValue.trim();
     }
@@ -540,11 +540,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     () =>
       selectedWorkspace.kind === 'default'
         ? { kind: 'default' as const }
-        : { kind: 'reference' as const, scopeId: selectedWorkspace.referenceId },
+        : { kind: 'reference' as const, scopeId: selectedWorkspace.workspaceId },
     [selectedWorkspace]
   );
   const personalizationReferenceId =
-    selectedWorkspace.kind === 'reference' ? selectedWorkspace.referenceId : null;
+    selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : null;
   const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(personalizationReferenceId);
@@ -949,7 +949,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   useEffect(() => {
     void refreshAgents();
-  }, [refreshAgents, selectedWorkspace.referenceId]);
+  }, [refreshAgents, selectedWorkspace.workspaceId]);
 
   useEffect(() => {
     // Defer the provider fetch to not block initial render
@@ -1035,7 +1035,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         if (isScopedRemoteWorkspace && !canUseWindowedOverlay) {
           const launchResult = await chatAPI.initSession({
             agentId,
-            aglitReferenceId: forcedReferenceId ?? undefined,
+            workspaceId: forcedReferenceId ?? undefined,
             userInitiated: true,
             focus: false,
           });

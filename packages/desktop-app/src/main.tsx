@@ -32,7 +32,7 @@ if (typeof window !== 'undefined') {
 let chatMode = (window as any).__CHAT_MODE__;
 const isTwoFactorMode = chatMode === 'two-factor';
 const startupSearchParams = new URLSearchParams(window.location.search);
-const hasWorkspaceReferenceId = startupSearchParams.get('aglitReferenceId')?.trim().length
+const hasWorkspaceReferenceId = startupSearchParams.get('workspaceId')?.trim().length
   ? true
   : false;
 const isRemoteWorkspaceMode =

@@ -9,8 +9,10 @@ import App from '../App';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import {
+  getPublicChatApiKey,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
+  setPublicChatApiKey,
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import type { View } from '../stores/pageStore';
@@ -18,7 +20,7 @@ import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 
 interface WorkspaceAccessPayload {
-  referenceId: string;
+  workspaceId: string;
   slug: string;
   displayName?: string;
   companyId?: string;
@@ -37,7 +39,7 @@ const getWorkspaceReferenceIdFromUrl = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const raw = new URLSearchParams(window.location.search).get('aglitReferenceId');
+  const raw = new URLSearchParams(window.location.search).get('workspaceId');
   if (!raw) {
     return null;
   }
@@ -89,22 +91,76 @@ export function RemoteWorkspacePage() {
     if (typeof window === 'undefined') {
       return true;
     }
-    return (window as any).__CHAT_MODE__ === 'public';
-  }, []);
+    if ((window as any).__CHAT_MODE__ === 'public') {
+      return true;
+    }
+    if ((window as any).__REMOTE_CHAT_SCOPE__ === 'workspace') {
+      return true;
+    }
+    return Boolean(workspaceReferenceId);
+  }, [workspaceReferenceId]);
+
+  useEffect(() => {
+    if (!isPublicChatMode || typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const canonicalApiKey = params.get('apiKey')?.trim() || null;
+    const legacyApiKey = params.get('api_key')?.trim() || null;
+    if (!canonicalApiKey && legacyApiKey) {
+      params.set('apiKey', legacyApiKey);
+      params.delete('api_key');
+      const nextQuery = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`
+      );
+    } else if (legacyApiKey) {
+      params.delete('api_key');
+      const nextQuery = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`
+      );
+    }
+
+    const queryApiKey = params.get('apiKey');
+    if (!queryApiKey || queryApiKey.trim().length === 0) {
+      return;
+    }
+    setPublicChatApiKey(queryApiKey.trim());
+  }, [isPublicChatMode]);
 
   const remoteChatApiBasePath = useMemo(() => {
     const defaultApiBase = isPublicChatMode
-      ? REMOTE_ACCESS_PREFIXES.public
+      ? REMOTE_ACCESS_PREFIXES.workspace
       : REMOTE_ACCESS_PREFIXES.user;
     if (typeof window === 'undefined') {
       return defaultApiBase;
+    }
+    if (isPublicChatMode && workspaceReferenceId) {
+      return REMOTE_ACCESS_PREFIXES.workspace;
     }
     const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
     return defaultApiBase;
-  }, [isPublicChatMode]);
+  }, [isPublicChatMode, workspaceReferenceId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isPublicChatMode) {
+      return;
+    }
+    (window as any).__CHAT_MODE__ = 'public';
+    (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
+    (window as any).__REMOTE_CHAT_API_BASE_PATH__ = remoteChatApiBasePath;
+    if (window.location?.origin) {
+      (window as any).__API_BASE_URL__ = `${window.location.origin}${remoteChatApiBasePath}`;
+    }
+  }, [isPublicChatMode, remoteChatApiBasePath]);
 
   const applyWorkspaceAccess = useCallback(
     (value: unknown) => {
@@ -113,14 +169,14 @@ export function RemoteWorkspacePage() {
         return;
       }
       const payload = value as Partial<WorkspaceAccessPayload>;
-      const referenceId = typeof payload.referenceId === 'string' ? payload.referenceId.trim() : '';
+      const workspaceId = typeof payload.workspaceId === 'string' ? payload.workspaceId.trim() : '';
       const slug = typeof payload.slug === 'string' ? payload.slug.trim() : '';
-      if (!referenceId || !slug) {
+      if (!workspaceId || !slug) {
         clearActiveWorkspaceAccess();
         return;
       }
       setActiveWorkspaceAccess({
-        referenceId,
+        workspaceId,
         slug,
         displayName: payload.displayName,
         companyId: payload.companyId,
@@ -134,7 +190,7 @@ export function RemoteWorkspacePage() {
         apiKeyId: payload.apiKeyId,
         apiKeyName: payload.apiKeyName,
       });
-      setSelectedWorkspaceId(referenceId);
+      setSelectedWorkspaceId(workspaceId);
     },
     [clearActiveWorkspaceAccess, setActiveWorkspaceAccess, setSelectedWorkspaceId]
   );
@@ -154,16 +210,22 @@ export function RemoteWorkspacePage() {
       const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
         ? remoteChatApiBasePath
         : `${window.location.origin}${remoteChatApiBasePath}`;
+      const apiHeaders: Record<string, string> | undefined = isPublicChatMode
+        ? (() => {
+            const apiKey = getPublicChatApiKey();
+            return apiKey ? { 'x-api-key': apiKey } : undefined;
+          })()
+        : { ...getRemoteUserAuthHeaders() };
       const response = await requestChatApi({
         baseUrl: resolvedBaseUrl,
         endpoint: ChatApiEndpoint.CHECK_AUTH,
         params: {},
         query: {
-          aglitReferenceId: workspaceReferenceId,
+          workspaceId: workspaceReferenceId,
           ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
         },
-        context: isPublicChatMode ? 'public' : 'user',
-        headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
+        context: isPublicChatMode ? 'workspace' : 'user',
+        headers: apiHeaders,
         credentials: 'include',
       });
       setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));

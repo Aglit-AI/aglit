@@ -86,11 +86,17 @@ const absoluteSessionPathToSessionAssets = (value: string): string | undefined =
   return `${prefix}/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`;
 };
 
-const getRemoteChatMode = (): 'public' | 'user' | null => {
+const getRemoteChatMode = (): 'public' | 'workspace' | 'user' | null => {
   if (typeof window === 'undefined') return null;
+  const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
+  if (remoteScope === 'workspace') return 'workspace';
   const chatMode = (window as any).__CHAT_MODE__;
   if (chatMode === 'public') return 'public';
   if (chatMode === 'user') return 'user';
+  const pathname = window.location?.pathname ?? '';
+  if (pathname === '/remote-access/workspace' || pathname.startsWith('/remote-access/workspace/')) {
+    return 'workspace';
+  }
   return null;
 };
 
@@ -100,6 +106,9 @@ const getRemoteChatAssetPrefix = (): string => {
   const mode = getRemoteChatMode();
   if (mode === 'public') {
     return REMOTE_ACCESS_PREFIXES.public;
+  }
+  if (mode === 'workspace') {
+    return REMOTE_ACCESS_PREFIXES.workspace;
   }
   if (mode === 'user') {
     return REMOTE_ACCESS_PREFIXES.user;
@@ -119,7 +128,7 @@ const extractSessionIdFromSessionAssetPath = (path: string): string | null => {
 
 const appendSessionOwnerTokenIfNeeded = (path: string): string => {
   const mode = getRemoteChatMode();
-  if (mode !== 'public') {
+  if (mode !== 'public' && mode !== 'workspace') {
     return path;
   }
 
@@ -187,6 +196,7 @@ const normalizeCandidate = (candidate: string): string => {
   // Handle already-prefixed remote access paths
   if (
     candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
     candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
     return candidate;
@@ -278,6 +288,7 @@ export function buildSessionAssetUrl(
     effectiveCandidate.startsWith('/session-assets/') ||
     effectiveCandidate.startsWith('/api/session-assets/') ||
     effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
     effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
     return appendSessionOwnerTokenIfNeeded(effectiveCandidate);
@@ -334,6 +345,7 @@ const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
     path.startsWith('/session-assets/') ||
     path.startsWith('/api/session-assets/') ||
     path.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    path.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
     path.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`);
   if (!startsWithSessionAsset) {
     return false;

@@ -98,7 +98,38 @@ export function modelSupportsVision(provider: Provider | null | undefined, model
 let lastProvider: Provider | null = null;
 let lastVisionProvider: Provider | null = null;
 
+const buildDefaultProviderSettings = (): ProviderSettings => ({
+  chatProvider: DEFAULT_PROVIDER,
+  chatModel: DEFAULT_MODEL_SELECTION,
+  visionProvider: DEFAULT_PROVIDER,
+  visionModel: DEFAULT_MODEL_SELECTION,
+  aglitRouteTargets: getAglitRouteTargets(null),
+  developerModeEnabled: false,
+  toolApprovalMode: 'all',
+  proactiveAgentModeEnabled: false,
+  wakeWordSummonEnabled: false,
+  interactiveLearningEnabled: false,
+  interactiveLearningDiarizationEnabled: false,
+  agentLearningEnabled: false,
+  showHiddenChats: false,
+  showEnterpriseExtensionSetup: false,
+  biometricToolApprovalEnabled: true,
+  speakReasoningEnabled: false,
+  voiceBasedApprovalsEnabled: false,
+});
+
 export async function fetchProviderSettings(): Promise<ProviderSettings> {
+  if (typeof window !== 'undefined') {
+    const chatMode = (window as any).__CHAT_MODE__;
+    const isRemoteScoped =
+      chatMode === 'public' ||
+      chatMode === 'user' ||
+      window.location?.pathname?.includes('/remote-access/');
+    if (isRemoteScoped) {
+      return buildDefaultProviderSettings();
+    }
+  }
+
   try {
     const response = await typedApi.get('/system/user-settings');
 
@@ -226,26 +257,14 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       };
     }
   } catch (error) {
-    console.error('⚠️ Failed to fetch provider settings:', error);
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    const normalized = message.toLowerCase();
+    const isExpectedMissingSettings =
+      normalized.includes('not found') || normalized.includes('route_not_documented');
+    if (!isExpectedMissingSettings) {
+      console.error('⚠️ Failed to fetch provider settings:', error);
+    }
   }
 
-  return {
-    chatProvider: DEFAULT_PROVIDER,
-    chatModel: DEFAULT_MODEL_SELECTION,
-    visionProvider: DEFAULT_PROVIDER,
-    visionModel: DEFAULT_MODEL_SELECTION,
-    aglitRouteTargets: getAglitRouteTargets(null),
-    developerModeEnabled: false,
-    toolApprovalMode: 'all',
-    proactiveAgentModeEnabled: false,
-    wakeWordSummonEnabled: false,
-    interactiveLearningEnabled: false,
-    interactiveLearningDiarizationEnabled: false,
-    agentLearningEnabled: false,
-    showHiddenChats: false,
-    showEnterpriseExtensionSetup: false,
-    biometricToolApprovalEnabled: true,
-    speakReasoningEnabled: false,
-    voiceBasedApprovalsEnabled: false,
-  };
+  return buildDefaultProviderSettings();
 }

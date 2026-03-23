@@ -70,7 +70,13 @@ export type ChatDialogProps = {
   useCardChrome?: boolean;
   /** Hide the standard session header (agent avatar + metadata). */
   hideHeader?: boolean;
-  layout?: 'desktop' | 'public';
+  /**
+   * Dialog layout preset.
+   * - `desktop`: default desktop chat layout
+   * - `workspace`: remote/workspace layout that supports wide split stream + chat UI
+   * - `public`: legacy alias for `workspace`
+   */
+  layout?: 'desktop' | 'workspace' | 'public';
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
   onBack?: (() => void) | null;

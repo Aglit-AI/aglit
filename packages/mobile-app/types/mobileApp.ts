@@ -13,7 +13,7 @@ export type HomeScopeOption = {
 };
 
 export type ManagedScopeSource = {
-  referenceId?: string;
+  workspaceId?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;
@@ -96,7 +96,7 @@ export type ChatLandingAglitOption = {
 };
 
 export type MobileManagedSource = {
-  referenceId?: string;
+  workspaceId?: string;
   slug?: string;
   companyId?: string;
   organizationId?: string;

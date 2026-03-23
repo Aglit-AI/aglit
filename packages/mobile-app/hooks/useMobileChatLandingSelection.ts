@@ -67,7 +67,7 @@ const parseManagedSourceUrl = (value: unknown): MobileManagedSource | null => {
       return toTrimmedString(raw ?? undefined);
     };
     return {
-      referenceId: read('referenceId'),
+      workspaceId: read('workspaceId'),
       slug: read('slug'),
       companyId: read('companyId'),
       organizationId: read('organizationId'),
@@ -116,8 +116,8 @@ const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSour
     undefined;
 
   if (
-    !readManagedString(managedSource, 'referenceId') &&
-    !parsedSourceUrl?.referenceId &&
+    !readManagedString(managedSource, 'workspaceId') &&
+    !parsedSourceUrl?.workspaceId &&
     !slug &&
     !readManagedString(managedSource, 'companyId') &&
     !parsedSourceUrl?.companyId &&
@@ -130,7 +130,7 @@ const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSour
   }
 
   return {
-    referenceId: readManagedString(managedSource, 'referenceId') || parsedSourceUrl?.referenceId,
+    workspaceId: readManagedString(managedSource, 'workspaceId') || parsedSourceUrl?.workspaceId,
     slug,
     companyId: readManagedString(managedSource, 'companyId') || parsedSourceUrl?.companyId,
     organizationId:
@@ -147,9 +147,9 @@ const referenceMatchesManagedSource = (
     return false;
   }
 
-  const referenceId = (reference.id ?? '').trim().toLowerCase();
-  const sourceReferenceId = (source.referenceId ?? '').trim().toLowerCase();
-  if (referenceId && sourceReferenceId && referenceId === sourceReferenceId) {
+  const workspaceId = (reference.id ?? '').trim().toLowerCase();
+  const sourceReferenceId = (source.workspaceId ?? '').trim().toLowerCase();
+  if (workspaceId && sourceReferenceId && workspaceId === sourceReferenceId) {
     return true;
   }
 
@@ -483,8 +483,8 @@ export function useMobileChatLandingSelection(props: any) {
   }, [loadChatLandingFeed]);
 
   const loadChatLandingFeedStable = useCallback(
-    (agentId?: string | null, referenceId?: string | null) =>
-      loadChatLandingFeedRef.current(agentId, referenceId),
+    (agentId?: string | null, workspaceId?: string | null) =>
+      loadChatLandingFeedRef.current(agentId, workspaceId),
     []
   );
 

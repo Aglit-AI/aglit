@@ -22,7 +22,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
         id: 'importcf676e1914_aglit-cloudflare-security-agent',
         name: 'Ethan',
         managedSource: {
-          referenceId: 'aglref_cf676e1914e9',
+          workspaceId: 'aglref_cf676e1914e9',
           resourceType: 'agent',
           originalId: 'aglit-cloudflare-security-agent',
           resourceId: 'importcf676e1914_aglit-cloudflare-security-agent',
@@ -33,7 +33,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
         name: 'Lucas (Aglit)',
         shortDescription: 'Aglit engineering assistant.',
         managedSource: {
-          referenceId: 'aglref_cf676e1914e9',
+          workspaceId: 'aglref_cf676e1914e9',
           resourceType: 'agent',
           originalId: 'aglit-lucas-agent',
           resourceId: 'importcf676e1914_aglit-lucas-agent',
@@ -64,7 +64,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     );
 
     const preferredId = getPreferredInitialAglitWorkspaceId(workspaces, {
-      referenceId: 'company-ref',
+      workspaceId: 'company-ref',
     });
 
     expect(preferredId).toBe('company-ref');
@@ -97,7 +97,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     );
 
     const preferredId = getPreferredInitialAglitWorkspaceId(workspaces, {
-      referenceId: 'missing-ref',
+      workspaceId: 'missing-ref',
     });
 
     expect(preferredId).toBe('company-ref');

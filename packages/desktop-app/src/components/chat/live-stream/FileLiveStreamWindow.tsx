@@ -1328,7 +1328,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col ${className ?? ''}`
-    : `flex flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
+    : `flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
 
   const previewTextSize = isPreview ? 'xs' : 'xs';
   const shouldFitPreviewToContent = fitPreviewToContent && isPreview && fileCategory !== 'model3d';
@@ -1361,11 +1361,11 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
       {/* File content - renders based on file category */}
       <div
-        className={`${isPreview ? 'cursor-pointer flex flex-col w-full h-full' : 'min-h-[200px] flex-1'} overflow-hidden`}
+        className={`${isPreview ? 'cursor-pointer flex flex-col w-full h-full' : 'min-h-0 flex-1'} overflow-hidden`}
         style={{
           ...(isPreview
             ? { height: `${previewBodyHeight}px` }
-            : { maxHeight: 'calc(85vh - 200px)' }),
+            : { height: '100%', minHeight: 0 }),
           ...(isPreview && fileCategory !== 'model3d'
             ? {
                 display: 'flex',
