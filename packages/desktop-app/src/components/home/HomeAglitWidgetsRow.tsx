@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ChartColumn, Link2, Loader2, X } from 'lucide-react';
+import { ChartColumn, Link2, X } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -96,6 +96,13 @@ type MetricTile = { label: string; value: string | number; delta?: string; unit?
 type LineChartLabelMode = 'axis' | 'tooltip';
 
 const syntheticWindowPointPattern = /^last_(\d+)([hd])_total$/i;
+const homeWidgetSnapshotCache = new Map<string, HomeWidgetItem[]>();
+
+const getHomeWidgetScopeCacheKey = (scopeFilter?: HomeWidgetsScopeFilter): string => {
+  const kind = scopeFilter?.kind ?? 'all';
+  const scopeId = typeof scopeFilter?.scopeId === 'string' ? scopeFilter.scopeId.trim() : '';
+  return scopeId ? `${kind}:${scopeId}` : kind;
+};
 
 const normalizeMarkdownContent = (payload: unknown): string | null => {
   if (typeof payload === 'string') {
@@ -1047,9 +1054,13 @@ function WidgetDetailDialog({
 export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgetsScopeFilter }) {
   const { t } = useTranslation();
   const { coolingActive } = useRendererCoolingMode(60_000);
+  const scopeCacheKey = useMemo(() => getHomeWidgetScopeCacheKey(scopeFilter), [scopeFilter]);
+  const cachedWidgets = useMemo(
+    () => homeWidgetSnapshotCache.get(scopeCacheKey) ?? [],
+    [scopeCacheKey]
+  );
 
-  const [widgets, setWidgets] = useState<HomeWidgetItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [widgets, setWidgets] = useState<HomeWidgetItem[]>(cachedWidgets);
   const [error, setError] = useState<string | null>(null);
   const [selectedWidgetIds, setSelectedWidgetIds] = useState<string[]>([]);
   const [hiddenWidgetIds, setHiddenWidgetIds] = useState<string[]>([]);
@@ -1141,7 +1152,6 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
       widgetRefreshInFlightRef.current = true;
       const silent = options?.silent === true;
       if (!silent) {
-        setIsLoading(true);
         setError(null);
       }
       try {
@@ -1162,23 +1172,28 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         if (!response?.success) {
           throw new Error(t('home.widgets.loadError'));
         }
-        setWidgets(
-          Array.isArray(response.widgets) ? response.widgets.map(normalizeWidgetAssetUrls) : []
-        );
+        const nextWidgets = Array.isArray(response.widgets)
+          ? response.widgets.map(normalizeWidgetAssetUrls)
+          : [];
+        homeWidgetSnapshotCache.set(scopeCacheKey, nextWidgets);
+        setWidgets(nextWidgets);
         setError(null);
       } catch (loadError) {
         if (!silent) {
           setError(loadError instanceof Error ? loadError.message : t('home.widgets.loadError'));
         }
       } finally {
-        if (!silent) {
-          setIsLoading(false);
-        }
         widgetRefreshInFlightRef.current = false;
       }
     },
-    [scopeFilter?.kind, scopeFilter?.scopeId, t]
+    [scopeCacheKey, scopeFilter?.kind, scopeFilter?.scopeId, t]
   );
+
+  useEffect(() => {
+    const cached = homeWidgetSnapshotCache.get(scopeCacheKey) ?? [];
+    setWidgets(cached);
+    setError(null);
+  }, [scopeCacheKey]);
 
   useEffect(() => {
     let refreshTimer: number | null = null;
@@ -1286,17 +1301,6 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
   useEffect(() => {
     setCsvPage(0);
   }, [expandedWidgetId]);
-
-  if (isLoading && visibleWidgets.length === 0) {
-    return (
-      <section className="mb-4 sm:mb-5">
-        <div className="inline-flex items-center gap-2 text-xs text-slate-400">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {t('home.widgets.loading')}
-        </div>
-      </section>
-    );
-  }
 
   if (error && visibleWidgets.length === 0) {
     return (
