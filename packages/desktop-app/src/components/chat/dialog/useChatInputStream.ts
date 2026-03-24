@@ -105,12 +105,8 @@ export const useChatInputStream = (
       }
 
       if (recordUserMessage !== false) {
-        if (providerQuotaDialog) {
-          setProviderQuotaDialog(null);
-        }
-        if (providerQuotaDialogOpen) {
-          setProviderQuotaDialogOpen(false);
-        }
+        if (providerQuotaDialog) setProviderQuotaDialog(null);
+        if (providerQuotaDialogOpen) setProviderQuotaDialogOpen(false);
       }
 
       const activeSessionId =
