@@ -153,6 +153,7 @@ export const HomeAgentCard = memo(function HomeAgentCard({
             type="button"
             onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'voice')}
             className="aglit-accent-secondary-button inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
+            style={{ color: '#fff' }}
           >
             <VoiceBarsIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             {t('webApp.appPortal.speak')}

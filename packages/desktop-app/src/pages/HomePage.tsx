@@ -579,35 +579,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
-    const baseBackgroundLayer = workspaceBranding.backgroundLayer;
-    if (!theme && !baseFontFamily && !baseBackgroundLayer) {
+    if (!baseFontFamily) {
       return undefined;
     }
-    const accentGradient =
-      Array.isArray(theme?.accentGradient) && theme.accentGradient.length >= 2
-        ? `linear-gradient(140deg, ${theme.accentGradient.join(', ')})`
-        : undefined;
-    const themeLayers = [
-      baseBackgroundLayer,
-      ...(theme
-        ? [
-            accentGradient,
-            'radial-gradient(circle at top right, rgba(255,255,255,0.08), transparent 30%)',
-            'radial-gradient(circle at bottom left, rgba(15,23,42,0.16), transparent 36%)',
-          ]
-        : []),
-    ].filter(Boolean);
     return {
-      ...(theme?.surfaceTint
-        ? { backgroundColor: theme.surfaceTint }
-        : baseBackgroundLayer
-          ? { backgroundColor: '#020617' }
-          : {}),
-      ...(themeLayers.length > 0 ? { backgroundImage: themeLayers.join(', ') } : {}),
       ...(baseFontFamily ? { fontFamily: baseFontFamily } : {}),
-      backgroundAttachment: 'fixed',
     };
-  }, [theme, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
+  }, [theme?.bodyFontFamily, workspaceBranding.fontFamily]);
 
   const scopedAgents = useMemo(() => {
     const baseAgents = agents.filter(agent =>
@@ -1363,7 +1341,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   return (
     <div
       className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
-      style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as CSSProperties}
+      style={
+        {
+          WebkitAppRegion: 'no-drag',
+          backgroundColor: '#020617',
+          ...pageSurfaceStyle,
+        } as CSSProperties
+      }
     >
       <HomePersonalizationPanel
         agentId={personalizationAgentId}

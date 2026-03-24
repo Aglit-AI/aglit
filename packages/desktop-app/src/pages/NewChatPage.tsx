@@ -103,6 +103,9 @@ const readTaskPreviewString = (
     ? (record[key] as string).trim()
     : undefined;
 
+const NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME =
+  'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-100 shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/12 disabled:cursor-not-allowed disabled:opacity-50';
+
 const extractTaskPreviewMetadata = (
   task: Record<string, unknown>
 ): { title?: string; subtitle?: string; imageUrl?: string } => {
@@ -2720,7 +2723,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     </div>
                     <button
                       type="button"
-                      className="aglit-accent-icon-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full backdrop-blur-xl disabled:cursor-not-allowed disabled:opacity-50"
+                      className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
                       onClick={() =>
                         void refreshRandomSuggestions({ prioritizeLibraryPhotos: true })
                       }
@@ -2735,7 +2738,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     </button>
                     <button
                       type="button"
-                      className="aglit-accent-icon-button group relative inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full backdrop-blur-xl disabled:cursor-not-allowed disabled:opacity-50"
+                      className={`${NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME} group relative overflow-hidden`}
                       onClick={() => setPersonalizeDialogOpen(open => !open)}
                       title="Personalized Glint"
                       aria-label="Personalized Glint"
