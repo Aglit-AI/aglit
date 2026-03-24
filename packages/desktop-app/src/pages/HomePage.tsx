@@ -78,6 +78,7 @@ import {
 } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
+import { getScopedPackageResourceUrl } from '../config/api';
 import { ensurePersonalizationRefreshTask } from '../personalization/personalization-tasks';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -92,6 +93,7 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 import { buildFallbackWorkspaceAgent } from '../utils/workspaceAgentFallback';
+import { resolveWorkspaceTaskFromResource } from '../utils/workspaceTaskFallback';
 
 type AgentConfig = Agent | ApiAgent;
 
@@ -260,8 +262,26 @@ const extractTaskPreviewMetadata = (
   };
 };
 
+const resolveWorkspaceTaskIconUrl = (
+  workspace: ReturnType<typeof useWorkspace>['selectedWorkspace']
+): string | undefined => {
+  if (workspace.kind !== 'reference') {
+    return undefined;
+  }
+  const rawLogo = workspace.companyLogoUrl?.trim() || '';
+  const workspaceId = workspace.workspaceId?.trim() || '';
+  if (!rawLogo || !workspaceId) {
+    return undefined;
+  }
+  return getScopedPackageResourceUrl(
+    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`,
+    workspaceId
+  );
+};
+
 type HomeTaskCardProps = {
-  task: UITask;
+  task: UITask | null;
+  taskId: string;
   taskName: string;
   taskSubtitle: string;
   triggerSummary: string | null;
@@ -278,6 +298,7 @@ type HomeTaskCardProps = {
 
 function HomeTaskCard({
   task,
+  taskId,
   taskName,
   taskSubtitle,
   triggerSummary,
@@ -293,32 +314,35 @@ function HomeTaskCard({
 }: HomeTaskCardProps) {
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const canActivateTask = task.status !== 'active';
+  const canManageTask = task !== null;
+  const canActivateTask = task?.status !== 'active';
 
   return (
     <article className="group relative w-[15rem] shrink-0 rounded-lg border border-sky-400/25 bg-slate-950/70 transition hover:border-sky-300/45 hover:bg-slate-900/80 sm:w-[16rem]">
-      <div
-        className="absolute right-1.5 top-1.5 z-10"
-        onClick={event => event.stopPropagation()}
-        onMouseDown={event => event.stopPropagation()}
-      >
-        <button
-          ref={menuButtonRef}
-          type="button"
-          aria-label={`Open actions for ${taskName}`}
-          onClick={event => {
-            event.stopPropagation();
-            setMenuOpen(open => !open);
-          }}
-          className="inline-flex h-6 w-6 items-center justify-center bg-transparent p-0 text-slate-500 opacity-0 transition hover:text-slate-100 group-hover:opacity-100 group-focus-within:opacity-100"
+      {canManageTask ? (
+        <div
+          className="absolute right-1.5 top-1.5 z-10"
+          onClick={event => event.stopPropagation()}
+          onMouseDown={event => event.stopPropagation()}
         >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-      </div>
+          <button
+            ref={menuButtonRef}
+            type="button"
+            aria-label={`Open actions for ${taskName}`}
+            onClick={event => {
+              event.stopPropagation();
+              setMenuOpen(open => !open);
+            }}
+            className="inline-flex h-6 w-6 items-center justify-center bg-transparent p-0 text-slate-500 opacity-0 transition hover:text-slate-100 group-hover:opacity-100 group-focus-within:opacity-100"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+        </div>
+      ) : null}
 
       <button
         type="button"
-        onClick={() => onLaunchTask(task.id, taskName)}
+        onClick={() => onLaunchTask(taskId, taskName)}
         disabled={isRunning || isMutatingTask}
         className="flex w-full items-center gap-2 px-2 py-1.5 pr-8 text-left disabled:cursor-not-allowed disabled:opacity-60 sm:px-2.5"
         aria-label={launchLabel}
@@ -354,51 +378,53 @@ function HomeTaskCard({
         </span>
       </button>
 
-      <AnchoredLauncherMenu
-        isOpen={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        anchorRef={menuButtonRef}
-        side="bottom"
-        align="end"
-        widthClassName="w-[240px]"
-      >
-        <div className="pb-1">
-          <div className="px-1">
-            <LauncherMenuItem
-              icon={<Settings2 className="h-[11px] w-[11px]" />}
-              label="Details"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenTaskSettings(task.id);
-              }}
-            />
-            <LauncherMenuItem
-              icon={
-                canActivateTask ? (
-                  <PlayCircle className="h-[11px] w-[11px]" />
-                ) : (
-                  <Pause className="h-[11px] w-[11px]" />
-                )
-              }
-              label={canActivateTask ? 'Activate task' : 'Pause task'}
-              onClick={() => {
-                setMenuOpen(false);
-                onToggleTaskStatus(task.id, canActivateTask ? 'active' : 'paused', taskName);
-              }}
-            />
-            {task.isSystemTask === true ? null : (
+      {task ? (
+        <AnchoredLauncherMenu
+          isOpen={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          anchorRef={menuButtonRef}
+          side="bottom"
+          align="end"
+          widthClassName="w-[240px]"
+        >
+          <div className="pb-1">
+            <div className="px-1">
               <LauncherMenuItem
-                icon={<Trash2 className="h-[11px] w-[11px]" />}
-                label="Delete task"
+                icon={<Settings2 className="h-[11px] w-[11px]" />}
+                label="Details"
                 onClick={() => {
                   setMenuOpen(false);
-                  onDeleteTask(task.id, taskName);
+                  onOpenTaskSettings(task.id);
                 }}
               />
-            )}
+              <LauncherMenuItem
+                icon={
+                  canActivateTask ? (
+                    <PlayCircle className="h-[11px] w-[11px]" />
+                  ) : (
+                    <Pause className="h-[11px] w-[11px]" />
+                  )
+                }
+                label={canActivateTask ? 'Activate task' : 'Pause task'}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onToggleTaskStatus(task.id, canActivateTask ? 'active' : 'paused', taskName);
+                }}
+              />
+              {task.isSystemTask === true ? null : (
+                <LauncherMenuItem
+                  icon={<Trash2 className="h-[11px] w-[11px]" />}
+                  label="Delete task"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onDeleteTask(task.id, taskName);
+                  }}
+                />
+              )}
+            </div>
           </div>
-        </div>
-      </AnchoredLauncherMenu>
+        </AnchoredLauncherMenu>
+      ) : null}
     </article>
   );
 }
@@ -434,7 +460,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const { data: tasks = [] } = useTasks();
+  const { data: tasks = [], refetch: refetchTasks } = useTasks();
   const forcedReferenceId = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -569,6 +595,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     useHomePersonalization(personalizationReferenceId);
   const theme = homePersonalization?.theme;
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
+  const workspaceTaskIconUrl = useMemo(
+    () => resolveWorkspaceTaskIconUrl(selectedWorkspace),
+    [selectedWorkspace]
+  );
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
     const baseBackgroundLayer = workspaceBranding.backgroundLayer;
@@ -891,6 +921,74 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
+  const homeTaskEntries = useMemo(
+    () =>
+      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.tasks.length > 0
+        ? workspaceReferenceResources.tasks.map(resource => {
+            const resolvedTask = resolveWorkspaceTaskFromResource(
+              tasks,
+              selectedWorkspace,
+              resource
+            );
+            return {
+              id: resource.id,
+              originalId: resource.originalId,
+              runTaskId: resolvedTask?.id || null,
+              task: resolvedTask ?? null,
+              taskName: resource.name?.trim() || t('home.tasks.untitledTask'),
+              taskSubtitle: resource.description?.trim() || '',
+              triggerSummary: resolvedTask
+                ? formatTaskTriggerSummary(resolvedTask as Record<string, unknown>)
+                : null,
+              previewImageUrl: resolvedTask
+                ? (() => {
+                    const preview = extractTaskPreviewMetadata(
+                      resolvedTask as Record<string, unknown>
+                    );
+                    return preview.imageUrl
+                      ? (resolveSessionAssetSrc([preview.imageUrl]) ??
+                          (preview.imageUrl.startsWith('/')
+                            ? `file://${preview.imageUrl}`
+                            : preview.imageUrl))
+                      : null;
+                  })()
+                : null,
+            };
+          })
+        : homeTasks.map(task => {
+            const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+            return {
+              id: task.id,
+              originalId: task.id,
+              runTaskId: task.id,
+              task,
+              taskName: preview.title || task.name?.trim() || t('home.tasks.untitledTask'),
+              taskSubtitle: preview.subtitle || task.description?.trim() || '',
+              triggerSummary: formatTaskTriggerSummary(task as Record<string, unknown>),
+              previewImageUrl: preview.imageUrl
+                ? (resolveSessionAssetSrc([preview.imageUrl]) ??
+                  (preview.imageUrl.startsWith('/')
+                    ? `file://${preview.imageUrl}`
+                    : preview.imageUrl))
+                : null,
+            };
+          }),
+    [homeTasks, selectedWorkspace, t, tasks, workspaceReferenceResources.tasks]
+  );
+  const workspaceExamplePhrases = useMemo(() => {
+    if (selectedWorkspace.kind !== 'reference') {
+      return [];
+    }
+    const seen = new Set<string>();
+    return (selectedWorkspace.primaryAssistantExamplePhrases ?? []).filter(phrase => {
+      const normalized = phrase.trim().toLowerCase();
+      if (!normalized || seen.has(normalized)) {
+        return false;
+      }
+      seen.add(normalized);
+      return true;
+    });
+  }, [selectedWorkspace]);
 
   const homeTasksRowRef = useRef<HTMLDivElement | null>(null);
   const homeAgentsRowRef = useRef<HTMLDivElement | null>(null);
@@ -989,7 +1087,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return detach;
   }, [
     attachNativeHorizontalWheelInterceptors,
-    homeTasks.length,
+    homeTaskEntries.length,
     featuredAgents.length,
     isScopedRemoteWorkspace,
   ]);
@@ -1080,6 +1178,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         });
 
         if (isScopedRemoteWorkspace && !canUseWindowedOverlay) {
+          await chatAPI.checkAuth();
           const launchResult = await chatAPI.initSession({
             agentId,
             workspaceId: forcedReferenceId ?? undefined,
@@ -1099,20 +1198,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           setCurrentView('chat');
           navigateToRemoteScopedChatSession(resolvedSessionId, { mode: effectiveMode });
           if (shouldAutoLaunch) {
-            const sendResult = await chatAPI.sendMessage(
-              starterMessage,
-              agentId,
-              resolvedSessionId
-            );
-            if (!sendResult?.success) {
-              throw new Error(sendResult?.error || 'Failed to send message');
-            }
-          }
-          void loadRecentConversations();
-          if (typeof window !== 'undefined') {
-            window.setTimeout(() => {
-              void loadRecentConversations();
-            }, 1500);
+            void (async () => {
+              try {
+                await chatAPI.checkAuth(resolvedSessionId);
+                const sendResult = await chatAPI.sendMessage(
+                  starterMessage,
+                  agentId,
+                  resolvedSessionId
+                );
+                if (!sendResult?.success) {
+                  throw new Error(sendResult?.error || 'Failed to send message');
+                }
+              } catch (error) {
+                console.error('[HomePage] Failed to send scoped remote launch message:', error);
+                toast.error(`Failed to send ${selectedAgent?.name || 'assistant'} prompt`);
+              }
+            })();
           }
           return;
         }
@@ -1194,14 +1295,31 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   const handleLaunchTask = useCallback(
-    async (taskId: string, taskName: string) => {
+    async (taskEntry: {
+      id: string;
+      originalId: string;
+      runTaskId: string | null;
+      taskName: string;
+    }) => {
       if (runTaskMutation.isPending) {
         return;
       }
-      setRunningTaskId(taskId);
+      setRunningTaskId(taskEntry.id);
       try {
+        let resolvedTaskId = taskEntry.runTaskId;
+        if (!resolvedTaskId && selectedWorkspace.kind === 'reference') {
+          const refreshedTasks = (await refetchTasks()).data ?? [];
+          resolvedTaskId =
+            resolveWorkspaceTaskFromResource(refreshedTasks, selectedWorkspace, {
+              id: taskEntry.id,
+              originalId: taskEntry.originalId,
+            })?.id || null;
+        }
+        if (!resolvedTaskId) {
+          throw new Error(`Workspace task is unavailable: ${taskEntry.originalId}`);
+        }
         const runResult = await runTaskMutation.mutateAsync({
-          taskId,
+          taskId: resolvedTaskId,
           triggerSource: 'manual',
           ...(isScopedRemoteWorkspace
             ? {
@@ -1218,20 +1336,28 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
           } else {
             console.warn('[HomePage] Task launch did not return a sessionId', {
-              taskId,
+              taskId: resolvedTaskId,
               runId: runResult.runId,
             });
           }
         }
-        toast.success(t('home.tasks.launchedToast', { name: taskName }));
+        toast.success(t('home.tasks.launchedToast', { name: taskEntry.taskName }));
       } catch (error) {
-        toast.error(t('home.tasks.launchFailedToast', { name: taskName }));
+        toast.error(t('home.tasks.launchFailedToast', { name: taskEntry.taskName }));
         console.error('[HomePage] Failed to launch task:', error);
       } finally {
-        setRunningTaskId(current => (current === taskId ? null : current));
+        setRunningTaskId(current => (current === taskEntry.id ? null : current));
       }
     },
-    [isScopedRemoteWorkspace, runTaskMutation, setCurrentView, t, toast]
+    [
+      isScopedRemoteWorkspace,
+      refetchTasks,
+      runTaskMutation,
+      selectedWorkspace,
+      setCurrentView,
+      t,
+      toast,
+    ]
   );
   const handleOpenTaskSettings = useCallback((taskId: string) => {
     setActiveTaskSettingsTaskId(taskId);
@@ -1288,6 +1414,24 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       {/* Content Container - centered vertically */}
       <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
         <div className="my-auto w-full">
+          {selectedWorkspace.kind === 'reference' && workspaceTaskIconUrl ? (
+            <div className="mb-3 flex items-center gap-3">
+              <img
+                src={workspaceTaskIconUrl}
+                alt=""
+                className="h-8 w-8 shrink-0 rounded-md object-contain"
+              />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-100">
+                  {selectedWorkspace.companyName || selectedWorkspace.label}
+                </div>
+                <div className="text-xs text-slate-400">
+                  {selectedWorkspace.primaryAssistantName}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           {canShowWorkspaceSelector ? (
             <div className="mb-3 flex items-center justify-end">
               <AglitSelector
@@ -1302,7 +1446,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
           <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
 
-          {homeTasks.length > 0 && (
+          {homeTaskEntries.length > 0 && (
             <section className="mb-4 sm:mb-5">
               <div className="mb-4 flex items-center gap-2">
                 <CalendarClock className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -1318,38 +1462,29 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 className="flex flex-nowrap gap-2 overflow-x-auto overflow-y-hidden overscroll-contain px-1 pb-1"
                 data-home-scroll-row="tasks"
               >
-                {homeTasks.map(task => {
-                  const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
-                  const taskName =
-                    preview.title || task.name?.trim() || t('home.tasks.untitledTask');
-                  const taskSubtitle = preview.subtitle || task.description?.trim() || '';
-                  const triggerSummary = formatTaskTriggerSummary(task as Record<string, unknown>);
-                  const previewImageUrl = preview.imageUrl
-                    ? (resolveSessionAssetSrc([preview.imageUrl]) ??
-                      (preview.imageUrl.startsWith('/')
-                        ? `file://${preview.imageUrl}`
-                        : preview.imageUrl))
-                    : null;
-                  const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
+                {homeTaskEntries.map(taskEntry => {
+                  const isRunning = runningTaskId === taskEntry.id && runTaskMutation.isPending;
                   const isMutatingTask =
-                    updateTaskMutation.isPending || deleteTaskMutation.isPending;
+                    Boolean(taskEntry.task) &&
+                    (updateTaskMutation.isPending || deleteTaskMutation.isPending);
                   return (
                     <HomeTaskCard
-                      key={task.id}
-                      task={task}
-                      taskName={taskName}
-                      taskSubtitle={taskSubtitle}
-                      triggerSummary={triggerSummary}
-                      previewImageUrl={previewImageUrl}
+                      key={taskEntry.id}
+                      task={taskEntry.task}
+                      taskId={taskEntry.id}
+                      taskName={taskEntry.taskName}
+                      taskSubtitle={taskEntry.taskSubtitle}
+                      triggerSummary={taskEntry.triggerSummary}
+                      previewImageUrl={taskEntry.previewImageUrl}
                       isRunning={isRunning}
                       isMutatingTask={isMutatingTask}
-                      launchLabel={t('home.tasks.launchTask', { name: taskName })}
+                      launchLabel={t('home.tasks.launchTask', { name: taskEntry.taskName })}
                       launchTitle={
                         isRunning
                           ? t('home.tasks.launching')
-                          : t('home.tasks.launchTask', { name: taskName })
+                          : t('home.tasks.launchTask', { name: taskEntry.taskName })
                       }
-                      onLaunchTask={(taskId, name) => void handleLaunchTask(taskId, name)}
+                      onLaunchTask={() => void handleLaunchTask(taskEntry)}
                       onOpenTaskSettings={handleOpenTaskSettings}
                       onToggleTaskStatus={(taskId, nextStatus, name) =>
                         void handleToggleTaskStatus(taskId, nextStatus, name)
@@ -1361,6 +1496,38 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </div>
             </section>
           )}
+
+          {workspaceExamplePhrases.length > 0 ? (
+            <section className="mb-4 sm:mb-5">
+              <div className="mb-4 flex items-center gap-2">
+                <Sparkles className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                <div>
+                  <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
+                    Try asking
+                  </h2>
+                  <p className="text-xs text-slate-400">Launch Merdy with a workspace prompt.</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {workspaceExamplePhrases.map(phrase => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() =>
+                      void handleLaunchAgent(
+                        selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID,
+                        phrase
+                      )
+                    }
+                    className="rounded-full border border-sky-400/30 bg-slate-950/65 px-3 py-1.5 text-left text-xs text-slate-200 transition hover:border-sky-300/50 hover:bg-slate-900/80"
+                    title={phrase}
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           {/* Your Agents Section */}
           <section>

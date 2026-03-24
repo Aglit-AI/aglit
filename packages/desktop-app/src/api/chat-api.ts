@@ -360,10 +360,7 @@ const detectContext = (): ChatContext => {
   if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
     return 'public-remote';
   }
-  if (
-    pathname === '/remote-access/workspace' ||
-    pathname.startsWith('/remote-access/workspace/')
-  ) {
+  if (pathname === '/remote-access/workspace' || pathname.startsWith('/remote-access/workspace/')) {
     return 'public-remote';
   }
   if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
@@ -746,7 +743,10 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
         try {
           await storeApiKey(authSessionId, apiKey);
         } catch (error) {
-          console.warn('[ChatAPI] Failed to store public chat API key during owner token fetch:', error);
+          console.warn(
+            '[ChatAPI] Failed to store public chat API key during owner token fetch:',
+            error
+          );
         }
       }
     }
@@ -2153,6 +2153,10 @@ export const chatAPI = {
   // Session management methods
   initSession(params: InitSessionParams): Promise<InitSessionResponse> {
     return getChatAPI().initSession(params);
+  },
+
+  checkAuth(requestedSessionId?: string): Promise<AuthCheckResponse> {
+    return getChatAPI().checkAuth(requestedSessionId);
   },
 
   sendMessage(

@@ -1737,6 +1737,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       autoApproveTools?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
     }): Promise<string> => {
+      if (isRemoteScopedLocation()) {
+        await chatAPI.checkAuth();
+      }
       console.log('[NewChatPage] initSession:start', {
         agentId,
         workspaceId:
@@ -1782,6 +1785,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         provider?: 'codex' | 'claude' | 'gemini';
       }
     ): Promise<string> => {
+      if (isRemoteScopedLocation()) {
+        await chatAPI.checkAuth();
+      }
       console.log('[NewChatPage] initSessionForAgent:start', {
         targetAgentId,
         workspaceId:
@@ -2623,7 +2629,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onRefreshWorkspaces={refreshWorkspaces}
             refreshingWorkspaces={refreshingWorkspaces}
             showWorkspaceSelector={false}
-            showIcon={false}
+            showIcon={Boolean(workspaceTaskIconUrl)}
             iconSrc={workspaceTaskIconUrl ?? '/logo-icon.png'}
             whiteIcon={false}
             centerText={true}
