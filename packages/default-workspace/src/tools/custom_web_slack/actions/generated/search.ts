@@ -1,13 +1,8 @@
+import { runToolAction } from './impl';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 export const runSearchAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
-  void context;
-  return {
-    success: false,
-    needsUserAction: true,
-    reason: 'not_implemented',
-    error: 'custom_web_slack:search is not implemented yet.',
-  };
+  return await runToolAction(context);
 };

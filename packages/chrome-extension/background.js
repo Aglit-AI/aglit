@@ -1448,7 +1448,6 @@ function shouldShowBrowserActionIndicator(messageType) {
   switch (messageType) {
     case 'executeScript':
     case 'setFileInputFiles':
-    case 'evalRuntime':
     case 'navigateTab':
     case 'switchTab':
     case 'dispatchMouseClick':

@@ -26,6 +26,7 @@ import {
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TaskService } from '../../../../task/task-service';
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
+import { TaskSlackSocketModeService } from '../../../../task/task-slack-socket-mode-service';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -57,6 +58,11 @@ type TaskToolRuntimeArgs = {
   weatherDate?: string;
   dateLabel?: string;
   weatherSummary?: string;
+  mode?: string;
+  slackSocketMode?: boolean;
+  slackSocketModeEnabled?: boolean;
+  slackAppToken?: string;
+  slackBotToken?: string;
 };
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
@@ -225,11 +231,11 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, and webhook config.';
+    return 'Unified automation task management. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, and webhook/socket config.';
   }
 
   get shortDescription(): string {
-    return 'Manage automation tasks and webhook config';
+    return 'Manage automation tasks and webhook/socket config';
   }
 
   get categories(): string[] {
@@ -296,9 +302,9 @@ export class TaskTool extends BaseTool {
         case 'get_config':
           return await this.getWebhookConfig();
         case 'enable':
-          return await this.enableWebhook();
+          return await this.enableWebhook(scopedArgs);
         case 'disable':
-          return await this.disableWebhook();
+          return await this.disableWebhook(scopedArgs);
         case 'list_api_keys':
           return await this.listWebhookApiKeys();
         case 'create_api_key':
@@ -1235,15 +1241,40 @@ export class TaskTool extends BaseTool {
 
   private async getWebhookConfig(): Promise<CallToolResult> {
     const config = await this.taskWebhookService.getConfig();
-    return this.createSuccessResult({ success: true, ...config });
+    const slackSocketMode = await this.taskWebhookService.getSlackSocketModeStatus();
+    return this.createSuccessResult({ success: true, ...config, slackSocketMode });
   }
 
-  private async enableWebhook(): Promise<CallToolResult> {
+  private async enableWebhook(args: TaskToolArgs): Promise<CallToolResult> {
+    if (this.isSlackSocketModeAction(args)) {
+      const status = await this.taskWebhookService.upsertSlackSocketModeConfig({
+        enabled: this.resolveSlackSocketModeEnabled(args, true),
+        appToken: parseOptionalNonEmptyString(args.slackAppToken),
+        botToken: parseOptionalNonEmptyString(args.slackBotToken),
+      });
+      await this.reloadSlackSocketModeBridge();
+      return this.createSuccessResult({
+        success: true,
+        mode: 'slack_socket_mode',
+        slackSocketMode: status,
+      });
+    }
+
     const config = await this.taskWebhookService.enable();
     return this.createSuccessResult({ success: true, ...config });
   }
 
-  private async disableWebhook(): Promise<CallToolResult> {
+  private async disableWebhook(args: TaskToolArgs): Promise<CallToolResult> {
+    if (this.isSlackSocketModeAction(args)) {
+      const status = await this.taskWebhookService.disableSlackSocketMode();
+      await this.reloadSlackSocketModeBridge();
+      return this.createSuccessResult({
+        success: true,
+        mode: 'slack_socket_mode',
+        slackSocketMode: status,
+      });
+    }
+
     const config = await this.taskWebhookService.disable();
     return this.createSuccessResult({ success: true, ...config });
   }
@@ -1336,5 +1367,35 @@ export class TaskTool extends BaseTool {
     ]
       .filter(Boolean)
       .join('\n');
+  }
+
+  private isSlackSocketModeAction(args: TaskToolArgs): boolean {
+    const mode = parseOptionalNonEmptyString(args.mode)?.toLowerCase();
+    return (
+      mode === 'slack_socket_mode' ||
+      mode === 'socket_mode' ||
+      args.slackSocketMode === true ||
+      parseOptionalNonEmptyString(args.slackAppToken) !== undefined ||
+      parseOptionalNonEmptyString(args.slackBotToken) !== undefined
+    );
+  }
+
+  private resolveSlackSocketModeEnabled(args: TaskToolArgs, fallback: boolean): boolean {
+    if (typeof args.slackSocketModeEnabled === 'boolean') {
+      return args.slackSocketModeEnabled;
+    }
+    if (typeof args.slackSocketMode === 'boolean') {
+      return args.slackSocketMode;
+    }
+    return fallback;
+  }
+
+  private async reloadSlackSocketModeBridge(): Promise<void> {
+    try {
+      const service = container.resolve(TaskSlackSocketModeService);
+      await service.reload();
+    } catch (error) {
+      console.warn('[TaskTool] Failed to reload Slack Socket Mode bridge:', error);
+    }
   }
 }

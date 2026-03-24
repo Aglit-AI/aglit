@@ -13,8 +13,11 @@ import {
   TimeBasedTrigger,
 } from '@aglit-ai/types';
 
+import { resumePausedSession } from '../chat/chat-orchestrator-service';
+import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
+import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 
 type WorkflowContext = {
@@ -727,7 +730,10 @@ export class TaskSchedulerService {
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
     @inject(ToolsProviderService) private readonly toolsProviderService: ToolsProviderService,
-    @inject(DesktopService) private readonly desktopService: DesktopService
+    @inject(DesktopService) private readonly desktopService: DesktopService,
+    @inject(PendingUserMessageService)
+    private readonly pendingUserMessageService: PendingUserMessageService,
+    @inject(TaskSlackRelayService) private readonly slackRelayService: TaskSlackRelayService
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
     this.intervalMs =
@@ -827,6 +833,29 @@ export class TaskSchedulerService {
   }
 
   public async triggerWebhookEvent(event: WebhookEvent): Promise<{ matchedTaskIds: string[] }> {
+    const slackInbound = this.slackRelayService.parseInboundMessage(event);
+    if (slackInbound) {
+      const mappedSessionId = this.slackRelayService.resolveSessionForInbound(slackInbound);
+      if (mappedSessionId) {
+        const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
+        if (hasWaiter) {
+          this.pendingUserMessageService.queue(mappedSessionId, slackInbound.text, {
+            source: 'slack_webhook',
+          });
+          resumePausedSession(mappedSessionId);
+          return { matchedTaskIds: [] };
+        }
+
+        const resumeResult = resumePausedSession(mappedSessionId);
+        if (resumeResult.resumed) {
+          this.pendingUserMessageService.queue(mappedSessionId, slackInbound.text, {
+            source: 'slack_webhook',
+          });
+          return { matchedTaskIds: [] };
+        }
+      }
+    }
+
     let tasks: Task[] = [];
     try {
       tasks = await this.taskService.listTasks();
@@ -1113,20 +1142,39 @@ export class TaskSchedulerService {
     const isNativeOpenUrl = node.config.toolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = node.config.toolId === TOOL_IDS.chat && action === 'send_message';
-    const hadExplicitSessionId =
+    const slackInbound =
+      context.triggerSource === 'webhook' && context.event
+        ? this.slackRelayService.parseInboundMessage(context.event)
+        : null;
+    const mappedSlackSessionId = slackInbound
+      ? this.slackRelayService.resolveSessionForInbound(slackInbound)
+      : null;
+    let hasExplicitSessionId =
       Boolean(coerceOptionalString(toolArgs.sessionId)) ||
       Boolean(coerceOptionalString(toolArgs.session_id)) ||
       Boolean(coerceOptionalString(toolArgs.createSessionId)) ||
       Boolean(coerceOptionalString(toolArgs.create_session_id));
+    if (isChatSendMessage && !hasExplicitSessionId && mappedSlackSessionId) {
+      toolArgs.sessionId = mappedSlackSessionId;
+      hasExplicitSessionId = true;
+    }
     const implicitCreateSessionId =
-      isChatSendMessage && !hadExplicitSessionId ? context.sessionId : null;
+      isChatSendMessage && !hasExplicitSessionId ? context.sessionId : null;
     const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
     const suppressDesktopFocus = runtimeExecutionContext.suppressDesktopFocus === true;
     const openWindowedChat = suppressDesktopFocus ? false : taskExecution.openWindowedChat;
 
     if (isChatSendMessage) {
+      const inboundPrompt = coerceOptionalString(toolArgs.message);
+      if (slackInbound) {
+        toolArgs.message = this.slackRelayService.buildChatPromptForInbound(slackInbound, inboundPrompt);
+      }
       if (typeof toolArgs.focus !== 'boolean') {
-        toolArgs.focus = hadExplicitSessionId ? openWindowedChat : !suppressDesktopFocus;
+        toolArgs.focus = slackInbound
+          ? false
+          : hasExplicitSessionId
+            ? openWindowedChat
+            : !suppressDesktopFocus;
       }
       if (
         implicitCreateSessionId &&
@@ -1394,6 +1442,12 @@ export class TaskSchedulerService {
             autoApproveTools: taskExecution.autoApproveTools,
           });
         }
+      }
+    }
+    if (!resultIsError && isChatSendMessage && slackInbound) {
+      const resolvedSlackSessionId = autopilotSessionId ?? ensuredTaskSessionId;
+      if (resolvedSlackSessionId) {
+        this.slackRelayService.bindInboundToSession(slackInbound, resolvedSlackSessionId);
       }
     }
 

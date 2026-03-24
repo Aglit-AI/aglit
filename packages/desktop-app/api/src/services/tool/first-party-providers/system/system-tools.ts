@@ -121,6 +121,7 @@ import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
 import { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
+import { TaskSlackRelayService } from '../../../task/task-slack-relay-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
 import { SemanticMatchingService } from '../../semantic-matching-service';
@@ -2761,6 +2762,8 @@ export class SystemToolsProvider {
         console.log(
           `ðŸ [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
         );
+
+        await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
 
         // Persist the response message to the session timeline so it appears in chat history
         // This ensures the final response is the respond_to_user message, not the last reasoning output
@@ -7181,6 +7184,34 @@ export class SystemToolsProvider {
     }
   }
 
+  private async postSlackRelayMessage(
+    sessionId: string | undefined,
+    markdownMessage: string
+  ): Promise<void> {
+    if (!sessionId || !markdownMessage.trim()) {
+      return;
+    }
+
+    try {
+      const slackRelayService = container.resolve(TaskSlackRelayService);
+      const result = await slackRelayService.postSessionMessage(sessionId, markdownMessage);
+      if (!result.sent && result.reason && result.reason !== 'no_target') {
+        console.warn(
+          `[SystemTools] Failed to post Slack relay message for session ${sessionId}: ${result.reason}${result.error ? ` (${result.error})` : ''}`
+        );
+      }
+    } catch (error) {
+      console.warn(`[SystemTools] Slack relay post failed for session ${sessionId}:`, error);
+    }
+  }
+
+  private buildSlackClarificationMessage(summary: string, details: string): string {
+    if (details && details !== summary) {
+      return `## Need clarification\\n${summary}\\n\\n${details}`;
+    }
+    return `## Need clarification\\n${summary}`;
+  }
+
   private async handleRequestClarification(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -7237,6 +7268,11 @@ export class SystemToolsProvider {
         console.warn('âš ï¸ [SystemTools] Failed to validate clarification against todos:', error);
       }
     }
+
+    await this.postSlackRelayMessage(
+      sessionId,
+      this.buildSlackClarificationMessage(summary, details)
+    );
 
     const cutoffSignal = detectCutoff
       ? this.detectRecentSpeechCutoff()

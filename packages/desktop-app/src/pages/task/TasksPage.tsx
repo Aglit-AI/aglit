@@ -15,6 +15,7 @@ import {
   RefreshCcw,
   RotateCcw,
   Save,
+  Slack,
   Trash2,
   Workflow,
 } from 'lucide-react';
@@ -97,7 +98,7 @@ interface TaskTriggerTabProps {
   onChange: (updates: Partial<TriggerFormState>) => void;
   onToggleDay: (dayIndex: number) => void;
   webhookTriggers: WebhookTrigger[];
-  onAddWebhookTrigger: () => void;
+  onAddWebhookTrigger: (eventType?: string) => void;
   onUpdateWebhookTrigger: (index: number, updates: Partial<WebhookTrigger>) => void;
   onRemoveWebhookTrigger: (index: number) => void;
 }
@@ -123,6 +124,12 @@ interface TaskRunsTabProps {
 
 const DEFAULT_TIME = '09:00';
 const HOURLY_CRON_EXPRESSION = '0 * * * *';
+const SLACK_WEBHOOK_EVENT_TYPE = 'slack.message_received';
+const SLACK_WEBHOOK_EVENT_ALIASES = [
+  SLACK_WEBHOOK_EVENT_TYPE,
+  'slack.message.received',
+  'slack.message',
+] as const;
 
 const WEEKDAY_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 0, label: 'Sun' },
@@ -335,6 +342,14 @@ const upsertTimeTrigger = (
   }
   return next;
 };
+
+const normalizeWebhookEventType = (eventType: string | undefined | null): string =>
+  (eventType || '').trim().toLowerCase();
+
+const isSlackWebhookEventType = (eventType: string | undefined | null): boolean =>
+  SLACK_WEBHOOK_EVENT_ALIASES.includes(
+    normalizeWebhookEventType(eventType) as (typeof SLACK_WEBHOOK_EVENT_ALIASES)[number]
+  );
 
 const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({
   item: _item,
@@ -626,6 +641,18 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   const webhookUrl = webhookConfig?.webhookUrl ?? null;
   const webhookDocsUrl =
     webhookUrl ?? 'https://{subdomain}.aglit.ai/remote-access/webhooks/{eventType}';
+  const hasSlackWebhookTrigger = webhookTriggers.some(trigger =>
+    isSlackWebhookEventType(trigger.eventType)
+  );
+
+  const handleAddSlackWebhookTrigger = useCallback(() => {
+    if (hasSlackWebhookTrigger) {
+      toast.success(t('taskManagement.webhookDocs.slackTriggerAlreadyExists'));
+      return;
+    }
+    onAddWebhookTrigger(SLACK_WEBHOOK_EVENT_TYPE);
+    toast.success(t('taskManagement.webhookDocs.slackTriggerAdded'));
+  }, [hasSlackWebhookTrigger, onAddWebhookTrigger, t, toast]);
 
   return (
     <div className={`space-y-6 py-8 ${readOnly ? 'pointer-events-none opacity-70' : ''}`}>
@@ -857,41 +884,78 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
               ) : null}
             </div>
           </div>
+          <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Slack size={16} className="text-[#e01e5a]" />
+                  <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                    {t('taskManagement.webhookDocs.slackPresetTitle')}
+                  </p>
+                </div>
+                <p className="mt-2 text-sm text-slate-200">
+                  {t('taskManagement.webhookDocs.slackPresetDescriptionPrefix')}{' '}
+                  <code>{SLACK_WEBHOOK_EVENT_TYPE}</code>.
+                </p>
+              </div>
+              <button
+                onClick={handleAddSlackWebhookTrigger}
+                disabled={hasSlackWebhookTrigger}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80 disabled:opacity-60"
+              >
+                <Slack size={14} />
+                {hasSlackWebhookTrigger
+                  ? t('taskManagement.webhookDocs.slackPresetAlreadyAdded')
+                  : t('taskManagement.webhookDocs.addSlackTrigger')}
+              </button>
+            </div>
+          </div>
           {webhookTriggers.length === 0 ? (
             <p className="text-sm text-slate-400">{t('taskManagement.noWebhookTriggers')}</p>
           ) : (
-            webhookTriggers.map((trigger, index) => (
-              <div
-                key={`webhook-${index}`}
-                className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4"
-              >
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                      {t('taskManagement.eventType')}
-                    </label>
-                    <input
-                      value={trigger.eventType}
-                      onChange={e => onUpdateWebhookTrigger(index, { eventType: e.target.value })}
-                      placeholder={t('taskManagement.eventTypePlaceholder')}
-                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                    />
+            webhookTriggers.map((trigger, index) => {
+              const isSlackTrigger = isSlackWebhookEventType(trigger.eventType);
+              return (
+                <div
+                  key={`webhook-${index}`}
+                  className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4"
+                >
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                        {t('taskManagement.eventType')}
+                      </label>
+                      <input
+                        value={trigger.eventType}
+                        onChange={e =>
+                          onUpdateWebhookTrigger(index, { eventType: e.target.value })
+                        }
+                        placeholder={t('taskManagement.eventTypePlaceholder')}
+                        className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  {isSlackTrigger ? (
+                    <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-slate-700/60 bg-slate-900/60 px-2 py-1 text-xs text-slate-200">
+                      <Slack size={14} className="text-[#e01e5a]" />
+                      {t('taskManagement.webhookDocs.slackEventTypeBadge')}
+                    </div>
+                  ) : null}
+                  <div className="mt-4 flex justify-end">
+                    <button
+                      onClick={() => onRemoveWebhookTrigger(index)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40"
+                    >
+                      <Trash2 size={14} />
+                      {t('common.action.remove')}
+                    </button>
                   </div>
                 </div>
-                <div className="mt-4 flex justify-end">
-                  <button
-                    onClick={() => onRemoveWebhookTrigger(index)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40"
-                  >
-                    <Trash2 size={14} />
-                    {t('common.action.remove')}
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
           <button
-            onClick={onAddWebhookTrigger}
+            onClick={() => onAddWebhookTrigger()}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
           >
             <Copy size={14} />
@@ -907,6 +971,19 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
           <div className="space-y-4 text-sm text-slate-200">
             <p>{t('taskManagement.webhookDocs.sendPostDescription')}</p>
             <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                <Slack size={14} className="text-[#e01e5a]" />
+                {t('taskManagement.webhookDocs.slackIntegrationTitle')}
+              </div>
+              <p className="mt-2 text-xs text-slate-300">
+                {t('taskManagement.webhookDocs.slackIntegrationDescriptionPrefix')}{' '}
+                <code>{SLACK_WEBHOOK_EVENT_TYPE}</code>.
+              </p>
+              <p className="mt-2 text-xs text-slate-300">
+                {t('taskManagement.webhookDocs.slackIntegrationDescriptionSuffix')}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                 {t('taskManagement.webhookDocs.exampleRequest')}
               </p>
@@ -918,6 +995,50 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     "ticketId": "TKT-3412",
     "priority": "high"
   }'`}</pre>
+            </div>
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                {t('taskManagement.webhookDocs.devModeTitle')}
+              </p>
+              <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-slate-300">
+                <li>{t('taskManagement.webhookDocs.devModeStepEnableWebhook')}</li>
+                <li>{t('taskManagement.webhookDocs.devModeStepPublicUrl')}</li>
+                <li>
+                  {t('taskManagement.webhookDocs.devModeStepRequestUrlPrefix')}{' '}
+                  <code>{webhookDocsUrl.replace('{eventType}', SLACK_WEBHOOK_EVENT_TYPE)}</code>.
+                </li>
+                <li>{t('taskManagement.webhookDocs.devModeStepSendMessage')}</li>
+              </ol>
+            </div>
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                {t('taskManagement.webhookDocs.prodModeTitle')}
+              </p>
+              <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-slate-300">
+                <li>{t('taskManagement.webhookDocs.prodModeStepDeploy')}</li>
+                <li>
+                  {t('taskManagement.webhookDocs.prodModeStepRequestUrlPrefix')}{' '}
+                  <code>{webhookDocsUrl.replace('{eventType}', SLACK_WEBHOOK_EVENT_TYPE)}</code>.
+                </li>
+                <li>{t('taskManagement.webhookDocs.prodModeStepMention')}</li>
+                <li>{t('taskManagement.webhookDocs.prodModeStepVerifyReply')}</li>
+              </ol>
+            </div>
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                {t('taskManagement.webhookDocs.socketModeTitle')}
+              </p>
+              <p className="mt-2 text-xs text-slate-300">
+                {t('taskManagement.webhookDocs.socketModeDescription')}
+              </p>
+              <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`AGLIT_SLACK_SOCKET_MODE_ENABLED=1
+AGLIT_SLACK_APP_TOKEN=xapp-...
+AGLIT_SLACK_BOT_TOKEN=xoxb-...`}</pre>
+              <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-slate-300">
+                <li>{t('taskManagement.webhookDocs.socketModeStepEnableEnv')}</li>
+                <li>{t('taskManagement.webhookDocs.socketModeStepRestart')}</li>
+                <li>{t('taskManagement.webhookDocs.socketModeStepVerify')}</li>
+              </ol>
             </div>
             <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -2481,7 +2602,7 @@ export function TasksPage() {
     [isManagedTaskSelected]
   );
 
-  const handleAddWebhookTrigger = useCallback(() => {
+  const handleAddWebhookTrigger = useCallback((eventType?: string) => {
     if (isManagedTaskSelected) {
       return;
     }
@@ -2489,7 +2610,7 @@ export function TasksPage() {
       ...prev,
       {
         type: 'webhook',
-        eventType: '',
+        eventType: eventType?.trim() ?? '',
       },
     ]);
   }, [isManagedTaskSelected]);

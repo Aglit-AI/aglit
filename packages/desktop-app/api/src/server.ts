@@ -633,6 +633,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
     // Stop task scheduler
     services.taskScheduler.stop();
+    services.taskSlackSocketModeService.stop();
     try {
       await services.desktopCapturerService.shutdown();
     } catch (error) {

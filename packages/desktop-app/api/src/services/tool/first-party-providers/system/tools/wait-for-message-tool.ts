@@ -21,6 +21,7 @@ import { readSuggestedPhrases } from '../../../../agent/agent-suggested-phrases-
 import { SystemSettingsService } from '../../../../system-settings-service';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
 import { ScreenVisionService } from '../../../../vision/screen-vision-service';
+import { TaskSlackRelayService } from '../../../../task/task-slack-relay-service';
 import {
   PausedToolService,
   type PendingApprovalEntry,
@@ -154,6 +155,38 @@ export class WaitForMessageTool extends BaseTool {
     }
 
     return this.executeWaitFlow(args, context, sessionId, agentId);
+  }
+
+  private async postSlackRelayPrompt(
+    sessionId: string,
+    message: string,
+    options?: { includeActions?: ManualActionChoice[] }
+  ): Promise<void> {
+    if (!sessionId || !message.trim()) {
+      return;
+    }
+
+    const actionLines =
+      options?.includeActions && options.includeActions.length > 0
+        ? [
+            '',
+            'Options:',
+            ...options.includeActions.map((action, index) => `${index + 1}. ${action.label}`),
+          ]
+        : [];
+    const markdown = [message.trim(), ...actionLines].join('\\n');
+
+    try {
+      const slackRelayService = container.resolve(TaskSlackRelayService);
+      const result = await slackRelayService.postSessionMessage(sessionId, markdown);
+      if (!result.sent && result.reason && result.reason !== 'no_target') {
+        console.warn(
+          `[WaitForMessage] Failed to post Slack relay prompt for session ${sessionId}: ${result.reason}${result.error ? ` (${result.error})` : ''}`
+        );
+      }
+    } catch (error) {
+      console.warn(`[WaitForMessage] Slack relay prompt failed for session ${sessionId}:`, error);
+    }
   }
 
   private executeWaitFlow(
@@ -397,6 +430,10 @@ export class WaitForMessageTool extends BaseTool {
       console.warn(`⚠️ [WaitForMessage] Failed to mark session as awaiting user message:`, error);
     }
 
+    if (greetingValue) {
+      await this.postSlackRelayPrompt(sessionId, greetingValue);
+    }
+
     pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
 
     const keepAliveTimer = setInterval(() => {
@@ -559,6 +596,9 @@ export class WaitForMessageTool extends BaseTool {
     setSessionPendingApproval(sessionId, true);
     const toolApprovalService = container.resolve(PausedToolService);
     toolApprovalService.registerUserInputRequest(manualEntry);
+
+    const promptMessage = details ? `## Need your input\\n${summary}\\n\\n${details}` : `## Need your input\\n${summary}`;
+    await this.postSlackRelayPrompt(sessionId, promptMessage, { includeActions: manualActions });
 
     // Stop recording
     try {

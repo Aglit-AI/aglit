@@ -18,6 +18,19 @@ type PrivateTaskSchedulerService = TaskSchedulerService & {
       [string, Record<string, unknown>, Record<string, unknown>]
     >;
   };
+  taskService: {
+    listTasks: jest.Mock<Promise<any[]>, []>;
+  };
+  pendingUserMessageService: {
+    hasWaiter: jest.Mock<boolean, [string]>;
+    queue: jest.Mock<void, [string, string, { source: string }]>;
+  };
+  slackRelayService: {
+    parseInboundMessage: jest.Mock<any, [any]>;
+    resolveSessionForInbound: jest.Mock<string | null, [any]>;
+    bindInboundToSession: jest.Mock<void, [any, string]>;
+    buildChatPromptForInbound: jest.Mock<string, [any, string | null | undefined]>;
+  };
   appendLog: jest.Mock<void, [unknown, string, string, (Record<string, unknown> | undefined)?]>;
   ensureNotCancelled(taskId: string): void;
 };
@@ -27,6 +40,23 @@ const createService = (): PrivateTaskSchedulerService => {
   service.toolsProviderService = {
     executeTool: jest.fn(),
   };
+  service.taskService = {
+    listTasks: jest.fn(async () => []),
+  };
+  service.pendingUserMessageService = {
+    hasWaiter: jest.fn(() => false),
+    queue: jest.fn(),
+  };
+  service.slackRelayService = {
+    parseInboundMessage: jest.fn(() => null),
+    resolveSessionForInbound: jest.fn(() => null),
+    bindInboundToSession: jest.fn(),
+    buildChatPromptForInbound: jest.fn((inbound, prompt) =>
+      `slack:${String(inbound?.text || '')}${prompt ? `\\n${prompt}` : ''}`
+    ),
+  };
+  (service as any).runningTasks = new Set<string>();
+  (service as any).runningTaskKeys = new Set<string>();
   service.appendLog = jest.fn();
   service.ensureNotCancelled = jest.fn();
   return service;
@@ -111,5 +141,118 @@ describe('TaskSchedulerService chat task session routing', () => {
         sessionId: 'created-chat-session',
       })
     );
+  });
+
+  it('adds Slack context to chat prompts and binds Slack thread to session', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'slack.message_received',
+      text: 'Can you summarize this thread?',
+      channelId: 'C123',
+      threadTs: '1710000000.100',
+      userId: 'U222',
+      botToken: 'xoxb-test',
+    };
+    service.slackRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.slackRelayService.buildChatPromptForInbound.mockReturnValue(
+      'This request came from Slack.\\n\\nSlack message:\\nCan you summarize this thread?'
+    );
+
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'slack-session-1',
+          agentId: 'lucas',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-slack-1',
+      name: 'Slack task',
+      trigger: [{ type: 'webhook', eventType: 'slack.message_received' }],
+    } as any;
+    const node = {
+      id: 'node-slack',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: 'lucas',
+          message: 'Handle inbound Slack message',
+        },
+      },
+    } as any;
+    const context = {
+      taskId: 'task-slack-1',
+      taskName: 'Slack task',
+      runId: 'run-slack-1',
+      sessionId: 'task-task-slack-1-run-slack-1',
+      triggeredAt: new Date().toISOString(),
+      trigger: task.trigger,
+      triggerSource: 'webhook',
+      event: {
+        eventType: 'slack.message_received',
+        payload: {},
+        headers: {},
+        receivedAt: new Date().toISOString(),
+      },
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.slackRelayService.buildChatPromptForInbound).toHaveBeenCalledWith(
+      inbound,
+      'Handle inbound Slack message'
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        message: 'This request came from Slack.\\n\\nSlack message:\\nCan you summarize this thread?',
+      }),
+      expect.any(Object)
+    );
+    expect(service.slackRelayService.bindInboundToSession).toHaveBeenCalledWith(
+      inbound,
+      'slack-session-1'
+    );
+  });
+
+  it('routes Slack replies directly to waiting sessions before task matching', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'slack.message_received',
+      text: 'Here is the clarification.',
+      channelId: 'C123',
+      threadTs: '1710000000.100',
+    };
+    service.slackRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.slackRelayService.resolveSessionForInbound.mockReturnValue('session-slack-1');
+    service.pendingUserMessageService.hasWaiter.mockReturnValue(true);
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'slack.message_received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: [] });
+    expect(service.pendingUserMessageService.queue).toHaveBeenCalledWith(
+      'session-slack-1',
+      'Here is the clarification.',
+      { source: 'slack_webhook' }
+    );
+    expect(service.taskService.listTasks).not.toHaveBeenCalled();
   });
 });

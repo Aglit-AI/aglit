@@ -72,6 +72,7 @@ import { DefaultConfigurationService } from './services/default-configuration-se
 import { BugReportService } from './services/bug/bug-report-service';
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
+import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
 import { SemanticMatchingService } from './services/tool/semantic-matching-service';
 import {
   prewarmRandomPhotoRailAssets,
@@ -117,6 +118,7 @@ export interface BootstrapResult {
   desktopCapturerService: WindowRecordingService;
   taskService: TaskService;
   taskScheduler: TaskSchedulerService;
+  taskSlackSocketModeService: TaskSlackSocketModeService;
 }
 
 let bootstrapResult: BootstrapResult | null = null;
@@ -523,6 +525,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Initialize task services
   const taskService = container.resolve<TaskService>(TaskService);
   const taskScheduler = container.resolve(TaskSchedulerService);
+  const taskSlackSocketModeService = container.resolve(TaskSlackSocketModeService);
 
   // Start evaluation publisher
   try {
@@ -540,6 +543,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   } else {
     setTimeout(() => taskScheduler.start(), 10000);
   }
+  void taskSlackSocketModeService.start().catch(error => {
+    console.warn('[Bootstrap] Failed to start Slack Socket Mode bridge:', error);
+  });
 
   // Initialize STT corrections with defaults (skip in dev for faster startup)
   if (!options.skipWarmup) {
@@ -592,6 +598,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     desktopCapturerService,
     taskService,
     taskScheduler,
+    taskSlackSocketModeService,
   };
 
   options.onReady?.();

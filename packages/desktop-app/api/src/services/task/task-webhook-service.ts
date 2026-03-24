@@ -11,6 +11,25 @@ type TaskWebhookConfig = {
   webhookUrl: string | null;
 };
 
+type TaskSlackSocketModeConfig = {
+  enabled: boolean;
+  appToken: string | null;
+  botToken: string | null;
+  updatedAt: string;
+};
+
+export type TaskSlackSocketModeStatus = {
+  enabled: boolean;
+  hasAppToken: boolean;
+  hasBotToken: boolean;
+};
+
+export type TaskSlackSocketModeCredentials = {
+  enabled: boolean;
+  appToken: string | null;
+  botToken: string | null;
+};
+
 const RSA_KEY_SIZE = 4096;
 const RSA_PUBLIC_EXPONENT = 65537;
 const WEBHOOK_SUBDOMAIN_SEED = 'task-webhooks';
@@ -21,6 +40,8 @@ export class TaskWebhookService {
   private readonly CONFIG_KEY = 'config';
   private readonly API_KEYS_DB = 'task-webhook-api-keys';
   private readonly API_KEYS_KEY = 'keys';
+  private readonly SLACK_SOCKET_MODE_DB = 'task-slack-socket-mode';
+  private readonly SLACK_SOCKET_MODE_KEY = 'config';
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
@@ -33,6 +54,59 @@ export class TaskWebhookService {
       };
     }
     return { enabled: false, webhookUrl: null };
+  }
+
+  async getSlackSocketModeCredentials(): Promise<TaskSlackSocketModeCredentials> {
+    const stored = await this.storageManager.get<TaskSlackSocketModeConfig>(
+      this.SLACK_SOCKET_MODE_DB,
+      this.SLACK_SOCKET_MODE_KEY
+    );
+    return {
+      enabled: stored?.enabled === true,
+      appToken: this.toNonEmptyString(stored?.appToken),
+      botToken: this.toNonEmptyString(stored?.botToken),
+    };
+  }
+
+  async getSlackSocketModeStatus(): Promise<TaskSlackSocketModeStatus> {
+    const credentials = await this.getSlackSocketModeCredentials();
+    return {
+      enabled: credentials.enabled,
+      hasAppToken: Boolean(credentials.appToken),
+      hasBotToken: Boolean(credentials.botToken),
+    };
+  }
+
+  async upsertSlackSocketModeConfig(input: {
+    enabled?: boolean;
+    appToken?: string | null;
+    botToken?: string | null;
+  }): Promise<TaskSlackSocketModeStatus> {
+    const current = await this.getSlackSocketModeCredentials();
+
+    const nextAppToken =
+      input.appToken !== undefined ? this.toNonEmptyString(input.appToken) : current.appToken;
+    const nextBotToken =
+      input.botToken !== undefined ? this.toNonEmptyString(input.botToken) : current.botToken;
+    const nextEnabled = input.enabled ?? current.enabled;
+
+    const payload: TaskSlackSocketModeConfig = {
+      enabled: nextEnabled === true,
+      appToken: nextAppToken,
+      botToken: nextBotToken,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await this.storageManager.put(this.SLACK_SOCKET_MODE_DB, this.SLACK_SOCKET_MODE_KEY, payload);
+    return {
+      enabled: payload.enabled,
+      hasAppToken: Boolean(payload.appToken),
+      hasBotToken: Boolean(payload.botToken),
+    };
+  }
+
+  async disableSlackSocketMode(): Promise<TaskSlackSocketModeStatus> {
+    return this.upsertSlackSocketModeConfig({ enabled: false });
   }
 
   async enable(): Promise<TaskWebhookConfig> {
@@ -174,5 +248,13 @@ export class TaskWebhookService {
     const keyId = crypto.randomUUID();
     const keyValue = crypto.randomBytes(32).toString('hex');
     return { keyId, keyValue };
+  }
+
+  private toNonEmptyString(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
   }
 }
