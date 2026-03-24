@@ -60,6 +60,7 @@ import {
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
+import { getUserTierFromPlan, toPlanCardId } from '../../utils/subscriptionPlans';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
@@ -861,14 +862,21 @@ export const SettingsDialog = memo(function SettingsDialog({
     return true;
   }, []);
 
-  const subscriptionTier =
-    subscription.plan === 'Pro'
-      ? 'pro'
-      : subscription.plan === 'Business'
-        ? 'business'
-        : subscription.plan === 'Enterprise'
-          ? 'enterprise'
-          : 'free';
+  const subscriptionTier = getUserTierFromPlan(subscription.plan);
+  const subscriptionPlanLabel = useMemo(() => {
+    switch (toPlanCardId(subscription.plan)) {
+      case 'Pro':
+        return t('common.plans.pro.name');
+      case 'Business':
+        return t('common.plans.business.name');
+      case 'EnterpriseBasic':
+        return t('common.plans.enterpriseBasic.name');
+      case 'EnterprisePro':
+        return t('common.plans.enterprisePro.name');
+      default:
+        return t('common.plans.free.name');
+    }
+  }, [subscription.plan, t]);
   const selectedSettingsTabMeta =
     settingsTabs.find(tab => tab.id === settingsTab) ?? settingsTabs[0];
 
@@ -1067,10 +1075,10 @@ export const SettingsDialog = memo(function SettingsDialog({
             id: 'account-subscription',
             label: t('settingsDialog.subscription'),
             description: user
-              ? t('settingsDialog.subscriptionPlan', { plan: subscription.plan })
+              ? t('settingsDialog.subscriptionPlan', { plan: subscriptionPlanLabel })
               : t('settingsDialog.signInToManage'),
             Icon: Crown,
-            status: subscription.plan,
+            status: subscriptionPlanLabel,
           },
           {
             id: 'account-anywhere-access',
@@ -1958,14 +1966,18 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </p>
                 <p className="text-[11px] text-slate-400">
                   {user
-                    ? t('settingsDialog.subscriptionPlan', { plan: subscription.plan })
+                    ? t('settingsDialog.subscriptionPlan', { plan: subscriptionPlanLabel })
                     : t('settingsDialog.signInToManage')}
                 </p>
               </div>
             </div>
             <div className="mt-5 flex items-center gap-2">
-              {user && subscription.plan !== 'Enterprise' ? (
-                <UpgradePlanDialog currentTier={subscriptionTier} size="sm" />
+              {user && toPlanCardId(subscription.plan) !== 'EnterprisePro' ? (
+                <UpgradePlanDialog
+                  currentTier={subscriptionTier}
+                  currentPlan={subscription.plan}
+                  size="sm"
+                />
               ) : user ? (
                 <div className="flex items-center gap-1.5 text-xs text-emerald-400">
                   <CheckCircle size={14} />

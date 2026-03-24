@@ -30,7 +30,7 @@ export enum CustomerErrorCode {
  */
 export interface StripeSessionIDToUserIDAndPlan {
   sessionID: string;
-  userID: string;
+  userID?: string;
   dateCreated: number; // Epoch timestamp
   plan: Plan;
   seatQuantity?: number;
@@ -97,6 +97,15 @@ export interface ISubscriptionService {
   ): Promise<CheckoutURLResponse>;
 
   /**
+   * Create a Stripe checkout URL without requiring a pre-existing authenticated user.
+   * Stripe will collect email during checkout.
+   */
+  createAnonymousMembershipCheckoutURL(
+    newPlan: Plan,
+    options?: CheckoutSessionOptions
+  ): Promise<CheckoutURLResponse>;
+
+  /**
    * Upgrade existing subscription from Pro to Business or Business to Enterprise
    */
   upgradeMembership(userID: string): Promise<UpdateUserResponse>;
@@ -139,7 +148,8 @@ export interface SubscriptionRouterDependencies {
  */
 export interface CreateSubscriptionRequest {
   plan: Plan;
-  googleAccessToken: string;
+  googleAccessToken?: string;
+  email?: string;
   seatQuantity?: number;
   seatAction?: 'addSeats';
 }

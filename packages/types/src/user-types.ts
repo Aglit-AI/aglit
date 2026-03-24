@@ -1,7 +1,7 @@
 // User-related type definitions
 
 // Plan types as string literals (more flexible than enum)
-export type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
+export type Plan = 'Free' | 'Pro' | 'Business' | 'EnterpriseBasic' | 'EnterprisePro';
 
 // OAuth provider types
 export type OAuthProvider = 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';

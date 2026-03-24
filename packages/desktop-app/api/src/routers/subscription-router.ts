@@ -32,6 +32,8 @@ const COMMON_FREE_EMAIL_DOMAINS = new Set([
   'mail.com',
 ]);
 
+const COMPANY_EMAIL_REQUIRED_PLANS = new Set(['EnterpriseBasic', 'EnterprisePro']);
+
 function getEmailDomain(email?: string | null): string | null {
   if (!email) return null;
   const atIndex = email.indexOf('@');
@@ -39,6 +41,10 @@ function getEmailDomain(email?: string | null): string | null {
     return null;
   }
   return email.slice(atIndex + 1).toLowerCase();
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 export interface SubscriptionRouterDependencies {
@@ -106,20 +112,13 @@ export function createSubscriptionRouter(
         plan,
         seatQuantity: rawSeatQuantity,
         seatAction: rawSeatAction,
+        email: rawEmail,
       } = req.body as {
         plan?: Plan;
         seatQuantity?: unknown;
         seatAction?: unknown;
+        email?: unknown;
       };
-
-      // Get current user from auth
-      const currentUser = await getCurrentUser();
-      if (!currentUser) {
-        return res.status(401).json({
-          success: false,
-          error: 'Authentication required',
-        });
-      }
 
       if (!plan) {
         return res.status(400).json({
@@ -128,19 +127,28 @@ export function createSubscriptionRouter(
         });
       }
 
-      const userEmail = currentUser.user.email;
-      if (!userEmail) {
+      const providedEmail =
+        typeof rawEmail === 'string' && rawEmail.trim().length > 0
+          ? rawEmail.trim().toLowerCase()
+          : undefined;
+      if (providedEmail && !isValidEmail(providedEmail)) {
         return res.status(400).json({
           success: false,
-          error: 'EMAIL_REQUIRED',
-          message:
-            'We could not determine your email address. Please sign in again to continue with checkout.',
-          requiresReauth: true,
+          error: 'INVALID_EMAIL',
+          message: 'Enter a valid email address to continue with checkout.',
         });
       }
 
+      // Get current user from auth (optional for checkout; email fallback is supported)
+      const currentUser = await getCurrentUser();
+      const userEmail = currentUser?.user?.email || providedEmail;
       const emailDomain = getEmailDomain(userEmail);
-      if (plan === 'Enterprise' && (!emailDomain || COMMON_FREE_EMAIL_DOMAINS.has(emailDomain))) {
+      const requiresCompanyEmail = COMPANY_EMAIL_REQUIRED_PLANS.has(String(plan));
+      if (
+        requiresCompanyEmail &&
+        emailDomain &&
+        COMMON_FREE_EMAIL_DOMAINS.has(emailDomain)
+      ) {
         return res.status(400).json({
           success: false,
           error: 'ENTERPRISE_EMAIL_REQUIRED',
@@ -157,16 +165,21 @@ export function createSubscriptionRouter(
             : undefined;
       const seatAction = rawSeatAction === 'addSeats' ? 'addSeats' : undefined;
 
-      // Get a valid access token (automatically refreshes if expired using public API)
-      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(
-        deps.storageManager
-      );
+      // Get a valid access token when available (optional for email-based checkout)
+      const accessToken = currentUser
+        ? await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager)
+        : null;
 
       const requestPayload: Record<string, unknown> = {
         plan,
-        googleAccessToken: accessToken,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
+      if (userEmail) {
+        requestPayload.email = userEmail;
+      }
+      if (accessToken) {
+        requestPayload.googleAccessToken = accessToken;
+      }
 
       if (typeof normalizedSeatQuantity === 'number') {
         requestPayload.seatQuantity = normalizedSeatQuantity;
@@ -174,18 +187,6 @@ export function createSubscriptionRouter(
       if (seatAction) {
         requestPayload.seatAction = seatAction;
       }
-
-      if (!accessToken) {
-        return res.status(401).json({
-          success: false,
-          error: 'ACCESS_TOKEN_EXPIRED',
-          message: 'Your authentication has expired. Please sign in again to continue.',
-          requiresReauth: true,
-        });
-      }
-
-      // User is already authenticated via session - no need to re-sync
-      // The checkout endpoint will identify the user via the access token
 
       // Proxy to public API for subscription
       const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/checkout`, {
@@ -207,12 +208,16 @@ export function createSubscriptionRouter(
         return res.status(publicApiResponse.status).json({
           success: false,
           error: result.error || 'Subscription service error',
+          errorCode: result.errorCode,
+          message: result.message,
+          requiresReauth: result.requiresReauth,
         });
       }
 
       res.json({
         success: true,
         url: result.url,
+        seatWarning: result.seatWarning,
       });
     } catch (error) {
       console.error('Create checkout error:', error);

@@ -278,7 +278,7 @@ const putUserRecord = async (
     firstName?: string;
     lastName?: string;
     provider?: 'google' | 'apple' | 'x';
-    plan?: 'Free' | 'Pro' | 'Business' | 'Enterprise';
+    plan?: 'Free' | 'Pro' | 'Business' | 'EnterpriseBasic' | 'EnterprisePro';
     planExpirationDate?: number;
     subscriptionID?: string;
     isAutomaticRenewalDisabled?: boolean;

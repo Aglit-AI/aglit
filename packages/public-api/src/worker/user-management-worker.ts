@@ -1904,7 +1904,12 @@ const hasActivePaidAglitUploadPlan = (user: User | null | undefined): boolean =>
     return false;
   }
 
-  if (user.plan !== 'Pro' && user.plan !== 'Business' && user.plan !== 'Enterprise') {
+  if (
+    user.plan !== 'Pro' &&
+    user.plan !== 'Business' &&
+    user.plan !== 'EnterpriseBasic' &&
+    user.plan !== 'EnterprisePro'
+  ) {
     return false;
   }
 

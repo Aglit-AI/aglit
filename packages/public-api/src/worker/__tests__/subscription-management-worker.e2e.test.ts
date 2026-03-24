@@ -34,6 +34,9 @@ jest.mock('../../core/services/subscription-service', () => {
       createMembershipCheckoutURL: jest.fn(async () => ({
         url: subscriptionState.checkoutUrl,
       })),
+      createAnonymousMembershipCheckoutURL: jest.fn(async () => ({
+        url: subscriptionState.checkoutUrl,
+      })),
       upgradeMembership: jest.fn(async () => ({ success: true })),
       cancelMembershipAtEndOfPeriodForUser: jest.fn(async () => ({ success: true })),
       getReceipts: jest.fn(async () => subscriptionState.receipts),
@@ -93,7 +96,21 @@ describe('Subscription management worker', () => {
     jest.clearAllMocks();
   });
 
-  it('rejects checkout requests missing fields', async () => {
+  it('rejects checkout requests when plan is missing', async () => {
+    const response = await app.request(
+      '/checkout',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(400);
+  });
+
+  it('creates checkout URLs without requiring email or OAuth token', async () => {
     const response = await app.request(
       '/checkout',
       {
@@ -104,7 +121,9 @@ describe('Subscription management worker', () => {
       createEnv()
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { url?: string };
+    expect(payload.url).toBe(subscriptionState.checkoutUrl);
   });
 
   it('creates checkout URLs for known users', async () => {
@@ -142,6 +161,29 @@ describe('Subscription management worker', () => {
     expect(response.status).toBe(200);
     const payload = (await response.json()) as { url?: string };
     expect(payload.url).toBe(subscriptionState.checkoutUrl);
+  });
+
+  it('creates checkout URLs from email without requiring OAuth login', async () => {
+    const env = createEnv();
+
+    const response = await app.request(
+      '/checkout',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'lead@example.com',
+          plan: 'Pro',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { url?: string };
+    expect(payload.url).toBe(subscriptionState.checkoutUrl);
+    const createdUserId = await env.EMAIL_TO_USER_ID.get('lead@example.com');
+    expect(createdUserId).toBeTruthy();
   });
 
   it('returns 404 when checkout user is missing', async () => {

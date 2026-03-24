@@ -54,6 +54,7 @@ import { useSettingsStore } from '../stores/settingsStore';
 import { openExternalUrl } from '../utils/externalLinks';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+import { toPlanCardId } from '../utils/subscriptionPlans';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import {
   AnchoredLauncherMenu,
@@ -109,6 +110,20 @@ export const Sidebar = memo(function Sidebar({
     checkAuth,
   } = useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
+  const subscriptionPlanLabel = React.useMemo(() => {
+    switch (toPlanCardId(subscription.plan)) {
+      case 'Pro':
+        return `${t('common.plans.pro.name')} plan`;
+      case 'Business':
+        return `${t('common.plans.business.name')} plan`;
+      case 'EnterpriseBasic':
+        return `${t('common.plans.enterpriseBasic.name')} plan`;
+      case 'EnterprisePro':
+        return `${t('common.plans.enterprisePro.name')} plan`;
+      default:
+        return `${t('common.plans.free.name')} plan`;
+    }
+  }, [subscription.plan, t]);
 
   // Use store for centralized agent status management
   // Use a proper selector that returns a primitive boolean based on statuses
@@ -1025,15 +1040,7 @@ export const Sidebar = memo(function Sidebar({
                       </div>
                       {user ? (
                         <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
-                          {subscription.plan === 'Free'
-                            ? 'Free plan'
-                            : subscription.plan === 'Pro'
-                              ? 'Pro plan'
-                              : subscription.plan === 'Business'
-                                ? 'Business plan'
-                                : subscription.plan === 'Enterprise'
-                                  ? 'Enterprise plan'
-                                  : 'Free plan'}
+                          {subscriptionPlanLabel}
                         </div>
                       ) : null}
                     </div>

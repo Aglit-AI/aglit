@@ -30,6 +30,7 @@ export class SubscriptionService implements ISubscriptionService {
   private env: any; // Cloudflare Worker environment
   private enterpriseSeatKv?: KVNamespace;
   private static readonly ENTERPRISE_SEAT_KEY_PREFIX = 'enterprise_seats:';
+  private static readonly ANONYMOUS_SESSION_USER_ID_PREFIX = 'pending_checkout:';
 
   constructor(
     subscriptionKv: KVNamespace,
@@ -67,6 +68,85 @@ export class SubscriptionService implements ISubscriptionService {
       return null;
     }
     return email.slice(atIndex + 1).toLowerCase();
+  }
+
+  private static normalizeCheckoutEmail(email?: string | null): string | null {
+    if (typeof email !== 'string') {
+      return null;
+    }
+    const normalized = email.trim().toLowerCase();
+    return normalized.length > 0 ? normalized : null;
+  }
+
+  private static deriveCheckoutNames(email: string): { firstName: string; lastName: string } {
+    const localPart = email.split('@')[0] ?? '';
+    const cleaned = localPart.replace(/[^a-zA-Z0-9._-]+/g, ' ').trim();
+    if (!cleaned) {
+      return { firstName: 'Workspace', lastName: 'User' };
+    }
+    const segments = cleaned
+      .split(/[.\s_-]+/)
+      .map(segment => segment.trim())
+      .filter(Boolean)
+      .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1).toLowerCase());
+    if (segments.length === 0) {
+      return { firstName: 'Workspace', lastName: 'User' };
+    }
+    if (segments.length === 1) {
+      return { firstName: segments[0], lastName: 'User' };
+    }
+    return { firstName: segments[0], lastName: segments.slice(1).join(' ') };
+  }
+
+  private getPriceIdForPlan(newPlan: Plan): string {
+    const proPriceId = this.env?.STRIPE_PRO_PRICE_ID;
+    const businessPriceId = this.env?.STRIPE_BUSINESS_PRICE_ID;
+    const enterprisePriceId = this.env?.STRIPE_ENTERPRISE_PRICE_ID;
+    const enterpriseProPriceId = this.env?.STRIPE_ENTERPRISE_PRO_PRICE_ID || enterprisePriceId;
+
+    let priceId: string;
+    switch (newPlan) {
+      case 'Pro':
+        priceId = proPriceId!;
+        break;
+      case 'Business':
+        priceId = businessPriceId!;
+        break;
+      case 'EnterpriseBasic':
+        priceId = enterprisePriceId!;
+        break;
+      case 'EnterprisePro':
+        priceId = enterpriseProPriceId!;
+        break;
+      default:
+        throw new Error(`Invalid plan: ${newPlan}`);
+    }
+
+    if (!priceId) {
+      throw new Error(`Price ID not configured for plan: ${newPlan}`);
+    }
+    return priceId;
+  }
+
+  private async storeSessionMapping(
+    session: Stripe.Checkout.Session,
+    mapping: Omit<StripeSessionIDToUserIDAndPlan, 'sessionID' | 'dateCreated'>
+  ) {
+    if (!session.id) {
+      throw new Error(
+        'Something went wrong when trying to collect a payment. No checkout ID was returned by Stripe.'
+      );
+    }
+    const sessionIDToUserIDAndPlan: StripeSessionIDToUserIDAndPlan = {
+      sessionID: session.id,
+      dateCreated: Date.now(),
+      ...mapping,
+    };
+
+    await this.subscriptionKv.put(
+      `stripe_session:${session.id}`,
+      JSON.stringify(sessionIDToUserIDAndPlan)
+    );
   }
 
   private async getEnterpriseSeatRecord(domain: string): Promise<EnterpriseSeatRecord | null> {
@@ -126,7 +206,8 @@ export class SubscriptionService implements ISubscriptionService {
       usedSeats,
       updatedAt: nowIso,
       lastSeatChangeAt: nowIso,
-      notes: existingRecord?.notes ?? 'Seat allocation updated via Stripe Enterprise seat top-up',
+      notes:
+        existingRecord?.notes ?? 'Seat allocation updated via Stripe EnterpriseBasic seat top-up',
     };
 
     await this.saveEnterpriseSeatRecord(updatedRecord);
@@ -137,7 +218,12 @@ export class SubscriptionService implements ISubscriptionService {
     newPlan: Plan,
     options?: { seatQuantity?: number; seatAction?: 'addSeats' }
   ): Promise<CheckoutURLResponse> {
-    if (newPlan !== 'Pro' && newPlan !== 'Business' && newPlan !== 'Enterprise') {
+    if (
+      newPlan !== 'Pro' &&
+      newPlan !== 'Business' &&
+      newPlan !== 'EnterpriseBasic' &&
+      newPlan !== 'EnterprisePro'
+    ) {
       return {
         errorCode: CheckoutErrorCode.INVALID_PLAN,
       };
@@ -160,11 +246,13 @@ export class SubscriptionService implements ISubscriptionService {
         ? Math.max(1, Math.floor(options.seatQuantity))
         : undefined;
     const seatAction = options?.seatAction === 'addSeats' ? 'addSeats' : 'standard';
+    const isEnterpriseTierPlan = (plan: Plan | undefined): boolean =>
+      plan === 'EnterpriseBasic' || plan === 'EnterprisePro';
     const isSeatTopUp =
       seatAction === 'addSeats' &&
-      newPlan === 'Enterprise' &&
+      isEnterpriseTierPlan(newPlan) &&
       normalizedSeatQuantity !== undefined &&
-      user.plan === 'Enterprise';
+      isEnterpriseTierPlan(user.plan);
 
     if (user.plan === newPlan && !isSeatTopUp) {
       return {
@@ -178,29 +266,7 @@ export class SubscriptionService implements ISubscriptionService {
       };
     }
 
-    // Get environment variables (these are configured in wrangler.toml)
-    const proPriceId = this.env?.STRIPE_PRO_PRICE_ID;
-    const businessPriceId = this.env?.STRIPE_BUSINESS_PRICE_ID;
-    const enterprisePriceId = this.env?.STRIPE_ENTERPRISE_PRICE_ID;
-    // Determine price ID based on plan
-    let priceId: string;
-    switch (newPlan) {
-      case 'Pro':
-        priceId = proPriceId!;
-        break;
-      case 'Business':
-        priceId = businessPriceId!;
-        break;
-      case 'Enterprise':
-        priceId = enterprisePriceId!;
-        break;
-      default:
-        throw new Error(`Invalid plan: ${newPlan}`);
-    }
-
-    if (!priceId) {
-      throw new Error(`Price ID not configured for plan: ${newPlan}`);
-    }
+    const priceId = this.getPriceIdForPlan(newPlan);
 
     // Check if this is an upgrade (user has existing subscription)
     const isUpgrade = user.plan && user.plan !== 'Free' && user.subscriptionID;
@@ -210,7 +276,7 @@ export class SubscriptionService implements ISubscriptionService {
 
     if (isSeatTopUp) {
       if (!user.subscriptionID) {
-        throw new Error('Enterprise seat top-up requested but subscription ID is missing.');
+        throw new Error('EnterpriseBasic seat top-up requested but subscription ID is missing.');
       }
 
       // Retrieve current subscription to determine existing quantity
@@ -220,7 +286,7 @@ export class SubscriptionService implements ISubscriptionService {
           ? existingSubscription.customer
           : existingSubscription.customer?.id;
       if (!customerId) {
-        throw new Error('Unable to resolve Stripe customer for Enterprise seat top-up.');
+        throw new Error('Unable to resolve Stripe customer for EnterpriseBasic seat top-up.');
       }
       const currentQuantity =
         existingSubscription.items.data[0]?.quantity &&
@@ -236,7 +302,7 @@ export class SubscriptionService implements ISubscriptionService {
         mode: 'subscription',
         subscription_data: {
           metadata: {
-            upgrade_from: user.plan ?? 'Enterprise',
+            upgrade_from: user.plan ?? 'EnterpriseBasic',
             user_id: userID,
             seat_action: 'addSeats',
             seat_quantity: String(normalizedSeatQuantity ?? 0),
@@ -322,25 +388,75 @@ export class SubscriptionService implements ISubscriptionService {
         'Something went wrong when trying to collect a payment. No checkout ID was returned by Stripe.'
       );
     }
-
-    const sessionIDToUserIDAndPlan: StripeSessionIDToUserIDAndPlan = {
-      sessionID: checkoutSession.id,
-      userID: userID,
-      dateCreated: Date.now(),
+    await this.storeSessionMapping(checkoutSession, {
+      userID,
       plan: newPlan,
       seatQuantity: normalizedSeatQuantity,
       seatAction,
-    };
-
-    // Store session mapping in KV
-    await this.subscriptionKv.put(
-      `stripe_session:${checkoutSession.id}`,
-      JSON.stringify(sessionIDToUserIDAndPlan)
-    );
+    });
 
     return {
       url: checkoutSession.url,
       seatWarning,
+    };
+  }
+
+  async createAnonymousMembershipCheckoutURL(
+    newPlan: Plan,
+    options?: { seatQuantity?: number; seatAction?: 'addSeats' }
+  ): Promise<CheckoutURLResponse> {
+    if (
+      newPlan !== 'Pro' &&
+      newPlan !== 'Business' &&
+      newPlan !== 'EnterpriseBasic' &&
+      newPlan !== 'EnterprisePro'
+    ) {
+      return {
+        errorCode: CheckoutErrorCode.INVALID_PLAN,
+      };
+    }
+
+    const seatAction = options?.seatAction === 'addSeats' ? 'addSeats' : 'standard';
+    if (seatAction === 'addSeats') {
+      return {
+        errorCode: CheckoutErrorCode.INVALID_UPGRADE,
+      };
+    }
+
+    const priceId = this.getPriceIdForPlan(newPlan);
+    const params: Stripe.Checkout.SessionCreateParams = {
+      success_url: `http://localhost:5173/subscription-success?stripeSessionID={CHECKOUT_SESSION_ID}&plan=${newPlan}`,
+      cancel_url: `http://localhost:5173/subscription-cancelled`,
+      mode: 'subscription',
+      line_items: [
+        {
+          price: priceId,
+          quantity: 1,
+        },
+      ],
+      allow_promotion_codes: true,
+    };
+
+    const checkoutSession = await this.stripe.checkout.sessions.create(params);
+    if (!checkoutSession.url) {
+      throw new Error(
+        'Something went wrong when trying to collect a payment. No checkout URL was returned by Stripe.'
+      );
+    }
+    if (!checkoutSession.id) {
+      throw new Error(
+        'Something went wrong when trying to collect a payment. No checkout ID was returned by Stripe.'
+      );
+    }
+
+    await this.storeSessionMapping(checkoutSession, {
+      userID: `${SubscriptionService.ANONYMOUS_SESSION_USER_ID_PREFIX}${checkoutSession.id}`,
+      plan: newPlan,
+      seatAction,
+    });
+
+    return {
+      url: checkoutSession.url,
     };
   }
 
@@ -353,7 +469,8 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error('User does not have a subscription to upgrade');
     }
 
-    // Upgrade logic: Pro -> Business, Business -> Enterprise
+    // Upgrade logic: Pro -> Business, Business -> EnterpriseBasic
+    // and EnterpriseBasic -> EnterprisePro
     let targetPlan: Plan;
     let targetPriceId: string;
 
@@ -361,8 +478,11 @@ export class SubscriptionService implements ISubscriptionService {
       targetPlan = 'Business';
       targetPriceId = this.env?.STRIPE_BUSINESS_PRICE_ID!;
     } else if (user.plan === 'Business') {
-      targetPlan = 'Enterprise';
+      targetPlan = 'EnterpriseBasic';
       targetPriceId = this.env?.STRIPE_ENTERPRISE_PRICE_ID!;
+    } else if (user.plan === 'EnterpriseBasic') {
+      targetPlan = 'EnterprisePro';
+      targetPriceId = this.env?.STRIPE_ENTERPRISE_PRO_PRICE_ID || this.env?.STRIPE_ENTERPRISE_PRICE_ID!;
     } else {
       throw new Error(`Cannot upgrade from plan: ${user.plan}`);
     }
@@ -413,7 +533,37 @@ export class SubscriptionService implements ISubscriptionService {
     const session = await this.stripe.checkout.sessions.retrieve(sessionID, {
       expand: ['subscription'],
     });
-    const userID = sessionMapping.userID;
+    let userID = sessionMapping.userID;
+    if (
+      !userID ||
+      userID.startsWith(SubscriptionService.ANONYMOUS_SESSION_USER_ID_PREFIX)
+    ) {
+      const checkoutEmail = SubscriptionService.normalizeCheckoutEmail(
+        session.customer_details?.email ?? session.customer_email ?? null
+      );
+      if (!checkoutEmail) {
+        throw new Error(
+          `Unable to resolve checkout email for anonymous session ${sessionID}.`
+        );
+      }
+
+      let user = await this.userService.getUserByEmail(checkoutEmail);
+      if (!user) {
+        const names = SubscriptionService.deriveCheckoutNames(checkoutEmail);
+        const createResult = await this.userService.createUser(
+          {
+            email: checkoutEmail,
+            firstName: names.firstName,
+            lastName: names.lastName,
+            provider: 'google',
+          },
+          'google',
+          `checkout_${crypto.randomUUID()}`
+        );
+        user = createResult.user;
+      }
+      userID = user.id;
+    }
     console.log(`Associating user ID ${userID} with Stripe session ID ${sessionID}`);
 
     const plan = sessionMapping.plan;

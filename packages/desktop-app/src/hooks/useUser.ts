@@ -163,7 +163,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         : tier === 'business'
           ? 'Business'
           : tier === 'enterprise'
-            ? 'Enterprise'
+            ? 'EnterpriseBasic'
             : 'Free';
     set({
       subscription: {

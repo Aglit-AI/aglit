@@ -415,12 +415,13 @@ export const en = {
         mostPopular: 'Most Popular',
         currentPlan: 'Current Plan',
         upgrade: 'Upgrade',
+        inquire: 'Inquire',
         downgrade: 'Downgrade',
         manage: 'Manage',
         checkoutOverlay: 'Upgrading to {{plan}}...',
         footer: 'Plans renew automatically. Cancel anytime from account settings.',
         free: {
-          name: 'Free Personal Use',
+          name: 'Free',
           price: '$0/month',
           description: 'Free to play around and explore',
           features: {
@@ -450,35 +451,53 @@ export const en = {
           features: {
             businessUse: 'Business-use rights',
             anywhereAccess: 'Anywhere access',
-            allPro: 'Everything in Pro',
             teamSeats: 'Up to 5 seats',
             teamManagement: 'Team management',
             advancedSecurity: 'Advanced security',
-            agentsInCode: 'Agents in code & shared resources',
+            agentsInCode: 'Shared workspaces',
             skillsAgentsTools: 'Shared skills, agents & tools',
           },
         },
-        enterprise: {
-          name: 'Enterprise Plan',
+        enterpriseBasic: {
+          name: 'Enterprise Basic',
           price: '$1,000/month',
           description:
             'Includes 50 seats. A white-glove launch for teams ready to scale agents across the company.',
-          seatsLabel: 'Enterprise Seats',
-          addSeatsTitle: 'Add Enterprise Seats',
+          seatsLabel: 'Enterprise Basic Seats',
+          addSeatsTitle: 'Add Enterprise Basic Seats',
           addSeatsDescription:
-            "Increase your organization's seat allocation. Billing is prorated and tracks the total seat quantity on your Enterprise subscription.",
+            "Increase your organization's seat allocation. Billing is prorated and tracks the total seat quantity on your Enterprise Basic subscription.",
           addSeatsCta: 'Add {{count}} Seat',
           addSeatsCta_other: 'Add {{count}} Seats',
           features: {
             resellRights: 'Resell & embed rights',
             selfHosting: 'Self-hosting & on-prem',
-            starterTasks: '3 starter automations',
+            starterTasks: '3 starter agents',
             allBusiness: 'Everything in Business',
             unlimitedSeats: 'Unlimited team seats',
-            customerSupport: 'Priority support',
             customIntegrations: 'Custom integrations',
             sso: 'SSO & advanced auth',
-            customCompanyAgent: 'Custom company agent',
+          },
+        },
+        enterprisePro: {
+          name: 'Enterprise Pro',
+          price: 'Custom pricing',
+          description:
+            'For advanced enterprise rollouts that need dedicated remote desktop capacity and higher-touch support.',
+          seatsLabel: 'Enterprise Pro Seats',
+          addSeatsTitle: 'Add Enterprise Pro Seats',
+          addSeatsDescription:
+            "Increase your Enterprise Pro seat allocation. Billing is prorated and tracks the total seat quantity on your Enterprise Pro subscription.",
+          addSeatsCta: 'Add {{count}} Seat',
+          addSeatsCta_other: 'Add {{count}} Seats',
+          features: {
+            allEnterpriseBasic: 'Everything in Enterprise Basic',
+            dedicatedRemoteDesktops: 'Dedicated remote desktops',
+            higherSupport: 'Higher-touch support SLA',
+            technicalAccountManager: 'Technical account manager',
+            deploymentAssistance: 'Deployment and migration assistance',
+            customSsoPolicies: 'Custom SSO and policy controls',
+            prioritySupport: 'Priority support',
           },
         },
         dialog: {
@@ -491,6 +510,11 @@ export const en = {
           signInRequiredTitle: 'Sign In Required',
           signInRequiredDescription:
             'To upgrade your plan and access premium features, please sign in to your account first.',
+          checkoutEmailLabel: 'Email for checkout',
+          checkoutEmailPlaceholder: 'allen@aglit.ai',
+          checkoutEmailHelp:
+            'Use an email you can access for receipts and subscription updates. Enterprise plans require a company email.',
+          checkoutEmailRequired: 'Enter a valid email address to continue.',
           signedInAs: 'Signed in as',
           enterpriseUserFallback: 'enterprise user',
           openingCheckout: 'Opening Checkout...',
@@ -4473,7 +4497,43 @@ export const en = {
         title: 'Webhook trigger docs',
         sendPostDescription:
           'Send a POST request with an API key to trigger tasks that subscribe to the matching event type.',
+        slackPresetTitle: 'Slack trigger preset',
+        slackPresetDescriptionPrefix: 'Creates a webhook trigger for',
+        slackPresetAlreadyAdded: 'Slack trigger already added',
+        addSlackTrigger: 'Add Slack trigger',
+        slackTriggerAdded: 'Slack trigger added.',
+        slackTriggerAlreadyExists: 'Slack trigger already exists.',
+        slackEventTypeBadge: 'Slack message trigger',
+        slackIntegrationTitle: 'Slack bot integration',
+        slackIntegrationDescriptionPrefix: 'Use Slack Event Subscriptions with event type',
+        slackIntegrationDescriptionSuffix:
+          'Slack-originated runs can post clarifications and replies directly back to the same thread.',
         exampleRequest: 'Example request',
+        devModeTitle: 'Dev mode verification (webhook endpoint)',
+        devModeStepEnableWebhook:
+          'Enable webhooks here and generate an API key for your Slack app.',
+        devModeStepPublicUrl:
+          'Slack cannot reach localhost directly. Expose your local server through a public tunnel (for example Cloudflare Tunnel).',
+        devModeStepRequestUrlPrefix:
+          'Set Slack Event Subscriptions Request URL to',
+        devModeStepSendMessage:
+          'Send a message in the subscribed channel and verify a task run appears in the run history.',
+        prodModeTitle: 'Prod mode verification (cloud endpoint)',
+        prodModeStepDeploy:
+          'Use your production webhook URL from this panel (cloud/remote access endpoint).',
+        prodModeStepRequestUrlPrefix:
+          'Set the production Slack Event Subscriptions Request URL to',
+        prodModeStepMention:
+          'Mention or message the Slack bot in a subscribed channel.',
+        prodModeStepVerifyReply:
+          'Verify the task run completes and bot replies/clarifications post in Slack.',
+        socketModeTitle: 'Local verification with Slack Socket Mode',
+        socketModeDescription:
+          'Socket Mode does not require a public request URL. The desktop API connects out to Slack and receives events over WebSocket.',
+        socketModeStepEnableEnv: 'Set the Slack Socket Mode env vars shown below.',
+        socketModeStepRestart: 'Restart the desktop API after setting env vars.',
+        socketModeStepVerify:
+          'Send a Slack message and confirm the run starts with event type slack.message_received.',
         usePayloadInToolArguments: 'Use payload in tool arguments',
         usePayloadDescriptionPrefix:
           'Tool arguments support template tokens that resolve from workflow context. The webhook payload is available at',

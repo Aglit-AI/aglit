@@ -2,6 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useEffect, useMemo, useState } from 'react';
 
+import type { Plan } from '@aglit-ai/types';
 import { CheckCircle2, Clock3, ExternalLink, Share2, Sparkles } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
@@ -15,7 +16,7 @@ interface AnywhereAccessUnlockDialogProps {
   isOpen: boolean;
   onClose: () => void;
   requireTwoFactor: boolean;
-  currentPlan?: 'Free' | 'Pro' | 'Business' | 'Enterprise';
+  currentPlan?: Plan;
   currentTier: UserTier;
   onEnabled: (nextRequireTwoFactor: boolean) => void;
 }

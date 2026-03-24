@@ -131,6 +131,39 @@ const buildServerClientId = (seed: string): string => {
   return `${normalized}.${Math.floor(Date.now() / 1000)}`;
 };
 
+const CHECKOUT_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const normalizeCheckoutEmail = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed;
+};
+
+const deriveCheckoutUserNames = (email: string): { firstName: string; lastName: string } => {
+  const localPart = email.split('@')[0] ?? '';
+  const cleaned = localPart.replace(/[^a-zA-Z0-9._-]+/g, ' ').trim();
+  if (!cleaned) {
+    return { firstName: 'Workspace', lastName: 'User' };
+  }
+  const segments = cleaned
+    .split(/[.\s_-]+/)
+    .map(segment => segment.trim())
+    .filter(Boolean)
+    .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1).toLowerCase());
+  if (segments.length === 0) {
+    return { firstName: 'Workspace', lastName: 'User' };
+  }
+  if (segments.length === 1) {
+    return { firstName: segments[0], lastName: 'User' };
+  }
+  return { firstName: segments[0], lastName: segments.slice(1).join(' ') };
+};
+
 const toGa4ParamValue = (value: unknown): string | number | undefined => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -275,11 +308,13 @@ app.post('/checkout', async c => {
     const {
       googleAccessToken,
       plan,
+      email,
       seatQuantity,
       seatAction,
     }: {
       googleAccessToken?: string;
       plan?: Plan;
+      email?: string;
       seatQuantity?: number;
       seatAction?: 'addSeats';
     } = await c.req.json();
@@ -291,47 +326,80 @@ app.post('/checkout', async c => {
     ]);
     await sendSubscriptionMetric(c.env, 'checkout.requested', checkoutTags);
 
-    if (!googleAccessToken || !plan) {
+    const normalizedEmail = normalizeCheckoutEmail(email);
+    if (!plan) {
       await sendSubscriptionMetric(c.env, 'checkout.invalid_request', checkoutTags);
       return c.json(
         {
           error: 'Bad Request',
-          message: 'googleAccessToken and plan are required',
+          message: 'plan is required',
         },
         400
       );
     }
-
-    // Verify the access token and get user info
-    const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
-    if (!googleUserInfo) {
-      await sendSubscriptionMetric(c.env, 'checkout.unauthorized', checkoutTags);
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Invalid or expired Google access token',
-        },
-        401
-      );
-    }
-
-    // Get user from database by email (the real userID is stored in the database)
     const userService = c.get('userService');
-    const user = await userService.getUserByEmail(googleUserInfo.email);
-    if (!user) {
-      await sendSubscriptionMetric(c.env, 'checkout.user_not_found', checkoutTags);
-      return c.json(
-        {
-          error: 'User Not Found',
-          message: 'User account not found. Please sign in first.',
-        },
-        404
-      );
+
+    let user: Awaited<ReturnType<typeof userService.getUserByEmail>> = null;
+    if (googleAccessToken) {
+      // Verify the access token and get user info
+      const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+      if (!googleUserInfo) {
+        await sendSubscriptionMetric(c.env, 'checkout.unauthorized', checkoutTags);
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid or expired Google access token',
+          },
+          401
+        );
+      }
+
+      // Preserve existing behavior for OAuth-authenticated checkouts.
+      user = await userService.getUserByEmail(googleUserInfo.email);
+      if (!user) {
+        await sendSubscriptionMetric(c.env, 'checkout.user_not_found', checkoutTags);
+        return c.json(
+          {
+            error: 'User Not Found',
+            message: 'User account not found. Please sign in first.',
+          },
+          404
+        );
+      }
+    } else if (normalizedEmail) {
+      if (!normalizedEmail || !CHECKOUT_EMAIL_REGEX.test(normalizedEmail)) {
+        await sendSubscriptionMetric(c.env, 'checkout.invalid_request', checkoutTags);
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'A valid email is required to continue with checkout.',
+          },
+          400
+        );
+      }
+
+      user = await userService.getUserByEmail(normalizedEmail);
+      if (!user) {
+        const names = deriveCheckoutUserNames(normalizedEmail);
+        const createResult = await userService.createUser(
+          {
+            email: normalizedEmail,
+            firstName: names.firstName,
+            lastName: names.lastName,
+            provider: 'google',
+          },
+          'google',
+          `email_${crypto.randomUUID()}`
+        );
+        user = createResult.user;
+      }
     }
 
-    console.log(
-      `✅ [Subscription] Checkout request for user: ${user.id} (${user.email}), plan: ${plan}`
-    );
+    if (user) {
+      console.log(`✅ [Subscription] Checkout request for user: ${user.id} (${user.email}), plan: ${plan}`);
+    } else {
+      console.log(`✅ [Subscription] Anonymous checkout request for plan: ${plan}`);
+    }
 
     const normalizedSeatQuantity =
       typeof seatQuantity === 'number' && Number.isFinite(seatQuantity) && seatQuantity > 0
@@ -339,10 +407,17 @@ app.post('/checkout', async c => {
         : undefined;
     const normalizedSeatAction = seatAction === 'addSeats' ? 'addSeats' : undefined;
 
-    const result = await subscriptionService.createMembershipCheckoutURL(user.id, plan, {
-      seatQuantity: normalizedSeatQuantity,
-      seatAction: normalizedSeatAction,
-    });
+    const result = user
+      ? await subscriptionService.createMembershipCheckoutURL(user.id, plan, {
+          seatQuantity: normalizedSeatQuantity,
+          seatAction: normalizedSeatAction,
+        })
+      : await subscriptionService.createAnonymousMembershipCheckoutURL(plan, {
+          seatQuantity: normalizedSeatQuantity,
+          seatAction: normalizedSeatAction,
+        });
+    const analyticsUserId = user?.id;
+    const analyticsSeed = analyticsUserId ?? `anonymous_${plan}`;
 
     if (result.errorCode) {
       const rejectedTags = buildSubscriptionTags(
@@ -357,18 +432,18 @@ app.post('/checkout', async c => {
       await sendSubscriptionMetric(c.env, 'checkout.rejected', rejectedTags);
       await sendSubscriptionLog(
         c.env,
-        `Checkout rejected for user ${user.id}`,
+        `Checkout rejected for ${analyticsUserId ?? 'anonymous'} request`,
         'warn',
         rejectedTags,
         {
-          userId: user.id,
+          userId: analyticsUserId,
           plan,
           errorCode: result.errorCode,
         }
       );
       await sendGa4Event(c.env, 'subscription_checkout_rejected', {
-        clientId: buildServerClientId(user.id),
-        userId: user.id,
+        clientId: buildServerClientId(analyticsSeed),
+        userId: analyticsUserId,
         params: {
           plan_name: plan,
           seat_action: normalizedSeatAction ?? 'standard',
@@ -391,8 +466,8 @@ app.post('/checkout', async c => {
     ]);
     await sendSubscriptionMetric(c.env, 'checkout.session_created', successTags);
     await sendGa4Event(c.env, 'begin_checkout', {
-      clientId: buildServerClientId(user.id),
-      userId: user.id,
+      clientId: buildServerClientId(analyticsSeed),
+      userId: analyticsUserId,
       params: {
         plan_name: plan,
         seat_action: normalizedSeatAction ?? 'standard',
@@ -400,8 +475,8 @@ app.post('/checkout', async c => {
       },
     });
     await sendGa4Event(c.env, 'subscription_checkout_session_created', {
-      clientId: buildServerClientId(user.id),
-      userId: user.id,
+      clientId: buildServerClientId(analyticsSeed),
+      userId: analyticsUserId,
       params: {
         plan_name: plan,
         seat_action: normalizedSeatAction ?? 'standard',

@@ -2830,7 +2830,7 @@ components:
 
     Plan:
       type: string
-      enum: [Free, Pro, Business, Enterprise]
+      enum: [Free, Pro, Business, EnterpriseBasic, EnterprisePro]
       description: Subscription plan tier
 
     OAuthUser:
@@ -2994,6 +2994,9 @@ components:
         plan:
           type: string
           description: Plan ID to checkout
+        email:
+          type: string
+          description: Optional checkout contact email for unauthenticated upgrades
         seatAction:
           type: string
           description: Optional seat action (e.g. 'addSeats')

@@ -1,15 +1,16 @@
 import { useTypedTranslation } from '@/i18n';
 
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { Plan } from '@aglit-ai/types';
 import {
   Building,
   Check,
   Crown,
-  LogIn,
   Minus,
   Plus,
   Settings,
+  Shield,
   Star,
   UserPlus,
   Users,
@@ -19,11 +20,10 @@ import analyticsService from '../analytics';
 import { typedApi } from '../api/desktop-api';
 import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
+import { PLAN_CARD_HIERARCHY, toPlanCardId, type PlanCardId } from '../utils/subscriptionPlans';
 import { Dialog } from './Dialog';
 import { GradientButton } from './GradientButton';
-import { AuthProviderButtons } from './shared/AuthProviderButtons';
 
-type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
 interface UpgradePlanDialogProps {
   currentTier: UserTier;
   currentPlan?: Plan;
@@ -34,9 +34,12 @@ interface UpgradePlanDialogProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   hideTrigger?: boolean;
+  visiblePlanIds?: readonly PlanCardId[];
 }
+
 interface PlanOption {
-  id: Plan;
+  id: PlanCardId;
+  checkoutPlan: Plan;
   name: string;
   tier: UserTier;
   price: string;
@@ -56,6 +59,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   open,
   onOpenChange,
   hideTrigger = false,
+  visiblePlanIds,
 }: UpgradePlanDialogProps) {
   const { t } = useTypedTranslation();
   const plansRowRef = useRef<HTMLDivElement | null>(null);
@@ -63,20 +67,35 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
   const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
   const [seatQuantityInput, setSeatQuantityInput] = useState('1');
-  const {
-    user,
-    isAuthenticated,
-    signIn,
-    signInWithX,
-    signInWithFacebook,
-    signInWithApple,
-    signInWithMicrosoft,
-    isSigningIn,
-  } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
   const isControlled = typeof open === 'boolean';
   const isOpen = isControlled ? Boolean(open) : internalIsOpen;
-  const isEnterpriseUser = currentPlan === 'Enterprise';
+  const currentPlanId = toPlanCardId(currentPlan);
+  const isEnterpriseProUser = currentPlanId === 'EnterprisePro';
+  const visiblePlanIdSet = useMemo(
+    () => (visiblePlanIds && visiblePlanIds.length > 0 ? new Set(visiblePlanIds) : null),
+    [visiblePlanIds]
+  );
+
+  const formatPlanName = useCallback(
+    (planCode?: string | null): string => {
+      switch (toPlanCardId(planCode)) {
+        case 'Pro':
+          return t('common.plans.pro.name');
+        case 'Business':
+          return t('common.plans.business.name');
+        case 'EnterpriseBasic':
+          return t('common.plans.enterpriseBasic.name');
+        case 'EnterprisePro':
+          return t('common.plans.enterprisePro.name');
+        default:
+          return t('common.plans.free.name');
+      }
+    },
+    [t]
+  );
+
   const setDialogOpen = useCallback(
     (nextOpen: boolean) => {
       if (!isControlled) {
@@ -86,6 +105,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     },
     [isControlled, onOpenChange]
   );
+
   const trackSubscriptionFunnel = useCallback(
     (stage: string, params?: Record<string, string | number | boolean | undefined>) => {
       analyticsService.trackEvent('subscription_funnel', {
@@ -98,6 +118,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     },
     [currentPlan, currentTier, isAuthenticated]
   );
+
   const logUpgradeDialog = useCallback(
     (event: string, payload?: Record<string, unknown>) => {
       console.info('[UpgradePlanDialog]', event, {
@@ -111,6 +132,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     },
     [currentPlan, currentTier, isAuthenticated, isControlled, isOpen]
   );
+
   const openExternalUrl = useCallback(
     async (url: string) => {
       logUpgradeDialog('open_external_requested', {
@@ -134,6 +156,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     },
     [logUpgradeDialog]
   );
+
   const handlePlansWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
     const container = plansRowRef.current;
     if (!container) {
@@ -145,6 +168,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     event.preventDefault();
     container.scrollLeft += event.deltaY;
   }, []);
+
   const openDialog = () => {
     logUpgradeDialog('dialog_open_requested');
     setDialogOpen(true);
@@ -153,12 +177,14 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     setSeatQuantityInput('1');
     trackSubscriptionFunnel('dialog_opened');
   };
+
   useEffect(() => {
     if (!isOpen || !isAuthenticated) {
       return;
     }
     void syncNow().catch(() => {});
   }, [isOpen, isAuthenticated, syncNow]);
+
   const closeDialog = (reason = 'unknown') => {
     logUpgradeDialog('dialog_close_requested', { reason });
     setDialogOpen(false);
@@ -166,9 +192,11 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     setCheckoutPlan(null);
     setSeatQuantityInput('1');
   };
+
   const availablePlans: PlanOption[] = [
     {
       id: 'Free',
+      checkoutPlan: 'Free',
       name: t('common.plans.free.name'),
       tier: 'free',
       price: t('common.plans.free.price'),
@@ -182,6 +210,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     },
     {
       id: 'Pro',
+      checkoutPlan: 'Pro',
       name: t('common.plans.pro.name'),
       tier: 'pro',
       price: t('common.plans.pro.price'),
@@ -198,13 +227,13 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     },
     {
       id: 'Business',
+      checkoutPlan: 'Business',
       name: t('common.plans.business.name'),
       tier: 'business',
       price: t('common.plans.business.price'),
       description: t('common.plans.business.description'),
       features: [
         t('common.plans.business.features.businessUse'),
-        t('common.plans.business.features.allPro'),
         t('common.plans.business.features.anywhereAccess'),
         t('common.plans.business.features.agentsInCode'),
         t('common.plans.business.features.skillsAgentsTools'),
@@ -213,38 +242,68 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       gradient: 'from-purple-400 to-pink-500',
     },
     {
-      id: 'Enterprise',
-      name: t('common.plans.enterprise.name'),
+      id: 'EnterpriseBasic',
+      checkoutPlan: 'EnterpriseBasic',
+      name: t('common.plans.enterpriseBasic.name'),
       tier: 'enterprise',
-      price: t('common.plans.enterprise.price'),
-      description: t('common.plans.enterprise.description'),
+      price: t('common.plans.enterpriseBasic.price'),
+      description: t('common.plans.enterpriseBasic.description'),
       features: [
-        t('common.plans.enterprise.features.allBusiness'),
-        t('common.plans.enterprise.features.customCompanyAgent'),
-        t('common.plans.enterprise.features.customerSupport'),
-        t('common.plans.enterprise.features.starterTasks'),
-        t('common.plans.enterprise.features.resellRights'),
-        t('common.plans.enterprise.features.selfHosting'),
+        t('common.plans.enterpriseBasic.features.allBusiness'),
+        t('common.plans.enterpriseBasic.features.starterTasks'),
+        t('common.plans.enterpriseBasic.features.resellRights'),
+        t('common.plans.enterpriseBasic.features.selfHosting'),
       ],
       icon: <Building className="h-6 w-6" />,
       gradient: 'from-amber-400 to-orange-500',
     },
+    {
+      id: 'EnterprisePro',
+      checkoutPlan: 'EnterprisePro',
+      name: t('common.plans.enterprisePro.name'),
+      tier: 'enterprise',
+      price: t('common.plans.enterprisePro.price'),
+      description: t('common.plans.enterprisePro.description'),
+      features: [
+        t('common.plans.enterprisePro.features.allEnterpriseBasic'),
+        t('common.plans.enterprisePro.features.dedicatedRemoteDesktops'),
+        t('common.plans.enterprisePro.features.prioritySupport'),
+        t('common.plans.enterprisePro.features.higherSupport'),
+        t('common.plans.enterprisePro.features.technicalAccountManager'),
+        t('common.plans.enterprisePro.features.deploymentAssistance'),
+        t('common.plans.enterprisePro.features.customSsoPolicies'),
+      ],
+      icon: <Shield className="h-6 w-6" />,
+      gradient: 'from-emerald-400 to-cyan-500',
+    },
   ];
+
+  const renderedPlans = useMemo(
+    () => (visiblePlanIdSet ? availablePlans.filter(plan => visiblePlanIdSet.has(plan.id)) : availablePlans),
+    [availablePlans, visiblePlanIdSet]
+  );
+
   const canUpgradeTo = (plan: PlanOption) => {
     if (!currentPlan) return true;
-    const planHierarchy = ['Free', 'Pro', 'Business', 'Enterprise'];
-    const currentIndex = planHierarchy.indexOf(currentPlan);
-    const targetIndex = planHierarchy.indexOf(plan.id);
+    const currentIndex = PLAN_CARD_HIERARCHY.indexOf(currentPlanId);
+    const targetIndex = PLAN_CARD_HIERARCHY.indexOf(plan.id);
+    if (currentIndex === -1 || targetIndex === -1) {
+      return false;
+    }
     return targetIndex > currentIndex;
   };
+
   const canDowngradeTo = (plan: PlanOption) => {
     if (!currentPlan) return false;
-    const planHierarchy = ['Free', 'Pro', 'Business', 'Enterprise'];
-    const currentIndex = planHierarchy.indexOf(currentPlan);
-    const targetIndex = planHierarchy.indexOf(plan.id);
+    const currentIndex = PLAN_CARD_HIERARCHY.indexOf(currentPlanId);
+    const targetIndex = PLAN_CARD_HIERARCHY.indexOf(plan.id);
+    if (currentIndex === -1 || targetIndex === -1) {
+      return false;
+    }
     return targetIndex < currentIndex;
   };
-  const isCurrentPlan = (plan: PlanOption) => currentPlan === plan.id;
+
+  const isCurrentPlan = (plan: PlanOption) => currentPlanId === plan.id;
   const parsedSeatQuantity = Math.max(1, Number.parseInt(seatQuantityInput, 10) || 1);
   const adjustSeatQuantity = (delta: number) => {
     setSeatQuantityInput(prev => {
@@ -253,24 +312,24 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       return String(next);
     });
   };
-  const dialogTitle = isEnterpriseUser
+
+  const dialogTitle = isEnterpriseProUser
     ? t('common.plans.dialog.manageEnterpriseSeats')
-    : isAuthenticated
-      ? t('common.plans.dialog.updateYourPlan')
-      : t('common.plans.dialog.signInToUpgrade');
+    : t('common.plans.dialog.updateYourPlan');
+
   const handleSeatTopUp = async () => {
     const quantity = parsedSeatQuantity;
     logUpgradeDialog('seat_checkout_clicked', { quantity });
     trackSubscriptionFunnel('checkout_initiated', {
-      target_plan: 'Enterprise',
+      target_plan: 'EnterprisePro',
       checkout_mode: 'add_seats',
       seat_quantity: quantity,
     });
     try {
       setIsProcessingCheckout(true);
-      setCheckoutPlan(t('common.plans.enterprise.seatsLabel'));
+      setCheckoutPlan(t('common.plans.enterprisePro.seatsLabel'));
       const response = await typedApi.post('/subscriptions/checkout', {
-        plan: 'Enterprise',
+        plan: 'EnterprisePro',
         seatAction: 'addSeats',
         seatQuantity: quantity,
       });
@@ -281,7 +340,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       });
       if (response.url) {
         trackSubscriptionFunnel('checkout_redirected', {
-          target_plan: 'Enterprise',
+          target_plan: 'EnterprisePro',
           checkout_mode: 'add_seats',
           seat_quantity: quantity,
         });
@@ -293,7 +352,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       }
       if (response.errorCode === 'INVALID_UPGRADE') {
         trackSubscriptionFunnel('checkout_rejected', {
-          target_plan: 'Enterprise',
+          target_plan: 'EnterprisePro',
           checkout_mode: 'add_seats',
           reason: 'invalid_upgrade',
         });
@@ -301,7 +360,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         return;
       }
       trackSubscriptionFunnel('checkout_failed', {
-        target_plan: 'Enterprise',
+        target_plan: 'EnterprisePro',
         checkout_mode: 'add_seats',
         reason: 'missing_checkout_url',
       });
@@ -310,40 +369,28 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       );
     } catch (error: any) {
       console.error('[UpgradePlanDialog] seat_checkout_failed', error);
-      const isAuthExpired =
-        error?.error === 'ACCESS_TOKEN_EXPIRED' ||
-        error?.error === 'NO_ACCESS_TOKEN' ||
-        error?.requiresReauth ||
-        (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-      if (isAuthExpired) {
-        trackSubscriptionFunnel('checkout_reauth_required', {
-          target_plan: 'Enterprise',
-          checkout_mode: 'add_seats',
-        });
-        try {
-          await signIn();
-        } catch {}
-      } else {
-        trackSubscriptionFunnel('checkout_failed', {
-          target_plan: 'Enterprise',
-          checkout_mode: 'add_seats',
-          reason: 'request_error',
-        });
-        alert(error?.message || t('common.plans.alerts.failedToAddSeats'));
-      }
+      trackSubscriptionFunnel('checkout_failed', {
+        target_plan: 'EnterprisePro',
+        checkout_mode: 'add_seats',
+        reason: 'request_error',
+      });
+      alert(error?.message || t('common.plans.alerts.failedToAddSeats'));
     } finally {
       setIsProcessingCheckout(false);
       setCheckoutPlan(null);
     }
   };
+
   const handlePlanCheckout = useCallback(
     async (plan: PlanOption, direction: 'upgrade' | 'downgrade') => {
       logUpgradeDialog('plan_checkout_clicked', {
         targetPlan: plan.id,
+        checkoutPlan: plan.checkoutPlan,
         direction,
       });
       trackSubscriptionFunnel('checkout_initiated', {
-        target_plan: plan.id,
+        target_plan: plan.checkoutPlan,
+        plan_id: plan.id,
         checkout_mode: 'plan_change',
         direction,
       });
@@ -351,17 +398,19 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         setIsProcessingCheckout(true);
         setCheckoutPlan(plan.name);
         const response = await typedApi.post('/subscriptions/checkout', {
-          plan: plan.id,
+          plan: plan.checkoutPlan,
         });
         logUpgradeDialog('plan_checkout_response', {
           targetPlan: plan.id,
+          checkoutPlan: plan.checkoutPlan,
           direction,
           hasUrl: Boolean(response.url),
           errorCode: response.errorCode ?? null,
         });
         if (response.url) {
           trackSubscriptionFunnel('checkout_redirected', {
-            target_plan: plan.id,
+            target_plan: plan.checkoutPlan,
+            plan_id: plan.id,
             checkout_mode: 'plan_change',
             direction,
           });
@@ -373,7 +422,8 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         }
         if (response.errorCode === 'INVALID_UPGRADE') {
           trackSubscriptionFunnel('checkout_rejected', {
-            target_plan: plan.id,
+            target_plan: plan.checkoutPlan,
+            plan_id: plan.id,
             checkout_mode: 'plan_change',
             direction,
             reason: 'invalid_upgrade',
@@ -389,11 +439,13 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         }
         console.error('[UpgradePlanDialog] missing_checkout_url', {
           plan: plan.id,
+          checkoutPlan: plan.checkoutPlan,
           direction,
           response,
         });
         trackSubscriptionFunnel('checkout_failed', {
-          target_plan: plan.id,
+          target_plan: plan.checkoutPlan,
+          plan_id: plan.id,
           checkout_mode: 'plan_change',
           direction,
           reason: 'missing_checkout_url',
@@ -404,49 +456,57 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       } catch (error: any) {
         console.error('[UpgradePlanDialog] plan_checkout_failed', {
           plan: plan.id,
+          checkoutPlan: plan.checkoutPlan,
           direction,
           error,
         });
-        const isAuthExpired =
-          error?.error === 'ACCESS_TOKEN_EXPIRED' ||
-          error?.error === 'NO_ACCESS_TOKEN' ||
-          error?.requiresReauth ||
-          (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-        if (isAuthExpired) {
-          trackSubscriptionFunnel('checkout_reauth_required', {
-            target_plan: plan.id,
-            checkout_mode: 'plan_change',
-            direction,
-          });
-          try {
-            await signIn();
-          } catch {}
-        } else {
-          trackSubscriptionFunnel('checkout_failed', {
-            target_plan: plan.id,
-            checkout_mode: 'plan_change',
-            direction,
-            reason: 'request_error',
-          });
-          alert(error?.message || t('common.plans.alerts.failedCreateCheckout'));
-        }
+        trackSubscriptionFunnel('checkout_failed', {
+          target_plan: plan.checkoutPlan,
+          plan_id: plan.id,
+          checkout_mode: 'plan_change',
+          direction,
+          reason: 'request_error',
+        });
+        alert(error?.message || t('common.plans.alerts.failedCreateCheckout'));
         setIsProcessingCheckout(false);
         setCheckoutPlan(null);
       }
     },
-    [logUpgradeDialog, openExternalUrl, signIn, t, trackSubscriptionFunnel]
+    [
+      logUpgradeDialog,
+      openExternalUrl,
+      t,
+      trackSubscriptionFunnel,
+    ]
   );
-  if (currentTier === 'enterprise' && !isOpen) {
-    return null;
-  }
+
+  const handleEnterpriseProInquiry = useCallback(async () => {
+    const subject = encodeURIComponent('Enterprise Pro Inquiry');
+    const body = encodeURIComponent(
+      [
+        'Hi Aglit team,',
+        '',
+        "I'm interested in Enterprise Pro for my workspace.",
+        '',
+      ].join('\n')
+    );
+    const opened = await openExternalUrl(`mailto:support@aglit.ai?subject=${subject}&body=${body}`);
+    trackSubscriptionFunnel('enterprise_inquiry_started', {
+      target_plan: 'EnterprisePro',
+      opened_email_client: opened ? 1 : 0,
+    });
+    if (!opened) {
+      alert('Please contact support@aglit.ai to inquire about Enterprise Pro.');
+    }
+  }, [openExternalUrl, trackSubscriptionFunnel]);
+
   if (!isOpen) {
     if (hideTrigger) {
       return null;
     }
     const buttonLabel =
-      children ??
-      (isEnterpriseUser ? t('common.plans.addMoreSeats') : t('common.plans.updatePlan'));
-    const ButtonIcon = isEnterpriseUser ? UserPlus : Crown;
+      children ?? (isEnterpriseProUser ? t('common.plans.addMoreSeats') : t('common.plans.updatePlan'));
+    const ButtonIcon = isEnterpriseProUser ? UserPlus : Crown;
     return (
       <GradientButton
         variant={variant}
@@ -460,11 +520,12 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       </GradientButton>
     );
   }
+
   return (
     <Dialog
       isOpen={isOpen}
       onClose={() => closeDialog('dialog_onClose')}
-      title={isAuthenticated && !isEnterpriseUser ? undefined : dialogTitle}
+      title={!isEnterpriseProUser ? undefined : dialogTitle}
       maxWidth="6xl"
       showHeaderIcon={false}
       zIndex={100120}
@@ -472,45 +533,13 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       <div className="flex flex-col">
         <div className="mb-3 shrink-0">
           <p className="text-xs text-blue-100/70 sm:text-sm">
-            {isEnterpriseUser
+            {isEnterpriseProUser
               ? t('common.plans.dialog.allocateEnterpriseSeats')
-              : isAuthenticated
-                ? t('common.plans.dialog.chooseBestPlan')
-                : t('common.plans.dialog.signInForPremium')}
+              : t('common.plans.dialog.chooseBestPlan')}
           </p>
         </div>
-        {!isAuthenticated ? (
-          <div className="py-8 text-center">
-            <div className="mb-5 inline-flex rounded-full bg-gradient-to-r from-blue-400 to-indigo-500 p-3 text-white">
-              <LogIn className="h-7 w-7" />
-            </div>
-            <h3 className="mb-3 text-lg font-bold text-blue-100">
-              {t('common.plans.dialog.signInRequiredTitle')}
-            </h3>
-            <p className="mx-auto mb-6 max-w-md text-sm text-blue-100/70">
-              {t('common.plans.dialog.signInRequiredDescription')}
-            </p>
-            <AuthProviderButtons
-              isSigningIn={isSigningIn}
-              onGoogleSignIn={() => {
-                void signIn().catch(() => {});
-              }}
-              onXSignIn={() => {
-                void signInWithX().catch(() => {});
-              }}
-              onFacebookSignIn={() => {
-                void signInWithFacebook().catch(() => {});
-              }}
-              onAppleSignIn={() => {
-                void signInWithApple().catch(() => {});
-              }}
-              onMicrosoftSignIn={() => {
-                void signInWithMicrosoft().catch(() => {});
-              }}
-              className="justify-center"
-            />
-          </div>
-        ) : isEnterpriseUser ? (
+
+        {isEnterpriseProUser ? (
           <>
             <div className="space-y-6">
               <div className="rounded-2xl border border-amber-400/20 bg-amber-500/10 p-5 shadow-lg shadow-amber-500/10">
@@ -521,10 +550,10 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                     </div>
                     <div>
                       <h3 className="text-base font-semibold text-amber-100">
-                        {t('common.plans.enterprise.addSeatsTitle')}
+                        {t('common.plans.enterprisePro.addSeatsTitle')}
                       </h3>
                       <p className="text-sm text-amber-100/80">
-                        {t('common.plans.enterprise.addSeatsDescription')}
+                        {t('common.plans.enterprisePro.addSeatsDescription')}
                       </p>
                     </div>
                   </div>
@@ -588,7 +617,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                 <UserPlus className="h-4 w-4" />
                 {isProcessingCheckout
                   ? t('common.plans.dialog.openingCheckout')
-                  : t('common.plans.enterprise.addSeatsCta', { count: parsedSeatQuantity })}
+                  : t('common.plans.enterprisePro.addSeatsCta', { count: parsedSeatQuantity })}
               </GradientButton>
             </div>
           </>
@@ -597,146 +626,159 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
             <div
               ref={plansRowRef}
               onWheel={handlePlansWheel}
-              className="flex items-stretch gap-4 overflow-x-auto overflow-y-visible pb-2"
+              className="overflow-x-auto overflow-y-visible pb-2"
             >
-              {availablePlans.map(plan => {
-                const canUpgrade = canUpgradeTo(plan);
-                const canDowngrade = canDowngradeTo(plan);
-                const isCurrent = isCurrentPlan(plan);
-                return (
-                  <div
-                    key={plan.id}
-                    className={`relative flex h-[430px] min-h-[430px] w-[248px] shrink-0 flex-col rounded-lg border border-blue-400/30 bg-slate-900/30 transition-all duration-200 hover:border-blue-400/50 ${
-                      !canUpgrade && !canDowngrade && !isCurrent ? 'opacity-50' : ''
-                    }`}
-                  >
-                    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
-                      <div className="mb-3 text-center">
-                        <div
-                          className={`mb-2 inline-flex rounded-lg bg-gradient-to-r p-2 text-white ${plan.gradient}`}
-                        >
-                          {plan.icon}
-                        </div>
-                        <h3 className="mb-1 text-base font-bold text-blue-100">{plan.name}</h3>
-                        <div className="mb-1 text-xl font-bold text-blue-100">{plan.price}</div>
-                        <p className="text-[11px] leading-4.5 text-blue-100/70">
-                          {plan.description}
-                        </p>
-                      </div>
-                      <ul className="mb-3 flex-1 space-y-2">
-                        {plan.features.map((feature, index) => (
-                          <li key={index} className="flex items-start gap-2 text-[11px] sm:text-xs">
-                            <Check className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-green-400" />
-                            <span className="leading-4.5 text-blue-100/80">{feature}</span>
-                          </li>
-                        ))}
-                      </ul>
-                      {isCurrent ? (
-                        plan.id === 'Free' ? (
-                          <button
-                            type="button"
-                            className="mt-auto flex w-full items-center justify-center gap-2 rounded-lg border border-blue-400/30 bg-slate-800/50 px-3 py-2 text-xs font-medium text-blue-100 transition-colors cursor-not-allowed"
-                            disabled
+              <div className="mx-auto flex w-max items-stretch gap-4">
+                {renderedPlans.map(plan => {
+                  const canUpgrade = canUpgradeTo(plan);
+                  const canDowngrade = canDowngradeTo(plan);
+                  const isCurrent = isCurrentPlan(plan);
+                  return (
+                    <div
+                      key={plan.id}
+                      className={`relative flex h-[430px] min-h-[430px] w-[248px] shrink-0 flex-col rounded-lg border border-blue-400/30 bg-slate-900/30 transition-all duration-200 hover:border-blue-400/50 ${
+                        !canUpgrade && !canDowngrade && !isCurrent ? 'opacity-50' : ''
+                      }`}
+                    >
+                      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
+                        <div className="mb-3 text-center">
+                          <div
+                            className={`mb-2 inline-flex rounded-lg bg-gradient-to-r p-2 text-white ${plan.gradient}`}
                           >
-                            {t('common.plans.currentPlan')}
-                          </button>
+                            {plan.icon}
+                          </div>
+                          <h3 className="mb-1 text-base font-bold text-blue-100">{plan.name}</h3>
+                          <div className="mb-1 text-xl font-bold text-blue-100">{plan.price}</div>
+                          <p className="text-[11px] leading-4.5 text-blue-100/70">
+                            {plan.description}
+                          </p>
+                        </div>
+                        <ul className="mb-3 flex-1 space-y-2">
+                          {plan.features.map((feature, index) => (
+                            <li key={index} className="flex items-start gap-2 text-[11px] sm:text-xs">
+                              <Check className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-green-400" />
+                              <span className="leading-4.5 text-blue-100/80">{feature}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        {isCurrent ? (
+                          plan.id === 'Free' ? (
+                            <button
+                              type="button"
+                              className="mt-auto flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-blue-400/30 bg-slate-800/50 px-3 py-2 text-xs font-medium text-blue-100 transition-colors"
+                              disabled
+                            >
+                              {t('common.plans.currentPlan')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="mt-auto flex w-full items-center justify-center gap-2 rounded-lg border border-blue-400/30 bg-slate-800/50 px-3 py-2 text-xs font-medium text-blue-100 transition-colors hover:bg-slate-800/70"
+                              onClick={async () => {
+                                try {
+                                  const [statusResponse, receiptsResponse] = await Promise.all([
+                                    typedApi.get('/subscriptions/status'),
+                                    typedApi
+                                      .get('/subscriptions/receipts')
+                                      .catch(() => ({ receipts: [] as never[] })),
+                                  ]);
+                                  const subscription = statusResponse.subscription;
+                                  const receipts = receiptsResponse.receipts || [];
+                                  const lines = [
+                                    t('common.plans.manageDetails.currentSubscription', {
+                                      plan: formatPlanName(subscription.plan),
+                                    }),
+                                    t('common.plans.manageDetails.statusLine', {
+                                      status: subscription.isActive
+                                        ? t('common.status.active')
+                                        : t('common.status.inactive'),
+                                    }),
+                                  ];
+                                  if (subscription.planExpirationDate) {
+                                    lines.push(
+                                      t('common.plans.manageDetails.expiresLine', {
+                                        date: new Date(
+                                          subscription.planExpirationDate
+                                        ).toLocaleDateString(),
+                                      })
+                                    );
+                                  }
+                                  if (receipts.length > 0) {
+                                    lines.push(
+                                      t('common.plans.manageDetails.recentReceiptsLine', {
+                                        count: receipts.length,
+                                      })
+                                    );
+                                  }
+                                  lines.push('');
+                                  lines.push(t('common.plans.manageDetails.contactSupport'));
+                                  const message = lines.join('\n');
+                                  trackSubscriptionFunnel('manage_subscription_opened', {
+                                    target_plan: plan.checkoutPlan,
+                                    plan_id: plan.id,
+                                  });
+                                  alert(message);
+                                } catch (error: any) {
+                                  console.error('Failed to get subscription info:', error);
+                                  trackSubscriptionFunnel('manage_subscription_failed', {
+                                    target_plan: plan.checkoutPlan,
+                                    plan_id: plan.id,
+                                  });
+                                  alert(t('common.plans.alerts.unableToLoadSubscriptionInfo'));
+                                }
+                              }}
+                            >
+                              <Settings className="h-4 w-4" />
+                              {t('common.plans.manage')}
+                            </button>
+                          )
+                        ) : canUpgrade && plan.id !== 'Free' ? (
+                          <GradientButton
+                            variant="primary"
+                            size="lg"
+                            className="mt-auto flex w-full items-center justify-center gap-2 px-3 py-2 text-xs"
+                            onClick={() =>
+                              plan.id === 'EnterprisePro'
+                                ? void handleEnterpriseProInquiry()
+                                : void handlePlanCheckout(plan, 'upgrade')
+                            }
+                            disabled={isProcessingCheckout}
+                          >
+                            <Crown className="h-4 w-4" />
+                            {plan.id === 'EnterprisePro'
+                              ? t('common.plans.inquire')
+                              : t('common.plans.upgrade')}
+                          </GradientButton>
+                        ) : canDowngrade ? (
+                          <GradientButton
+                            variant="secondary"
+                            size="lg"
+                            className="mt-auto flex w-full items-center justify-center gap-2 px-3 py-2 text-xs"
+                            onClick={() => void handlePlanCheckout(plan, 'downgrade')}
+                            disabled={isProcessingCheckout}
+                          >
+                            {t('common.plans.downgrade')}
+                          </GradientButton>
                         ) : (
                           <button
                             type="button"
-                            className="mt-auto flex w-full items-center justify-center gap-2 rounded-lg border border-blue-400/30 bg-slate-800/50 px-3 py-2 text-xs font-medium text-blue-100 transition-colors hover:bg-slate-800/70"
-                            onClick={async () => {
-                              try {
-                                const [statusResponse, receiptsResponse] = await Promise.all([
-                                  typedApi.get('/subscriptions/status'),
-                                  typedApi
-                                    .get('/subscriptions/receipts')
-                                    .catch(() => ({ receipts: [] as never[] })),
-                                ]);
-                                const subscription = statusResponse.subscription;
-                                const receipts = receiptsResponse.receipts || [];
-                                const lines = [
-                                  t('common.plans.manageDetails.currentSubscription', {
-                                    plan: subscription.plan,
-                                  }),
-                                  t('common.plans.manageDetails.statusLine', {
-                                    status: subscription.isActive
-                                      ? t('common.status.active')
-                                      : t('common.status.inactive'),
-                                  }),
-                                ];
-                                if (subscription.planExpirationDate) {
-                                  lines.push(
-                                    t('common.plans.manageDetails.expiresLine', {
-                                      date: new Date(
-                                        subscription.planExpirationDate
-                                      ).toLocaleDateString(),
-                                    })
-                                  );
-                                }
-                                if (receipts.length > 0) {
-                                  lines.push(
-                                    t('common.plans.manageDetails.recentReceiptsLine', {
-                                      count: receipts.length,
-                                    })
-                                  );
-                                }
-                                lines.push('');
-                                lines.push(t('common.plans.manageDetails.contactSupport'));
-                                const message = lines.join('\n');
-                                trackSubscriptionFunnel('manage_subscription_opened', {
-                                  target_plan: plan.id,
-                                });
-                                alert(message);
-                              } catch (error: any) {
-                                console.error('Failed to get subscription info:', error);
-                                trackSubscriptionFunnel('manage_subscription_failed', {
-                                  target_plan: plan.id,
-                                });
-                                alert(t('common.plans.alerts.unableToLoadSubscriptionInfo'));
-                              }
-                            }}
+                            className="mt-auto flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-blue-400/20 bg-slate-800/50 px-3 py-2 text-xs font-medium text-blue-100/50"
+                            disabled
                           >
-                            <Settings className="h-4 w-4" />
-                            {t('common.plans.manage')}
+                            {plan.id === 'Free'
+                              ? t('common.plans.free.name')
+                              : t('common.plans.dialog.notAvailable')}
                           </button>
-                        )
-                      ) : canUpgrade && plan.id !== 'Free' ? (
-                        <GradientButton
-                          variant="primary"
-                          size="lg"
-                          className="mt-auto flex w-full items-center justify-center gap-2 px-3 py-2 text-xs"
-                          onClick={() => void handlePlanCheckout(plan, 'upgrade')}
-                        >
-                          <Crown className="h-4 w-4" />
-                          {t('common.plans.upgrade')}
-                        </GradientButton>
-                      ) : canDowngrade ? (
-                        <GradientButton
-                          variant="secondary"
-                          size="lg"
-                          className="mt-auto flex w-full items-center justify-center gap-2 px-3 py-2 text-xs"
-                          onClick={() => void handlePlanCheckout(plan, 'downgrade')}
-                        >
-                          {t('common.plans.downgrade')}
-                        </GradientButton>
-                      ) : (
-                        <button
-                          type="button"
-                          className="mt-auto flex w-full items-center justify-center gap-2 rounded-lg border border-blue-400/20 bg-slate-800/50 px-3 py-2 text-xs font-medium text-blue-100/50 cursor-not-allowed"
-                          disabled
-                        >
-                          {plan.id === 'Free'
-                            ? t('common.plans.free.name')
-                            : t('common.plans.dialog.notAvailable')}
-                        </button>
-                      )}
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}
+
         {isProcessingCheckout && checkoutPlan && (
           <div className="mt-5 shrink-0 rounded-xl border border-blue-400/30 bg-blue-500/10 p-5">
             <div className="flex items-center gap-4">
@@ -754,15 +796,14 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
             </div>
           </div>
         )}
+
         <div className="mt-5 shrink-0 border-t border-blue-400/20 pt-4">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="text-xs text-blue-100/60">
-              {t('common.plans.dialog.questionsContact')}
-            </div>
+          <div className="flex items-center justify-between gap-4 sm:flex-row">
+            <div className="text-xs text-blue-100/60">{t('common.plans.dialog.questionsContact')}</div>
             <button
               type="button"
               onClick={() => closeDialog('footer_cancel')}
-              className="text-sm text-blue-100/70 hover:text-blue-100 transition-colors"
+              className="text-sm text-blue-100/70 transition-colors hover:text-blue-100"
             >
               {t('common.action.cancel')}
             </button>
