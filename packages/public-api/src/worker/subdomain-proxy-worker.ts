@@ -108,6 +108,40 @@ const stripCookie = (cookieHeader: string, cookieName: string): string | null =>
   return filtered.join('; ');
 };
 
+const getSetCookieHeaders = (headers: Headers): string[] => {
+  const candidate = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  if (typeof candidate === 'function') {
+    try {
+      return candidate.call(headers);
+    } catch {
+      // Fall through to generic iteration.
+    }
+  }
+
+  const cookies: string[] = [];
+  headers.forEach((value, key) => {
+    if (key.toLowerCase() === 'set-cookie') {
+      cookies.push(value);
+    }
+  });
+  return cookies;
+};
+
+const rewriteProxiedSetCookie = (setCookieValue: string): string =>
+  setCookieValue.replace(/;\s*Domain=[^;]*/gi, '');
+
+const normalizeProxiedSetCookies = (headers: Headers): void => {
+  const setCookieHeaders = getSetCookieHeaders(headers);
+  if (setCookieHeaders.length === 0) {
+    return;
+  }
+
+  headers.delete('set-cookie');
+  for (const cookie of setCookieHeaders) {
+    headers.append('set-cookie', rewriteProxiedSetCookie(cookie));
+  }
+};
+
 type SubdomainResolutionResult = {
   subdomainHash: string | null;
   source: 'demo-query' | 'demo-referer' | 'demo-cookie' | 'hostname';
@@ -240,7 +274,10 @@ app.use('*', async (c, next) => {
     kv: c.env.SUBDOMAIN_REGISTRY,
   });
   c.set('storage', storage);
-  c.set('workspaceSubdomainService', new WorkspaceSubdomainService(c.env.WORKSPACE_SUBDOMAIN_REGISTRY));
+  c.set(
+    'workspaceSubdomainService',
+    new WorkspaceSubdomainService(c.env.WORKSPACE_SUBDOMAIN_REGISTRY)
+  );
   await next();
 });
 
@@ -334,8 +371,9 @@ app.all('*', async c => {
   const workspaceSubdomainCandidate = extractWorkspaceSubdomainCandidate(hostname);
   if (workspaceSubdomainCandidate) {
     const workspaceSubdomainService = c.get('workspaceSubdomainService');
-    const workspaceRecord =
-      await workspaceSubdomainService.getBySubdomain(workspaceSubdomainCandidate);
+    const workspaceRecord = await workspaceSubdomainService.getBySubdomain(
+      workspaceSubdomainCandidate
+    );
     if (workspaceRecord) {
       const proxyUrl = buildWorkspaceProxyUrl(url, workspaceRecord);
       logEvent(c, 'WORKSPACE_SUBDOMAIN_FOUND', {
@@ -545,6 +583,7 @@ app.all('*', async c => {
     response.headers.forEach((value, key) => {
       responseHeaders.set(key, value);
     });
+    normalizeProxiedSetCookies(responseHeaders);
 
     // Special handling for redirects (3xx status codes)
     if (response.status >= 300 && response.status < 400) {
