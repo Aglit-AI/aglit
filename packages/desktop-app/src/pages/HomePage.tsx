@@ -78,7 +78,6 @@ import {
 } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
-import { getScopedPackageResourceUrl } from '../config/api';
 import { ensurePersonalizationRefreshTask } from '../personalization/personalization-tasks';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -260,23 +259,6 @@ const extractTaskPreviewMetadata = (
       readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
     imageUrl: readTaskPreviewString(preview, 'imageUrl'),
   };
-};
-
-const resolveWorkspaceTaskIconUrl = (
-  workspace: ReturnType<typeof useWorkspace>['selectedWorkspace']
-): string | undefined => {
-  if (workspace.kind !== 'reference') {
-    return undefined;
-  }
-  const rawLogo = workspace.companyLogoUrl?.trim() || '';
-  const workspaceId = workspace.workspaceId?.trim() || '';
-  if (!rawLogo || !workspaceId) {
-    return undefined;
-  }
-  return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`,
-    workspaceId
-  );
 };
 
 type HomeTaskCardProps = {
@@ -595,10 +577,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     useHomePersonalization(personalizationReferenceId);
   const theme = homePersonalization?.theme;
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
-  const workspaceTaskIconUrl = useMemo(
-    () => resolveWorkspaceTaskIconUrl(selectedWorkspace),
-    [selectedWorkspace]
-  );
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
     const baseBackgroundLayer = workspaceBranding.backgroundLayer;
@@ -975,21 +953,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           }),
     [homeTasks, selectedWorkspace, t, tasks, workspaceReferenceResources.tasks]
   );
-  const workspaceExamplePhrases = useMemo(() => {
-    if (selectedWorkspace.kind !== 'reference') {
-      return [];
-    }
-    const seen = new Set<string>();
-    return (selectedWorkspace.primaryAssistantExamplePhrases ?? []).filter(phrase => {
-      const normalized = phrase.trim().toLowerCase();
-      if (!normalized || seen.has(normalized)) {
-        return false;
-      }
-      seen.add(normalized);
-      return true;
-    });
-  }, [selectedWorkspace]);
-
   const homeTasksRowRef = useRef<HTMLDivElement | null>(null);
   const homeAgentsRowRef = useRef<HTMLDivElement | null>(null);
   const homeBuildRowRef = useRef<HTMLDivElement | null>(null);
@@ -1414,24 +1377,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       {/* Content Container - centered vertically */}
       <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
         <div className="my-auto w-full">
-          {selectedWorkspace.kind === 'reference' && workspaceTaskIconUrl ? (
-            <div className="mb-3 flex items-center gap-3">
-              <img
-                src={workspaceTaskIconUrl}
-                alt=""
-                className="h-8 w-8 shrink-0 rounded-md object-contain"
-              />
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-100">
-                  {selectedWorkspace.companyName || selectedWorkspace.label}
-                </div>
-                <div className="text-xs text-slate-400">
-                  {selectedWorkspace.primaryAssistantName}
-                </div>
-              </div>
-            </div>
-          ) : null}
-
           {canShowWorkspaceSelector ? (
             <div className="mb-3 flex items-center justify-end">
               <AglitSelector
@@ -1496,38 +1441,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </div>
             </section>
           )}
-
-          {workspaceExamplePhrases.length > 0 ? (
-            <section className="mb-4 sm:mb-5">
-              <div className="mb-4 flex items-center gap-2">
-                <Sparkles className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <div>
-                  <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
-                    Try asking
-                  </h2>
-                  <p className="text-xs text-slate-400">Launch Merdy with a workspace prompt.</p>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {workspaceExamplePhrases.map(phrase => (
-                  <button
-                    key={phrase}
-                    type="button"
-                    onClick={() =>
-                      void handleLaunchAgent(
-                        selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID,
-                        phrase
-                      )
-                    }
-                    className="rounded-full border border-sky-400/30 bg-slate-950/65 px-3 py-1.5 text-left text-xs text-slate-200 transition hover:border-sky-300/50 hover:bg-slate-900/80"
-                    title={phrase}
-                  >
-                    {phrase}
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
 
           {/* Your Agents Section */}
           <section>

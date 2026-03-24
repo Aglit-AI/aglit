@@ -70,10 +70,10 @@ import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
 import {
+  type PlanCardId,
   getUserTierFromPlan,
   isPaidPlan,
   toPlanCardId,
-  type PlanCardId,
 } from './utils/subscriptionPlans';
 
 const resolveSkipSetupFlag = (): boolean => {
@@ -2385,6 +2385,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   );
   const showWorkspaceBanner =
     Boolean(activeWorkspaceAccess && activeWorkspaceBannerText) &&
+    !remoteScoped &&
     (currentView === 'new-chat' || currentView === 'home');
   const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
   const formatPlanLabel = useCallback(

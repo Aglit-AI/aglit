@@ -846,7 +846,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? workspaceReferenceResources.agents[0]?.name
       : undefined;
   const agentDisplayName =
-    selectedAssistant?.name?.trim() ||
+    (selectedWorkspace.kind === 'reference'
+      ? selectedWorkspace.primaryAssistantName || selectedAssistant?.name?.trim()
+      : selectedAssistant?.name?.trim()) ||
     referencePrimaryAgentName ||
     selectedWorkspace.primaryAssistantName ||
     'Assistant';
@@ -2629,8 +2631,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onRefreshWorkspaces={refreshWorkspaces}
             refreshingWorkspaces={refreshingWorkspaces}
             showWorkspaceSelector={false}
-            showIcon={Boolean(workspaceTaskIconUrl)}
-            iconSrc={workspaceTaskIconUrl ?? '/logo-icon.png'}
+            showIcon={false}
             whiteIcon={false}
             centerText={true}
             compactText={true}
