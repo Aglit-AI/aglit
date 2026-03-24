@@ -45,14 +45,14 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   return (
     <button
       onClick={onExpand}
-      className={`group flex items-center rounded-lg bg-slate-800/80 hover:bg-slate-700/90 border border-slate-600/50 transition-all duration-200 hover:border-slate-500/70 flex-shrink-0 ${
+      className={`stream-preview-card group flex items-center rounded-lg transition-all duration-200 flex-shrink-0 ${
         emphasized ? 'gap-3 p-1.5' : 'gap-2 p-1'
       }`}
       style={{ maxWidth }}
     >
       {/* Preview container - fixed size, clips the scaled content */}
       <div
-        className="relative flex-shrink-0 overflow-hidden rounded bg-slate-900"
+        className="stream-preview-frame relative flex-shrink-0 overflow-hidden rounded"
         style={{ width: previewWidth, height: previewHeight }}
       >
         {/* Scaled inner container - rendered larger then scaled down */}
@@ -85,7 +85,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             className="shrink-0"
           />
           <span
-            className={`truncate min-w-0 flex-1 text-left text-slate-300 group-hover:text-white ${
+            className={`stream-preview-title truncate min-w-0 flex-1 text-left ${
               emphasized ? 'text-sm' : 'text-[12px]'
             }`}
           >
@@ -94,7 +94,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         </div>
         {displayWindowName ? (
           <span
-            className={`truncate w-full text-left text-slate-500 group-hover:text-slate-400 ${
+            className={`stream-preview-subtitle truncate w-full text-left ${
               emphasized ? 'text-xs' : 'text-[11px]'
             }`}
           >

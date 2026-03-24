@@ -1,6 +1,7 @@
 import { useTypedTranslation } from '@/i18n';
 
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   memo,
@@ -101,11 +102,16 @@ export const HomeAgentCard = memo(function HomeAgentCard({
         tabIndex={developerModeEnabled ? 0 : -1}
         onClick={handleCardClick}
         onKeyDown={handleCardKeyDown}
-        className={`group relative flex h-full flex-col justify-between rounded-xl border border-sky-400/25 bg-slate-950/70 p-3.5 transition hover:border-sky-400/45 hover:bg-slate-950/85 sm:rounded-2xl sm:p-4 ${
-          developerModeEnabled
-            ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/50'
-            : ''
+        className={`aglit-accent-card aglit-accent-panel group relative flex h-full flex-col justify-between rounded-xl border p-3.5 transition sm:rounded-2xl sm:p-4 ${
+          developerModeEnabled ? 'cursor-pointer focus:outline-none focus:ring-2' : ''
         }`}
+        style={
+          developerModeEnabled
+            ? ({
+                ['--tw-ring-color' as any]: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.5)',
+              } as CSSProperties)
+            : undefined
+        }
       >
         <div className="space-y-2.5">
           <div
@@ -124,7 +130,7 @@ export const HomeAgentCard = memo(function HomeAgentCard({
                 event.stopPropagation();
                 setMenuOpen(open => !open);
               }}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-slate-400 transition hover:border-slate-700/70 hover:text-slate-100"
+              className="aglit-accent-menu-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-transparent bg-transparent p-0"
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
@@ -138,7 +144,7 @@ export const HomeAgentCard = memo(function HomeAgentCard({
           <button
             type="button"
             onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)] sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
+            className="aglit-accent-primary-button inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white transition sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
           >
             <MessageSquare size={13} />
             {t('toolRequest.chat')}
@@ -146,7 +152,7 @@ export const HomeAgentCard = memo(function HomeAgentCard({
           <button
             type="button"
             onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'voice')}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
+            className="aglit-accent-secondary-button inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
           >
             <VoiceBarsIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             {t('webApp.appPortal.speak')}

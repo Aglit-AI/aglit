@@ -2938,24 +2938,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const thinkingText = t('chat.thinking');
   const thinkingBannerElement = showThinkingBanner ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="chat-message-font w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+      <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
         <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-          <Bot size={14} className="text-emerald-400" />
-          <span className="text-xs font-semibold uppercase text-emerald-300">
+          <Bot size={14} className="aglit-accent-icon" />
+          <span className="aglit-accent-text text-xs font-semibold uppercase">
             {derivedAgentName}
           </span>
-          <span className="text-xs text-emerald-200/80">{thinkingText}</span>
+          <span className="aglit-accent-text text-xs opacity-80">{thinkingText}</span>
           <span className="ml-auto flex gap-1">
             <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
               style={{ animationDelay: '0ms' }}
             />
             <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
               style={{ animationDelay: '150ms' }}
             />
             <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
               style={{ animationDelay: '300ms' }}
             />
           </span>
@@ -2965,11 +2965,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   ) : null;
 
   if (displayItems.length === 0) {
+    const shouldShowConversationLoadingState =
+      effectiveIsSessionHydrating ||
+      (effectiveRequestInFlight &&
+        !pendingApproval &&
+        !showStreamingBanner &&
+        !streamingPreviewVisible &&
+        !prewarmGreeting);
+
     // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
     const pendingApprovalBanner =
       pendingApproval && canOpenApprovalDialog ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-white">
                 {pendingApproval.type === 'manual'
@@ -2984,7 +2992,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             </div>
             <button
               type="button"
-              className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
+              className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
               onClick={handleOpenApprovalDialog}
             >
               {t('chat.timeline.review')}
@@ -2996,24 +3004,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-font w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-              <Bot size={14} className="text-emerald-400" />
-              <span className="text-xs font-semibold uppercase text-emerald-300">
+              <Bot size={14} className="aglit-accent-icon" />
+              <span className="aglit-accent-text text-xs font-semibold uppercase">
                 {derivedAgentName}
               </span>
-              <span className="text-xs text-emerald-200/80">{thinkingText}</span>
+              <span className="aglit-accent-text text-xs opacity-80">{thinkingText}</span>
               <span className="ml-auto flex gap-1">
                 <span
-                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                  className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
                   style={{ animationDelay: '0ms' }}
                 />
                 <span
-                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                  className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
                   style={{ animationDelay: '150ms' }}
                 />
                 <span
-                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                  className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
                   style={{ animationDelay: '300ms' }}
                 />
               </span>
@@ -3022,7 +3030,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       ) : null;
     const awaitingReplyBanner =
-      !effectiveIsSessionHydrating &&
+      !shouldShowConversationLoadingState &&
       isAwaitingUserMessage &&
       !prewarmGreeting &&
       !pendingApprovalBanner &&
@@ -3042,14 +3050,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className={`flex w-full h-full flex-col items-start justify-start ${timelineEmptyStatePaddingClass} text-left text-slate-300 overflow-y-auto`}
       >
         <div className={`flex flex-col items-start ${timelineEmptyStateGapClass} my-auto w-full`}>
-          {effectiveIsSessionHydrating ? (
+          {shouldShowConversationLoadingState ? (
             <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-200 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
                 {t('chat.timeline.loadingConversation')}
               </div>
             </div>
           ) : null}
-          {prewarmGreeting && !shouldHidePrewarmGreeting && !effectiveIsSessionHydrating ? (
+          {prewarmGreeting && !shouldHidePrewarmGreeting && !shouldShowConversationLoadingState ? (
             <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
                 {prewarmGreeting}
@@ -3058,7 +3066,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : null}
           {awaitingReplyBanner}
           {effectiveShowExampleChipsInEmptyState &&
-          !effectiveIsSessionHydrating &&
+          !shouldShowConversationLoadingState &&
           !showStreamingBanner &&
           trimmedExamplePhrases.length > 0 ? (
             <div
@@ -3088,7 +3096,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                               key={`${startIdx + idx}-${phrase}`}
                               type="button"
                               onClick={() => handlePhraseSelect(phrase)}
-                              className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
+                              className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-white hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
                             >
                               <span className="block overflow-hidden [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
                                 "{phrase}"
@@ -3148,7 +3156,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                           key={key}
                           type="button"
                           onClick={() => handlePhraseSelect(phrase)}
-                          className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                          className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-white transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                         >
                           <span className="block overflow-hidden text-left [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
                             "{phrase}"
@@ -3190,7 +3198,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Shows even when approval dialog is open (visible behind the dialog)
   const pendingApprovalBannerElement = pendingApproval ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+      <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-white">
             {pendingApproval.type === 'manual'
@@ -3206,7 +3214,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         {canOpenApprovalDialog ? (
           <button
             type="button"
-            className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
+            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
             onClick={handleOpenApprovalDialog}
           >
             {t('chat.timeline.review')}
@@ -3221,10 +3229,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     hasStreamingText && cleanStreamingText ? (
       <div className="pb-2 last:pb-0">
         <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-font w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
+          <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
             <div className="relative z-10">
               <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
-                <MessageCircle size={16} className="text-sky-300" />
+                <MessageCircle size={16} className="aglit-accent-icon" />
                 <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
                 <span className="text-[11px] text-slate-500">{formatTimestamp(new Date())}</span>
               </div>
@@ -3250,7 +3258,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         <div className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}>
           {effectiveLoadingOlderHistory ? (
             <div className={`pb-3 flex w-full justify-center ${timelineMessagePaddingClass}`}>
-              <div className="rounded-full border border-slate-700/70 bg-slate-900/70 px-3 py-1 text-[11px] font-medium text-slate-300">
+              <div className="chat-dialog-chip-theme rounded-full border px-3 py-1 text-[11px] font-medium">
                 {t('chat.timeline.loadingOlderHistory')}
               </div>
             </div>

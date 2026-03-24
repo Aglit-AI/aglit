@@ -1,6 +1,15 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
@@ -34,6 +43,8 @@ import {
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useWorkspace } from '../hooks/useWorkspace';
+import { useWorkspaceBranding } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
@@ -721,6 +732,26 @@ interface RemoteChatPageProps {
  */
 export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
+  const scopedWorkspaceId = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const value = new URLSearchParams(window.location.search).get('workspaceId');
+    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+  }, []);
+  const { selectedWorkspace: remoteWorkspace } = useWorkspace({
+    forcedReferenceId: scopedWorkspaceId,
+  });
+  const remoteWorkspaceBranding = useWorkspaceBranding(remoteWorkspace);
+  const remoteWorkspaceSurfaceStyle = useMemo<CSSProperties | undefined>(
+    () =>
+      remoteWorkspaceBranding.fontFamily
+        ? {
+            fontFamily: remoteWorkspaceBranding.fontFamily,
+          }
+        : undefined,
+    [remoteWorkspaceBranding.fontFamily]
+  );
 
   const resolveChatMode = (): 'user' | 'public' => {
     if (typeof window === 'undefined') {
@@ -1608,7 +1639,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     const defaultApiBase = (() => {
       if (typeof window !== 'undefined') {
         const scope = (window as any).__REMOTE_CHAT_SCOPE__;
-        if (scope === 'workspace' || window.location?.pathname?.includes('/remote-access/workspace')) {
+        if (
+          scope === 'workspace' ||
+          window.location?.pathname?.includes('/remote-access/workspace')
+        ) {
           return REMOTE_ACCESS_PREFIXES.workspace;
         }
       }
@@ -4256,17 +4290,20 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   if (requiresTwoFactor) {
     const hasPendingChallenge = Boolean(twoFactorChallenge);
     return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
-        <div className="w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
+      <div
+        className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-slate-100"
+        style={remoteWorkspaceSurfaceStyle}
+      >
+        <div className="aglit-accent-card w-full max-w-md space-y-6 rounded-3xl border bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-500/20 text-blue-200">
+            <span className="aglit-accent-chip flex h-11 w-11 items-center justify-center rounded-full">
               <ShieldCheck className="h-5 w-5" />
             </span>
             <div className="space-y-1">
-              <h1 className="text-xl font-semibold text-blue-50">
+              <h1 className="text-xl font-semibold text-slate-50">
                 {t('webApp.setupInstructions.verifyDevice')}
               </h1>
-              <p className="text-xs text-blue-200/70">
+              <p className="text-xs text-slate-300/70">
                 {hasPendingChallenge
                   ? t('webApp.setupInstructions.enterOneTimeCode')
                   : t('webApp.sidebar.finishVerification')}
@@ -4276,7 +4313,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
           <div className="space-y-3 rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
             <div className="flex items-center gap-2 text-slate-200">
-              <Monitor className="h-4 w-4 text-sky-300" />
+              <Monitor className="aglit-accent-icon h-4 w-4" />
               <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400">
                 Anywhere Access setup
               </p>
@@ -4305,7 +4342,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
               href="https://aglit.ai/download"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-xs font-semibold text-sky-200 underline underline-offset-4 transition hover:text-sky-100"
+              className="aglit-accent-link inline-flex items-center gap-2 text-xs font-semibold underline underline-offset-4"
             >
               Download the desktop app
               <ExternalLink className="h-3.5 w-3.5" />
@@ -4317,7 +4354,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <label
                   htmlFor={twoFactorCodeInputId}
-                  className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70"
+                  className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-300/70"
                 >
                   {t('security.twoFactor.sixDigitCode')}
                 </label>
@@ -4325,7 +4362,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
                   type="button"
                   onClick={handleResendTwoFactor}
                   disabled={verifyingTwoFactor || requestingNewCode}
-                  className="text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                  className="aglit-accent-link text-[11px] font-semibold uppercase tracking-[0.2em] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
                 >
                   {requestingNewCode
                     ? t('security.twoFactor.sending')
@@ -4343,12 +4380,12 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
                 onChange={event => handleTwoFactorCodeChange(event.target.value)}
                 maxLength={TWO_FACTOR_CODE_LENGTH}
                 disabled={verifyingTwoFactor || !hasPendingChallenge}
-                className="w-full rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
+                className="aglit-accent-input w-full rounded-2xl border bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-slate-50 shadow-inner focus:outline-none disabled:opacity-60"
               />
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-300/70">
                 {t('security.twoFactor.deviceName')}
               </label>
               <input
@@ -4357,9 +4394,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
                 value={twoFactorDeviceLabel}
                 onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
                 disabled={verifyingTwoFactor || !hasPendingChallenge}
-                className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
+                className="aglit-accent-input w-full rounded-2xl border bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 shadow-inner focus:outline-none disabled:opacity-60"
               />
-              <p className="text-[11px] text-blue-200/60">
+              <p className="text-[11px] text-slate-300/60">
                 {t('security.twoFactor.deviceNameHelp')}
               </p>
             </div>
@@ -4379,7 +4416,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             <button
               type="submit"
               disabled={verifyingTwoFactor || !hasPendingChallenge}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="aglit-accent-primary-button inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
             >
               {verifyingTwoFactor ? (
                 <>
@@ -4392,7 +4429,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             </button>
           </form>
 
-          <p className="text-[11px] text-blue-200/60">{t('security.twoFactor.needCode')}</p>
+          <p className="text-[11px] text-slate-300/60">{t('security.twoFactor.needCode')}</p>
         </div>
       </div>
     );
@@ -4411,7 +4448,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       signingKeysRestored)
   ) {
     return (
-      <div className="safe-area-container min-h-screen w-full flex items-center justify-center bg-slate-950">
+      <div
+        className="safe-area-container min-h-screen w-full flex items-center justify-center bg-slate-950"
+        style={remoteWorkspaceSurfaceStyle}
+      >
         <div className="text-center space-y-4 max-w-md mx-auto px-4">
           <div className="w-12 h-12 mx-auto bg-red-900/20 rounded-full flex items-center justify-center">
             <span className="text-2xl">⚠️</span>
@@ -4459,7 +4499,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       }`;
 
   return (
-    <div className={rootContainerClassName}>
+    <div className={rootContainerClassName} style={remoteWorkspaceSurfaceStyle}>
       <ApiKeyLoginDialog
         isOpen={showLoginDialog}
         onSuccess={handleLoginSuccess}
@@ -4489,6 +4529,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             autoLaunch={false}
             onAutoLaunchComplete={() => {}}
             initialSession={initialSessionSnapshot}
+            workspaceBrandingScope={remoteWorkspace}
             forkSessionId={forkSessionId}
             allowSessionActions={true}
             streamPreferencesOverride={streamPreferencesOverride ?? undefined}
@@ -4501,7 +4542,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             }`}
             layout="public"
             allowAgentNavigation={false}
-            headerVariant={embedded ? 'default' : 'publicChat'}
+            headerVariant="publicChat"
             onBack={isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}

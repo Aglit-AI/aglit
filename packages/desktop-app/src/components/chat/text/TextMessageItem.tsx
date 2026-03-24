@@ -15,7 +15,7 @@ import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/ses
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
-import { isToolExecutionHiddenFromPill, ToolExecutionPill } from '../shared/ToolExecutionPill';
+import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import {
   buildToolPillExecutions,
   filterExecuteToolsChildExecutions,
@@ -274,15 +274,11 @@ const AttachmentList = ({
           const imageAttachment = isImageAttachment(attachment);
           const pillClass = [
             'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
-            href
-              ? 'border-slate-600/60 bg-slate-900/50 text-slate-200 hover:border-sky-500/60 hover:text-sky-100'
-              : 'border-slate-700/70 bg-slate-800/50 text-slate-400 cursor-not-allowed',
+            href ? 'chat-message-attachment-pill' : 'chat-message-attachment-pill-disabled',
           ].join(' ');
           const imageCardClass = [
             'inline-flex items-center gap-2 rounded-2xl border p-1.5 text-xs transition-colors shrink-0',
-            href
-              ? 'border-slate-600/60 bg-slate-900/50 text-slate-200 hover:border-sky-500/60 hover:text-sky-100'
-              : 'border-slate-700/70 bg-slate-800/50 text-slate-400 cursor-not-allowed',
+            href ? 'chat-message-attachment-pill' : 'chat-message-attachment-pill-disabled',
           ].join(' ');
           const commonContent = imageAttachment ? (
             <>
@@ -406,14 +402,11 @@ export const MessageItem = memo(function MessageItem({
         ? 'flex justify-end px-1'
         : 'flex justify-end px-1 sm:px-3';
   const baseBubbleClass = isAssistantMessage
-    ? 'chat-message-font w-full rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-shadow'
+    ? isCardInteractive
+      ? 'chat-dialog-card-theme chat-dialog-card-interactive chat-message-font w-full rounded-3xl border px-4 py-4 break-words relative overflow-hidden'
+      : 'chat-message-agent-bubble chat-message-font w-full rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-shadow'
     : 'chat-message-font w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words relative overflow-hidden';
-  const bubbleClass = [
-    baseBubbleClass,
-    isCardInteractive
-      ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 hover:border-sky-500/60'
-      : '',
-  ]
+  const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
     .filter(Boolean)
     .join(' ');
 

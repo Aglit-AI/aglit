@@ -78,8 +78,8 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
 
   // Header classes based on variant
   const headerClasses = isPreview
-    ? 'flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-2 py-1 shrink-0'
-    : 'flex items-center justify-between border-b border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.78),rgba(2,6,23,0.92))] px-4 py-3 cursor-default select-none backdrop-blur-xl';
+    ? 'stream-window-header-theme flex items-center justify-between px-2 py-1 shrink-0'
+    : 'stream-window-header-theme flex items-center justify-between px-4 py-3 cursor-default select-none backdrop-blur-xl';
 
   return (
     <div className={headerClasses}>
@@ -125,7 +125,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {showControls && onFocus && (
           <button
             onClick={onFocus}
-            className="rounded-full border border-slate-700/80 bg-slate-900/85 p-1.5 text-slate-300 transition hover:border-slate-500 hover:text-white"
+            className="stream-window-control-button rounded-full p-1.5"
             title={t('liveStream.windowHeader.focusWindow')}
           >
             <Focus className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
@@ -134,7 +134,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {showControls && onOpenInEditor && (
           <button
             onClick={onOpenInEditor}
-            className="rounded-full border border-slate-700/80 bg-slate-900/85 p-1.5 text-slate-300 transition hover:border-slate-500 hover:text-white"
+            className="stream-window-control-button rounded-full p-1.5"
             title={t('liveStream.windowHeader.openInEditor')}
           >
             <ExternalLink className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
@@ -143,7 +143,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {showControls && onSettings && (
           <button
             onClick={onSettings}
-            className="rounded-full border border-slate-700/80 bg-slate-900/85 p-1.5 text-slate-300 transition hover:border-slate-500 hover:text-white"
+            className="stream-window-control-button rounded-full p-1.5"
             title={t('liveStream.windowHeader.settings')}
           >
             <Settings className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
@@ -152,7 +152,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {showControls && onClose && (
           <button
             onClick={onClose}
-            className="rounded-full border border-slate-700/80 bg-slate-900/85 p-1.5 text-slate-300 transition hover:border-slate-500 hover:text-white"
+            className="stream-window-control-button rounded-full p-1.5"
             title={t('liveStream.windowHeader.close')}
           >
             <X className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />

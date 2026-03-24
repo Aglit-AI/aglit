@@ -1785,17 +1785,17 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       <div className="relative flex items-center gap-1">
         <button
           onClick={() => setShowTypePanel(value => !value)}
-          className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
+          className="stream-window-control-button rounded p-1 text-xs font-semibold"
           title={t('liveStream.visualWindow.typeAndKeysTitle')}
         >
           <Keyboard className="h-4 w-4" />
         </button>
         {showTypePanel ? (
-          <div className="absolute left-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+          <div className="stream-window-panel absolute left-0 top-8 z-40 w-72 rounded-lg p-2 shadow-2xl">
             <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
               <button
                 onClick={() => handleFixedKey('escape')}
-                className="rounded border border-slate-700 bg-slate-800 px-1 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+                className="stream-window-control-button rounded px-1 py-1 text-[10px]"
               >
                 Esc
               </button>
@@ -1803,7 +1803,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 <button
                   key={fnKey}
                   onClick={() => handleFixedKey(fnKey.toLowerCase())}
-                  className="rounded border border-slate-700 bg-slate-800 px-0.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+                  className="stream-window-control-button rounded px-0.5 py-1 text-[10px]"
                 >
                   {fnKey}
                 </button>
@@ -1811,7 +1811,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             </div>
             <div className="flex gap-2">
               {pendingModifierLabel ? (
-                <span className="inline-flex items-center rounded border border-sky-500/60 bg-sky-600/20 px-2 py-1 text-[11px] text-sky-100">
+                <span className="stream-window-panel inline-flex items-center rounded px-2 py-1 text-[11px]">
                   {pendingModifierLabel}+
                 </span>
               ) : null}
@@ -1832,17 +1832,17 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                       })
                     : t('liveStream.visualWindow.typeTextPlaceholder')
                 }
-                className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
+                className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
               />
               <button
                 onClick={handleTypeSubmit}
-                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
+                className="stream-window-control-button rounded px-2 py-1 text-xs"
               >
                 {sendPreviewLabel}
               </button>
               <button
                 onClick={handleReturnKeySubmit}
-                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
+                className="stream-window-control-button rounded px-2 py-1 text-xs"
               >
                 Return
               </button>
@@ -1854,8 +1854,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   onClick={() => handleFixedKey(item.key)}
                   className={`rounded border px-2 py-1 text-[11px] ${
                     pendingModifier === item.key
-                      ? 'border-sky-500 bg-sky-600/20 text-sky-100'
-                      : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                      ? 'stream-window-panel'
+                      : 'stream-window-control-button'
                   }`}
                   title={item.key}
                 >
@@ -1873,8 +1873,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
-    ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'flex h-full min-h-0 flex-col overflow-visible rounded-xl border border-slate-800/70';
+    ? `stream-window-shell stream-window-shell-preview relative rounded-xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
+    : 'stream-window-shell flex h-full min-h-0 flex-col overflow-visible rounded-xl';
 
   const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
     if (!isImageHighlightingAnnotation(currentAction)) {
@@ -2101,7 +2101,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 />
                 {showFramePendingOverlay ? (
                   <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
-                    <div className="flex items-center rounded-md border border-slate-700/70 bg-slate-900/85 px-2 py-2 text-xs text-slate-200">
+                    <div className="stream-window-panel flex items-center rounded-md px-2 py-2 text-xs">
                       <Loader2 className="h-4 w-4 animate-spin text-slate-200/85" />
                     </div>
                   </div>
@@ -2159,7 +2159,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 )}
                 {/* Action description overlay */}
                 {currentAction?.toolReason && !isPreview && (
-                  <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
+                  <div className="stream-window-panel absolute bottom-3 left-3 z-20 rounded-md px-3 py-1.5 text-xs">
                     {currentAction.toolReason}
                   </div>
                 )}
@@ -2169,12 +2169,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         ) : hasAnnotations && !isPreview ? (
           // Show annotations even when no frames are available (full variant only)
           <div className="flex h-full w-full flex-col items-center justify-center p-4">
-            <div className="mb-4 text-slate-500 text-sm">
+            <div className="stream-window-muted-text mb-4 text-sm">
               {t('liveStream.visualWindow.waitingForVisualContent')}
             </div>
             {latestAnnotation && (
-              <div className="rounded-lg bg-slate-900/80 border border-slate-700/60 p-4 max-w-md">
-                <div className="text-xs text-slate-400 uppercase tracking-wide mb-1">
+              <div className="stream-window-panel max-w-md rounded-lg p-4">
+                <div className="stream-window-muted-text mb-1 text-xs uppercase tracking-wide">
                   {(latestAnnotation as any).displayName ||
                     latestAnnotation.action ||
                     t('liveStream.visualWindow.toolAction')}
@@ -2184,18 +2184,20 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 </div>
               </div>
             )}
-            {isRunning && <Loader2 className="h-6 w-6 animate-spin text-slate-500 mt-4" />}
+            {isRunning && (
+              <Loader2 className="stream-window-muted-text mt-4 h-6 w-6 animate-spin" />
+            )}
           </div>
         ) : hasOnlyEmptyVisualFrames ? (
           <div className="h-full w-full bg-black" />
         ) : isRunning ? (
           <div className="flex h-full w-full items-center justify-center">
-            <div className="flex items-center gap-2 text-slate-400">
+            <div className="stream-window-muted-text flex items-center gap-2">
               <Loader2 className="h-8 w-8 animate-spin" />
             </div>
           </div>
         ) : (
-          <div className="flex h-full items-center justify-center px-4 text-center text-sm text-slate-400">
+          <div className="stream-window-muted-text flex h-full items-center justify-center px-4 text-center text-sm">
             {t('liveStream.visualWindow.noPreviewAvailable')}
           </div>
         )}
@@ -2203,7 +2205,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       {/* Frame timeline (full variant only, with multiple frames) */}
       {showTimeline && (
-        <div className="flex-shrink-0 border-t border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.74),rgba(2,6,23,0.92))] backdrop-blur-xl">
+        <div className="stream-window-footer-theme flex-shrink-0 backdrop-blur-xl">
           {/* Frame thumbnails */}
           <div
             ref={frameStripRef}
@@ -2231,12 +2233,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   }}
                   className={`flex-shrink-0 cursor-pointer transition-all ${
                     isActive
-                      ? 'ring-1 ring-sky-500 scale-105'
+                      ? 'stream-window-active-frame'
                       : 'opacity-60 hover:opacity-100 hover:scale-105'
                   }`}
                 >
                   {/* Timestamp above thumbnail */}
-                  <div className="text-center text-[7px] text-slate-500 mb-0.5 font-mono">
+                  <div className="stream-window-muted-text mb-0.5 text-center text-[7px] font-mono">
                     {formatTimestamp(frame.timestamp).slice(3)}
                   </div>
                   <div
@@ -2248,7 +2250,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                       src={thumbSrc ?? ''}
                       assetId={frame.path}
                       alt={t('liveStream.visualWindow.frameAlt', { index: idx + 1 })}
-                      className="h-[35px] w-[56px] object-contain rounded border border-slate-700 bg-black"
+                      className="stream-window-thumbnail-frame h-[35px] w-[56px] rounded object-contain"
                       draggable={false}
                       onLoad={e => {
                         if (frameAction && hasClickCoordinates(frameAction)) {
@@ -2310,7 +2312,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   </div>
                   {/* Action description below thumbnail */}
                   {frameAction ? (
-                    <div className="text-center text-[8px] text-sky-400 mt-0.5 truncate max-w-[56px]">
+                    <div className="stream-window-accent-text mt-0.5 max-w-[56px] truncate text-center text-[8px]">
                       {(
                         frameAction.toolReason?.replace(/^(Click|Navigate|Scroll|Type):\s*/i, '') ||
                         frameAction.action ||
@@ -2335,12 +2337,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 }}
                 className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
               >
-                <div className="text-center text-[7px] text-slate-500 mb-0.5 font-mono">LIVE</div>
+                <div className="stream-window-muted-text mb-0.5 text-center text-[7px] font-mono">
+                  LIVE
+                </div>
                 <div
-                  className={`flex h-[35px] w-[56px] items-center justify-center rounded border bg-black text-[10px] font-semibold uppercase tracking-[0.14em] ${
-                    pinnedFrameTimestamp === null
-                      ? 'border-emerald-400 text-emerald-300 ring-1 ring-emerald-400'
-                      : 'border-slate-700 text-slate-400'
+                  className={`stream-window-live-chip flex h-[35px] w-[56px] items-center justify-center rounded text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                    pinnedFrameTimestamp === null ? 'stream-window-live-chip-active' : ''
                   }`}
                 >
                   Live

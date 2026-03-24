@@ -20,6 +20,7 @@ import analyticsService from '../../../analytics';
 import { useTypedTranslation } from '../../../i18n';
 import { type Agent as LocalAgent, useAgentStore } from '../../../stores/agentStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
+import { findManagedAgentByIdentity } from '../../../utils/aglitWorkspace';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
 import {
   type HomeAgentSettingsDialogKey,
@@ -32,7 +33,7 @@ import type { ChatAgentSummary } from './types';
 
 type DesktopChatHeaderBarProps = {
   agent: ChatAgentSummary | null;
-  agentId: string;
+  resolvedAgentName?: string | null;
   allowSessionActions: boolean;
   onAgentClick?: () => void;
   autopilotEnabled?: boolean;
@@ -66,7 +67,7 @@ type DesktopChatHeaderBarProps = {
 
 const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   agent,
-  agentId,
+  resolvedAgentName = null,
   allowSessionActions,
   onAgentClick,
   autopilotEnabled = false,
@@ -101,7 +102,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const avatarSrc = agent?.picture || null;
-  const agentDisplayName = agent?.name ?? agentId;
+  const agentDisplayName = resolvedAgentName?.trim() || 'Assistant';
   const showSettingsButton = showDeveloperControls && typeof onOpenSettings === 'function';
   const showMemoryButton = showDeveloperControls && typeof onOpenMemory === 'function';
   const settingsLabel = chatTitle
@@ -186,7 +187,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const safeAreaClass = isPublicChat
     ? 'pt-[max(env(safe-area-inset-top),0.75rem)] pl-[max(env(safe-area-inset-left),1.25rem)] pr-[max(env(safe-area-inset-right),1.25rem)]'
     : '';
-  const headerBackgroundClass = 'bg-slate-900/70';
+  const headerBackgroundClass = 'chat-dialog-header-theme';
   const shouldEnableDrag = !isPublicChat;
   const dragStyle = shouldEnableDrag
     ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
@@ -204,13 +205,13 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const autopilotFlareClass = isWindowed && !autopilotEnabled ? 'autopilot-attention-flare' : '';
   const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
     autopilotEnabled
-      ? 'border-cyan-300/45 bg-[linear-gradient(135deg,rgba(34,211,238,0.24),rgba(59,130,246,0.2),rgba(16,185,129,0.16))] text-cyan-50 shadow-[0_0_28px_rgba(34,211,238,0.22),inset_0_1px_0_rgba(255,255,255,0.16)]'
-      : 'border-slate-700/70 bg-[linear-gradient(135deg,rgba(15,23,42,0.96),rgba(30,41,59,0.82))] text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-cyan-400/35 hover:text-sky-100'
+      ? 'chat-dialog-action-theme text-cyan-50 shadow-[0_0_28px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.22),inset_0_1px_0_rgba(255,255,255,0.16)]'
+      : 'chat-dialog-action-theme text-slate-300'
   } ${autopilotFlareClass}`;
   const autopilotSignalClass = `h-2 w-2 rounded-full ${
     autopilotEnabled
       ? 'bg-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
-      : 'bg-slate-500 group-hover:bg-sky-300'
+      : 'bg-slate-500 group-hover:bg-[rgb(var(--aglit-theme-primary-rgb,186_230_253))]'
   }`;
   const resolvedMetadataTooltip = useMemo(() => {
     if (metadataTooltip) {
@@ -265,7 +266,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
   return (
     <header
-      className={`relative flex-none border-b border-slate-800/60 ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
+      className={`relative flex-none border-b ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
       data-chat-dialog-header="true"
       style={dragStyle}
     >
@@ -282,7 +283,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             <button
               type="button"
               onClick={onBack!}
-              className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-xl leading-none px-3 py-1"
+              className="aglit-accent-text inline-flex items-center justify-center text-xl leading-none px-3 py-1 transition hover:text-white focus-visible:outline-none"
               aria-label={t('chatHeader.goBack')}
               style={noDrag}
             >
@@ -293,7 +294,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             <img
               src={avatarSrc}
               alt={agentDisplayName}
-              className={`flex-shrink-0 border border-slate-500/30 object-cover shadow-[0_0_35px_rgba(14,165,233,0.25)] transition-all duration-300 ${iconSize} ${iconRounding}`}
+              className={`flex-shrink-0 border object-cover shadow-[0_0_35px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.25)] transition-all duration-300 ${iconSize} ${iconRounding}`}
+              style={{ borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.26)' }}
             />
           ) : null}
           <div className={`min-w-0 flex-1 ${stackSpacing}`}>
@@ -303,7 +305,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                   <button
                     type="button"
                     onClick={onAgentClick}
-                    className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} truncate`}
+                    className={`text-left font-semibold text-slate-100 hover:text-white focus:outline-none transition-all duration-300 ${textSize} truncate`}
                     title={resolvedMetadataTooltip ?? agentDisplayName}
                     style={dragStyle}
                   >
@@ -311,7 +313,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                   </button>
                 ) : (
                   <span
-                    className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} truncate`}
+                    className={`text-left font-semibold text-slate-100 transition-all duration-300 ${textSize} truncate`}
                     title={resolvedMetadataTooltip ?? agentDisplayName}
                     style={dragStyle}
                   >
@@ -323,7 +325,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     ref={menuButtonRef}
                     type="button"
                     onClick={() => setMenuOpen(open => !open)}
-                    className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
                     title="Open agent menu"
                     aria-label="Open agent menu"
                     style={noDrag}
@@ -335,7 +337,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                   <button
                     type="button"
                     onClick={onExpand}
-                    className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
                     title={t('chatHeader.popOutToOverlay')}
                     aria-label={t('chatHeader.popOutToOverlay')}
                     style={noDrag}
@@ -356,97 +358,95 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
         <div className="flex items-center gap-2">
           {showAutopilotToggle ? (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autopilotEnabled}
-                onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
-                disabled={!allowSessionActions}
-                className={autopilotButtonClass}
-                title={
-                  autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
-                }
-                aria-label={
-                  autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
-                }
-                style={noDrag}
-              >
-                {t('chatHeader.autopilot')}
-                <span className={autopilotSignalClass} />
-              </button>
-            ) : null}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autopilotEnabled}
+              onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
+              disabled={!allowSessionActions}
+              className={autopilotButtonClass}
+              title={autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')}
+              aria-label={
+                autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+              }
+              style={noDrag}
+            >
+              {t('chatHeader.autopilot')}
+              <span className={autopilotSignalClass} />
+            </button>
+          ) : null}
 
-            {/* Memory button - between Autopilot and Settings */}
-            {showMemoryButton ? (
-              <button
-                type="button"
-                onClick={onOpenMemory}
-                className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-purple-400/40 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60"
-                title={t('chatHeader.agentMemory')}
-                aria-label={t('chatHeader.agentMemory')}
-                style={noDrag}
-              >
-                <Brain className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
-            {showSettingsButton ? (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                title={settingsLabel}
-                aria-label={settingsLabel}
-                style={noDrag}
-              >
-                <Settings className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
-            {onOpenTerminal ? (
-              <button
-                type="button"
-                onClick={onOpenTerminal}
-                disabled={terminalDisabled}
-                className={`flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                  terminalDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''
-                }`}
-                title={t('chatHeader.openTerminal')}
-                aria-label={t('chatHeader.openTerminal')}
-                style={noDrag}
-              >
-                <Terminal className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
-            {showComputerButton ? (
-              <button
-                type="button"
-                onClick={onOpenComputer!}
-                disabled={computerDisabled}
-                aria-pressed={computerActive}
-                className={`flex-shrink-0 inline-flex items-center justify-center rounded-full border p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                  computerActive && !computerDisabled
-                    ? 'border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/25'
-                    : 'border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-sky-400/40 hover:text-white'
-                } ${computerDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''}`}
-                title={t('chatHeader.openComputer')}
-                aria-label={t('chatHeader.openComputer')}
-                style={noDrag}
-              >
-                <Monitor className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
-            {isWindowed && typeof onCloseWindow === 'function' ? (
-              <button
-                type="button"
-                onClick={onCloseWindow}
-                className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-400 transition hover:border-red-400/40 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
-                title={t('chat.overlay.closeWindow')}
-                aria-label={t('chat.overlay.closeWindow')}
-                style={noDrag}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
-          </div>
+          {/* Memory button - between Autopilot and Settings */}
+          {showMemoryButton ? (
+            <button
+              type="button"
+              onClick={onOpenMemory}
+              className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
+              title={t('chatHeader.agentMemory')}
+              aria-label={t('chatHeader.agentMemory')}
+              style={noDrag}
+            >
+              <Brain className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {showSettingsButton ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
+              title={settingsLabel}
+              aria-label={settingsLabel}
+              style={noDrag}
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {onOpenTerminal ? (
+            <button
+              type="button"
+              onClick={onOpenTerminal}
+              disabled={terminalDisabled}
+              className={`aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5 ${
+                terminalDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''
+              }`}
+              title={t('chatHeader.openTerminal')}
+              aria-label={t('chatHeader.openTerminal')}
+              style={noDrag}
+            >
+              <Terminal className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {showComputerButton ? (
+            <button
+              type="button"
+              onClick={onOpenComputer!}
+              disabled={computerDisabled}
+              aria-pressed={computerActive}
+              className={`flex-shrink-0 inline-flex items-center justify-center rounded-full border p-1.5 transition focus-visible:outline-none ${
+                computerActive && !computerDisabled
+                  ? 'aglit-accent-icon-button aglit-accent-icon-button-active'
+                  : 'aglit-accent-icon-button'
+              } ${computerDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''}`}
+              title={t('chatHeader.openComputer')}
+              aria-label={t('chatHeader.openComputer')}
+              style={noDrag}
+            >
+              <Monitor className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {isWindowed && typeof onCloseWindow === 'function' ? (
+            <button
+              type="button"
+              onClick={onCloseWindow}
+              className="chat-dialog-action-theme flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5 text-slate-300 hover:border-red-400/40 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
+              title={t('chat.overlay.closeWindow')}
+              aria-label={t('chat.overlay.closeWindow')}
+              style={noDrag}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
       </div>
       {showAgentMenu ? (
         <AnchoredLauncherMenu
@@ -495,15 +495,20 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             </div>
             {typeof onToggleStickyChatWindow === 'function' ||
             typeof onToggleReadActionsAutoApprove === 'function' ? (
-              <div className="mt-1 border-t border-slate-700/60 px-3 py-2">
+              <div
+                className="mt-1 px-3 py-2"
+                style={{
+                  borderTop: '1px solid rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.14)',
+                }}
+              >
                 <div className="space-y-2">
                   {typeof onToggleStickyChatWindow === 'function' ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-2">
+                    <div className="chat-dialog-card-theme flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
                       <div className="min-w-0">
-                        <div className="truncate text-[10px] font-medium text-slate-200">Window</div>
-                        <div className="truncate text-[9px] text-slate-500">
-                          Sticky chat window
+                        <div className="truncate text-[10px] font-medium text-slate-200">
+                          Window
                         </div>
+                        <div className="truncate text-[9px] text-slate-500">Sticky chat window</div>
                       </div>
                       <button
                         type="button"
@@ -515,7 +520,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
                           stickyChatWindowEnabled
                             ? 'border-cyan-300/60 bg-cyan-400/30'
-                            : 'border-slate-600/80 bg-slate-700/70'
+                            : 'chat-dialog-chip-theme'
                         } ${stickyChatWindowToggleDisabled ? 'cursor-not-allowed opacity-45' : ''}`}
                       >
                         <span
@@ -527,7 +532,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     </div>
                   ) : null}
                   {typeof onToggleReadActionsAutoApprove === 'function' ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-2">
+                    <div className="chat-dialog-card-theme flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
                       <div className="min-w-0">
                         <div className="truncate text-[10px] font-medium text-slate-200">
                           Approvals
@@ -546,7 +551,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
                           readActionsAutoApproved
                             ? 'border-emerald-300/60 bg-emerald-400/30'
-                            : 'border-slate-600/80 bg-slate-700/70'
+                            : 'chat-dialog-chip-theme'
                         } ${autopilotEnabled ? 'cursor-not-allowed opacity-45' : ''}`}
                       >
                         <span
@@ -567,10 +572,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   );
 });
 
-type DesktopChatHeaderProps = Omit<
-  DesktopChatHeaderBarProps,
-  'showDeveloperControls'
-> & {
+type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperControls'> & {
+  agentId: string;
   sessionId?: string | null;
   isVoiceMode?: boolean;
   /** External handler for opening settings - allows opening before session exists */
@@ -584,6 +587,7 @@ type DesktopChatHeaderProps = Omit<
 export function DesktopChatHeader({
   agent,
   agentId,
+  resolvedAgentName = null,
   allowSessionActions,
   metadataTooltip,
   currentSession,
@@ -618,15 +622,17 @@ export function DesktopChatHeader({
   const refreshProviderSettings = useProviderSettingsStore(state => state.refresh);
   const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
   const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
-  const storedAgent = useAgentStore(state =>
-    state.agents.find(candidate => candidate.id === agentId)
+  const storedAgent = useAgentStore(
+    state =>
+      state.agents.find(candidate => candidate.id === agentId) ??
+      findManagedAgentByIdentity(state.agents, agentId)
   );
   const readActionsAutoApproved = toolApprovalMode === 'read_only';
   const agentForDialogs: LocalAgent =
     storedAgent ??
     ({
       id: agentId,
-      name: agent?.name ?? agentId,
+      name: resolvedAgentName?.trim() || 'Assistant',
       description: agent?.description,
       shortDescription: agent?.shortDescription,
       picture: agent?.picture ?? undefined,
@@ -708,8 +714,11 @@ export function DesktopChatHeader({
   const supportsStickyChatWindow =
     variant === 'windowed' &&
     typeof window !== 'undefined' &&
-    typeof (window as Window & { electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> } })
-      .electronAPI?.invoke === 'function';
+    typeof (
+      window as Window & {
+        electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
+      }
+    ).electronAPI?.invoke === 'function';
 
   useEffect(() => {
     if (!supportsStickyChatWindow) {
@@ -717,9 +726,11 @@ export function DesktopChatHeader({
     }
     let cancelled = false;
     setStickyChatWindowLoading(true);
-    void (window as Window & {
-      electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
-    }).electronAPI
+    void (
+      window as Window & {
+        electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
+      }
+    ).electronAPI
       ?.invoke?.('session-overlay:get-sticky-chat-window')
       .then(result => {
         if (cancelled) {
@@ -750,9 +761,11 @@ export function DesktopChatHeader({
     }
     const nextEnabled = !stickyChatWindowEnabled;
     setStickyChatWindowLoading(true);
-    void (window as Window & {
-      electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
-    }).electronAPI
+    void (
+      window as Window & {
+        electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
+      }
+    ).electronAPI
       ?.invoke?.('session-overlay:set-sticky-chat-window', { enabled: nextEnabled })
       .then(result => {
         if (result && typeof result.enabled === 'boolean') {
@@ -767,11 +780,7 @@ export function DesktopChatHeader({
       .finally(() => {
         setStickyChatWindowLoading(false);
       });
-  }, [
-    stickyChatWindowEnabled,
-    stickyChatWindowLoading,
-    supportsStickyChatWindow,
-  ]);
+  }, [stickyChatWindowEnabled, stickyChatWindowLoading, supportsStickyChatWindow]);
 
   const showLiveStreamControlsInHeader = variant === 'publicChat' || variant === 'windowed';
 
@@ -779,7 +788,7 @@ export function DesktopChatHeader({
     <>
       <DesktopChatHeaderBar
         agent={agent}
-        agentId={agentId}
+        resolvedAgentName={resolvedAgentName}
         allowSessionActions={allowSessionActions}
         onAgentClick={onAgentClick}
         autopilotEnabled={autopilotEnabled}
@@ -819,7 +828,7 @@ export function DesktopChatHeader({
         isOpen={memoryDialogOpen}
         onClose={() => setMemoryDialogOpen(false)}
         agentId={agentId}
-        agentName={agent?.name ?? agentId}
+        agentName={resolvedAgentName?.trim() || 'Assistant'}
       />
 
       <HomeAgentSettingsDialogs

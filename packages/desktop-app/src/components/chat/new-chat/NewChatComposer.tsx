@@ -81,18 +81,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     }
   }, [theme?.accentPreset]);
 
-  const sendButtonClassName = React.useMemo(() => {
-    switch (theme?.accentPreset) {
-      case 'ocean-mint':
-        return 'bg-gradient-to-r from-cyan-500 via-sky-500 to-teal-400';
-      case 'sunrise':
-        return 'bg-gradient-to-r from-orange-500 via-rose-500 to-amber-400';
-      case 'blue-sky':
-      default:
-        return 'bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500';
-    }
-  }, [theme?.accentPreset]);
-
   const containerStyle = React.useMemo<React.CSSProperties | undefined>(() => {
     if (!theme) {
       return undefined;
@@ -159,7 +147,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             onSubmit();
           }
         }}
-        placeholder={placeholderText && placeholderText.trim().length > 0 ? placeholderText : `Message ${agentDisplayName}`}
+        placeholder={
+          placeholderText && placeholderText.trim().length > 0
+            ? placeholderText
+            : `Message ${agentDisplayName}`
+        }
         placeholderMaxLines={2}
         className="h-[92px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[15px] leading-6 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
         style={inputStyle}
@@ -192,12 +184,23 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           type="button"
           onClick={onSubmit}
           disabled={!canSend || launchingText || initializingSession}
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${sendButtonClassName} text-white transition-all duration-200 ${
+          className={`aglit-accent-primary-button inline-flex h-8 w-8 items-center justify-center rounded-full text-white transition-all duration-200 ${
             !canSend || launchingText || initializingSession
-              ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-              : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
+              ? 'cursor-not-allowed'
+              : 'ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow'
           }`}
-          style={sendButtonStyle}
+          style={{
+            ...sendButtonStyle,
+            ...((!canSend || launchingText || initializingSession
+              ? undefined
+              : {
+                  boxShadow:
+                    '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
+                  borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
+                  ['--tw-ring-color' as any]:
+                    'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
+                }) ?? {}),
+          }}
           aria-label="Send message"
         >
           <Send size={14} />

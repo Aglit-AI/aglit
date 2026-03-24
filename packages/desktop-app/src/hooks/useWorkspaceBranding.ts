@@ -1,7 +1,9 @@
+import type { CSSProperties } from 'react';
+
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { getScopedPackageResourceUrl } from '@/config/api';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 const DEFAULT_FONT_STACK = '"Sora", "Manrope", "Inter Tight", "Segoe UI", sans-serif';
 const FONT_FACE_PREFIX = 'AglitWorkspaceFont';
@@ -193,40 +195,42 @@ const deriveWorkspacePaletteFromLogoColors = (
   secondaryColor: Rgb
 ): WorkspacePalette => {
   const primary = tuneColor(primaryColor, {
-    saturationMul: 1.2,
-    lightnessMul: 0.95,
-    lightnessAdd: 0.02,
-  });
-  const secondary = tuneColor(secondaryColor, {
-    saturationMul: 1.16,
-    lightnessMul: 0.98,
-    lightnessAdd: 0.04,
-  });
-  const deepBase = mixRgb(primary, { r: 4, g: 9, b: 18 }, 0.72);
-  const bgStart = tuneColor(mixRgb(primary, deepBase, 0.58), {
-    saturationMul: 1.08,
-    lightnessMul: 0.58,
-    lightnessAdd: -0.02,
-  });
-  const bgEnd = tuneColor(mixRgb(secondary, deepBase, 0.6), {
-    saturationMul: 1.06,
-    lightnessMul: 0.5,
+    saturationMul: 0.94,
+    lightnessMul: 0.72,
     lightnessAdd: -0.04,
   });
+  const secondary = tuneColor(secondaryColor, {
+    saturationMul: 0.92,
+    lightnessMul: 0.7,
+    lightnessAdd: -0.05,
+  });
+  const deepBase = mixRgb(primary, { r: 4, g: 9, b: 18 }, 0.82);
+  const bgStart = tuneColor(mixRgb(primary, deepBase, 0.68), {
+    saturationMul: 0.92,
+    lightnessMul: 0.48,
+    lightnessAdd: -0.06,
+  });
+  const bgEnd = tuneColor(mixRgb(secondary, deepBase, 0.7), {
+    saturationMul: 0.9,
+    lightnessMul: 0.42,
+    lightnessAdd: -0.08,
+  });
   const appBg = tuneColor(mixRgb(bgStart, { r: 2, g: 6, b: 14 }, 0.7), {
-    lightnessMul: 0.72,
-    lightnessAdd: -0.01,
+    lightnessMul: 0.62,
+    lightnessAdd: -0.04,
   });
   const textStart = tuneColor(primary, {
-    saturationMul: 0.92,
-    lightnessMul: 1.24,
-    lightnessAdd: 0.2,
+    saturationMul: 0.84,
+    lightnessMul: 1.08,
+    lightnessAdd: 0.1,
   });
   const textEnd = tuneColor(secondary, {
-    saturationMul: 0.9,
-    lightnessMul: 1.26,
-    lightnessAdd: 0.24,
+    saturationMul: 0.82,
+    lightnessMul: 1.1,
+    lightnessAdd: 0.12,
   });
+  const sidebarStart = mixRgb(primary, deepBase, 0.46);
+  const sidebarEnd = mixRgb(secondary, deepBase, 0.62);
 
   return {
     primaryRgb: rgbToCss(primary),
@@ -234,8 +238,8 @@ const deriveWorkspacePaletteFromLogoColors = (
     appBg: rgbToHex(appBg),
     bgStart: rgbToHex(bgStart),
     bgEnd: rgbToHex(bgEnd),
-    sidebarStart: rgbToRgba(primary, 0.8),
-    sidebarEnd: rgbToRgba(secondary, 0.34),
+    sidebarStart: rgbToRgba(sidebarStart, 0.88),
+    sidebarEnd: rgbToRgba(sidebarEnd, 0.52),
     textGradientStart: rgbToHex(textStart),
     textGradientEnd: rgbToHex(textEnd),
   };
@@ -456,6 +460,85 @@ const resolveWorkspacePaletteKey = (
 type WorkspaceBrandingOutput = {
   backgroundLayer?: string;
   fontFamily?: string;
+};
+
+const resolveFallbackWorkspacePalette = (
+  workspace: Pick<AglitWorkspace, 'companyId' | 'slug' | 'companyName'>
+): WorkspacePalette | null => {
+  const paletteKey = resolveWorkspacePaletteKey(workspace);
+  return paletteKey ? WORKSPACE_PALETTES[paletteKey] : null;
+};
+
+const buildWorkspaceThemeStyle = (palette: WorkspacePalette): CSSProperties =>
+  ({
+    '--aglit-theme-primary-rgb': palette.primaryRgb,
+    '--aglit-theme-secondary-rgb': palette.secondaryRgb,
+    '--aglit-theme-app-bg': palette.appBg,
+    '--aglit-theme-bg-start': palette.bgStart,
+    '--aglit-theme-bg-end': palette.bgEnd,
+    '--aglit-theme-sidebar-start': palette.sidebarStart,
+    '--aglit-theme-sidebar-end': palette.sidebarEnd,
+    '--aglit-theme-text-gradient-start': palette.textGradientStart,
+    '--aglit-theme-text-gradient-end': palette.textGradientEnd,
+  }) as CSSProperties;
+
+export const useWorkspaceThemeStyle = (
+  workspace: Pick<
+    AglitWorkspace,
+    'kind' | 'workspaceId' | 'companyId' | 'companyName' | 'companyLogoUrl' | 'slug'
+  >
+): CSSProperties | undefined => {
+  const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
+  const fallbackPalette = useMemo(
+    () => (workspace.kind === 'reference' ? resolveFallbackWorkspacePalette(workspace) : null),
+    [workspace]
+  );
+  const [palette, setPalette] = useState<WorkspacePalette | null>(() => fallbackPalette);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (workspace.kind !== 'reference') {
+      setPalette(null);
+      return;
+    }
+
+    if (!logoPaletteUrl) {
+      setPalette(fallbackPalette);
+      return;
+    }
+
+    const cachedPalette = extractedPaletteCache.get(logoPaletteUrl);
+    if (cachedPalette !== undefined) {
+      setPalette(cachedPalette ?? fallbackPalette);
+      return;
+    }
+
+    setPalette(current => current ?? fallbackPalette);
+
+    const applyExtractedLogoPalette = async () => {
+      try {
+        const extracted = await extractWorkspacePaletteFromLogo(logoPaletteUrl);
+        extractedPaletteCache.set(logoPaletteUrl, extracted);
+        if (!cancelled) {
+          setPalette(extracted ?? fallbackPalette);
+        }
+      } catch {
+        extractedPaletteCache.set(logoPaletteUrl, null);
+        if (!cancelled) {
+          setPalette(fallbackPalette);
+        }
+      }
+    };
+
+    void applyExtractedLogoPalette();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fallbackPalette, logoPaletteUrl, workspace]);
+
+  return useMemo(() => (palette ? buildWorkspaceThemeStyle(palette) : undefined), [palette]);
 };
 
 export const useWorkspaceBranding = (

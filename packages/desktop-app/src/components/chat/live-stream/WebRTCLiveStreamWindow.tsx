@@ -464,8 +464,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const headerRightContent = keyboardActionControl;
 
   const containerClasses = isPreview
-    ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'flex h-full min-h-0 flex-col overflow-visible rounded-xl border border-slate-800/70';
+    ? `stream-window-shell stream-window-shell-preview relative rounded-xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
+    : 'stream-window-shell flex h-full min-h-0 flex-col overflow-visible rounded-xl';
 
   if (!shouldUseDedicatedWebRtc || (fallbackToFrames && allowFrameFallback)) {
     return <VisualLiveStreamWindow {...props} />;

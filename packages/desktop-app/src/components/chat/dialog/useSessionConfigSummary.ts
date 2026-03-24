@@ -108,7 +108,7 @@ export function useSessionConfigSummary({
       (hasSessionProviderSettings ? null : agent?.version) ??
       null;
     const agentVersionValue = rawAgentVersion !== null ? String(rawAgentVersion) : null;
-    const agentNameValue = agent?.name ?? currentSession?.agentName ?? agentId;
+    const agentNameValue = agent?.name?.trim() || 'Assistant';
     return {
       provider: providerValue,
       providerRaw: normalizedProvider ?? null,

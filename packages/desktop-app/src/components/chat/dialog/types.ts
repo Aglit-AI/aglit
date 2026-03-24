@@ -40,6 +40,22 @@ type ChatDialogApiConfig = {
   buildStopChatPath?: (sessionId: string, agentId: string) => string | null | undefined;
 };
 
+export type ChatDialogWorkspaceBrandingScope = {
+  kind: 'default' | 'reference';
+  workspaceId?: string;
+  websiteBranding?: {
+    fonts?: Array<{
+      path: string;
+      weight?: string;
+      style?: string;
+    }>;
+  };
+  companyId?: string;
+  companyName?: string;
+  companyLogoUrl?: string;
+  slug?: string;
+};
+
 export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
@@ -61,6 +77,7 @@ export type ChatDialogProps = {
   inlineModeOverride?: boolean;
   streamPreferencesOverride?: Partial<StreamPreferences>;
   agentConfigOverride?: ApiAgent | Agent | null;
+  workspaceBrandingScope?: ChatDialogWorkspaceBrandingScope | null;
   hideToolEvents?: boolean;
   useOverlayChrome?: boolean;
   /**

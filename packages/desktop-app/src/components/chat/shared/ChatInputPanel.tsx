@@ -1,6 +1,15 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
@@ -392,7 +401,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [sessionId]);
   const isInlineLayout = layout === 'inline';
   const textareaBaseClasses =
-    'flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
+    'chat-input-textarea-theme flex-1 rounded-xl text-sm resize-none shadow-inner transition-colors pointer-events-auto focus:outline-none';
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout
@@ -485,7 +494,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   });
                   suggestions.onSuggestionClick!(suggestion);
                 }}
-                className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20"
+                className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-sky-400/70 hover:bg-sky-500/20"
               >
                 {`"${suggestion}"`}
               </button>
@@ -613,7 +622,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   void enqueuePendingMessage?.();
                 }}
                 disabled={todo?.queueDisabled}
-                className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60`}
+                className={`aglit-accent-icon-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all`}
                 type="button"
                 aria-label={t('chat.addToQueue')}
                 title={t('chat.addMessageToQueue')}
@@ -628,8 +637,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 disabled={todo.queueing}
                 className={`relative inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full border transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                   (todo.queuedPendingCount ?? 0) > 0
-                    ? 'border-sky-400/60 bg-sky-500/20 text-sky-300 animate-pulse shadow-[0_0_20px_rgba(56,189,248,0.4)]'
-                    : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+                    ? 'aglit-accent-icon-button aglit-accent-icon-button-active animate-pulse'
+                    : 'chat-dialog-action-theme'
                 }`}
                 type="button"
                 aria-label={t('chat.viewChecklist')}
@@ -641,7 +650,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   <ListChecks size={actionIconSize} />
                 )}
                 {(todo.queuedPendingCount ?? 0) > 0 ? (
-                  <span className="absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-sky-400 px-0.5 text-[10px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
+                  <span className="aglit-accent-badge absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full px-0.5 text-[10px] font-semibold">
                     {todo.queuedPendingCount}
                   </span>
                 ) : null}
@@ -675,11 +684,22 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   onSendClick();
                 }}
                 disabled={followUpDisabled}
-                className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 ${
                   followUpDisabled
-                    ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                    : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
+                    ? 'cursor-not-allowed'
+                    : 'ring-2 ring-offset-2 ring-offset-[var(--aglit-theme-app-bg,#020617)] animate-pulse-glow'
                 }`}
+                style={
+                  followUpDisabled
+                    ? undefined
+                    : ({
+                        boxShadow:
+                          '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
+                        borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
+                        ['--tw-ring-color' as any]:
+                          'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
+                      } as CSSProperties)
+                }
                 type="button"
                 aria-label={t('chat.sendFollowUp')}
               >

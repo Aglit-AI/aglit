@@ -20,6 +20,7 @@ import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
+import { useWorkspaceThemeStyle } from '../../../hooks/useWorkspaceBranding';
 import { useTypedTranslation } from '../../../i18n';
 import { type Agent, useAgentStore } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
@@ -38,6 +39,10 @@ import {
 } from '../../../stores/voiceSessionStore';
 import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
+import {
+  findManagedAgentByIdentity,
+  resolveManagedAgentSource,
+} from '../../../utils/aglitWorkspace';
 import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -108,6 +113,7 @@ import type {
   AttachmentPayload,
   ChatAgentSummary,
   ChatDialogProps,
+  ChatDialogWorkspaceBrandingScope,
   StreamPreferences,
 } from './types';
 import { useAutoApproveHandler, useAutoApproveSync } from './useAutoApproveHandler';
@@ -1269,6 +1275,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (!agentId) return null;
         return (
           state.agents.find(entry => entry.id === agentId) ??
+          findManagedAgentByIdentity(state.agents, agentId) ??
           state.agents.find(entry => {
             const candidateSlug = (entry as { slug?: string }).slug;
             return typeof candidateSlug === 'string' && candidateSlug === agentId;
@@ -1277,6 +1284,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         );
       },
       [agentId]
+    )
+  );
+  const sessionAgentId = currentSession?.agentId ?? initialSession?.agentId ?? null;
+  const sessionAgentFromStore = useAgentStore(
+    useCallback(
+      state => {
+        if (!sessionAgentId) {
+          return null;
+        }
+        return (
+          state.agents.find(entry => entry.id === sessionAgentId) ??
+          findManagedAgentByIdentity(state.agents, sessionAgentId) ??
+          null
+        );
+      },
+      [sessionAgentId]
     )
   );
 
@@ -1295,8 +1318,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (agentConfigOverride) {
       return agentConfigOverride;
     }
-    return agentFromStore;
-  }, [agentConfigOverride, agentFromStore]);
+    return agentFromStore ?? sessionAgentFromStore;
+  }, [agentConfigOverride, agentFromStore, sessionAgentFromStore]);
+  const workspaceBrandingScope = useMemo<ChatDialogWorkspaceBrandingScope>(() => {
+    if (props.workspaceBrandingScope) {
+      return props.workspaceBrandingScope;
+    }
+
+    const brandingAgent =
+      resolvedApiAgent ??
+      sessionAgentFromStore ??
+      (currentSession?.agentId === agentId ? agentFromStore : null) ??
+      null;
+    if (!brandingAgent) {
+      return { kind: 'default' };
+    }
+
+    const managedSource = resolveManagedAgentSource(brandingAgent as Agent);
+    if (!managedSource?.workspaceId) {
+      return { kind: 'default' };
+    }
+
+    return {
+      kind: 'reference',
+      workspaceId: managedSource.workspaceId,
+      slug: managedSource.slug,
+      companyId: managedSource.companyId,
+      companyName: managedSource.companyName,
+      companyLogoUrl: managedSource.companyLogoUrl,
+    };
+  }, [
+    agentFromStore,
+    agentId,
+    currentSession?.agentId,
+    props.workspaceBrandingScope,
+    resolvedApiAgent,
+    sessionAgentFromStore,
+  ]);
+  const workspaceThemeStyle = useWorkspaceThemeStyle(workspaceBrandingScope);
+  const workspaceThemeActive = workspaceBrandingScope.kind === 'reference';
 
   const resolvedAgent = useMemo<ChatAgentSummary | null>(
     () => toAgentSummary(resolvedApiAgent),
@@ -1304,6 +1364,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const agent = resolvedAgent;
   const agentConfig = resolvedApiAgent;
+  const resolvedAgentName = useMemo(() => {
+    const name = agent?.name?.trim();
+    if (name && name.length > 0) {
+      return name;
+    }
+    const sessionName = currentSession?.agentName?.trim() || initialSession?.agentName?.trim();
+    if (sessionName) {
+      return sessionName;
+    }
+    return 'Assistant';
+  }, [agent?.name, currentSession?.agentName, initialSession?.agentName]);
   const queueing = queueSubmitting;
   useProviderQuotaDialogSync({
     currentSession,
@@ -2188,7 +2259,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleQueuePendingMessage,
   } = useChatInputActions({
     agentId,
-    resolvedAgentName: agent?.name ?? null,
+    resolvedAgentName,
     message,
     setMessage,
     sessionId,
@@ -2379,10 +2450,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const modelPath = getAssetPath(rawPath.startsWith('/') ? rawPath.slice(1) : rawPath);
     void preloadVRM(modelPath);
   }, [avatarModel]);
-  const resolvedAgentName = useMemo(
-    () => agent?.name ?? currentSession?.agentName ?? agentId,
-    [agent?.name, currentSession?.agentName, agentId]
-  );
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
   const overlayOpenStreamRef = useRef<(targetSessionId: string, streamId: string) => void>(
     () => {}
@@ -2846,7 +2913,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = useVoiceService({
     sessionId: sessionIdForStreams ?? '',
     agentId, // Required prop - validation is done before starting voice mode
-    agentName: agent?.name ?? agentId, // For intent classification context
+    agentName: resolvedAgentName, // For intent classification context
     ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
@@ -2909,7 +2976,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (activeSessionId) {
           markSessionActive(activeSessionId, {
             agentId,
-            agentName: agent?.name ?? agentId,
+            agentName: resolvedAgentName,
             lastActivity: Date.now(),
             isStreaming: true,
             prewarm: false,
@@ -3004,7 +3071,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           clearAwaitingUserMessage(activeVoiceSessionId);
           markSessionActive(activeVoiceSessionId, {
             agentId,
-            agentName: agent?.name ?? agentId,
+            agentName: resolvedAgentName,
             lastActivity: Date.now(),
             isStreaming: true,
             prewarm: false,
@@ -3016,7 +3083,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (activeVoiceSessionId) {
           markSessionActive(activeVoiceSessionId, {
             agentId,
-            agentName: agent?.name ?? agentId,
+            agentName: resolvedAgentName,
             lastActivity: Date.now(),
             isStreaming: false,
             prewarm: false,
@@ -3057,7 +3124,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           clearAwaitingUserMessage(activeVoiceSessionId);
           markSessionActive(activeVoiceSessionId, {
             agentId,
-            agentName: agent?.name ?? agentId,
+            agentName: resolvedAgentName,
             lastActivity: Date.now(),
             isStreaming: true,
             prewarm: false,
@@ -3112,7 +3179,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (activeVoiceSessionId) {
           markSessionActive(activeVoiceSessionId, {
             agentId,
-            agentName: agent?.name ?? agentId,
+            agentName: resolvedAgentName,
             lastActivity: Date.now(),
             isStreaming: false,
             hasPendingApproval: false,
@@ -3200,7 +3267,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             }
             markSessionActive(approvalSessionId, {
               agentId,
-              agentName: agent?.name ?? agentId,
+              agentName: resolvedAgentName,
               lastActivity: Date.now(),
               isStreaming: false,
               hasPendingApproval: true,
@@ -3218,7 +3285,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setPendingApproval(approvalSessionId, null);
             markSessionActive(approvalSessionId, {
               agentId,
-              agentName: agent?.name ?? agentId,
+              agentName: resolvedAgentName,
               lastActivity: Date.now(),
               isStreaming: false,
               hasPendingApproval: false,
@@ -3275,7 +3342,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           const eventAgentId = (event as { agentId?: string }).agentId ?? agentId;
           markSessionActive(trimmed, {
             agentId: eventAgentId,
-            agentName: agent?.name ?? eventAgentId,
+            agentName: resolvedAgentName || eventAgentId,
             lastActivity: Date.now(),
             isStreaming: false,
             prewarm: isPrewarmed,
@@ -3289,7 +3356,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             clearAwaitingUserMessage(activeVoiceSessionId);
             markSessionActive(activeVoiceSessionId, {
               agentId,
-              agentName: agent?.name ?? agentId,
+              agentName: resolvedAgentName,
               lastActivity: Date.now(),
               isStreaming: true,
               prewarm: false,
@@ -3557,10 +3624,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       bestSession ??
       createPlaceholderSession({
         agentId,
-        agentName: agent?.name ?? agentId,
+        agentName: resolvedAgentName,
       })
     );
-  }, [agent?.name, agentId, conversationFromStore, currentSession, initialSession]);
+  }, [agentId, conversationFromStore, currentSession, initialSession, resolvedAgentName]);
   const hasAssistantMessageInTimeline = useMemo(
     () => hasAnyAssistantMessage(sessionForTimeline.messages),
     [sessionForTimeline.messages]
@@ -4380,7 +4447,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             if (activeSessionId) {
               markSessionActive(activeSessionId, {
                 agentId,
-                agentName: agent?.name ?? agentId,
+                agentName: resolvedAgentName,
                 lastActivity: Date.now(),
                 isStreaming: true,
               });
@@ -4535,7 +4602,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (activeSessionId) {
           markSessionActive(activeSessionId, {
             agentId,
-            agentName: agent?.name ?? agentId,
+            agentName: resolvedAgentName,
             lastActivity: Date.now(),
             isStreaming: true,
           });
@@ -4674,7 +4741,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const { handleReportIssue, handleAgentClick } = useChatHeaderActions({
     agentId,
-    agentName: agent?.name ?? null,
+    agentName: resolvedAgentName,
     resolvedAgentName,
     agentNavigationId: agent?.id ?? null,
     currentSessionId: currentSession?.id ?? null,
@@ -4689,7 +4756,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ? 'max-h-full'
     : 'max-h-[calc(100vh-96px)]';
   const chromeClasses = useCardChrome
-    ? 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
+    ? workspaceThemeActive
+      ? 'chat-dialog-card-theme border shadow-[0_35px_120px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.18)]'
+      : 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
     : '';
   const overlayChromeClass = useOverlayChrome ? 'chat-dialog-overlay' : '';
   const mainPanelClasses = [
@@ -4836,7 +4905,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       </div>
 
       <footer
-        className={`flex-none border-t border-slate-800/60 bg-slate-900/80 pb-[env(safe-area-inset-bottom)] ${
+        className={`${
+          workspaceThemeActive
+            ? 'chat-dialog-footer-theme flex-none border-t'
+            : 'flex-none border-t border-slate-800/60 bg-slate-900/80'
+        } pb-[env(safe-area-inset-bottom)] ${
           useUniversalWindowedSizing ? 'px-2 py-2' : 'px-3 sm:px-5 py-3 sm:py-4'
         } ${windowed ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
@@ -4907,7 +4980,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <button
         type="button"
         onClick={() => setIsSplitStreamPaneCollapsed(true)}
-        className="absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/70 bg-slate-950/70 text-slate-200 transition hover:border-slate-500 hover:bg-slate-900 hover:text-white"
+        className={`absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:text-white ${
+          workspaceThemeActive
+            ? 'chat-dialog-action-theme'
+            : 'border border-slate-700/70 bg-slate-950/70 text-slate-200 hover:border-slate-500 hover:bg-slate-900'
+        }`}
         aria-label="Collapse live stream"
         title="Collapse live stream"
       >
@@ -4925,7 +5002,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           availableVisualStreams={visualStreams}
         />
       ) : (
-        <div className="flex h-full w-full items-center justify-center bg-slate-950 px-6 text-slate-200">
+        <div
+          className={`flex h-full w-full items-center justify-center px-6 text-slate-200 ${
+            workspaceThemeActive ? '' : 'bg-slate-950'
+          }`}
+          style={
+            workspaceThemeActive ? { background: 'var(--aglit-theme-app-bg, #020617)' } : undefined
+          }
+        >
           <div className="flex max-w-sm flex-col items-center gap-3 text-center">
             <Loader2
               className={`h-8 w-8 text-slate-300 ${startingPublicDesktopStream ? 'animate-spin' : ''}`}
@@ -4944,7 +5028,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 void handleOpenComputerWithSplitReveal();
               }}
               disabled={startingPublicDesktopStream || !allowSessionActions}
-              className="mt-1 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-800 disabled:opacity-60"
+              className={`mt-1 rounded-full px-4 py-2 text-xs font-semibold transition disabled:opacity-60 ${
+                workspaceThemeActive
+                  ? 'chat-dialog-action-theme'
+                  : 'border border-slate-700/70 bg-slate-900/70 text-slate-100 hover:bg-slate-800'
+              }`}
             >
               {startingPublicDesktopStream
                 ? t('chat.desktopMirroring.startingButton')
@@ -4960,6 +5048,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <DesktopChatHeader
       agent={agent}
       agentId={agentId}
+      resolvedAgentName={resolvedAgentName}
       allowSessionActions={allowSessionActions}
       currentSession={currentSession}
       initialSession={initialSession ?? null}
@@ -5002,17 +5091,38 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) : null;
 
   const mainPanel = (
-    <div className={`${mainPanelClasses} relative overflow-hidden`}>
+    <div
+      className={`${mainPanelClasses} ${workspaceThemeActive ? 'workspace-chat-theme-active' : ''} relative overflow-hidden`}
+      style={workspaceThemeActive ? workspaceThemeStyle : undefined}
+    >
       {!shouldUseDesktopSplitLayout ? chatHeader : null}
       {!shouldUseDesktopSplitLayout && isPublicLayout ? publicErrorBanner : null}
       {shouldUseDesktopSplitLayout ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
-          <section className="flex min-h-0 min-w-0 flex-1 border-b border-slate-800/70 bg-slate-950 md:basis-2/3 md:border-b-0 md:border-r">
+          <section
+            className="flex min-h-0 min-w-0 flex-1 border-b border-slate-800/70 bg-slate-950 md:basis-2/3 md:border-b-0 md:border-r"
+            style={
+              workspaceThemeActive
+                ? {
+                    borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.14)',
+                    background: 'var(--aglit-theme-app-bg, #020617)',
+                  }
+                : undefined
+            }
+          >
             {publicStreamPane}
           </section>
           <aside
             className="flex min-h-0 w-full flex-col overflow-hidden bg-slate-950/95 md:basis-1/3 md:flex-none"
-            style={{ minWidth: `${PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX}px` }}
+            style={{
+              minWidth: `${PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX}px`,
+              ...(workspaceThemeActive
+                ? {
+                    background:
+                      'linear-gradient(180deg, var(--aglit-theme-bg-start, #030712), var(--aglit-theme-app-bg, #020617) 58%, var(--aglit-theme-bg-end, #0b1328))',
+                  }
+                : {}),
+            }}
           >
             {chatHeader}
             {publicErrorBanner}
@@ -5157,11 +5267,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <div
         className="relative w-full h-full flex flex-col overflow-hidden"
         style={{
-          background:
-            'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
+          ...(workspaceThemeActive ? workspaceThemeStyle : {}),
+          background: workspaceThemeActive
+            ? 'linear-gradient(135deg, var(--aglit-theme-bg-start, rgba(15, 23, 42, 0.98)) 0%, var(--aglit-theme-app-bg, rgba(15, 23, 42, 0.98)) 58%, var(--aglit-theme-bg-end, rgba(30, 41, 59, 0.98)) 100%)'
+            : 'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
           borderRadius: '16px',
-          border: '1px solid rgba(148, 163, 184, 0.2)',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+          border: workspaceThemeActive
+            ? '1px solid rgb(var(--aglit-theme-primary-rgb, 148 163 184) / 0.24)'
+            : '1px solid rgba(148, 163, 184, 0.2)',
+          boxShadow: workspaceThemeActive
+            ? '0 25px 50px -12px rgb(0 0 0 / 0.5), 0 0 42px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)'
+            : '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
         }}
       >
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
