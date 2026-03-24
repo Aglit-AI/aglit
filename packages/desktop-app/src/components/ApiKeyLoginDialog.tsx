@@ -65,6 +65,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   authMode = 'api_key',
 }: ApiKeyLoginDialogProps) {
   const { t } = useTypedTranslation();
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const [apiKey, setApiKey] = useState('');
@@ -139,6 +140,61 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     return value.trim();
   }, []);
+  const bootstrappedWorkspaceAccess = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const injected = (window as any).__AGLIT_ACCESS__;
+    return injected && typeof injected === 'object'
+      ? (injected as Partial<WorkspaceAccessPayload>)
+      : null;
+  }, []);
+  const workspaceAccessHint = useMemo(() => {
+    const activeAccess =
+      activeWorkspaceAccess && activeWorkspaceAccess.workspaceId === workspaceId
+        ? activeWorkspaceAccess
+        : null;
+    const fallbackAccess =
+      bootstrappedWorkspaceAccess &&
+      typeof bootstrappedWorkspaceAccess.workspaceId === 'string' &&
+      bootstrappedWorkspaceAccess.workspaceId.trim() === workspaceId
+        ? bootstrappedWorkspaceAccess
+        : null;
+    return activeAccess ?? fallbackAccess;
+  }, [activeWorkspaceAccess, bootstrappedWorkspaceAccess, workspaceId]);
+  const companyScopedEmailDomainHint = useMemo(() => {
+    const companyId =
+      typeof workspaceAccessHint?.companyId === 'string'
+        ? workspaceAccessHint.companyId.trim().toLowerCase()
+        : '';
+    const organizationId =
+      typeof workspaceAccessHint?.organizationId === 'string'
+        ? workspaceAccessHint.organizationId.trim()
+        : '';
+    const teamId =
+      typeof workspaceAccessHint?.teamId === 'string' ? workspaceAccessHint.teamId.trim() : '';
+    if (!companyId || organizationId || teamId) {
+      return null;
+    }
+    return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(companyId) ? companyId : null;
+  }, [workspaceAccessHint]);
+  const emailPromptText = useMemo(() => {
+    if (authMode !== 'email') {
+      return t('dialogs.apiKeyLogin.description');
+    }
+    if (isWorkspaceSurface && companyScopedEmailDomainHint) {
+      return `Use your @${companyScopedEmailDomainHint} email to access this workspace. We will send a one-time verification code.`;
+    }
+    return isWorkspaceSurface
+      ? 'Use your workplace email to access this workspace. We will send a one-time verification code.'
+      : 'Use your email to continue. We will send a one-time verification code.';
+  }, [authMode, companyScopedEmailDomainHint, isWorkspaceSurface, t]);
+  const emailPlaceholder = useMemo(() => {
+    if (companyScopedEmailDomainHint) {
+      return `name@${companyScopedEmailDomainHint}`;
+    }
+    return isWorkspaceSurface ? 'allen@aglit.ai' : 'name@example.com';
+  }, [companyScopedEmailDomainHint, isWorkspaceSurface]);
   const apiKeyFromQuery = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -255,8 +311,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
             typeof window !== 'undefined'
               ? {
                   workspaceId:
-                    new URLSearchParams(window.location.search).get('workspaceId') ||
-                    undefined,
+                    new URLSearchParams(window.location.search).get('workspaceId') || undefined,
                 }
               : undefined,
           headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
@@ -533,11 +588,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       showCloseButton={false}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <p className="text-sm text-blue-100/80 leading-relaxed">
-          {authMode === 'email'
-            ? 'Sign in with your email. We will send a one-time verification code.'
-            : t('dialogs.apiKeyLogin.description')}
-        </p>
+        <p className="text-sm text-blue-100/80 leading-relaxed">{emailPromptText}</p>
 
         {error && (
           <div className="bg-red-900/30 border border-red-700/50 rounded-lg p-3">
@@ -554,7 +605,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               <label className="block text-sm font-medium text-blue-200">Email</label>
               <input
                 type="email"
-                placeholder="allen@aglit.ai"
+                placeholder={emailPlaceholder}
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 text-sm"

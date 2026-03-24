@@ -2052,6 +2052,20 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     console.log(`💬 [UserChat] Chat page request from: ${host}`);
 
     try {
+      const rawWorkspaceId =
+        typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : '';
+      const requestedWorkspaceId = rawWorkspaceId.trim();
+      const rawAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : '';
+      const explicitAgentId = rawAgentId.trim();
+      if (requestedWorkspaceId && !explicitAgentId) {
+        const originalUrl = req.originalUrl || req.url || '';
+        const workspaceUrl = originalUrl.replace(
+          /^\/remote-access\/user(?=\/|$)/,
+          '/remote-access/workspace'
+        );
+        return res.redirect(307, workspaceUrl);
+      }
+
       const agentId = req.agentId!;
       const agent = req.agent!;
       const { chatConfig, fullAgentConfig } =
@@ -3451,9 +3465,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           const requestedReferenceId =
             typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '';
           const scopedReferenceId =
-            typeof req.query?.workspaceId === 'string'
-              ? req.query.workspaceId.trim()
-              : '';
+            typeof req.query?.workspaceId === 'string' ? req.query.workspaceId.trim() : '';
           if (!requestedReferenceId) {
             return res.status(400).json({
               success: false,

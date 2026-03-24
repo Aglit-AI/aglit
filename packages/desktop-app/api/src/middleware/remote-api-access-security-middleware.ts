@@ -581,7 +581,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const requireApiKey = mode === 'remote-chat' ? false : false;
     const allowNoApiKey = mode === 'mcp-oauth' || mode === 'remote-chat' || mode === 'user-chat';
     const allowBearerToken = mode !== 'remote-chat';
-    const allowRemoteUser = mode === 'user-chat';
+    let allowRemoteUser = mode === 'user-chat';
     const requireRemoteUser = mode === 'user-chat';
 
     const requestPath = typeof req.path === 'string' ? req.path : req.originalUrl || '';
@@ -606,6 +606,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let usedDemoAgentFallback = false;
 
       let requestedReferenceId = extractRequestedWorkspaceId(req);
+      if (mode === 'remote-chat' && requestedReferenceId) {
+        allowRemoteUser = true;
+      }
       const queryAgentIdRaw = req.query?.agentId;
       const explicitQueryAgentId =
         typeof queryAgentIdRaw === 'string' && queryAgentIdRaw.trim().length > 0
@@ -640,6 +643,23 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
         } else if (allowUserChatWithoutAgent) {
           agentId = null;
+        } else if (requestedReferenceId) {
+          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedReferenceId);
+          if (workspaceAgentId) {
+            agentId = workspaceAgentId;
+            if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+              (req.query as Record<string, unknown>).agentId = workspaceAgentId;
+            }
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId for user route: ${workspaceAgentId}`
+            );
+          } else {
+            return res.status(400).json({
+              error: 'Bad Request',
+              message: 'Could not determine agent. Ensure agentId query parameter is provided.',
+              code: 'AGENT_RESOLUTION_FAILED',
+            });
+          }
         } else {
           // Fall back to subdomain resolution (for direct tunnel access)
           try {
@@ -704,48 +724,48 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (agentId) {
             // Resolved from API key scope.
           } else {
-          // Fall back to subdomain resolution
-          try {
-            agentId = await getResolvedAgentId(req);
-          } catch (resolveError) {
-            if (!agentId && requestedReferenceId) {
-              const workspaceAgentId =
-                await resolveWorkspaceReferenceAgentId(requestedReferenceId);
-              if (workspaceAgentId) {
-                agentId = workspaceAgentId;
-                if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-                  (req.query as Record<string, unknown>).agentId = workspaceAgentId;
+            // Fall back to subdomain resolution
+            try {
+              agentId = await getResolvedAgentId(req);
+            } catch (resolveError) {
+              if (!agentId && requestedReferenceId) {
+                const workspaceAgentId =
+                  await resolveWorkspaceReferenceAgentId(requestedReferenceId);
+                if (workspaceAgentId) {
+                  agentId = workspaceAgentId;
+                  if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+                    (req.query as Record<string, unknown>).agentId = workspaceAgentId;
+                  }
+                  console.log(
+                    `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId: ${workspaceAgentId}`
+                  );
                 }
-                console.log(
-                  `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId: ${workspaceAgentId}`
+              }
+              if (mode === 'remote-chat') {
+                const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
+                if (demoFallbackAgentId) {
+                  agentId = demoFallbackAgentId;
+                  usedDemoAgentFallback = true;
+                  if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+                    (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
+                  }
+                  console.log(
+                    `✅ [RemoteAccessSec] [${requestId}] Using demo fallback agentId: ${demoFallbackAgentId}`
+                  );
+                }
+              }
+              if (!agentId) {
+                console.error(
+                  `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
+                  resolveError
                 );
+                return res.status(400).json({
+                  error: 'Bad Request',
+                  message: 'Could not determine agent from subdomain',
+                  code: 'SUBDOMAIN_RESOLUTION_FAILED',
+                });
               }
             }
-            if (mode === 'remote-chat') {
-              const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
-              if (demoFallbackAgentId) {
-                agentId = demoFallbackAgentId;
-                usedDemoAgentFallback = true;
-                if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-                  (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
-                }
-                console.log(
-                  `✅ [RemoteAccessSec] [${requestId}] Using demo fallback agentId: ${demoFallbackAgentId}`
-                );
-              }
-            }
-            if (!agentId) {
-              console.error(
-                `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
-                resolveError
-              );
-              return res.status(400).json({
-                error: 'Bad Request',
-                message: 'Could not determine agent from subdomain',
-                code: 'SUBDOMAIN_RESOLUTION_FAILED',
-              });
-            }
-          }
           }
         }
       }
@@ -861,9 +881,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const sigInfo = getSignatureInfo(req);
         const hasRemoteUserAuthArtifacts = Boolean(
           token ||
-            remoteSessionToken ||
-            (sigInfo.nonce && sigInfo.signature && sigInfo.source === 'header') ||
-            (sigInfo.nonce && sigInfo.signature && sigInfo.timestamp && sigInfo.source === 'query')
+          remoteSessionToken ||
+          (sigInfo.nonce && sigInfo.signature && sigInfo.source === 'header') ||
+          (sigInfo.nonce && sigInfo.signature && sigInfo.timestamp && sigInfo.source === 'query')
         );
 
         if (!allowRemoteUser) {

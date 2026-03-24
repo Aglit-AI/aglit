@@ -514,16 +514,18 @@ const removeCookiesByName = (
   return filtered.join('; ');
 };
 
-type ChatScope = 'public' | 'user';
+type ChatScope = 'public' | 'user' | 'workspace';
 
 const CHAT_SCOPE_PREFIXES: Record<ChatScope, string> = {
   public: REMOTE_ACCESS_PREFIXES.public.replace(/\/api$/, ''),
   user: REMOTE_ACCESS_PREFIXES.user.replace(/\/api$/, ''),
+  workspace: REMOTE_ACCESS_PREFIXES.workspace.replace(/\/api$/, ''),
 };
 
 const CHAT_SCOPE_API_PREFIXES: Record<ChatScope, string> = {
   public: REMOTE_ACCESS_PREFIXES.public,
   user: REMOTE_ACCESS_PREFIXES.user,
+  workspace: REMOTE_ACCESS_PREFIXES.workspace,
 };
 
 const DEFAULT_CHAT_SCOPE: ChatScope = 'public';
@@ -532,6 +534,7 @@ const DEFAULT_SCOPE_PREFIX = CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
 const ALL_CHAT_PATH_PREFIXES: Array<{ scope: ChatScope; prefix: string }> = [
   { scope: 'public', prefix: CHAT_SCOPE_PREFIXES.public },
   { scope: 'user', prefix: CHAT_SCOPE_PREFIXES.user },
+  { scope: 'workspace', prefix: CHAT_SCOPE_PREFIXES.workspace },
 ];
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -543,6 +546,7 @@ const ALLOWED_WEBSOCKET_PATHS = new Set([
   '/voice/ws',
   '/remote-access/user/api/voice/ws',
   '/remote-access/public/api/voice/ws',
+  '/remote-access/workspace/api/voice/ws',
 ]);
 
 /**
@@ -2122,6 +2126,86 @@ const getTunnelRegistration = async (
   }
 };
 
+const resolveWorkspaceTunnelBaseUrl = async (
+  c: HonoRequestContext,
+  userId: string,
+  requestedDeviceId: string | null,
+  requestedDeviceSource: 'query' | 'agent' | 'cookie' | null,
+  nonce: string
+): Promise<string | Response> => {
+  const tunnelInfo = await getTunnelRegistration(c, userId);
+  if (!tunnelInfo) {
+    return respondWithError(
+      c,
+      {
+        status: 404,
+        code: 'anywhere_access_disabled',
+        title: 'Anywhere Access is disabled',
+        message: 'We could not find an active Anywhere Access desktop for this account.',
+        hint: 'Open the Aglit desktop app and enable Anywhere Access, then retry.',
+        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+      },
+      nonce
+    );
+  }
+
+  const enabledDevices = getEnabledDevices(tunnelInfo);
+  if (enabledDevices.length === 0) {
+    return respondWithError(
+      c,
+      {
+        status: 404,
+        code: 'anywhere_access_disabled',
+        title: 'Anywhere Access is disabled',
+        message: 'No devices have Anywhere Access enabled.',
+        hint: 'Open the Aglit desktop app, enable Anywhere Access, then retry.',
+        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+      },
+      nonce
+    );
+  }
+
+  const selectedDevice = requestedDeviceId
+    ? (findDeviceById(tunnelInfo, requestedDeviceId) ?? null)
+    : selectPrimaryDevice(enabledDevices);
+
+  if (!selectedDevice) {
+    return respondWithError(
+      c,
+      {
+        status: 404,
+        code: 'device_not_found',
+        title: 'Device not found',
+        message:
+          requestedDeviceSource === 'cookie'
+            ? 'Your previous desktop device is no longer available.'
+            : 'The requested desktop device is no longer available.',
+        hint: 'Open the desktop app to re-enable Anywhere Access, then retry.',
+        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+      },
+      nonce
+    );
+  }
+
+  const tunnelOrigin = normalizeTunnelOrigin(selectedDevice.tunnelUrl, getRemoteEnv(c)).origin;
+  if (!tunnelOrigin) {
+    return respondWithError(
+      c,
+      {
+        status: 502,
+        code: 'tunnel_unreachable',
+        title: 'Connecting to desktop…',
+        message: 'We could not connect to the selected desktop device.',
+        hint: 'Ensure the Aglit desktop app is running, then retry.',
+        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+      },
+      nonce
+    );
+  }
+
+  return tunnelOrigin;
+};
+
 const SENSITIVE_LOG_HEADERS = new Set([
   'authorization',
   'cookie',
@@ -2634,12 +2718,12 @@ const serveStaticChatPage = async (
       }
     </style>`;
 
-  // __CHAT_MODE__ indicates the remote chat context: 'public' or 'user'
-  // - 'public': API key authenticated, uses /remote-access/public/api paths
-  // - 'user': OAuth authenticated, uses /remote-access/user/api paths
+  const chatModeForBootstrap = scope === 'workspace' ? 'public' : scope;
+  // __CHAT_MODE__ remains 'public' or 'user' for client compatibility.
+  // __REMOTE_CHAT_SCOPE__ carries the finer-grained scope ('public', 'user', 'workspace').
   const bootstrapScript = `
     <script nonce="${nonce}">
-      window.__CHAT_MODE__ = ${JSON.stringify(scope)};
+      window.__CHAT_MODE__ = ${JSON.stringify(chatModeForBootstrap)};
       window.__REMOTE_CHAT_SCOPE__ = ${JSON.stringify(scope)};
       window.__AGENT_ID__ = ${safeJson(agentId)};
       window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(deviceId)};
@@ -2685,8 +2769,19 @@ const serveStaticChatPage = async (
 const handleChatRequest = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const url = new URL(c.req.url);
-  const isAuthRequest = url.pathname === '/remote-access/user/api/chats/auth';
+  const requestedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || null;
+  const isWorkspaceAliasRequest =
+    requestedWorkspaceId !== null &&
+    !url.searchParams.get('agentId')?.trim() &&
+    (url.pathname === '/remote-access/user' || url.pathname.startsWith('/remote-access/user/'));
+  if (isWorkspaceAliasRequest) {
+    url.pathname = url.pathname.replace('/remote-access/user', '/remote-access/workspace');
+  }
+  const isAuthRequest =
+    url.pathname === '/remote-access/user/api/chats/auth' ||
+    url.pathname === '/remote-access/workspace/api/chats/auth';
   const isRemoteUserPath = url.pathname.startsWith('/remote-access/user');
+  const isWorkspacePath = url.pathname.startsWith('/remote-access/workspace');
   const userChatMatch = url.pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?$/);
   if (userChatMatch) {
     const agentIdFromPath = decodeURIComponent(userChatMatch[1] ?? '').trim();
@@ -2709,7 +2804,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // /remote-access/user/api/agents/{agentId}/chat-config
   // /remote-access/public/api/agents/{agentId}/...
   const remoteAccessAgentsMatch = url.pathname.match(
-    /^\/remote-access\/(?:user|public)\/api\/agents\/([^/]+)(?:\/|$)/
+    /^\/remote-access\/(?:user|public|workspace)\/api\/agents\/([^/]+)(?:\/|$)/
   );
   if (remoteAccessAgentsMatch) {
     const agentIdFromPath = decodeURIComponent(remoteAccessAgentsMatch[1] ?? '').trim();
@@ -2723,7 +2818,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // /remote-access/user/session-assets/{agentId}/{sessionId}/...
   // /remote-access/user/api/session-assets/{agentId}/{sessionId}/...
   const remoteAccessSessionAssetsMatch = url.pathname.match(
-    /^\/remote-access\/(?:user|public)\/(?:api\/)?session-assets\/([^/]+)(?:\/|$)/
+    /^\/remote-access\/(?:user|public|workspace)\/(?:api\/)?session-assets\/([^/]+)(?:\/|$)/
   );
   if (remoteAccessSessionAssetsMatch) {
     const agentIdFromPath = decodeURIComponent(remoteAccessSessionAssetsMatch[1] ?? '').trim();
@@ -2749,6 +2844,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     '/remote-access/user/api/chats/search',
     '/remote-access/user/api/chats/stream',
     '/remote-access/user/api/chats/active',
+    '/remote-access/workspace/api/chats',
+    '/remote-access/workspace/api/chats/auth',
+    '/remote-access/workspace/api/chats/search',
+    '/remote-access/workspace/api/chats/stream',
+    '/remote-access/workspace/api/chats/active',
   ]);
   const isAgentOptional = agentOptionalPaths.has(url.pathname);
   const shouldIgnoreAgentCookieForRouting = isAgentOptional;
@@ -2848,7 +2948,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     });
   }
 
-  if (!agentId && !isAgentOptional) {
+  const isWorkspaceScopeRequest = scopeInfo?.scope === 'workspace';
+  const isWorkspaceEntryRequest =
+    isWorkspaceScopeRequest &&
+    (url.pathname === CHAT_SCOPE_PREFIXES.workspace ||
+      url.pathname === `${CHAT_SCOPE_PREFIXES.workspace}/`);
+
+  if (!agentId && !isAgentOptional && !isWorkspaceEntryRequest && !isWorkspacePath) {
     return respondWithError(
       c,
       {
@@ -3107,7 +3213,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   };
 
-  if (url.pathname === '/remote-access/user/api/chats/auth' && !agentId) {
+  if (
+    (url.pathname === '/remote-access/user/api/chats/auth' ||
+      url.pathname === '/remote-access/workspace/api/chats/auth') &&
+    !agentId
+  ) {
     const authMethod = c.req.raw.method.toUpperCase();
     const authHasBody = !SAFE_HTTP_METHODS.has(authMethod);
     let authBodyBuffer: ArrayBuffer | null = null;
@@ -3232,7 +3342,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         devicesToTry = [requestedDevice];
       }
     }
-    const forwardedPath = '/remote-access/user/api/chats/auth';
+    const forwardedPath = url.pathname;
 
     for (const device of devicesToTry) {
       const tunnelOrigin = normalizeTunnelOrigin(device.tunnelUrl, env).origin;
@@ -3279,22 +3389,32 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   }
 
-  infoLog('[RemoteChatProxy] Resolving agent base URL:', {
+  infoLog('[RemoteChatProxy] Resolving tunnel base URL:', {
     authenticatedUserEmail: proxiedAuthenticatedUser.email,
     authenticatedUserId: authenticatedUser.id,
     lookedUpUserId: user.id,
     agentId,
     requestedDeviceId,
+    scope: scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE,
   });
 
-  const agentBaseOrResponse = await resolveAgentBaseUrl(
-    c,
-    proxiedAuthenticatedUser,
-    user,
-    agentId,
-    nonce,
-    requestedDeviceId
-  );
+  const agentBaseOrResponse =
+    scopeInfo?.scope === 'workspace'
+      ? await resolveWorkspaceTunnelBaseUrl(
+          c,
+          user.id,
+          requestedDeviceId,
+          requestedDeviceSource,
+          nonce
+        )
+      : await resolveAgentBaseUrl(
+          c,
+          proxiedAuthenticatedUser,
+          user,
+          agentId,
+          nonce,
+          requestedDeviceId
+        );
   if (typeof agentBaseOrResponse !== 'string') {
     return agentBaseOrResponse;
   }

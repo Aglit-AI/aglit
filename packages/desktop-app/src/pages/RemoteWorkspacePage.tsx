@@ -12,14 +12,14 @@ import {
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
-  setPublicChatAuthSessionId,
   setPublicChatApiKey,
+  setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
 } from '../config/api';
-import { storeApiKey } from '../utils/symmetricCrypto';
 import type { View } from '../stores/pageStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import { storeApiKey } from '../utils/symmetricCrypto';
 
 interface WorkspaceAccessPayload {
   workspaceId: string;
@@ -83,6 +83,7 @@ export function RemoteWorkspacePage() {
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
+  const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [error, setError] = useState<string | null>(null);
 
   const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
@@ -291,6 +292,9 @@ export function RemoteWorkspacePage() {
         return;
       }
 
+      const payloadAuthMode =
+        payload?.authMode === 'email' || payload?.authMode === 'api_key' ? payload.authMode : null;
+
       if (response.status === 401 || payload?.requiresApiKey === true) {
         if (isPublicChatMode) {
           const apiKey = getPublicChatApiKey();
@@ -313,7 +317,11 @@ export function RemoteWorkspacePage() {
             } catch {
               bootstrapPayload = null;
             }
-            if (bootstrapPayload && typeof bootstrapPayload === 'object' && 'aglitAccess' in bootstrapPayload) {
+            if (
+              bootstrapPayload &&
+              typeof bootstrapPayload === 'object' &&
+              'aglitAccess' in bootstrapPayload
+            ) {
               applyWorkspaceAccess((bootstrapPayload as { aglitAccess?: unknown }).aglitAccess);
             }
             await hydratePublicAuthPayload(bootstrapPayload, apiKey);
@@ -326,6 +334,15 @@ export function RemoteWorkspacePage() {
           }
         }
         setError(null);
+        setPublicAuthMode(payloadAuthMode ?? 'api_key');
+        setShowLoginDialog(true);
+        setIsAuthenticated(false);
+        return;
+      }
+
+      if (payload?.requiresEmail === true) {
+        setError(null);
+        setPublicAuthMode('email');
         setShowLoginDialog(true);
         setIsAuthenticated(false);
         return;
@@ -390,7 +407,11 @@ export function RemoteWorkspacePage() {
 
   return (
     <div className="safe-area-container flex h-screen min-h-screen w-full flex-col bg-slate-950">
-      <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
+      <ApiKeyLoginDialog
+        isOpen={showLoginDialog}
+        onSuccess={handleLoginSuccess}
+        authMode={publicAuthMode}
+      />
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">

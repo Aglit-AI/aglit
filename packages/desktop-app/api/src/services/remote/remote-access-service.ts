@@ -3797,14 +3797,20 @@ export class RemoteAccessService extends EventEmitter {
       tunnelUrl: payload.mcpServerInfo?.tunnelUrl ?? payload.tunnelUrl,
     });
 
-    // Use access token for authentication
-    const headers: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
       'User-Agent': 'aglit-ai-desktop/1.0.0',
     };
 
+    let unifiedStorage: UnifiedOAuthStorage | null = null;
+    let activeSession: UserOAuthSession | null = null;
+    let publicApiSessionId: string | null = null;
+    let publicApiCsrfToken: string | null = null;
+    let desktopOAuthSessionId: string | null = null;
+    let bearerAccessToken: string | undefined;
+    let oauthProvider: UserOAuthSession['user']['provider'] | null = null;
+
     try {
-      let unifiedStorage: UnifiedOAuthStorage | null = null;
       try {
         unifiedStorage =
           (await this.storageManager.get<UnifiedOAuthStorage>(
@@ -3815,7 +3821,7 @@ export class RemoteAccessService extends EventEmitter {
         console.warn('⚠️ [Worker] Failed to load unified OAuth storage:', storageError);
       }
 
-      const activeSession = unifiedStorage
+      activeSession = unifiedStorage
         ? (Object.values(unifiedStorage.userSessions)
             .filter(session => session.session.isActive)
             .sort(
@@ -3827,51 +3833,84 @@ export class RemoteAccessService extends EventEmitter {
           OAuthStorageHelper.getMostRecentSession(unifiedStorage))
         : null;
       const publicApiSession = activeSession?.publicApiSession;
-
-      if (publicApiSession?.sessionId) {
-        headers['Cookie'] = `aglit_session_id=${encodeURIComponent(publicApiSession.sessionId)}`;
-        if (publicApiSession.csrfToken) {
-          headers['X-AGLIT-CSRF'] = publicApiSession.csrfToken;
-        }
-        verboseLog('✅ [Worker] Added public API session cookie authentication');
-      }
+      desktopOAuthSessionId = activeSession?.sessionId ?? null;
+      publicApiSessionId = publicApiSession?.sessionId?.trim() || null;
+      publicApiCsrfToken = publicApiSession?.csrfToken?.trim() || null;
+      oauthProvider = activeSession?.user?.provider ?? null;
 
       // Use instance access token if provided, otherwise try to get persisted token
-      if (!headers['Cookie']) {
-        let accessToken = this.accessToken;
-        if (!accessToken) {
-          accessToken =
-            (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(this.storageManager)) ||
-            undefined;
-        }
-        if (!accessToken) {
-          // Fallback to cookie approach
-          accessToken = this.getAccessTokenFromCookies() || undefined;
-        }
+      bearerAccessToken = this.accessToken;
+      if (!bearerAccessToken) {
+        bearerAccessToken =
+          (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(this.storageManager)) ||
+          undefined;
+      }
+      if (!bearerAccessToken) {
+        // Fallback to cookie approach
+        bearerAccessToken = this.getAccessTokenFromCookies() || undefined;
+      }
 
-        if (accessToken) {
-          headers['Authorization'] = `Bearer ${accessToken}`;
-          verboseLog('✅ [Worker] Added OAuth authorization header');
-        } else {
-          console.warn('⚠️ [Worker] No access token found - request may fail with 401');
-        }
+      if (!publicApiSessionId && bearerAccessToken) {
+        verboseLog('✅ [Worker] Using OAuth authorization header');
+      } else if (publicApiSessionId) {
+        verboseLog('✅ [Worker] Using public API session cookie authentication');
+      } else {
+        console.warn('⚠️ [Worker] No access token found - request may fail with 401');
       }
     } catch (error) {
       console.warn('⚠️ [Worker] Failed to get access token:', error);
     }
 
-    if (!headers['Authorization'] && !headers['Cookie']) {
+    if (!publicApiSessionId && !bearerAccessToken) {
       throw new RegistrationError(
         'Remote access auth not ready (no public API session or access token available)',
         true
       );
     }
 
+    const buildAuthHeaders = (mode: 'cookie' | 'bearer'): Record<string, string> => {
+      const headers = { ...baseHeaders };
+      if (mode === 'cookie' && publicApiSessionId) {
+        headers['Cookie'] = `aglit_session_id=${encodeURIComponent(publicApiSessionId)}`;
+        if (publicApiCsrfToken) {
+          headers['X-AGLIT-CSRF'] = publicApiCsrfToken;
+        }
+      } else if (mode === 'bearer' && bearerAccessToken) {
+        headers['Authorization'] = `Bearer ${bearerAccessToken}`;
+      }
+      return headers;
+    };
+
+    const preferBearerAuth =
+      Boolean(bearerAccessToken) && (oauthProvider === 'google' || !publicApiSessionId);
+    const initialAuthMode: 'cookie' | 'bearer' = preferBearerAuth ? 'bearer' : 'cookie';
+
+    const clearStoredPublicApiSession = async (): Promise<void> => {
+      if (!unifiedStorage || !activeSession || !desktopOAuthSessionId) {
+        return;
+      }
+      const current = unifiedStorage.userSessions[desktopOAuthSessionId];
+      if (!current?.publicApiSession) {
+        return;
+      }
+      const updatedSession: UserOAuthSession = {
+        ...current,
+        publicApiSession: undefined,
+      };
+      const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
+      await this.storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
+      unifiedStorage = updatedStorage;
+      activeSession = updatedSession;
+      publicApiSessionId = null;
+      publicApiCsrfToken = null;
+      verboseLog('🧹 [Worker] Cleared stale public API session after 401');
+    };
+
     let response: Response;
     try {
       response = await fetch(url, {
         method,
-        headers,
+        headers: buildAuthHeaders(initialAuthMode),
         body: JSON.stringify(payload),
         // Prevent deployments or network blips from hanging the worker indefinitely
         signal: AbortSignal.timeout(15000),
@@ -3884,6 +3923,22 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     verboseLog(`🔗 [Worker] Response status: ${response.status} ${response.statusText}`);
+
+    if (response.status === 401 && initialAuthMode === 'cookie' && publicApiSessionId) {
+      await clearStoredPublicApiSession();
+      if (bearerAccessToken) {
+        verboseLog(
+          '🔄 [Worker] Retrying management request with bearer auth after stale session 401'
+        );
+        response = await fetch(url, {
+          method,
+          headers: buildAuthHeaders('bearer'),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
+        });
+        verboseLog(`🔗 [Worker] Retry response status: ${response.status} ${response.statusText}`);
+      }
+    }
 
     if (!response.ok) {
       const errorText = await response.text();

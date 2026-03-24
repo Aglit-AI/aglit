@@ -1322,7 +1322,8 @@ export function createRemoteAccessPublicChatRouters(
           }
           if (authMode === 'api_key') {
             const headerApiKey =
-              typeof req.headers['x-api-key'] === 'string' && req.headers['x-api-key'].trim().length > 0
+              typeof req.headers['x-api-key'] === 'string' &&
+              req.headers['x-api-key'].trim().length > 0
                 ? req.headers['x-api-key'].trim()
                 : null;
             if (headerApiKey) {
@@ -1336,7 +1337,11 @@ export function createRemoteAccessPublicChatRouters(
                   cryptoEnabled: true,
                   aglitAccess: validation.aglitAccess ?? null,
                 });
-                RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
+                RemoteAccessChatPageService.setPublicChatSessionCookie(
+                  res,
+                  created.sessionId,
+                  host
+                );
                 const payload = await maybeAttachRequestedSessionOwnerToken(
                   {
                     authenticated: true,
@@ -1883,8 +1888,7 @@ export function createRemoteAccessPublicChatRouters(
           console.error('❌ [PublicChat] Failed to proxy home personalization:', error);
           res.status(500).json({
             success: false,
-            error:
-              error instanceof Error ? error.message : 'Failed to fetch home personalization',
+            error: error instanceof Error ? error.message : 'Failed to fetch home personalization',
           });
         }
       }
@@ -2564,6 +2568,72 @@ export function createRemoteAccessPublicChatRouters(
         const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
         console.log(`🔄 [PublicChat] Proxying tool execution via IPC: ${targetPath}`);
         const requestBody = withRemoteTaskRunFocusSuppressed(req.body);
+        const paramsRecord =
+          requestBody && typeof requestBody === 'object'
+            ? asRecord((requestBody as Record<string, unknown>).params)
+            : null;
+        const existingArgs = asRecord(paramsRecord?.arguments);
+        const expectedReferenceId = extractExpectedAglitReferenceId(req, requestBody);
+        const requestedReferenceId =
+          getTrimmedQueryParam(req, 'workspaceId') ||
+          (typeof existingArgs?.workspaceId === 'string' &&
+          existingArgs.workspaceId.trim().length > 0
+            ? existingArgs.workspaceId.trim()
+            : undefined);
+        let scopedReferenceId = requestedReferenceId;
+
+        if (authResult.authMode === 'api_key') {
+          const validatedAglitAccess = authResult.aglitAccess ?? null;
+          const validatedReferenceId =
+            typeof validatedAglitAccess?.workspaceId === 'string' &&
+            validatedAglitAccess.workspaceId.trim().length > 0
+              ? validatedAglitAccess.workspaceId.trim()
+              : null;
+          const allowedReferenceId = validatedReferenceId ?? expectedReferenceId ?? null;
+
+          if (
+            requestedReferenceId &&
+            allowedReferenceId &&
+            requestedReferenceId !== allowedReferenceId
+          ) {
+            return res.status(403).json({
+              success: false,
+              error: 'reference_scope_mismatch',
+              message: 'Requested reference does not match API key scope',
+            });
+          }
+
+          scopedReferenceId = requestedReferenceId ?? allowedReferenceId ?? undefined;
+        } else {
+          if (requestedReferenceId && !expectedReferenceId) {
+            return res.status(403).json({
+              success: false,
+              error: 'reference_scope_required',
+              message:
+                'Email-authenticated sessions cannot execute tools against arbitrary workspaces.',
+            });
+          }
+          if (
+            requestedReferenceId &&
+            expectedReferenceId &&
+            requestedReferenceId !== expectedReferenceId
+          ) {
+            return res.status(403).json({
+              success: false,
+              error: 'reference_scope_mismatch',
+              message: 'Requested reference does not match this shared workspace link.',
+            });
+          }
+
+          scopedReferenceId = requestedReferenceId ?? expectedReferenceId;
+        }
+
+        if (paramsRecord && scopedReferenceId) {
+          paramsRecord.arguments = {
+            ...(existingArgs ?? {}),
+            workspaceId: scopedReferenceId,
+          };
+        }
 
         const result = await BaseRouter.handleApiRequest(
           {
@@ -2626,14 +2696,11 @@ export function createRemoteAccessPublicChatRouters(
           ? getRemoteAccessService().getPublicChatSessionCrypto(agentId, cookieSessionId)
           : null;
 
-      const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(
-        agentId
-      )}`;
+      const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(agentId)}`;
 
       console.log(`🔄 [PublicChat] Proxying provider stream to: ${targetUrl}`);
       const acceptHeaderRaw = req.headers.accept;
-      const acceptHeader =
-        typeof acceptHeaderRaw === 'string' ? acceptHeaderRaw : '';
+      const acceptHeader = typeof acceptHeaderRaw === 'string' ? acceptHeaderRaw : '';
       const wantsSse = acceptHeader.toLowerCase().includes('text/event-stream');
 
       try {

@@ -282,13 +282,19 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       },
     } satisfies Parameters<typeof express.static>[1];
 
-    ['/remote-access/public/assets', '/remote-access/user/assets'].forEach(mountPoint => {
+    [
+      '/remote-access/public/assets',
+      '/remote-access/user/assets',
+      '/remote-access/workspace/assets',
+    ].forEach(mountPoint => {
       app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
     });
   }
 
   const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
     createRemoteAccessPublicChatRouters();
+  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceChatApiRouter } =
+    createRemoteAccessPublicChatRouters({ scope: 'workspace' });
   const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
     createRemoteAccessUserChatRouters();
 
@@ -320,6 +326,29 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.use('/remote-access/public', publicChatStaticRouter);
   app.get('/chats', remoteChatSecurity, servePublicChatPage);
 
+  const redirectWorkspaceScopedUserAlias = (req: any, res: any, next: NextFunction) => {
+    const rawUrl = req.originalUrl || req.url || '';
+    try {
+      const parsed = new URL(rawUrl, 'http://localhost');
+      const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || '';
+      const explicitAgentId = parsed.searchParams.get('agentId')?.trim() || '';
+      if (!workspaceId || explicitAgentId) {
+        return next();
+      }
+      return res.redirect(
+        307,
+        rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/remote-access/workspace')
+      );
+    } catch {
+      return next();
+    }
+  };
+
+  app.use('/remote-access/workspace/api', workspaceChatApiRouter);
+  app.use('/remote-access/workspace', workspaceChatStaticRouter);
+
+  app.get('/remote-access/user', redirectWorkspaceScopedUserAlias);
+  app.use('/remote-access/user', redirectWorkspaceScopedUserAlias);
   app.use('/remote-access/user/api', userChatApiRouter);
   app.use('/remote-access/user', userChatStaticRouter);
 

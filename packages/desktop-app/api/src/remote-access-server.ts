@@ -1091,6 +1091,57 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   app.use(createRemoteAccessWebhookRouter());
 
+  const redirectWorkspaceScopedUserAlias: RequestHandler = (req, res, next) => {
+    const rawUrl = req.originalUrl || req.url || '';
+    let requestedReferenceId = extractExpectedAglitReferenceId(req);
+    let explicitAgentId: string | null = null;
+
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl, 'http://localhost');
+        if (!requestedReferenceId) {
+          const workspaceId = parsed.searchParams.get('workspaceId');
+          requestedReferenceId =
+            typeof workspaceId === 'string' && workspaceId.trim().length > 0
+              ? workspaceId.trim()
+              : undefined;
+        }
+        const agentId = parsed.searchParams.get('agentId');
+        explicitAgentId =
+          typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+      } catch {
+        // Fall back to Express-parsed query values below.
+      }
+    }
+
+    if (!requestedReferenceId) {
+      return next();
+    }
+
+    if (!explicitAgentId) {
+      const rawAgentId = Array.isArray(req.query?.agentId)
+        ? req.query?.agentId[0]
+        : req.query?.agentId;
+      explicitAgentId =
+        typeof rawAgentId === 'string' && rawAgentId.trim().length > 0 ? rawAgentId.trim() : null;
+    }
+    if (explicitAgentId) {
+      return next();
+    }
+
+    const workspaceUrl = rawUrl.replace(
+      /^\/remote-access\/user(?=\/|$)/,
+      '/remote-access/workspace'
+    );
+    if (workspaceUrl === rawUrl) {
+      return next();
+    }
+
+    return res.redirect(307, workspaceUrl);
+  };
+  app.get('/remote-access/user', redirectWorkspaceScopedUserAlias);
+  app.use('/remote-access/user', redirectWorkspaceScopedUserAlias);
+
   // /chats route for public chat pages (used by local tunnel provider and cloudflare)
   const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
