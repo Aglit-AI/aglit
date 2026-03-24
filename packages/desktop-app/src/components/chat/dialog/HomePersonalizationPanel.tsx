@@ -35,6 +35,7 @@ interface HomePersonalizationPanelProps {
   personalizationRunning?: boolean;
   onPersonalizationChange?: (personalization: HomePersonalization | null) => void;
   personalization?: HomePersonalization | null;
+  renderBackgroundMedia?: boolean;
 }
 
 const BACKGROUND_ROTATE_INTERVAL_MS = 22000;
@@ -172,6 +173,7 @@ export function HomePersonalizationPanel({
   sessionId,
   onPersonalizationChange,
   personalization,
+  renderBackgroundMedia = true,
 }: HomePersonalizationPanelProps) {
   const { coolingActive } = useRendererCoolingMode(45_000);
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
@@ -722,7 +724,7 @@ export function HomePersonalizationPanel({
     };
   }, [activeTrackIndex, isAudioReady, logMusicPlaybackDebug, musicTracks]);
 
-  if (!currentBackgroundLayer && !activeTrack) {
+  if ((!renderBackgroundMedia || !currentBackgroundLayer) && !activeTrack) {
     return null;
   }
 
@@ -735,6 +737,7 @@ export function HomePersonalizationPanel({
   const primaryBackgroundSource =
     visibleBackgroundLayer?.sources[0] ?? detailsBackgroundLayer?.sources[0] ?? null;
   const hasCaption = Boolean(captionPrompt || primaryBackgroundSource);
+  const showBackgroundCaption = renderBackgroundMedia && hasCaption;
   const hasBackgroundDetails = Boolean(
     detailsBackgroundLayer?.prompt ||
     detailsBackgroundLayer?.originalPhotoAssetUrl ||
@@ -922,77 +925,79 @@ export function HomePersonalizationPanel({
 
   return (
     <Fragment>
-      <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        {previousBackgroundLayer ? (
-          <div
-            className="pointer-events-none absolute inset-0 ease-out"
-            style={{
-              opacity: currentBackgroundVisible ? 0 : 1,
-              transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
-              transform: currentBackgroundVisible ? 'scale(1.012)' : 'scale(1)',
-              transitionProperty: 'opacity, transform',
-            }}
-          >
-            {previousBackgroundLayer.mediaType === 'video' && !coolingActive ? (
-              <SecureVideo
-                src={previousBackgroundLayer.assetUrl}
-                className="h-full w-full object-cover opacity-38"
-                muted
-                autoPlay
-                loop
-                playsInline
-                preload="metadata"
-                onError={() => markBackgroundBroken(previousBackgroundLayer)}
-              />
-            ) : resolveBackgroundFallbackImage(previousBackgroundLayer) ? (
-              <SecureImage
-                src={resolveBackgroundFallbackImage(previousBackgroundLayer)!}
-                className="h-full w-full object-cover opacity-34"
-                alt=""
-                onError={() => markBackgroundBroken(previousBackgroundLayer)}
-              />
-            ) : (
-              <div className="h-full w-full bg-slate-950/70" />
-            )}
-          </div>
-        ) : null}
-        {currentBackgroundLayer ? (
-          <div
-            className="pointer-events-none absolute inset-0 ease-out"
-            style={{
-              opacity: currentBackgroundVisible ? 1 : 0,
-              transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
-              transform: currentBackgroundVisible ? 'scale(1)' : 'scale(1.015)',
-              transitionProperty: 'opacity, transform',
-            }}
-          >
-            {currentBackgroundLayer.mediaType === 'video' && !coolingActive ? (
-              <SecureVideo
-                src={currentBackgroundLayer.assetUrl}
-                className="h-full w-full object-cover opacity-48"
-                muted
-                autoPlay
-                loop
-                playsInline
-                preload="metadata"
-                onError={() => markBackgroundBroken(currentBackgroundLayer)}
-              />
-            ) : resolveBackgroundFallbackImage(currentBackgroundLayer) ? (
-              <SecureImage
-                src={resolveBackgroundFallbackImage(currentBackgroundLayer)!}
-                className="h-full w-full object-cover opacity-42"
-                alt=""
-                onError={() => markBackgroundBroken(currentBackgroundLayer)}
-              />
-            ) : (
-              <div className="h-full w-full bg-slate-950/78" />
-            )}
-          </div>
-        ) : null}
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.1),transparent_34%),linear-gradient(180deg,rgba(15,23,42,0.08),rgba(15,23,42,0.56))]" />
-      </div>
+      {renderBackgroundMedia ? (
+        <div className="fixed inset-0 overflow-hidden pointer-events-none">
+          {previousBackgroundLayer ? (
+            <div
+              className="pointer-events-none absolute inset-0 ease-out"
+              style={{
+                opacity: currentBackgroundVisible ? 0 : 1,
+                transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+                transform: currentBackgroundVisible ? 'scale(1.012)' : 'scale(1)',
+                transitionProperty: 'opacity, transform',
+              }}
+            >
+              {previousBackgroundLayer.mediaType === 'video' && !coolingActive ? (
+                <SecureVideo
+                  src={previousBackgroundLayer.assetUrl}
+                  className="h-full w-full object-cover opacity-38"
+                  muted
+                  autoPlay
+                  loop
+                  playsInline
+                  preload="metadata"
+                  onError={() => markBackgroundBroken(previousBackgroundLayer)}
+                />
+              ) : resolveBackgroundFallbackImage(previousBackgroundLayer) ? (
+                <SecureImage
+                  src={resolveBackgroundFallbackImage(previousBackgroundLayer)!}
+                  className="h-full w-full object-cover opacity-34"
+                  alt=""
+                  onError={() => markBackgroundBroken(previousBackgroundLayer)}
+                />
+              ) : (
+                <div className="h-full w-full bg-slate-950/70" />
+              )}
+            </div>
+          ) : null}
+          {currentBackgroundLayer ? (
+            <div
+              className="pointer-events-none absolute inset-0 ease-out"
+              style={{
+                opacity: currentBackgroundVisible ? 1 : 0,
+                transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+                transform: currentBackgroundVisible ? 'scale(1)' : 'scale(1.015)',
+                transitionProperty: 'opacity, transform',
+              }}
+            >
+              {currentBackgroundLayer.mediaType === 'video' && !coolingActive ? (
+                <SecureVideo
+                  src={currentBackgroundLayer.assetUrl}
+                  className="h-full w-full object-cover opacity-48"
+                  muted
+                  autoPlay
+                  loop
+                  playsInline
+                  preload="metadata"
+                  onError={() => markBackgroundBroken(currentBackgroundLayer)}
+                />
+              ) : resolveBackgroundFallbackImage(currentBackgroundLayer) ? (
+                <SecureImage
+                  src={resolveBackgroundFallbackImage(currentBackgroundLayer)!}
+                  className="h-full w-full object-cover opacity-42"
+                  alt=""
+                  onError={() => markBackgroundBroken(currentBackgroundLayer)}
+                />
+              ) : (
+                <div className="h-full w-full bg-slate-950/78" />
+              )}
+            </div>
+          ) : null}
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.1),transparent_34%),linear-gradient(180deg,rgba(15,23,42,0.08),rgba(15,23,42,0.56))]" />
+        </div>
+      ) : null}
       <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
-        {hasCaption ? (
+        {showBackgroundCaption ? (
           <div className="pointer-events-auto absolute bottom-5 left-5 z-30 w-[min(38rem,calc(100vw-2.75rem))] pr-4 sm:bottom-6 sm:left-6">
             <div ref={backgroundDetailsBoundaryRef} className="relative max-w-full">
               {hasBackgroundDetails && isBackgroundDetailsOpen ? (

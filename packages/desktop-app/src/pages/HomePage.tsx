@@ -1353,6 +1353,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         agentId={personalizationAgentId}
         onPersonalizationChange={setHomePersonalization}
         personalization={homePersonalization}
+        renderBackgroundMedia={false}
       />
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
