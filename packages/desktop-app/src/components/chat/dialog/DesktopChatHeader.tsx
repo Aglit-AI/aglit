@@ -413,7 +413,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               aria-label={t('chatHeader.openTerminal')}
               style={noDrag}
             >
-              <Terminal className="h-3.5 w-3.5" />
+              <Terminal className="h-3.5 w-3.5 text-white" />
             </button>
           ) : null}
           {showComputerButton ? (
@@ -431,7 +431,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               aria-label={t('chatHeader.openComputer')}
               style={noDrag}
             >
-              <Monitor className="h-3.5 w-3.5" />
+              <Monitor className="h-3.5 w-3.5 text-white" />
             </button>
           ) : null}
           {isWindowed && typeof onCloseWindow === 'function' ? (
