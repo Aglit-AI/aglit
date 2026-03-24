@@ -753,6 +753,22 @@ export class ChatHistoryService {
       const requestedMatch = metadataGroup.find(
         metadata => metadata.agentId === normalizedRequestedAgentId
       );
+      if (requestedMatch && normalizedRequestedAgentId !== ROOT_AGENT_ID) {
+        return requestedMatch;
+      }
+    }
+
+    const sortedNonRoot = metadataGroup
+      .filter(metadata => metadata.agentId !== ROOT_AGENT_ID)
+      .sort((left, right) => right.lastActivity.getTime() - left.lastActivity.getTime());
+    if (sortedNonRoot.length > 0) {
+      return sortedNonRoot[0]!;
+    }
+
+    if (normalizedRequestedAgentId) {
+      const requestedMatch = metadataGroup.find(
+        metadata => metadata.agentId === normalizedRequestedAgentId
+      );
       if (requestedMatch) {
         return requestedMatch;
       }
@@ -1017,7 +1033,14 @@ export class ChatHistoryService {
       return conversations[0] ?? null;
     }
 
+    const sortedNonRootConversations = conversations
+      .filter(conversation => conversation.agentId && conversation.agentId !== ROOT_AGENT_ID)
+      .sort((left, right) => right.lastActivity.getTime() - left.lastActivity.getTime());
     const primaryConversation =
+      (requestedAgentId !== ROOT_AGENT_ID
+        ? conversations.find(conversation => conversation.agentId === requestedAgentId)
+        : null) ??
+      sortedNonRootConversations[0] ??
       conversations.find(conversation => conversation.agentId === requestedAgentId) ??
       conversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       conversations[0];

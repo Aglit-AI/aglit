@@ -329,6 +329,82 @@ describe('ChatHistoryService', () => {
     expect(conversation!.sessionContext?.totalToolCalls).toBe(2);
   });
 
+  it('keeps the delegated agent as primary when a shared session is requested through root-agent', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const delegatedAgentId = 'gizmo-agent';
+    const sessionId = 'session-root-should-not-steal-primary';
+    const delegatedSessionPath = path.join(
+      tmpRoot,
+      'agents',
+      delegatedAgentId,
+      'sessions',
+      sessionId
+    );
+    const rootSessionPath = path.join(tmpRoot, 'agents', 'root-agent', 'sessions', sessionId);
+
+    fs.mkdirSync(delegatedSessionPath, { recursive: true });
+    fs.mkdirSync(rootSessionPath, { recursive: true });
+
+    fs.writeFileSync(delegatedSessionPath + '/agents.md', '- **Agent Name**: Gizmo\n', 'utf-8');
+    fs.writeFileSync(rootSessionPath + '/agents.md', '- **Agent Name**: Lucas\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(delegatedSessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(rootSessionPath, 'session-config.json'),
+      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(delegatedSessionPath);
+    ensureSessionTimeline(rootSessionPath);
+
+    appendSessionTimelineEntry(delegatedSessionPath, {
+      role: 'user',
+      content: 'Debug the remote workspace approvals.',
+      timestamp: '2026-03-24T21:31:38.753Z',
+    });
+    appendSessionTimelineEntry(delegatedSessionPath, {
+      role: 'tool',
+      tool_name: 'p1_file',
+      tool_use_id: 'delegated-search',
+      content: 'PENDING_EXECUTION',
+      arguments: { action: 'search_content', pattern: 'remote-access/public' },
+      is_error: false,
+      timestamp: '2026-03-24T21:37:42.024Z',
+      metadata: { provider: 'mcp', isExecuting: true },
+    });
+    appendSessionTimelineEntry(rootSessionPath, {
+      role: 'user',
+      content: 'continue',
+      timestamp: '2026-03-24T21:41:32.656Z',
+    });
+    appendSessionTimelineEntry(rootSessionPath, {
+      role: 'assistant',
+      content: 'Hello Allen! How can I help you today?',
+      timestamp: '2026-03-24T21:42:27.377Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, 'root-agent');
+
+    expect(conversation).not.toBeNull();
+    expect(conversation!.agentId).toBe(delegatedAgentId);
+    expect(conversation!.agentName).toBe('Gizmo');
+    expect(conversation!.messages.map(message => message.content)).toEqual([
+      'Debug the remote workspace approvals.',
+      'continue',
+      'Hello Allen! How can I help you today?',
+    ]);
+    expect(conversation!.sessionContext?.participantAgentIds).toEqual(
+      expect.arrayContaining([delegatedAgentId, 'root-agent'])
+    );
+  });
+
   it('merges recent summaries across all agents involved in the session', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'delegated-agent';
