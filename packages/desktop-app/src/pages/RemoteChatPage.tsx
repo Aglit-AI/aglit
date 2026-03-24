@@ -1458,9 +1458,6 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     } else if ((window as any).__CHAT_MODE__ === 'public' && resolvedMode === 'user') {
       (window as any).__CHAT_MODE__ = 'user';
     }
-    return () => {
-      delete (window as any).__CHAT_MODE__;
-    };
   }, []);
 
   useEffect(() => {
@@ -1604,12 +1601,19 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     window.history.replaceState(null, '', nextUrl);
   }, [chatModeParam]);
 
+  const resolvedChatMode = useMemo<'user' | 'public'>(() => resolveChatMode(), []);
+
   const remoteChatApiBasePath = useMemo(() => {
-    const isPublicChatMode =
-      typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
-    const defaultApiBase = isPublicChatMode
-      ? REMOTE_ACCESS_PREFIXES.public
-      : REMOTE_ACCESS_PREFIXES.user;
+    const isPublicChatMode = resolvedChatMode === 'public';
+    const defaultApiBase = (() => {
+      if (typeof window !== 'undefined') {
+        const scope = (window as any).__REMOTE_CHAT_SCOPE__;
+        if (scope === 'workspace' || window.location?.pathname?.includes('/remote-access/workspace')) {
+          return REMOTE_ACCESS_PREFIXES.workspace;
+        }
+      }
+      return isPublicChatMode ? REMOTE_ACCESS_PREFIXES.public : REMOTE_ACCESS_PREFIXES.user;
+    })();
     if (typeof window === 'undefined') {
       return defaultApiBase;
     }
@@ -1618,12 +1622,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       return injected.replace(/\/$/, '');
     }
     return defaultApiBase;
-  }, []);
+  }, [resolvedChatMode]);
 
-  const isPublicChat = useMemo(
-    () => typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public',
-    []
-  );
+  const isPublicChat = resolvedChatMode === 'public';
   const cacheScope = useMemo<'user' | 'public'>(
     () => (isPublicChat ? 'public' : 'user'),
     [isPublicChat]
@@ -3941,20 +3942,23 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     const preloadConversation = async () => {
       try {
         const chatApi = getChatAPI();
-        const result = await chatApi.getChat(sessionIdParam, agentId, {
-          includeMessages: true,
-          includeToolExecutions: true,
-          includeFullToolData: true,
-          messageLimit: 80,
-          messageOffset: 0,
-          toolExecutionLimit: 80,
-          toolExecutionOffset: 0,
-        });
+        const loadConversation = async (): Promise<SessionConversation | null> => {
+          const result = await chatApi.getChat(sessionIdParam, agentId, {
+            includeMessages: true,
+            includeToolExecutions: true,
+            includeFullToolData: true,
+            messageLimit: 80,
+            messageOffset: 0,
+            toolExecutionLimit: 80,
+            toolExecutionOffset: 0,
+          });
+          return ((result as any)?.conversation as SessionConversation | undefined) ?? null;
+        };
+
+        const conversation = await loadConversation();
         if (cancelled) {
           return;
         }
-        const conversation =
-          ((result as any)?.conversation as SessionConversation | undefined) ?? null;
         if (conversation) {
           setInitialSessionSnapshot(conversation);
         } else {

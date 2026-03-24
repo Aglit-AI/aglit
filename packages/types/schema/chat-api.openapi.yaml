@@ -668,44 +668,6 @@ paths:
                     type: boolean
 
   # ---------------------------------------------------------------------------
-  # Messaging
-  # ---------------------------------------------------------------------------
-  /agents/{agentId}/send:
-    post:
-      operationId: sendMessage
-      summary: Send a message to the chat
-      tags: [Messaging]
-      parameters:
-        - name: agentId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/AgentId'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                message:
-                  type: string
-                sessionId:
-                  $ref: '#/components/schemas/SessionId'
-              required: [message]
-      responses:
-        '200':
-          description: Message sent
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  sessionId:
-                    $ref: '#/components/schemas/SessionId'
-
-  # ---------------------------------------------------------------------------
   # Streaming (SSE)
   # ---------------------------------------------------------------------------
   /chats/{sessionId}/events/stream:

@@ -738,8 +738,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
     return window.location.pathname.includes('/remote-access/');
   }, []);
-  const [remoteAuthApiKeyFilterInput, setRemoteAuthApiKeyFilterInput] = React.useState('');
-  const [remoteAuthUserEmailFilterInput, setRemoteAuthUserEmailFilterInput] = React.useState('');
+  const [remoteAuthApiKeyFilterInput] = React.useState('');
+  const [remoteAuthUserEmailFilterInput] = React.useState('');
   const remoteAuthApiKeyFilter = React.useMemo(() => {
     const trimmed = remoteAuthApiKeyFilterInput.trim();
     return trimmed.length > 0 ? trimmed : undefined;
@@ -1700,24 +1700,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           )}
         </div>
-        {isRemoteWorkspaceContext ? (
-          <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            <input
-              type="text"
-              value={remoteAuthApiKeyFilterInput}
-              onChange={event => setRemoteAuthApiKeyFilterInput(event.target.value)}
-              placeholder="Filter by API key"
-              className="h-8 w-full rounded-lg border border-slate-700/50 bg-slate-800/50 px-2.5 text-xs text-slate-200 placeholder-slate-500 transition-colors focus:outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-600/50"
-            />
-            <input
-              type="text"
-              value={remoteAuthUserEmailFilterInput}
-              onChange={event => setRemoteAuthUserEmailFilterInput(event.target.value)}
-              placeholder="Filter by user email"
-              className="h-8 w-full rounded-lg border border-slate-700/50 bg-slate-800/50 px-2.5 text-xs text-slate-200 placeholder-slate-500 transition-colors focus:outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-600/50"
-            />
-          </div>
-        ) : null}
       </div>
 
       {/* Search Results */}

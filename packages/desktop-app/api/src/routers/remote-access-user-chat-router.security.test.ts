@@ -190,8 +190,8 @@ describe('requireTwoFactorSession (security)', () => {
   it('requires E2E encrypted payloads for non-safe methods', async () => {
     const { res, next } = await invoke(requireTwoFactorSession, {
       method: 'POST',
-      path: '/chats/send',
-      originalUrl: '/chats/send',
+      path: '/chats/stream',
+      originalUrl: '/chats/stream',
       remoteUser: { email: 'user@example.com' },
       body: { not: 'encrypted' },
       get: (name: string) => {

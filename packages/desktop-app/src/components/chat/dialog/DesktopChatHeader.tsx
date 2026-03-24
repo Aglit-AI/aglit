@@ -187,8 +187,13 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     ? 'pt-[max(env(safe-area-inset-top),0.75rem)] pl-[max(env(safe-area-inset-left),1.25rem)] pr-[max(env(safe-area-inset-right),1.25rem)]'
     : '';
   const headerBackgroundClass = 'bg-slate-900/70';
-  const dragStyle = isWindowed ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined;
-  const noDrag = isWindowed ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined;
+  const shouldEnableDrag = !isPublicChat;
+  const dragStyle = shouldEnableDrag
+    ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
+    : undefined;
+  const noDrag = shouldEnableDrag
+    ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
+    : undefined;
   const showComputerButton = Boolean(onOpenComputer);
   const showAgentMenu =
     typeof onToggleStickyChatWindow === 'function' ||
@@ -300,6 +305,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     onClick={onAgentClick}
                     className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} truncate`}
                     title={resolvedMetadataTooltip ?? agentDisplayName}
+                    style={dragStyle}
                   >
                     {agentDisplayName}
                   </button>
@@ -307,6 +313,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                   <span
                     className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} truncate`}
                     title={resolvedMetadataTooltip ?? agentDisplayName}
+                    style={dragStyle}
                   >
                     {agentDisplayName}
                   </span>

@@ -81,7 +81,12 @@ function getChatRoutePattern(
     return def.userPath ? def.expressPath : null;
   }
   if (context === 'public-remote') {
-    // Check if available for public context
+    if (isWorkspaceScopedPublicRemote()) {
+      // Workspace-scoped remote chat runs on API key auth, but can access
+      // workspace/user chat endpoints in addition to pure public endpoints.
+      return def.workspacePath || def.publicPath || def.userPath ? def.expressPath : null;
+    }
+    // Check if available for pure public context
     return def.publicPath ? def.expressPath : null;
   }
   return null;
@@ -317,6 +322,17 @@ const detectContext = (): ChatContext => {
     return 'user-remote';
   }
 
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  // In Electron, prefer desktop context unless we're explicitly on a remote-access route.
+  // This prevents leaked remote globals from forcing desktop pages into remote mode.
+  if (
+    (window as any).electronAPI &&
+    typeof (window as any).electronAPI === 'object' &&
+    !pathname.startsWith('/remote-access/')
+  ) {
+    return 'desktop';
+  }
+
   const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
   if (remoteScope === 'workspace' || remoteScope === 'public') {
     return 'public-remote';
@@ -341,7 +357,6 @@ const detectContext = (): ChatContext => {
     return 'user-remote';
   }
 
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
     return 'public-remote';
   }
@@ -410,7 +425,11 @@ const prefixPathForContext = (context: ChatContext, path: string): string => {
 
   // Add appropriate prefix based on context
   const prefix =
-    context === 'public-remote' ? REMOTE_ACCESS_PREFIXES.public : REMOTE_ACCESS_PREFIXES.user;
+    context === 'public-remote'
+      ? isWorkspaceScopedPublicRemote()
+        ? REMOTE_ACCESS_PREFIXES.workspace
+        : REMOTE_ACCESS_PREFIXES.public
+      : REMOTE_ACCESS_PREFIXES.user;
 
   return `${prefix}${normalizedPath}`;
 };
@@ -562,7 +581,9 @@ const clearPublicAuthStateForRecovery = async (
   }
 };
 
-const refreshPublicAuthSession = async (): Promise<boolean> => {
+const refreshPublicAuthSession = async (
+  requestedOwnerSessionId?: string | null
+): Promise<boolean> => {
   if (typeof window === 'undefined') {
     return false;
   }
@@ -572,7 +593,26 @@ const refreshPublicAuthSession = async (): Promise<boolean> => {
     return false;
   }
 
-  const authUrl = buildUrlForContext('public-remote', '/chats/auth');
+  const authUrlBase = buildUrlForContext('public-remote', '/chats/auth');
+  const requestedSessionId =
+    typeof requestedOwnerSessionId === 'string' && requestedOwnerSessionId.trim().length > 0
+      ? requestedOwnerSessionId.trim()
+      : null;
+  const authUrl = (() => {
+    if (!requestedSessionId) {
+      return authUrlBase;
+    }
+    try {
+      const parsed = new URL(authUrlBase, window.location.origin);
+      if (!parsed.searchParams.has('sessionId')) {
+        parsed.searchParams.set('sessionId', requestedSessionId);
+      }
+      return parsed.toString();
+    } catch {
+      const separator = authUrlBase.includes('?') ? '&' : '?';
+      return `${authUrlBase}${separator}sessionId=${encodeURIComponent(requestedSessionId)}`;
+    }
+  })();
   const authHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-api-key': apiKey,
@@ -636,7 +676,104 @@ const attemptPublicAuthRecovery = async (
   sessionId: string | null
 ): Promise<boolean> => {
   await clearPublicAuthStateForRecovery(authSessionId, sessionId);
-  return refreshPublicAuthSession();
+  return refreshPublicAuthSession(sessionId);
+};
+
+const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<boolean> => {
+  const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!normalizedSessionId) {
+    return false;
+  }
+  if (getPublicChatSessionOwnerToken(normalizedSessionId)) {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const requestOwnerToken = async (): Promise<boolean> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...getRemoteUserAuthHeaders(),
+    };
+    const apiKey = getPublicChatApiKey();
+    if (apiKey) {
+      headers['x-api-key'] = apiKey;
+    }
+
+    const authUrlBase = buildUrlForContext('public-remote', '/chats/auth');
+    const authUrl = (() => {
+      try {
+        const parsed = new URL(authUrlBase, window.location.origin);
+        if (!parsed.searchParams.has('sessionId')) {
+          parsed.searchParams.set('sessionId', normalizedSessionId);
+        }
+        return parsed.toString();
+      } catch {
+        const separator = authUrlBase.includes('?') ? '&' : '?';
+        return `${authUrlBase}${separator}sessionId=${encodeURIComponent(normalizedSessionId)}`;
+      }
+    })();
+
+    let response: Response;
+    try {
+      response = await fetch(authUrl, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      return false;
+    }
+    if (!response.ok) {
+      return false;
+    }
+
+    let payload: any = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    const authSessionId =
+      payload && typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
+        ? payload.sessionId.trim()
+        : null;
+    if (authSessionId) {
+      setPublicChatAuthSessionId(authSessionId);
+      if (payload?.cryptoEnabled === true && apiKey) {
+        try {
+          await storeApiKey(authSessionId, apiKey);
+        } catch (error) {
+          console.warn('[ChatAPI] Failed to store public chat API key during owner token fetch:', error);
+        }
+      }
+    }
+    if (
+      payload &&
+      typeof payload.sessionOwnerSessionId === 'string' &&
+      payload.sessionOwnerSessionId.trim().length > 0 &&
+      typeof payload.sessionOwnerToken === 'string' &&
+      payload.sessionOwnerToken.trim().length > 0
+    ) {
+      setPublicChatSessionOwnerToken(
+        payload.sessionOwnerSessionId.trim(),
+        payload.sessionOwnerToken.trim()
+      );
+    }
+
+    return Boolean(getPublicChatSessionOwnerToken(normalizedSessionId));
+  };
+
+  if (await requestOwnerToken()) {
+    return true;
+  }
+  const refreshed = await refreshPublicAuthSession();
+  if (!refreshed) {
+    return false;
+  }
+  return requestOwnerToken();
 };
 
 const buildHeaders = async (
@@ -737,7 +874,7 @@ const makeRequest = async <T>(
   path: string,
   body?: any,
   options?: { sessionId?: string },
-  retryState?: { publicAuthRecoveryAttempted?: boolean }
+  retryState?: { publicAuthRecoveryAttempted?: boolean; publicOwnerRecoveryAttempted?: boolean }
 ): Promise<T> => {
   // In desktop context, use IPC if available
   if (context === 'desktop' && typeof window !== 'undefined') {
@@ -758,8 +895,18 @@ const makeRequest = async <T>(
 
   const publicAuthSessionId = context === 'public-remote' ? getPublicChatAuthSessionId() : null;
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
+  const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;
   const requestSessionId = options?.sessionId?.trim() || extractSessionIdFromPath(path);
   const shouldEncryptRemote = context === 'user-remote';
+
+  if (
+    context === 'public-remote' &&
+    requestSessionId &&
+    !isPublicAuthPath(path) &&
+    !getPublicChatSessionOwnerToken(requestSessionId)
+  ) {
+    await ensurePublicSessionOwnerToken(requestSessionId);
+  }
 
   let payload: any = body;
   if (payload === null || payload === undefined) {
@@ -883,6 +1030,22 @@ const makeRequest = async <T>(
       if (recovered) {
         return makeRequest<T>(context, method, path, body, options, {
           publicAuthRecoveryAttempted: true,
+          publicOwnerRecoveryAttempted,
+        });
+      }
+    }
+
+    if (
+      context === 'public-remote' &&
+      !publicOwnerRecoveryAttempted &&
+      requestSessionId &&
+      (reason === 'session_owner_required' || reason === 'session_owner_invalid')
+    ) {
+      const recovered = await ensurePublicSessionOwnerToken(requestSessionId);
+      if (recovered) {
+        return makeRequest<T>(context, method, path, body, options, {
+          publicAuthRecoveryAttempted,
+          publicOwnerRecoveryAttempted: true,
         });
       }
     }
@@ -1686,7 +1849,11 @@ export class ChatAPI {
       if (targetAgentId && targetAgentId.trim().length > 0) {
         this.agentId = targetAgentId.trim();
       }
-      const basePath = this.getRoutePath(ChatApiEndpoint.SEND_MESSAGE_PUBLIC);
+      // Consolidated public/workspace send route.
+      // The public router handles:
+      // - SSE stream mode when Accept: text/event-stream
+      // - JSON ack mode for non-SSE callers (e.g. New Chat composer)
+      const basePath = this.getRoutePath(ChatApiEndpoint.PROVIDER_STREAM_PUBLIC);
       const path = this.appendAgentIdParam(basePath, targetAgentId ?? null);
       const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
         this.context,

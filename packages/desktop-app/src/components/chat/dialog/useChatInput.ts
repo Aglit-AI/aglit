@@ -67,12 +67,16 @@ const hasRecentQueuedUserMessage = (
 };
 
 export const useChatInput = (params: UseChatInputParams) => {
+  const rawParams = (params as any) ?? {};
   const runtime = {
-    ...((params as any)?.config ?? {}),
-    ...((params as any)?.state ?? {}),
-    ...((params as any)?.refs ?? {}),
-    ...((params as any)?.actions ?? {}),
-    ...((params as any)?.helpers ?? {}),
+    // Primary shape: flat params object from ChatDialog.
+    ...rawParams,
+    // Backward-compatible nested shape used by a previous refactor.
+    ...(rawParams.config ?? {}),
+    ...(rawParams.state ?? {}),
+    ...(rawParams.refs ?? {}),
+    ...(rawParams.actions ?? {}),
+    ...(rawParams.helpers ?? {}),
   } as any;
   const {
     resolvedAgent,
@@ -302,6 +306,9 @@ export const useChatInput = (params: UseChatInputParams) => {
           action: 'queue_message' as const,
           session_id: activeSessionId,
           message: trimmed,
+          // If the session is idle, immediately trigger a follow-up invocation instead of
+          // leaving the user message parked in the pending queue.
+          resume_inactive_session: true,
           ...(activeAgentId ? { agent_id: activeAgentId } : {}),
         };
         const result = await p1_chatTools.chat(queuePayload, options.toolReason);
@@ -484,22 +491,39 @@ export const useChatInput = (params: UseChatInputParams) => {
 
       const activeSessionId =
         sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
+      const isPublicRemoteContext = chatAPI.getContext() === 'public-remote';
       const awaitingUserMessage = activeSessionId
         ? awaitingUserMessageRef.current[activeSessionId] ||
           hiddenUntilUserMessageRef.current[activeSessionId]
         : false;
       if (awaitingUserMessage) {
-        if (attachments && attachments.length > 0) {
-          showError('Attachments are not supported while awaiting a prewarmed message.');
+        if (isPublicRemoteContext && activeSessionId) {
+          console.warn(
+            '[ChatDialogController] Clearing stale awaiting-user state for public remote send',
+            {
+              sessionId: activeSessionId,
+            }
+          );
+          awaitingUserMessageRef.current[activeSessionId] = false;
+          hiddenUntilUserMessageRef.current[activeSessionId] = false;
+          updateLocalSessionContext(activeSessionId, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+          });
+          updateAwaitingUserMessageState(activeSessionId);
+        } else {
+          if (attachments && attachments.length > 0) {
+            showError('Attachments are not supported while awaiting a prewarmed message.');
+            return;
+          }
+          await queueMessageToSession(trimmed, {
+            sessionId: activeSessionId,
+            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            toolReason: 'UI: Queue message for awaiting prewarm session',
+            toast: 'Message queued for the prewarmed session.',
+          });
           return;
         }
-        await queueMessageToSession(trimmed, {
-          sessionId: activeSessionId,
-          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
-          toolReason: 'UI: Queue message for awaiting prewarm session',
-          toast: 'Message queued for the prewarmed session.',
-        });
-        return;
       }
 
       const pendingApproval = shouldQueueTextInputForPendingApproval(pendingToolApproval?.status)
@@ -510,22 +534,36 @@ export const useChatInput = (params: UseChatInputParams) => {
           showError('Attachments are not supported while a tool approval is pending.');
           return;
         }
-        console.log('[ChatDialogController] Queueing follow-up while approval is pending', {
-          sessionId: activeSessionId,
-          approvalId: pendingApproval.id,
-          approvalTool:
-            pendingApproval.tool?.presentation?.resolvedToolId ?? pendingApproval.tool?.name,
-          messagePreview: trimmed.slice(0, 120),
-          voiceMode,
-        });
-        await queueMessageToSession(trimmed, {
-          sessionId: activeSessionId,
-          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
-          toolReason: 'UI: Queue follow-up while tool approval pending',
-          toast: 'Message queued until the pending approval is resolved.',
-          noSessionMessage: 'Start a session before sending another message.',
-        });
-        return;
+        if (isPublicRemoteContext && activeSessionId) {
+          console.warn(
+            '[ChatDialogController] Clearing stale pending-approval gate for public remote send',
+            {
+              sessionId: activeSessionId,
+              approvalId: pendingApproval.id,
+            }
+          );
+          markSessionActive(activeSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: false,
+          });
+        } else {
+          console.log('[ChatDialogController] Queueing follow-up while approval is pending', {
+            sessionId: activeSessionId,
+            approvalId: pendingApproval.id,
+            approvalTool:
+              pendingApproval.tool?.presentation?.resolvedToolId ?? pendingApproval.tool?.name,
+            messagePreview: trimmed.slice(0, 120),
+            voiceMode,
+          });
+          await queueMessageToSession(trimmed, {
+            sessionId: activeSessionId,
+            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            toolReason: 'UI: Queue follow-up while tool approval pending',
+            toast: 'Message queued until the pending approval is resolved.',
+            noSessionMessage: 'Start a session before sending another message.',
+          });
+          return;
+        }
       }
 
       const streamingLastActivity =
@@ -565,11 +603,12 @@ export const useChatInput = (params: UseChatInputParams) => {
         isSessionStreaming = false;
       }
       if (isSessionStreaming) {
-        if (isConnectionDegraded) {
+        if (isConnectionDegraded || isPublicRemoteContext) {
           console.warn(
-            '[ChatDialogController] Connection degraded; bypassing queue_message and sending directly',
+            '[ChatDialogController] Bypassing queue_message and sending directly',
             {
               sessionId: activeSessionId,
+              isPublicRemoteContext,
               isStreaming: storeActiveSession?.isStreaming,
               hasPendingApproval: storeActiveSession?.hasPendingApproval,
             }

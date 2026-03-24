@@ -335,7 +335,7 @@ export function createRemoteAccessManagementRouter(
       if (subdomainHash) {
         try {
           const managementServiceUrl = process.env.AGLIT_DOMAIN_URL;
-          const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
+          const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke-chat`;
 
           const response = await fetch(revokeUrl, {
             method: 'POST',

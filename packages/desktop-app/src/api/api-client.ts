@@ -3,6 +3,7 @@ import {
   getPublicChatApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
+  setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
@@ -22,6 +23,7 @@ import {
   getSigningHeaders as getSymmetricSigningHeaders,
   hasCryptoKey,
   isEncryptedPayload as isSymmetricEncryptedPayload,
+  storeApiKey,
 } from '../utils/symmetricCrypto';
 
 // API request interface for the generic call method
@@ -35,6 +37,7 @@ export interface APIRequest<TBody = unknown> {
   isFormData?: boolean; // Flag to indicate FormData body
   skipCache?: boolean; // Skip cache for this request
   sessionOwnerRetryAttempted?: boolean; // Internal: prevent infinite retry loops
+  publicAuthRecoveryAttempted?: boolean; // Internal: prevent infinite retry loops
 }
 
 // Simple in-memory cache for IPC responses (replaces HTTP caching)
@@ -123,6 +126,11 @@ class IpcCache {
  */
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
+  private readonly publicRemoteAuthRecoveryReasons = new Set([
+    'signing_key_missing',
+    'signature_required',
+    'invalid_signature',
+  ]);
 
   private isExpectedSubscriptionAuthIpcEnvelope(
     path: string,
@@ -172,6 +180,116 @@ class ApiClient {
       topLevelMessage.includes('session owner token') ||
       nestedMessage.includes('session owner token')
     );
+  }
+
+  private isPublicAuthRecoveryError(value: unknown): boolean {
+    if (!this.isRecord(value)) {
+      return false;
+    }
+
+    const topLevelReason = typeof value.reason === 'string' ? value.reason.toLowerCase() : '';
+    const topLevelCode = typeof value.code === 'string' ? value.code.toLowerCase() : '';
+    const topLevelError = typeof value.error === 'string' ? value.error.toLowerCase() : '';
+    const topLevelMessage = typeof value.message === 'string' ? value.message.toLowerCase() : '';
+    const nestedError = this.isRecord(value.error) ? value.error : null;
+    const nestedCode = typeof nestedError?.code === 'string' ? nestedError.code.toLowerCase() : '';
+    const nestedMessage =
+      typeof nestedError?.message === 'string' ? nestedError.message.toLowerCase() : '';
+
+    return (
+      this.publicRemoteAuthRecoveryReasons.has(topLevelReason) ||
+      this.publicRemoteAuthRecoveryReasons.has(topLevelCode) ||
+      this.publicRemoteAuthRecoveryReasons.has(topLevelError) ||
+      this.publicRemoteAuthRecoveryReasons.has(nestedCode) ||
+      topLevelMessage.includes('invalid signature') ||
+      nestedMessage.includes('invalid signature') ||
+      topLevelMessage.includes('encryption key missing') ||
+      nestedMessage.includes('encryption key missing')
+    );
+  }
+
+  private async refreshPublicAuthSession(requestPath?: string): Promise<boolean> {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+
+    const apiKey = getPublicChatApiKey();
+    if (!apiKey) {
+      return false;
+    }
+
+    const extractAgentIdFromPath = (candidatePath?: string): string | null => {
+      if (!candidatePath || typeof candidatePath !== 'string') {
+        return null;
+      }
+      try {
+        const parsed = new URL(candidatePath, 'http://localhost');
+        const value = parsed.searchParams.get('agentId');
+        if (!value) {
+          return null;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const scopedAgentId =
+      extractAgentIdFromPath(requestPath) ||
+      (typeof (window as any).__AGENT_ID__ === 'string' &&
+      (window as any).__AGENT_ID__.trim().length > 0
+        ? (window as any).__AGENT_ID__.trim()
+        : null);
+
+    const authPath = `/chats/auth${scopedAgentId ? `?agentId=${encodeURIComponent(scopedAgentId)}` : ''}`;
+    try {
+      const response = await fetch(this.getApiUrl(authPath), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          ...getRemoteUserAuthHeaders(),
+        },
+        body: JSON.stringify({ apiKey, cryptoEnabled: true }),
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        return false;
+      }
+
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      const sessionId =
+        payload && typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
+          ? payload.sessionId.trim()
+          : null;
+      if (!sessionId) {
+        return false;
+      }
+
+      setPublicChatAuthSessionId(sessionId);
+      await storeApiKey(sessionId, apiKey).catch(error => {
+        console.warn('[API] Failed to store refreshed public chat API key:', error);
+      });
+
+      if (
+        payload &&
+        typeof payload.sessionOwnerSessionId === 'string' &&
+        payload.sessionOwnerSessionId.trim().length > 0 &&
+        typeof payload.sessionOwnerToken === 'string' &&
+        payload.sessionOwnerToken.trim().length > 0
+      ) {
+        setPublicChatSessionOwnerToken(
+          payload.sessionOwnerSessionId.trim(),
+          payload.sessionOwnerToken.trim()
+        );
+      }
+
+      return true;
+    } catch (error) {
+      console.warn('[API] Failed to refresh public chat auth session:', error);
+      return false;
+    }
   }
 
   private async refreshPublicSessionOwnerToken(
@@ -722,6 +840,21 @@ class ApiClient {
           errorMessage = isHtmlError ? `Tunnel Error (HTTP ${response.status})` : trimmed;
         } else {
           errorMessage = `REST API error: ${response.status} ${response.statusText}`;
+        }
+
+        const shouldRetryWithPublicAuth =
+          isPublicChatMode &&
+          request.publicAuthRecoveryAttempted !== true &&
+          response.status === 401 &&
+          this.isPublicAuthRecoveryError(errorBody);
+        if (shouldRetryWithPublicAuth) {
+          const refreshed = await this.refreshPublicAuthSession(normalizedResolvedPath);
+          if (refreshed) {
+            return this.call({
+              ...request,
+              publicAuthRecoveryAttempted: true,
+            });
+          }
         }
 
         const shouldRetryWithFreshOwnerToken =

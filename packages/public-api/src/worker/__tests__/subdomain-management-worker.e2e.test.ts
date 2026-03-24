@@ -53,7 +53,7 @@ describe('Subdomain management worker', () => {
 
   it('returns a 400 when registration payload is missing required fields', async () => {
     const response = await app.request(
-      '/register',
+      '/register-chat',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -65,5 +65,21 @@ describe('Subdomain management worker', () => {
     expect(response.status).toBe(400);
     const payload = (await response.json()) as { error?: string };
     expect(payload.error).toBeDefined();
+  });
+
+  it('exposes register-workspace as a separate route surface', async () => {
+    const response = await app.request(
+      '/register-workspace',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(501);
+    const payload = (await response.json()) as { error?: string };
+    expect(payload.error).toBe('not_implemented');
   });
 });

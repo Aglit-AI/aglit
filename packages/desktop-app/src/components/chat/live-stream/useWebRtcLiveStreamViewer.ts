@@ -367,14 +367,16 @@ export const useWebRtcLiveStreamViewer = ({
     const sessionPathBase = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
 
     try {
-      if (isPublicRemoteChat() && !getPublicChatSessionOwnerToken(sessionId)) {
+      if (isPublicRemoteChat()) {
         try {
           await getChatAPI().checkAuth(sessionId);
         } catch (ownerTokenError) {
-          console.warn(
-            '[WebRTCLiveStreamWindow] Failed to refresh session owner token before WebRTC create:',
-            ownerTokenError
-          );
+          if (!getPublicChatSessionOwnerToken(sessionId)) {
+            console.warn(
+              '[WebRTCLiveStreamWindow] Failed to refresh session owner token before WebRTC create:',
+              ownerTokenError
+            );
+          }
         }
       }
 

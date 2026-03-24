@@ -1320,6 +1320,47 @@ export function createRemoteAccessPublicChatRouters(
               return res.json(payload);
             }
           }
+          if (authMode === 'api_key') {
+            const headerApiKey =
+              typeof req.headers['x-api-key'] === 'string' && req.headers['x-api-key'].trim().length > 0
+                ? req.headers['x-api-key'].trim()
+                : null;
+            if (headerApiKey) {
+              const validation = await validatePublicChatApiKey(
+                agentId,
+                headerApiKey,
+                extractExpectedAglitReferenceId(req)
+              );
+              if (validation.isValid) {
+                const created = remoteAccessService.createPublicChatSession(agentId, headerApiKey, {
+                  cryptoEnabled: true,
+                  aglitAccess: validation.aglitAccess ?? null,
+                });
+                RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
+                const payload = await maybeAttachRequestedSessionOwnerToken(
+                  {
+                    authenticated: true,
+                    authMode,
+                    requiresApiKey: true,
+                    expiresAt: created.expiresAt,
+                    sessionId: created.sessionId,
+                    cryptoEnabled: created.cryptoEnabled,
+                    keyHint: created.cryptoEnabled ? created.keyHint : undefined,
+                    aglitAccess: validation.aglitAccess ?? null,
+                  },
+                  {
+                    authMode,
+                    apiKey: headerApiKey,
+                    authenticatedEmail: null,
+                    sessionId: created.sessionId,
+                    keyHint: created.keyHint,
+                    aglitAccess: validation.aglitAccess ?? null,
+                  }
+                );
+                return res.json(payload);
+              }
+            }
+          }
           return res.status(401).json({
             authenticated: false,
             authMode,
@@ -1912,99 +1953,6 @@ export function createRemoteAccessPublicChatRouters(
             error instanceof Error && error.message
               ? error.message
               : 'Failed to retrieve session history',
-        });
-      }
-    })
-  );
-
-  // Send a message to the chat - proxies to main server's canonical chat send route
-  apiRouter.post(
-    '/chats/send',
-    remoteChatSecurity,
-    publicChatCryptoMiddleware,
-    withMetrics('POST /chats/send', async (req: RemoteAccessRequest, res: Response) => {
-      try {
-        // SECURITY: Use req.agentId which was validated by remoteChatSecurity middleware.
-        const agentId = req.agentId;
-
-        if (!agentId) {
-          return res.status(400).json({
-            success: false,
-            error: 'Agent ID is required for sending messages',
-          });
-        }
-
-        const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
-        const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
-        if (!authResult) {
-          return;
-        }
-        const sessionIdFromBody =
-          req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim().length > 0
-            ? req.body.sessionId.trim()
-            : null;
-        if (sessionIdFromBody && !requirePublicSessionOwner(req, res, sessionIdFromBody)) {
-          return;
-        }
-
-        const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(
-          agentId
-        )}`;
-
-        console.log(`🔄 [PublicChat] Proxying message send via stream to: ${targetUrl}`);
-
-        const response = await fetch(targetUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'text/event-stream',
-          },
-          body: JSON.stringify(req.body ?? {}),
-        });
-
-        if (!response.ok) {
-          const contentType = response.headers.get('content-type') ?? '';
-          let data: any;
-          if (contentType.includes('application/json')) {
-            data = await response.json().catch(() => ({}));
-          } else {
-            const text = await response.text().catch(() => '');
-            data = { error: text || 'Unexpected response format' };
-          }
-
-          console.error(
-            `❌ [PublicChat] Message send stream proxy failed: ${response.status} ${response.statusText}`,
-            data
-          );
-          return res.status(response.status).json(data);
-        }
-
-        const reader = response.body?.getReader();
-        if (reader) {
-          void (async () => {
-            try {
-              while (true) {
-                const { done } = await reader.read();
-                if (done) {
-                  break;
-                }
-              }
-            } catch (error) {
-              console.warn('⚠️ [PublicChat] Background send stream drain stopped:', error);
-            }
-          })();
-        }
-
-        console.log(`✅ [PublicChat] Message send stream started`);
-        res.json({
-          success: true,
-          ...(sessionIdFromBody ? { sessionId: sessionIdFromBody } : {}),
-        });
-      } catch (error: any) {
-        console.error('❌ [PublicChat] Failed to proxy message send:', error);
-        res.status(500).json({
-          success: false,
-          error: error?.message || 'Failed to send message',
         });
       }
     })
@@ -2637,8 +2585,9 @@ export function createRemoteAccessPublicChatRouters(
     })
   );
 
-  // Provider invocation stream proxy - needed for streaming AI responses
-  // Public version: agent determined by subdomain, not query parameter
+  // Consolidated message-send + provider stream endpoint.
+  // - Accept: text/event-stream => live SSE stream
+  // - Other Accept values => JSON ack mode (server drains SSE upstream)
   apiRouter.post(
     '/chats/stream',
     remoteChatSecurity,
@@ -2682,6 +2631,10 @@ export function createRemoteAccessPublicChatRouters(
       )}`;
 
       console.log(`🔄 [PublicChat] Proxying provider stream to: ${targetUrl}`);
+      const acceptHeaderRaw = req.headers.accept;
+      const acceptHeader =
+        typeof acceptHeaderRaw === 'string' ? acceptHeaderRaw : '';
+      const wantsSse = acceptHeader.toLowerCase().includes('text/event-stream');
 
       try {
         const response = await fetch(targetUrl, {
@@ -2694,11 +2647,49 @@ export function createRemoteAccessPublicChatRouters(
         });
 
         if (!response.ok) {
-          const errorText = await response.text().catch(() => 'Unknown error');
+          const contentType = response.headers.get('content-type') ?? '';
+          let errorText = await response.text().catch(() => 'Unknown error');
+          if (contentType.includes('application/json')) {
+            try {
+              const parsed = JSON.parse(errorText || '{}') as {
+                error?: string;
+                message?: string;
+              };
+              errorText = (parsed.error || parsed.message || errorText || 'Unknown error').trim();
+            } catch {
+              // Keep raw response text when JSON parse fails.
+            }
+          }
           console.error(
             `❌ [PublicChat] Provider stream upstream error: ${response.status} - ${errorText}`
           );
           return res.status(response.status).json({ success: false, error: errorText });
+        }
+
+        if (!wantsSse) {
+          const reader = response.body?.getReader() ?? null;
+          if (reader) {
+            void (async () => {
+              try {
+                while (true) {
+                  const { done } = await reader.read();
+                  if (done) {
+                    break;
+                  }
+                }
+              } catch (error) {
+                console.warn('⚠️ [PublicChat] Background send stream drain stopped:', error);
+              }
+            })();
+          } else {
+            console.warn('⚠️ [PublicChat] Message send upstream stream body unavailable');
+          }
+
+          res.json({
+            success: true,
+            ...(sessionIdFromBody ? { sessionId: sessionIdFromBody } : {}),
+          });
+          return;
         }
 
         // Set SSE headers

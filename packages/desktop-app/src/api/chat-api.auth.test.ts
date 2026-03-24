@@ -183,3 +183,23 @@ describe('ChatAPI.initSession', () => {
     expect(String(url)).toContain('/chats/init?agentId=root-agent');
   });
 });
+
+describe('ChatAPI stream URL routing', () => {
+  beforeEach(() => {
+    (window as any).__API_BASE_URL__ = 'https://example.com';
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
+    (window as any).__REMOTE_CHAT_SCOPE__ = undefined;
+    window.history.replaceState({}, '', '/');
+  });
+
+  test('workspace-scoped public links can resolve active sessions stream', () => {
+    (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
+    window.history.replaceState({}, '', '/remote-access/public?workspaceId=aglref_demo_123');
+
+    const api = new ChatAPI({ context: 'public-remote', agentId: 'root-agent' });
+    const url = api.getActiveSessionsStreamUrl();
+    expect(url).toContain('https://example.com/remote-access/workspace/api/chats/active');
+    expect(url).toContain('workspaceId=aglref_demo_123');
+    expect(url).not.toContain('/remote-access/public/api/');
+  });
+});

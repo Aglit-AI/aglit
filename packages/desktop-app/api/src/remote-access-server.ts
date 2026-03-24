@@ -2448,9 +2448,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     terminalProxyHandler
   );
 
-  // Proxy /chats/* endpoints (agent ID derived from subdomain)
+  // Proxy /chats/* provider stream endpoints (agent ID derived from subdomain)
   // Requires API key authentication
-  // NOTE: Also keep /provider-invocations for backward compatibility with external clients
   withChatApiPrefixes(prefix => {
     if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
       // Workspace mode uses the dedicated workspace API router; do not mount
@@ -2474,13 +2473,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const path = req.path || '/';
       let normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
-      // Translate legacy invocation aliases to the canonical chats stream endpoint.
-      // New main-server route shape is /chats/stream?agentId=...
+      // Canonical main-server route shape: /chats/stream?agentId=...
       let streamAgentId = agentId;
-      const legacyAgentRouteMatch = normalizedPath.match(/^\/([^/]+)\/(stream|send)$/);
+      const legacyAgentRouteMatch = normalizedPath.match(/^\/([^/]+)\/stream$/);
       if (normalizedPath === '/stream' || normalizedPath === '/current/stream') {
-        normalizedPath = '/stream';
-      } else if (normalizedPath === '/send') {
         normalizedPath = '/stream';
       } else if (legacyAgentRouteMatch) {
         const legacyAgentId = decodeURIComponent(legacyAgentRouteMatch[1] || '').trim();
@@ -2570,7 +2566,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
                     }
                   }
                 } catch (streamError) {
-                  console.error('Stream error (provider-invocations):', streamError);
+                  console.error('Stream error (chats):', streamError);
                   throw streamError;
                 } finally {
                   res.end();
@@ -2611,14 +2607,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
     };
 
-    // Register both /chats and /provider-invocations (for backward compatibility)
     // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
     const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
     const middlewares: any[] = isPublicPrefix
       ? [requireApiKey]
       : [userChatSecurity, requireTwoFactorSession];
     app.use(`${prefix}/chats`, ...middlewares, handleProviderInvocationProxy);
-    app.use(`${prefix}/provider-invocations`, ...middlewares, handleProviderInvocationProxy);
   });
 
   const shouldBypassSessionProxy = (path: string): boolean =>

@@ -656,7 +656,7 @@ export function useLiveStreamUI({
           agentId: agentId ?? undefined,
           sessionId: targetSessionId,
           x_aglit_ai_tool_reason: reason,
-          userInitiated: true,
+          userInitiated: announceErrors,
         });
 
         if (!result.success) {

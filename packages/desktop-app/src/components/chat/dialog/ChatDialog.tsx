@@ -350,12 +350,10 @@ const hasAnyAssistantMessage = (
     | null
     | undefined
 ): boolean => {
-  const visibleMessages = Array.isArray(messages)
-    ? messages.filter(message => message?.hidden !== true)
+  const assistantMessages = Array.isArray(messages)
+    ? messages.filter(message => message?.role === 'assistant')
     : [];
-  return visibleMessages.some(
-    message => message?.role === 'assistant' && hasAssistantDisplayableContent(message)
-  );
+  return assistantMessages.some(message => hasAssistantDisplayableContent(message));
 };
 
 const isSketchAttachmentPayload = (
@@ -1529,8 +1527,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }>
         | undefined
     );
+    const sessionAlreadyHasToolExecution = (currentSession?.toolExecutions?.length ?? 0) > 0;
+    const sessionAlreadyHasAssistantThought = Array.isArray(currentSession?.messages)
+      ? currentSession.messages.some(message => {
+          if (!message || message.role !== 'assistant') {
+            return false;
+          }
+          const metadata =
+            message.metadata && typeof message.metadata === 'object'
+              ? (message.metadata as Record<string, unknown>)
+              : null;
+          const metadataMessageType =
+            typeof metadata?.messageType === 'string'
+              ? metadata.messageType.trim().toLowerCase()
+              : '';
+          const messageType =
+            typeof message.messageType === 'string' ? message.messageType.trim().toLowerCase() : '';
+          return messageType === 'thought' || metadataMessageType === 'thought';
+        })
+      : false;
 
-    if (sessionAlreadyHasAssistantMessage) {
+    if (
+      sessionAlreadyHasAssistantMessage ||
+      sessionAlreadyHasToolExecution ||
+      sessionAlreadyHasAssistantThought
+    ) {
       syntheticFillerTextRef.current = null;
       if (isSyntheticFillerOutput(currentOutput)) {
         setStreamingOutput('');
@@ -3478,6 +3499,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const cleanupSessionIdRef = useRef(sessionIdForStreams);
   const stopTTSPlaybackRef = useRef(stopTTSPlayback);
   const isVoiceModeRef = useRef(isVoiceMode);
+  const consumedSummonKeysRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     cleanupSessionIdRef.current = voiceStoreSessionId;
   }, [voiceStoreSessionId]);
@@ -4136,6 +4158,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       const summonKey = `${ensuredSessionId}:${trimmed}`;
+      if (consumedSummonKeysRef.current.has(summonKey)) {
+        return;
+      }
       const summonState = useVoiceSessionStore.getState().sessions[ensuredSessionId];
       if (
         summonState?.lastSummonKey === summonKey &&
@@ -4146,6 +4171,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       setLastSummonKey(ensuredSessionId, summonKey, Date.now());
+      consumedSummonKeysRef.current.add(summonKey);
 
       if (isVoiceMode) {
         const speakingDuration = lastSpeakingDurationMsRef.current;
@@ -4370,7 +4396,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    if (trimmedMessage && isChatActive && !isConnectionDegraded && !pendingAttachment) {
+    if (
+      trimmedMessage &&
+      isChatActive &&
+      !isConnectionDegraded &&
+      !pendingAttachment &&
+      !isPublicLayout
+    ) {
       if (isVoiceMode) {
         stopTTSPlayback();
         showTransientLastUserMessage(trimmedMessage, { persistToStore: true });

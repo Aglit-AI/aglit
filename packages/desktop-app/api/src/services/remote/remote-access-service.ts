@@ -3638,7 +3638,7 @@ export class RemoteAccessService extends EventEmitter {
         subdomainHash: string;
         subdomain: string;
         status: string;
-      }>('subdomains/register', registrationPayload);
+      }>('subdomains/register-chat', registrationPayload);
 
       // Logging handled by caller (monitorAgentTunnel)
 

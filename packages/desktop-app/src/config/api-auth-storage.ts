@@ -69,6 +69,22 @@ export const getPublicChatApiKey = (): string | null => {
     console.warn('⚠️ Failed to read public chat API key from storage:', error);
   }
 
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryApiKey = sanitizeToken(params.get('apiKey')) ?? sanitizeToken(params.get('api_key'));
+    if (queryApiKey) {
+      (window as any).__PUBLIC_CHAT_API_KEY__ = queryApiKey;
+      try {
+        window.localStorage.setItem(PUBLIC_CHAT_STORAGE_KEY, queryApiKey);
+      } catch (storageError) {
+        console.warn('⚠️ Failed to persist public chat API key from URL:', storageError);
+      }
+      return queryApiKey;
+    }
+  } catch {
+    // Ignore URL parsing failures.
+  }
+
   return null;
 };
 

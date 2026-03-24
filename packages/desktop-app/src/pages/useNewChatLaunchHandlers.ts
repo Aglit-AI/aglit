@@ -165,13 +165,13 @@ export const useNewChatLaunchHandlers = ({
           if (!resolvedSessionId) {
             throw new Error(getChatLaunchError(initResult, 'Failed to initialize chat'));
           }
-          resetDraftState();
-          setCurrentView('chat');
-          navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
           const sendResult = await chatAPI.sendMessage(trimmedPhrase, agentId, resolvedSessionId);
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }
+          resetDraftState();
+          setCurrentView('chat');
+          navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
           refreshRecentConversations();
           void ensureDraftSession();
         } catch (error) {
@@ -241,15 +241,15 @@ export const useNewChatLaunchHandlers = ({
         if (!resolvedSessionId) {
           throw new Error(getChatLaunchError(response, 'Failed to initialize chat'));
         }
-        resetDraftState();
-        setCurrentView('chat');
-        navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
         if (trimmedDraft.length > 0) {
           const sendResult = await chatAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId);
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }
         }
+        resetDraftState();
+        setCurrentView('chat');
+        navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
         refreshRecentConversations();
         void ensureDraftSession();
       } catch (error) {

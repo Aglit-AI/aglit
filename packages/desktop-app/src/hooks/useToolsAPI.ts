@@ -308,8 +308,21 @@ export async function executeTool<
         error: errorText,
         raw: toolResult,
       });
+      const reason =
+        typeof request.params?.arguments?.x_aglit_ai_tool_reason === 'string'
+          ? request.params.arguments.x_aglit_ai_tool_reason
+          : '';
+      const isDesktopAutostartNoDisplayError =
+        toolName === 'p1_desktop' &&
+        reason === 'UI: Auto-start remote workspace desktop stream' &&
+        /no connected displays were detected/i.test(errorText);
       if (deferred) {
         console.info(`⏳ [executeTool] Deferred result for ${toolName}:`, errorText);
+      } else if (isDesktopAutostartNoDisplayError) {
+        console.info(
+          `ℹ️ [executeTool] Auto-start desktop stream unavailable for ${toolName}:`,
+          errorText
+        );
       } else {
         console.error(`❌ [executeTool] Tool error for ${toolName}:`, errorText);
       }

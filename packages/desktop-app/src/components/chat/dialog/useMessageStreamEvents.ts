@@ -79,6 +79,8 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
           content?: unknown;
           timestamp?: string | number;
           isReasoning?: boolean;
+          messageType?: string;
+          metadata?: Record<string, unknown> | null;
         };
         const rawContent = message.content;
         const rawRole = typeof message.role === 'string' ? message.role.toLowerCase() : 'assistant';
@@ -171,14 +173,29 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
         }
 
         const resolvedTimestamp = ensureDate(message.timestamp ?? Date.now());
+        const metadataFromEvent =
+          message?.metadata && typeof message.metadata === 'object' && !Array.isArray(message.metadata)
+            ? { ...(message.metadata as Record<string, unknown>) }
+            : undefined;
+        const normalizedMessageType =
+          message?.messageType === 'thought' || message?.messageType === 'message'
+            ? message.messageType
+            : message?.isReasoning
+              ? 'thought'
+              : undefined;
+        const mergedMetadata =
+          metadataFromEvent || message?.isReasoning
+            ? {
+                ...(metadataFromEvent ?? {}),
+                ...(message?.isReasoning ? { isReasoning: true } : {}),
+              }
+            : undefined;
         const newMessage: SessionMessage = {
           role: normalizedRole,
           content: normalizedContent,
           timestamp: resolvedTimestamp,
-          ...(message.isReasoning && {
-            messageType: 'thought' as const,
-            metadata: { isReasoning: true },
-          }),
+          ...(normalizedMessageType ? { messageType: normalizedMessageType } : {}),
+          ...(mergedMetadata ? { metadata: mergedMetadata } : {}),
         };
 
         const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];

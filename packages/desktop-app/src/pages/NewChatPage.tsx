@@ -42,6 +42,7 @@ import type {
   HomePersonalization,
   HomePersonalizationTheme,
   LiveStream,
+  SessionMessage,
   SessionTodoItem,
   TimeBasedTrigger,
 } from '@aglit-ai/types';
@@ -81,7 +82,8 @@ import { useAgentStore } from '../stores/agentStore';
 import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
-import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
+import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import {
   isRemoteScopedLocation,
@@ -97,93 +99,6 @@ const readTaskPreviewString = (
   record && typeof record[key] === 'string' && (record[key] as string).trim().length > 0
     ? (record[key] as string).trim()
     : undefined;
-
-const TRAILING_PARENTHETICAL_SUFFIX_REGEX = /^(.*?)(?:\s*\(([^()]+)\))\s*$/;
-
-const toComparisonToken = (value: string | null | undefined): string =>
-  (value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const shouldStripWorkspaceAssistantSuffix = (
-  suffix: string,
-  workspace: {
-    kind: 'default' | 'reference';
-    companyName?: string;
-    companyId?: string;
-    organizationName?: string;
-    organizationId?: string;
-    teamName?: string;
-    teamId?: string;
-    label: string;
-    slug?: string;
-  }
-): boolean => {
-  if (workspace.kind !== 'reference') {
-    return false;
-  }
-  const normalizedSuffix = toComparisonToken(suffix);
-  if (!normalizedSuffix) {
-    return false;
-  }
-  const candidates = [
-    workspace.companyName,
-    workspace.companyId,
-    workspace.organizationName,
-    workspace.organizationId,
-    workspace.teamName,
-    workspace.teamId,
-    workspace.label,
-    workspace.slug,
-  ]
-    .map(toComparisonToken)
-    .filter(Boolean);
-  for (const candidate of candidates) {
-    if (candidate === normalizedSuffix) {
-      return true;
-    }
-    if (candidate.length >= 3 && normalizedSuffix.includes(candidate)) {
-      return true;
-    }
-    if (normalizedSuffix.length >= 3 && candidate.includes(normalizedSuffix)) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const stripWorkspaceAssistantSuffix = (
-  assistantName: string,
-  workspace: {
-    kind: 'default' | 'reference';
-    companyName?: string;
-    companyId?: string;
-    organizationName?: string;
-    organizationId?: string;
-    teamName?: string;
-    teamId?: string;
-    label: string;
-    slug?: string;
-  }
-): string => {
-  const trimmed = assistantName.trim();
-  if (!trimmed) {
-    return trimmed;
-  }
-  const match = trimmed.match(TRAILING_PARENTHETICAL_SUFFIX_REGEX);
-  if (!match) {
-    return trimmed;
-  }
-  const baseName = match[1]?.trim();
-  const suffix = match[2]?.trim();
-  if (!baseName || !suffix) {
-    return trimmed;
-  }
-  return shouldStripWorkspaceAssistantSuffix(suffix, workspace) ? baseName : trimmed;
-};
 
 const extractTaskPreviewMetadata = (
   task: Record<string, unknown>
@@ -221,6 +136,201 @@ const isSystemAgent = (agent: { id?: string; categories?: string[] | null | unde
   agent.id === ROOT_AGENT_ID ||
   agent.id === MYRA_PERSONALIZATION_AGENT_ID ||
   (agent.categories ?? []).some(category => category === 'System');
+
+const appendOptimisticRemoteUserMessage = (
+  sessionId: string,
+  content: string
+): string | null => {
+  const trimmed = content.trim();
+  if (!sessionId || !trimmed) {
+    return null;
+  }
+  const clientMessageId = `remote-new-chat-${sessionId}-${Date.now().toString(36)}`;
+  useSessionConversationStore.getState().appendMessage(sessionId, {
+    role: 'user',
+    content: trimmed,
+    timestamp: new Date(),
+    clientMessageId,
+    status: 'queued',
+    metadata: {
+      source: 'remote_new_chat_submit',
+    },
+  });
+  return clientMessageId;
+};
+
+const markOptimisticRemoteUserMessageSent = (sessionId: string, clientMessageId: string | null) => {
+  if (!sessionId || !clientMessageId) {
+    return;
+  }
+  useSessionConversationStore.getState().markMessageAsSent(sessionId, clientMessageId);
+};
+
+const removeOptimisticRemoteUserMessage = (sessionId: string, clientMessageId: string | null) => {
+  if (!sessionId || !clientMessageId) {
+    return;
+  }
+  const storeState = useSessionConversationStore.getState();
+  const existingConversation = storeState.getConversation(sessionId);
+  if (!existingConversation?.messages) {
+    return;
+  }
+  const filteredMessages = existingConversation.messages.filter(
+    message => message.clientMessageId !== clientMessageId
+  );
+  if (filteredMessages.length === existingConversation.messages.length) {
+    return;
+  }
+  storeState.updateConversation(sessionId, {
+    ...existingConversation,
+    messages: filteredMessages,
+  });
+};
+
+const markOptimisticRemoteSessionActive = (
+  sessionId: string,
+  agentId: string,
+  agentName?: string | null
+) => {
+  if (!sessionId || !agentId) {
+    return;
+  }
+  const storeState = useSessionStreamingStore.getState();
+  storeState.clearLocalStoppedSession(sessionId);
+  storeState.markSessionActive(sessionId, {
+    agentId,
+    agentName: agentName?.trim() || agentId,
+    lastActivity: Date.now(),
+    isStreaming: true,
+    prewarm: false,
+  });
+};
+
+const QUOTA_ERROR_TOKENS = [
+  'quota exceeded',
+  'resource exhausted',
+  'insufficient quota',
+  'billing',
+  'rate limit',
+  'too many requests',
+  'usage limit',
+  'usage limits',
+  'http 429',
+  'error 429',
+  'status 429',
+  '429',
+];
+
+const AUTH_ERROR_TOKENS = [
+  'unauthorized',
+  'unauthorised',
+  'authentication required',
+  'auth required',
+  'unauthenticated',
+  'invalid api key',
+  'invalid_api_key',
+  'invalid token',
+  'token expired',
+  'expired token',
+  'verify your account',
+  'account verification',
+  'verification required',
+  'verify your identity',
+  'permission denied',
+  'permission_denied',
+  'forbidden',
+  'validation_required',
+  'http 401',
+  'status 401',
+  'error 401',
+  '401',
+  'http 403',
+  'status 403',
+  'error 403',
+  '403',
+];
+
+const isQuotaLikeErrorMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return QUOTA_ERROR_TOKENS.some(token => normalized.includes(token));
+};
+
+const isAuthLikeErrorMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return AUTH_ERROR_TOKENS.some(token => normalized.includes(token));
+};
+
+const extractRemoteInitialSendErrorMessage = (error: unknown): string => {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message.trim();
+  }
+  if (error && typeof error === 'object') {
+    const body = (error as { body?: unknown }).body;
+    if (body && typeof body === 'object') {
+      const message =
+        (typeof (body as { message?: unknown }).message === 'string' &&
+          (body as { message: string }).message.trim()) ||
+        (typeof (body as { error?: unknown }).error === 'string' &&
+          (body as { error: string }).error.trim()) ||
+        null;
+      if (message) {
+        return message;
+      }
+    }
+  }
+  if (typeof error === 'string' && error.trim().length > 0) {
+    return error.trim();
+  }
+  return 'Failed to send message.';
+};
+
+const buildRemoteInitialSendFailureMessage = (error: unknown): SessionMessage => {
+  const rawMessage = extractRemoteInitialSendErrorMessage(error);
+  const isQuota = isQuotaLikeErrorMessage(rawMessage);
+  const isAuth = !isQuota && isAuthLikeErrorMessage(rawMessage);
+  const content = isQuota
+    ? rawMessage
+    : isAuth
+      ? rawMessage
+      : rawMessage;
+
+  return {
+    id: crypto.randomUUID(),
+    role: 'assistant',
+    content,
+    timestamp: new Date(),
+    messageType: 'message',
+    metadata: {
+      providerEventType: isQuota ? 'provider_quota_exceeded' : 'provider_error',
+      source: 'remote_new_chat_submit_error',
+    },
+  };
+};
+
+const finalizeOptimisticRemoteSessionFailure = (
+  sessionId: string,
+  clientMessageId: string | null,
+  error: unknown
+): string => {
+  removeOptimisticRemoteUserMessage(sessionId, clientMessageId);
+  const storeState = useSessionStreamingStore.getState();
+  const failureMessage = buildRemoteInitialSendFailureMessage(error);
+  useSessionConversationStore.getState().appendMessage(sessionId, failureMessage);
+  storeState.markSessionActive(sessionId, {
+    lastActivity: Date.now(),
+    isStreaming: false,
+    hasPendingApproval: false,
+    prewarm: false,
+  });
+  storeState.markSessionStoppedLocally(sessionId, { suppressEnded: true });
+  return failureMessage.content;
+};
 
 const collectExamplePhraseStrings = (
   options?: { tagFilter?: string | string[] | null },
@@ -491,6 +601,19 @@ const fileNameFromPath = (filePath: string): string => {
   return lastSegment && lastSegment.length > 0 ? lastSegment : 'attachment';
 };
 
+const toErrorLog = (error: unknown): Record<string, unknown> => {
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    };
+  }
+  return {
+    value: error,
+  };
+};
+
 const toLikelyFileUri = (value: string): string | null => {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -610,8 +733,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, []);
   useActiveSessionsStream(shouldStreamActiveChats);
   const agents = useAgentStore(state => state.agents);
+  const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const forcedReferenceId = React.useMemo(() => {
     const activeReferenceId = activeWorkspaceAccess?.workspaceId?.trim();
@@ -690,12 +813,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agents, selectedAssistantId]
   );
   const agentId = selectedAssistant?.id || selectedAssistantId || ROOT_AGENT_ID;
-  const rawAgentDisplayName =
+  const agentDisplayName =
     selectedAssistant?.name?.trim() || selectedWorkspace.primaryAssistantName || 'Assistant';
-  const agentDisplayName = React.useMemo(
-    () => stripWorkspaceAssistantSuffix(rawAgentDisplayName, selectedWorkspace),
-    [rawAgentDisplayName, selectedWorkspace]
-  );
   const fallbackWorkspaceExamplePhrases =
     agentId === primaryAssistantId ? selectedWorkspace.primaryAssistantExamplePhrases : undefined;
   const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
@@ -761,6 +880,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agentId, workspaceAgents]
   );
   const canCycleWorkspaceAgents = workspaceAgents.length > 1;
+  const missingWorkspaceAgentsRefreshRef = React.useRef<string | null>(null);
   const cycleWorkspaceAgent = React.useCallback(
     (direction: -1 | 1) => {
       if (workspaceAgents.length <= 1) {
@@ -776,6 +896,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [selectedAssistantIndex, workspaceAgents]
   );
+  React.useEffect(() => {
+    if (selectedWorkspace.kind !== 'reference') {
+      missingWorkspaceAgentsRefreshRef.current = null;
+      return;
+    }
+    if (workspaceAgents.length > 0) {
+      missingWorkspaceAgentsRefreshRef.current = null;
+      return;
+    }
+    if (missingWorkspaceAgentsRefreshRef.current === selectedWorkspace.id) {
+      return;
+    }
+    missingWorkspaceAgentsRefreshRef.current = selectedWorkspace.id;
+    void refreshAgents().catch(error => {
+      console.warn('[NewChatPage] Failed to refresh missing workspace agents:', error);
+    });
+  }, [refreshAgents, selectedWorkspace.id, selectedWorkspace.kind, workspaceAgents.length]);
   const scopedTasks = React.useMemo(
     () =>
       tasks.filter(
@@ -1514,6 +1651,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       autoApproveTools?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
     }): Promise<string> => {
+      console.log('[NewChatPage] initSession:start', {
+        agentId,
+        workspaceId:
+          forcedReferenceId ||
+          (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
+        options: options ?? null,
+        chatContext: chatAPI.getContext(),
+        remoteScoped: isRemoteScopedLocation(),
+      });
       const result = await chatAPI.initSession({
         agentId,
         workspaceId:
@@ -1524,6 +1670,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
           ? { autoApproveTools: options.autoApproveTools }
           : {}),
         ...(options?.provider ? { provider: options.provider } : {}),
+      });
+      console.log('[NewChatPage] initSession:result', {
+        agentId,
+        success: result.success,
+        sessionId: result.sessionId,
+        error: result.error,
+        provider: result.provider,
+        model: result.model,
+        chatContext: chatAPI.getContext(),
       });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
@@ -1541,6 +1696,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
         provider?: 'codex' | 'claude' | 'gemini';
       }
     ): Promise<string> => {
+      console.log('[NewChatPage] initSessionForAgent:start', {
+        targetAgentId,
+        workspaceId:
+          forcedReferenceId ||
+          (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
+        options: options ?? null,
+        chatContext: chatAPI.getContext(),
+        remoteScoped: isRemoteScopedLocation(),
+      });
       const result = await chatAPI.initSession({
         agentId: targetAgentId,
         workspaceId:
@@ -1551,6 +1715,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
           ? { autoApproveTools: options.autoApproveTools }
           : {}),
         ...(options?.provider ? { provider: options.provider } : {}),
+      });
+      console.log('[NewChatPage] initSessionForAgent:result', {
+        targetAgentId,
+        success: result.success,
+        sessionId: result.sessionId,
+        error: result.error,
+        provider: result.provider,
+        model: result.model,
+        chatContext: chatAPI.getContext(),
       });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
@@ -1835,29 +2008,56 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     ...(shouldEnableAutopilot ? { autoApproveTools: true } : {}),
                     ...(providerOverride ? { provider: providerOverride } : {}),
                   });
+            const optimisticClientMessageId = appendOptimisticRemoteUserMessage(
+              launchSessionId,
+              trimmedPhrase
+            );
+            markOptimisticRemoteSessionActive(
+              launchSessionId,
+              targetAgentId,
+              targetAgentId === agentId ? agentDisplayName : null
+            );
             setDraft('');
             setQueuedMessages([]);
             setDraftSessionId(null);
             openChatViewForSession(launchSessionId, { mode: 'text' });
-            const sendResult = await chatAPI.sendMessage(
-              trimmedPhrase,
-              targetAgentId,
-              launchSessionId,
-              {
-                attachments: preparedPhotoAttachment
-                  ? [preparedPhotoAttachment.payload]
-                  : undefined,
+            void (async () => {
+              try {
+                const launchChatApi = chatAPI.instance;
+                console.log('[NewChatPage] handleExamplePhraseClick:sendMessage:authPreflight', {
+                  sessionId: launchSessionId,
+                  agentId: targetAgentId,
+                  chatContext: launchChatApi.getContext(),
+                });
+                await launchChatApi.checkAuth(launchSessionId);
+                const sendResult = await launchChatApi.sendMessage(
+                  trimmedPhrase,
+                  targetAgentId,
+                  launchSessionId,
+                  {
+                    attachments: preparedPhotoAttachment
+                      ? [preparedPhotoAttachment.payload]
+                      : undefined,
+                  }
+                );
+                if (!sendResult?.success) {
+                  throw new Error('Failed to send message');
               }
-            );
-            if (!sendResult?.success) {
-              throw new Error(sendResult?.error || 'Failed to send message');
+              markOptimisticRemoteUserMessageSent(launchSessionId, optimisticClientMessageId);
+            } catch (error) {
+              const failureMessage = finalizeOptimisticRemoteSessionFailure(
+                launchSessionId,
+                optimisticClientMessageId,
+                error
+              );
+              console.error('[NewChatPage] Failed to send scoped remote phrase after navigation:', {
+                sessionId: launchSessionId,
+                agentId: targetAgentId,
+                error: toErrorLog(error),
+              });
+              showError(failureMessage);
             }
-            void loadRecentConversations();
-            if (typeof window !== 'undefined') {
-              window.setTimeout(() => {
-                void loadRecentConversations();
-              }, 1500);
-            }
+          })();
           } catch (error) {
             console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
             showError('Failed to start a new chat session.');
@@ -1916,7 +2116,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       createSession,
       createSessionForAgent,
       ensureDraftSession,
-      loadRecentConversations,
       openChatViewForSession,
       openOverlay,
       showError,
@@ -1931,6 +2130,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const handleSubmit = React.useCallback(async () => {
     const hasLaunchContent =
       draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
+    console.log('[NewChatPage] handleSubmit:start', {
+      hasLaunchContent,
+      draftLength: draft.trim().length,
+      hasPendingAttachment: Boolean(pendingAttachment),
+      queuedMessageCount: queuedMessages.length,
+      canUseWindowedOverlay,
+      agentId,
+      draftSessionId,
+      chatContext: chatAPI.getContext(),
+      remoteScoped: isRemoteScopedLocation(),
+      workspaceId:
+        forcedReferenceId ||
+        (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
+    });
     if (!hasLaunchContent) {
       return;
     }
@@ -1943,27 +2156,83 @@ export const NewChatPage = React.memo(function NewChatPage() {
           pendingAttachment && trimmedDraft.length > 0
             ? [await buildAttachmentPayloadFromPending(pendingAttachment)]
             : undefined;
+        console.log('[NewChatPage] handleSubmit:createSession', {
+          draftLength: trimmedDraft.length,
+          attachmentCount: initialAttachments?.length ?? 0,
+          queuedMessageCount: queuedMessages.length,
+        });
         const resolvedSessionId = await createSession();
+        console.log('[NewChatPage] handleSubmit:createSession:done', {
+          resolvedSessionId,
+        });
+        console.log('[NewChatPage] handleSubmit:navigate', {
+          sessionId: resolvedSessionId,
+          mode: 'text',
+        });
+        const optimisticClientMessageId = appendOptimisticRemoteUserMessage(
+          resolvedSessionId,
+          trimmedDraft
+        );
+        markOptimisticRemoteSessionActive(resolvedSessionId, agentId, agentDisplayName);
         setDraft('');
         setQueuedMessages([]);
         setDraftSessionId(null);
         openChatViewForSession(resolvedSessionId, { mode: 'text' });
         if (trimmedDraft.length > 0) {
-          const sendResult = await chatAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId, {
-            attachments: initialAttachments,
-          });
-          if (!sendResult?.success) {
-            throw new Error(sendResult?.error || 'Failed to send message');
-          }
-        }
-        void loadRecentConversations();
-        if (typeof window !== 'undefined') {
-          window.setTimeout(() => {
-            void loadRecentConversations();
-          }, 1500);
+          void (async () => {
+            try {
+              const launchChatApi = chatAPI.instance;
+              console.log('[NewChatPage] handleSubmit:sendMessage:start', {
+                sessionId: resolvedSessionId,
+                agentId,
+                draftLength: trimmedDraft.length,
+                attachmentCount: initialAttachments?.length ?? 0,
+                chatContext: launchChatApi.getContext(),
+              });
+              console.log('[NewChatPage] handleSubmit:sendMessage:authPreflight', {
+                sessionId: resolvedSessionId,
+                agentId,
+                chatContext: launchChatApi.getContext(),
+              });
+              await launchChatApi.checkAuth(resolvedSessionId);
+              const sendResult = await launchChatApi.sendMessage(trimmedDraft, agentId, resolvedSessionId, {
+                attachments: initialAttachments,
+              });
+              console.log('[NewChatPage] handleSubmit:sendMessage:result', {
+                sessionId: resolvedSessionId,
+                agentId,
+                sendResult,
+              });
+              if (!sendResult?.success) {
+                throw new Error('Failed to send message');
+              }
+              markOptimisticRemoteUserMessageSent(resolvedSessionId, optimisticClientMessageId);
+            } catch (error) {
+              const failureMessage = finalizeOptimisticRemoteSessionFailure(
+                resolvedSessionId,
+                optimisticClientMessageId,
+                error
+              );
+              console.error('[NewChatPage] handleSubmit:sendMessage:backgroundError', {
+                sessionId: resolvedSessionId,
+                agentId,
+                error: toErrorLog(error),
+              });
+              showError(failureMessage);
+            }
+          })();
         }
       } catch (error) {
-        console.error('[NewChatPage] Failed to launch scoped remote chat:', error);
+        console.error('[NewChatPage] Failed to launch scoped remote chat:', {
+          agentId,
+          draftLength: draft.trim().length,
+          hasPendingAttachment: Boolean(pendingAttachment),
+          queuedMessageCount: queuedMessages.length,
+          canUseWindowedOverlay,
+          chatContext: chatAPI.getContext(),
+          remoteScoped: isRemoteScopedLocation(),
+          error: toErrorLog(error),
+        });
         showError('Failed to start a new chat session.');
       } finally {
         setLaunchingText(false);
@@ -1978,7 +2247,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
     setLaunchingText(true);
     try {
+      console.log('[NewChatPage] handleSubmit:openOverlay:start', {
+        sessionId,
+        draftLength: draft.trim().length,
+      });
       const opened = await openOverlay('text', sessionId, { message: draft });
+      console.log('[NewChatPage] handleSubmit:openOverlay:result', {
+        sessionId,
+        opened,
+      });
       if (!opened) {
         return;
       }
@@ -1995,7 +2272,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     createSession,
     ensureDraftSession,
     agentId,
-    loadRecentConversations,
     openChatViewForSession,
     openOverlay,
     pendingAttachment,
@@ -2009,7 +2285,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       try {
         const voiceSessionId = await createSession();
         openChatViewForSession(voiceSessionId, { mode: 'voice' });
-        void loadRecentConversations();
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);
         showError('Failed to start a new voice session.');
@@ -2035,7 +2310,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [
     canUseWindowedOverlay,
     createSession,
-    loadRecentConversations,
     openChatViewForSession,
     openOverlay,
     showError,

@@ -3487,7 +3487,7 @@ export function createSystemRouter(
           try {
             const managementServiceUrl =
               process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
-            const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
+            const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke-chat`;
 
             console.log(`🔄 [System] Attempting to revoke subdomain hash: ${subdomainHash}`);
 

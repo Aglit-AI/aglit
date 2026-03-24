@@ -12,9 +12,11 @@ import {
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
+  setPublicChatAuthSessionId,
   setPublicChatApiKey,
   setPublicChatSessionOwnerToken,
 } from '../config/api';
+import { storeApiKey } from '../utils/symmetricCrypto';
 import type { View } from '../stores/pageStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
@@ -237,21 +239,50 @@ export function RemoteWorkspacePage() {
         payload = null;
       }
 
+      const hydratePublicAuthPayload = async (
+        authPayload: any,
+        apiKeyOverride?: string | null
+      ): Promise<void> => {
+        if (!isPublicChatMode || !authPayload || typeof authPayload !== 'object') {
+          return;
+        }
+        const sessionId =
+          typeof authPayload.sessionId === 'string' && authPayload.sessionId.trim().length > 0
+            ? authPayload.sessionId.trim()
+            : null;
+        if (sessionId) {
+          setPublicChatAuthSessionId(sessionId);
+          if (authPayload.cryptoEnabled === true) {
+            const apiKey = (apiKeyOverride ?? getPublicChatApiKey())?.trim();
+            if (apiKey) {
+              try {
+                await storeApiKey(sessionId, apiKey);
+              } catch (error) {
+                console.warn(
+                  '[RemoteWorkspacePage] Failed to store public chat symmetric key:',
+                  error
+                );
+              }
+            }
+          }
+        }
+        if (
+          typeof authPayload.sessionOwnerSessionId === 'string' &&
+          authPayload.sessionOwnerSessionId.trim().length > 0 &&
+          typeof authPayload.sessionOwnerToken === 'string' &&
+          authPayload.sessionOwnerToken.trim().length > 0
+        ) {
+          setPublicChatSessionOwnerToken(
+            authPayload.sessionOwnerSessionId.trim(),
+            authPayload.sessionOwnerToken.trim()
+          );
+        }
+      };
+
       if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
         applyWorkspaceAccess((payload as { aglitAccess?: unknown }).aglitAccess);
       }
-      if (
-        payload &&
-        typeof payload === 'object' &&
-        typeof (payload as { sessionOwnerSessionId?: unknown }).sessionOwnerSessionId ===
-          'string' &&
-        typeof (payload as { sessionOwnerToken?: unknown }).sessionOwnerToken === 'string'
-      ) {
-        setPublicChatSessionOwnerToken(
-          (payload as { sessionOwnerSessionId: string }).sessionOwnerSessionId,
-          (payload as { sessionOwnerToken: string }).sessionOwnerToken
-        );
-      }
+      await hydratePublicAuthPayload(payload);
 
       if (response.ok && payload?.authenticated === true) {
         setError(null);
@@ -261,6 +292,39 @@ export function RemoteWorkspacePage() {
       }
 
       if (response.status === 401 || payload?.requiresApiKey === true) {
+        if (isPublicChatMode) {
+          const apiKey = getPublicChatApiKey();
+          if (apiKey) {
+            const bootstrapResponse = await requestChatApi({
+              baseUrl: resolvedBaseUrl,
+              endpoint: ChatApiEndpoint.AUTHENTICATE,
+              params: {},
+              query: {
+                workspaceId: workspaceReferenceId,
+              },
+              context: 'workspace',
+              headers: { 'x-api-key': apiKey },
+              body: { apiKey, cryptoEnabled: true },
+              credentials: 'include',
+            });
+            let bootstrapPayload: any = null;
+            try {
+              bootstrapPayload = await bootstrapResponse.json();
+            } catch {
+              bootstrapPayload = null;
+            }
+            if (bootstrapPayload && typeof bootstrapPayload === 'object' && 'aglitAccess' in bootstrapPayload) {
+              applyWorkspaceAccess((bootstrapPayload as { aglitAccess?: unknown }).aglitAccess);
+            }
+            await hydratePublicAuthPayload(bootstrapPayload, apiKey);
+            if (bootstrapResponse.ok && bootstrapPayload?.authenticated === true) {
+              setError(null);
+              setShowLoginDialog(false);
+              setIsAuthenticated(true);
+              return;
+            }
+          }
+        }
         setError(null);
         setShowLoginDialog(true);
         setIsAuthenticated(false);

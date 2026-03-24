@@ -193,9 +193,6 @@ paths:
   /chats/{sessionId}/avatar/mimic-record/cancel:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1cancel'
 
-  /agents/{agentId}/send:
-    $ref: 'chat-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1send'
-
   /agents/{agentId}/tools/execute:
     post:
       operationId: executeAgentTool

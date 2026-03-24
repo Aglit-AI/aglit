@@ -1,4 +1,8 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { singleton } from 'tsyringe';
+
+import { PathManager } from '../../../utils/path-manager.js';
 
 type WebRtcRole = 'host' | 'viewer';
 type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
@@ -45,6 +49,11 @@ type RemoteDesktopWebRtcHmrState = {
   sessions: Map<string, RemoteDesktopWebRtcSession>;
 };
 
+type PersistedRemoteDesktopWebRtcState = {
+  version: 1;
+  sessions: Record<string, RemoteDesktopWebRtcSession>;
+};
+
 const globalWithState = globalThis as typeof globalThis & {
   [HMR_STATE_KEY]?: RemoteDesktopWebRtcHmrState;
 };
@@ -59,12 +68,154 @@ if (!globalWithState[HMR_STATE_KEY]) {
 export class RemoteDesktopWebRtcService {
   // Persist active WebRTC sessions across API HMR so in-flight viewers do not lose their session.
   private readonly sessions = globalWithState[HMR_STATE_KEY]!.sessions;
+  private readonly storageFilePath =
+    process.env.NODE_ENV === 'test'
+      ? null
+      : path.join(PathManager.getUserDataPath(), 'remote-access', 'remote-desktop-webrtc.json');
+
+  private getEventKey(event: RemoteDesktopWebRtcSignalEvent): string {
+    return `${event.timestamp}:${event.type}:${event.from}:${JSON.stringify(event.payload ?? null)}`;
+  }
+
+  private mergeSessions(
+    base: RemoteDesktopWebRtcSession,
+    incoming: RemoteDesktopWebRtcSession
+  ): RemoteDesktopWebRtcSession {
+    const eventMap = new Map<string, RemoteDesktopWebRtcSignalEvent>();
+    for (const event of base.events) {
+      eventMap.set(this.getEventKey(event), event);
+    }
+    for (const event of incoming.events) {
+      eventMap.set(this.getEventKey(event), event);
+    }
+
+    const mergeCandidates = (left: unknown[], right: unknown[]): unknown[] => {
+      const merged = new Map<string, unknown>();
+      for (const candidate of left) {
+        merged.set(JSON.stringify(candidate ?? null), candidate);
+      }
+      for (const candidate of right) {
+        merged.set(JSON.stringify(candidate ?? null), candidate);
+      }
+      return Array.from(merged.values());
+    };
+
+    return {
+      ...base,
+      ...incoming,
+      target: incoming.target ?? base.target,
+      offerSdp: incoming.offerSdp ?? base.offerSdp,
+      answerSdp: incoming.answerSdp ?? base.answerSdp,
+      updatedAt: Math.max(base.updatedAt, incoming.updatedAt),
+      hostCandidates: mergeCandidates(base.hostCandidates, incoming.hostCandidates),
+      viewerCandidates: mergeCandidates(base.viewerCandidates, incoming.viewerCandidates),
+      events: Array.from(eventMap.values()).sort((a, b) => a.timestamp - b.timestamp),
+    };
+  }
+
+  private loadSessionsFromDisk(): Map<string, RemoteDesktopWebRtcSession> {
+    if (!this.storageFilePath) {
+      return new Map(this.sessions);
+    }
+
+    try {
+      if (!fs.existsSync(this.storageFilePath)) {
+        return new Map();
+      }
+      const raw = fs.readFileSync(this.storageFilePath, 'utf8').trim();
+      if (!raw) {
+        return new Map();
+      }
+      const parsed = JSON.parse(raw) as Partial<PersistedRemoteDesktopWebRtcState>;
+      const entries =
+        parsed && typeof parsed === 'object' && parsed.sessions && typeof parsed.sessions === 'object'
+          ? Object.entries(parsed.sessions)
+          : [];
+      return new Map(
+        entries.filter((entry): entry is [string, RemoteDesktopWebRtcSession] => {
+          const [sessionId, session] = entry;
+          return (
+            typeof sessionId === 'string' &&
+            !!session &&
+            typeof session === 'object' &&
+            typeof (session as RemoteDesktopWebRtcSession).sessionId === 'string' &&
+            typeof (session as RemoteDesktopWebRtcSession).chatSessionId === 'string' &&
+            typeof (session as RemoteDesktopWebRtcSession).streamId === 'string'
+          );
+        })
+      );
+    } catch (error) {
+      console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to load persisted sessions:', error);
+      return new Map(this.sessions);
+    }
+  }
+
+  private persistSessionsToDisk(): void {
+    if (!this.storageFilePath) {
+      return;
+    }
+
+    try {
+      fs.mkdirSync(path.dirname(this.storageFilePath), { recursive: true });
+      const existing = this.loadSessionsFromDisk();
+      const merged = new Map<string, RemoteDesktopWebRtcSession>();
+      for (const [sessionId, session] of this.sessions) {
+        const prior = merged.get(sessionId);
+        const existingSession = existing.get(sessionId);
+        merged.set(
+          sessionId,
+          this.mergeSessions(prior ?? existingSession ?? session, session)
+        );
+      }
+
+      const payload: PersistedRemoteDesktopWebRtcState = {
+        version: 1,
+        sessions: Object.fromEntries(merged.entries()),
+      };
+      const tempPath = `${this.storageFilePath}.${process.pid}.${Date.now()}.tmp`;
+      const serialized = JSON.stringify(payload, null, 2);
+      fs.writeFileSync(tempPath, serialized, 'utf8');
+      try {
+        fs.renameSync(tempPath, this.storageFilePath);
+      } catch (renameError) {
+        fs.writeFileSync(this.storageFilePath, serialized, 'utf8');
+        console.warn(
+          '⚠️ [RemoteDesktopWebRtcService] Falling back to direct write after rename failure:',
+          renameError
+        );
+      } finally {
+        try {
+          if (fs.existsSync(tempPath)) {
+            fs.unlinkSync(tempPath);
+          }
+        } catch {
+          // ignore temp cleanup failures
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to persist sessions:', error);
+    }
+  }
+
+  private syncSessions(now = Date.now()): void {
+    const diskSessions = this.loadSessionsFromDisk();
+    this.sessions.clear();
+    for (const [sessionId, session] of diskSessions) {
+      this.sessions.set(sessionId, session);
+    }
+    this.cleanupExpiredSessions(now);
+  }
 
   private cleanupExpiredSessions(now = Date.now()): void {
+    let removed = false;
     for (const [id, session] of this.sessions) {
       if (now - session.updatedAt > SESSION_TTL_MS) {
         this.sessions.delete(id);
+        removed = true;
       }
+    }
+    if (removed) {
+      this.persistSessionsToDisk();
     }
   }
 
@@ -73,7 +224,7 @@ export class RemoteDesktopWebRtcService {
     streamId: string,
     target?: RemoteDesktopWebRtcSessionTarget
   ): RemoteDesktopWebRtcSession {
-    this.cleanupExpiredSessions();
+    this.syncSessions();
     const now = Date.now();
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
@@ -94,24 +245,28 @@ export class RemoteDesktopWebRtcService {
       ],
     };
     this.sessions.set(session.sessionId, session);
+    this.persistSessionsToDisk();
     return session;
   }
 
   getSession(sessionId: string): RemoteDesktopWebRtcSession | null {
-    this.cleanupExpiredSessions();
+    this.syncSessions();
     return this.sessions.get(sessionId) ?? null;
   }
 
   deleteSession(sessionId: string): RemoteDesktopWebRtcSession | null {
+    this.syncSessions();
     const session = this.getSession(sessionId);
     if (!session) {
       return null;
     }
     this.sessions.delete(sessionId);
+    this.persistSessionsToDisk();
     return session;
   }
 
   setOffer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
+    this.syncSessions();
     const session = this.getSession(sessionId);
     if (!session) return null;
     session.offerSdp = sdp;
@@ -122,10 +277,12 @@ export class RemoteDesktopWebRtcService {
       payload: { sdp },
       timestamp: session.updatedAt,
     });
+    this.persistSessionsToDisk();
     return session;
   }
 
   setAnswer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
+    this.syncSessions();
     const session = this.getSession(sessionId);
     if (!session) return null;
     session.answerSdp = sdp;
@@ -136,6 +293,7 @@ export class RemoteDesktopWebRtcService {
       payload: { sdp },
       timestamp: session.updatedAt,
     });
+    this.persistSessionsToDisk();
     return session;
   }
 
@@ -144,6 +302,7 @@ export class RemoteDesktopWebRtcService {
     from: WebRtcRole,
     candidate: unknown
   ): RemoteDesktopWebRtcSession | null {
+    this.syncSessions();
     const session = this.getSession(sessionId);
     if (!session) return null;
     if (from === 'host') {
@@ -158,6 +317,7 @@ export class RemoteDesktopWebRtcService {
       payload: { candidate },
       timestamp: session.updatedAt,
     });
+    this.persistSessionsToDisk();
     return session;
   }
 
@@ -166,6 +326,7 @@ export class RemoteDesktopWebRtcService {
     since: number,
     forRole: WebRtcRole
   ): { events: RemoteDesktopWebRtcSignalEvent[]; session: RemoteDesktopWebRtcSession } | null {
+    this.syncSessions();
     const session = this.getSession(sessionId);
     if (!session) return null;
 
@@ -173,6 +334,7 @@ export class RemoteDesktopWebRtcService {
     // Do not refresh on host-only polling so abandoned viewers can expire quickly.
     if (forRole === 'viewer') {
       session.updatedAt = Date.now();
+      this.persistSessionsToDisk();
     }
 
     const oppositeRole: WebRtcRole = forRole === 'host' ? 'viewer' : 'host';
@@ -192,7 +354,7 @@ export class RemoteDesktopWebRtcService {
     createdAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
   }> {
-    this.cleanupExpiredSessions();
+    this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
       .filter(session => session.chatSessionId === chatSessionId && session.createdAt > threshold)
@@ -213,7 +375,7 @@ export class RemoteDesktopWebRtcService {
     createdAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
   }> {
-    this.cleanupExpiredSessions();
+    this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
       .filter(session => session.createdAt > threshold)
