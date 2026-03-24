@@ -93,6 +93,26 @@ describe('Tool Approval Race Condition Prevention', () => {
       expect(hasActivePollerBeforeConsume).toBe(false);
     });
 
+    it('should not trust a stale poller unless the original execution is still active', () => {
+      const executionOwnerPollers = new Set<string>();
+      const activeExecutions = new Set<string>();
+      const toolExecutionId = 'orphaned-approved-tool';
+
+      // Simulate a waiter that is still registered, but whose original request is already gone.
+      executionOwnerPollers.add(toolExecutionId);
+
+      const hasExecutionOwnerPollerBeforeConsume = executionOwnerPollers.has(toolExecutionId);
+      const hasActiveExecutionBeforeConsume = activeExecutions.has(toolExecutionId);
+
+      expect(hasExecutionOwnerPollerBeforeConsume).toBe(true);
+      expect(hasActiveExecutionBeforeConsume).toBe(false);
+
+      const shouldSkipFallbackExecution =
+        hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume;
+
+      expect(shouldSkipFallbackExecution).toBe(false);
+    });
+
     it('should demonstrate the race condition that was fixed', async () => {
       // This test demonstrates what would happen WITHOUT the fix
       const activePollers = new Set<string>();

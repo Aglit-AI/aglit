@@ -2703,7 +2703,9 @@ try {
       ...(baseAgent.toolIdToAgentSpecificToolContext || {}),
     };
     if (childAgent.toolIdToAgentSpecificToolContext) {
-      for (const [toolId, childContext] of Object.entries(childAgent.toolIdToAgentSpecificToolContext)) {
+      for (const [toolId, childContext] of Object.entries(
+        childAgent.toolIdToAgentSpecificToolContext
+      )) {
         mergedToolContext[toolId] = {
           ...(mergedToolContext?.[toolId] || {}),
           ...(childContext || {}),
@@ -2809,7 +2811,7 @@ try {
         return null;
       }
       if (isPersistedManagedPackageAgent(persistedAgent)) {
-        const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+        const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
         const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
         if (managedAgent) {
           return this.normalizeAgentToolContext(
@@ -2825,7 +2827,7 @@ try {
       return this.normalizeAgentToolContext(defaultAgent);
     }
 
-    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
     const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
     if (managedAgent) {
       return this.normalizeAgentToolContext(managedAgent.agent);
@@ -2837,6 +2839,29 @@ try {
     }
 
     return null;
+  }
+
+  private async getManagedSnapshotSafely(
+    context: string
+  ): Promise<Awaited<ReturnType<typeof getManagedResourcesSnapshot>>> {
+    try {
+      return await getManagedResourcesSnapshot(this.storageManager);
+    } catch (error) {
+      console.warn(
+        `⚠️ [AgentManagement] Managed resources snapshot failed during ${context}; continuing without managed resources:`,
+        error instanceof Error ? error.message : error
+      );
+      return {
+        generatedAt: new Date().toISOString(),
+        references: [],
+        agents: [],
+        tasks: [],
+        customTools: [],
+        skills: [],
+        widgets: [],
+        conflicts: [],
+      };
+    }
   }
 
   private async resolveAgentInheritance(agent: AgentConfig): Promise<AgentConfig> {
@@ -2907,7 +2932,7 @@ try {
       }
     }
 
-    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedSnapshot = await this.getManagedSnapshotSafely('getAllAgents');
     for (const managedAgent of managedSnapshot.agents) {
       const managedConfig = managedAgent.agent;
       if (!managedConfig || typeof managedConfig.id !== 'string') {
@@ -3013,7 +3038,9 @@ try {
       filteredAgents.unshift(rootAgent);
     }
 
-    const hydratedAgents = await Promise.all(filteredAgents.map(agent => this.hydrateRootAgentTools(agent)));
+    const hydratedAgents = await Promise.all(
+      filteredAgents.map(agent => this.hydrateRootAgentTools(agent))
+    );
     return hydratedAgents.map(agent => this.ensureAlwaysEnabledTools(agent));
   }
 
@@ -3973,11 +4000,15 @@ try {
 
     let resolvedBaseAgentForValidation: AgentConfig | null = null;
     if (baseAgentId) {
-      resolvedBaseAgentForValidation = await this.getRawAgentById(baseAgentId, { skipReload: true });
+      resolvedBaseAgentForValidation = await this.getRawAgentById(baseAgentId, {
+        skipReload: true,
+      });
       if (!resolvedBaseAgentForValidation) {
         errors.push(`baseAgentId references a missing agent: ${baseAgentId}`);
       } else if (normalizeBaseAgentId(resolvedBaseAgentForValidation.baseAgentId)) {
-        errors.push('Base inheritance only supports one level. Base agent cannot also define baseAgentId.');
+        errors.push(
+          'Base inheritance only supports one level. Base agent cannot also define baseAgentId.'
+        );
       }
     }
 
@@ -3993,7 +4024,11 @@ try {
 
     if (agentConfig.toolIds !== undefined && !Array.isArray(agentConfig.toolIds)) {
       errors.push('toolIds must be an array');
-    } else if (!baseAgentId && Array.isArray(agentConfig.toolIds) && agentConfig.toolIds.length === 0) {
+    } else if (
+      !baseAgentId &&
+      Array.isArray(agentConfig.toolIds) &&
+      agentConfig.toolIds.length === 0
+    ) {
       warnings.push('Agent has no tools configured');
     }
 
@@ -9238,6 +9273,7 @@ try {
     // causing us to execute the tool here even though executeAgentTool will also execute it.
     const hasExecutionOwnerPollerBeforeConsume =
       this.toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
+    const hasActiveExecutionBeforeConsume = this.isToolExecutionActive(toolExecutionId);
 
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
@@ -9249,7 +9285,7 @@ try {
     if (!entry || entry.agentId !== agentId) {
       if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
         // If an active poller exists, it will handle the execution - don't double execute via fallback
-        if (hasExecutionOwnerPollerBeforeConsume) {
+        if (hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume) {
           console.log(
             `⏭️ [AgentManagementService] Pending approval not found but active poller exists, skipping fallback execution:`,
             {
@@ -9332,14 +9368,15 @@ try {
         sseResponseWritableEnded: sseResponse?.writableEnded,
         timeoutSeconds: toolTimeoutSeconds ?? null,
         hasExecutionOwnerPoller: hasExecutionOwnerPollerBeforeConsume,
-        skipExecution: hasExecutionOwnerPollerBeforeConsume,
+        hasActiveExecution: hasActiveExecutionBeforeConsume,
+        skipExecution: hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume,
       }
     );
 
     // If the original execution owner is actively polling, skip execution here.
     // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE consumePendingApproval
     // to avoid race conditions where the poller unregisters after being notified
-    if (hasExecutionOwnerPollerBeforeConsume) {
+    if (hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume) {
       verboseLog(
         '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
         { toolExecutionId, toolName: resolvedToolId }
@@ -9349,6 +9386,18 @@ try {
         content: [{ type: 'text', text: 'Tool execution delegated to polling handler' }],
         isError: false,
       };
+    }
+
+    if (hasExecutionOwnerPollerBeforeConsume && !hasActiveExecutionBeforeConsume) {
+      console.warn(
+        '⚠️ [AgentManagementService] Approval waiter existed without an active execution; executing fallback to avoid orphaned tool:',
+        {
+          toolExecutionId,
+          agentId,
+          toolName: resolvedToolId,
+          sessionId,
+        }
+      );
     }
 
     // Execute tool asynchronously in background - don't block the approval response
