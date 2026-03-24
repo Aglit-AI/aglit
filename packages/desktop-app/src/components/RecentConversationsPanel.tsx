@@ -869,7 +869,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   // Fallback polling only when SSE is disconnected
   React.useEffect(() => {
-    if (!includeRecentHistory || sseConnected) {
+    if (!includeRecentHistory || sseConnected || runningSessionEntries.length === 0) {
       return;
     }
     const interval = window.setInterval(() => {
@@ -878,7 +878,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return () => {
       window.clearInterval(interval);
     };
-  }, [includeRecentHistory, sseConnected, fetchSummaries, requestedLimit]);
+  }, [
+    includeRecentHistory,
+    sseConnected,
+    fetchSummaries,
+    requestedLimit,
+    runningSessionEntries.length,
+  ]);
 
   // Track previous active session count to detect when sessions complete
   const prevActiveCountRef = React.useRef<number>(0);

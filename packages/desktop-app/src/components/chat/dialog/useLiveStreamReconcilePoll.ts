@@ -8,6 +8,8 @@ export type UseLiveStreamReconcilePollParams = {
   sessionId: string | null;
   currentSession: SessionConversation | null;
   storeSessionKey: string | null;
+  storeSessionEnded: boolean;
+  storeSessionStopped: boolean;
   agentId: string;
   resolvedAgentId: string | null | undefined;
   hydrateSessionLiveStreams: (
@@ -22,12 +24,14 @@ export const useLiveStreamReconcilePoll = ({
   sessionId,
   currentSession,
   storeSessionKey,
+  storeSessionEnded,
+  storeSessionStopped,
   agentId,
   resolvedAgentId,
   hydrateSessionLiveStreams,
 }: UseLiveStreamReconcilePollParams) => {
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || storeSessionEnded || storeSessionStopped) {
       return;
     }
     const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
@@ -49,7 +53,28 @@ export const useLiveStreamReconcilePoll = ({
       );
     };
 
+    const hasReconcilableStreams = (): boolean => {
+      const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
+      if (!storeStreams) {
+        return false;
+      }
+
+      return Object.values(storeStreams).some(stream => {
+        if (stream.status === 'error' || stream.status === 'ended') {
+          return false;
+        }
+        return true;
+      });
+    };
+
+    if (!hasReconcilableStreams()) {
+      return;
+    }
+
     const interval = window.setInterval(() => {
+      if (!hasReconcilableStreams()) {
+        return;
+      }
       const shouldForce = hasPlaceholderStreams();
       void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: shouldForce });
     }, 5000);
@@ -65,6 +90,8 @@ export const useLiveStreamReconcilePoll = ({
     isOpen,
     resolvedAgentId,
     sessionId,
+    storeSessionEnded,
     storeSessionKey,
+    storeSessionStopped,
   ]);
 };

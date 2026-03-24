@@ -873,7 +873,7 @@ export class DesktopClickTool extends BaseDesktopTool {
 
     if (context?.agentId && context?.sessionId) {
       try {
-        await this.desktopService.captureDesktopFrame({
+        const postClickCapture = this.desktopService.captureDesktopFrame({
           agentId: context.agentId,
           sessionId: context.sessionId,
           streamId,
@@ -889,6 +889,11 @@ export class DesktopClickTool extends BaseDesktopTool {
             holdMs,
           },
         });
+        if (source === 'user') {
+          void postClickCapture;
+        } else {
+          await postClickCapture;
+        }
       } catch (error) {
         console.warn('⚠️  [DesktopClick] Failed to capture desktop frame:', error);
       }

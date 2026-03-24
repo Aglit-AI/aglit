@@ -35,6 +35,8 @@ const MAX_REFERENCE_BRANDING_ASSET_BYTES = 25 * 1024 * 1024;
 const MAX_WIDGET_DATA_BYTES = 2 * 1024 * 1024;
 const MAX_WIDGET_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_REFERENCE_DIFF_BYTES = 512 * 1024;
+const SCOPED_COMPANY_ROLES_CACHE_TTL_MS = 5 * 60 * 1000;
+const SCOPED_COMPANY_ROLES_ERROR_BACKOFF_MS = 2 * 60 * 1000;
 const HTTP_URL_PATTERN = /^https?:\/\//i;
 const UNSAFE_URL_SCHEME_PATTERN = /^(?:data|javascript|vbscript|file):/i;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -62,6 +64,11 @@ const PRIMARY_ASSISTANT_NAME_OVERRIDES_BY_SLUG: Record<string, string> = {
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
 type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
+
+interface ScopedCompanyRolesCacheEntry {
+  roles: CompanyRolePayload[];
+  expiresAt: number;
+}
 
 interface WebsiteBrandingBackground {
   path: string;
@@ -117,6 +124,21 @@ interface LoadedPackageContext {
   defaultsRoot: string;
   manifest: PackageResourceManifest;
   source: SourceMode;
+}
+
+const scopedCompanyRolesCache = new Map<string, ScopedCompanyRolesCacheEntry>();
+
+function buildScopedCompanyRolesCacheKey(session: {
+  accessToken?: string | null;
+  email?: string | null;
+}): string | null {
+  const accessToken = toOptionalTrimmedString(session.accessToken);
+  if (!accessToken) {
+    return null;
+  }
+  const email = toOptionalTrimmedString(session.email)?.toLowerCase() || 'unknown';
+  const tokenDigest = createHash('sha256').update(accessToken).digest('hex').slice(0, 16);
+  return `${email}:${tokenDigest}`;
 }
 
 function isPackageManifestExportCandidate(value: unknown): value is Record<string, unknown> {
@@ -5024,6 +5046,18 @@ async function fetchCurrentScopedCompanyRoles(
     return [];
   }
 
+  const cacheKey = buildScopedCompanyRolesCacheKey(session);
+  const now = Date.now();
+  if (cacheKey) {
+    const cached = scopedCompanyRolesCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.roles;
+    }
+    if (cached) {
+      scopedCompanyRolesCache.delete(cacheKey);
+    }
+  }
+
   const endpointCandidates = buildCompanyRolesEndpointCandidates(resolvePublicApiBaseUrl());
   for (let index = 0; index < endpointCandidates.length; index += 1) {
     const endpoint = endpointCandidates[index];
@@ -5038,6 +5072,12 @@ async function fetchCurrentScopedCompanyRoles(
       if (response.status === 404 && index < endpointCandidates.length - 1) {
         continue;
       }
+      if (cacheKey) {
+        scopedCompanyRolesCache.set(cacheKey, {
+          roles: [],
+          expiresAt: now + SCOPED_COMPANY_ROLES_ERROR_BACKOFF_MS,
+        });
+      }
       return [];
     }
 
@@ -5045,7 +5085,14 @@ async function fetchCurrentScopedCompanyRoles(
       success?: boolean;
       roles?: CompanyRolePayload[];
     };
-    return Array.isArray(payload.roles) ? payload.roles : [];
+    const roles = Array.isArray(payload.roles) ? payload.roles : [];
+    if (cacheKey) {
+      scopedCompanyRolesCache.set(cacheKey, {
+        roles,
+        expiresAt: now + SCOPED_COMPANY_ROLES_CACHE_TTL_MS,
+      });
+    }
+    return roles;
   }
 
   return [];

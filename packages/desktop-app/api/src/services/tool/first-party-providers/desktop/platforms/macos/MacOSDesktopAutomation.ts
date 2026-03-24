@@ -81,15 +81,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     clickType: ClickType = 'left',
     holdMs: number = 0
   ): Promise<void> {
-    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     try {
       await this.runSwift(buildMouseClickStatements(x, y, clickType, holdMs), 3000);
-      return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Click failed at ${x},${y}:`, error);
-      return; // FIX: Return void
+      throw error;
     }
   }
 

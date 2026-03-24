@@ -169,27 +169,36 @@ export const useLiveStreams = ({
 
       let hydrationSucceeded = false;
       try {
-        const requestedAgentIds = Array.from(
-          new Set(
-            [
-              targetAgentId,
-              currentSessionAgentId,
-              resolvedAgentIdFromContext,
-              agentId,
-              ...useAgentStore.getState().agents.map(entry => entry.id),
-            ].filter(
-              (candidate): candidate is string =>
-                typeof candidate === 'string' && candidate.trim().length > 0 && candidate.length > 0
-            )
-          )
-        );
+        const isPublicRemote = chatAPI.getContext() === 'public-remote';
+        const requestedAgentIds = isPublicRemote
+          ? [targetAgentId]
+          : Array.from(
+              new Set(
+                [
+                  targetAgentId,
+                  currentSessionAgentId,
+                  resolvedAgentIdFromContext,
+                  agentId,
+                  ...useAgentStore.getState().agents.map(entry => entry.id),
+                ].filter(
+                  (candidate): candidate is string =>
+                    typeof candidate === 'string' &&
+                    candidate.trim().length > 0 &&
+                    candidate.length > 0
+                )
+              )
+            );
 
         const snapshotFetchResults = await Promise.allSettled(
           requestedAgentIds.map(async candidateAgentId => {
-            const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, candidateAgentId, {
-              tail: liveStreamHydrationTail,
-              includeSnapshots: true,
-            });
+            const response = await chatAPI.getLiveStreamSnapshots(
+              targetSessionId,
+              candidateAgentId,
+              {
+                tail: liveStreamHydrationTail,
+                includeSnapshots: true,
+              }
+            );
             return { candidateAgentId, response };
           })
         );
@@ -254,9 +263,12 @@ export const useLiveStreams = ({
           snapshotEntries: snapshotEntries.length,
         });
 
-        const allAgentIds = Array.from(discoveredAgentIds);
+        const allAgentIds = isPublicRemote ? [targetAgentId] : Array.from(discoveredAgentIds);
         const stateFetchResults = await Promise.allSettled(
           allAgentIds.map(async candidateAgentId => {
+            if (!candidateAgentId) {
+              return { candidateAgentId: targetAgentId, state: null };
+            }
             const state = await chatAPI.getLiveStreamState(targetSessionId, candidateAgentId);
             return { candidateAgentId, state };
           })

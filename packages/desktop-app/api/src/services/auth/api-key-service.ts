@@ -16,6 +16,13 @@ import { FileStorageManager } from '../core/file-storage-manager';
 @singleton()
 export class ApiKeyService {
   private readonly API_KEYS_FOLDER = 'api-keys';
+  private readonly VALIDATION_CACHE_TTL_MS = 15_000;
+  private readonly LAST_USED_UPDATE_MIN_INTERVAL_MS = 60_000;
+  private readonly validationCache = new Map<
+    string,
+    { valid: boolean; keyId?: string; expiresAt: number }
+  >();
+  private readonly lastUsedWriteThrottle = new Map<string, number>();
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log(
@@ -220,6 +227,21 @@ export class ApiKeyService {
     }
   }
 
+  private buildValidationCacheKey(agentId: string, apiKey: string): string {
+    return crypto.createHash('sha256').update(`${agentId}\u0000${apiKey}`).digest('hex');
+  }
+
+  private shouldWriteLastUsed(agentId: string, keyId: string): boolean {
+    const throttleKey = `${agentId}:${keyId}`;
+    const now = Date.now();
+    const lastWriteAt = this.lastUsedWriteThrottle.get(throttleKey) ?? 0;
+    if (now - lastWriteAt < this.LAST_USED_UPDATE_MIN_INTERVAL_MS) {
+      return false;
+    }
+    this.lastUsedWriteThrottle.set(throttleKey, now);
+    return true;
+  }
+
   /**
    * Validate if an API key exists and is valid for an agent
    */
@@ -229,6 +251,22 @@ export class ApiKeyService {
         apiKeyPrefix: apiKey ? apiKey.substring(0, 10) + '...' : 'none',
         apiKeyLength: apiKey?.length,
       });
+
+      const cacheKey = this.buildValidationCacheKey(agentId, apiKey);
+      const cached = this.validationCache.get(cacheKey);
+      const now = Date.now();
+      if (cached && cached.expiresAt > now) {
+        if (cached.valid && cached.keyId && this.shouldWriteLastUsed(agentId, cached.keyId)) {
+          console.log(`🔍 [ApiKeyService] Updating last used for key ${cached.keyId}`);
+          this.updateLastUsed(agentId, cached.keyId).catch(error =>
+            console.warn(`Failed to update last used for key ${cached.keyId}:`, error)
+          );
+        }
+        return cached.valid;
+      }
+      if (cached) {
+        this.validationCache.delete(cacheKey);
+      }
 
       const keys = await this.getApiKeys(agentId);
       console.log(`🔍 [ApiKeyService] Found ${keys.length} stored API keys for agent ${agentId}`);
@@ -246,6 +284,7 @@ export class ApiKeyService {
         );
       }
 
+      let matchedKeyId: string | undefined;
       const keyExists = keys.some(key => {
         const matches = key.key === apiKey;
         console.log(`🔍 [ApiKeyService] Comparing stored key ${key.id}:`, {
@@ -253,6 +292,9 @@ export class ApiKeyService {
           providedKeyPrefix: apiKey ? apiKey.substring(0, 10) + '...' : 'none',
           matches,
         });
+        if (matches) {
+          matchedKeyId = key.id;
+        }
         return matches;
       });
 
@@ -261,13 +303,18 @@ export class ApiKeyService {
         totalKeysChecked: keys.length,
       });
 
+      this.validationCache.set(cacheKey, {
+        valid: keyExists,
+        ...(matchedKeyId ? { keyId: matchedKeyId } : {}),
+        expiresAt: now + this.VALIDATION_CACHE_TTL_MS,
+      });
+
       if (keyExists) {
         // Update last used timestamp asynchronously
-        const keyId = keys.find(key => key.key === apiKey)?.id;
-        if (keyId) {
-          console.log(`🔍 [ApiKeyService] Updating last used for key ${keyId}`);
-          this.updateLastUsed(agentId, keyId).catch(error =>
-            console.warn(`Failed to update last used for key ${keyId}:`, error)
+        if (matchedKeyId && this.shouldWriteLastUsed(agentId, matchedKeyId)) {
+          console.log(`🔍 [ApiKeyService] Updating last used for key ${matchedKeyId}`);
+          this.updateLastUsed(agentId, matchedKeyId).catch(error =>
+            console.warn(`Failed to update last used for key ${matchedKeyId}:`, error)
           );
         }
       }
@@ -278,7 +325,6 @@ export class ApiKeyService {
       return false;
     }
   }
-
 
   /**
    * Get total count of API keys across all agents

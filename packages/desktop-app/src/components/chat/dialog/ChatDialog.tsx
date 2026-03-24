@@ -1880,6 +1880,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     currentSession,
     storeSessionKey,
+    storeSessionEnded,
+    storeSessionStopped,
     agentId,
     resolvedAgentId: agent?.id,
     hydrateSessionLiveStreams,

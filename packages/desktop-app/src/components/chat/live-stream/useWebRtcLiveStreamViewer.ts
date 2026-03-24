@@ -619,6 +619,7 @@ export const useWebRtcLiveStreamViewer = ({
 
       webRtcSinceRef.current = 0;
       let consecutivePollFailures = 0;
+      let connectedIdlePolls = 0;
       const pollEvents = async (): Promise<void> => {
         if (
           !isCurrentWebRtcInstance(instanceToken, peer) ||
@@ -638,6 +639,9 @@ export const useWebRtcLiveStreamViewer = ({
           });
           consecutivePollFailures = 0;
           const events = Array.isArray(payload?.events) ? payload.events : [];
+          if (events.length > 0) {
+            connectedIdlePolls = 0;
+          }
           for (const signalEvent of events) {
             const ts =
               typeof (signalEvent as any)?.timestamp === 'number'
@@ -663,6 +667,28 @@ export const useWebRtcLiveStreamViewer = ({
               await peer.addIceCandidate((signalEvent as any).payload.candidate).catch(() => {
                 // ignore race while remote description is being set
               });
+            }
+          }
+
+          const connectionEstablished =
+            peer.connectionState === 'connected' ||
+            peer.iceConnectionState === 'connected' ||
+            peer.iceConnectionState === 'completed';
+          if (connectionEstablished && events.length === 0) {
+            connectedIdlePolls += 1;
+            if (connectedIdlePolls >= 12) {
+              shouldScheduleNextPoll = false;
+              console.log(
+                '[WebRTCLiveStreamWindow] Stopping signaling poll after WebRTC connection stabilized',
+                {
+                  sessionId,
+                  streamId,
+                  webrtcSessionId: webRtcSessionIdRef.current,
+                  connectionState: peer.connectionState,
+                  iceConnectionState: peer.iceConnectionState,
+                  idlePolls: connectedIdlePolls,
+                }
+              );
             }
           }
         } catch (error) {
