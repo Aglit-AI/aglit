@@ -330,6 +330,16 @@ export interface AgentConfig extends Omit<
 > {
   /** Stable identifier for the agent (UUID). */
   id: string;
+  /**
+   * Optional base agent to inherit from.
+   * Inheritance is limited to one level deep.
+   */
+  baseAgentId?: string;
+  /**
+   * Optional prompt content to append to the resolved base system prompt.
+   * If `systemPrompt` is set, it overrides base prompt text and this field is ignored.
+   */
+  extendedSystemPrompt?: string;
   /** Ordered list of tool IDs enabled for this agent. */
   toolIds: ToolIdentifier[];
 

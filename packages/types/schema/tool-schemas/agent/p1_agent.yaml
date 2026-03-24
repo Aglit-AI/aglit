@@ -91,6 +91,12 @@ p1_agent:
           systemPrompt:
             type: string
             description: System prompt for the agent.
+          baseAgentId:
+            type: string
+            description: Optional base agent ID to inherit from (one level max).
+          extendedSystemPrompt:
+            type: string
+            description: Optional prompt text to append to inherited/base system prompt.
           toolIds:
             type: array
             items:
@@ -722,6 +728,12 @@ p1_agent:
           systemPrompt:
             type: string
             description: System prompt.
+          baseAgentId:
+            type: string
+            description: Base agent id.
+          extendedSystemPrompt:
+            type: string
+            description: Prompt text appended to inherited/base system prompt.
           shortDescription:
             type: string
             description: Short description.

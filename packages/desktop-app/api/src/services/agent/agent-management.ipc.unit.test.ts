@@ -110,4 +110,82 @@ describe('Desktop IPC Harness - Agent Management', () => {
     expect(rootAgent?.toolIds.some(id => id.startsWith('local_'))).toBe(false);
     expect(rootAgent?.toolIds.some(id => id.startsWith('p3_'))).toBe(false);
   });
+
+  it('supports base-agent inheritance with extendedSystemPrompt and systemPrompt override', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const primaryToolId = harness.manifest.toolIds[0] as ToolId;
+    const secondaryToolId = (harness.manifest.toolIds[1] as ToolId | undefined) ?? primaryToolId;
+
+    const baseAgent = await harness.agentManagementService.createAgent({
+      name: 'Inheritance Base Agent',
+      shortDescription: 'Base agent for inheritance test',
+      systemPrompt: 'Base system prompt content.',
+      toolIds: [primaryToolId],
+      categories: ['Test'],
+    });
+
+    const extendedAgent = await harness.agentManagementService.createAgent({
+      name: 'Inheritance Extended Agent',
+      shortDescription: 'Child agent using extended system prompt',
+      baseAgentId: baseAgent.id,
+      extendedSystemPrompt: 'Extended child prompt content.',
+      toolIds: [secondaryToolId],
+      categories: ['Test'],
+    });
+
+    const resolvedExtended = await harness.agentManagementService.getAgent(extendedAgent.id);
+    expect(resolvedExtended).toBeDefined();
+    expect(resolvedExtended?.systemPrompt).toContain('Base system prompt content.');
+    expect(resolvedExtended?.systemPrompt).toContain('Extended child prompt content.');
+    expect(resolvedExtended?.toolIds).toEqual(
+      expect.arrayContaining([primaryToolId, secondaryToolId])
+    );
+
+    const overrideAgent = await harness.agentManagementService.createAgent({
+      name: 'Inheritance Override Agent',
+      shortDescription: 'Child agent overriding base system prompt',
+      baseAgentId: baseAgent.id,
+      systemPrompt: 'Child override prompt only.',
+      toolIds: [secondaryToolId],
+      categories: ['Test'],
+    });
+
+    const resolvedOverride = await harness.agentManagementService.getAgent(overrideAgent.id);
+    expect(resolvedOverride).toBeDefined();
+    expect(resolvedOverride?.systemPrompt).toContain('Child override prompt only.');
+    expect(resolvedOverride?.systemPrompt).not.toContain('Base system prompt content.');
+  });
+
+  it('enforces one-level base-agent inheritance', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const toolId = harness.manifest.toolIds[0] as ToolId;
+
+    const baseAgent = await harness.agentManagementService.createAgent({
+      name: 'One Level Base',
+      shortDescription: 'Base agent for one-level inheritance check',
+      systemPrompt: 'Top-level base prompt.',
+      toolIds: [toolId],
+      categories: ['Test'],
+    });
+
+    const childAgent = await harness.agentManagementService.createAgent({
+      name: 'One Level Child',
+      shortDescription: 'First-level inherited agent',
+      baseAgentId: baseAgent.id,
+      extendedSystemPrompt: 'First-level extension.',
+      toolIds: [toolId],
+      categories: ['Test'],
+    });
+
+    await expect(
+      harness.agentManagementService.createAgent({
+        name: 'One Level Grandchild',
+        shortDescription: 'Invalid second-level inherited agent',
+        baseAgentId: childAgent.id,
+        extendedSystemPrompt: 'Second-level extension should be rejected.',
+        toolIds: [toolId],
+        categories: ['Test'],
+      })
+    ).rejects.toThrow('one level');
+  });
 });

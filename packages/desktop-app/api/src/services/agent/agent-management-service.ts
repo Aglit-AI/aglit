@@ -211,6 +211,14 @@ const normalizeOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const normalizeBaseAgentId = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 const extractAgentSessionFromPath = (
   candidatePath: string
 ): { agentId: string; sessionId: string; sessionRoot: string } | null => {
@@ -2154,6 +2162,8 @@ try {
       const shouldRefresh =
         current.hidden !== packagedAgent.hidden ||
         current.name !== packagedAgent.name ||
+        current.baseAgentId !== packagedAgent.baseAgentId ||
+        current.extendedSystemPrompt !== packagedAgent.extendedSystemPrompt ||
         current.description !== packagedAgent.description ||
         current.shortDescription !== packagedAgent.shortDescription ||
         current.systemPrompt !== packagedAgent.systemPrompt ||
@@ -2497,6 +2507,8 @@ try {
     // Compare each field
     const fieldsToCompare: (keyof AgentConfig)[] = [
       'name',
+      'baseAgentId',
+      'extendedSystemPrompt',
       'systemPrompt',
       'toolIds',
       'toolIdToAgentSpecificToolContext',
@@ -2658,6 +2670,214 @@ try {
     return Array.from(ids);
   }
 
+  private normalizeAgentToolContext(agent: AgentConfig): AgentConfig {
+    return {
+      ...agent,
+      toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
+    };
+  }
+
+  private mergeInheritedAgentConfig(baseAgent: AgentConfig, childAgent: AgentConfig): AgentConfig {
+    const basePrompt =
+      typeof baseAgent.systemPrompt === 'string' ? baseAgent.systemPrompt.trim() : '';
+    const childPrompt =
+      typeof childAgent.systemPrompt === 'string' ? childAgent.systemPrompt.trim() : '';
+    const childExtendedPrompt =
+      typeof childAgent.extendedSystemPrompt === 'string'
+        ? childAgent.extendedSystemPrompt.trim()
+        : '';
+
+    const mergedSystemPrompt =
+      childPrompt.length > 0
+        ? childPrompt
+        : [basePrompt, childExtendedPrompt].filter(part => part.length > 0).join('\n\n');
+
+    const mergedToolIds = Array.from(
+      new Set<ToolId>([
+        ...(Array.isArray(baseAgent.toolIds) ? (baseAgent.toolIds as ToolId[]) : []),
+        ...(Array.isArray(childAgent.toolIds) ? (childAgent.toolIds as ToolId[]) : []),
+      ])
+    );
+
+    const mergedToolContext: AgentConfig['toolIdToAgentSpecificToolContext'] = {
+      ...(baseAgent.toolIdToAgentSpecificToolContext || {}),
+    };
+    if (childAgent.toolIdToAgentSpecificToolContext) {
+      for (const [toolId, childContext] of Object.entries(childAgent.toolIdToAgentSpecificToolContext)) {
+        mergedToolContext[toolId] = {
+          ...(mergedToolContext?.[toolId] || {}),
+          ...(childContext || {}),
+        };
+      }
+    }
+
+    const mergedProviderSettings =
+      baseAgent.providerSettings || childAgent.providerSettings
+        ? {
+            ...(baseAgent.providerSettings || {}),
+            ...(childAgent.providerSettings || {}),
+          }
+        : undefined;
+
+    const mergedProviderModelSettings =
+      baseAgent.providerModelSettings || childAgent.providerModelSettings
+        ? {
+            ...(baseAgent.providerModelSettings || {}),
+            ...(childAgent.providerModelSettings || {}),
+          }
+        : undefined;
+
+    const mergedSecurityConfig =
+      baseAgent.securityConfig || childAgent.securityConfig
+        ? {
+            ...(baseAgent.securityConfig || {}),
+            ...(childAgent.securityConfig || {}),
+          }
+        : undefined;
+
+    return {
+      ...baseAgent,
+      ...childAgent,
+      id: childAgent.id,
+      name: childAgent.name || baseAgent.name,
+      baseAgentId: childAgent.baseAgentId,
+      systemPrompt: mergedSystemPrompt,
+      toolIds: mergedToolIds,
+      toolIdToAgentSpecificToolContext: mergedToolContext,
+      providerSettings: mergedProviderSettings,
+      providerModelSettings: mergedProviderModelSettings,
+      securityConfig: mergedSecurityConfig,
+      isDefault: childAgent.isDefault ?? false,
+      deletedAt: childAgent.deletedAt,
+    };
+  }
+
+  private resolveAgentInheritanceFromMap(
+    agent: AgentConfig,
+    agentMap: Map<string, AgentConfig>
+  ): AgentConfig {
+    const baseAgentId = normalizeBaseAgentId(agent.baseAgentId);
+    if (!baseAgentId) {
+      if (
+        (!agent.systemPrompt || agent.systemPrompt.trim().length === 0) &&
+        typeof agent.extendedSystemPrompt === 'string' &&
+        agent.extendedSystemPrompt.trim().length > 0
+      ) {
+        return {
+          ...agent,
+          systemPrompt: agent.extendedSystemPrompt.trim(),
+        };
+      }
+      return agent;
+    }
+
+    if (baseAgentId === agent.id) {
+      console.warn(`⚠️ [AgentManagement] Agent ${agent.id} cannot inherit from itself`);
+      return agent;
+    }
+
+    const baseAgent = agentMap.get(baseAgentId);
+    if (!baseAgent || baseAgent.deletedAt) {
+      console.warn(
+        `⚠️ [AgentManagement] Agent ${agent.id} references missing base agent: ${baseAgentId}`
+      );
+      return agent;
+    }
+
+    if (normalizeBaseAgentId(baseAgent.baseAgentId)) {
+      console.warn(
+        `⚠️ [AgentManagement] Agent ${agent.id} inherits from ${baseAgentId}, but nested inheritance is not allowed`
+      );
+      return agent;
+    }
+
+    return this.mergeInheritedAgentConfig(baseAgent, agent);
+  }
+
+  private async getRawAgentById(
+    agentId: string,
+    options?: { skipReload?: boolean }
+  ): Promise<AgentConfig | null> {
+    const ephemeral = this.getEphemeralAgent(agentId);
+    if (ephemeral) {
+      return this.normalizeAgentToolContext(ephemeral);
+    }
+
+    const persistedAgent = this.userCreatedAgents.get(agentId);
+    if (persistedAgent) {
+      if (persistedAgent.deletedAt) {
+        return null;
+      }
+      if (isPersistedManagedPackageAgent(persistedAgent)) {
+        const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+        const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
+        if (managedAgent) {
+          return this.normalizeAgentToolContext(
+            mergeManagedAgentWithPersistedState(managedAgent.agent, persistedAgent)
+          );
+        }
+      }
+      return this.normalizeAgentToolContext(persistedAgent);
+    }
+
+    const defaultAgent = this.getDefaultAgent(agentId);
+    if (defaultAgent) {
+      return this.normalizeAgentToolContext(defaultAgent);
+    }
+
+    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
+    if (managedAgent) {
+      return this.normalizeAgentToolContext(managedAgent.agent);
+    }
+
+    if (!options?.skipReload) {
+      await this.reloadAgentsFromDiskIfStale(`getRawAgentById:${agentId}`);
+      return this.getRawAgentById(agentId, { skipReload: true });
+    }
+
+    return null;
+  }
+
+  private async resolveAgentInheritance(agent: AgentConfig): Promise<AgentConfig> {
+    const baseAgentId = normalizeBaseAgentId(agent.baseAgentId);
+    if (!baseAgentId) {
+      if (
+        (!agent.systemPrompt || agent.systemPrompt.trim().length === 0) &&
+        typeof agent.extendedSystemPrompt === 'string' &&
+        agent.extendedSystemPrompt.trim().length > 0
+      ) {
+        return {
+          ...agent,
+          systemPrompt: agent.extendedSystemPrompt.trim(),
+        };
+      }
+      return agent;
+    }
+
+    if (baseAgentId === agent.id) {
+      console.warn(`⚠️ [AgentManagement] Agent ${agent.id} cannot inherit from itself`);
+      return agent;
+    }
+
+    const baseAgent = await this.getRawAgentById(baseAgentId, { skipReload: true });
+    if (!baseAgent || baseAgent.deletedAt) {
+      console.warn(
+        `⚠️ [AgentManagement] Agent ${agent.id} references missing base agent: ${baseAgentId}`
+      );
+      return agent;
+    }
+
+    if (normalizeBaseAgentId(baseAgent.baseAgentId)) {
+      console.warn(
+        `⚠️ [AgentManagement] Agent ${agent.id} inherits from ${baseAgentId}, but nested inheritance is not allowed`
+      );
+      return agent;
+    }
+
+    return this.mergeInheritedAgentConfig(baseAgent, agent);
+  }
+
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
     await this.ensureNonRootSystemAgentsUpToDateIfStale();
@@ -2763,32 +2983,37 @@ try {
       console.debug(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
     }
 
+    const normalizedMergedAgents = mergedAgents.map((agent: AgentConfig) =>
+      this.normalizeAgentToolContext(agent)
+    );
+    const normalizedMergedAgentMap = new Map<string, AgentConfig>();
+    normalizedMergedAgents.forEach(agent => {
+      normalizedMergedAgentMap.set(agent.id, agent);
+    });
+
+    const resolvedMergedAgents = normalizedMergedAgents.map(agent =>
+      this.resolveAgentInheritanceFromMap(agent, normalizedMergedAgentMap)
+    );
+
     // Filter out hidden agents unless explicitly requested
     const filteredAgents = includeHidden
-      ? mergedAgents
-      : mergedAgents.filter(agent => !agent.hidden);
+      ? resolvedMergedAgents
+      : resolvedMergedAgents.filter(agent => !agent.hidden);
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(
         `📋 [AgentManagement] After filtering (includeHidden=${includeHidden}): ${filteredAgents.length} visible agents`
       );
     }
 
-    const normalizedAgents = filteredAgents.map((agent: AgentConfig) => ({
-      ...agent,
-      toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-    }));
-
-    const rootAgentIndex = normalizedAgents.findIndex(
+    const rootAgentIndex = filteredAgents.findIndex(
       (agent: AgentConfig) => agent.id === ROOT_AGENT_ID
     );
     if (rootAgentIndex > 0) {
-      const [rootAgent] = normalizedAgents.splice(rootAgentIndex, 1);
-      normalizedAgents.unshift(rootAgent);
+      const [rootAgent] = filteredAgents.splice(rootAgentIndex, 1);
+      filteredAgents.unshift(rootAgent);
     }
 
-    const hydratedAgents = await Promise.all(
-      normalizedAgents.map(agent => this.hydrateRootAgentTools(agent))
-    );
+    const hydratedAgents = await Promise.all(filteredAgents.map(agent => this.hydrateRootAgentTools(agent)));
     return hydratedAgents.map(agent => this.ensureAlwaysEnabledTools(agent));
   }
 
@@ -2805,75 +3030,11 @@ try {
       return cached.config;
     }
 
-    const ephemeral = this.getEphemeralAgent(agentId);
-    if (ephemeral) {
-      const agentWithContext = {
-        ...ephemeral,
-        toolIdToAgentSpecificToolContext: ephemeral.toolIdToAgentSpecificToolContext || {},
-      };
+    const rawAgent = await this.getRawAgentById(agentId, { skipReload: true });
+    if (rawAgent) {
+      const inherited = await this.resolveAgentInheritance(rawAgent);
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
-        await this.hydrateRootAgentTools(agentWithContext)
-      );
-      const result = this.ensureAlwaysEnabledTools(hydrated);
-      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
-      return result;
-    }
-
-    // Check for user-specific overrides (also covers default agents that were updated)
-    const persistedAgent = this.userCreatedAgents.get(agentId);
-    if (persistedAgent) {
-      if (persistedAgent.deletedAt) {
-        return null;
-      }
-      if (isPersistedManagedPackageAgent(persistedAgent)) {
-        const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
-        const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
-        if (managedAgent) {
-          const hydrated = await this.applyReasonRequirementToSystemPrompt(
-            await this.hydrateRootAgentTools(
-              mergeManagedAgentWithPersistedState(managedAgent.agent, persistedAgent)
-            )
-          );
-          const result = this.ensureAlwaysEnabledTools(hydrated);
-          resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
-          return result;
-        }
-      }
-      const agentWithContext = {
-        ...persistedAgent,
-        toolIdToAgentSpecificToolContext: persistedAgent.toolIdToAgentSpecificToolContext || {},
-      };
-      const hydrated = await this.applyReasonRequirementToSystemPrompt(
-        await this.hydrateRootAgentTools(agentWithContext)
-      );
-      const result = this.ensureAlwaysEnabledTools(hydrated);
-      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
-      return result;
-    }
-    const defaultAgent = this.getDefaultAgent(agentId);
-    if (defaultAgent) {
-      // console.log('[AgentManagement] getAgent returning default agent:', {
-      //   agentId,
-      //   examplePhrasesCount: defaultAgent.examplePhrases?.length ?? 0,
-      //   examplePhrasesSample: defaultAgent.examplePhrases?.slice(0, 3) ?? [],
-      // });
-      const agent = {
-        ...defaultAgent,
-        toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
-      };
-      const hydrated = await this.applyReasonRequirementToSystemPrompt(
-        await this.hydrateRootAgentTools(agent)
-      );
-      const result = this.ensureAlwaysEnabledTools(hydrated);
-      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
-      return result;
-    }
-
-    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
-    if (managedAgent) {
-      const hydrated = await this.applyReasonRequirementToSystemPrompt(
-        await this.hydrateRootAgentTools(managedAgent.agent)
+        await this.hydrateRootAgentTools(inherited)
       );
       const result = this.ensureAlwaysEnabledTools(hydrated);
       resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
@@ -2957,7 +3118,8 @@ try {
         ...agentVersion,
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
       };
-      const hydrated = await this.hydrateRootAgentTools(agent);
+      const inherited = await this.resolveAgentInheritance(agent);
+      const hydrated = await this.hydrateRootAgentTools(inherited);
       return this.ensureAlwaysEnabledTools(hydrated);
     }
 
@@ -2980,7 +3142,8 @@ try {
       ...latestVersion,
       toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
     };
-    const hydrated = await this.hydrateRootAgentTools(agent);
+    const inherited = await this.resolveAgentInheritance(agent);
+    const hydrated = await this.hydrateRootAgentTools(inherited);
     return this.ensureAlwaysEnabledTools(hydrated);
   }
 
@@ -3533,7 +3696,7 @@ try {
       );
     }
 
-    const existingAgent = await this.getAgent(agentId);
+    const existingAgent = await this.getRawAgentById(agentId);
     if (!existingAgent) {
       throw new Error(`Agent not found: ${agentId}`);
     }
@@ -3794,13 +3957,43 @@ try {
       errors.push('Agent name is required');
     }
 
-    if (!agentConfig.systemPrompt || agentConfig.systemPrompt.trim() === '') {
+    const baseAgentId = normalizeBaseAgentId(agentConfig.baseAgentId);
+    if (agentConfig.baseAgentId !== undefined && !baseAgentId) {
+      errors.push('baseAgentId must be a non-empty string when provided');
+    } else if (baseAgentId === agentConfig.id) {
+      errors.push('baseAgentId cannot reference the same agent');
+    }
+
+    if (
+      agentConfig.extendedSystemPrompt !== undefined &&
+      typeof agentConfig.extendedSystemPrompt !== 'string'
+    ) {
+      errors.push('extendedSystemPrompt must be a string');
+    }
+
+    let resolvedBaseAgentForValidation: AgentConfig | null = null;
+    if (baseAgentId) {
+      resolvedBaseAgentForValidation = await this.getRawAgentById(baseAgentId, { skipReload: true });
+      if (!resolvedBaseAgentForValidation) {
+        errors.push(`baseAgentId references a missing agent: ${baseAgentId}`);
+      } else if (normalizeBaseAgentId(resolvedBaseAgentForValidation.baseAgentId)) {
+        errors.push('Base inheritance only supports one level. Base agent cannot also define baseAgentId.');
+      }
+    }
+
+    const hasSystemPrompt =
+      typeof agentConfig.systemPrompt === 'string' && agentConfig.systemPrompt.trim() !== '';
+    const hasExtendedSystemPrompt =
+      typeof agentConfig.extendedSystemPrompt === 'string' &&
+      agentConfig.extendedSystemPrompt.trim() !== '';
+
+    if (!hasSystemPrompt && !hasExtendedSystemPrompt && !baseAgentId) {
       errors.push('Agent description is required');
     }
 
-    if (!Array.isArray(agentConfig.toolIds)) {
+    if (agentConfig.toolIds !== undefined && !Array.isArray(agentConfig.toolIds)) {
       errors.push('toolIds must be an array');
-    } else if (agentConfig.toolIds.length === 0) {
+    } else if (!baseAgentId && Array.isArray(agentConfig.toolIds) && agentConfig.toolIds.length === 0) {
       warnings.push('Agent has no tools configured');
     }
 
@@ -3898,12 +4091,19 @@ try {
       }
     }
 
+    const effectiveToolIdsForContextValidation = new Set<string>([
+      ...(Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : []),
+      ...(Array.isArray(resolvedBaseAgentForValidation?.toolIds)
+        ? (resolvedBaseAgentForValidation?.toolIds as string[])
+        : []),
+    ]);
+
     // Validate toolIdToAgentSpecificToolContext configuration
     if (agentConfig.toolIdToAgentSpecificToolContext) {
       for (const [toolId, toolContext] of Object.entries(
         agentConfig.toolIdToAgentSpecificToolContext
       )) {
-        if (toolId !== '__default__' && !agentConfig.toolIds.includes(toolId as any)) {
+        if (toolId !== '__default__' && !effectiveToolIdsForContextValidation.has(toolId)) {
           warnings.push(
             `toolIdToAgentSpecificToolContext contains tool '${toolId}' not in toolIds`
           );

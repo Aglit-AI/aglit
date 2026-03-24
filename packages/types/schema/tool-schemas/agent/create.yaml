@@ -4,7 +4,6 @@ $defs:
     required:
       - action
       - name
-      - systemPrompt
     properties:
       action:
         type: string
@@ -19,6 +18,12 @@ $defs:
       systemPrompt:
         type: string
         description: System prompt for the agent.
+      baseAgentId:
+        type: string
+        description: Optional base agent ID to inherit from (one level max).
+      extendedSystemPrompt:
+        type: string
+        description: Optional prompt text to append to inherited/base system prompt.
       description:
         type: string
         description: Description.
