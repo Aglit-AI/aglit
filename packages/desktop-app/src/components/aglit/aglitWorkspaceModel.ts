@@ -284,10 +284,15 @@ const resolvePrimaryAssistant = (
     scopedAgents.find(agent => !agent.hidden && !agent.disabled) ||
     scopedAgents[0] ||
     rootAgent;
+  const matchedExplicitAssistant =
+    explicitAgentId && assistantAgent
+      ? matchesPrimaryAssistantAgentId(explicitAgentId, assistantAgent, options)
+      : false;
   const resolvedAssistantName =
     firstNonEmptyString(
-      assistantAgent?.name,
+      matchedExplicitAssistant ? assistantAgent?.name : undefined,
       reference.primaryAssistantName,
+      assistantAgent?.name,
       rootAgent?.name,
       'Lucas'
     ) || 'Lucas';

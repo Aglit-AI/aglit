@@ -143,12 +143,15 @@ const buildReferencesBySlug = (
 };
 
 export const resolveManagedAgentSource = (
-  agent: Agent,
+  agent: Agent | null | undefined,
   options?: {
     activeAccess?: ActiveWorkspaceAccess | null;
     referencesBySlug?: Map<string, AglitReferenceSummary>;
   }
 ): ManagedSource | null => {
+  if (!agent || typeof agent !== 'object') {
+    return null;
+  }
   const managedSourceRaw = (agent as { managedSource?: unknown }).managedSource;
   const importSourceRaw = (agent as { importSource?: unknown }).importSource;
   const managedSource =
@@ -403,6 +406,146 @@ export const matchesWorkspace = (
   return Boolean(
     sourceScopeIdentity && workspaceScopeIdentity && sourceScopeIdentity === workspaceScopeIdentity
   );
+};
+
+const normalizeAgentIdentity = (value: string | undefined): string =>
+  value?.trim().toLowerCase() ?? '';
+
+const stripImportedAgentPrefix = (value: string): string =>
+  value.replace(/^import[a-z0-9]+[_\s-]+/i, '');
+
+const buildAgentIdentityCandidates = (value: string | undefined): string[] => {
+  const normalized = normalizeAgentIdentity(value);
+  if (!normalized) {
+    return [];
+  }
+
+  const candidates = new Set<string>([normalized]);
+  const stripped = normalizeAgentIdentity(stripImportedAgentPrefix(normalized));
+  if (stripped) {
+    candidates.add(stripped);
+  }
+  return Array.from(candidates);
+};
+
+const matchesIdentityCandidates = (candidateValues: string[], targetValues: string[]): boolean => {
+  if (candidateValues.length === 0 || targetValues.length === 0) {
+    return false;
+  }
+
+  for (const candidate of candidateValues) {
+    if (!candidate) {
+      continue;
+    }
+    if (targetValues.includes(candidate)) {
+      return true;
+    }
+    if (targetValues.some(target => candidate.endsWith(`_${target}`))) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+export const findManagedAgentByIdentity = (
+  agents: readonly Agent[],
+  identifier: string | null | undefined,
+  options?: {
+    activeAccess?: ActiveWorkspaceAccess | null;
+    referencesBySlug?: Map<string, AglitReferenceSummary>;
+  }
+): Agent | null => {
+  const targetValues = buildAgentIdentityCandidates(identifier ?? undefined);
+  if (targetValues.length === 0) {
+    return null;
+  }
+
+  let fallbackMatch: Agent | null = null;
+  for (const agent of agents) {
+    const managedSource = resolveManagedAgentSource(agent, options);
+    const agentIdCandidates = buildAgentIdentityCandidates(agent.id);
+    if (targetValues.some(target => agentIdCandidates.includes(target))) {
+      return agent;
+    }
+
+    const originalIdCandidates = buildAgentIdentityCandidates(managedSource?.originalId);
+    if (targetValues.some(target => originalIdCandidates.includes(target))) {
+      return agent;
+    }
+
+    const resourceIdCandidates = buildAgentIdentityCandidates(managedSource?.resourceId);
+    if (targetValues.some(target => resourceIdCandidates.includes(target))) {
+      return agent;
+    }
+
+    if (
+      !fallbackMatch &&
+      (matchesIdentityCandidates(agentIdCandidates, targetValues) ||
+        matchesIdentityCandidates(originalIdCandidates, targetValues) ||
+        matchesIdentityCandidates(resourceIdCandidates, targetValues))
+    ) {
+      fallbackMatch = agent;
+    }
+  }
+
+  return fallbackMatch;
+};
+
+const buildExpectedWorkspaceAgentOriginalIds = (
+  workspace: Pick<AglitWorkspace, 'kind' | 'slug' | 'primaryAssistantAgentId'>
+): string[] => {
+  if (workspace.kind !== 'reference') {
+    return [];
+  }
+
+  const expected = new Set<string>();
+  const primaryAssistantAgentId = normalizeAgentIdentity(workspace.primaryAssistantAgentId);
+  if (primaryAssistantAgentId) {
+    expected.add(primaryAssistantAgentId);
+  }
+
+  const slug = workspace.slug?.trim();
+  if (slug) {
+    expected.add(normalizeAgentIdentity(`${slug}-myra-agent`));
+    expected.add(normalizeAgentIdentity(`${slug}-gizmo-agent`));
+  }
+
+  return Array.from(expected).filter(Boolean);
+};
+
+export const matchesWorkspaceAgent = (
+  agent: Agent,
+  workspace: AglitWorkspace,
+  options?: {
+    activeAccess?: ActiveWorkspaceAccess | null;
+    referencesBySlug?: Map<string, AglitReferenceSummary>;
+  }
+): boolean => {
+  const managedSource = resolveManagedAgentSource(agent, options);
+  if (matchesWorkspace(managedSource, workspace)) {
+    return true;
+  }
+
+  const expectedOriginalIds = buildExpectedWorkspaceAgentOriginalIds(workspace);
+  if (expectedOriginalIds.length === 0) {
+    return false;
+  }
+
+  const normalizedAgentId = normalizeAgentIdentity(agent.id);
+  if (expectedOriginalIds.includes(normalizedAgentId)) {
+    return true;
+  }
+  if (expectedOriginalIds.some(expectedId => normalizedAgentId.endsWith(`_${expectedId}`))) {
+    return true;
+  }
+
+  const normalizedOriginalId = normalizeAgentIdentity(managedSource?.originalId);
+  if (normalizedOriginalId && expectedOriginalIds.includes(normalizedOriginalId)) {
+    return true;
+  }
+
+  return false;
 };
 
 export const createReferencesBySlug = buildReferencesBySlug;

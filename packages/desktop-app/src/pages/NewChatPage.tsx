@@ -19,6 +19,7 @@ import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
+import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
   MYRA_PERSONALIZATION_AGENT_ID,
@@ -29,7 +30,7 @@ import {
 import {
   createReferencesBySlug,
   matchesWorkspace,
-  resolveManagedAgentSource,
+  matchesWorkspaceAgent,
   resolveManagedTaskSource,
 } from '@/utils/aglitWorkspace';
 
@@ -91,6 +92,8 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
+import { buildFallbackWorkspaceAgent } from '../utils/workspaceAgentFallback';
+import { resolveWorkspaceTaskFromResource } from '../utils/workspaceTaskFallback';
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -137,10 +140,18 @@ const isSystemAgent = (agent: { id?: string; categories?: string[] | null | unde
   agent.id === MYRA_PERSONALIZATION_AGENT_ID ||
   (agent.categories ?? []).some(category => category === 'System');
 
-const appendOptimisticRemoteUserMessage = (
-  sessionId: string,
-  content: string
-): string | null => {
+const isDefaultWorkspaceOnlyAgent = (
+  agent: { id?: string; name?: string | null | undefined },
+  isReferenceWorkspace: boolean
+): boolean => {
+  if (!isReferenceWorkspace) {
+    return false;
+  }
+  const normalizedName = agent.name?.trim().toLowerCase() || '';
+  return agent.id === ROOT_AGENT_ID || normalizedName === 'lucas';
+};
+
+const appendOptimisticRemoteUserMessage = (sessionId: string, content: string): string | null => {
   const trimmed = content.trim();
   if (!sessionId || !trimmed) {
     return null;
@@ -294,11 +305,7 @@ const buildRemoteInitialSendFailureMessage = (error: unknown): SessionMessage =>
   const rawMessage = extractRemoteInitialSendErrorMessage(error);
   const isQuota = isQuotaLikeErrorMessage(rawMessage);
   const isAuth = !isQuota && isAuthLikeErrorMessage(rawMessage);
-  const content = isQuota
-    ? rawMessage
-    : isAuth
-      ? rawMessage
-      : rawMessage;
+  const content = isQuota ? rawMessage : isAuth ? rawMessage : rawMessage;
 
   return {
     id: crypto.randomUUID(),
@@ -749,7 +756,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? queryValue.trim()
       : null;
   }, [activeWorkspaceAccess?.workspaceId]);
-  const { data: tasks = [] } = useTasks();
+  const { data: tasks = [], refetch: refetchTasks } = useTasks();
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
   const {
@@ -762,6 +769,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
   const referencesBySlug = React.useMemo(() => createReferencesBySlug(references), [references]);
+  const workspaceReferenceResources = useWorkspaceReferenceResources(
+    selectedWorkspace.kind === 'reference'
+      ? selectedWorkspace.workspaceId || selectedWorkspace.id
+      : null
+  );
   const primaryAssistantId = React.useMemo(() => {
     if (selectedWorkspace.kind === 'reference') {
       return selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
@@ -770,14 +782,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [selectedWorkspace]);
   const workspaceAgents = React.useMemo(() => {
     const scopedAgents = agents.filter(agent =>
-      matchesWorkspace(
-        resolveManagedAgentSource(agent, {
-          referencesBySlug,
-        }),
-        selectedWorkspace
-      )
+      matchesWorkspaceAgent(agent, selectedWorkspace, {
+        referencesBySlug,
+      })
     );
-    const sortedAgents = [...scopedAgents].sort((left, right) => {
+    const scopedAgentPool =
+      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
+        ? workspaceReferenceResources.agents.map(resource => {
+            const exactAgent =
+              scopedAgents.find(agent => agent.id === resource.id) ||
+              agents.find(agent => agent.id === resource.id);
+            return exactAgent || buildFallbackWorkspaceAgent(selectedWorkspace, resource);
+          })
+        : scopedAgents;
+    const sortedAgents = [...scopedAgentPool].sort((left, right) => {
       const leftSystemRank = isSystemAgent(left) ? 0 : 1;
       const rightSystemRank = isSystemAgent(right) ? 0 : 1;
       if (leftSystemRank !== rightSystemRank) {
@@ -791,13 +809,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
       : sortedAgents;
     const seen = new Set<string>();
     return orderedAgents.filter(agent => {
-      if (!agent?.id || seen.has(agent.id)) {
+      if (
+        !agent?.id ||
+        seen.has(agent.id) ||
+        isDefaultWorkspaceOnlyAgent(agent, selectedWorkspace.kind === 'reference')
+      ) {
         return false;
       }
       seen.add(agent.id);
       return true;
     });
-  }, [agents, primaryAssistantId, referencesBySlug, selectedWorkspace]);
+  }, [
+    agents,
+    primaryAssistantId,
+    referencesBySlug,
+    selectedWorkspace,
+    workspaceReferenceResources.agents,
+  ]);
   const [selectedAssistantId, setSelectedAssistantId] = React.useState(primaryAssistantId);
   React.useEffect(() => {
     setSelectedAssistantId(primaryAssistantId);
@@ -809,12 +837,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setSelectedAssistantId(workspaceAgents[0]?.id || primaryAssistantId);
   }, [primaryAssistantId, selectedAssistantId, workspaceAgents]);
   const selectedAssistant = React.useMemo(
-    () => agents.find(agent => agent.id === selectedAssistantId) || null,
-    [agents, selectedAssistantId]
+    () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
+    [selectedAssistantId, workspaceAgents]
   );
   const agentId = selectedAssistant?.id || selectedAssistantId || ROOT_AGENT_ID;
+  const referencePrimaryAgentName =
+    selectedWorkspace.kind === 'reference'
+      ? workspaceReferenceResources.agents[0]?.name
+      : undefined;
   const agentDisplayName =
-    selectedAssistant?.name?.trim() || selectedWorkspace.primaryAssistantName || 'Assistant';
+    selectedAssistant?.name?.trim() ||
+    referencePrimaryAgentName ||
+    selectedWorkspace.primaryAssistantName ||
+    'Assistant';
   const fallbackWorkspaceExamplePhrases =
     agentId === primaryAssistantId ? selectedWorkspace.primaryAssistantExamplePhrases : undefined;
   const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
@@ -945,8 +980,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const [personalizedGlintDailyChecked, setPersonalizedGlintDailyChecked] =
     usePendingBooleanOverride(personalizedGlintDailyEnabled, updateTaskMutation.isPending);
-  const useWorkspaceTaskRailOnly =
-    selectedWorkspace.kind === 'reference' && isRemoteScopedLocation();
+  const useWorkspaceTaskRailOnly = selectedWorkspace.kind === 'reference';
   const [draft, setDraft] = React.useState('');
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [initializingSession, setInitializingSession] = React.useState(false);
@@ -1055,7 +1089,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }) => void)
     | null
   >(null);
-  const refreshRandomSuggestionsRef = React.useRef<(() => Promise<void>) | null>(null);
+  const refreshRandomSuggestionsRef = React.useRef<
+    ((options?: { prioritizeLibraryPhotos?: boolean }) => Promise<void>) | null
+  >(null);
 
   React.useEffect(() => {
     sampledLibraryPhotosRef.current = sampledLibraryPhotos;
@@ -1174,33 +1210,77 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => resolveWorkspaceTaskIconUrl(selectedWorkspace),
     [selectedWorkspace]
   );
+  const workspaceTaskEntries = React.useMemo(
+    () =>
+      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.tasks.length > 0
+        ? workspaceReferenceResources.tasks.map(task => {
+            const resolvedTask = resolveWorkspaceTaskFromResource(tasks, selectedWorkspace, task);
+            return {
+              id: task.id,
+              originalId: task.originalId,
+              runTaskId: resolvedTask?.id || null,
+              taskName: task.name?.trim() || 'Untitled Task',
+              taskSubtitle: task.description?.trim() || '',
+              previewImageUrl: undefined as string | undefined,
+              isPersonalized: false,
+            };
+          })
+        : homeTasks.map(task => {
+            const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+            const taskName = preview.title || task.name?.trim() || 'Untitled Task';
+            const taskSubtitle = preview.subtitle || task.description?.trim() || '';
+            const previewImageUrl = preview.imageUrl
+              ? (resolveSessionAssetSrc([preview.imageUrl]) ??
+                (preview.imageUrl.startsWith('/')
+                  ? `file://${preview.imageUrl}`
+                  : preview.imageUrl))
+              : undefined;
+            return {
+              id: task.id,
+              originalId: task.id,
+              runTaskId: task.id,
+              taskName,
+              taskSubtitle,
+              previewImageUrl,
+              isPersonalized: (task as Record<string, unknown>).source === 'personalization',
+            };
+          }),
+    [homeTasks, selectedWorkspace, tasks, workspaceReferenceResources.tasks]
+  );
   const taskRailItems = React.useMemo(
     () =>
-      homeTasks
+      workspaceTaskEntries
         .map(task => {
-          const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
-          const taskName = preview.title || task.name?.trim() || 'Untitled Task';
+          const taskName = task.taskName;
           const suggestionTitle = toTaskSuggestionPrompt(taskName);
           const title = useWorkspaceTaskRailOnly ? taskName : suggestionTitle || '';
-          const previewImageUrl = preview.imageUrl
-            ? (resolveSessionAssetSrc([preview.imageUrl]) ??
-              (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
-            : undefined;
           return {
             id: `task-${task.id}`,
             title,
-            backgroundImageUrl: previewImageUrl,
+            backgroundImageUrl: task.previewImageUrl,
             thumbUrl: workspaceTaskIconUrl,
             icon: ListTodo,
             centerContent: false,
             compact: true,
-            isPersonalized: (task as Record<string, unknown>).source === 'personalization',
+            isPersonalized: task.isPersonalized,
             disabled: runTaskMutation.isPending || updateTaskMutation.isPending,
             onClick: async () => {
               try {
                 const isRemoteWorkspace = isRemoteScopedLocation();
+                let resolvedTaskId = task.runTaskId;
+                if (!resolvedTaskId && selectedWorkspace.kind === 'reference') {
+                  const refreshedTasks = (await refetchTasks()).data ?? [];
+                  resolvedTaskId =
+                    resolveWorkspaceTaskFromResource(refreshedTasks, selectedWorkspace, {
+                      id: task.id,
+                      originalId: task.originalId,
+                    })?.id || null;
+                }
+                if (!resolvedTaskId) {
+                  throw new Error(`Workspace task is unavailable: ${task.originalId}`);
+                }
                 const runResult = await runTaskMutation.mutateAsync({
-                  taskId: task.id,
+                  taskId: resolvedTaskId,
                   triggerSource: 'manual',
                   ...(isRemoteWorkspace
                     ? {
@@ -1217,7 +1297,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
                   } else {
                     console.warn('[NewChatPage] Task launch did not return a sessionId', {
-                      taskId: task.id,
+                      taskId: resolvedTaskId,
                       runId: runResult.runId,
                     });
                   }
@@ -1240,15 +1320,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
           return !isVagueSuggestionTaskTitle(item.title);
         }),
     [
-      homeTasks,
       runTaskMutation,
+      refetchTasks,
       setCurrentView,
+      selectedWorkspace,
       showError,
       showSuccess,
       updateTaskMutation.isPending,
       useWorkspaceTaskRailOnly,
+      workspaceTaskEntries,
       workspaceTaskIconUrl,
     ]
+  );
+  const taskRailItemsSignature = React.useMemo(
+    () => taskRailItems.map(item => item.id).join('|'),
+    [taskRailItems]
   );
   const agentExamplePhraseRailItems = React.useMemo<AglitCardRailItem[]>(() => {
     const basePhrases = agentExamplePhrases.slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS);
@@ -1898,6 +1984,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [selectedWorkspace.id, useWorkspaceTaskRailOnly]);
 
   React.useEffect(() => {
+    if (
+      selectedWorkspace.kind !== 'reference' ||
+      useWorkspaceTaskRailOnly ||
+      workspaceReferenceResources.tasks.length === 0
+    ) {
+      return;
+    }
+    void refreshRandomSuggestionsRef.current?.({ prioritizeLibraryPhotos: false });
+  }, [
+    selectedWorkspace.kind,
+    taskRailItemsSignature,
+    useWorkspaceTaskRailOnly,
+    workspaceReferenceResources.tasks.length,
+  ]);
+
+  React.useEffect(() => {
     if (useWorkspaceTaskRailOnly) {
       return;
     }
@@ -2042,22 +2144,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 );
                 if (!sendResult?.success) {
                   throw new Error('Failed to send message');
+                }
+                markOptimisticRemoteUserMessageSent(launchSessionId, optimisticClientMessageId);
+              } catch (error) {
+                const failureMessage = finalizeOptimisticRemoteSessionFailure(
+                  launchSessionId,
+                  optimisticClientMessageId,
+                  error
+                );
+                console.error(
+                  '[NewChatPage] Failed to send scoped remote phrase after navigation:',
+                  {
+                    sessionId: launchSessionId,
+                    agentId: targetAgentId,
+                    error: toErrorLog(error),
+                  }
+                );
+                showError(failureMessage);
               }
-              markOptimisticRemoteUserMessageSent(launchSessionId, optimisticClientMessageId);
-            } catch (error) {
-              const failureMessage = finalizeOptimisticRemoteSessionFailure(
-                launchSessionId,
-                optimisticClientMessageId,
-                error
-              );
-              console.error('[NewChatPage] Failed to send scoped remote phrase after navigation:', {
-                sessionId: launchSessionId,
-                agentId: targetAgentId,
-                error: toErrorLog(error),
-              });
-              showError(failureMessage);
-            }
-          })();
+            })();
           } catch (error) {
             console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
             showError('Failed to start a new chat session.');
@@ -2195,9 +2300,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 chatContext: launchChatApi.getContext(),
               });
               await launchChatApi.checkAuth(resolvedSessionId);
-              const sendResult = await launchChatApi.sendMessage(trimmedDraft, agentId, resolvedSessionId, {
-                attachments: initialAttachments,
-              });
+              const sendResult = await launchChatApi.sendMessage(
+                trimmedDraft,
+                agentId,
+                resolvedSessionId,
+                {
+                  attachments: initialAttachments,
+                }
+              );
               console.log('[NewChatPage] handleSubmit:sendMessage:result', {
                 sessionId: resolvedSessionId,
                 agentId,
@@ -2307,13 +2417,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } finally {
       setLaunchingVoice(false);
     }
-  }, [
-    canUseWindowedOverlay,
-    createSession,
-    openChatViewForSession,
-    openOverlay,
-    showError,
-  ]);
+  }, [canUseWindowedOverlay, createSession, openChatViewForSession, openOverlay, showError]);
 
   const handleOpenSketch = React.useCallback(async () => {
     const sessionId = await ensureDraftSession();
@@ -2586,7 +2690,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                                 void handleTogglePersonalizedGlintDaily(event.target.checked)
                               }
                               disabled={updateTaskMutation.isPending}
-                              className="mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 accent-sky-500 focus:ring-sky-500"
+                              className="aglit-accent-checkbox mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 focus:ring-sky-500"
                             />
                             <span className="block text-[12px] font-medium text-slate-100">
                               Run once a day on autopilot
@@ -2609,7 +2713,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     </div>
                     <button
                       type="button"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      className="aglit-accent-icon-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full backdrop-blur-xl disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() =>
                         void refreshRandomSuggestions({ prioritizeLibraryPhotos: true })
                       }
@@ -2624,7 +2728,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     </button>
                     <button
                       type="button"
-                      className="group relative inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-sky-300/30 bg-slate-950/82 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),0_0_22px_rgba(56,189,248,0.18),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl transition hover:border-sky-200/45 hover:bg-slate-900/88 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      className="aglit-accent-icon-button group relative inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full backdrop-blur-xl disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => setPersonalizeDialogOpen(open => !open)}
                       title="Personalized Glint"
                       aria-label="Personalized Glint"

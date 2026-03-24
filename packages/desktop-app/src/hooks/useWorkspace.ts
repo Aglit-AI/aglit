@@ -1,6 +1,7 @@
 import { typedApi } from '@/api/desktop-api';
 import {
   buildAglitWorkspaces,
+  createDefaultWorkspace,
   getPreferredInitialAglitWorkspaceId,
   type AglitReferenceSummary,
   type AglitWebsiteBranding,
@@ -26,6 +27,9 @@ type AglitReferenceSyncResponse = {
   success?: boolean;
   error?: string;
 };
+
+let lastLoadedWorkspaceReferencesCache: AglitReferenceSummary[] | null = null;
+const lastResolvedWorkspaceCache = new Map<string, AglitWorkspace>();
 
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -340,10 +344,9 @@ const mergeReferenceWithActiveAccess = (
     organizationName: reference.organizationName || toTrimmedString(access.organizationName),
     teamName: reference.teamName || toTrimmedString(access.teamName),
     companyLogoUrl: reference.companyLogoUrl || toTrimmedString(access.companyLogoUrl),
-    remoteAccessAllowedEmailPatterns:
-      reference.remoteAccessAllowedEmailPatterns?.length
-        ? reference.remoteAccessAllowedEmailPatterns
-        : normalizeRemoteAccessAllowedEmailPatterns(access.remoteAccessAllowedEmailPatterns),
+    remoteAccessAllowedEmailPatterns: reference.remoteAccessAllowedEmailPatterns?.length
+      ? reference.remoteAccessAllowedEmailPatterns
+      : normalizeRemoteAccessAllowedEmailPatterns(access.remoteAccessAllowedEmailPatterns),
     websiteBranding: reference.websiteBranding ?? access.websiteBranding,
   };
 };
@@ -526,9 +529,14 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const selectedWorkspaceId = useSelectedWorkspaceStore(state => state.selectedWorkspaceId);
   const sourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
-  const [references, setReferences] = useState<AglitReferenceSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [references, setReferences] = useState<AglitReferenceSummary[]>(
+    () => lastLoadedWorkspaceReferencesCache ?? []
+  );
+  const [loading, setLoading] = useState(() => lastLoadedWorkspaceReferencesCache === null);
   const [refreshing, setRefreshing] = useState(false);
+  const [hasLoadedReferences, setHasLoadedReferences] = useState(
+    () => lastLoadedWorkspaceReferencesCache !== null
+  );
 
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     const remoteReferences = await loadDirectRemoteReferences();
@@ -584,6 +592,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       ]);
 
       if (referencesResult.status === 'fulfilled') {
+        lastLoadedWorkspaceReferencesCache = referencesResult.value;
         setReferences(referencesResult.value);
       } else {
         throw referencesResult.reason;
@@ -607,7 +616,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       );
 
       try {
-        setReferences(await loadReferences());
+        const fallbackReferences = await loadReferences();
+        lastLoadedWorkspaceReferencesCache = fallbackReferences;
+        setReferences(fallbackReferences);
       } catch {
         // Keep existing references when reload also fails.
       }
@@ -623,6 +634,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       try {
         const nextReferences = await loadReferences();
         if (!cancelled) {
+          lastLoadedWorkspaceReferencesCache = nextReferences;
           setReferences(nextReferences);
         }
         try {
@@ -640,6 +652,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       } finally {
         if (!cancelled) {
           setLoading(false);
+          setHasLoadedReferences(true);
         }
       }
     };
@@ -678,34 +691,78 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     () => buildAglitWorkspaces(resolvedReferences, agents, rootAgent, { activeAccess }),
     [activeAccess, agents, resolvedReferences, rootAgent]
   );
-
   const forcedReferenceId = options?.forcedReferenceId?.trim() || null;
+  const explicitlySelectedWorkspace = useMemo<AglitWorkspace | null>(() => {
+    if (forcedReferenceId) {
+      return (
+        workspaces.find(
+          workspace => workspace.kind === 'reference' && workspace.workspaceId === forcedReferenceId
+        ) || null
+      );
+    }
+
+    return workspaces.find(workspace => workspace.id === selectedWorkspaceId) || null;
+  }, [forcedReferenceId, selectedWorkspaceId, workspaces]);
+
+  useEffect(() => {
+    if (!explicitlySelectedWorkspace) {
+      return;
+    }
+    lastResolvedWorkspaceCache.set(explicitlySelectedWorkspace.id, explicitlySelectedWorkspace);
+  }, [explicitlySelectedWorkspace]);
+
+  const stabilizedWorkspaces = useMemo(() => {
+    if (forcedReferenceId) {
+      return workspaces;
+    }
+
+    if (selectedWorkspaceId === DEFAULT_WORKSPACE_ID) {
+      return workspaces;
+    }
+
+    if (workspaces.some(workspace => workspace.id === selectedWorkspaceId)) {
+      return workspaces;
+    }
+
+    const cachedWorkspace = lastResolvedWorkspaceCache.get(selectedWorkspaceId);
+    if (!cachedWorkspace) {
+      return workspaces;
+    }
+
+    const defaultWorkspace =
+      workspaces.find(workspace => workspace.id === DEFAULT_WORKSPACE_ID) ||
+      createDefaultWorkspace(rootAgent);
+    const nonDefaultWorkspaces = workspaces.filter(
+      workspace => workspace.id !== DEFAULT_WORKSPACE_ID && workspace.id !== cachedWorkspace.id
+    );
+    return [defaultWorkspace, cachedWorkspace, ...nonDefaultWorkspaces];
+  }, [forcedReferenceId, rootAgent, selectedWorkspaceId, workspaces]);
   const canShowWorkspaceSelector = useMemo(() => {
     if (forcedReferenceId) {
       return false;
     }
-    return workspaces.length > 1;
-  }, [forcedReferenceId, workspaces]);
+    return stabilizedWorkspaces.length > 1;
+  }, [forcedReferenceId, stabilizedWorkspaces]);
   const preferredWorkspaceId = useMemo(
     () =>
-      getPreferredInitialAglitWorkspaceId(workspaces, {
+      getPreferredInitialAglitWorkspaceId(stabilizedWorkspaces, {
         workspaceId: activeAccess?.workspaceId,
       }),
-    [activeAccess?.workspaceId, workspaces]
+    [activeAccess?.workspaceId, stabilizedWorkspaces]
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
     if (forcedReferenceId) {
       return (
-        workspaces.find(
+        stabilizedWorkspaces.find(
           workspace => workspace.kind === 'reference' && workspace.workspaceId === forcedReferenceId
-        ) || workspaces[0]
+        ) || stabilizedWorkspaces[0]
       );
     }
     return (
-      workspaces.find(workspace => workspace.id === selectedWorkspaceId) ||
-      workspaces.find(workspace => workspace.id === preferredWorkspaceId) ||
-      workspaces[0] || {
+      stabilizedWorkspaces.find(workspace => workspace.id === selectedWorkspaceId) ||
+      stabilizedWorkspaces.find(workspace => workspace.id === preferredWorkspaceId) ||
+      stabilizedWorkspaces[0] || {
         id: DEFAULT_WORKSPACE_ID,
         kind: 'default',
         label: 'Default',
@@ -715,10 +772,13 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
           'Your desktop AI assistant for work across apps, files, and the web.',
       }
     );
-  }, [forcedReferenceId, preferredWorkspaceId, selectedWorkspaceId, workspaces]);
+  }, [forcedReferenceId, preferredWorkspaceId, selectedWorkspaceId, stabilizedWorkspaces]);
 
   useEffect(() => {
     if (forcedReferenceId) {
+      return;
+    }
+    if (loading || !hasLoadedReferences) {
       return;
     }
     const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedWorkspaceId);
@@ -728,6 +788,8 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     }
   }, [
     forcedReferenceId,
+    hasLoadedReferences,
+    loading,
     preferredWorkspaceId,
     selectedWorkspaceId,
     setSelectedWorkspaceId,
@@ -740,7 +802,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     refreshing,
     references: resolvedReferences,
     refreshWorkspaces,
-    workspaces,
+    workspaces: stabilizedWorkspaces,
     selectedWorkspace,
     setSelectedWorkspaceId: setSelectedWorkspaceId,
   };

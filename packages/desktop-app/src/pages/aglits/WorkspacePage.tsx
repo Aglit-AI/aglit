@@ -210,6 +210,16 @@ type CompanyOverviewResponse = {
   roles?: CompanyMembershipRow[];
 };
 
+type PublishEligibilityResponse = {
+  success: boolean;
+  eligible: boolean;
+  companyDomain?: string | null;
+  companyId?: string | null;
+  companyName?: string | null;
+  userEmail?: string | null;
+  error?: string;
+};
+
 type AglitsListItem = BaseListItem & {
   reference?: TrackedReference;
   managedByLabel: string;
@@ -1069,12 +1079,12 @@ const dedupeReferencesByScope = (
 const hasManagedScope = (reference: TrackedReference): boolean =>
   Boolean(
     reference.companyName ||
-      reference.companyId ||
-      reference.organizationName ||
-      reference.organizationId ||
-      reference.teamName ||
-      reference.teamId ||
-      (reference.scopeType && reference.scopeId)
+    reference.companyId ||
+    reference.organizationName ||
+    reference.organizationId ||
+    reference.teamName ||
+    reference.teamId ||
+    (reference.scopeType && reference.scopeId)
   );
 
 const parseReferenceDisplayRecency = (reference: TrackedReference): number =>
@@ -1087,8 +1097,7 @@ const sortReferencesForDisplay = (references: TrackedReference[]): TrackedRefere
       return scopeRankDiff;
     }
 
-    const recencyDiff =
-      parseReferenceDisplayRecency(right) - parseReferenceDisplayRecency(left);
+    const recencyDiff = parseReferenceDisplayRecency(right) - parseReferenceDisplayRecency(left);
     if (recencyDiff !== 0) {
       return recencyDiff;
     }
@@ -1162,12 +1171,10 @@ const redactApiKeyFromDemoUrl = (value: string): string => {
     }
     return parsed.toString();
   } catch {
-    return trimmed
-      .replace(
-        /([?&]apiKey=)([^&]+)/i,
-        (_match, prefix, secret) => `${prefix}${maskQuerySecret(String(secret))}`
-      )
-      ;
+    return trimmed.replace(
+      /([?&]apiKey=)([^&]+)/i,
+      (_match, prefix, secret) => `${prefix}${maskQuerySecret(String(secret))}`
+    );
   }
 };
 
@@ -1299,6 +1306,10 @@ export function WorkspacePage() {
   const [isDeletingWorkspaceSubdomain, setIsDeletingWorkspaceSubdomain] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
   const [isRefreshingState, setIsRefreshingState] = useState(false);
+  const [publishEligibility, setPublishEligibility] = useState<PublishEligibilityResponse | null>(
+    null
+  );
+  const [publishEligibilityLoading, setPublishEligibilityLoading] = useState(false);
 
   const [resourcesByReference, setResourcesByReference] = useState<
     Record<string, ReferenceResources>
@@ -1451,16 +1462,19 @@ export function WorkspacePage() {
 
     setIsSavingWorkspaceSubdomain(true);
     try {
-      const response = await fetch(`${getWorkspaceSubdomainApiBase()}/subdomains/register-workspace`, {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify({
-          workspaceId: workspaceSubdomainReferenceId,
-          hash: demoAccountHash,
-          subdomain: normalizedSubdomain,
-        }),
-      });
+      const response = await fetch(
+        `${getWorkspaceSubdomainApiBase()}/subdomains/register-workspace`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            workspaceId: workspaceSubdomainReferenceId,
+            hash: demoAccountHash,
+            subdomain: normalizedSubdomain,
+          }),
+        }
+      );
 
       const payload =
         ((await response.json().catch(() => ({}))) as WorkspaceSubdomainRegistrationResponse) ?? {};
@@ -1734,6 +1748,30 @@ export function WorkspacePage() {
     },
     [companyRolesByCompanyId]
   );
+
+  const loadPublishEligibility = useCallback(async () => {
+    setPublishEligibilityLoading(true);
+    try {
+      const response = await executeWorkspaceTool<PublishEligibilityResponse>(
+        {
+          action: 'get_publish_eligibility',
+        },
+        'UI: Load workspace publish eligibility'
+      );
+      setPublishEligibility(response);
+    } catch (error) {
+      setPublishEligibility({
+        success: false,
+        eligible: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Failed to verify workspace publish eligibility.',
+      });
+    } finally {
+      setPublishEligibilityLoading(false);
+    }
+  }, [executeWorkspaceTool]);
 
   const loadReferenceDiff = useCallback(
     async (workspaceId: string) => {
@@ -2337,6 +2375,7 @@ export function WorkspacePage() {
       return false;
     });
   }, [isAglitEmployee, selectedCompanyRoles, selectedReference]);
+  const canPublishWorkspaces = publishEligibility?.eligible === true;
 
   const selectedDiffState = useMemo(
     () =>
@@ -2497,6 +2536,10 @@ export function WorkspacePage() {
   }, [loadReferences]);
 
   useEffect(() => {
+    void loadPublishEligibility();
+  }, [loadPublishEligibility]);
+
+  useEffect(() => {
     if (packagePath.trim().length > 0) {
       return;
     }
@@ -2640,8 +2683,8 @@ export function WorkspacePage() {
 
   const openPublishDialog = useCallback(
     (reference: TrackedReference) => {
-      if (!isAglitEmployee) {
-        toast.error('Publishing is restricted to @aglit.ai users.');
+      if (!canPublishWorkspaces) {
+        toast.error('Publishing workspaces is restricted to allow-listed company emails.');
         return;
       }
 
@@ -2689,7 +2732,7 @@ export function WorkspacePage() {
       setPublishSourceInput(defaultSource);
       setShowPublishDialog(true);
     },
-    [isAglitEmployee, toast, userCompanyDomain]
+    [canPublishWorkspaces, toast, userCompanyDomain]
   );
 
   const submitPublishFromDialog = useCallback(async () => {
@@ -2887,16 +2930,18 @@ export function WorkspacePage() {
           openWorkspaceSubdomainDialog(selectedItem.reference);
         },
       });
+    }
 
+    if (canPublishWorkspaces) {
       actions.push({
         id: 'publish-reference',
         label: 'Build & Publish',
         icon: <Upload className="h-4 w-4" />,
         variant: 'secondary',
         loading: isPublishingSelectedReference,
-        disabled: disablePublish,
+        disabled: disablePublish || publishEligibilityLoading,
         onClick: () => {
-          if (!selectedItem?.reference || disablePublish) {
+          if (!selectedItem?.reference || disablePublish || publishEligibilityLoading) {
             return;
           }
           openPublishDialog(selectedItem.reference);
@@ -2906,6 +2951,7 @@ export function WorkspacePage() {
 
     return actions;
   }, [
+    canPublishWorkspaces,
     createDemo,
     disableCreateDemo,
     disablePublish,
@@ -2914,6 +2960,7 @@ export function WorkspacePage() {
     isPublishingSelectedReference,
     openWorkspaceSubdomainDialog,
     openPublishDialog,
+    publishEligibilityLoading,
     selectedItem?.reference,
     selectedReferenceId,
     t,
@@ -2991,7 +3038,11 @@ export function WorkspacePage() {
       >
         <div className="space-y-4">
           <div className="rounded-xl border border-neutral-200/80 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-slate-700/60 dark:bg-slate-900/70 dark:text-slate-300">
-            Create a stable workspace host like <span className="font-semibold text-neutral-900 dark:text-slate-100">openai.aglit.ai</span>.
+            Create a stable workspace host like{' '}
+            <span className="font-semibold text-neutral-900 dark:text-slate-100">
+              openai.aglit.ai
+            </span>
+            .
           </div>
 
           <div>
@@ -3007,7 +3058,8 @@ export function WorkspacePage() {
               className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
             />
             <div className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-              Preview: https://{workspaceSubdomainInput.trim().toLowerCase() || 'subdomain'}.aglit.ai
+              Preview: https://{workspaceSubdomainInput.trim().toLowerCase() || 'subdomain'}
+              .aglit.ai
             </div>
           </div>
 

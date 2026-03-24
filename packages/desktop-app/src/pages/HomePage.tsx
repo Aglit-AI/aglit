@@ -21,6 +21,7 @@ import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
+import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
@@ -31,6 +32,7 @@ import type { ApiAgent } from '@/types/api';
 import {
   createReferencesBySlug,
   matchesWorkspace,
+  matchesWorkspaceAgent,
   resolveManagedAgentSource,
   resolveManagedTaskSource,
 } from '@/utils/aglitWorkspace';
@@ -89,6 +91,7 @@ import {
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
+import { buildFallbackWorkspaceAgent } from '../utils/workspaceAgentFallback';
 
 type AgentConfig = Agent | ApiAgent;
 
@@ -102,6 +105,17 @@ const stripImportedPrefix = (name: string | undefined): string =>
     .trim()
     .replace(/^\[imported\]\s*/i, '')
     .trim();
+
+const isDefaultWorkspaceOnlyAgent = (
+  agent: { id?: string; name?: string | null | undefined },
+  isReferenceWorkspace: boolean
+): boolean => {
+  if (!isReferenceWorkspace) {
+    return false;
+  }
+  const normalizedName = agent.name?.trim().toLowerCase() || '';
+  return agent.id === ROOT_AGENT_ID || normalizedName === 'lucas';
+};
 
 const hasTaskCategory = (task: Record<string, unknown>, category: string): boolean =>
   Array.isArray(task.categories) &&
@@ -456,6 +470,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     () => createReferencesBySlug(availableWorkspaceReferences),
     [availableWorkspaceReferences]
   );
+  const workspaceReferenceResources = useWorkspaceReferenceResources(
+    selectedWorkspace.kind === 'reference'
+      ? selectedWorkspace.workspaceId || selectedWorkspace.id
+      : null
+  );
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
   const deleteTaskMutation = useDeleteTask();
@@ -584,16 +603,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   const scopedAgents = useMemo(() => {
     const baseAgents = agents.filter(agent =>
-      matchesWorkspace(
-        resolveManagedAgentSource(agent, {
-          referencesBySlug,
-        }),
-        selectedWorkspace
-      )
+      matchesWorkspaceAgent(agent, selectedWorkspace, {
+        referencesBySlug,
+      })
     );
+    const combinedAgents =
+      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
+        ? workspaceReferenceResources.agents.map(resource => {
+            const exactAgent =
+              baseAgents.find(agent => agent.id === resource.id) ||
+              agents.find(agent => agent.id === resource.id);
+            return exactAgent || buildFallbackWorkspaceAgent(selectedWorkspace, resource);
+          })
+        : baseAgents;
 
     const managedNonLegacyNames = new Set(
-      baseAgents
+      combinedAgents
         .filter(agent => {
           const managed = resolveManagedAgentSource(agent, { referencesBySlug });
           return Boolean(managed) && !hasImportedPrefix(agent.name);
@@ -601,7 +626,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         .map(agent => stripImportedPrefix(agent.name).toLowerCase())
     );
 
-    return baseAgents.filter(agent => {
+    return combinedAgents.filter(agent => {
+      if (isDefaultWorkspaceOnlyAgent(agent, selectedWorkspace.kind === 'reference')) {
+        return false;
+      }
       const importSourceUrl =
         typeof (agent as { importSource?: { sourceUrl?: string } }).importSource?.sourceUrl ===
         'string'
@@ -616,7 +644,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const normalizedName = stripImportedPrefix(agent.name).toLowerCase();
       return !managedNonLegacyNames.has(normalizedName);
     });
-  }, [agents, referencesBySlug, selectedWorkspace]);
+  }, [agents, referencesBySlug, selectedWorkspace, workspaceReferenceResources.agents]);
 
   const scopedTasks = useMemo(
     () =>
@@ -1277,7 +1305,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           {homeTasks.length > 0 && (
             <section className="mb-4 sm:mb-5">
               <div className="mb-4 flex items-center gap-2">
-                <CalendarClock className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+                <CalendarClock className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 <div>
                   <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
                     {t('home.tasks.title')}
@@ -1337,7 +1365,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           {/* Your Agents Section */}
           <section>
             <div className="flex items-center gap-2 mb-4">
-              <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+              <Sparkles className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
               <div>
                 <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
                   {t('home.agentsSection.title')}
@@ -1353,7 +1381,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <button
                     type="button"
                     onClick={onNavigateToAgents}
-                    className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
+                    className="aglit-accent-primary-button inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium shadow-sm transition"
                   >
                     {t('home.emptyAgents.buildFirst')}
                     <span aria-hidden>→</span>
@@ -1395,7 +1423,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           {!hideRemoteHomeExtras ? (
             <section className="mb-6 pt-2 sm:mb-8 sm:pt-3">
               <div className="flex items-center gap-2 mb-4">
-                <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+                <Sparkles className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 <div>
                   <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
                     {t('home.buildSection.title')}
@@ -1413,7 +1441,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <button
                     type="button"
                     onClick={openBuildAgentDialog}
-                    className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                    className="aglit-accent-card group flex w-[14.75rem] shrink-0 flex-col rounded-xl border bg-slate-950/70 p-2.5 text-left transition hover:bg-slate-950/85 focus-visible:outline-none sm:w-[15.5rem] sm:p-3"
                   >
                     <div className="flex items-center gap-2 mb-1.5">
                       <Bot className="h-3.5 w-3.5 text-slate-50" />
@@ -1424,7 +1452,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
                       {t('builder.agents.description')}
                     </p>
-                    <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                    <div className="aglit-accent-chip mt-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]">
                       <span>{t('home.build')}</span>
                       <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
                     </div>
@@ -1434,7 +1462,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <button
                     type="button"
                     onClick={openBuildToolDialog}
-                    className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                    className="aglit-accent-card group flex w-[14.75rem] shrink-0 flex-col rounded-xl border bg-slate-950/70 p-2.5 text-left transition hover:bg-slate-950/85 focus-visible:outline-none sm:w-[15.5rem] sm:p-3"
                   >
                     <div className="flex items-center gap-2 mb-1.5">
                       <Wrench className="h-3.5 w-3.5 text-slate-50" />
@@ -1445,7 +1473,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
                       {t('builder.tools.description')}
                     </p>
-                    <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                    <div className="aglit-accent-chip mt-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]">
                       <span>{t('home.build')}</span>
                       <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
                     </div>
@@ -1455,7 +1483,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <button
                     type="button"
                     onClick={openBuildTaskDialog}
-                    className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                    className="aglit-accent-card group flex w-[14.75rem] shrink-0 flex-col rounded-xl border bg-slate-950/70 p-2.5 text-left transition hover:bg-slate-950/85 focus-visible:outline-none sm:w-[15.5rem] sm:p-3"
                   >
                     <div className="flex items-center gap-2 mb-1.5">
                       <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
@@ -1466,7 +1494,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
                       {t('builder.tasks.description')}
                     </p>
-                    <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                    <div className="aglit-accent-chip mt-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]">
                       <span>{t('home.build')}</span>
                       <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
                     </div>
@@ -1482,10 +1510,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <button
                 type="button"
                 onClick={() => openSettings('account', 'account-anywhere-access')}
-                className="flex w-full items-center gap-3 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
+                className="aglit-accent-card flex w-full items-center gap-3 rounded-xl border bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
               >
-                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 sm:h-10 sm:w-10">
-                  <Globe className="h-[18px] w-[18px] text-sky-400 sm:h-5 sm:w-5" />
+                <div className="aglit-accent-chip flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full sm:h-10 sm:w-10">
+                  <Globe className="aglit-accent-icon h-[18px] w-[18px] sm:h-5 sm:w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-xs text-slate-200 leading-relaxed sm:text-sm">
@@ -1497,7 +1525,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                       href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                      className="aglit-accent-link underline underline-offset-2"
                       onClick={e => e.stopPropagation()}
                     >
                       {t('home.anywhereAccess.downloadApp')}
@@ -1507,7 +1535,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                       href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                      className="aglit-accent-link underline underline-offset-2"
                       onClick={e => e.stopPropagation()}
                     >
                       {t('home.anywhereAccess.downloadAndroidApp')}
@@ -1539,6 +1567,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             autoLaunch={sessionAutoLaunch}
             onAutoLaunchComplete={() => setSessionAutoLaunch(false)}
             initialSession={sessionInitialSession}
+            workspaceBrandingScope={selectedWorkspace}
             allowSessionActions={true}
             useOverlayChrome={false}
             useCardChrome={false}

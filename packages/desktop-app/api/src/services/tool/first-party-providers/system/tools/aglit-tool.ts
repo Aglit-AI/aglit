@@ -17,6 +17,7 @@ type AglitAction =
   | 'clone_repo'
   | 'register_reference'
   | 'publish'
+  | 'get_publish_eligibility'
   | 'get_publish_status'
   | 'update_resource_selection'
   | 'refresh_references'
@@ -91,7 +92,7 @@ export class AglitTool extends BaseTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: status, list_references, get_resources, get_history, get_diff, list_api_keys, create_api_key, delete_api_key, import_local, clone_repo, register_reference, publish, get_publish_status, update_resource_selection, refresh_references, sync_server_references, get_source_zip_url.'
+        'action is required. Valid actions: status, list_references, get_resources, get_history, get_diff, list_api_keys, create_api_key, delete_api_key, import_local, clone_repo, register_reference, publish, get_publish_eligibility, get_publish_status, update_resource_selection, refresh_references, sync_server_references, get_source_zip_url.'
       );
     }
 
@@ -275,6 +276,9 @@ export class AglitTool extends BaseTool {
           })
         );
       }
+
+      case 'get_publish_eligibility':
+        return this.requestJson('GET', '/system/package-resources/references/publish-eligibility');
 
       case 'get_publish_status': {
         const workspaceId = trimToUndefined(args.workspaceId);

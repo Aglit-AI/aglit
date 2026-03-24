@@ -1589,9 +1589,7 @@ async function loadManifestFromDefaults(
         : undefined,
     companyId,
     companyName,
-    ...(remoteAccessAllowedEmailPatterns.length > 0
-      ? { remoteAccessAllowedEmailPatterns }
-      : {}),
+    ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
     ...(organizationId ? { organizationId } : {}),
     ...(teamId ? { teamId } : {}),
     ...(organizationName ? { organizationName } : {}),
@@ -2468,6 +2466,14 @@ function buildCompanyRolesEndpointCandidates(baseUrl: string): string[] {
     return [`${normalizedBase}/companies/me/roles`];
   }
   return [`${normalizedBase}/api/companies/me/roles`];
+}
+
+function buildDemoEligibilityEndpointCandidates(baseUrl: string): string[] {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  if (normalizedBase.endsWith('/api')) {
+    return [`${normalizedBase}/me/demo-eligibility`];
+  }
+  return [`${normalizedBase}/api/me/demo-eligibility`];
 }
 
 function buildScopedReferenceArtifactEndpointCandidates(
@@ -4281,7 +4287,8 @@ async function buildReferenceRecordFromContext(
     teamName: firstNonEmptyString(context.manifest.teamName, existing?.teamName),
     companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, existing?.companyLogoUrl),
     remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-      context.manifest.remoteAccessAllowedEmailPatterns || existing?.remoteAccessAllowedEmailPatterns,
+      context.manifest.remoteAccessAllowedEmailPatterns ||
+        existing?.remoteAccessAllowedEmailPatterns,
       context.manifest.companyId
     ),
     primaryAssistantAgentId: firstNonEmptyString(
@@ -4414,7 +4421,8 @@ async function refreshReference(
       teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
       companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
       remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-        context.manifest.remoteAccessAllowedEmailPatterns || record.remoteAccessAllowedEmailPatterns,
+        context.manifest.remoteAccessAllowedEmailPatterns ||
+          record.remoteAccessAllowedEmailPatterns,
         context.manifest.companyId
       ),
       primaryAssistantAgentId: firstNonEmptyString(
@@ -4538,9 +4546,7 @@ function resolveScopedNames(payload: ScopedReferencePayload): {
     ...(organizationName ? { organizationName } : {}),
     ...(teamName ? { teamName } : {}),
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
-    ...(remoteAccessAllowedEmailPatterns.length > 0
-      ? { remoteAccessAllowedEmailPatterns }
-      : {}),
+    ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
   };
 }
 
@@ -4963,6 +4969,15 @@ type CompanyRolePayload = {
   role?: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
 };
 
+type PublishEligibilityPayload = {
+  success: boolean;
+  eligible: boolean;
+  companyDomain?: string | null;
+  companyId?: string | null;
+  companyName?: string | null;
+  userEmail?: string | null;
+};
+
 const ADMIN_ROLE_SET = new Set<NonNullable<CompanyRolePayload['role']>>([
   'company_admin',
   'organization_admin',
@@ -5034,6 +5049,57 @@ async function fetchCurrentScopedCompanyRoles(
   }
 
   return [];
+}
+
+async function fetchCurrentPublishEligibility(
+  storageManager: FileStorageManager
+): Promise<PublishEligibilityPayload> {
+  const session = await getCurrentOAuthSession(storageManager);
+  const userEmail = session.email || null;
+  if (!session.accessToken || !userEmail) {
+    return {
+      success: false,
+      eligible: false,
+      userEmail,
+    };
+  }
+
+  const endpointCandidates = buildDemoEligibilityEndpointCandidates(resolvePublicApiBaseUrl());
+  for (let index = 0; index < endpointCandidates.length; index += 1) {
+    const endpoint = endpointCandidates[index];
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      if (response.status === 404 && index < endpointCandidates.length - 1) {
+        continue;
+      }
+      const bodyText = (await response.text().catch(() => '')).trim();
+      throw new Error(
+        bodyText ||
+          `Failed to verify workspace publish eligibility (${response.status} ${response.statusText}).`
+      );
+    }
+
+    const payload = (await response.json()) as Partial<PublishEligibilityPayload>;
+    return {
+      success: payload.success !== false,
+      eligible: payload.eligible === true,
+      companyDomain:
+        typeof payload.companyDomain === 'string'
+          ? payload.companyDomain
+          : inferDefaultCompanyIdFromEmail(userEmail) || null,
+      companyId: typeof payload.companyId === 'string' ? payload.companyId : null,
+      companyName: typeof payload.companyName === 'string' ? payload.companyName : null,
+      userEmail,
+    };
+  }
+
+  throw new Error('Failed to verify workspace publish eligibility.');
 }
 
 function buildEffectiveReferenceMergeKey(reference: ScopedReferencePayload): string {
@@ -5172,6 +5238,10 @@ async function publishReferenceToServer(
   const userEmail = toOptionalTrimmedString(session.email);
   if (!session.accessToken || !userEmail) {
     throw new Error('Sign in is required to publish package pointers.');
+  }
+  const publishEligibility = await fetchCurrentPublishEligibility(storageManager);
+  if (!publishEligibility.eligible) {
+    throw new Error('Publishing workspaces is restricted to allow-listed company emails.');
   }
   const isAglitEmployee = isAglitEmployeeEmail(userEmail);
 
@@ -7045,6 +7115,35 @@ export function createPackageResourcesRouter(
           currentDigest: digest,
           digestChanges,
         });
+      },
+    },
+    {
+      path: '/references/publish-eligibility',
+      method: 'GET',
+      handler: async (_req: Request, res: Response) => {
+        try {
+          const eligibility = await fetchCurrentPublishEligibility(storageManager);
+          res.json({
+            success: true,
+            eligible: eligibility.eligible,
+            companyDomain: eligibility.companyDomain ?? null,
+            companyId: eligibility.companyId ?? null,
+            companyName: eligibility.companyName ?? null,
+            userEmail: eligibility.userEmail ?? null,
+          });
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : 'Failed to verify workspace publish eligibility.';
+          const lower = message.toLowerCase();
+          const status = lower.includes('sign in is required') ? 401 : 403;
+          res.status(status).json({
+            success: false,
+            eligible: false,
+            error: message,
+          });
+        }
       },
     },
     {

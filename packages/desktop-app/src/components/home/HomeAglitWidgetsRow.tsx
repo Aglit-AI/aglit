@@ -1145,9 +1145,19 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         setError(null);
       }
       try {
+        const searchParams = new URLSearchParams();
+        const scopedWorkspaceId =
+          scopeFilter?.kind === 'reference' && typeof scopeFilter.scopeId === 'string'
+            ? scopeFilter.scopeId.trim()
+            : '';
+        if (scopedWorkspaceId) {
+          searchParams.set('workspaceId', scopedWorkspaceId);
+        }
         const response = await typedApi.call<HomeWidgetsResponse>({
           method: 'GET',
-          path: '/system/package-resources/home-widgets',
+          path: `/system/package-resources/home-widgets${
+            searchParams.toString() ? `?${searchParams.toString()}` : ''
+          }`,
         });
         if (!response?.success) {
           throw new Error(t('home.widgets.loadError'));
@@ -1167,7 +1177,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         widgetRefreshInFlightRef.current = false;
       }
     },
-    [scopeFilter?.kind, t]
+    [scopeFilter?.kind, scopeFilter?.scopeId, t]
   );
 
   useEffect(() => {
