@@ -1,28 +1,17 @@
+import { callLocalSdkIpc } from '@aglit-ai/sdk';
+
 import { AglitTool } from './aglit-tool';
 
+jest.mock('@aglit-ai/sdk', () => ({
+  callLocalSdkIpc: jest.fn(),
+}));
+
 describe('AglitTool', () => {
-  const originalFetch = global.fetch;
-  const originalServerPort = process.env.SERVER_PORT;
-  const originalAglitApiUrl = process.env.AGLIT_API_URL;
+  const callLocalSdkIpcMock = jest.mocked(callLocalSdkIpc);
 
   beforeEach(() => {
-    process.env.SERVER_PORT = '49117';
-    delete process.env.AGLIT_API_URL;
     jest.restoreAllMocks();
-  });
-
-  afterAll(() => {
-    global.fetch = originalFetch;
-    if (originalServerPort === undefined) {
-      delete process.env.SERVER_PORT;
-    } else {
-      process.env.SERVER_PORT = originalServerPort;
-    }
-    if (originalAglitApiUrl === undefined) {
-      delete process.env.AGLIT_API_URL;
-    } else {
-      process.env.AGLIT_API_URL = originalAglitApiUrl;
-    }
+    callLocalSdkIpcMock.mockReset();
   });
 
   it('returns validation error when action is missing', async () => {
@@ -34,33 +23,22 @@ describe('AglitTool', () => {
   });
 
   it('calls package-resources list endpoint for list_references', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      headers: { get: () => 'application/json' },
-      json: async () => ({ success: true, references: [] }),
-      text: async () => '',
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
+    callLocalSdkIpcMock.mockResolvedValue({ success: true, references: [] });
 
     const tool = new AglitTool();
     const result = await tool.execute({ action: 'list_references' });
 
     expect(result.isError).toBe(false);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:49117/system/package-resources/references',
-      expect.objectContaining({
-        method: 'GET',
-      })
-    );
+    expect(callLocalSdkIpcMock).toHaveBeenCalledTimes(1);
+    expect(callLocalSdkIpcMock).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/system/package-resources/references',
+      body: undefined,
+      headers: undefined,
+    });
   });
 
-  it('returns source zip URL for get_source_zip_url without fetch', async () => {
-    const fetchMock = jest.fn();
-    global.fetch = fetchMock as unknown as typeof fetch;
-
+  it('returns source zip URL for get_source_zip_url without IPC request', async () => {
     const tool = new AglitTool();
     const result = await tool.execute({
       action: 'get_source_zip_url',
@@ -68,45 +46,36 @@ describe('AglitTool', () => {
     });
 
     expect(result.isError).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(callLocalSdkIpcMock).not.toHaveBeenCalled();
     expect((result._meta as any)?.result?.sourceZipUrl).toBe(
-      'http://127.0.0.1:49117/system/package-resources/references/ref-123/source-zip'
+      '/system/package-resources/references/ref-123/source-zip'
     );
   });
 
   it('calls diff endpoint for get_diff', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      headers: { get: () => 'application/json' },
-      json: async () => ({ success: true, hasDiff: false, diffText: '' }),
-      text: async () => '',
+    callLocalSdkIpcMock.mockResolvedValue({
+      success: true,
+      hasDiff: false,
+      diffText: '',
     });
-    global.fetch = fetchMock as unknown as typeof fetch;
 
     const tool = new AglitTool();
     const result = await tool.execute({ action: 'get_diff', workspaceId: 'ref-123' });
 
     expect(result.isError).toBe(false);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:49117/system/package-resources/references/ref-123/diff',
-      expect.objectContaining({
-        method: 'GET',
-      })
-    );
+    expect(callLocalSdkIpcMock).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/system/package-resources/references/ref-123/diff',
+      body: undefined,
+      headers: undefined,
+    });
   });
 
   it('calls clone endpoint for clone_repo', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      headers: { get: () => 'application/json' },
-      json: async () => ({ success: true, clonePath: '/tmp/example' }),
-      text: async () => '',
+    callLocalSdkIpcMock.mockResolvedValue({
+      success: true,
+      clonePath: '/tmp/example',
     });
-    global.fetch = fetchMock as unknown as typeof fetch;
 
     const tool = new AglitTool();
     const result = await tool.execute({
@@ -116,11 +85,15 @@ describe('AglitTool', () => {
     });
 
     expect(result.isError).toBe(false);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:49117/system/package-resources/references/ref-123/clone',
-      expect.objectContaining({
-        method: 'POST',
-      })
-    );
+    expect(callLocalSdkIpcMock).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/system/package-resources/references/ref-123/clone',
+      body: {
+        clonePath: '/tmp/example',
+      },
+      headers: {
+        'content-type': 'application/json',
+      },
+    });
   });
 });

@@ -175,7 +175,11 @@ const resolveWorkspace = async (
 
 async function main() {
   const harness = new TestHarness();
-  const available = await harness.ensureServerAvailable({ timeoutMs: 15000, attempts: 2 });
+  const available = await harness.ensureServerAvailable({
+    timeoutMs: 20000,
+    attempts: 8,
+    delayMs: 2000,
+  });
   if (!available) {
     throw new Error(`Server not available at ${harness.baseUrl}. Start with: pnpm run dev`);
   }
@@ -199,7 +203,7 @@ async function main() {
     const nonce = Date.now();
     const taskName = `Workspace Scoped Task ${nonce}`;
     const agentName = `Workspace Scoped Agent ${nonce}`;
-    const toolName = `Workspace Scoped Tool ${nonce}`;
+    const toolName = `WS Tool ${nonce}`;
 
     console.log(`Using workspace A: ${workspaceA.id}`);
     console.log(`Using workspace B: ${workspaceB.id}`);

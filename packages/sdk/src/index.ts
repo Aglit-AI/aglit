@@ -1,6 +1,7 @@
 export { createDesktopClient, type DesktopClient, type FetchLike } from './desktop-client';
 export {
   createLocalClient,
+  callLocalSdkIpc,
   closeLocalSdkIpcConnections,
   resolveLocalSdkConfigPath,
   type LocalSdkClient,

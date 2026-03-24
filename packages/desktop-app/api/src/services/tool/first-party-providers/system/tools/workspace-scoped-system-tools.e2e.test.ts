@@ -158,7 +158,11 @@ describe('Workspace-scoped system tools E2E', () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
     harness = new TestHarness();
     try {
-      serverAvailable = await harness.ensureServerAvailable({ timeoutMs: 15000, attempts: 2 });
+      serverAvailable = await harness.ensureServerAvailable({
+        timeoutMs: 20000,
+        attempts: 8,
+        delayMs: 2000,
+      });
     } catch (error: any) {
       serverAvailable = false;
       console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
@@ -215,7 +219,7 @@ describe('Workspace-scoped system tools E2E', () => {
       const nonce = Date.now();
       const taskName = `Workspace Scoped Task ${nonce}`;
       const agentName = `Workspace Scoped Agent ${nonce}`;
-      const toolName = `Workspace Scoped Tool ${nonce}`;
+      const toolName = `WS Tool ${nonce}`;
 
       const taskCreate = await harness.executeTool(
         'p1_task',

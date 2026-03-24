@@ -1,3 +1,4 @@
+import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import type { CallToolResult } from '@aglit-ai/types';
 
 import { BaseTool } from '../../base-tool';
@@ -49,8 +50,6 @@ type AglitToolInput = {
   all?: boolean;
   resourceSelection?: Record<string, string[]>;
 };
-
-const DEFAULT_SERVER_PORTS = ['49217', '49117'] as const;
 
 const trimToUndefined = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -112,28 +111,6 @@ export class AglitTool extends BaseTool {
         windowId: 'system',
       });
     }
-  }
-
-  private getInternalApiBaseUrls(): string[] {
-    const explicitBase =
-      trimToUndefined(process.env.AGLIT_API_URL) || trimToUndefined(process.env.API_BASE_URL);
-    if (explicitBase) {
-      try {
-        const parsed = new URL(explicitBase);
-        return [`${parsed.protocol}//${parsed.host}`];
-      } catch {
-        // Ignore malformed env values and fall back to local server port.
-      }
-    }
-
-    const candidates = [
-      trimToUndefined(process.env.SERVER_PORT || process.env.PORT),
-      ...DEFAULT_SERVER_PORTS,
-    ].filter(
-      (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index
-    );
-
-    return candidates.map(port => `http://127.0.0.1:${port}`);
   }
 
   private async executeAction(action: AglitAction, args: AglitToolInput): Promise<unknown> {
@@ -358,7 +335,7 @@ export class AglitTool extends BaseTool {
         return {
           success: true,
           workspaceId,
-          sourceZipUrl: `${this.getInternalApiBaseUrls()[0]}${path}`,
+          sourceZipUrl: path,
         };
       }
 
@@ -372,45 +349,24 @@ export class AglitTool extends BaseTool {
     path: string,
     body?: Record<string, unknown>
   ): Promise<unknown> {
-    const baseUrls = this.getInternalApiBaseUrls();
-    let lastError: Error | null = null;
+    const payload = await callLocalSdkIpc({
+      method,
+      path,
+      body: method === 'GET' || method === 'DELETE' ? undefined : body,
+      headers:
+        method === 'GET' || method === 'DELETE'
+          ? undefined
+          : {
+              'content-type': 'application/json',
+            },
+    });
 
-    for (const baseUrl of baseUrls) {
-      try {
-        const response = await fetch(`${baseUrl}${path}`, {
-          method,
-          headers:
-            method === 'GET' || method === 'DELETE'
-              ? undefined
-              : {
-                  'Content-Type': 'application/json',
-                },
-          body: method === 'GET' || method === 'DELETE' || !body ? undefined : JSON.stringify(body),
-        });
-
-        const contentType = response.headers.get('content-type') || '';
-        const isJson = contentType.toLowerCase().includes('application/json');
-        const payload = isJson
-          ? await response.json()
-          : { success: response.ok, text: await response.text() };
-
-        if (
-          !response.ok ||
-          (payload && typeof payload === 'object' && (payload as any).success === false)
-        ) {
-          const message =
-            (payload && typeof payload === 'object' && (payload as any).error) ||
-            (payload && typeof payload === 'object' && (payload as any).message) ||
-            `HTTP ${response.status} ${response.statusText}`;
-          throw new Error(String(message));
-        }
-
-        return payload;
-      } catch (error) {
-        lastError = error instanceof Error ? error : new Error(String(error));
-      }
+    if (payload && typeof payload === 'object' && (payload as any).success === false) {
+      const message =
+        (payload as any).error || (payload as any).message || 'Internal Aglit API request failed.';
+      throw new Error(String(message));
     }
 
-    throw lastError || new Error('Internal Aglit API request failed.');
+    return payload;
   }
 }
