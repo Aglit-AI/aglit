@@ -2064,31 +2064,25 @@ function ApprovalDialog({
 
     setIsProcessing(true);
 
+    const { approvePendingToolRequest, rejectPendingToolRequest } = await import(
+      '../utils/chatApprovalRequests'
+    );
+
     const results = await Promise.allSettled(
       rows.map(async row => {
         const { pausedAction } = row;
         const toolExecutionId = pausedAction.id;
 
         if (action === 'approve') {
-          await executeTool({
-            toolName: 'p1_approvals',
-            args: { action: 'approve', toolExecutionId, sessionId: row.sessionId },
-            agentId: 'root-agent',
+          await approvePendingToolRequest({
+            toolExecutionId,
             sessionId: row.sessionId,
-            x_aglit_ai_tool_reason: 'UI: Approve pending tool from Recent Conversations',
           });
         } else {
-          await executeTool({
-            toolName: 'p1_approvals',
-            args: {
-              action: 'reject',
-              toolExecutionId,
-              reason: reason?.trim() || 'Rejected from Recent Conversations',
-              sessionId: row.sessionId,
-            },
-            agentId: 'root-agent',
+          await rejectPendingToolRequest({
+            toolExecutionId,
+            reason: reason?.trim() || 'Rejected from Recent Conversations',
             sessionId: row.sessionId,
-            x_aglit_ai_tool_reason: 'UI: Reject pending tool from Recent Conversations',
           });
         }
       })

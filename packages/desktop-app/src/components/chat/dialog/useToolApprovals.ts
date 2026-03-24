@@ -1,8 +1,11 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { SessionPausedAction } from '@aglit-ai/types';
-import { executeTool } from '../../../hooks/useToolsAPI';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
+import {
+  approvePendingToolRequest,
+  rejectPendingToolRequest,
+} from '../../../utils/chatApprovalRequests';
 
 type ExecuteToolResult = {
   success: boolean;
@@ -127,17 +130,10 @@ export const useToolApprovals = ({
           prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' as const } : prev
         );
 
-        const approveResult = (await executeTool({
-          toolName: 'p1_approvals',
-          args: {
-            action: 'approve',
-            toolExecutionId,
-            sessionId: approval.sessionId ?? currentSessionId ?? undefined,
-            ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
-          },
-          agentId: 'root-agent',
-          sessionId: approval.sessionId ?? currentSessionId ?? storeSessionKey ?? undefined,
-          x_aglit_ai_tool_reason: 'UI: Approve pending tool',
+        const approveResult = (await approvePendingToolRequest({
+          toolExecutionId,
+          sessionId: approval.sessionId ?? currentSessionId ?? undefined,
+          ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
         })) as ExecuteToolResult;
 
         if (!approveResult.success || approveResult.isError) {
@@ -261,17 +257,10 @@ export const useToolApprovals = ({
       };
 
       try {
-        const rejectResult = (await executeTool({
-          toolName: 'p1_approvals',
-          args: {
-            action: 'reject',
-            toolExecutionId,
-            reason: reason?.trim() || 'Rejected by user',
-            sessionId: approval.sessionId ?? currentSessionId ?? undefined,
-          },
-          agentId: 'root-agent',
-          sessionId: approval.sessionId ?? currentSessionId ?? storeSessionKey ?? undefined,
-          x_aglit_ai_tool_reason: 'UI: Reject pending tool',
+        const rejectResult = (await rejectPendingToolRequest({
+          toolExecutionId,
+          sessionId: approval.sessionId ?? currentSessionId ?? undefined,
+          reason: reason?.trim() || 'Rejected by user',
         })) as ExecuteToolResult;
 
         if (!rejectResult.success || rejectResult.isError) {

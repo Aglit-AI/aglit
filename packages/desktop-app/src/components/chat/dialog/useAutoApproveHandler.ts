@@ -4,6 +4,10 @@ import type { P1ChatInput, SessionConversation, SessionPausedAction } from '@agl
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import {
+  approveAllPendingToolsRequest,
+  approvePendingToolRequest,
+} from '../../../utils/chatApprovalRequests';
 
 interface AutoApproveHandlerOptions {
   agentId?: string | null;
@@ -71,16 +75,9 @@ export const useAutoApproveHandler = ({
       }
 
       try {
-        const approveResult = await executeTool({
-          toolName: 'p1_approvals',
-          args: {
-            action: 'approve',
-            toolExecutionId: pendingToolApproval.id,
-            sessionId: targetSessionId,
-          },
-          agentId: 'root-agent',
+        const approveResult = await approvePendingToolRequest({
+          toolExecutionId: pendingToolApproval.id,
           sessionId: targetSessionId,
-          x_aglit_ai_tool_reason: 'UI: Approve visible pending tool',
         });
 
         if (!approveResult.success || approveResult.isError) {
@@ -160,16 +157,9 @@ export const useAutoApproveHandler = ({
         // If autopilot was enabled while a tool was already paused, resolve it immediately.
         if (enabled && pendingToolApproval?.status === 'pending') {
           await approveVisiblePendingTool(targetSessionId);
-          const approveResult = await executeTool({
-            toolName: 'p1_approvals',
-            args: {
-              action: 'approve_all',
-              sessionId: targetSessionId,
-              skipTouchId: true,
-            },
-            agentId: 'root-agent',
+          const approveResult = await approveAllPendingToolsRequest({
             sessionId: targetSessionId,
-            x_aglit_ai_tool_reason: 'UI: Auto-resolve pending approvals after enabling autopilot',
+            skipTouchId: true,
           });
 
           if (approveResult.success) {
@@ -224,16 +214,9 @@ export const useAutoApproveHandler = ({
 
     try {
       await approveVisiblePendingTool(targetSessionId);
-      const result = await executeTool({
-        toolName: 'p1_approvals',
-        args: {
-          action: 'approve_all',
-          sessionId: targetSessionId,
-          ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
-        },
-        agentId: 'root-agent',
+      const result = await approveAllPendingToolsRequest({
         sessionId: targetSessionId,
-        x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
+        ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to approve all tools');

@@ -2907,39 +2907,50 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     });
   });
 
-  const handleToolApproval = async (req: any, res: any, action: 'approve' | 'reject') => {
-    // agentId is derived from subdomain, not from request body (security)
-    const agentId = req.resolvedAgent?.agentId;
-
-    if (!agentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain',
-      });
-    }
-
+  const handleToolApproval = async (
+    req: any,
+    res: any,
+    action: 'approve' | 'reject' | 'approve_all'
+  ) => {
     const { toolExecutionId } = req.params;
-    if (!toolExecutionId) {
+    if (action !== 'approve_all' && !toolExecutionId) {
       return res.status(400).json({
         error: 'Bad Request',
         message: 'Tool execution ID is required',
       });
     }
 
+    const targetSessionId =
+      typeof req.body?.targetSessionId === 'string' && req.body.targetSessionId.trim().length > 0
+        ? req.body.targetSessionId.trim()
+        : typeof req.body?.sessionId === 'string' && req.body.sessionId.trim().length > 0
+          ? req.body.sessionId.trim()
+          : undefined;
+
     const toolBody = {
-      toolName: 'p1_system',
+      toolName: 'p1_approvals',
       args: {
         action,
-        toolExecutionId: String(toolExecutionId),
+        ...(action !== 'approve_all' ? { toolExecutionId: String(toolExecutionId) } : {}),
         ...(action === 'reject' && req.body?.reason ? { reason: req.body.reason } : {}),
-        ...(req.body?.tool ? { tool: req.body.tool } : {}),
-        ...(req.body?.targetSessionId ? { targetSessionId: req.body.targetSessionId } : {}),
+        ...(action === 'approve' && req.body?.reason ? { reason: req.body.reason } : {}),
+        ...(typeof req.body?.manualActionId === 'string' &&
+        req.body.manualActionId.trim().length > 0
+          ? { manualActionId: req.body.manualActionId.trim() }
+          : {}),
+        ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+        ...(action === 'approve_all' && req.body?.skipTouchId ? { skipTouchId: true } : {}),
       },
-      x_aglit_ai_tool_reason: `Remote: ${action === 'approve' ? 'Approve' : 'Reject'} pending tool`,
+      x_aglit_ai_tool_reason:
+        action === 'approve'
+          ? 'Remote: Approve pending tool'
+          : action === 'reject'
+            ? 'Remote: Reject pending tool'
+            : 'Remote: Approve all pending tools',
     };
 
     try {
-      const targetPath = `/agents/${encodeURIComponent(agentId as string)}/tools/execute`;
+      const targetPath = '/agents/root-agent/tools/execute';
       const result = await BaseRouter.handleApiRequest(
         {
           method: 'POST',
@@ -2996,6 +3007,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         await handleToolApproval(req, res, 'reject');
       }
     );
+  });
+
+  withChatApiPrefixes(prefix => {
+    const isPublicPrefix =
+      prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
+    const middlewares: any[] = isPublicPrefix
+      ? [requireApiKey]
+      : [userChatSecurity, requireTwoFactorSession];
+    app.post(`${prefix}/tools/approval/approve-all`, ...middlewares, async (req: any, res: any) => {
+      await handleToolApproval(req, res, 'approve_all');
+    });
   });
 
   // Proxy tool execution for live stream interact mode (file editing, terminal typing, etc.)

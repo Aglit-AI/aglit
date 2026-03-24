@@ -17,6 +17,7 @@ import {
   useVoiceSessionStore,
 } from '@/stores/voiceSessionStore';
 import { getAssetPath } from '@/utils/assets';
+import { approvePendingToolRequest, rejectPendingToolRequest } from '@/utils/chatApprovalRequests';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -1252,17 +1253,10 @@ export const VoiceChat = memo(function VoiceChat({
         : undefined;
     void (async () => {
       try {
-        const approveResult = await executeTool({
-          toolName: 'p1_approvals',
-          args: {
-            action: 'approve',
-            toolExecutionId: effectivePendingApproval.id,
-            sessionId: approvalSessionId,
-            ...(manualActionId ? { manualActionId } : {}),
-          },
-          agentId: 'root-agent',
+        const approveResult = await approvePendingToolRequest({
+          toolExecutionId: effectivePendingApproval.id,
           sessionId: approvalSessionId,
-          x_aglit_ai_tool_reason: 'UI: Approve pending tool (voice fallback)',
+          ...(manualActionId ? { manualActionId } : {}),
         });
         if (!approveResult.success || approveResult.isError) {
           throw new Error(approveResult.error || 'Voice fallback approval failed');
@@ -1312,32 +1306,20 @@ export const VoiceChat = memo(function VoiceChat({
           effectivePendingApproval.manualActions?.[0]?.id ??
           undefined)
         : undefined;
-    const approvalArgs =
-      effectivePendingApproval.type === 'manual'
-        ? {
-            action: 'approve' as const,
-            toolExecutionId: effectivePendingApproval.id,
-            sessionId: approvalSessionId,
-            ...(manualActionId ? { manualActionId } : {}),
-          }
-        : {
-            action: 'reject' as const,
-            toolExecutionId: effectivePendingApproval.id,
-            sessionId: approvalSessionId,
-            reason: 'User rejected in voice overlay',
-          };
     void (async () => {
       try {
-        const rejectResult = await executeTool({
-          toolName: 'p1_approvals',
-          args: approvalArgs,
-          agentId: 'root-agent',
-          sessionId: approvalSessionId,
-          x_aglit_ai_tool_reason:
-            effectivePendingApproval.type === 'manual'
-              ? 'UI: Resolve manual action (voice fallback)'
-              : 'UI: Reject pending tool (voice fallback)',
-        });
+        const rejectResult =
+          effectivePendingApproval.type === 'manual'
+            ? await approvePendingToolRequest({
+                toolExecutionId: effectivePendingApproval.id,
+                sessionId: approvalSessionId,
+                ...(manualActionId ? { manualActionId } : {}),
+              })
+            : await rejectPendingToolRequest({
+                toolExecutionId: effectivePendingApproval.id,
+                sessionId: approvalSessionId,
+                reason: 'User rejected in voice overlay',
+              });
         if (!rejectResult.success || rejectResult.isError) {
           throw new Error(rejectResult.error || 'Voice fallback rejection failed');
         }

@@ -1957,6 +1957,84 @@ export class ChatAPI {
     return this.fetchJson<T>('POST', path, request);
   }
 
+  async approvePendingTool(
+    toolExecutionId: string,
+    options?: { sessionId?: string; reason?: string; manualActionId?: string }
+  ): Promise<{ success: boolean }> {
+    const normalizedToolExecutionId = toolExecutionId.trim();
+    if (!normalizedToolExecutionId) {
+      throw new Error('Tool execution ID is required');
+    }
+
+    const path = withScopedAglitReferenceId(
+      `/tools/approval/${encodeURIComponent(normalizedToolExecutionId)}/approve`
+    );
+    return makeRequest<{ success: boolean }>(
+      this.context,
+      'POST',
+      path,
+      {
+        ...(options?.sessionId ? { targetSessionId: options.sessionId } : {}),
+        ...(options?.reason ? { reason: options.reason } : {}),
+        ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
+      },
+      {
+        sessionId: options?.sessionId,
+      }
+    );
+  }
+
+  async rejectPendingTool(
+    toolExecutionId: string,
+    options: { sessionId?: string; reason: string }
+  ): Promise<{ success: boolean }> {
+    const normalizedToolExecutionId = toolExecutionId.trim();
+    if (!normalizedToolExecutionId) {
+      throw new Error('Tool execution ID is required');
+    }
+
+    const path = withScopedAglitReferenceId(
+      `/tools/approval/${encodeURIComponent(normalizedToolExecutionId)}/reject`
+    );
+    return makeRequest<{ success: boolean }>(
+      this.context,
+      'POST',
+      path,
+      {
+        ...(options.sessionId ? { targetSessionId: options.sessionId } : {}),
+        reason: options.reason,
+      },
+      {
+        sessionId: options.sessionId,
+      }
+    );
+  }
+
+  async approveAllPendingTools(
+    sessionId: string,
+    options?: { reason?: string; skipTouchId?: boolean }
+  ): Promise<{ success: boolean }> {
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) {
+      throw new Error('Session ID is required');
+    }
+
+    const path = withScopedAglitReferenceId('/tools/approval/approve-all');
+    return makeRequest<{ success: boolean }>(
+      this.context,
+      'POST',
+      path,
+      {
+        sessionId: normalizedSessionId,
+        ...(options?.reason ? { reason: options.reason } : {}),
+        ...(options?.skipTouchId ? { skipTouchId: true } : {}),
+      },
+      {
+        sessionId: normalizedSessionId,
+      }
+    );
+  }
+
   /**
    * Make a request using a typed chat API endpoint and route params.
    */
@@ -2189,6 +2267,27 @@ export const chatAPI = {
   // Tool execution
   executeTool<T = any>(request: any, agentId?: string): Promise<T> {
     return getChatAPI().executeTool<T>(request, agentId);
+  },
+
+  approvePendingTool(
+    toolExecutionId: string,
+    options?: { sessionId?: string; reason?: string; manualActionId?: string }
+  ): Promise<{ success: boolean }> {
+    return getChatAPI().approvePendingTool(toolExecutionId, options);
+  },
+
+  rejectPendingTool(
+    toolExecutionId: string,
+    options: { sessionId?: string; reason: string }
+  ): Promise<{ success: boolean }> {
+    return getChatAPI().rejectPendingTool(toolExecutionId, options);
+  },
+
+  approveAllPendingTools(
+    sessionId: string,
+    options?: { reason?: string; skipTouchId?: boolean }
+  ): Promise<{ success: boolean }> {
+    return getChatAPI().approveAllPendingTools(sessionId, options);
   },
 };
 
