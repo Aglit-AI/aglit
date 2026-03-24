@@ -1,0 +1,805 @@
+import { useCallback } from 'react';
+
+import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
+
+import { chatAPI } from '../../../api/chat-api';
+import { typedApi } from '../../../api/desktop-api';
+import analyticsService from '../../../analytics';
+import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
+import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+
+export const useChatInputStream = (
+  runtime: any,
+  effectiveStreamPreferences: {
+    app: boolean;
+    desktop: boolean;
+    browser: boolean;
+    terminal: boolean;
+  },
+  queueMessageToSession: (text: string, options: any) => Promise<boolean>
+) => {
+  const {
+    resolvedAgent,
+    agentId,
+    currentSession,
+    hydrateSession,
+    processStreamEvent,
+    sessionId,
+    forkedFromSessionId,
+    initialSession,
+    normalizeSessionId,
+    showError,
+    isConnectionDegraded,
+    sessionApiConfig,
+    clearLiveStream,
+    clearStopLatch,
+    initializeSessionFromConversation,
+    effectiveModel,
+    resolvedApiAgent,
+    markSessionActive,
+    endedSessionsMap,
+    updateAwaitingUserMessageState,
+    providerQuotaDialog,
+    providerQuotaDialogOpen,
+    promoteSketchAttachmentStreams,
+    setProviderQuotaDialog,
+    setProviderQuotaDialogOpen,
+    sessionIdRef,
+    awaitingUserMessageRef,
+    hiddenUntilUserMessageRef,
+    pendingToolApproval,
+    storeActiveSession,
+    streamingOutput,
+    streamingBufferRef,
+    liveStreamsRunning,
+    sessionEndedRef,
+    isSendingRef,
+    activateStopLatch,
+    setLoading,
+    setSlowTextFillerPending,
+    setSlowTextFillerText,
+    setErrorBanner,
+    setLocallyAborted,
+    normalizedSessionContext,
+    setSessionId,
+    hydratedSessionsRef,
+    setForkedFromSessionId,
+    forkHydratedRef,
+    clearLocalStoppedSession,
+    activeStreamControllerRef,
+    ensureClientMessageId,
+    pendingClientMessagesRef,
+    updateStreamingOutput,
+    serializeEvent,
+    liveProcessedEventBufferRef,
+    sessionContextRef,
+    activeStreamIdRef,
+    retryBackoffSessionsRef,
+    normalizeProviderInput,
+  } = runtime;
+
+  const handleStream = useCallback(
+    async (payload: {
+      message: string;
+      suppressUserMessageLog?: boolean;
+      recordUserMessage?: boolean;
+      attachments?: any[] | null;
+      voiceMode?: boolean;
+    }) => {
+      const feTimingStart = performance.now();
+      console.log(`⏱️ [FE:TIMING] handleStream started at ${new Date().toISOString()}`);
+
+      const {
+        message: userMessage,
+        suppressUserMessageLog = false,
+        recordUserMessage = true,
+        attachments,
+        voiceMode = false,
+      } = payload;
+      const trimmed = userMessage.trim();
+      if (!trimmed) {
+        return;
+      }
+
+      if (recordUserMessage !== false) {
+        if (providerQuotaDialog) {
+          setProviderQuotaDialog(null);
+        }
+        if (providerQuotaDialogOpen) {
+          setProviderQuotaDialogOpen(false);
+        }
+      }
+
+      const activeSessionId =
+        sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
+      const isPublicRemoteContext = chatAPI.getContext() === 'public-remote';
+      const awaitingUserMessage = activeSessionId
+        ? awaitingUserMessageRef.current[activeSessionId] ||
+          hiddenUntilUserMessageRef.current[activeSessionId]
+        : false;
+      if (awaitingUserMessage) {
+        if (isPublicRemoteContext && activeSessionId) {
+          console.warn(
+            '[ChatDialogController] Clearing stale awaiting-user state for public remote send',
+            { sessionId: activeSessionId }
+          );
+          awaitingUserMessageRef.current[activeSessionId] = false;
+          hiddenUntilUserMessageRef.current[activeSessionId] = false;
+          runtime.updateLocalSessionContext(activeSessionId, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+          });
+          updateAwaitingUserMessageState(activeSessionId);
+        } else {
+          if (attachments && attachments.length > 0) {
+            showError('Attachments are not supported while awaiting a prewarmed message.');
+            return;
+          }
+          await queueMessageToSession(trimmed, {
+            sessionId: activeSessionId,
+            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            toolReason: 'UI: Queue message for awaiting prewarm session',
+            toast: 'Message queued for the prewarmed session.',
+          });
+          return;
+        }
+      }
+
+      const pendingApproval = runtime.shouldQueueTextInputForPendingApproval(
+        pendingToolApproval?.status
+      )
+        ? pendingToolApproval
+        : null;
+      if (pendingApproval) {
+        if (attachments && attachments.length > 0) {
+          showError('Attachments are not supported while a tool approval is pending.');
+          return;
+        }
+        if (isPublicRemoteContext && activeSessionId) {
+          console.warn(
+            '[ChatDialogController] Clearing stale pending-approval gate for public remote send',
+            { sessionId: activeSessionId, approvalId: pendingApproval.id }
+          );
+          markSessionActive(activeSessionId, { lastActivity: Date.now(), isStreaming: false });
+        } else {
+          await queueMessageToSession(trimmed, {
+            sessionId: activeSessionId,
+            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            toolReason: 'UI: Queue follow-up while tool approval pending',
+            toast: 'Message queued until the pending approval is resolved.',
+            noSessionMessage: 'Start a session before sending another message.',
+          });
+          return;
+        }
+      }
+
+      const streamingLastActivity =
+        storeActiveSession?.streamingUpdatedAt ?? storeActiveSession?.lastActivity ?? 0;
+      const isStreamingStale =
+        streamingLastActivity > 0 && Date.now() - streamingLastActivity > 15000;
+      const hasStreamingOutput =
+        typeof storeActiveSession?.streamingOutput === 'string' &&
+        storeActiveSession.streamingOutput.length > 0;
+      let isSessionStreaming = Boolean(
+        storeActiveSession &&
+        (storeActiveSession.status === 'active' ||
+          storeActiveSession.isStreaming ||
+          storeActiveSession.hasPendingApproval)
+      );
+      if (
+        isSessionStreaming &&
+        storeActiveSession?.isStreaming &&
+        !storeActiveSession?.hasPendingApproval &&
+        isStreamingStale &&
+        !streamingOutput &&
+        !streamingBufferRef.current &&
+        !liveStreamsRunning &&
+        !hasStreamingOutput
+      ) {
+        console.warn('[ChatDialogController] Clearing stale streaming state', {
+          sessionId: activeSessionId,
+          streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+          lastActivity: storeActiveSession.lastActivity,
+        });
+        if (activeSessionId) {
+          markSessionActive(activeSessionId, { lastActivity: Date.now(), isStreaming: false });
+        }
+        isSessionStreaming = false;
+      }
+      if (isSessionStreaming) {
+        if (isConnectionDegraded || isPublicRemoteContext) {
+          if (activeSessionId) {
+            markSessionActive(activeSessionId, { lastActivity: Date.now(), isStreaming: false });
+          }
+        } else {
+          if (attachments && attachments.length > 0) {
+            showError('Attachments are not supported while a session is active.');
+            return;
+          }
+          await queueMessageToSession(trimmed, {
+            sessionId: activeSessionId,
+            agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+            toolReason: 'UI: Queue follow-up while session active',
+            toast: 'Message queued for the active session.',
+            noSessionMessage: 'Start a session before sending another message.',
+          });
+          return;
+        }
+      }
+
+      const normalizedSessionProvider = normalizeProviderInput(
+        currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
+      );
+      const invocationProvider: Provider = normalizedSessionProvider ?? 'claude';
+      const agentVisionProvider = resolvedApiAgent?.providerSettings?.visionProvider;
+      const agentVisionModel = resolvedApiAgent?.providerSettings?.visionModel;
+
+      sessionEndedRef.current = false;
+      if (isSendingRef.current) {
+        if (attachments && attachments.length > 0) {
+          showError('Please wait for the current response before sending attachments.');
+          return;
+        }
+        const queuedSessionId = sessionId || currentSession?.id;
+        await queueMessageToSession(trimmed, {
+          sessionId: queuedSessionId,
+          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
+          toolReason: 'UI: Queue follow-up while session active',
+          toast: 'Message queued for the next tool response.',
+          noSessionMessage: 'Start a session before sending another message.',
+        });
+        return;
+      }
+      isSendingRef.current = true;
+
+      const messageWithSystemPrompt = trimmed;
+      const shouldRecordUser = recordUserMessage !== false;
+      activateStopLatch();
+      setLoading(true);
+      setSlowTextFillerPending(true);
+      setSlowTextFillerText('');
+      setErrorBanner(null);
+      setLocallyAborted(false);
+
+      let existingSessionId =
+        normalizeSessionId(sessionIdRef.current) ??
+        normalizeSessionId(sessionId) ??
+        normalizeSessionId(currentSession?.id) ??
+        normalizeSessionId(initialSession?.id) ??
+        null;
+
+      if (existingSessionId && endedSessionsMap[existingSessionId]) {
+        const existingConversation = useSessionConversationStore
+          .getState()
+          .getConversation(existingSessionId);
+        const hasConversationContext =
+          Boolean(existingConversation) ||
+          currentSession?.id === existingSessionId ||
+          initialSession?.id === existingSessionId;
+
+        if (!hasConversationContext) {
+          existingSessionId = null;
+        } else if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '[ChatDialogController] Reusing ended session with loaded context',
+            { existingSessionId },
+          ]);
+        }
+      }
+
+      if (forkedFromSessionId && existingSessionId === forkedFromSessionId) {
+        existingSessionId = null;
+      }
+      let resolvedSessionId: string | null = existingSessionId;
+      let sourceSession = currentSession;
+
+      if (!resolvedSessionId) {
+        try {
+          const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
+          let init: any;
+          const initStart = performance.now();
+          if (isRemoteChat) {
+            init = await chatAPI.initSession({
+              agentId,
+              context: normalizedSessionContext ?? undefined,
+              userInitiated: true,
+            });
+          } else {
+            init = await typedApi.post(
+              '/agents/{agentId}/sessions/init',
+              normalizedSessionContext
+                ? { context: normalizedSessionContext, userInitiated: true }
+                : { userInitiated: true },
+              { params: { agentId } }
+            );
+          }
+          console.log(
+            `⏱️ [FE:TIMING] Session init API: ${(performance.now() - initStart).toFixed(0)}ms`
+          );
+
+          if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
+            throw new Error('Unable to create session');
+          }
+
+          const initializedSessionId = init.sessionId.trim();
+          resolvedSessionId = initializedSessionId;
+          const sessionProvider =
+            (init.provider ? normalizeProviderInput(init.provider) : null) ?? invocationProvider;
+          const sessionModel = init.model ?? effectiveModel ?? undefined;
+
+          analyticsService.trackSession('session_start', {
+            provider: sessionProvider ?? undefined,
+            model: sessionModel ?? undefined,
+            agentId: agentId ?? undefined,
+            sessionId: initializedSessionId,
+          });
+          analyticsService.trackEvent('chat_created', {
+            agent_id: agentId,
+            session_id: resolvedSessionId,
+            provider_name: sessionProvider ?? undefined,
+            model_name: sessionModel ?? undefined,
+            source: isRemoteChat ? 'remote_chat' : 'desktop_chat',
+          });
+
+          sourceSession = {
+            id: resolvedSessionId,
+            agentId,
+            agentName: resolvedAgent?.name ?? agentId,
+            sessionPath: '',
+            startTime: new Date(),
+            lastActivity: new Date(),
+            title: '',
+            messages: [],
+            toolExecutions: [],
+            sessionContext: {
+              providerSettings: {
+                chatProvider: sessionProvider,
+                chatModel: sessionModel,
+                visionProvider: agentVisionProvider,
+                visionModel: agentVisionModel,
+              },
+            },
+            pausedAction: null,
+          };
+          sessionIdRef.current = resolvedSessionId;
+          setSessionId(resolvedSessionId);
+
+          if (
+            typeof agentId === 'string' &&
+            agentId.trim().length > 0 &&
+            !sessionEventsManager.isSubscribed(initializedSessionId)
+          ) {
+            sessionEventsManager.subscribeToSession(initializedSessionId, agentId).catch(error => {
+              console.warn('[handleStream] Failed to subscribe to new session events', {
+                sessionId: initializedSessionId,
+                agentId,
+                error,
+              });
+            });
+          }
+
+          markSessionActive(resolvedSessionId, {
+            agentId,
+            agentName: resolvedAgent?.name ?? agentId,
+            title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
+            provider: sessionProvider,
+            lastActivity: Date.now(),
+            isStreaming: false,
+            prewarm: init?.prewarmed === true,
+          });
+
+          hydratedSessionsRef.current.add(resolvedSessionId);
+          if (forkedFromSessionId && forkedFromSessionId !== resolvedSessionId) {
+            clearLiveStream(forkedFromSessionId);
+          }
+          setForkedFromSessionId(null);
+          forkHydratedRef.current = false;
+        } catch (error) {
+          console.error('❌ Failed to initialise session', error);
+          setLoading(false);
+          isSendingRef.current = false;
+          showError(
+            error instanceof Error ? error.message : 'Unable to start session. Please try again.'
+          );
+          return;
+        }
+      }
+
+      if (!resolvedSessionId) {
+        setLoading(false);
+        isSendingRef.current = false;
+        return;
+      }
+
+      promoteSketchAttachmentStreams({
+        attachments,
+        targetSessionId: resolvedSessionId,
+        targetAgentId: agentId,
+        sourceSessionId: existingSessionId,
+      });
+
+      clearLocalStoppedSession(resolvedSessionId);
+      markSessionActive(resolvedSessionId, {
+        agentId,
+        agentName: resolvedAgent?.name ?? agentId,
+        lastActivity: Date.now(),
+        isStreaming: true,
+        prewarm: false,
+      });
+
+      if (awaitingUserMessageRef.current[resolvedSessionId]) {
+        awaitingUserMessageRef.current[resolvedSessionId] = false;
+        updateAwaitingUserMessageState(resolvedSessionId);
+      }
+
+      const controller = new AbortController();
+      activeStreamControllerRef.current = controller;
+
+      const uiAttachments =
+        attachments && attachments.length > 0
+          ? attachments.map(attachment => ({
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              size: attachment.size,
+              sessionAssetUri: attachment.sessionAssetUri,
+              relativePath: attachment.relativePath,
+              localUri: attachment.localUri,
+              ...(attachment.appId ? { appId: attachment.appId } : {}),
+              ...(attachment.appName ? { appName: attachment.appName } : {}),
+              ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+              ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
+              ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
+              ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
+              ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
+            }))
+          : null;
+
+      const userMessageRecord: SessionMessage | null = shouldRecordUser
+        ? ({
+            role: 'user',
+            content: trimmed,
+            timestamp: new Date(),
+            ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
+          } as SessionMessage)
+        : null;
+      if (userMessageRecord) {
+        ensureClientMessageId(userMessageRecord);
+      }
+
+      const baseMessages = sourceSession?.messages ?? [];
+      const nextMessages =
+        shouldRecordUser && userMessageRecord ? [...baseMessages, userMessageRecord] : baseMessages;
+
+      const fallbackTitle = trimmed.substring(0, 60);
+      const hasExistingTitle = Boolean(
+        typeof sourceSession?.title === 'string' && sourceSession.title.trim().length > 0
+      );
+      const baseSession: SessionConversation = sourceSession
+        ? {
+            ...sourceSession,
+            messages: nextMessages,
+            lastActivity: new Date(),
+            title: shouldRecordUser && !hasExistingTitle ? fallbackTitle : sourceSession.title,
+          }
+        : {
+            id: resolvedSessionId,
+            agentId,
+            agentName: resolvedAgent?.name ?? agentId,
+            sessionPath: '',
+            startTime: new Date(),
+            lastActivity: new Date(),
+            title: shouldRecordUser ? fallbackTitle : fallbackTitle || 'Session',
+            messages: nextMessages,
+            toolExecutions: [],
+            pausedAction: null,
+            sessionContext: {
+              providerSettings: {
+                chatProvider: invocationProvider,
+                chatModel: effectiveModel ?? undefined,
+                visionProvider: agentVisionProvider,
+                visionModel: agentVisionModel,
+              },
+            },
+          };
+
+      if (userMessageRecord) {
+        const existingPending = pendingClientMessagesRef.current[resolvedSessionId] ?? [];
+        pendingClientMessagesRef.current[resolvedSessionId] = [
+          ...existingPending,
+          userMessageRecord,
+        ];
+      }
+
+      if (shouldRecordUser || !currentSession) {
+        initializeSessionFromConversation(baseSession);
+      }
+      updateStreamingOutput(() => '');
+
+      let receivedStreamEvent = false;
+
+      const handleError = (error: unknown) => {
+        const domExceptionCtor: typeof DOMException | undefined =
+          typeof DOMException !== 'undefined' ? DOMException : undefined;
+        const isAbortError =
+          (domExceptionCtor && error instanceof domExceptionCtor && error.name === 'AbortError') ||
+          (error instanceof Error && error.name === 'AbortError');
+
+        if (isAbortError) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog('ℹ️ [ChatDialogController] Stream cancelled by user');
+          }
+          updateStreamingOutput(() => '');
+          clearStopLatch();
+          setErrorBanner(null);
+          return;
+        }
+
+        console.error('❌ Stream error', error);
+        const message =
+          error instanceof Error ? error.message : 'Agent reported an error while processing.';
+        setErrorBanner(message);
+        updateStreamingOutput(() => '');
+        clearStopLatch();
+      };
+
+      const processEventWrapper = (event: any) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        try {
+          receivedStreamEvent = true;
+          const signature = serializeEvent(event);
+          if (signature) {
+            const buffer =
+              liveProcessedEventBufferRef.current[resolvedSessionId!] ?? new Set<string>();
+            buffer.add(signature);
+            while (buffer.size > 500) {
+              const iterator = buffer.values();
+              const first = iterator.next();
+              if (first.done || !first.value) {
+                break;
+              }
+              buffer.delete(first.value);
+            }
+            liveProcessedEventBufferRef.current[resolvedSessionId!] = buffer;
+          }
+          processStreamEvent(event, { sessionId: resolvedSessionId! });
+        } catch (error) {
+          handleError(error);
+        }
+      };
+
+      const invokeProvider = async () => {
+        const shouldEnableDesktopStream =
+          effectiveStreamPreferences.app || effectiveStreamPreferences.desktop;
+        let firstEventReceived = false;
+        let firstEventTimeoutId: number | null = null;
+        let earlyReconcileTimeoutId: number | null = null;
+        const streamStartTime = performance.now();
+        console.log(
+          `⏱️ [FE:TIMING] Pre-stream setup: ${(streamStartTime - feTimingStart).toFixed(0)}ms`
+        );
+
+        earlyReconcileTimeoutId = window.setTimeout(() => {
+          if (firstEventReceived || controller.signal.aborted || !resolvedSessionId) {
+            return;
+          }
+          void hydrateSession(resolvedSessionId, { force: true });
+          const reconnectAgentId =
+            currentSession?.agentId ??
+            agentId ??
+            resolvedAgent?.id ??
+            sessionContextRef.current[resolvedSessionId]?.agentId ??
+            null;
+          if (reconnectAgentId) {
+            void sessionEventsManager
+              .forceReconnect(resolvedSessionId, reconnectAgentId)
+              .catch(error => {
+                console.warn(
+                  '[ChatDialogController] Failed early reconnect during session reconcile',
+                  {
+                    sessionId: resolvedSessionId,
+                    reconnectAgentId,
+                    error,
+                  }
+                );
+              });
+          }
+        }, 4000);
+
+        firstEventTimeoutId = window.setTimeout(() => {
+          if (firstEventReceived || controller.signal.aborted) {
+            return;
+          }
+          if (resolvedSessionId) {
+            void hydrateSession(resolvedSessionId, { force: true });
+          }
+          try {
+            controller.abort();
+          } catch {}
+          clearStopLatch();
+          setLoading(false);
+          if (resolvedSessionId) {
+            markSessionActive(resolvedSessionId, { isStreaming: false, lastActivity: Date.now() });
+          }
+        }, 15000);
+
+        await streamProviderInvocation({
+          agentId,
+          body: {
+            query: messageWithSystemPrompt,
+            ...(attachments && attachments.length > 0
+              ? {
+                  attachments: attachments.map(attachment => ({
+                    name: attachment.name,
+                    mimeType: attachment.mimeType,
+                    size: attachment.size,
+                    base64: attachment.base64,
+                    ...(attachment.appId ? { appId: attachment.appId } : {}),
+                    ...(attachment.appName ? { appName: attachment.appName } : {}),
+                    ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+                    ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
+                    ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
+                    ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
+                    ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
+                  })),
+                }
+              : {}),
+            sessionId: resolvedSessionId ?? undefined,
+            suppressUserMessageLog,
+            enableBrowserStream: effectiveStreamPreferences.browser,
+            enableDesktopStream: shouldEnableDesktopStream,
+            enableBrowserStreaming: effectiveStreamPreferences.browser,
+            enableDesktopStreaming: shouldEnableDesktopStream,
+            ...(voiceMode ? { voiceMode: true } : {}),
+          },
+          signal: controller.signal,
+          onStart: streamId => {
+            activeStreamIdRef.current = streamId;
+          },
+          onEvent: event => {
+            if (!firstEventReceived) {
+              firstEventReceived = true;
+              if (firstEventTimeoutId !== null) {
+                clearTimeout(firstEventTimeoutId);
+                firstEventTimeoutId = null;
+              }
+              if (earlyReconcileTimeoutId !== null) {
+                clearTimeout(earlyReconcileTimeoutId);
+                earlyReconcileTimeoutId = null;
+              }
+            }
+            processEventWrapper(event);
+          },
+        });
+        if (earlyReconcileTimeoutId !== null) {
+          clearTimeout(earlyReconcileTimeoutId);
+        }
+        if (firstEventTimeoutId !== null) {
+          clearTimeout(firstEventTimeoutId);
+        }
+      };
+
+      try {
+        const maxRetries = 1;
+        const retryDelayMs = 10000;
+
+        for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+          try {
+            await invokeProvider();
+            await hydrateSession(resolvedSessionId, { force: true });
+            break;
+          } catch (error) {
+            const domExceptionCtor: typeof DOMException | undefined =
+              typeof DOMException !== 'undefined' ? DOMException : undefined;
+            const isAbortError =
+              (domExceptionCtor &&
+                error instanceof domExceptionCtor &&
+                error.name === 'AbortError') ||
+              (error instanceof Error && error.name === 'AbortError');
+
+            if (isAbortError) {
+              handleError(error);
+              break;
+            }
+
+            const hasRetryRemaining = attempt < maxRetries;
+            if (!hasRetryRemaining) {
+              handleError(error);
+              break;
+            }
+
+            if (resolvedSessionId) {
+              retryBackoffSessionsRef.current.add(resolvedSessionId);
+              markSessionActive(resolvedSessionId, {
+                isStreaming: false,
+                lastActivity: Date.now(),
+              });
+            }
+
+            try {
+              await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+            } finally {
+              if (resolvedSessionId) {
+                retryBackoffSessionsRef.current.delete(resolvedSessionId);
+              }
+            }
+
+            if (controller.signal.aborted) {
+              return;
+            }
+
+            if (resolvedSessionId) {
+              markSessionActive(resolvedSessionId, {
+                isStreaming: false,
+                lastActivity: Date.now(),
+              });
+            }
+          }
+        }
+      } finally {
+        if (resolvedSessionId) {
+          retryBackoffSessionsRef.current.delete(resolvedSessionId);
+        }
+        if (activeStreamControllerRef.current === controller) {
+          activeStreamControllerRef.current = null;
+        }
+        isSendingRef.current = false;
+        const didReceiveEvents = receivedStreamEvent;
+        const capturedSessionId = resolvedSessionId;
+        setTimeout(() => {
+          const currentStoreState = useSessionStreamingStore.getState();
+          const activeEntry = capturedSessionId
+            ? currentStoreState.activeSessions[capturedSessionId]
+            : undefined;
+          const isStillActive = Boolean(activeEntry && activeEntry.isStreaming && didReceiveEvents);
+          if (sessionEndedRef.current || !isStillActive) {
+            setLoading(false);
+          }
+          if (!didReceiveEvents && capturedSessionId) {
+            markSessionActive(capturedSessionId, {
+              isStreaming: false,
+              lastActivity: Date.now(),
+            });
+          }
+        }, 2000);
+      }
+    },
+    [
+      resolvedAgent?.name,
+      agentId,
+      currentSession,
+      hydrateSession,
+      processStreamEvent,
+      sessionId,
+      forkedFromSessionId,
+      initialSession?.id,
+      normalizeSessionId,
+      showError,
+      queueMessageToSession,
+      isConnectionDegraded,
+      effectiveStreamPreferences.browser,
+      effectiveStreamPreferences.app,
+      effectiveStreamPreferences.desktop,
+      effectiveStreamPreferences.terminal,
+      sessionApiConfig,
+      clearLiveStream,
+      clearStopLatch,
+      initializeSessionFromConversation,
+      effectiveModel,
+      resolvedApiAgent,
+      markSessionActive,
+      endedSessionsMap,
+      updateAwaitingUserMessageState,
+      providerQuotaDialog,
+      providerQuotaDialogOpen,
+      promoteSketchAttachmentStreams,
+    ]
+  );
+
+  return { handleStream };
+};

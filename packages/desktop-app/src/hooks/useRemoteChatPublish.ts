@@ -30,51 +30,10 @@ interface UseRemoteChatPublishOptions {
   agent: ApiAgent | null;
 }
 
-const EXACT_EMAIL_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
-const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
-
-const normalizeAllowedEmailPatterns = (patterns: string[]): string[] => {
-  const unique = new Set<string>();
-  for (const raw of patterns) {
-    const normalized = raw.trim().toLowerCase();
-    if (!normalized) {
-      continue;
-    }
-    if (!EXACT_EMAIL_PATTERN_RE.test(normalized) && !DOMAIN_WILDCARD_PATTERN_RE.test(normalized)) {
-      continue;
-    }
-    unique.add(normalized);
-  }
-  return Array.from(unique);
-};
-
-const resolveWorkspaceAllowedEmailPatterns = (agent: ApiAgent | null): string[] => {
-  const managedSource =
-    agent && typeof agent === 'object'
-      ? ((agent as Record<string, unknown>).managedSource as Record<string, unknown> | null)
-      : null;
-  const companyIdRaw =
-    managedSource && typeof managedSource.companyId === 'string'
-      ? managedSource.companyId
-      : undefined;
-  const companyId = companyIdRaw?.trim().toLowerCase() || '';
-
-  const explicit = normalizeAllowedEmailPatterns(
-    Array.isArray(managedSource?.remoteAccessAllowedEmailPatterns)
-      ? managedSource.remoteAccessAllowedEmailPatterns.filter(
-          (entry: unknown): entry is string => typeof entry === 'string'
-        )
-      : []
-  );
-  if (explicit.length > 0) {
-    return explicit;
-  }
-  if (COMPANY_DOMAIN_PATTERN_RE.test(companyId)) {
-    return [`*@${companyId}`];
-  }
-  return [];
-};
+import {
+  normalizeAllowedEmailPatterns,
+  resolveWorkspaceAllowedEmailPatterns,
+} from './useRemoteChatPublishHelpers';
 
 export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const workspaceAllowedEmailPatterns = useMemo(
@@ -414,9 +373,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       const effectiveAllowedEmailPatterns =
         nextAuthMode === 'email'
           ? normalizeAllowedEmailPatterns(
-              allowedEmailPatterns.length > 0
-                ? allowedEmailPatterns
-                : workspaceAllowedEmailPatterns
+              allowedEmailPatterns.length > 0 ? allowedEmailPatterns : workspaceAllowedEmailPatterns
             )
           : [];
       if (
@@ -549,16 +506,13 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         return;
       }
       const normalized = patterns.map(value => value.trim().toLowerCase()).filter(Boolean);
-      const invalid = normalized.filter(
-        value => !EXACT_EMAIL_PATTERN_RE.test(value) && !DOMAIN_WILDCARD_PATTERN_RE.test(value)
-      );
-      if (invalid.length > 0) {
+      const validPatterns = normalizeAllowedEmailPatterns(normalized);
+      if (validPatterns.length !== normalized.length) {
         setChatConfigError(
           'Invalid email rules. Use exact emails (`user@domain`) or domain wildcards (`*@domain`).'
         );
         return;
       }
-      const validPatterns = normalizeAllowedEmailPatterns(normalized);
       if (validPatterns.length === 0) {
         setChatConfigError('Add at least one allowed email rule (`user@domain` or `*@domain`).');
         return;

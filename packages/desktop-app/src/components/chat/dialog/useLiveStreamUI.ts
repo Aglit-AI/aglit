@@ -5,7 +5,15 @@
  * - Active/expanded stream selection
  * - Event listeners for tool-triggered expand/collapse
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 import { useTypedTranslation } from '../../../i18n';
@@ -24,45 +32,42 @@ import {
   requestWebRtcRetryForStream,
 } from '../live-stream/webRtcLiveStreamState';
 
-const LAST_ACTIVE_STREAM_STORAGE_PREFIX = 'aglit:last-live-stream:';
-const WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX = 1024;
+import {
+  getPersistedLastLiveStreamId,
+  normalizeNonEmptyString,
+  persistLastLiveStreamId,
+  resolveOpenStreamState,
+  resolvePendingStreamActivation,
+  resolveStreamEntryRecency,
+  toIdentifierString,
+  WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX,
+} from './useLiveStreamUIHelpers';
+
+export {
+  getPersistedLastLiveStreamId,
+  persistLastLiveStreamId,
+  resolveOpenStreamState,
+  resolvePendingStreamActivation,
+} from './useLiveStreamUIHelpers';
 
 interface UseLiveStreamUIOptions {
-  /** Initial active stream ID (e.g., from URL params) */
   initialActiveStreamId?: string | null;
-  /** Session ID for event listener scoping */
   sessionId: string | null;
-  /** Agent ID for layout persistence key */
   agentId: string | null;
-  /** Whether the parent dialog is open */
   isOpen: boolean;
-  /** Available live streams */
   liveStreams: LiveStream[];
-  /** Ordered live streams for recency-sensitive fallback selection */
   orderedStreams: LiveStream[];
-  /** Visual-only stream subset */
   visualStreams: LiveStream[];
-  /** Preferred desktop stream if available */
   desktopStream: LiveStream | null;
-  /** Active session id used for stream selection filters */
   sessionIdForStreams: string | null;
-  /** Timeline conversation id fallback when session id is not set */
   timelineSessionId: string | null;
-  /** Store resolver for stream id lookup */
   getStreamFromStore: (sessionId: string, streamId: string) => LiveStream | null;
-  /** Whether current surface is public layout */
   isPublicLayout: boolean;
-  /** Whether dialog is rendered in overlay/windowed mode */
   windowed?: boolean;
-  /** Whether launching new streams/actions is allowed */
   allowSessionActions: boolean;
-  /** Fallback session id when stream-specific one is unavailable */
   fallbackSessionId: string | null;
-  /** Ensure a session exists before opening a tool stream */
   ensureSessionForVoice: () => Promise<string | null>;
-  /** Notify the user with transient informational messages */
   showInfo: (message: string) => void;
-  /** Force-hydrate live stream snapshots when expanded stream has sparse frames */
   forceHydrateLiveStreams?: (
     targetSessionId?: string | null,
     targetAgentId?: string | null
@@ -70,136 +75,20 @@ interface UseLiveStreamUIOptions {
 }
 
 interface UseLiveStreamUIResult {
-  /** Currently expanded/active stream ID */
   activeStreamId: string | null;
-  /** Start frame timestamp for expanded stream (for timeline navigation) */
   expandedStreamStartFrame: number | null;
-  /** Open/expand a stream */
   handleOpenLiveStream: (sessionId: string, streamId: string) => void;
-  /** Close the active stream view */
   handleCloseLiveStream: () => void;
-  /** Set active stream ID directly */
-  setActiveStreamId: React.Dispatch<React.SetStateAction<string | null>>;
-  /** Set expanded stream start frame */
-  setExpandedStreamStartFrame: React.Dispatch<React.SetStateAction<number | null>>;
-  /** Resolved visual stream used in public layout */
+  setActiveStreamId: Dispatch<SetStateAction<string | null>>;
+  setExpandedStreamStartFrame: Dispatch<SetStateAction<number | null>>;
   publicSelectedVisualStream: LiveStream | null;
-  /** Resolved stream for expanded desktop mirroring dialog */
   activeStream: LiveStream | null;
-  /** Whether a public desktop stream start request is in-flight */
   startingPublicDesktopStream: boolean;
-  /** Public desktop stream start error text */
   publicDesktopStreamError: string | null;
-  /** Whether terminal mirroring dialog is open */
   terminalDialogOpen: boolean;
-  /** Setter for terminal dialog open state */
-  setTerminalDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  /** Open desktop mirroring stream */
+  setTerminalDialogOpen: Dispatch<SetStateAction<boolean>>;
   handleOpenComputer: () => Promise<void>;
-  /** Open terminal mirroring dialog */
   handleOpenTerminal: () => Promise<void>;
-}
-
-const toIdentifierString = (value: unknown): string | undefined => {
-  if (typeof value === 'string' && value.trim().length > 0) return value.trim();
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return undefined;
-};
-
-const normalizeNonEmptyString = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const resolveStreamEntryRecency = (entry: LiveStream): number => {
-  if (
-    typeof entry.latestAnnotationTimestamp === 'number' &&
-    Number.isFinite(entry.latestAnnotationTimestamp)
-  ) {
-    return entry.latestAnnotationTimestamp;
-  }
-  if (entry.annotations && entry.annotations.length > 0) {
-    const latestAnnotation = entry.annotations[entry.annotations.length - 1];
-    if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
-      return latestAnnotation.timestamp;
-    }
-  }
-  if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
-    return entry.updatedAt;
-  }
-  if (typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)) {
-    return entry.timestamp;
-  }
-  if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
-    return entry.createdAt;
-  }
-  return 0;
-};
-
-export function resolveOpenStreamState(
-  streamId: string,
-  liveStreams: Array<Pick<LiveStream, 'streamId'>>
-): { activeStreamId: string | null; pendingStreamId: string | null } {
-  const streamExists = liveStreams.some(stream => stream.streamId === streamId);
-  if (streamExists) {
-    return { activeStreamId: streamId, pendingStreamId: null };
-  }
-  return { activeStreamId: null, pendingStreamId: streamId };
-}
-
-export function resolvePendingStreamActivation(
-  pendingStreamId: string | null,
-  liveStreams: Array<Pick<LiveStream, 'streamId'>>
-): string | null {
-  if (!pendingStreamId) {
-    return null;
-  }
-  const streamExists = liveStreams.some(stream => stream.streamId === pendingStreamId);
-  return streamExists ? pendingStreamId : null;
-}
-
-export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const normalizedSessionId = normalizeNonEmptyString(sessionId);
-  if (!normalizedSessionId) {
-    return null;
-  }
-  try {
-    const value = window.localStorage.getItem(
-      `${LAST_ACTIVE_STREAM_STORAGE_PREFIX}${normalizedSessionId}`
-    );
-    const normalized = normalizeNonEmptyString(value);
-    return normalized ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export function persistLastLiveStreamId(
-  sessionId: string | null | undefined,
-  streamId: string | null | undefined
-): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  const normalizedSessionId = normalizeNonEmptyString(sessionId);
-  const normalizedStreamId = normalizeNonEmptyString(streamId);
-  if (!normalizedSessionId || !normalizedStreamId) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      `${LAST_ACTIVE_STREAM_STORAGE_PREFIX}${normalizedSessionId}`,
-      normalizedStreamId
-    );
-  } catch {
-    // Ignore storage write failures.
-  }
 }
 
 export function useLiveStreamUI({
@@ -525,10 +414,7 @@ export function useLiveStreamUI({
       return;
     }
     const previous = lastPersistedStreamRef.current;
-    if (
-      previous.sessionId === streamSelectionSessionId &&
-      previous.streamId === activeStreamId
-    ) {
+    if (previous.sessionId === streamSelectionSessionId && previous.streamId === activeStreamId) {
       return;
     }
     persistLastLiveStreamId(streamSelectionSessionId, activeStreamId);

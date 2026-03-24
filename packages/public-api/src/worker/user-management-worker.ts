@@ -13,6 +13,7 @@ import {
   PublishableAgentInfo,
   PushNotificationPayload,
   RegisteredPushDevice,
+  SubdomainRegistration,
   UpdateUserRequest,
   User,
   validateAgentInfo,
@@ -80,11 +81,13 @@ type Variables = {
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
+  WORKSPACE_DEVICES?: KVNamespace;
   AGENT_STORE: KVNamespace;
   AGLIT_ARTIFACTS?: R2Bucket;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
   PUSH_DEVICES: KVNamespace;
   ENTERPRISE_SEATS?: KVNamespace;
@@ -214,6 +217,103 @@ type UserTunnelRecord = {
   devices?: DeviceRegistration[];
 };
 
+const DEMO_ACCOUNT_HASH_LENGTH = 12;
+
+const buildDemoAccountHash = (seed: string): string => {
+  const normalized = seed.trim().toLowerCase();
+  if (!normalized) {
+    return '';
+  }
+
+  let primary = 0x811c9dc5;
+  let secondary = 0x9e3779b9;
+
+  for (let index = 0; index < normalized.length; index += 1) {
+    const code = normalized.charCodeAt(index);
+
+    primary ^= code;
+    primary = Math.imul(primary, 0x01000193);
+
+    secondary ^= code + index;
+    secondary = Math.imul(secondary, 0x85ebca6b);
+  }
+
+  const primaryPart = (primary >>> 0).toString(36).padStart(7, '0');
+  const secondaryPart = (secondary >>> 0).toString(36).padStart(7, '0');
+  return `u${primaryPart}${secondaryPart}`.slice(0, 1 + DEMO_ACCOUNT_HASH_LENGTH);
+};
+
+const resolveDemoAccountHash = (
+  user: Pick<AuthenticatedScopeUser, 'userId' | 'id' | 'email'>
+): string => buildDemoAccountHash(user.userId || user.id || user.email);
+
+const buildDemoSubdomainRegistration = (
+  subdomainHash: string,
+  tunnelUrl: string,
+  timestamp: string
+): SubdomainRegistration => ({
+  subdomainHash,
+  publicKey: 'demo-user-remote-access',
+  publicKeyFingerprint: `demo:${subdomainHash}`,
+  allowedAgents: [],
+  registeredAt: timestamp,
+  lastVerified: timestamp,
+  accessCount: 0,
+  status: 'active',
+  verificationMethod: 'rsa-sha256',
+  mcpServerInfo: {
+    localPort: 0,
+    tunnelUrl,
+    tunnelStartedAt: timestamp,
+    lastHeartbeat: timestamp,
+    tunnelStatus: 'active',
+  },
+});
+
+const syncDemoSubdomainRegistration = async (
+  env: Env,
+  user: Pick<AuthenticatedScopeUser, 'userId' | 'id' | 'email'>,
+  record: UserTunnelRecord | null
+): Promise<void> => {
+  const subdomainHash = resolveDemoAccountHash(user);
+  if (!subdomainHash) {
+    return;
+  }
+
+  const enabledDevices =
+    record?.devices?.filter(device => device.enabled && device.tunnelUrl) ?? [];
+  const effectiveDevice = enabledDevices[0] ?? null;
+
+  if (!effectiveDevice?.tunnelUrl) {
+    await env.SUBDOMAIN_REGISTRY.delete(subdomainHash);
+    infoLog(
+      `🧹 [UserManagement] Removed demo subdomain mapping ${subdomainHash} for ${user.email}`
+    );
+    return;
+  }
+
+  const timestamp =
+    effectiveDevice.lastUpdated || effectiveDevice.registeredAt || new Date().toISOString();
+  const registration = buildDemoSubdomainRegistration(
+    subdomainHash,
+    effectiveDevice.tunnelUrl,
+    timestamp
+  );
+  await env.SUBDOMAIN_REGISTRY.put(subdomainHash, JSON.stringify(registration));
+  infoLog(
+    `🔗 [UserManagement] Synced demo subdomain mapping ${subdomainHash} -> ${effectiveDevice.tunnelUrl} for ${user.email}`
+  );
+};
+
+type WorkspaceDeviceListRow = {
+  deviceId: string;
+  deviceName: string;
+  enabled?: boolean;
+  registeredAt?: string;
+  lastSeen?: string;
+  lastUpdated?: string;
+};
+
 /**
  * Get all enabled devices from a UserTunnelRecord.
  */
@@ -222,6 +322,44 @@ const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
     return record.devices.filter(d => d.enabled);
   }
   return [];
+};
+
+const normalizeWorkspaceDeviceListRow = (value: unknown): WorkspaceDeviceListRow | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const deviceId = typeof record.deviceId === 'string' ? record.deviceId.trim() : '';
+  const deviceName = typeof record.deviceName === 'string' ? record.deviceName.trim() : '';
+  if (!deviceId || !deviceName) {
+    return null;
+  }
+  return {
+    deviceId,
+    deviceName,
+    enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
+    registeredAt:
+      typeof record.registeredAt === 'string' && record.registeredAt.trim().length > 0
+        ? record.registeredAt.trim()
+        : undefined,
+    lastSeen:
+      typeof record.lastSeen === 'string' && record.lastSeen.trim().length > 0
+        ? record.lastSeen.trim()
+        : undefined,
+    lastUpdated:
+      typeof record.lastUpdated === 'string' && record.lastUpdated.trim().length > 0
+        ? record.lastUpdated.trim()
+        : undefined,
+  };
+};
+
+const getDeviceSortTimestamp = (device: {
+  lastSeen?: string;
+  lastUpdated?: string;
+  registeredAt?: string;
+}): number => {
+  const timestamp = Date.parse(device.lastSeen || device.lastUpdated || device.registeredAt || '');
+  return Number.isFinite(timestamp) ? timestamp : 0;
 };
 
 const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
@@ -1532,6 +1670,97 @@ const listCompanyMembershipsForUser = async (
   );
 
   return records.filter((record): record is CompanyMembershipScopeRecord => record !== null);
+};
+
+const workspaceDeviceScopePrefix = (
+  scopeType: 'company' | 'organization' | 'team',
+  scopeId: string
+): string => `workspace-device:scope:${scopeType}:${scopeId}:`;
+
+const buildWorkspaceDeviceScopePrefixes = (
+  memberships: CompanyMembershipScopeRecord[]
+): string[] => {
+  const prefixes = new Set<string>();
+
+  for (const membership of memberships) {
+    const normalizedCompanyId = normalizeCompanyDomain(membership.companyId || '');
+    if (normalizedCompanyId) {
+      prefixes.add(workspaceDeviceScopePrefix('company', normalizedCompanyId));
+    }
+
+    if (membership.scopeType === 'company' && membership.scopeId?.trim()) {
+      prefixes.add(workspaceDeviceScopePrefix('company', membership.scopeId.trim()));
+    }
+
+    const organizationId =
+      typeof membership.organizationId === 'string' ? membership.organizationId.trim() : '';
+    if (organizationId) {
+      prefixes.add(workspaceDeviceScopePrefix('organization', organizationId));
+    }
+
+    if (membership.scopeType === 'organization' && membership.scopeId?.trim()) {
+      prefixes.add(workspaceDeviceScopePrefix('organization', membership.scopeId.trim()));
+    }
+
+    const teamId = typeof membership.teamId === 'string' ? membership.teamId.trim() : '';
+    if (teamId) {
+      prefixes.add(workspaceDeviceScopePrefix('team', teamId));
+    }
+
+    if (membership.scopeType === 'team' && membership.scopeId?.trim()) {
+      prefixes.add(workspaceDeviceScopePrefix('team', membership.scopeId.trim()));
+    }
+  }
+
+  return Array.from(prefixes.values());
+};
+
+const listWorkspaceDevicesForUser = async (
+  env: Env,
+  userId: string
+): Promise<WorkspaceDeviceListRow[]> => {
+  if (!env.WORKSPACE_DEVICES) {
+    return [];
+  }
+
+  const memberships = await listCompanyMembershipsForUser(env, userId);
+  const scopePrefixes = buildWorkspaceDeviceScopePrefixes(memberships);
+  if (scopePrefixes.length === 0) {
+    return [];
+  }
+
+  const deduped = new Map<string, WorkspaceDeviceListRow>();
+
+  for (const prefix of scopePrefixes) {
+    const listed = await env.WORKSPACE_DEVICES.list({ prefix, limit: 200 });
+    const rows = await Promise.all(
+      listed.keys.map(async entry => {
+        const raw = await env.WORKSPACE_DEVICES?.get(entry.name);
+        if (!raw) {
+          return null;
+        }
+        try {
+          return normalizeWorkspaceDeviceListRow(JSON.parse(raw));
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    for (const row of rows) {
+      if (!row || row.enabled === false) {
+        continue;
+      }
+      const existing = deduped.get(row.deviceId);
+      if (!existing || getDeviceSortTimestamp(row) > getDeviceSortTimestamp(existing)) {
+        deduped.set(row.deviceId, row);
+      }
+    }
+  }
+
+  return Array.from(deduped.values()).sort(
+    (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
+  );
 };
 
 const membershipScopeKey = (record: {
@@ -5610,6 +5839,7 @@ const handleAccountDeletion = async (c: WorkerContext) => {
     try {
       const existingTunnel = await c.env.USER_TUNNELS.get(authenticatedUser.id);
       await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+      await syncDemoSubdomainRegistration(c.env, authenticatedUser, null);
       remoteAccessRevoked = !!existingTunnel;
     } catch (error) {
       console.error('Account deletion remote access cleanup error:', error);
@@ -6507,6 +6737,7 @@ const registerRemoteAccess = async (c: any) => {
   }
 
   await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
+  await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
 
   return c.json({
     success: true,
@@ -6552,6 +6783,7 @@ const deregisterRemoteAccess = async (c: any) => {
   }
 
   await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+  await syncDemoSubdomainRegistration(c.env, authenticatedUser, null);
 
   infoLog(`✅ [UserManagement] Deregistered tunnel for user ${authenticatedUser.id}`);
 
@@ -6764,6 +6996,7 @@ app.post('/me/devices', requireAuth, async c => {
     }
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
+    await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
 
     return c.json({
       success: true,
@@ -6857,6 +7090,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
     }
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
+    await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
 
     infoLog(`📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`);
 
@@ -6901,16 +7135,50 @@ app.get('/me/devices', requireAuth, async c => {
       cacheTtlBypass: true,
     } as any);
 
-    if (!existingStr) {
-      return c.json({
-        success: true,
-        devices: [],
-        totalDevices: 0,
+    const personalRecord: UserTunnelRecord | null = existingStr ? JSON.parse(existingStr) : null;
+    const personalDevices = personalRecord ? getEnabledDevices(personalRecord) : [];
+    const sharedDevices = await listWorkspaceDevicesForUser(c.env, authenticatedUser.id);
+
+    const devicesById = new Map<
+      string,
+      {
+        deviceId: string;
+        deviceName: string;
+        enabled: boolean;
+        registeredAt?: string;
+        lastUpdated?: string;
+        lastSeen?: string;
+      }
+    >();
+
+    for (const device of personalDevices) {
+      devicesById.set(device.deviceId, {
+        deviceId: device.deviceId,
+        deviceName: device.deviceName,
+        enabled: device.enabled,
+        registeredAt: device.registeredAt,
+        lastUpdated: device.lastUpdated,
+        lastSeen: device.lastSeen,
       });
     }
 
-    const record: UserTunnelRecord = JSON.parse(existingStr);
-    const devices = getEnabledDevices(record);
+    for (const device of sharedDevices) {
+      if (devicesById.has(device.deviceId)) {
+        continue;
+      }
+      devicesById.set(device.deviceId, {
+        deviceId: device.deviceId,
+        deviceName: device.deviceName,
+        enabled: device.enabled !== false,
+        registeredAt: device.registeredAt,
+        lastUpdated: device.lastUpdated,
+        lastSeen: device.lastSeen,
+      });
+    }
+
+    const devices = Array.from(devicesById.values()).sort(
+      (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
+    );
 
     return c.json({
       success: true,
@@ -6923,7 +7191,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastSeen: d.lastSeen,
         // Don't expose tunnelUrl for security
       })),
-      totalDevices: record.devices?.length ?? 0,
+      totalDevices: (personalRecord?.devices?.length ?? 0) + sharedDevices.length,
     });
   } catch (error) {
     console.error('List devices error:', error);

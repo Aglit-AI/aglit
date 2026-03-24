@@ -24,7 +24,7 @@ id = "4124fec10b344c7faf0a7c7236bd7d17"
 
 [[kv_namespaces]]
 binding = "WORKSPACE_SUBDOMAIN_REGISTRY"
-id = "REPLACE_WITH_WORKSPACE_SUBDOMAIN_REGISTRY_ID"
+id = "1b732267702044bb87d7e2a08d08f93d"
 
 # Enable observability logs
 [observability]

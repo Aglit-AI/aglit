@@ -13,11 +13,27 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.writeFile(filePath, JSON.stringify(value, null, 2), 'utf8');
 }
 
+async function removeDeployArtifacts(distRoot: string): Promise<void> {
+  const deployOnlyPaths = ['archives', 'tmp-kv'];
+
+  await Promise.all(
+    deployOnlyPaths.map(async entry => {
+      const targetPath = path.join(distRoot, entry);
+      await fs.rm(targetPath, { recursive: true, force: true });
+    })
+  );
+}
+
 async function run(): Promise<void> {
   const outputRootArg = process.argv[2];
   const outputRoot = outputRootArg
     ? path.resolve(process.cwd(), outputRootArg)
     : path.resolve(__dirname, '../dist/defaults');
+  const distRoot = path.resolve(__dirname, '../dist');
+
+  // Keep deploy-only archives/KV temp files out of regular build output so the
+  // desktop package does not accidentally ship multi-GB publish artifacts.
+  await removeDeployArtifacts(distRoot);
 
   const { resources } = DEFAULT_WORKSPACE_PACKAGE;
   const primaryAssistant = resources.agents.find(

@@ -160,6 +160,7 @@ describe('Remote access tunnel registration', () => {
 describe('Multi-device remote access', () => {
   let userRegistry: InMemoryKV;
   let tunnelRegistry: InMemoryKV;
+  let workspaceDevicesRegistry: InMemoryKV;
   let subscriptionRegistry: InMemoryKV;
   let emailToUserIdRegistry: InMemoryKV;
   let agentStore: InMemoryKV;
@@ -173,6 +174,7 @@ describe('Multi-device remote access', () => {
   const createEnv = () => ({
     USER_REGISTRY: userRegistry,
     USER_TUNNELS: tunnelRegistry,
+    WORKSPACE_DEVICES: workspaceDevicesRegistry,
     USER_SESSIONS: createInMemoryKV(),
     SUBSCRIPTION_REGISTRY: subscriptionRegistry,
     EMAIL_TO_USER_ID: emailToUserIdRegistry,
@@ -188,6 +190,7 @@ describe('Multi-device remote access', () => {
   beforeEach(() => {
     userRegistry = createInMemoryKV();
     tunnelRegistry = createInMemoryKV();
+    workspaceDevicesRegistry = createInMemoryKV();
     subscriptionRegistry = createInMemoryKV();
     emailToUserIdRegistry = createInMemoryKV();
     agentStore = createInMemoryKV();
@@ -484,6 +487,98 @@ describe('Multi-device remote access', () => {
     expect(json.devices.length).toBeGreaterThanOrEqual(1);
     // Tunnel URLs should not be exposed in the response
     expect(json.devices.every((d: any) => !d.tunnelUrl)).toBe(true);
+  });
+
+  it('stitches shared workspace devices into GET /me/devices without duplicating device ids', async () => {
+    const env = createEnv();
+
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-personal',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://mac.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    await userRegistry.put(
+      'company-membership-user:user-123:team:team-alpha:member',
+      JSON.stringify({
+        userId: 'user-123',
+        userEmail: 'user@example.com',
+        companyId: 'meridian.ai',
+        scopeType: 'team',
+        scopeId: 'team-alpha',
+        teamId: 'team-alpha',
+        organizationId: 'engineering',
+        role: 'member',
+        updatedAt: '2026-03-24T09:00:00.000Z',
+      })
+    );
+
+    await workspaceDevicesRegistry.put(
+      'workspace-device:scope:team:team-alpha:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        deviceName: 'Shared Demo Desktop',
+        enabled: true,
+        lastSeen: '2026-03-24T12:00:00.000Z',
+        lastUpdated: '2026-03-24T12:00:00.000Z',
+      })
+    );
+    await workspaceDevicesRegistry.put(
+      'workspace-device:scope:organization:engineering:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        deviceName: 'Shared Demo Desktop',
+        enabled: true,
+        lastSeen: '2026-03-24T11:00:00.000Z',
+        lastUpdated: '2026-03-24T11:00:00.000Z',
+      })
+    );
+    await workspaceDevicesRegistry.put(
+      'workspace-device:scope:company:meridian.ai:device:device-personal',
+      JSON.stringify({
+        deviceId: 'device-personal',
+        deviceName: 'MacBook-Pro shared duplicate',
+        enabled: true,
+        lastSeen: '2026-03-24T13:00:00.000Z',
+        lastUpdated: '2026-03-24T13:00:00.000Z',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{ deviceId: string; deviceName: string; enabled: boolean }>;
+      totalDevices: number;
+    };
+
+    expect(json.success).toBe(true);
+    expect(json.devices.map(device => device.deviceId)).toEqual(
+      expect.arrayContaining(['device-personal', 'device-shared'])
+    );
+    expect(json.devices.filter(device => device.deviceId === 'device-shared')).toHaveLength(1);
+    expect(json.devices.filter(device => device.deviceId === 'device-personal')).toHaveLength(1);
+    expect(json.devices.find(device => device.deviceId === 'device-personal')?.deviceName).toBe(
+      'MacBook-Pro'
+    );
+    expect(json.totalDevices).toBe(3);
   });
 
   it('migrates legacy single-device record to multi-device format', async () => {

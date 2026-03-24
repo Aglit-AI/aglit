@@ -72,6 +72,10 @@ binding = "USER_TUNNELS"
 id = "cc6ac128d8d14ba59cf4f9b21e724248"
 
 [[kv_namespaces]]
+binding = "WORKSPACE_DEVICES"
+id = "99aecf1a9c394b069baf7342883406de"
+
+[[kv_namespaces]]
 binding = "USER_SESSIONS"
 id = "03110ae23ff441b2bea54cdade783591"
 
@@ -81,7 +85,7 @@ id = "4124fec10b344c7faf0a7c7236bd7d17"
 
 [[kv_namespaces]]
 binding = "WORKSPACE_SUBDOMAIN_REGISTRY"
-id = "REPLACE_WITH_WORKSPACE_SUBDOMAIN_REGISTRY_ID"
+id = "1b732267702044bb87d7e2a08d08f93d"
 
 [[kv_namespaces]]
 binding = "SUBSCRIPTION_REGISTRY"

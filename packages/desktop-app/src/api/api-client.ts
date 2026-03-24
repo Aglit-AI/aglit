@@ -3,7 +3,6 @@ import {
   getPublicChatApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
-  setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
@@ -23,102 +22,18 @@ import {
   getSigningHeaders as getSymmetricSigningHeaders,
   hasCryptoKey,
   isEncryptedPayload as isSymmetricEncryptedPayload,
-  storeApiKey,
 } from '../utils/symmetricCrypto';
 
-// API request interface for the generic call method
-export interface APIRequest<TBody = unknown> {
-  method: string;
-  path: string;
-  body?: TBody;
-  params?: Record<string, string>;
-  headers?: Record<string, string>;
-  rawResponse?: boolean;
-  isFormData?: boolean; // Flag to indicate FormData body
-  skipCache?: boolean; // Skip cache for this request
-  sessionOwnerRetryAttempted?: boolean; // Internal: prevent infinite retry loops
-  publicAuthRecoveryAttempted?: boolean; // Internal: prevent infinite retry loops
-}
-
-// Simple in-memory cache for IPC responses (replaces HTTP caching)
-interface CacheEntry {
-  data: unknown;
-  expiresAt: number;
-}
-
-class IpcCache {
-  private cache = new Map<string, CacheEntry>();
-  private readonly defaultTtlMs = 5000; // 5 second default TTL
-
-  // Cacheable GET endpoints with their TTLs (in ms)
-  private readonly cacheablePaths: Record<string, number> = {
-    '/agents': 10000, // Agent list - 10s
-    '/tools': 30000, // Tool definitions - 30s
-    '/providers': 10000, // Provider list - 10s
-    '/providers/settings': 5000, // Provider settings - 5s
-  };
-
-  private getCacheKey(method: string, path: string): string | null {
-    if (method !== 'GET') return null;
-    // Only cache specific paths
-    for (const cachePath of Object.keys(this.cacheablePaths)) {
-      if (path === cachePath || path.startsWith(cachePath + '/')) {
-        return `${method}:${path}`;
-      }
-    }
-    return null;
-  }
-
-  private getTtl(path: string): number {
-    for (const [cachePath, ttl] of Object.entries(this.cacheablePaths)) {
-      if (path === cachePath || path.startsWith(cachePath + '/')) {
-        return ttl;
-      }
-    }
-    return this.defaultTtlMs;
-  }
-
-  get(method: string, path: string): unknown | null {
-    const key = this.getCacheKey(method, path);
-    if (!key) return null;
-
-    const entry = this.cache.get(key);
-    if (!entry) return null;
-
-    if (Date.now() > entry.expiresAt) {
-      this.cache.delete(key);
-      return null;
-    }
-
-    return entry.data;
-  }
-
-  set(method: string, path: string, data: unknown): void {
-    const key = this.getCacheKey(method, path);
-    if (!key) return;
-
-    const ttl = this.getTtl(path);
-    this.cache.set(key, {
-      data,
-      expiresAt: Date.now() + ttl,
-    });
-  }
-
-  // Invalidate cache for a path (call after mutations)
-  invalidate(path: string): void {
-    const prefix = path.split('/').slice(0, 2).join('/'); // e.g., '/agents/123' -> '/agents'
-    for (const key of this.cache.keys()) {
-      if (key.includes(prefix)) {
-        this.cache.delete(key);
-      }
-    }
-  }
-
-  // Invalidate all cache entries
-  invalidateAll(): void {
-    this.cache.clear();
-  }
-}
+import {
+  hasHeader,
+  IpcCache,
+  isExpectedSubscriptionAuthIpcEnvelope,
+  isPublicAuthRecoveryError,
+  isRecord,
+  isSessionOwnerTokenError,
+  type APIRequest,
+  refreshPublicAuthSession,
+} from './api-client-helpers';
 
 /**
  * API client that automatically chooses between IPC (Electron) and REST (web)
@@ -126,172 +41,6 @@ class IpcCache {
  */
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
-  private readonly publicRemoteAuthRecoveryReasons = new Set([
-    'signing_key_missing',
-    'signature_required',
-    'invalid_signature',
-  ]);
-
-  private isExpectedSubscriptionAuthIpcEnvelope(
-    path: string,
-    value: unknown
-  ): value is {
-    __aglitExpectedIpcError: true;
-    status: number;
-    message: string;
-    code?: string;
-  } {
-    if (
-      !(path.startsWith('/subscriptions/status') || path.startsWith('/subscriptions/receipts')) ||
-      !this.isRecord(value)
-    ) {
-      return false;
-    }
-
-    return value.__aglitExpectedIpcError === true && typeof value.message === 'string';
-  }
-
-  private isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null;
-  }
-
-  private hasHeader(headers: Record<string, string>, name: string): boolean {
-    const target = name.toLowerCase();
-    return Object.keys(headers).some(headerName => headerName.toLowerCase() === target);
-  }
-
-  private isSessionOwnerTokenError(value: unknown): boolean {
-    if (!this.isRecord(value)) {
-      return false;
-    }
-
-    const topLevelError = typeof value.error === 'string' ? value.error.toLowerCase() : '';
-    const topLevelMessage = typeof value.message === 'string' ? value.message.toLowerCase() : '';
-    const nestedError = this.isRecord(value.error) ? value.error : null;
-    const nestedCode = typeof nestedError?.code === 'string' ? nestedError.code.toLowerCase() : '';
-    const nestedMessage =
-      typeof nestedError?.message === 'string' ? nestedError.message.toLowerCase() : '';
-
-    return (
-      topLevelError === 'session_owner_invalid' ||
-      topLevelError === 'session_owner_required' ||
-      nestedCode === 'session_owner_invalid' ||
-      nestedCode === 'session_owner_required' ||
-      topLevelMessage.includes('session owner token') ||
-      nestedMessage.includes('session owner token')
-    );
-  }
-
-  private isPublicAuthRecoveryError(value: unknown): boolean {
-    if (!this.isRecord(value)) {
-      return false;
-    }
-
-    const topLevelReason = typeof value.reason === 'string' ? value.reason.toLowerCase() : '';
-    const topLevelCode = typeof value.code === 'string' ? value.code.toLowerCase() : '';
-    const topLevelError = typeof value.error === 'string' ? value.error.toLowerCase() : '';
-    const topLevelMessage = typeof value.message === 'string' ? value.message.toLowerCase() : '';
-    const nestedError = this.isRecord(value.error) ? value.error : null;
-    const nestedCode = typeof nestedError?.code === 'string' ? nestedError.code.toLowerCase() : '';
-    const nestedMessage =
-      typeof nestedError?.message === 'string' ? nestedError.message.toLowerCase() : '';
-
-    return (
-      this.publicRemoteAuthRecoveryReasons.has(topLevelReason) ||
-      this.publicRemoteAuthRecoveryReasons.has(topLevelCode) ||
-      this.publicRemoteAuthRecoveryReasons.has(topLevelError) ||
-      this.publicRemoteAuthRecoveryReasons.has(nestedCode) ||
-      topLevelMessage.includes('invalid signature') ||
-      nestedMessage.includes('invalid signature') ||
-      topLevelMessage.includes('encryption key missing') ||
-      nestedMessage.includes('encryption key missing')
-    );
-  }
-
-  private async refreshPublicAuthSession(requestPath?: string): Promise<boolean> {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-
-    const apiKey = getPublicChatApiKey();
-    if (!apiKey) {
-      return false;
-    }
-
-    const extractAgentIdFromPath = (candidatePath?: string): string | null => {
-      if (!candidatePath || typeof candidatePath !== 'string') {
-        return null;
-      }
-      try {
-        const parsed = new URL(candidatePath, 'http://localhost');
-        const value = parsed.searchParams.get('agentId');
-        if (!value) {
-          return null;
-        }
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : null;
-      } catch {
-        return null;
-      }
-    };
-
-    const scopedAgentId =
-      extractAgentIdFromPath(requestPath) ||
-      (typeof (window as any).__AGENT_ID__ === 'string' &&
-      (window as any).__AGENT_ID__.trim().length > 0
-        ? (window as any).__AGENT_ID__.trim()
-        : null);
-
-    const authPath = `/chats/auth${scopedAgentId ? `?agentId=${encodeURIComponent(scopedAgentId)}` : ''}`;
-    try {
-      const response = await fetch(this.getApiUrl(authPath), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          ...getRemoteUserAuthHeaders(),
-        },
-        body: JSON.stringify({ apiKey, cryptoEnabled: true }),
-        credentials: 'include',
-      });
-      if (!response.ok) {
-        return false;
-      }
-
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      const sessionId =
-        payload && typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
-          ? payload.sessionId.trim()
-          : null;
-      if (!sessionId) {
-        return false;
-      }
-
-      setPublicChatAuthSessionId(sessionId);
-      await storeApiKey(sessionId, apiKey).catch(error => {
-        console.warn('[API] Failed to store refreshed public chat API key:', error);
-      });
-
-      if (
-        payload &&
-        typeof payload.sessionOwnerSessionId === 'string' &&
-        payload.sessionOwnerSessionId.trim().length > 0 &&
-        typeof payload.sessionOwnerToken === 'string' &&
-        payload.sessionOwnerToken.trim().length > 0
-      ) {
-        setPublicChatSessionOwnerToken(
-          payload.sessionOwnerSessionId.trim(),
-          payload.sessionOwnerToken.trim()
-        );
-      }
-
-      return true;
-    } catch (error) {
-      console.warn('[API] Failed to refresh public chat auth session:', error);
-      return false;
-    }
-  }
-
   private async refreshPublicSessionOwnerToken(
     sessionId: string,
     requestHeaders?: Record<string, string>,
@@ -333,7 +82,7 @@ class ApiClient {
       ...getRemoteUserAuthHeaders(),
     };
 
-    if (apiKey && !this.hasHeader(headers, 'x-api-key')) {
+    if (apiKey && !hasHeader(headers, 'x-api-key')) {
       headers['x-api-key'] = apiKey;
     }
 
@@ -343,7 +92,7 @@ class ApiClient {
         if (lower === 'x-aglit-session-owner') {
           continue;
         }
-        if (!this.hasHeader(headers, key)) {
+        if (!hasHeader(headers, key)) {
           headers[key] = value;
         }
       }
@@ -532,7 +281,7 @@ class ApiClient {
         }
 
         const result = await electronAPI.invoke('api', ipcRequest);
-        if (this.isExpectedSubscriptionAuthIpcEnvelope(request.path, result)) {
+        if (isExpectedSubscriptionAuthIpcEnvelope(request.path, result)) {
           const expectedError = new Error(result.message);
           (expectedError as Error & { status?: number; code?: string }).status = result.status;
           (expectedError as Error & { status?: number; code?: string }).code = result.code;
@@ -594,7 +343,7 @@ class ApiClient {
 
       if (typeof window !== 'undefined') {
         const remoteSessionToken = getRemoteSessionToken();
-        if (remoteSessionToken && !this.hasHeader(headers, 'x-aglit-remote-session')) {
+        if (remoteSessionToken && !hasHeader(headers, 'x-aglit-remote-session')) {
           headers['X-Aglit-Remote-Session'] = remoteSessionToken;
         }
       }
@@ -608,7 +357,7 @@ class ApiClient {
       const isUserRemoteChat = !isPublicRemotePath && isRemoteUserChat();
       if (isUserRemoteChat) {
         const clientInstanceId = getRemoteSessionClientId();
-        if (clientInstanceId && !this.hasHeader(headers, 'x-aglit-client-instance')) {
+        if (clientInstanceId && !hasHeader(headers, 'x-aglit-client-instance')) {
           headers['X-Aglit-Client-Instance'] = clientInstanceId;
         }
       }
@@ -638,12 +387,12 @@ class ApiClient {
         publicChatApiKey &&
         shouldAttachKeyHeader &&
         this.shouldAttachPublicChatKey(resolvedPath) &&
-        !this.hasHeader(headers, 'x-api-key')
+        !hasHeader(headers, 'x-api-key')
       ) {
         headers['x-api-key'] = publicChatApiKey;
       }
       if (isPublicChatMode) {
-        if (chatSessionId && !this.hasHeader(headers, 'x-aglit-session-owner')) {
+        if (chatSessionId && !hasHeader(headers, 'x-aglit-session-owner')) {
           if (ownerTokenForSession) {
             headers['x-aglit-session-owner'] = ownerTokenForSession;
           }
@@ -749,10 +498,10 @@ class ApiClient {
 
       if (request.skipCache) {
         fetchOptions.cache = 'no-store';
-        if (!this.hasHeader(headers, 'cache-control')) {
+        if (!hasHeader(headers, 'cache-control')) {
           headers['Cache-Control'] = 'no-cache';
         }
-        if (!this.hasHeader(headers, 'pragma')) {
+        if (!hasHeader(headers, 'pragma')) {
           headers.Pragma = 'no-cache';
         }
       }
@@ -821,8 +570,8 @@ class ApiClient {
         const errorBody = parsedBody;
         let errorMessage: string;
 
-        if (this.isRecord(errorBody)) {
-          const errorSection = this.isRecord(errorBody.error) ? errorBody.error : undefined;
+        if (isRecord(errorBody)) {
+          const errorSection = isRecord(errorBody.error) ? errorBody.error : undefined;
           errorMessage =
             (errorSection?.message as string | undefined) ||
             (errorBody.error as string | undefined) ||
@@ -846,9 +595,9 @@ class ApiClient {
           isPublicChatMode &&
           request.publicAuthRecoveryAttempted !== true &&
           response.status === 401 &&
-          this.isPublicAuthRecoveryError(errorBody);
+          isPublicAuthRecoveryError(errorBody);
         if (shouldRetryWithPublicAuth) {
-          const refreshed = await this.refreshPublicAuthSession(normalizedResolvedPath);
+          const refreshed = await refreshPublicAuthSession(normalizedResolvedPath);
           if (refreshed) {
             return this.call({
               ...request,
@@ -863,7 +612,7 @@ class ApiClient {
           request.sessionOwnerRetryAttempted !== true &&
           !normalizedResolvedPath.includes('/chats/auth') &&
           response.status === 403 &&
-          this.isSessionOwnerTokenError(errorBody);
+          isSessionOwnerTokenError(errorBody);
         if (shouldRetryWithFreshOwnerToken && chatSessionId) {
           const refreshed = await this.refreshPublicSessionOwnerToken(
             chatSessionId,
@@ -880,9 +629,9 @@ class ApiClient {
 
         const error = new Error(errorMessage);
         const hint =
-          this.isRecord(errorBody) &&
-          this.isRecord(errorBody.error) &&
-          this.isRecord(errorBody.error.data) &&
+          isRecord(errorBody) &&
+          isRecord(errorBody.error) &&
+          isRecord(errorBody.error.data) &&
           typeof errorBody.error.data.hint === 'string'
             ? errorBody.error.data.hint
             : undefined;
