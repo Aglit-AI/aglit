@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "5.0.24",
+  "version": "5.0.26",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -461,6 +461,8 @@
       "!node_modules/@aglit-ai/default-workspace/src/tools/**/*.dmg",
       "!node_modules/@aglit-ai/default-workspace/dist/tools/**/spec.openapi.json",
       "!node_modules/@aglit-ai/default-workspace/dist/tools/**/action-schemas.generated.json",
+      "!node_modules/@aglit-ai/default-workspace/dist/archives/**",
+      "!node_modules/@aglit-ai/default-workspace/dist/tmp-kv/**",
       "!**/.env",
       "!**/.env.*",
       "!**/*.md",
