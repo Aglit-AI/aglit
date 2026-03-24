@@ -41,14 +41,14 @@ export function SettingsSectionShell({
   children,
   footer,
   compact = false,
-  desktopSidebarColumnsClassName = 'md:grid-cols-[236px,minmax(0,1fr)]',
+  desktopSidebarColumnsClassName = 'md:grid-cols-[280px,minmax(0,1fr)]',
 }: SettingsSectionShellProps) {
   const { isCompact } = useDialogLayout();
   const useSmallSidebarLayout = !compact && isCompact;
   const rootClassName = compact
     ? 'relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-1 overflow-hidden bg-slate-950'
     : useSmallSidebarLayout
-      ? 'relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-[108px,minmax(0,1fr)] overflow-hidden bg-slate-950 sm:grid-cols-[132px,minmax(0,1fr)]'
+      ? 'relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-[168px,minmax(0,1fr)] overflow-hidden bg-slate-950 sm:grid-cols-[220px,minmax(0,1fr)]'
       : `relative grid h-[80vh] max-h-[80vh] min-h-0 grid-cols-1 overflow-hidden bg-slate-950 ${desktopSidebarColumnsClassName}`;
   const asideClassName = compact
     ? 'min-h-0 overflow-x-auto overflow-y-hidden border-b border-slate-800/90 bg-slate-900/95 p-2'
@@ -129,8 +129,10 @@ export function SettingsSectionShell({
                 </span>
                 <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
                   <span
-                    className={`truncate font-medium ${
-                      useSmallSidebarLayout ? 'text-[11px]' : 'text-[12px]'
+                    className={`font-medium ${
+                      useSmallSidebarLayout
+                        ? 'whitespace-normal break-words text-[11px] leading-4'
+                        : 'whitespace-normal break-words text-[12px] leading-5'
                     }`}
                   >
                     {item.label}

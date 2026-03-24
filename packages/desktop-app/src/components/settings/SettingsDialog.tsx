@@ -3044,8 +3044,8 @@ export const SettingsDialog = memo(function SettingsDialog({
             onClose={onClose}
             desktopSidebarColumnsClassName={
               settingsTab === 'system'
-                ? 'md:grid-cols-[280px,minmax(0,1fr)]'
-                : 'md:grid-cols-[236px,minmax(0,1fr)]'
+                ? 'md:grid-cols-[320px,minmax(0,1fr)]'
+                : 'md:grid-cols-[300px,minmax(0,1fr)]'
             }
           >
             {renderActiveSettingsContent()}
