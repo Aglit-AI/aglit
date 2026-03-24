@@ -625,6 +625,25 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         .filter(task => isHomeTaskVisible(task as Record<string, unknown>)),
     [selectedWorkspace, tasks]
   );
+  const missingWorkspaceAgentsRefreshRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (selectedWorkspace.kind !== 'reference') {
+      missingWorkspaceAgentsRefreshRef.current = null;
+      return;
+    }
+    if (scopedAgents.length > 0) {
+      missingWorkspaceAgentsRefreshRef.current = null;
+      return;
+    }
+    if (missingWorkspaceAgentsRefreshRef.current === selectedWorkspace.id) {
+      return;
+    }
+    missingWorkspaceAgentsRefreshRef.current = selectedWorkspace.id;
+    void refreshAgents().catch(error => {
+      console.warn('[HomePage] Failed to refresh missing workspace agents:', error);
+    });
+  }, [refreshAgents, scopedAgents.length, selectedWorkspace.id, selectedWorkspace.kind]);
 
   useEffect(() => {
     if (selectedWorkspace.kind !== 'default') {

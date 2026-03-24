@@ -11,6 +11,7 @@ import {
   SubdomainUnregistrationRequest,
 } from '@aglit-ai/types';
 import { Hono } from 'hono';
+import type { Context, Next } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
 import { WorkspaceSubdomainService } from '../core/services/workspace-subdomain-service';
@@ -38,6 +39,10 @@ type Variables = {
   workspaceSubdomainService: WorkspaceSubdomainService;
   authService: AuthorizationService;
   userService: UserInformationService;
+  authenticatedUser?: {
+    email: string;
+    userId?: string;
+  };
 };
 
 // Create Hono app with type safety
@@ -90,8 +95,8 @@ const readAccessTokenFromCookie = (cookieHeader: string | null): string | null =
 };
 
 const requireAglitEmployee = async (
-  c: Parameters<typeof app.post>[1] extends (arg: infer T) => any ? T : never,
-  next: () => Promise<void>
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+  next: Next
 ) => {
   const authHeader = c.req.header('Authorization');
   const bearerToken =
@@ -209,6 +214,27 @@ app.post('/register-workspace', requireAglitEmployee, async c => {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to register workspace subdomain';
     const status = /already assigned|reserved|required|must use/i.test(message) ? 400 : 500;
+    return c.json({ success: false, error: message }, status);
+  }
+});
+
+// DELETE /unregister-workspace/:workspaceId - Remove an existing workspace vanity/domain registration
+app.delete('/unregister-workspace/:workspaceId', requireAglitEmployee, async c => {
+  try {
+    const workspaceSubdomainService = c.get('workspaceSubdomainService');
+    const workspaceId = c.req.param('workspaceId');
+    const removedRecord = await workspaceSubdomainService.unregisterByWorkspaceId(workspaceId);
+    if (!removedRecord) {
+      return c.json({ success: false, error: 'Workspace subdomain not found.' }, 404);
+    }
+
+    return c.json({
+      success: true,
+      workspace: removedRecord,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to delete workspace subdomain';
+    const status = /required/i.test(message) ? 400 : 500;
     return c.json({ success: false, error: message }, status);
   }
 });

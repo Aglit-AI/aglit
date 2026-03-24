@@ -40,7 +40,6 @@ import { normalizeToolIdentifier } from '../toolIdentifiers';
 export const LIVE_STREAM_HYDRATION_TAIL = 120;
 export const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
 export const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
-const TRAILING_PARENTHETICAL_SUFFIX_REGEX = /^(.*?)(?:\s*\(([^()]+)\))\s*$/;
 const AUTH_ERROR_TOKENS = [
   'unauthorized',
   'unauthorised',
@@ -79,110 +78,6 @@ const TRANSIENT_CAPACITY_TOKENS = [
   'retryable quota',
   'capacity throttling',
 ];
-
-const normalizeCompanyToken = (value: unknown): string => {
-  if (typeof value !== 'string') {
-    return '';
-  }
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-};
-
-const readManagedSourceRecord = (input: Agent | ApiAgent): Record<string, unknown> | null => {
-  const raw = (input as { managedSource?: unknown }).managedSource;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
-};
-
-const shouldStripManagedAssistantSuffix = (
-  suffix: string,
-  input: Agent | ApiAgent
-): boolean => {
-  const normalizedSuffix = normalizeCompanyToken(suffix);
-  if (!normalizedSuffix) {
-    return false;
-  }
-
-  const managedSource = readManagedSourceRecord(input);
-  const inputRecord = input as unknown as Record<string, unknown>;
-  const candidates = [
-    inputRecord.companyName,
-    inputRecord.companyId,
-    inputRecord.organizationName,
-    inputRecord.organizationId,
-    inputRecord.teamName,
-    inputRecord.teamId,
-    inputRecord.displayName,
-    inputRecord.slug,
-    managedSource?.companyName,
-    managedSource?.companyId,
-    managedSource?.organizationName,
-    managedSource?.organizationId,
-    managedSource?.teamName,
-    managedSource?.teamId,
-    managedSource?.displayName,
-    managedSource?.slug,
-  ]
-    .map(normalizeCompanyToken)
-    .filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (candidate === normalizedSuffix) {
-      return true;
-    }
-    if (candidate.length >= 3 && normalizedSuffix.includes(candidate)) {
-      return true;
-    }
-    if (normalizedSuffix.length >= 3 && candidate.includes(normalizedSuffix)) {
-      return true;
-    }
-  }
-
-  const normalizedHint = [
-    (input as { id?: unknown }).id,
-    inputRecord.slug,
-    managedSource?.slug,
-    managedSource?.originalId,
-  ]
-    .map(normalizeCompanyToken)
-    .filter(Boolean)
-    .join(' ');
-  if (normalizedSuffix === 'handshake' && normalizedHint.includes('handshake')) {
-    return true;
-  }
-
-  return false;
-};
-
-const stripManagedAssistantCompanySuffix = (
-  assistantName: string | undefined,
-  input: Agent | ApiAgent
-): string | undefined => {
-  if (typeof assistantName !== 'string') {
-    return assistantName;
-  }
-  const trimmed = assistantName.trim();
-  if (!trimmed) {
-    return trimmed;
-  }
-  const match = trimmed.match(TRAILING_PARENTHETICAL_SUFFIX_REGEX);
-  if (!match) {
-    return trimmed;
-  }
-  const baseName = match[1]?.trim();
-  const suffix = match[2]?.trim();
-  if (!baseName || !suffix) {
-    return trimmed;
-  }
-
-  return shouldStripManagedAssistantSuffix(suffix, input) ? baseName : trimmed;
-};
 
 export const isTerminalCapacityMessage = (value: string): boolean => {
   const normalized = value.trim().toLowerCase();
@@ -801,7 +696,7 @@ export const toAgentSummary = (input: Agent | ApiAgent | null | undefined): Chat
     : undefined;
   return {
     id: input.id,
-    name: stripManagedAssistantCompanySuffix(input.name, input),
+    name: input.name,
     shortDescription: input.shortDescription,
     description: input.description,
     picture: resolvedPicture,

@@ -9,12 +9,17 @@ import { SubdomainRegistration } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
+import {
+  WorkspaceSubdomainRecord,
+  WorkspaceSubdomainService,
+} from '../core/services/workspace-subdomain-service';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
+  WORKSPACE_SUBDOMAIN_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   REMOTE_DEMO_DOMAIN_ROOT?: string;
@@ -24,6 +29,7 @@ interface Env {
 
 type Variables = {
   storage: CloudflareKVStorage;
+  workspaceSubdomainService: WorkspaceSubdomainService;
 };
 
 const ALWAYS_LOG_EVENT_TYPES = new Set([
@@ -234,8 +240,49 @@ app.use('*', async (c, next) => {
     kv: c.env.SUBDOMAIN_REGISTRY,
   });
   c.set('storage', storage);
+  c.set('workspaceSubdomainService', new WorkspaceSubdomainService(c.env.WORKSPACE_SUBDOMAIN_REGISTRY));
   await next();
 });
+
+const RESERVED_PUBLIC_HOSTS = new Set(['app', 'api', 'demo', 'store', 'www']);
+
+const extractWorkspaceSubdomainCandidate = (hostname: string): string | null => {
+  const normalizedHost = hostname.trim().toLowerCase();
+  if (!normalizedHost.endsWith('.aglit.ai')) {
+    return null;
+  }
+  const labels = normalizedHost.split('.');
+  if (labels.length !== 3) {
+    return null;
+  }
+  const candidate = labels[0];
+  if (!candidate || RESERVED_PUBLIC_HOSTS.has(candidate)) {
+    return null;
+  }
+  return candidate;
+};
+
+const shouldInjectWorkspaceScope = (pathname: string): boolean => {
+  if (pathname === '/' || pathname.length === 0) {
+    return true;
+  }
+  return pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/');
+};
+
+const buildWorkspaceProxyUrl = (url: URL, record: WorkspaceSubdomainRecord): URL => {
+  const targetPath = url.pathname === '/' ? '/remote-access/public' : url.pathname;
+  const proxyUrl = new URL(`https://app.aglit.ai${targetPath}`);
+  proxyUrl.search = url.search;
+  if (shouldInjectWorkspaceScope(targetPath)) {
+    if (!proxyUrl.searchParams.has('workspaceId')) {
+      proxyUrl.searchParams.set('workspaceId', record.workspaceId);
+    }
+    if (record.hash && !proxyUrl.searchParams.has('hash')) {
+      proxyUrl.searchParams.set('hash', record.hash);
+    }
+  }
+  return proxyUrl;
+};
 
 // Health check endpoint
 app.get('/health', async c => {
@@ -283,6 +330,25 @@ app.all('*', async c => {
     referer: c.req.header('referer'),
     ip: c.req.header('cf-connecting-ip'),
   });
+
+  const workspaceSubdomainCandidate = extractWorkspaceSubdomainCandidate(hostname);
+  if (workspaceSubdomainCandidate) {
+    const workspaceSubdomainService = c.get('workspaceSubdomainService');
+    const workspaceRecord =
+      await workspaceSubdomainService.getBySubdomain(workspaceSubdomainCandidate);
+    if (workspaceRecord) {
+      const proxyUrl = buildWorkspaceProxyUrl(url, workspaceRecord);
+      logEvent(c, 'WORKSPACE_SUBDOMAIN_FOUND', {
+        hostname,
+        subdomainHash: workspaceRecord.subdomain,
+        workspaceId: workspaceRecord.workspaceId,
+        proxyUrl: proxyUrl.toString(),
+      });
+
+      const proxiedRequest = new Request(proxyUrl.toString(), c.req.raw);
+      return fetch(proxiedRequest);
+    }
+  }
 
   const resolved = resolveSubdomainHash(hostname, url, c.req.raw.headers, c.env as Env);
   const subdomainHash = resolved.subdomainHash;

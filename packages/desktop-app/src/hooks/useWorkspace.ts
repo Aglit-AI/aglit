@@ -8,10 +8,12 @@ import {
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
 import { getApiUrl, getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
+import { agentKeys } from '@/hooks/useAgents';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 
@@ -517,6 +519,7 @@ const syncDirectRemoteReferences = async (): Promise<boolean> => {
 };
 
 export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
+  const queryClient = useQueryClient();
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -592,6 +595,11 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
           agentsResult.reason
         );
       }
+
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: agentKeys.lists() }),
+        queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+      ]);
     } catch (error) {
       console.warn(
         '[useWorkspace] Failed to refresh workspaces:',
@@ -606,7 +614,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     } finally {
       setRefreshing(false);
     }
-  }, [loadReferences, refreshAgents]);
+  }, [loadReferences, queryClient, refreshAgents]);
 
   useEffect(() => {
     let cancelled = false;
@@ -616,6 +624,14 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
         const nextReferences = await loadReferences();
         if (!cancelled) {
           setReferences(nextReferences);
+        }
+        try {
+          await refreshAgents();
+        } catch (error) {
+          console.warn(
+            '[useWorkspace] Failed to refresh agents after loading workspace references:',
+            error
+          );
         }
       } catch {
         if (!cancelled) {
@@ -633,7 +649,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     return () => {
       cancelled = true;
     };
-  }, [activeAccess?.workspaceId, loadReferences, options?.forcedReferenceId]);
+  }, [activeAccess?.workspaceId, loadReferences, options?.forcedReferenceId, refreshAgents]);
 
   const rootAgent = useMemo(
     () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,

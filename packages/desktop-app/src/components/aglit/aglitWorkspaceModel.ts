@@ -92,91 +92,6 @@ const firstNonEmptyString = (...values: Array<string | null | undefined>): strin
   return undefined;
 };
 
-const TRAILING_PARENTHETICAL_SUFFIX_REGEX = /^(.*?)(?:\s*\(([^()]+)\))\s*$/;
-
-const toComparisonToken = (value: string | null | undefined): string =>
-  (value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const shouldStripReferenceAssistantSuffix = (
-  suffix: string,
-  reference: Pick<
-    AglitReferenceSummary,
-    | 'companyName'
-    | 'companyId'
-    | 'organizationName'
-    | 'organizationId'
-    | 'teamName'
-    | 'teamId'
-    | 'displayName'
-    | 'slug'
-  >
-): boolean => {
-  const normalizedSuffix = toComparisonToken(suffix);
-  if (!normalizedSuffix) {
-    return false;
-  }
-
-  const candidates = [
-    reference.companyName,
-    reference.companyId,
-    reference.organizationName,
-    reference.organizationId,
-    reference.teamName,
-    reference.teamId,
-    reference.displayName,
-    reference.slug,
-  ]
-    .map(toComparisonToken)
-    .filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (candidate === normalizedSuffix) {
-      return true;
-    }
-    if (candidate.length >= 3 && normalizedSuffix.includes(candidate)) {
-      return true;
-    }
-    if (normalizedSuffix.length >= 3 && candidate.includes(normalizedSuffix)) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
-const stripReferenceAssistantCompanySuffix = (
-  assistantName: string,
-  reference: Pick<
-    AglitReferenceSummary,
-    | 'companyName'
-    | 'companyId'
-    | 'organizationName'
-    | 'organizationId'
-    | 'teamName'
-    | 'teamId'
-    | 'displayName'
-    | 'slug'
-  >
-): string => {
-  const match = assistantName.match(TRAILING_PARENTHETICAL_SUFFIX_REGEX);
-  if (!match) {
-    return assistantName.trim();
-  }
-
-  const baseName = match[1]?.trim();
-  const suffix = match[2]?.trim();
-  if (!baseName || !suffix) {
-    return assistantName.trim();
-  }
-
-  return shouldStripReferenceAssistantSuffix(suffix, reference) ? baseName : assistantName.trim();
-};
-
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
   return (
@@ -380,7 +295,7 @@ const resolvePrimaryAssistant = (
   return {
     primaryAssistantAgentId:
       assistantAgent?.id || explicitAgentId || rootAgent?.id || ROOT_AGENT_ID,
-    primaryAssistantName: stripReferenceAssistantCompanySuffix(resolvedAssistantName, reference),
+    primaryAssistantName: resolvedAssistantName,
     primaryAssistantShortDescription:
       firstNonEmptyString(
         assistantAgent?.shortDescription,

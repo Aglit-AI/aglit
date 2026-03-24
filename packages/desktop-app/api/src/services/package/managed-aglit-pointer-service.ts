@@ -11,6 +11,7 @@ const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
 const DEFAULT_PACKAGE_SLUG = 'default-workspace';
 const SNAPSHOT_CACHE_TTL_MS = 2_000;
+const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
@@ -242,7 +243,12 @@ type SnapshotCacheEntry = {
   snapshot: ManagedResourcesSnapshot;
 };
 
+type FailedReferenceCacheEntry = {
+  expiresAt: number;
+};
+
 const snapshotCache = new WeakMap<FileStorageManager, SnapshotCacheEntry>();
+const failedReferenceCache = new WeakMap<FileStorageManager, Map<string, FailedReferenceCacheEntry>>();
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
   'tasks',
@@ -930,6 +936,15 @@ async function loadPackageContextFromReference(
   storageManager: FileStorageManager,
   reference: PackageReferenceRecord
 ): Promise<LoadedPackageContext | null> {
+  const failedReferenceKey =
+    typeof reference.id === 'string' && reference.id.trim().length > 0 ? reference.id.trim() : null;
+  const failedReferences = failedReferenceCache.get(storageManager);
+  const cachedFailure =
+    failedReferenceKey && failedReferences ? failedReferences.get(failedReferenceKey) : undefined;
+  if (cachedFailure && cachedFailure.expiresAt > Date.now()) {
+    return null;
+  }
+
   let roots = await resolvePackageRootsFromReference(reference);
   if (!roots && reference.sourceType === 'zip_url') {
     const session = await getCurrentOAuthSession(storageManager);
@@ -950,7 +965,18 @@ async function loadPackageContextFromReference(
     }
   }
   if (!roots) {
+    if (failedReferenceKey) {
+      const nextFailedReferences = failedReferences ?? new Map<string, FailedReferenceCacheEntry>();
+      nextFailedReferences.set(failedReferenceKey, {
+        expiresAt: Date.now() + FAILED_REFERENCE_RETRY_TTL_MS,
+      });
+      failedReferenceCache.set(storageManager, nextFailedReferences);
+    }
     return null;
+  }
+
+  if (failedReferenceKey && failedReferences?.has(failedReferenceKey)) {
+    failedReferences.delete(failedReferenceKey);
   }
 
   const loaded = await loadPackageManifest(roots.packageRoot, roots.defaultsRoot);

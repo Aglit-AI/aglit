@@ -47,6 +47,26 @@ import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
 
 type UpdatePreference = 'manual' | 'latest';
 type PublishScopeType = 'company' | 'organization' | 'team';
+type WorkspaceSubdomainRegistrationResponse = {
+  success: boolean;
+  error?: string;
+  url?: string;
+  workspace?: {
+    subdomain: string;
+    workspaceId: string;
+    hash: string;
+  };
+};
+
+type WorkspaceSubdomainDeleteResponse = {
+  success: boolean;
+  error?: string;
+  workspace?: {
+    subdomain: string;
+    workspaceId: string;
+    hash: string;
+  };
+};
 
 type TrackedReference = {
   id: string;
@@ -1046,6 +1066,36 @@ const dedupeReferencesByScope = (
   return Array.from(byKey.values());
 };
 
+const hasManagedScope = (reference: TrackedReference): boolean =>
+  Boolean(
+    reference.companyName ||
+      reference.companyId ||
+      reference.organizationName ||
+      reference.organizationId ||
+      reference.teamName ||
+      reference.teamId ||
+      (reference.scopeType && reference.scopeId)
+  );
+
+const parseReferenceDisplayRecency = (reference: TrackedReference): number =>
+  Date.parse(reference.lastSyncedAt || reference.lastCheckedAt || '') || 0;
+
+const sortReferencesForDisplay = (references: TrackedReference[]): TrackedReference[] =>
+  [...references].sort((left, right) => {
+    const scopeRankDiff = Number(hasManagedScope(right)) - Number(hasManagedScope(left));
+    if (scopeRankDiff !== 0) {
+      return scopeRankDiff;
+    }
+
+    const recencyDiff =
+      parseReferenceDisplayRecency(right) - parseReferenceDisplayRecency(left);
+    if (recencyDiff !== 0) {
+      return recencyDiff;
+    }
+
+    return getReferenceLabel(left).localeCompare(getReferenceLabel(right));
+  });
+
 const resolveReferenceIconSrc = (reference: TrackedReference): string | null => {
   const rawLogo =
     typeof reference.companyLogoUrl === 'string' ? reference.companyLogoUrl.trim() : '';
@@ -1163,6 +1213,38 @@ const getEmailDomain = (email: string | undefined): string => {
   return normalized.slice(atIndex + 1);
 };
 
+const getWorkspaceSubdomainApiBase = (): string => {
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname } = window.location;
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return `${protocol}//localhost:8787/api`;
+    }
+  }
+  return 'https://app.aglit.ai/api';
+};
+
+const getWorkspaceSubdomainAccessToken = (): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const userDataCookie = document.cookie
+    .split(';')
+    .map(cookie => cookie.trim())
+    .find(cookie => cookie.startsWith('user_data='));
+  if (!userDataCookie) {
+    return null;
+  }
+  try {
+    const rawValue = userDataCookie.slice('user_data='.length);
+    const parsed = JSON.parse(decodeURIComponent(rawValue)) as { access_token?: unknown };
+    return typeof parsed.access_token === 'string' && parsed.access_token.trim().length > 0
+      ? parsed.access_token.trim()
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 export function WorkspacePage() {
   const { t } = useTypedTranslation();
   const { user } = useAuth();
@@ -1207,6 +1289,14 @@ export function WorkspacePage() {
   const [publishScopeId, setPublishScopeId] = useState('');
   const [publishSourceInput, setPublishSourceInput] = useState('');
   const [publishingReferenceId, setPublishingReferenceId] = useState<string | null>(null);
+  const [showWorkspaceSubdomainDialog, setShowWorkspaceSubdomainDialog] = useState(false);
+  const [workspaceSubdomainReferenceId, setWorkspaceSubdomainReferenceId] = useState<string | null>(
+    null
+  );
+  const [workspaceSubdomainInput, setWorkspaceSubdomainInput] = useState('');
+  const [workspaceSubdomainUrl, setWorkspaceSubdomainUrl] = useState<string | null>(null);
+  const [isSavingWorkspaceSubdomain, setIsSavingWorkspaceSubdomain] = useState(false);
+  const [isDeletingWorkspaceSubdomain, setIsDeletingWorkspaceSubdomain] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
   const [isRefreshingState, setIsRefreshingState] = useState(false);
 
@@ -1323,6 +1413,119 @@ export function WorkspacePage() {
     },
     [demoAccountHash, demoOrigin]
   );
+
+  const openWorkspaceSubdomainDialog = useCallback((reference: TrackedReference) => {
+    setWorkspaceSubdomainReferenceId(reference.id);
+    setWorkspaceSubdomainInput(reference.slug || '');
+    setWorkspaceSubdomainUrl(null);
+    setShowWorkspaceSubdomainDialog(true);
+  }, []);
+
+  const submitWorkspaceSubdomainRegistration = useCallback(async () => {
+    if (!isAglitEmployee) {
+      toast.error('Workspace subdomains are restricted to @aglit.ai users.');
+      return;
+    }
+    if (!workspaceSubdomainReferenceId) {
+      toast.error('Select a workspace first.');
+      return;
+    }
+    if (!demoAccountHash) {
+      toast.error('Workspace hash is not available for this account.');
+      return;
+    }
+
+    const normalizedSubdomain = workspaceSubdomainInput.trim().toLowerCase();
+    if (!normalizedSubdomain) {
+      toast.error('Subdomain is required.');
+      return;
+    }
+
+    const accessToken = getWorkspaceSubdomainAccessToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+
+    setIsSavingWorkspaceSubdomain(true);
+    try {
+      const response = await fetch(`${getWorkspaceSubdomainApiBase()}/subdomains/register-workspace`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          workspaceId: workspaceSubdomainReferenceId,
+          hash: demoAccountHash,
+          subdomain: normalizedSubdomain,
+        }),
+      });
+
+      const payload =
+        ((await response.json().catch(() => ({}))) as WorkspaceSubdomainRegistrationResponse) ?? {};
+      if (!response.ok || !payload.success || !payload.url) {
+        throw new Error(payload.error || 'Failed to register workspace subdomain.');
+      }
+
+      setWorkspaceSubdomainUrl(payload.url);
+      toast.success(`Registered ${payload.url}`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to register workspace subdomain.'
+      );
+    } finally {
+      setIsSavingWorkspaceSubdomain(false);
+    }
+  }, [
+    demoAccountHash,
+    isAglitEmployee,
+    toast,
+    workspaceSubdomainInput,
+    workspaceSubdomainReferenceId,
+  ]);
+
+  const deleteWorkspaceSubdomainRegistration = useCallback(async () => {
+    if (!isAglitEmployee) {
+      toast.error('Workspace subdomains are restricted to @aglit.ai users.');
+      return;
+    }
+    if (!workspaceSubdomainReferenceId) {
+      toast.error('Select a workspace first.');
+      return;
+    }
+
+    const accessToken = getWorkspaceSubdomainAccessToken();
+    const headers: Record<string, string> = {};
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+
+    setIsDeletingWorkspaceSubdomain(true);
+    try {
+      const response = await fetch(
+        `${getWorkspaceSubdomainApiBase()}/subdomains/unregister-workspace/${encodeURIComponent(workspaceSubdomainReferenceId)}`,
+        {
+          method: 'DELETE',
+          credentials: 'include',
+          headers,
+        }
+      );
+
+      const payload =
+        ((await response.json().catch(() => ({}))) as WorkspaceSubdomainDeleteResponse) ?? {};
+      if (!response.ok || !payload.success) {
+        throw new Error(payload.error || 'Failed to delete workspace subdomain.');
+      }
+
+      setWorkspaceSubdomainUrl(null);
+      toast.success('Deleted workspace URL.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to delete workspace subdomain.');
+    } finally {
+      setIsDeletingWorkspaceSubdomain(false);
+    }
+  }, [isAglitEmployee, toast, workspaceSubdomainReferenceId]);
 
   const executeWorkspaceTool = useCallback(
     async <TData extends Record<string, unknown>>(
@@ -1958,7 +2161,7 @@ export function WorkspacePage() {
   );
 
   const references = useMemo(
-    () => dedupeReferencesByScope(rawReferences, selectedSourceMode),
+    () => sortReferencesForDisplay(dedupeReferencesByScope(rawReferences, selectedSourceMode)),
     [rawReferences, selectedSourceMode]
   );
 
@@ -2672,6 +2875,20 @@ export function WorkspacePage() {
 
     if (isAglitEmployee) {
       actions.push({
+        id: 'workspace-subdomain',
+        label: 'Workspace URL',
+        icon: <Globe className="h-4 w-4" />,
+        variant: 'secondary',
+        disabled: !selectedItem?.reference,
+        onClick: () => {
+          if (!selectedItem?.reference) {
+            return;
+          }
+          openWorkspaceSubdomainDialog(selectedItem.reference);
+        },
+      });
+
+      actions.push({
         id: 'publish-reference',
         label: 'Build & Publish',
         icon: <Upload className="h-4 w-4" />,
@@ -2695,6 +2912,7 @@ export function WorkspacePage() {
     isAglitEmployee,
     isCreatingDemo,
     isPublishingSelectedReference,
+    openWorkspaceSubdomainDialog,
     openPublishDialog,
     selectedItem?.reference,
     selectedReferenceId,
@@ -2760,6 +2978,74 @@ export function WorkspacePage() {
           onBack={() => setSelectedItemId(null)}
         />
       </SearchListLayout>
+
+      <Dialog
+        isOpen={showWorkspaceSubdomainDialog}
+        onClose={() => {
+          if (!isSavingWorkspaceSubdomain && !isDeletingWorkspaceSubdomain) {
+            setShowWorkspaceSubdomainDialog(false);
+          }
+        }}
+        title={`Workspace URL for ${references.find(reference => reference.id === workspaceSubdomainReferenceId)?.packageName || references.find(reference => reference.id === workspaceSubdomainReferenceId)?.slug || 'Workspace'}`}
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-neutral-200/80 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-slate-700/60 dark:bg-slate-900/70 dark:text-slate-300">
+            Create a stable workspace host like <span className="font-semibold text-neutral-900 dark:text-slate-100">openai.aglit.ai</span>.
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Subdomain
+            </label>
+            <input
+              type="text"
+              value={workspaceSubdomainInput}
+              onChange={event => setWorkspaceSubdomainInput(event.target.value)}
+              placeholder="openai"
+              disabled={isSavingWorkspaceSubdomain || isDeletingWorkspaceSubdomain}
+              className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+            />
+            <div className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+              Preview: https://{workspaceSubdomainInput.trim().toLowerCase() || 'subdomain'}.aglit.ai
+            </div>
+          </div>
+
+          {workspaceSubdomainUrl ? (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+              Registered: {workspaceSubdomainUrl}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowWorkspaceSubdomainDialog(false)}
+              disabled={isSavingWorkspaceSubdomain || isDeletingWorkspaceSubdomain}
+              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 transition-colors duration-200 hover:bg-neutral-100 disabled:opacity-60 dark:border-slate-600 dark:text-neutral-200 dark:hover:bg-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void deleteWorkspaceSubdomainRegistration()}
+              disabled={isSavingWorkspaceSubdomain || isDeletingWorkspaceSubdomain}
+              className="inline-flex items-center gap-2 rounded-xl border border-rose-300 px-4 py-2 text-sm font-medium text-rose-600 transition-colors duration-200 hover:bg-rose-50 disabled:opacity-60 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/30"
+            >
+              <Trash2 className="h-4 w-4" />
+              {isDeletingWorkspaceSubdomain ? 'Deleting...' : 'Delete Workspace URL'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void submitWorkspaceSubdomainRegistration()}
+              disabled={isSavingWorkspaceSubdomain || isDeletingWorkspaceSubdomain}
+              className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-sky-500 disabled:opacity-60"
+            >
+              {isSavingWorkspaceSubdomain ? 'Saving...' : 'Register Workspace URL'}
+            </button>
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog
         isOpen={showPublishDialog}

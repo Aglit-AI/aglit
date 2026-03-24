@@ -22,6 +22,10 @@ REMOTE_DEMO_DOMAIN_ROOT = "demo.aglit.ai"
 binding = "SUBDOMAIN_REGISTRY"
 id = "4124fec10b344c7faf0a7c7236bd7d17"
 
+[[kv_namespaces]]
+binding = "WORKSPACE_SUBDOMAIN_REGISTRY"
+id = "REPLACE_WITH_WORKSPACE_SUBDOMAIN_REGISTRY_ID"
+
 # Enable observability logs
 [observability]
 enabled = true

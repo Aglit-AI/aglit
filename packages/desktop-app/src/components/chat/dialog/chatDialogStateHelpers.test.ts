@@ -213,7 +213,7 @@ describe('isStalePendingApprovalError', () => {
 });
 
 describe('toAgentSummary', () => {
-  it('strips trailing managed company suffix from agent name', () => {
+  it('preserves the exact agent name when a managed suffix is present', () => {
     const summary = toAgentSummary({
       id: 'handshake-lucas-agent',
       name: 'Handy (Handshake)',
@@ -224,7 +224,7 @@ describe('toAgentSummary', () => {
       },
     });
 
-    expect(summary?.name).toBe('Handy');
+    expect(summary?.name).toBe('Handy (Handshake)');
   });
 
   it('keeps trailing parenthetical when it is not a managed company suffix', () => {
@@ -241,13 +241,13 @@ describe('toAgentSummary', () => {
     expect(summary?.name).toBe('Handy (Preview)');
   });
 
-  it('strips Handshake suffix from legacy agent payloads without managedSource metadata', () => {
+  it('preserves the exact legacy agent name without managedSource metadata', () => {
     const summary = toAgentSummary({
       id: 'import123_handshake-lucas-agent',
       name: 'Handy (Handshake)',
     });
 
-    expect(summary?.name).toBe('Handy');
+    expect(summary?.name).toBe('Handy (Handshake)');
   });
 });
 
