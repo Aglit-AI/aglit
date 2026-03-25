@@ -1,5 +1,6 @@
 /* eslint-disable no-case-declarations */
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
@@ -52,6 +53,19 @@ const DEFAULT_TERMINAL_APP_ICON =
 const DEFAULT_DESKTOP_APP_ICON =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cmVjdCB4PSIxMiIgeT0iMTQiIHdpZHRoPSI0MCIgaGVpZ2h0PSIyOCIgcng9IjQiIGZpbGw9IiMxRTI5M0IiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSI0Ii8+PHJlY3QgeD0iMjIiIHk9IjQ4IiB3aWR0aD0iMjAiIGhlaWdodD0iNCIgcng9IjIiIGZpbGw9IiMzOEJERjgiLz48L3N2Zz4K';
 
+const getDesktopDeviceName = (): string =>
+  os.hostname().replace(/\.(local|localdomain|lan|home)$/i, '');
+
+const applyDesktopEventIdentity = (event: LiveStreamPublishPayload): void => {
+  if (event.appId !== WELL_KNOWN_APP_IDS.DESKTOP) {
+    return;
+  }
+  event.appName = getDesktopDeviceName();
+  if (typeof event.desktopPlatform !== 'string' || event.desktopPlatform.trim().length === 0) {
+    event.desktopPlatform = process.platform;
+  }
+};
+
 export type StreamIdentityHints = {
   streamId?: string | null;
   appId?: string | null;
@@ -71,7 +85,13 @@ export type StreamIdentityHints = {
 const deriveStreamIdentityFromType = (
   streamType: string,
   streamId: string
-): { appId: string; appName: string; windowId: string; windowName: string } => {
+): {
+  appId: string;
+  appName: string;
+  windowId: string;
+  windowName: string;
+  desktopPlatform?: string;
+} => {
   switch (streamType) {
     case 'terminal':
       return {
@@ -90,9 +110,10 @@ const deriveStreamIdentityFromType = (
     case 'desktop':
       return {
         appId: WELL_KNOWN_APP_IDS.DESKTOP,
-        appName: 'Desktop',
+        appName: getDesktopDeviceName(),
         windowId: '1',
         windowName: 'Display #1',
+        desktopPlatform: process.platform,
       };
     default:
       // App streams (including browsers) use their bundle ID directly
@@ -457,6 +478,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       !!normalizeString(event.windowId) &&
       !!normalizeString(event.windowName);
     if (hasCompleteIdentity) {
+      applyDesktopEventIdentity(event);
       applyDefaultIcon();
       return;
     }
@@ -508,6 +530,14 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (!normalizeString(event.appIcon) && typeof resolvedIdentity.appIcon !== 'undefined') {
         event.appIcon = resolvedIdentity.appIcon;
       }
+      if (
+        event.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+        (typeof event.desktopPlatform !== 'string' || event.desktopPlatform.trim().length === 0) &&
+        typeof resolvedIdentity.desktopPlatform === 'string'
+      ) {
+        event.desktopPlatform = resolvedIdentity.desktopPlatform;
+      }
+      applyDesktopEventIdentity(event);
       applyDefaultIcon();
       return;
     }
@@ -528,6 +558,14 @@ export class LiveStreamControllerService implements LiveStreamController {
     event.appName = event.appName ?? fallbackIdentity.appName;
     event.windowId = event.windowId ?? fallbackIdentity.windowId;
     event.windowName = event.windowName ?? fallbackIdentity.windowName;
+    if (
+      event.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+      (typeof event.desktopPlatform !== 'string' || event.desktopPlatform.trim().length === 0) &&
+      typeof fallbackIdentity.desktopPlatform === 'string'
+    ) {
+      event.desktopPlatform = fallbackIdentity.desktopPlatform;
+    }
+    applyDesktopEventIdentity(event);
     applyDefaultIcon();
   }
 

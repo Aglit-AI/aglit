@@ -81,7 +81,7 @@ type Variables = {
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
-  WORKSPACE_DEVICES?: KVNamespace;
+  SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGENT_STORE: KVNamespace;
   AGLIT_ARTIFACTS?: R2Bucket;
   EMAIL_TO_USER_ID: KVNamespace;
@@ -305,7 +305,7 @@ const syncDemoSubdomainRegistration = async (
   );
 };
 
-type WorkspaceDeviceListRow = {
+type ScopedRemoteDeviceListRow = {
   deviceId: string;
   deviceName: string;
   enabled?: boolean;
@@ -324,7 +324,7 @@ const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
   return [];
 };
 
-const normalizeWorkspaceDeviceListRow = (value: unknown): WorkspaceDeviceListRow | null => {
+const normalizeScopedRemoteDeviceListRow = (value: unknown): ScopedRemoteDeviceListRow | null => {
   if (!value || typeof value !== 'object') {
     return null;
   }
@@ -1672,12 +1672,12 @@ const listCompanyMembershipsForUser = async (
   return records.filter((record): record is CompanyMembershipScopeRecord => record !== null);
 };
 
-const workspaceDeviceScopePrefix = (
+const scopedRemoteDeviceScopePrefix = (
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string
 ): string => `workspace-device:scope:${scopeType}:${scopeId}:`;
 
-const buildWorkspaceDeviceScopePrefixes = (
+const buildScopedRemoteDeviceScopePrefixes = (
   memberships: CompanyMembershipScopeRecord[]
 ): string[] => {
   const prefixes = new Set<string>();
@@ -1685,62 +1685,62 @@ const buildWorkspaceDeviceScopePrefixes = (
   for (const membership of memberships) {
     const normalizedCompanyId = normalizeCompanyDomain(membership.companyId || '');
     if (normalizedCompanyId) {
-      prefixes.add(workspaceDeviceScopePrefix('company', normalizedCompanyId));
+      prefixes.add(scopedRemoteDeviceScopePrefix('company', normalizedCompanyId));
     }
 
     if (membership.scopeType === 'company' && membership.scopeId?.trim()) {
-      prefixes.add(workspaceDeviceScopePrefix('company', membership.scopeId.trim()));
+      prefixes.add(scopedRemoteDeviceScopePrefix('company', membership.scopeId.trim()));
     }
 
     const organizationId =
       typeof membership.organizationId === 'string' ? membership.organizationId.trim() : '';
     if (organizationId) {
-      prefixes.add(workspaceDeviceScopePrefix('organization', organizationId));
+      prefixes.add(scopedRemoteDeviceScopePrefix('organization', organizationId));
     }
 
     if (membership.scopeType === 'organization' && membership.scopeId?.trim()) {
-      prefixes.add(workspaceDeviceScopePrefix('organization', membership.scopeId.trim()));
+      prefixes.add(scopedRemoteDeviceScopePrefix('organization', membership.scopeId.trim()));
     }
 
     const teamId = typeof membership.teamId === 'string' ? membership.teamId.trim() : '';
     if (teamId) {
-      prefixes.add(workspaceDeviceScopePrefix('team', teamId));
+      prefixes.add(scopedRemoteDeviceScopePrefix('team', teamId));
     }
 
     if (membership.scopeType === 'team' && membership.scopeId?.trim()) {
-      prefixes.add(workspaceDeviceScopePrefix('team', membership.scopeId.trim()));
+      prefixes.add(scopedRemoteDeviceScopePrefix('team', membership.scopeId.trim()));
     }
   }
 
   return Array.from(prefixes.values());
 };
 
-const listWorkspaceDevicesForUser = async (
+const listScopedRemoteDevicesForUser = async (
   env: Env,
   userId: string
-): Promise<WorkspaceDeviceListRow[]> => {
-  if (!env.WORKSPACE_DEVICES) {
+): Promise<ScopedRemoteDeviceListRow[]> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
     return [];
   }
 
   const memberships = await listCompanyMembershipsForUser(env, userId);
-  const scopePrefixes = buildWorkspaceDeviceScopePrefixes(memberships);
+  const scopePrefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
   if (scopePrefixes.length === 0) {
     return [];
   }
 
-  const deduped = new Map<string, WorkspaceDeviceListRow>();
+  const deduped = new Map<string, ScopedRemoteDeviceListRow>();
 
   for (const prefix of scopePrefixes) {
-    const listed = await env.WORKSPACE_DEVICES.list({ prefix, limit: 200 });
+    const listed = await env.SCOPED_REMOTE_DEVICES.list({ prefix, limit: 200 });
     const rows = await Promise.all(
       listed.keys.map(async entry => {
-        const raw = await env.WORKSPACE_DEVICES?.get(entry.name);
+        const raw = await env.SCOPED_REMOTE_DEVICES?.get(entry.name);
         if (!raw) {
           return null;
         }
         try {
-          return normalizeWorkspaceDeviceListRow(JSON.parse(raw));
+          return normalizeScopedRemoteDeviceListRow(JSON.parse(raw));
         } catch {
           return null;
         }
@@ -7137,7 +7137,7 @@ app.get('/me/devices', requireAuth, async c => {
 
     const personalRecord: UserTunnelRecord | null = existingStr ? JSON.parse(existingStr) : null;
     const personalDevices = personalRecord ? getEnabledDevices(personalRecord) : [];
-    const sharedDevices = await listWorkspaceDevicesForUser(c.env, authenticatedUser.id);
+    const sharedDevices = await listScopedRemoteDevicesForUser(c.env, authenticatedUser.id);
 
     const devicesById = new Map<
       string,

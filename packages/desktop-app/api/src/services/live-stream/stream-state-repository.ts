@@ -1,10 +1,11 @@
 // ONLY TO BE USED BY LIVE STREAM CONTROLLER SERVICE
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStream, LiveStreamType, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
-import { getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 import { APP_SCHEME } from '../../config/app-scheme';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
@@ -84,6 +85,34 @@ export class StreamStateRepository {
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
     // Start periodic flush timer
     this.startPeriodicFlush();
+  }
+
+  private getDesktopDeviceName(): string {
+    return os.hostname().replace(/\.(local|localdomain|lan|home)$/i, '');
+  }
+
+  private normalizeDesktopSnapshotIdentity<
+    T extends {
+      appId?: string | null;
+      appName?: string | null;
+      desktopPlatform?: string | null;
+    },
+  >(entry: T): T {
+    if (!entry || entry.appId !== WELL_KNOWN_APP_IDS.DESKTOP) {
+      return entry;
+    }
+    const next = { ...entry };
+    if (
+      typeof next.appName !== 'string' ||
+      next.appName.trim() === '' ||
+      next.appName === 'Desktop'
+    ) {
+      next.appName = this.getDesktopDeviceName();
+    }
+    if (typeof next.desktopPlatform !== 'string' || next.desktopPlatform.trim().length === 0) {
+      next.desktopPlatform = process.platform;
+    }
+    return next;
   }
 
   private normalizeStreamIdentifier(streamId: string, streamType?: string): string {
@@ -194,7 +223,7 @@ export class StreamStateRepository {
       if (Array.isArray(next.annotations)) {
         next.annotations = this.sanitizeAnnotationsForState(next.annotations as ToolAnnotation[]);
       }
-      sanitized[streamId] = next;
+      sanitized[streamId] = this.normalizeDesktopSnapshotIdentity(next);
     }
     return sanitized;
   }
@@ -214,7 +243,9 @@ export class StreamStateRepository {
     const cacheKey = this.cacheKey(agent, session);
     const cached = this.inMemoryState.get(cacheKey);
     if (cached) {
-      return cached;
+      const normalizedCached = this.sanitizeStateForLoad(cached);
+      this.inMemoryState.set(cacheKey, normalizedCached);
+      return normalizedCached;
     }
 
     // Load from disk and cache
@@ -788,6 +819,7 @@ export class StreamStateRepository {
     cleanStringField('appName', ['App', 'Application']);
     cleanStringField('windowId', ['unknown']);
     cleanStringField('windowName', ['Window', 'App']);
+    cleanStringField('desktopPlatform');
     cleanStringField('displayId');
     cleanStringField('windowId');
     cleanIconField('appIcon');
@@ -950,6 +982,7 @@ export class StreamStateRepository {
     update: LiveStream
   ): void {
     try {
+      update = this.normalizeDesktopSnapshotIdentity(update);
       const inputStreamId = this.coerceStreamId(streamId);
       if (!inputStreamId) {
         console.warn(
@@ -1016,6 +1049,7 @@ export class StreamStateRepository {
         appName,
         windowId,
         windowName,
+        desktopPlatform: (update as any).desktopPlatform,
       });
 
       const resolvedAppId = (identityUpdates as any).appId ?? existing.appId ?? appId;
@@ -1023,6 +1057,11 @@ export class StreamStateRepository {
       const resolvedWindowId = (identityUpdates as any).windowId ?? existing.windowId ?? windowId;
       const resolvedWindowName =
         (identityUpdates as any).windowName ?? existing.windowName ?? windowName;
+      const resolvedDesktopPlatform =
+        (identityUpdates as any).desktopPlatform ??
+        (typeof existing.desktopPlatform === 'string' ? existing.desktopPlatform : null) ??
+        (update as any).desktopPlatform ??
+        null;
 
       // Persist the most recent meaningful app icon so ended streams keep their branding.
       const iconUpdates = Object.prototype.hasOwnProperty.call(update, 'appIcon')
@@ -1151,6 +1190,10 @@ export class StreamStateRepository {
         windowId: resolvedWindowId,
         windowName: resolvedWindowName,
         appIcon: resolvedAppIcon,
+        desktopPlatform:
+          typeof resolvedDesktopPlatform === 'string' && resolvedDesktopPlatform.trim().length > 0
+            ? resolvedDesktopPlatform
+            : null,
         status:
           existingFinalized && resolvedStatus === 'running'
             ? existingStatusNormalized
@@ -1598,9 +1641,13 @@ export class StreamStateRepository {
         sessionId: session,
         agentId: agent,
         appId: existingSnapshot.appId ?? 'desktop',
-        appName: existingSnapshot.appName ?? 'Desktop',
+        appName: existingSnapshot.appName ?? this.getDesktopDeviceName(),
         windowId: existingSnapshot.windowId ?? streamId,
         windowName: existingSnapshot.windowName ?? 'Screen',
+        desktopPlatform:
+          typeof existingSnapshot.desktopPlatform === 'string'
+            ? existingSnapshot.desktopPlatform
+            : process.platform,
         timestamp: now,
         status:
           existingSnapshot.status === 'running' ? 'ended' : (existingSnapshot.status ?? 'ended'),

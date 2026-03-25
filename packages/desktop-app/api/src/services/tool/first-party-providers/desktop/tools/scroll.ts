@@ -303,22 +303,27 @@ export class DesktopScrollTool extends BaseDesktopTool {
     const locationSummary = hasCoordinates
       ? `at (${Math.round(x!)}, ${Math.round(y!)})`
       : 'at cursor';
+    const source = initiatedBy === 'user' ? 'user' : 'automation';
 
     if (context?.agentId && context?.sessionId) {
       try {
-        await this.desktopService.captureDesktopFrame({
+        const postScrollCapture = this.desktopService.captureDesktopFrame({
           agentId: context.agentId,
           sessionId: context.sessionId,
           streamId,
           displayId: resolvedDisplayId,
           label: `Desktop ${resolvedDisplayId}`,
         });
+        if (source === 'user') {
+          void postScrollCapture;
+        } else {
+          await postScrollCapture;
+        }
       } catch (error) {
         console.warn('⚠️  [DesktopScroll] Failed to capture desktop frame:', error);
       }
     }
 
-    const source = initiatedBy === 'user' ? 'user' : 'automation';
     const toolReason = `Scroll ${direction} ${amount}px`;
     return this.formatSuccessResult(
       `Scrolled ${direction} by ${amount}px ${locationSummary}\n\n` +

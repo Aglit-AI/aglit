@@ -28,6 +28,7 @@ export type ProviderTool = MCPTool & {
   appId?: string;
   appIcon?: string;
   website?: string;
+  metadata?: Record<string, unknown>;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
   propertiesByAction?: Record<string, string[]>;

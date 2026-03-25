@@ -581,7 +581,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const requireApiKey = mode === 'remote-chat' ? false : false;
     const allowNoApiKey = mode === 'mcp-oauth' || mode === 'remote-chat' || mode === 'user-chat';
     const allowBearerToken = mode !== 'remote-chat';
-    let allowRemoteUser = mode === 'user-chat';
+    const allowRemoteUser = mode === 'user-chat';
     const requireRemoteUser = mode === 'user-chat';
 
     const requestPath = typeof req.path === 'string' ? req.path : req.originalUrl || '';
@@ -606,9 +606,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let usedDemoAgentFallback = false;
 
       let requestedReferenceId = extractRequestedWorkspaceId(req);
-      if (mode === 'remote-chat' && requestedReferenceId) {
-        allowRemoteUser = true;
-      }
       const queryAgentIdRaw = req.query?.agentId;
       const explicitQueryAgentId =
         typeof queryAgentIdRaw === 'string' && queryAgentIdRaw.trim().length > 0
@@ -698,7 +695,19 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
           );
-        } else {
+        } else if (mode === 'remote-chat' && requestedReferenceId) {
+          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedReferenceId);
+          if (workspaceAgentId) {
+            agentId = workspaceAgentId;
+            if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+              (req.query as Record<string, unknown>).agentId = workspaceAgentId;
+            }
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Using workspace-scoped primary assistant agentId: ${workspaceAgentId}`
+            );
+          }
+        }
+        if (!agentId) {
           const apiKeyForWorkspaceResolution = normalizeHeaderValue(req.headers?.['x-api-key']);
           if (apiKeyForWorkspaceResolution) {
             const resolvedFromApiKey = await resolveWorkspaceAgentFromApiKey(

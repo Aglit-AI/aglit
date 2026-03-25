@@ -442,6 +442,7 @@ interface RefreshReferenceResult {
   slug: string;
   changed: boolean;
   applied: boolean;
+  removed?: boolean;
   latestVersion?: string;
   latestHash?: string;
   lastModifiedAt?: string;
@@ -470,6 +471,7 @@ interface ReferenceResourceSummary {
   name: string;
   description?: string;
   icon?: string;
+  examplePhrases?: string[];
   readOnly: true;
   selected: boolean;
 }
@@ -2495,7 +2497,7 @@ function buildDemoEligibilityEndpointCandidates(baseUrl: string): string[] {
   if (normalizedBase.endsWith('/api')) {
     return [`${normalizedBase}/me/demo-eligibility`];
   }
-  return [`${normalizedBase}/api/me/demo-eligibility`];
+  return [`${normalizedBase}/me/demo-eligibility`, `${normalizedBase}/api/me/demo-eligibility`];
 }
 
 function buildScopedReferenceArtifactEndpointCandidates(
@@ -2535,6 +2537,53 @@ function normalizeScopeCriterion(value: string | undefined): string | undefined 
     return undefined;
   }
   return trimmed.toLowerCase();
+}
+
+type RequestedReferenceFilters = {
+  workspaceId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+function readOptionalRequestString(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const trimmed = entry.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractRequestedReferenceFilters(
+  source: Record<string, unknown> | undefined | null
+): RequestedReferenceFilters {
+  if (!source) {
+    return {};
+  }
+
+  return {
+    workspaceId: readOptionalRequestString(source.workspaceId),
+    companyId: normalizeScopeCriterion(readOptionalRequestString(source.companyId)),
+    organizationId: normalizeScopeCriterion(readOptionalRequestString(source.organizationId)),
+    teamId: normalizeScopeCriterion(readOptionalRequestString(source.teamId)),
+  };
+}
+
+function hasRequestedReferenceFilters(filters?: RequestedReferenceFilters | null): boolean {
+  return Boolean(
+    filters?.workspaceId || filters?.companyId || filters?.organizationId || filters?.teamId
+  );
 }
 
 function extractEffectiveReferenceScopeCriteria(effectiveReference: ScopedReferencePayload): {
@@ -2736,6 +2785,68 @@ function deriveReferenceScopeFilters(reference: PackageReferenceRecord): {
   }
 
   return {};
+}
+
+function doesReferenceMatchRequestedFilters(
+  reference: PackageReferenceRecord,
+  filters?: RequestedReferenceFilters | null
+): boolean {
+  if (!hasRequestedReferenceFilters(filters)) {
+    return true;
+  }
+
+  const requestedWorkspaceId = toOptionalTrimmedString(filters?.workspaceId);
+  if (requestedWorkspaceId && reference.id !== requestedWorkspaceId) {
+    return false;
+  }
+
+  const hasRequestedScopeFilters = Boolean(
+    filters?.companyId || filters?.organizationId || filters?.teamId
+  );
+  if (!hasRequestedScopeFilters) {
+    return true;
+  }
+
+  const referenceScopeFilters = deriveReferenceScopeFilters(reference);
+  const normalizedReferenceCriteria = {
+    companyId: normalizeScopeCriterion(referenceScopeFilters.companyId),
+    organizationId: normalizeScopeCriterion(referenceScopeFilters.organizationId),
+    teamId: normalizeScopeCriterion(referenceScopeFilters.teamId),
+  };
+
+  if (
+    !normalizedReferenceCriteria.companyId &&
+    !normalizedReferenceCriteria.organizationId &&
+    !normalizedReferenceCriteria.teamId
+  ) {
+    return false;
+  }
+
+  return doesScopeCriteriaMatchAllFilters(normalizedReferenceCriteria, {
+    companyId: filters?.companyId,
+    organizationId: filters?.organizationId,
+    teamId: filters?.teamId,
+  });
+}
+
+async function loadReferenceForRequest(
+  storageManager: FileStorageManager,
+  workspaceId: string,
+  filters?: RequestedReferenceFilters | null
+): Promise<PackageReferenceRecord | null> {
+  const existing = await storageManager.get<PackageReferenceRecord>(
+    PACKAGE_TRACKING_DATABASE,
+    `${REFERENCE_KEY_PREFIX}${workspaceId}`
+  );
+  if (!existing) {
+    return null;
+  }
+
+  if (!doesReferenceMatchRequestedFilters(existing, filters)) {
+    return null;
+  }
+
+  return existing;
 }
 
 async function fetchEffectiveReferencesForReferenceAuthorization(
@@ -3406,7 +3517,8 @@ function buildReferenceResourceGroups(
     context.manifest.resources.agents.map((rawAgent, index) => {
       const record = toRecord(rawAgent) || {};
       const originalId = normalizeResourceId(toTrimmedString(record.id), `agent-${index + 1}`);
-      return mapPrefixedSummary(
+      const examplePhrases = normalizePrimaryAssistantExamplePhrases(record.examplePhrases);
+      const summary = mapPrefixedSummary(
         originalId,
         originalId,
         toTrimmedString(record.name),
@@ -3414,6 +3526,7 @@ function buildReferenceResourceGroups(
         undefined,
         !selectedAgents || selectedAgents.has(originalId)
       );
+      return examplePhrases.length > 0 ? { ...summary, examplePhrases } : summary;
     })
   );
 
@@ -3421,14 +3534,14 @@ function buildReferenceResourceGroups(
     context.manifest.resources.tasks.map((rawTask, index) => {
       const taskRecord = toRecord(rawTask) || {};
       const originalId = normalizeResourceId(toTrimmedString(taskRecord.id), `task-${index + 1}`);
-      return mapPrefixedSummary(
+      return {
+        id: originalId,
         originalId,
-        originalId,
-        toTrimmedString(taskRecord.name),
-        toTrimmedString(taskRecord.description),
-        undefined,
-        !selectedTasks || selectedTasks.has(originalId)
-      );
+        name: toTrimmedString(taskRecord.name) || originalId,
+        description: toTrimmedString(taskRecord.description),
+        readOnly: true,
+        selected: !selectedTasks || selectedTasks.has(originalId),
+      };
     })
   );
 
@@ -3847,7 +3960,10 @@ function buildLocalReferenceDedupKey(record: PackageReferenceRecord): string | n
 
 async function listReferences(
   storageManager: FileStorageManager,
-  options?: { includeInternal?: boolean }
+  options?: {
+    includeInternal?: boolean;
+    requestedFilters?: RequestedReferenceFilters;
+  }
 ): Promise<PackageReferenceRecord[]> {
   await ensureWorkspacePackageReferencesDiscovered(storageManager);
 
@@ -4020,7 +4136,14 @@ async function listReferences(
     }
   }
 
-  return [...passthrough, ...Array.from(dedupedLocals.values())]
+  const deduped = [...passthrough, ...Array.from(dedupedLocals.values())];
+  const filtered = hasRequestedReferenceFilters(options?.requestedFilters)
+    ? deduped.filter(record =>
+        doesReferenceMatchRequestedFilters(record, options?.requestedFilters)
+      )
+    : deduped;
+
+  return filtered
     .filter(record => (options?.includeInternal ? true : !isInternalReferenceRecord(record)))
     .sort((a, b) => parseReferenceRecency(b) - parseReferenceRecency(a));
 }
@@ -4353,6 +4476,29 @@ async function refreshReference(
 
   const context = await loadPackageContextFromReference(storageManager, record);
   if (!context) {
+    const shouldPruneMissingReference =
+      record.sourceType === 'local_path' || record.sourceType === 'package';
+
+    if (shouldPruneMissingReference) {
+      await storageManager.delete(PACKAGE_TRACKING_DATABASE, `${REFERENCE_KEY_PREFIX}${record.id}`);
+
+      return {
+        workspaceId: record.id,
+        slug: record.slug,
+        changed: true,
+        applied: true,
+        removed: true,
+        latestHash: record.contentHash,
+        latestVersion: record.version,
+        lastModifiedAt: record.lastModifiedAt,
+        counts: record.counts || emptyReferenceCounts(),
+        error:
+          record.sourceType === 'local_path'
+            ? `Pruned missing local reference: ${record.sourcePath || 'unknown'}`
+            : 'Pruned missing package reference.',
+      };
+    }
+
     let updatedRecord: PackageReferenceRecord = {
       ...record,
       lastCheckedAt: new Date().toISOString(),
@@ -5946,7 +6092,13 @@ export function createPackageResourcesRouter(
           ? req.query?.includeInternal[0]
           : req.query?.includeInternal;
         const includeInternal = includeInternalRaw === '1' || includeInternalRaw === 'true';
-        const references = await listReferences(storageManager, { includeInternal });
+        const requestedFilters = extractRequestedReferenceFilters(
+          req.query as Record<string, unknown>
+        );
+        const references = await listReferences(storageManager, {
+          includeInternal,
+          requestedFilters,
+        });
         res.json({
           success: true,
           references,
@@ -6089,7 +6241,9 @@ export function createPackageResourcesRouter(
             teamId: toOptionalTrimmedString(requestBody.teamId),
           });
 
-          const references = await listReferences(storageManager);
+          const references = await listReferences(storageManager, {
+            requestedFilters: extractRequestedReferenceFilters(requestBody),
+          });
           res.json({
             success: true,
             fetched: result.fetched,
@@ -6987,10 +7141,13 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
-        const existing = await storageManager.get<PackageReferenceRecord>(
-          PACKAGE_TRACKING_DATABASE,
-          key
+        const requestedFilters = extractRequestedReferenceFilters(
+          req.query as Record<string, unknown>
+        );
+        const existing = await loadReferenceForRequest(
+          storageManager,
+          workspaceId,
+          requestedFilters
         );
         if (!existing) {
           res.status(404).json({

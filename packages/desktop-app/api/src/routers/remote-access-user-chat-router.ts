@@ -3338,13 +3338,81 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     )
   );
 
+  apiRouter.get(
+    '/system/package-resources/references/:workspaceId/resources',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'GET /system/package-resources/references/:workspaceId/resources',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const requestedReferenceId =
+            typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '';
+          const scopedReferenceId = getScopedAglitReferenceId(req);
+          if (!requestedReferenceId) {
+            return res.status(400).json({
+              success: false,
+              error: 'workspaceId is required',
+            });
+          }
+          if (scopedReferenceId && requestedReferenceId !== scopedReferenceId) {
+            return res.status(403).json({
+              success: false,
+              error: 'reference_scope_mismatch',
+              message: 'Requested reference does not match the active scoped workspace',
+            });
+          }
+
+          const searchParams = new URLSearchParams();
+          for (const [key, value] of Object.entries(req.query ?? {})) {
+            if (typeof value === 'string' && value.trim().length > 0) {
+              searchParams.set(key, value.trim());
+            }
+          }
+          const queryString = searchParams.toString();
+          const targetUrl = `${getMainServerUrl()}/system/package-resources/references/${encodeURIComponent(requestedReferenceId)}/resources${
+            queryString ? `?${queryString}` : ''
+          }`;
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            return res.status(response.status).json(data);
+          }
+
+          res.json(data);
+        } catch (error) {
+          console.error('❌ [UserChat] Failed to proxy package reference resources:', error);
+          res.status(500).json({
+            success: false,
+            error:
+              error instanceof Error ? error.message : 'Failed to load package reference resources',
+          });
+        }
+      }
+    )
+  );
+
   apiRouter.post(
     '/system/package-resources/references/sync-server',
     userChatSecurity,
     requireTwoFactorSession,
     withMetrics(
       'POST /system/package-resources/references/sync-server',
-      async (_req: RemoteAccessRequest, res: Response) => {
+      async (req: RemoteAccessRequest, res: Response) => {
         try {
           const targetUrl = `${getMainServerUrl()}/system/package-resources/references/sync-server`;
           const response = await fetch(targetUrl, {
@@ -3353,7 +3421,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               Accept: 'application/json',
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify({}),
+            body: JSON.stringify(req.body ?? {}),
           });
 
           const contentType = response.headers.get('content-type') ?? '';
@@ -3699,7 +3767,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   addRemoteDesktopWebRtcRoutes(apiRouter, {
     securityMiddleware: [userChatSecurity, requireTwoFactorSession],
     logPrefix: 'UserChat',
-    getAgentId: req => req.query?.agentId as string | undefined,
   });
 
   // ============================================================================

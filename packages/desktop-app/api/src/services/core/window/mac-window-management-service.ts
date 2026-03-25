@@ -56,7 +56,9 @@ const VERBOSE_WINDOW_ENUMERATION_LOGS =
 const windowVerboseLog: (...args: Parameters<typeof console.log>) => void =
   VERBOSE_WINDOW_ENUMERATION_LOGS ? (...args) => console.log(...args) : () => {};
 
-const WINDOW_CACHE_TTL_MS = 0; // Disable cache to avoid stale z-order in frontmost detection
+// Keep window ordering fresh, but collapse bursty identical calls at startup so we
+// don't spawn multiple concurrent osascript processes for the same query.
+const WINDOW_CACHE_TTL_MS = 500;
 const windowCache = new Map<string, { timestamp: number; data: EnumeratedWindow[] }>();
 const pendingEnumerations = new Map<string, Promise<EnumeratedWindow[]>>();
 
@@ -245,11 +247,11 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
     if (cached && now - cached.timestamp < WINDOW_CACHE_TTL_MS) {
       return cached.data;
     }
+  }
 
-    const pending = pendingEnumerations.get(filterKey);
-    if (pending) {
-      return pending;
-    }
+  const pending = pendingEnumerations.get(filterKey);
+  if (pending) {
+    return pending;
   }
 
   windowVerboseLog('[WindowManagementService] Starting window enumeration for filter:', filter);
@@ -300,15 +302,11 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       }
       throw error;
     } finally {
-      if (cacheEnabled) {
-        pendingEnumerations.delete(filterKey);
-      }
+      pendingEnumerations.delete(filterKey);
     }
   })();
 
-  if (cacheEnabled) {
-    pendingEnumerations.set(filterKey, enumerationPromise);
-  }
+  pendingEnumerations.set(filterKey, enumerationPromise);
   return enumerationPromise;
 }
 

@@ -510,6 +510,98 @@ describe('package-resources router pointer mode', () => {
     expect(storage.getDatabaseKeys('agents')).toEqual([]);
   });
 
+  it('filters listed references by requested workspace and scope filters', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const baseRecord = {
+      sourceType: 'zip_url',
+      sourceReference: 'https://example.com/workspace.zip',
+      importPrefix: 'importscope_',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: '2026-03-25T00:00:00.000Z',
+      lastSyncedAt: '2026-03-25T00:00:00.000Z',
+      contentHash: 'hash',
+      counts: {
+        agents: 0,
+        tasks: 0,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 0,
+        skills: 0,
+        widgets: 0,
+      },
+      origin: 'server' as const,
+    };
+
+    await storage.put('package-resources', 'reference:aglref_team_alpha', {
+      ...baseRecord,
+      id: 'aglref_team_alpha',
+      slug: 'alpha-workspace',
+      displayName: 'Alpha Workspace',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-alpha',
+    });
+    await storage.put('package-resources', 'reference:aglref_team_beta', {
+      ...baseRecord,
+      id: 'aglref_team_beta',
+      slug: 'beta-workspace',
+      displayName: 'Beta Workspace',
+      scopeType: 'team',
+      scopeId: 'team-beta',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-beta',
+    });
+    await storage.put('package-resources', 'reference:aglref_unscoped', {
+      ...baseRecord,
+      id: 'aglref_unscoped',
+      slug: 'unscoped-workspace',
+      displayName: 'Unscoped Workspace',
+    });
+
+    const scopedResponse = await request(app).get(
+      '/system/package-resources/references?workspaceId=aglref_team_alpha&teamId=team-alpha'
+    );
+    expect(scopedResponse.status).toBe(200);
+    expect(scopedResponse.body?.success).toBe(true);
+    expect(scopedResponse.body?.references).toEqual([
+      expect.objectContaining({
+        id: 'aglref_team_alpha',
+        teamId: 'team-alpha',
+      }),
+    ]);
+
+    const workspaceOnlyResponse = await request(app).get(
+      '/system/package-resources/references?workspaceId=aglref_unscoped'
+    );
+    expect(workspaceOnlyResponse.status).toBe(200);
+    expect(workspaceOnlyResponse.body?.success).toBe(true);
+    expect(workspaceOnlyResponse.body?.references).toEqual([
+      expect.objectContaining({
+        id: 'aglref_unscoped',
+      }),
+    ]);
+  });
+
   it('prefers managed pointer tasks over legacy local package-import copies and prunes orphan runtime state', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
@@ -1481,6 +1573,49 @@ describe('package-resources router pointer mode', () => {
         }),
       ])
     );
+  });
+
+  it('rejects resource reads when the requested scope filters do not match the workspace', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+    });
+
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+    const workspaceId = importResponse.body?.reference?.id as string;
+    expect(workspaceId).toBeTruthy();
+
+    const deniedResponse = await request(app).get(
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources?companyId=other.com`
+    );
+    expect(deniedResponse.status).toBe(404);
+    expect(deniedResponse.body?.success).toBe(false);
+
+    const allowedResponse = await request(app).get(
+      `/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources?companyId=aglit.ai`
+    );
+    expect(allowedResponse.status).toBe(200);
+    expect(allowedResponse.body?.success).toBe(true);
   });
 
   it('accepts plain task lists and normalizes task IDs', async () => {

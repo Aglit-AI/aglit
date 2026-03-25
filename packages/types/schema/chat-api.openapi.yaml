@@ -1004,6 +1004,25 @@ paths:
   # ---------------------------------------------------------------------------
   # Remote Desktop WebRTC Signaling
   # ---------------------------------------------------------------------------
+  /chats/remote-desktop/webrtc/sessions:
+    get:
+      operationId: listAllRemoteDesktopWebRtcSessions
+      summary: List all pending remote desktop WebRTC signaling sessions
+      tags: [Session]
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: WebRTC signaling sessions created since the requested timestamp
+          content:
+            application/json:
+              schema:
+                type: object
+
   /chats/{sessionId}/remote-desktop/webrtc/sessions:
     post:
       operationId: createRemoteDesktopWebRtcSession

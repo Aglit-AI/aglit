@@ -53,6 +53,7 @@ type StoredToolDefinition = {
   appId?: string;
   appIcon?: string;
   website?: string;
+  metadata?: Record<string, unknown>;
   categories: string[];
   sampleUtterances?: SampleUtteranceConfig[];
   inputSchema: ExtendedJSONSchema;
@@ -625,6 +626,7 @@ interface ActionToolMetadata {
   website?: string;
   appId?: string;
   appIcon?: string;
+  metadata?: Record<string, unknown>;
   sampleUtterances?: SampleUtteranceConfig[];
   dependencyAlias?: string;
   dependencies?: Record<string, unknown>;
@@ -676,6 +678,14 @@ const normalizePropertiesByActionMap = (value: unknown): Record<string, string[]
   }
 
   return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
+
+const normalizeActionToolMetadataRecord = (value: unknown): Record<string, unknown> | undefined => {
+  const record = toRecord(value);
+  if (!record) {
+    return undefined;
+  }
+  return { ...record };
 };
 
 const ACTION_TOOLS_WATCH_KEY = '__aglit_action_tools_watchers__';
@@ -1193,6 +1203,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           : {}),
         ...(typeof specRaw['x-tool-app-icon'] === 'string' && specRaw['x-tool-app-icon'].trim()
           ? { appIcon: specRaw['x-tool-app-icon'].trim() }
+          : {}),
+        ...(normalizeActionToolMetadataRecord(specRaw['x-tool-metadata'])
+          ? { metadata: normalizeActionToolMetadataRecord(specRaw['x-tool-metadata']) }
           : {}),
         ...(Array.isArray(specRaw['x-tool-sample-utterances'])
           ? {
@@ -1862,6 +1875,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           appId: metadata.appId,
           appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
           website: metadata.website,
+          ...(metadata.metadata ? { metadata: metadata.metadata } : {}),
         },
         createdAt: now,
         updatedAt: now,
@@ -1931,6 +1945,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         appId: metadata.appId,
         appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
         website: metadata.website,
+        ...(metadata.metadata ? { metadata: metadata.metadata } : {}),
       },
       createdAt: now,
       updatedAt: now,
@@ -2308,6 +2323,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
               typeof record.tool.website === 'string' ? record.tool.website : undefined
             ),
       website: typeof record.tool.website === 'string' ? record.tool.website : undefined,
+      metadata:
+        record.tool && typeof record.tool.metadata === 'object'
+          ? (record.tool.metadata as Record<string, unknown>)
+          : undefined,
       inputSchema: ensureCustomWebActionRequiredSchema(record.id, record.tool.inputSchema),
       outputSchema: record.tool.outputSchema
         ? ensureObjectSchema(record.tool.outputSchema)

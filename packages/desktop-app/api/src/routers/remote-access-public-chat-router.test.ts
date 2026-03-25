@@ -50,11 +50,6 @@ if (typeof globalThis.MessageChannel === 'undefined' && workerThreads.MessageCha
 }
 
 const mockRemoteAccessService = {
-  createPublicChatEmailChallenge: jest.fn(() => ({
-    code: '654321',
-    expiresAt: '2099-01-01T00:00:00.000Z',
-  })),
-  verifyPublicChatEmailChallenge: jest.fn(() => true),
   createPublicChatEmailSession: jest.fn(() => ({
     sessionId: 'public-email-session-1',
     expiresAt: '2099-01-01T00:00:00.000Z',
@@ -69,7 +64,7 @@ const mockLoadChatResources = jest.fn(async () => ({
   fullAgentConfig: null,
 }));
 const mockSetPublicChatSessionCookie = jest.fn();
-const mockGetAccessTokenAndRefreshIfExpired = jest.fn(async () => 'owner-access-token');
+const mockResolveAglitReferenceAccessByReferenceId = jest.fn(async () => null);
 
 jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
   remoteChatSecurity: (req: any, _res: any, next: any) => {
@@ -111,13 +106,8 @@ jest.mock('./mimic-subrouter.js', () => ({ addMimicRoutes: jest.fn() }));
 
 jest.mock('../services/package/aglit-reference-api-key-service.js', () => ({
   validateAgentOrAglitApiKey: jest.fn(async () => ({ isValid: true, aglitAccess: null })),
-}));
-
-jest.mock('./user-oauth-router.js', () => ({
-  UserOAuthRouter: {
-    getAccessTokenAndRefreshIfExpired: (...args: any[]) =>
-      mockGetAccessTokenAndRefreshIfExpired(...args),
-  },
+  resolveAglitReferenceAccessByReferenceId: (...args: any[]) =>
+    mockResolveAglitReferenceAccessByReferenceId(...args),
 }));
 
 jest.mock('tsyringe', () => ({
@@ -143,11 +133,6 @@ import { createRemoteAccessPublicChatRouters } from './remote-access-public-chat
 
 describe('remote-access-public-chat-router email login (e2e)', () => {
   const originalFetch = global.fetch;
-  const decodeBase64UrlUtf8 = (value: string): string => {
-    const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-    const paddingLength = (4 - (normalized.length % 4)) % 4;
-    return Buffer.from(`${normalized}${'='.repeat(paddingLength)}`, 'base64').toString('utf8');
-  };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -156,13 +141,14 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
       status: 200,
       text: async () => '',
     } as Response);
+    mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue(null);
   });
 
   afterAll(() => {
     global.fetch = originalFetch;
   });
 
-  it('requests an email verification code with branded template and verifies the code', async () => {
+  it('delegates email verification request and verify to public api', async () => {
     const app = express();
     app.use(express.json());
     const { apiRouter } = createRemoteAccessPublicChatRouters();
@@ -182,32 +168,22 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
       })
     );
 
-    expect(mockRemoteAccessService.createPublicChatEmailChallenge).toHaveBeenCalledWith(
-      'agent-email-auth',
-      'allen@aglit.ai'
-    );
     expect(global.fetch).toHaveBeenCalledTimes(1);
 
     const [emailUrl, emailRequestInit] = (global.fetch as jest.Mock).mock.calls[0] as [
       string,
       RequestInit,
     ];
-    expect(emailUrl).toBe('https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+    expect(emailUrl).toBe('https://app.aglit.ai/auth/email/request-code');
     expect(emailRequestInit.headers).toEqual(
       expect.objectContaining({
         'Content-Type': 'application/json',
-        Authorization: 'Bearer owner-access-token',
+        Accept: 'application/json',
       })
     );
-    const payload = JSON.parse(String(emailRequestInit.body || '{}')) as { raw?: string };
-    expect(typeof payload.raw).toBe('string');
-    const rawMime = decodeBase64UrlUtf8(payload.raw || '');
-    expect(rawMime).toContain('To: allen@aglit.ai');
-    expect(rawMime).toContain('Subject: Your Aglit AI sign in code');
-    expect(rawMime).toContain('Aglit AI sign in code: 654321');
-    expect(rawMime).toContain('logo-icon.png');
-    expect(rawMime).toContain('Your sign in code');
-    expect(rawMime).toContain('Expires in 5 minutes');
+    expect(JSON.parse(String(emailRequestInit.body || '{}'))).toEqual({
+      email: 'allen@aglit.ai',
+    });
 
     const verifyCodeResponse = await request(app).post('/api/chats/auth').send({
       email: 'allen@aglit.ai',
@@ -222,15 +198,79 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
         authenticatedEmail: 'allen@aglit.ai',
       })
     );
-    expect(mockRemoteAccessService.verifyPublicChatEmailChallenge).toHaveBeenCalledWith(
-      'agent-email-auth',
-      'allen@aglit.ai',
-      '654321'
-    );
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    const [verifyUrl, verifyRequestInit] = (global.fetch as jest.Mock).mock.calls[1] as [
+      string,
+      RequestInit,
+    ];
+    expect(verifyUrl).toBe('https://app.aglit.ai/auth/email/verify-code');
+    expect(JSON.parse(String(verifyRequestInit.body || '{}'))).toEqual({
+      email: 'allen@aglit.ai',
+      code: '654321',
+    });
     expect(mockRemoteAccessService.createPublicChatEmailSession).toHaveBeenCalledWith(
       'agent-email-auth',
-      'allen@aglit.ai'
+      'allen@aglit.ai',
+      { aglitAccess: null }
     );
     expect(mockSetPublicChatSessionCookie).toHaveBeenCalled();
+  });
+
+  it('falls back to workspace email auth when the public workspace link has no API key', async () => {
+    mockLoadChatResources.mockResolvedValue({
+      chatConfig: {
+        authMode: 'api_key',
+        allowedEmailPatterns: [],
+      },
+      fullAgentConfig: null,
+    });
+    mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
+      workspaceId: 'aglref_workspace_1',
+      slug: 'anthropic',
+      companyId: 'anthropic.com',
+      remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+    });
+
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    app.use('/api', apiRouter);
+
+    const authCheckResponse = await request(app).get(
+      '/api/chats/auth?workspaceId=aglref_workspace_1'
+    );
+
+    expect(authCheckResponse.status).toBe(401);
+    expect(authCheckResponse.body).toEqual(
+      expect.objectContaining({
+        authenticated: false,
+        authMode: 'email',
+        requiresApiKey: false,
+        requiresEmail: true,
+      })
+    );
+
+    const requestCodeResponse = await request(app)
+      .post('/api/chats/auth?workspaceId=aglref_workspace_1')
+      .send({
+        email: 'person@anthropic.com',
+        requestCode: true,
+      });
+
+    expect(requestCodeResponse.status).toBe(200);
+    expect(requestCodeResponse.body).toEqual(
+      expect.objectContaining({
+        authMode: 'email',
+        requiresEmail: true,
+        codeSent: true,
+      })
+    );
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const [workspaceEmailUrl, workspaceEmailRequestInit] = (global.fetch as jest.Mock).mock
+      .calls[0] as [string, RequestInit];
+    expect(workspaceEmailUrl).toBe('https://app.aglit.ai/auth/email/request-code');
+    expect(JSON.parse(String(workspaceEmailRequestInit.body || '{}'))).toEqual({
+      email: 'person@anthropic.com',
+    });
   });
 });

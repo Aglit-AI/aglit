@@ -248,7 +248,10 @@ type FailedReferenceCacheEntry = {
 };
 
 const snapshotCache = new WeakMap<FileStorageManager, SnapshotCacheEntry>();
-const failedReferenceCache = new WeakMap<FileStorageManager, Map<string, FailedReferenceCacheEntry>>();
+const failedReferenceCache = new WeakMap<
+  FileStorageManager,
+  Map<string, FailedReferenceCacheEntry>
+>();
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
   'tasks',
@@ -384,10 +387,7 @@ function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
 }
 
-function normalizeRemoteAccessAllowedEmailPatterns(
-  value: unknown,
-  companyId?: string
-): string[] {
+function normalizeRemoteAccessAllowedEmailPatterns(value: unknown, companyId?: string): string[] {
   const unique = new Set<string>();
   if (Array.isArray(value)) {
     for (const entry of value) {
@@ -490,9 +490,7 @@ function buildManagedSourceDescriptor(reference: PackageReferenceRecord): Manage
       typeof reference.companyLogoUrl === 'string' && reference.companyLogoUrl.trim().length > 0
         ? reference.companyLogoUrl.trim()
         : undefined,
-    ...(remoteAccessAllowedEmailPatterns.length > 0
-      ? { remoteAccessAllowedEmailPatterns }
-      : {}),
+    ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
     deepLink,
   };
 }
@@ -1133,11 +1131,10 @@ function toManagedTaskResource(
     typeof rawTask.id === 'string' ? rawTask.id : undefined,
     `task-${fallbackIndex + 1}`
   );
-  const prefixedId = prefixResourceId(importPrefix, originalId, `task-${fallbackIndex + 1}`);
   const clonedTask = deepClone(rawTask);
   const taskRecord = toRecord(clonedTask) ?? {};
 
-  taskRecord.id = prefixedId;
+  taskRecord.id = originalId;
   taskRecord.categories = uniqueStrings([...toStringArray(taskRecord.categories), 'Managed']);
   taskRecord.sequence = prefixManagedToolReferences(
     taskRecord.sequence,
@@ -1146,12 +1143,12 @@ function toManagedTaskResource(
   );
   remapTaskAgentReferences(taskRecord, managedAgentIdsByOriginal);
 
-  const sourceUrl = buildManagedSourceUrl(source, 'task', originalId, prefixedId);
+  const sourceUrl = buildManagedSourceUrl(source, 'task', originalId, originalId);
   (taskRecord as Record<string, unknown>).managedSource = buildManagedSourceMetadata(
     source,
     'task',
     originalId,
-    prefixedId
+    originalId
   );
   (taskRecord as Record<string, unknown>).managedSourceUrl = sourceUrl;
   const normalizedStatus =
@@ -1175,7 +1172,7 @@ function toManagedTaskResource(
   }
 
   return {
-    id: prefixedId,
+    id: originalId,
     originalId,
     task: taskRecord as unknown as Task,
     source,

@@ -216,6 +216,14 @@ function isLegacyPackageImportedTask(task: Task): boolean {
   return parsePackageSlugFromSourceUrl(importSourceUrl) !== null;
 }
 
+function matchesLegacyImportedTaskId(candidateId: string | null, requestedTaskId: string): boolean {
+  if (!candidateId) {
+    return false;
+  }
+  const legacyImportMatch = /^import[0-9a-f]+_(.+)$/i.exec(candidateId);
+  return legacyImportMatch?.[1] === requestedTaskId;
+}
+
 @singleton()
 export class TaskService {
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
@@ -234,6 +242,63 @@ export class TaskService {
 
   private getManagedTaskRuntimeKey(taskId: string): string {
     return `${MANAGED_TASK_RUNTIME_KEY_PREFIX}${taskId}`;
+  }
+
+  private async resolveCanonicalTaskId(taskId: string): Promise<string> {
+    const normalizedTaskId = toTrimmedString(taskId);
+    if (!normalizedTaskId) {
+      return taskId;
+    }
+
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedMatch = snapshot.tasks.find(entry => {
+      if (entry.id === normalizedTaskId || entry.originalId === normalizedTaskId) {
+        return true;
+      }
+      const managedSource = asRecord(entry.task.managedSource);
+      const managedOriginalId = toTrimmedString(managedSource?.originalId);
+      if (managedOriginalId === normalizedTaskId) {
+        return true;
+      }
+      return matchesLegacyImportedTaskId(entry.id, normalizedTaskId);
+    });
+    if (managedMatch) {
+      return managedMatch.id;
+    }
+
+    const localExact = await this.storageManager.get<Task>(
+      TASK_DATABASE,
+      this.getTaskKey(normalizedTaskId)
+    );
+    if (localExact) {
+      return normalizedTaskId;
+    }
+
+    const taskKeys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
+    for (const key of taskKeys) {
+      const localTask = await this.storageManager.get<Task>(TASK_DATABASE, key);
+      const localRecord = asRecord(localTask);
+      if (!localRecord) {
+        continue;
+      }
+      const localTaskId = toTrimmedString(localRecord.id);
+      if (
+        localTaskId === normalizedTaskId ||
+        matchesLegacyImportedTaskId(localTaskId, normalizedTaskId)
+      ) {
+        return localTaskId ?? normalizedTaskId;
+      }
+      const managedSource = asRecord(localRecord.managedSource);
+      if (toTrimmedString(managedSource?.originalId) === normalizedTaskId) {
+        return localTaskId ?? normalizedTaskId;
+      }
+      const importSource = asRecord(localRecord.importSource);
+      if (toTrimmedString(importSource?.taskId) === normalizedTaskId) {
+        return localTaskId ?? normalizedTaskId;
+      }
+    }
+
+    return normalizedTaskId;
   }
 
   private async getManagedTaskRuntimeState(
@@ -498,17 +563,21 @@ export class TaskService {
   }
 
   async getTask(taskId: string): Promise<Task | null> {
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managed = snapshot.tasks.find(entry => entry.id === taskId);
+    const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
     if (managed) {
-      const runtimeState = await this.getManagedTaskRuntimeState(taskId);
+      const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
       return this.applyManagedTaskRuntimeState(managed.task, runtimeState);
     }
 
-    const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+    const local = await this.storageManager.get<Task>(
+      TASK_DATABASE,
+      this.getTaskKey(canonicalTaskId)
+    );
     if (local) {
       if (isTaskExpired(local)) {
-        await this.deleteLocalTaskAndRuns(taskId);
+        await this.deleteLocalTaskAndRuns(canonicalTaskId);
         return null;
       }
       return local;
@@ -590,7 +659,8 @@ export class TaskService {
   }
 
   async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
-    const managedTask = await isManagedTaskId(this.storageManager, taskId);
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     if (managedTask) {
       const providedKeys = Object.entries(updates)
         .filter(([, value]) => value !== undefined)
@@ -602,7 +672,7 @@ export class TaskService {
         );
       }
 
-      const existing = await this.getTask(taskId);
+      const existing = await this.getTask(canonicalTaskId);
       if (!existing) {
         throw new Error(`Task not found: ${taskId}`);
       }
@@ -611,18 +681,20 @@ export class TaskService {
       }
 
       const now = new Date().toISOString();
-      const runtime = (await this.getManagedTaskRuntimeState(taskId)) ?? { updatedAt: now };
+      const runtime = (await this.getManagedTaskRuntimeState(canonicalTaskId)) ?? {
+        updatedAt: now,
+      };
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
         ...(updates.status !== undefined ? { status: updates.status as TaskStatus } : {}),
         ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
         updatedAt: now,
       };
-      await this.putManagedTaskRuntimeState(taskId, nextRuntime);
+      await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
       return this.applyManagedTaskRuntimeState(existing, nextRuntime);
     }
 
-    const existing = await this.getTask(taskId);
+    const existing = await this.getTask(canonicalTaskId);
 
     if (!existing) {
       throw new Error(`Task not found: ${taskId}`);
@@ -657,26 +729,28 @@ export class TaskService {
       updatedAt: now,
     };
 
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), merged);
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), merged);
     return merged;
   }
 
   async deleteTask(taskId: string): Promise<void> {
-    if (await isManagedTaskId(this.storageManager, taskId)) {
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    if (await isManagedTaskId(this.storageManager, canonicalTaskId)) {
       throw new Error(
         `Task "${taskId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
       );
     }
 
-    await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(taskId));
+    await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(canonicalTaskId));
 
-    const runsDb = this.getRunsDatabase(taskId);
+    const runsDb = this.getRunsDatabase(canonicalTaskId);
     const runKeys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
     await Promise.all(runKeys.map(key => this.storageManager.delete(runsDb, key)));
   }
 
   async listTaskRuns(taskId: string): Promise<TaskRun[]> {
-    const runsDb = this.getRunsDatabase(taskId);
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const runsDb = this.getRunsDatabase(canonicalTaskId);
     const keys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
     const runs: TaskRun[] = [];
 
@@ -691,7 +765,8 @@ export class TaskService {
   }
 
   async getTaskRun(taskId: string, runId: string): Promise<TaskRunDetail | null> {
-    const runsDb = this.getRunsDatabase(taskId);
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const runsDb = this.getRunsDatabase(canonicalTaskId);
     const run = await this.storageManager.get<TaskRunDetail>(runsDb, this.getRunKey(runId));
     return run ?? null;
   }
@@ -700,7 +775,8 @@ export class TaskService {
     taskId: string,
     partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'>
   ): Promise<TaskRunDetail> {
-    const task = await this.getTask(taskId);
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const task = await this.getTask(canonicalTaskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
     }
@@ -710,7 +786,7 @@ export class TaskService {
 
     const run: TaskRunDetail = {
       id: runId,
-      taskId: ensureTaskId(taskId),
+      taskId: ensureTaskId(canonicalTaskId),
       startedAt: partialRun.startedAt ?? now,
       finishedAt: partialRun.finishedAt,
       status: partialRun.status,
@@ -721,10 +797,10 @@ export class TaskService {
       logs: partialRun.logs ?? [],
     };
 
-    const runsDb = this.getRunsDatabase(taskId);
+    const runsDb = this.getRunsDatabase(canonicalTaskId);
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 
-    const managedTask = await isManagedTaskId(this.storageManager, taskId);
+    const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     if (!managedTask) {
       const updatedTask: Task = {
         ...task,
@@ -732,38 +808,42 @@ export class TaskService {
         updatedAt: now,
       };
 
-      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), updatedTask);
+      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), updatedTask);
     } else {
-      const runtime = (await this.getManagedTaskRuntimeState(taskId)) ?? { updatedAt: now };
+      const runtime = (await this.getManagedTaskRuntimeState(canonicalTaskId)) ?? {
+        updatedAt: now,
+      };
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
         lastRunAt: run.finishedAt ?? run.startedAt,
         updatedAt: now,
       };
-      await this.putManagedTaskRuntimeState(taskId, nextRuntime);
+      await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
     }
 
     return run;
   }
 
   async getTaskRunList(taskId: string): Promise<TaskRunListResponse> {
-    const runs = await this.listTaskRuns(taskId);
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const runs = await this.listTaskRuns(canonicalTaskId);
     return {
       success: true,
-      taskId: ensureTaskId(taskId),
+      taskId: ensureTaskId(canonicalTaskId),
       runs,
     };
   }
 
   async getTaskRunDetail(taskId: string, runId: string): Promise<TaskRunResponse | null> {
-    const run = await this.getTaskRun(taskId, runId);
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const run = await this.getTaskRun(canonicalTaskId, runId);
     if (!run) {
       return null;
     }
 
     return {
       success: true,
-      taskId: ensureTaskId(taskId),
+      taskId: ensureTaskId(canonicalTaskId),
       run,
     };
   }

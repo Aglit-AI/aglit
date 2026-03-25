@@ -244,8 +244,9 @@ const deriveStreamIdentity = async (
     return {
       appId: 'desktop',
       windowId: String(displayNum),
-      appName: 'Desktop',
+      appName: os.hostname().replace(/\.(local|localdomain|lan|home)$/i, ''),
       windowName: displayLabel,
+      desktopPlatform: process.platform,
     };
   }
 

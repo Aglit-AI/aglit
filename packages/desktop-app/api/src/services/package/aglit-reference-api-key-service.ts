@@ -285,12 +285,29 @@ export async function resolveAglitReferenceAccessByApiKey(
   return null;
 }
 
+export async function resolveAglitReferenceAccessByReferenceId(
+  workspaceId: string,
+  storageManager: FileStorageManager
+): Promise<AglitReferenceAccess | null> {
+  const trimmedWorkspaceId = trimOptionalString(workspaceId);
+  if (!trimmedWorkspaceId) {
+    return null;
+  }
+
+  const references = await listEnabledAglitReferences(storageManager, trimmedWorkspaceId);
+  if (references.length === 0) {
+    return null;
+  }
+
+  return toAglitReferenceAccess(references[0]);
+}
+
 export async function validateAgentOrAglitApiKey(
   options: ValidateAgentOrAglitApiKeyOptions
 ): Promise<ApiKeyValidationResult> {
   const trimmedAgentId = trimOptionalString(options.agentId);
   const trimmedApiKey = trimOptionalString(options.apiKey);
-  if (!trimmedAgentId || !trimmedApiKey) {
+  if (!trimmedApiKey) {
     return { valid: false, source: null };
   }
 
@@ -313,9 +330,14 @@ export async function validateAgentOrAglitApiKey(
     }
   }
 
-  const isAgentKeyValid = await options.apiKeyService.validateApiKey(trimmedAgentId, trimmedApiKey);
-  if (isAgentKeyValid) {
-    return { valid: true, source: 'agent' };
+  if (trimmedAgentId) {
+    const isAgentKeyValid = await options.apiKeyService.validateApiKey(
+      trimmedAgentId,
+      trimmedApiKey
+    );
+    if (isAgentKeyValid) {
+      return { valid: true, source: 'agent' };
+    }
   }
 
   if (!preferReference) {

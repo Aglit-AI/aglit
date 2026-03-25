@@ -23,7 +23,7 @@ import { createRequestObservabilityMiddleware } from './middleware/request-obser
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
-  WORKSPACE_DEVICES?: KVNamespace;
+  SCOPED_REMOTE_DEVICES?: KVNamespace;
   WORKSPACE_SUBDOMAIN_REGISTRY: KVNamespace;
   AGLIT_ARTIFACTS?: R2Bucket;
   SUBDOMAIN_REGISTRY: KVNamespace;
@@ -352,7 +352,9 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;');
 }
 
-// Mount service-specific workers with their path prefixes
+// Mount service-specific workers with their path prefixes.
+// userManagementApp also owns top-level routes like /auth/email/* and /me/*.
+app.route('/', userManagementApp);
 app.route('/api/users', userManagementApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);

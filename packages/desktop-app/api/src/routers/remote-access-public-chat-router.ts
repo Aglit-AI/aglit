@@ -28,9 +28,9 @@ import { addMimicRoutes } from './mimic-subrouter.js';
 import { BaseRouter } from '../utils/base-router.js';
 import {
   AglitReferenceAccess,
+  resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
 } from '../services/package/aglit-reference-api-key-service.js';
-import { UserOAuthRouter } from './user-oauth-router.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -387,7 +387,20 @@ async function resolveSessionApiKey(
   let aglitAccess: AglitReferenceAccess | null = null;
 
   if (!apiKey && cookieSessionId) {
-    const session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
+    let session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
+    if (!session) {
+      const expectedReferenceId = extractExpectedAglitReferenceId(req);
+      const workspaceSession = expectedReferenceId
+        ? remoteAccessService.validatePublicChatSessionByWorkspaceId(
+            expectedReferenceId,
+            cookieSessionId
+          )
+        : null;
+      if (workspaceSession) {
+        session = workspaceSession;
+        req.agentId = workspaceSession.agentId;
+      }
+    }
     if (session) {
       authMode = session.authMode;
       apiKey = session.apiKey;
@@ -442,6 +455,58 @@ const extractExpectedAglitReferenceId = (
   }
 
   return undefined;
+};
+
+interface ResolvedPublicEmailAccess {
+  authMode: PublicChatAuthMode;
+  allowedEmailPatterns: string[];
+  referenceAccess: AglitReferenceAccess | null;
+}
+
+const resolvePublicEmailAccess = async (
+  req: RemoteAccessRequest,
+  chatConfig: RemoteAccessChatConfig | null | undefined,
+  body?: unknown
+): Promise<ResolvedPublicEmailAccess> => {
+  const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
+  if (configuredAuthMode === 'email') {
+    return {
+      authMode: 'email',
+      allowedEmailPatterns: normalizeAllowedEmailPatterns(chatConfig),
+      referenceAccess: null,
+    };
+  }
+
+  const expectedReferenceId = extractExpectedAglitReferenceId(req, body);
+  if (!expectedReferenceId) {
+    return {
+      authMode: configuredAuthMode,
+      allowedEmailPatterns: [],
+      referenceAccess: null,
+    };
+  }
+
+  const referenceAccess = await resolveAglitReferenceAccessByReferenceId(
+    expectedReferenceId,
+    getStorageManager()
+  );
+  const allowedEmailPatterns = Array.isArray(referenceAccess?.remoteAccessAllowedEmailPatterns)
+    ? referenceAccess.remoteAccessAllowedEmailPatterns
+    : [];
+
+  if (allowedEmailPatterns.length === 0) {
+    return {
+      authMode: configuredAuthMode,
+      allowedEmailPatterns: [],
+      referenceAccess,
+    };
+  }
+
+  return {
+    authMode: 'email',
+    allowedEmailPatterns,
+    referenceAccess,
+  };
 };
 
 const readTrimmedQueryString = (value: unknown): string | undefined => {
@@ -584,15 +649,36 @@ const isAllowedEmailForConfig = (
   email: string,
   chatConfig: RemoteAccessChatConfig | null | undefined
 ): boolean => {
+  return isAllowedEmailForPatterns(email, normalizeAllowedEmailPatterns(chatConfig));
+};
+
+const isAllowedEmailForPatterns = (email: string, patterns: string[]): boolean => {
   const normalizedEmail = email.trim().toLowerCase();
   if (!EMAIL_CANDIDATE_RE.test(normalizedEmail)) {
     return false;
   }
-  const patterns = normalizeAllowedEmailPatterns(chatConfig);
   if (patterns.length === 0) {
     return false;
   }
   return patterns.some(pattern => isEmailPatternMatch(normalizedEmail, pattern));
+};
+
+const getSingleAllowedEmailDomain = (patterns: string[]): string | null => {
+  const uniqueDomains = Array.from(
+    new Set(
+      patterns
+        .map(pattern => {
+          const normalized = pattern.trim().toLowerCase();
+          if (EMAIL_DOMAIN_WILDCARD_RE.test(normalized)) {
+            return normalized.slice(2);
+          }
+          const atIndex = normalized.lastIndexOf('@');
+          return atIndex >= 0 ? normalized.slice(atIndex + 1) : null;
+        })
+        .filter((value): value is string => Boolean(value))
+    )
+  );
+  return uniqueDomains.length === 1 ? uniqueDomains[0] : null;
 };
 
 const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
@@ -610,145 +696,76 @@ const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
   return null;
 };
 
-const AGLIT_LOGIN_CODE_LOGO_URL = 'https://app.aglit.ai/logo-icon.png';
-const GMAIL_SEND_MESSAGE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
+const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
 
-const escapeHtml = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-
-const buildLoginCodeEmailContent = (
-  code: string
-): {
-  subject: string;
-  text: string;
-  html: string;
-} => {
-  const safeCode = escapeHtml(code.trim());
-  return {
-    subject: 'Your Aglit AI sign in code',
-    text: `Aglit AI sign in code: ${code.trim()}\n\nThis code expires in 5 minutes.\nIf you did not request this, you can ignore this email.`,
-    html: `<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;">
-            <tr>
-              <td align="center" style="padding-bottom:16px;">
-                <img src="${AGLIT_LOGIN_CODE_LOGO_URL}" alt="Aglit AI" width="42" height="42" style="display:block;border-radius:10px;" />
-              </td>
-            </tr>
-            <tr>
-              <td align="center" style="font-size:22px;line-height:28px;font-weight:600;padding-bottom:8px;">Your sign in code</td>
-            </tr>
-            <tr>
-              <td align="center" style="font-size:14px;line-height:20px;color:#475569;padding-bottom:14px;">
-                Enter this code to continue signing in to your workspace.
-              </td>
-            </tr>
-            <tr>
-              <td align="center" style="padding:8px 0 18px 0;">
-                <div style="display:inline-block;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:30px;line-height:34px;letter-spacing:0.24em;font-weight:700;color:#0f172a;">
-                  ${safeCode}
-                </div>
-              </td>
-            </tr>
-            <tr>
-              <td align="center" style="font-size:13px;line-height:20px;color:#64748b;">
-                Expires in 5 minutes. If you did not request this, you can ignore this email.
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`,
-  };
+const resolvePublicApiBaseUrl = (): string => {
+  const configured = process.env.AGLIT_PUBLIC_API_BASE_URL?.trim();
+  const remoteManagementUrl = process.env.AGLIT_REMOTE_MANAGEMENT_URL?.trim();
+  const baseUrl = configured || remoteManagementUrl || DEFAULT_PUBLIC_API_BASE_URL;
+  return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
 };
 
-const sanitizeEmailHeaderValue = (value: string): string =>
-  value.replace(/\r/g, ' ').replace(/\n/g, ' ').trim();
-
-const buildMimeMessage = (payload: {
-  to: string;
-  subject: string;
-  text: string;
-  html: string;
-}): string => {
-  const boundary = `aglit_alt_${Math.random().toString(36).slice(2, 18)}`;
-  const headers = [
-    `To: ${sanitizeEmailHeaderValue(payload.to)}`,
-    `Subject: ${sanitizeEmailHeaderValue(payload.subject)}`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    '',
-  ];
-
-  const parts = [
-    `--${boundary}`,
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: 7bit',
-    '',
-    payload.text,
-    `--${boundary}`,
-    'Content-Type: text/html; charset="UTF-8"',
-    'Content-Transfer-Encoding: 7bit',
-    '',
-    payload.html,
-    `--${boundary}--`,
-    '',
-  ];
-
-  return [...headers, ...parts].join('\r\n');
+const resolvePublicApiEmailBaseUrl = (): string => {
+  const configured = process.env.AGLIT_PUBLIC_API_BASE_URL?.trim();
+  const baseUrl = configured || DEFAULT_PUBLIC_API_BASE_URL;
+  return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
 };
 
-const encodeBase64Url = (value: string): string =>
-  Buffer.from(value, 'utf8')
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
-
-const sendEmailChallengeCode = async (toEmail: string, code: string): Promise<void> => {
-  const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(getStorageManager());
-  if (!accessToken) {
-    throw new Error(
-      'Workspace owner OAuth session is unavailable. Sign in to Aglit AI and try again.'
-    );
+const buildPublicApiEmailAuthUrlCandidates = (
+  path: '/auth/email/request-code' | '/auth/email/verify-code'
+): string[] => {
+  const baseUrl = resolvePublicApiEmailBaseUrl();
+  if (baseUrl.endsWith('/api')) {
+    return [`${baseUrl.replace(/\/api$/, '')}${path}`, `${baseUrl}${path}`];
   }
-  const authHeader = accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`;
-  const content = buildLoginCodeEmailContent(code);
-  const rawMime = buildMimeMessage({
-    to: toEmail,
-    subject: content.subject,
-    text: content.text,
-    html: content.html,
-  });
-
-  const response = await fetch(GMAIL_SEND_MESSAGE_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: authHeader,
-    },
-    body: JSON.stringify({
-      raw: encodeBase64Url(rawMime),
-    }),
-  });
-
-  if (!response.ok) {
-    const payloadText = await response.text().catch(() => '');
-    throw new Error(
-      `Failed to send verification email (${response.status}): ${payloadText || 'unknown error'}`
-    );
+  if (baseUrl.endsWith('/users')) {
+    const trimmed = baseUrl.replace(/\/users$/, '');
+    return [`${trimmed}${path}`, `${trimmed}/api${path}`];
   }
+  return [`${baseUrl}${path}`, `${baseUrl}/api${path}`];
+};
+
+const fetchPublicApiEmailAuth = async (
+  path: '/auth/email/request-code' | '/auth/email/verify-code',
+  payload: Record<string, unknown>
+): Promise<void> => {
+  const candidates = buildPublicApiEmailAuthUrlCandidates(path);
+  let lastError: Error | null = null;
+
+  for (const url of candidates) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (response.ok) {
+      return;
+    }
+
+    const body = (await response.json().catch(() => null)) as { message?: string } | null;
+    const message = body?.message || `Request failed (${response.status})`;
+    lastError = new Error(message);
+
+    if (response.status === 404 || response.status === 405) {
+      continue;
+    }
+
+    throw lastError;
+  }
+
+  throw lastError ?? new Error('Email authentication request failed');
+};
+
+const requestPublicApiEmailChallengeCode = async (email: string): Promise<void> => {
+  await fetchPublicApiEmailAuth('/auth/email/request-code', { email });
+};
+
+const verifyPublicApiEmailChallengeCode = async (email: string, code: string): Promise<void> => {
+  await fetchPublicApiEmailAuth('/auth/email/verify-code', { email, code });
 };
 
 const ensurePublicRouteAuth = async (
@@ -758,7 +775,10 @@ const ensurePublicRouteAuth = async (
 ): Promise<PublicRouteAuthResult | null> => {
   const agentId = req.agentId!;
   const host = req.get('Host') ?? undefined;
-  const authMode = resolvePublicChatAuthMode(chatConfig);
+  const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+    req,
+    chatConfig
+  );
   const {
     authMode: sessionAuthMode,
     apiKey,
@@ -768,17 +788,7 @@ const ensurePublicRouteAuth = async (
     aglitAccess: sessionAglitAccess,
   } = await resolveSessionApiKey(req, res);
 
-  if (authMode === 'api_key') {
-    if (!apiKey) {
-      res.status(401).json({
-        success: false,
-        error: 'Authentication required',
-        requiresApiKey: true,
-        authMode,
-      });
-      return null;
-    }
-
+  if (apiKey) {
     const validation = await validatePublicChatApiKey(
       agentId,
       apiKey,
@@ -799,12 +809,12 @@ const ensurePublicRouteAuth = async (
     }
 
     return {
-      authMode,
+      authMode: 'api_key',
       apiKey,
       authenticatedEmail: null,
       sessionId,
       ...(keyHint ? { keyHint } : {}),
-      aglitAccess: validation.aglitAccess ?? sessionAglitAccess ?? null,
+      aglitAccess: validation.aglitAccess ?? sessionAglitAccess ?? referenceAccess ?? null,
     };
   }
 
@@ -812,13 +822,16 @@ const ensurePublicRouteAuth = async (
     sessionAuthMode !== 'email' ||
     !sessionId ||
     !authenticatedEmail ||
-    !isAllowedEmailForConfig(authenticatedEmail, chatConfig)
+    !isAllowedEmailForPatterns(authenticatedEmail, allowedEmailPatterns)
   ) {
     const trustedOAuthEmail = getTrustedOAuthEmail(req);
-    if (trustedOAuthEmail && isAllowedEmailForConfig(trustedOAuthEmail, chatConfig)) {
+    if (trustedOAuthEmail && isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)) {
       const created = getRemoteAccessService().createPublicChatEmailSession(
         agentId,
-        trustedOAuthEmail
+        trustedOAuthEmail,
+        {
+          aglitAccess: referenceAccess,
+        }
       );
       RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
       req.headers['x-aglit-user-email'] = trustedOAuthEmail;
@@ -827,8 +840,18 @@ const ensurePublicRouteAuth = async (
         apiKey: null,
         authenticatedEmail: trustedOAuthEmail,
         sessionId: created.sessionId,
-        aglitAccess: null,
+        aglitAccess: referenceAccess,
       };
+    }
+
+    if (authMode === 'api_key') {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required',
+        requiresApiKey: true,
+        authMode,
+      });
+      return null;
     }
 
     if (sessionId) {
@@ -850,7 +873,7 @@ const ensurePublicRouteAuth = async (
     apiKey: null,
     authenticatedEmail,
     sessionId,
-    aglitAccess: null,
+    aglitAccess: sessionAglitAccess ?? referenceAccess ?? null,
   };
 };
 
@@ -1093,7 +1116,6 @@ export function createRemoteAccessPublicChatRouters(
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
         const host = req.get('Host') ?? undefined;
-        const authMode = resolvePublicChatAuthMode(chatConfig);
         const body = req.body as
           | {
               apiKey?: string;
@@ -1101,15 +1123,31 @@ export function createRemoteAccessPublicChatRouters(
               email?: string;
               code?: string;
               requestCode?: boolean;
+              workspaceId?: string;
             }
           | undefined;
+        const rawApiKey = body?.apiKey;
+        const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+        const cryptoEnabled = body?.cryptoEnabled === true;
+        const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
+        const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+          req,
+          chatConfig,
+          body ?? null
+        );
 
-        if (authMode === 'email') {
+        if (authMode === 'email' && !apiKey) {
           const trustedOAuthEmail = getTrustedOAuthEmail(req);
-          if (trustedOAuthEmail && isAllowedEmailForConfig(trustedOAuthEmail, chatConfig)) {
+          if (
+            trustedOAuthEmail &&
+            isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
+          ) {
             const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
               agentId,
-              trustedOAuthEmail
+              trustedOAuthEmail,
+              {
+                aglitAccess: referenceAccess,
+              }
             );
             RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
             return res.status(201).json({
@@ -1120,6 +1158,7 @@ export function createRemoteAccessPublicChatRouters(
               sessionId,
               expiresAt,
               authenticatedEmail: trustedOAuthEmail,
+              aglitAccess: referenceAccess,
             });
           }
 
@@ -1137,27 +1176,25 @@ export function createRemoteAccessPublicChatRouters(
             });
           }
 
-          if (!isAllowedEmailForConfig(normalizedEmail, chatConfig)) {
+          if (!isAllowedEmailForPatterns(normalizedEmail, allowedEmailPatterns)) {
+            const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
             return res.status(403).json({
               error: 'email_not_allowed',
-              message: 'This email is not allowed for this workspace.',
+              message: allowedDomain
+                ? `Use your @${allowedDomain} email to access this workspace.`
+                : 'This email is not allowed for this workspace.',
               authMode,
               requiresEmail: true,
             });
           }
 
           if (isRequestCode) {
-            const { code, expiresAt } = remoteAccessService.createPublicChatEmailChallenge(
-              agentId,
-              normalizedEmail
-            );
-            await sendEmailChallengeCode(normalizedEmail, code);
+            await requestPublicApiEmailChallengeCode(normalizedEmail);
             return res.status(200).json({
               authenticated: false,
               authMode,
               requiresEmail: true,
               codeSent: true,
-              expiresAt,
             });
           }
 
@@ -1170,15 +1207,15 @@ export function createRemoteAccessPublicChatRouters(
             });
           }
 
-          const isCodeValid = remoteAccessService.verifyPublicChatEmailChallenge(
-            agentId,
-            normalizedEmail,
-            normalizedCode
-          );
-          if (!isCodeValid) {
+          try {
+            await verifyPublicApiEmailChallengeCode(normalizedEmail, normalizedCode);
+          } catch (error) {
             return res.status(401).json({
               error: 'invalid_code',
-              message: 'Invalid or expired verification code.',
+              message:
+                error instanceof Error && error.message.trim().length > 0
+                  ? error.message
+                  : 'Invalid or expired verification code.',
               authMode,
               requiresEmail: true,
             });
@@ -1186,7 +1223,10 @@ export function createRemoteAccessPublicChatRouters(
 
           const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
             agentId,
-            normalizedEmail
+            normalizedEmail,
+            {
+              aglitAccess: referenceAccess,
+            }
           );
           RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
           return res.status(201).json({
@@ -1197,13 +1237,9 @@ export function createRemoteAccessPublicChatRouters(
             sessionId,
             expiresAt,
             authenticatedEmail: normalizedEmail,
+            aglitAccess: referenceAccess,
           });
         }
-
-        const rawApiKey = body?.apiKey;
-        const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
-        const cryptoEnabled = body?.cryptoEnabled === true;
-        const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
 
         if (!apiKey) {
           return res.status(400).json({
@@ -1264,7 +1300,10 @@ export function createRemoteAccessPublicChatRouters(
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
         const host = req.get('Host') ?? undefined;
-        const authMode = resolvePublicChatAuthMode(chatConfig);
+        const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+          req,
+          chatConfig
+        );
         const maybeAttachRequestedSessionOwnerToken = async (
           payload: Record<string, unknown>,
           auth: PublicRouteAuthResult
@@ -1291,12 +1330,59 @@ export function createRemoteAccessPublicChatRouters(
             : null;
 
         if (!cookieSessionId) {
+          const headerApiKey =
+            typeof req.headers['x-api-key'] === 'string' &&
+            req.headers['x-api-key'].trim().length > 0
+              ? req.headers['x-api-key'].trim()
+              : null;
+          if (headerApiKey) {
+            const validation = await validatePublicChatApiKey(
+              agentId,
+              headerApiKey,
+              extractExpectedAglitReferenceId(req)
+            );
+            if (validation.isValid) {
+              const created = remoteAccessService.createPublicChatSession(agentId, headerApiKey, {
+                cryptoEnabled: true,
+                aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
+              });
+              RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
+              const payload = await maybeAttachRequestedSessionOwnerToken(
+                {
+                  authenticated: true,
+                  authMode: 'api_key',
+                  requiresApiKey: true,
+                  expiresAt: created.expiresAt,
+                  sessionId: created.sessionId,
+                  cryptoEnabled: created.cryptoEnabled,
+                  keyHint: created.cryptoEnabled ? created.keyHint : undefined,
+                  aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
+                },
+                {
+                  authMode: 'api_key',
+                  apiKey: headerApiKey,
+                  authenticatedEmail: null,
+                  sessionId: created.sessionId,
+                  keyHint: created.keyHint,
+                  aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
+                }
+              );
+              return res.json(payload);
+            }
+          }
+
           if (authMode === 'email') {
             const trustedOAuthEmail = getTrustedOAuthEmail(req);
-            if (trustedOAuthEmail && isAllowedEmailForConfig(trustedOAuthEmail, chatConfig)) {
+            if (
+              trustedOAuthEmail &&
+              isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
+            ) {
               const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
                 agentId,
-                trustedOAuthEmail
+                trustedOAuthEmail,
+                {
+                  aglitAccess: referenceAccess,
+                }
               );
               RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
               const payload = await maybeAttachRequestedSessionOwnerToken(
@@ -1308,62 +1394,17 @@ export function createRemoteAccessPublicChatRouters(
                   expiresAt,
                   sessionId,
                   authenticatedEmail: trustedOAuthEmail,
+                  aglitAccess: referenceAccess,
                 },
                 {
                   authMode,
                   apiKey: null,
                   authenticatedEmail: trustedOAuthEmail,
                   sessionId,
-                  aglitAccess: null,
+                  aglitAccess: referenceAccess,
                 }
               );
               return res.json(payload);
-            }
-          }
-          if (authMode === 'api_key') {
-            const headerApiKey =
-              typeof req.headers['x-api-key'] === 'string' &&
-              req.headers['x-api-key'].trim().length > 0
-                ? req.headers['x-api-key'].trim()
-                : null;
-            if (headerApiKey) {
-              const validation = await validatePublicChatApiKey(
-                agentId,
-                headerApiKey,
-                extractExpectedAglitReferenceId(req)
-              );
-              if (validation.isValid) {
-                const created = remoteAccessService.createPublicChatSession(agentId, headerApiKey, {
-                  cryptoEnabled: true,
-                  aglitAccess: validation.aglitAccess ?? null,
-                });
-                RemoteAccessChatPageService.setPublicChatSessionCookie(
-                  res,
-                  created.sessionId,
-                  host
-                );
-                const payload = await maybeAttachRequestedSessionOwnerToken(
-                  {
-                    authenticated: true,
-                    authMode,
-                    requiresApiKey: true,
-                    expiresAt: created.expiresAt,
-                    sessionId: created.sessionId,
-                    cryptoEnabled: created.cryptoEnabled,
-                    keyHint: created.cryptoEnabled ? created.keyHint : undefined,
-                    aglitAccess: validation.aglitAccess ?? null,
-                  },
-                  {
-                    authMode,
-                    apiKey: headerApiKey,
-                    authenticatedEmail: null,
-                    sessionId: created.sessionId,
-                    keyHint: created.keyHint,
-                    aglitAccess: validation.aglitAccess ?? null,
-                  }
-                );
-                return res.json(payload);
-              }
             }
           }
           return res.status(401).json({
@@ -1385,12 +1426,51 @@ export function createRemoteAccessPublicChatRouters(
           });
         }
 
+        if (session.authMode === 'api_key' && session.apiKey) {
+          const expectedReferenceId =
+            extractExpectedAglitReferenceId(req) ??
+            (session.aglitAccess?.workspaceId ? session.aglitAccess.workspaceId : undefined);
+          const validation = await validatePublicChatApiKey(
+            agentId,
+            session.apiKey,
+            expectedReferenceId
+          );
+          if (!validation.isValid) {
+            remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
+            RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+            return res.status(401).json({ authenticated: false, authMode, requiresApiKey: true });
+          }
+
+          RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
+          const payload = await maybeAttachRequestedSessionOwnerToken(
+            {
+              authenticated: true,
+              authMode: 'api_key',
+              requiresApiKey: true,
+              expiresAt: session.expiresAt,
+              sessionId: cookieSessionId,
+              cryptoEnabled: session.cryptoEnabled,
+              keyHint: session.cryptoEnabled ? session.keyHint : undefined,
+              aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
+            },
+            {
+              authMode: 'api_key',
+              apiKey: session.apiKey,
+              authenticatedEmail: null,
+              sessionId: cookieSessionId,
+              keyHint: session.keyHint,
+              aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
+            }
+          );
+          return res.json(payload);
+        }
+
         if (authMode === 'email') {
           const sessionEmail = session.authenticatedEmail ?? null;
           if (
             !sessionEmail ||
             session.authMode !== 'email' ||
-            !isAllowedEmailForConfig(sessionEmail, chatConfig)
+            !isAllowedEmailForPatterns(sessionEmail, allowedEmailPatterns)
           ) {
             remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
             RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
@@ -1411,60 +1491,24 @@ export function createRemoteAccessPublicChatRouters(
               expiresAt: session.expiresAt,
               sessionId: cookieSessionId,
               authenticatedEmail: sessionEmail,
+              aglitAccess: session.aglitAccess ?? referenceAccess ?? null,
             },
             {
               authMode,
               apiKey: null,
               authenticatedEmail: sessionEmail,
               sessionId: cookieSessionId,
-              aglitAccess: null,
+              aglitAccess: session.aglitAccess ?? referenceAccess ?? null,
             }
           );
           return res.json(payload);
         }
-
-        if (!session.apiKey) {
-          remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
-          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-          return res.status(401).json({ authenticated: false, authMode, requiresApiKey: true });
-        }
-
-        const expectedReferenceId =
-          extractExpectedAglitReferenceId(req) ??
-          (session.aglitAccess?.workspaceId ? session.aglitAccess.workspaceId : undefined);
-        const validation = await validatePublicChatApiKey(
-          agentId,
-          session.apiKey,
-          expectedReferenceId
-        );
-        if (!validation.isValid) {
-          remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
-          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-          return res.status(401).json({ authenticated: false, authMode, requiresApiKey: true });
-        }
-
-        RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
-        const payload = await maybeAttachRequestedSessionOwnerToken(
-          {
-            authenticated: true,
-            authMode,
-            requiresApiKey: true,
-            expiresAt: session.expiresAt,
-            sessionId: cookieSessionId,
-            cryptoEnabled: session.cryptoEnabled,
-            keyHint: session.cryptoEnabled ? session.keyHint : undefined,
-            aglitAccess: validation.aglitAccess ?? null,
-          },
-          {
-            authMode,
-            apiKey: session.apiKey,
-            authenticatedEmail: null,
-            sessionId: cookieSessionId,
-            keyHint: session.keyHint,
-            aglitAccess: validation.aglitAccess ?? null,
-          }
-        );
-        res.json(payload);
+        return res.status(401).json({
+          authenticated: false,
+          authMode,
+          requiresApiKey: authMode === 'api_key',
+          requiresEmail: authMode !== 'api_key',
+        });
       } catch (error) {
         console.error('❌ [PublicChat] Failed to validate session:', error);
         res.status(500).json({
@@ -1485,13 +1529,16 @@ export function createRemoteAccessPublicChatRouters(
       const host = req.get('Host') ?? undefined;
       const { chatConfig, fullAgentConfig } =
         await RemoteAccessChatPageService.loadChatResources(agentId);
-      const authMode = resolvePublicChatAuthMode(chatConfig);
+      const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+        req,
+        chatConfig
+      );
 
       const { apiKey, sessionId } = await resolveSessionApiKey(req, res);
       const session = sessionId
         ? getRemoteAccessService().validatePublicChatSession(agentId, sessionId)
         : null;
-      let aglitAccess: AglitReferenceAccess | null = null;
+      let aglitAccess: AglitReferenceAccess | null = referenceAccess;
 
       if (authMode === 'api_key' && apiKey) {
         const validation = await validatePublicChatApiKey(
@@ -1510,7 +1557,7 @@ export function createRemoteAccessPublicChatRouters(
             message: 'Invalid API key',
           });
         }
-        aglitAccess = validation.aglitAccess ?? null;
+        aglitAccess = validation.aglitAccess ?? referenceAccess ?? null;
       } else if (authMode === 'api_key' && !apiKey) {
         console.log('🔐 [PublicChat] No API key provided; page will render login prompt.');
       } else if (
@@ -1518,7 +1565,7 @@ export function createRemoteAccessPublicChatRouters(
         session &&
         (session.authMode !== 'email' ||
           !session.authenticatedEmail ||
-          !isAllowedEmailForConfig(session.authenticatedEmail, chatConfig))
+          !isAllowedEmailForPatterns(session.authenticatedEmail, allowedEmailPatterns))
       ) {
         if (sessionId) {
           getRemoteAccessService().revokePublicChatSession(agentId, sessionId);
@@ -2225,6 +2272,9 @@ export function createRemoteAccessPublicChatRouters(
           const requestedReferenceId = getTrimmedQueryParam(req, 'workspaceId');
           const expectedReferenceId = extractExpectedAglitReferenceId(req);
           const includeInternal = getTrimmedQueryParam(req, 'includeInternal');
+          const companyId = getTrimmedQueryParam(req, 'companyId');
+          const organizationId = getTrimmedQueryParam(req, 'organizationId');
+          const teamId = getTrimmedQueryParam(req, 'teamId');
           let scopedReferenceId = requestedReferenceId;
 
           if (authResult.authMode === 'api_key') {
@@ -2286,6 +2336,15 @@ export function createRemoteAccessPublicChatRouters(
           if (includeInternal) {
             searchParams.set('includeInternal', includeInternal);
           }
+          if (companyId) {
+            searchParams.set('companyId', companyId);
+          }
+          if (organizationId) {
+            searchParams.set('organizationId', organizationId);
+          }
+          if (teamId) {
+            searchParams.set('teamId', teamId);
+          }
           const queryString = searchParams.toString();
           const targetUrl = `${getMainServerUrl()}/system/package-resources/references${
             queryString ? `?${queryString}` : ''
@@ -2331,6 +2390,106 @@ export function createRemoteAccessPublicChatRouters(
             success: false,
             error:
               error instanceof Error ? error.message : 'Failed to load scoped package references',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.get(
+    '/system/package-resources/references/:workspaceId/resources',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics(
+      'GET /system/package-resources/references/:workspaceId/resources',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
+          if (!authResult) {
+            return;
+          }
+
+          const requestedReferenceId =
+            typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '';
+          const companyId = getTrimmedQueryParam(req, 'companyId');
+          const organizationId = getTrimmedQueryParam(req, 'organizationId');
+          const teamId = getTrimmedQueryParam(req, 'teamId');
+          if (!requestedReferenceId) {
+            return res.status(400).json({
+              success: false,
+              error: 'workspaceId is required',
+            });
+          }
+
+          const expectedReferenceId = extractExpectedAglitReferenceId(req);
+          if (authResult.authMode === 'api_key') {
+            const validatedAglitAccess = authResult.aglitAccess ?? null;
+            const validatedReferenceId =
+              typeof validatedAglitAccess?.workspaceId === 'string' &&
+              validatedAglitAccess.workspaceId.trim().length > 0
+                ? validatedAglitAccess.workspaceId.trim()
+                : null;
+            const allowedReferenceId = validatedReferenceId ?? expectedReferenceId ?? null;
+            if (!allowedReferenceId || requestedReferenceId !== allowedReferenceId) {
+              return res.status(403).json({
+                success: false,
+                error: 'reference_scope_mismatch',
+                message: 'Requested reference does not match API key scope',
+              });
+            }
+          } else {
+            if (!expectedReferenceId || requestedReferenceId !== expectedReferenceId) {
+              return res.status(403).json({
+                success: false,
+                error: 'reference_scope_mismatch',
+                message: 'Requested reference does not match this shared workspace link.',
+              });
+            }
+          }
+
+          const searchParams = new URLSearchParams();
+          if (companyId) {
+            searchParams.set('companyId', companyId);
+          }
+          if (organizationId) {
+            searchParams.set('organizationId', organizationId);
+          }
+          if (teamId) {
+            searchParams.set('teamId', teamId);
+          }
+          const queryString = searchParams.toString();
+          const targetUrl = `${getMainServerUrl()}/system/package-resources/references/${encodeURIComponent(requestedReferenceId)}/resources${
+            queryString ? `?${queryString}` : ''
+          }`;
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            return res.status(response.status).json(data);
+          }
+
+          res.json(data);
+        } catch (error) {
+          console.error('❌ [PublicChat] Failed to proxy package reference resources:', error);
+          res.status(500).json({
+            success: false,
+            error:
+              error instanceof Error ? error.message : 'Failed to load package reference resources',
           });
         }
       }
@@ -2963,7 +3122,6 @@ export function createRemoteAccessPublicChatRouters(
     cryptoMiddleware: publicChatCryptoMiddleware,
     validateSessionOwner: requirePublicSessionOwner,
     logPrefix: 'PublicChat',
-    getAgentId: req => req.agentId,
   });
 
   // ============================================================================

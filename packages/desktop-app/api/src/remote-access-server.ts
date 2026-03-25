@@ -49,7 +49,10 @@ import { ApiKeyService } from './services/auth/api-key-service.js';
 import { ChatHistoryService } from './services/chat/chat-history-service.js';
 import { ComputerMetricsService } from './services/core/computer-metrics-service.js';
 import { FileStorageManager } from './services/core/file-storage-manager.js';
-import { validateAgentOrAglitApiKey } from './services/package/aglit-reference-api-key-service.js';
+import {
+  resolveAglitReferenceAccessByReferenceId,
+  validateAgentOrAglitApiKey,
+} from './services/package/aglit-reference-api-key-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -409,6 +412,92 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     return undefined;
   };
+
+  const resolveWorkspaceReferenceAgentId = async (workspaceId: string): Promise<string | null> => {
+    const trimmedWorkspaceId = workspaceId.trim();
+    if (!trimmedWorkspaceId) {
+      return null;
+    }
+
+    try {
+      const storageManager = getStorageManager();
+      const record = await storageManager.get<{
+        enabled?: unknown;
+        primaryAssistantAgentId?: unknown;
+        importPrefix?: unknown;
+        defaultsRoot?: unknown;
+        sourcePath?: unknown;
+      }>('package-resources', `reference:${trimmedWorkspaceId}`);
+      if (!record || record.enabled === false) {
+        return null;
+      }
+
+      const importPrefix =
+        typeof record.importPrefix === 'string' && record.importPrefix.trim().length > 0
+          ? record.importPrefix.trim()
+          : '';
+      const toManagedAgentId = (candidate: string): string => {
+        const normalized = candidate.trim();
+        if (!importPrefix || normalized.startsWith(importPrefix)) {
+          return normalized;
+        }
+        return `${importPrefix}${normalized}`;
+      };
+
+      if (
+        typeof record.primaryAssistantAgentId === 'string' &&
+        record.primaryAssistantAgentId.trim().length > 0
+      ) {
+        return toManagedAgentId(record.primaryAssistantAgentId);
+      }
+
+      const defaultsRoot =
+        typeof record.defaultsRoot === 'string' && record.defaultsRoot.trim().length > 0
+          ? record.defaultsRoot.trim()
+          : typeof record.sourcePath === 'string' && record.sourcePath.trim().length > 0
+            ? path.join(record.sourcePath.trim(), 'dist/defaults')
+            : null;
+
+      if (!defaultsRoot) {
+        return null;
+      }
+
+      try {
+        const metadata = JSON.parse(
+          await fs.promises.readFile(path.join(defaultsRoot, 'metadata.json'), 'utf8')
+        ) as { primaryAssistantAgentId?: unknown };
+        if (
+          typeof metadata.primaryAssistantAgentId === 'string' &&
+          metadata.primaryAssistantAgentId.trim().length > 0
+        ) {
+          return toManagedAgentId(metadata.primaryAssistantAgentId);
+        }
+      } catch {
+        // Ignore missing metadata and fall back to exported agents list.
+      }
+
+      try {
+        const agents = JSON.parse(
+          await fs.promises.readFile(path.join(defaultsRoot, 'agents/user-agents.json'), 'utf8')
+        ) as Array<{ id?: unknown }>;
+        const firstAgent = Array.isArray(agents)
+          ? agents.find(agent => typeof agent?.id === 'string' && agent.id.trim().length > 0)
+          : null;
+        if (typeof firstAgent?.id === 'string' && firstAgent.id.trim().length > 0) {
+          return toManagedAgentId(firstAgent.id);
+        }
+      } catch {
+        return null;
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteAccess] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
+        error
+      );
+    }
+
+    return null;
+  };
   const isReferenceScopedRemoteAccess = (req: any): boolean =>
     req?.apiKeyValidationSource === 'aglit_reference' || Boolean(req?.aglitAccess?.workspaceId);
   const rejectReferenceScopedAccess = (res: any, resourceLabel: string) =>
@@ -569,14 +658,26 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return next();
     }
 
-    const agentId = req.resolvedAgent?.agentId;
+    let agentId =
+      typeof req.resolvedAgent?.agentId === 'string' && req.resolvedAgent.agentId.trim().length > 0
+        ? req.resolvedAgent.agentId.trim()
+        : null;
+    const expectedReferenceId = extractExpectedAglitReferenceId(req);
 
-    if (!agentId) {
-      const expectedReferenceId = extractExpectedAglitReferenceId(req);
-      if (expectedReferenceId && isDemoFallbackHost(req)) {
-        // Let remoteChatSecurity resolve demo fallback via workspaceId.
-        return next();
+    if (expectedReferenceId && isDemoFallbackHost(req)) {
+      const workspaceAgentId = await resolveWorkspaceReferenceAgentId(expectedReferenceId);
+      if (workspaceAgentId) {
+        agentId = workspaceAgentId;
+        req.resolvedAgent = {
+          ...(req.resolvedAgent ?? {}),
+          agentId: workspaceAgentId,
+          subdomainHash: workspaceAgentId,
+          isVerified: true,
+        };
       }
+    }
+
+    if (!agentId && !(expectedReferenceId && isDemoFallbackHost(req))) {
       return res.status(400).json({
         error: 'Bad Request',
         message: 'Agent ID could not be determined from subdomain',
@@ -637,26 +738,82 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     };
 
     let mapping: any = null;
-    try {
-      mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
-    } catch {
-      mapping = null;
+    if (agentId) {
+      try {
+        mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+      } catch {
+        mapping = null;
+      }
     }
-    const authMode = normalizeAuthMode(mapping);
+    const referenceAccess = expectedReferenceId
+      ? await resolveAglitReferenceAccessByReferenceId(expectedReferenceId, getStorageManager())
+      : null;
+    const referenceAllowedPatterns = Array.isArray(
+      referenceAccess?.remoteAccessAllowedEmailPatterns
+    )
+      ? referenceAccess.remoteAccessAllowedEmailPatterns
+      : [];
+    const mappingAllowedPatterns = Array.isArray(mapping?.publicAllowedEmailPatterns)
+      ? (mapping.publicAllowedEmailPatterns as unknown[])
+          .filter((value): value is string => typeof value === 'string')
+          .map(value => value.trim().toLowerCase())
+          .filter(Boolean)
+      : [];
+    const authMode = referenceAllowedPatterns.length > 0 ? 'email' : normalizeAuthMode(mapping);
+    const allowedPatterns =
+      authMode === 'email'
+        ? referenceAllowedPatterns.length > 0
+          ? referenceAllowedPatterns
+          : mappingAllowedPatterns
+        : [];
 
     let apiKey = req.headers['x-api-key'] as string | undefined;
     let sessionIdFromCookie: string | null = null;
     let sessionEmailFromCookie: string | null = null;
     let sessionAuthMode: 'api_key' | 'email' | null = null;
+    let sessionAglitAccess: any = null;
 
     const cookieSessionId = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
     if (typeof cookieSessionId === 'string' && cookieSessionId.trim()) {
-      const session = remoteAccessSvc.validatePublicChatSession(agentId, cookieSessionId.trim());
+      let session = agentId
+        ? remoteAccessSvc.validatePublicChatSession(agentId, cookieSessionId.trim())
+        : null;
+      if (!session && expectedReferenceId) {
+        const workspaceSession = remoteAccessSvc.validatePublicChatSessionByWorkspaceId(
+          expectedReferenceId,
+          cookieSessionId.trim()
+        );
+        if (workspaceSession) {
+          session = workspaceSession;
+          agentId = workspaceSession.agentId;
+          req.resolvedAgent = {
+            ...(req.resolvedAgent ?? {}),
+            agentId: workspaceSession.agentId,
+            subdomainHash: workspaceSession.agentId,
+            isVerified: true,
+          };
+        }
+      }
+      console.log('🔎 [RemoteAccessPublicAuth] Cookie session lookup', {
+        path: req.originalUrl || req.url,
+        agentId,
+        expectedReferenceId,
+        cookieSessionId: cookieSessionId.trim(),
+        foundSession: Boolean(session),
+        sessionAuthMode: session?.authMode ?? null,
+        sessionEmail:
+          typeof session?.authenticatedEmail === 'string' ? session.authenticatedEmail : null,
+        sessionWorkspaceId:
+          typeof session?.aglitAccess?.workspaceId === 'string'
+            ? session.aglitAccess.workspaceId
+            : null,
+      });
       if (session) {
         sessionAuthMode = session.authMode;
         apiKey = typeof session.apiKey === 'string' ? session.apiKey : apiKey;
         sessionEmailFromCookie =
           typeof session.authenticatedEmail === 'string' ? session.authenticatedEmail : null;
+        sessionAglitAccess = session.aglitAccess ?? null;
         sessionIdFromCookie = cookieSessionId.trim();
         if (apiKey) {
           req.headers['x-api-key'] = apiKey;
@@ -674,12 +831,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return next();
       }
 
-      const allowedPatterns = Array.isArray(mapping?.publicAllowedEmailPatterns)
-        ? (mapping.publicAllowedEmailPatterns as unknown[])
-            .filter((value): value is string => typeof value === 'string')
-            .map(value => value.trim().toLowerCase())
-            .filter(Boolean)
-        : [];
       const trustedEmailCandidates = [
         req.headers['x-aglit-user-email'],
         req.headers['x-cloudflare-oauth-email'],
@@ -690,6 +841,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         .find(value => value.length > 0 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
       if (trustedEmail && isAllowedEmail(trustedEmail, allowedPatterns)) {
         req.headers['x-aglit-user-email'] = trustedEmail;
+        req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
         return next();
       }
       if (
@@ -699,6 +851,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         isAllowedEmail(sessionEmailFromCookie, allowedPatterns)
       ) {
         req.headers['x-aglit-user-email'] = sessionEmailFromCookie;
+        req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
         return next();
       }
 
@@ -736,7 +889,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         apiKey,
         apiKeyService,
         storageManager: getStorageManager(),
-        expectedReferenceId: extractExpectedAglitReferenceId(req),
+        expectedReferenceId,
       });
 
       if (!validation.valid) {
@@ -2967,8 +3120,51 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         },
         { isIpc: true, allowError: true }
       );
+      const body = result.body ?? {};
+      const toolResult =
+        body &&
+        typeof body === 'object' &&
+        body.result &&
+        typeof body.result === 'object' &&
+        !Array.isArray(body.result)
+          ? body.result
+          : null;
+      const isError =
+        body &&
+        typeof body === 'object' &&
+        ((body.isError === true && !body.result) || toolResult?.isError === true);
+      const metaResult =
+        toolResult &&
+        typeof toolResult === 'object' &&
+        toolResult._meta &&
+        typeof toolResult._meta === 'object' &&
+        toolResult._meta.result &&
+        typeof toolResult._meta.result === 'object'
+          ? toolResult._meta.result
+          : null;
+      const textContent = Array.isArray(toolResult?.content)
+        ? toolResult.content
+            .filter((item: any) => item && item.type === 'text' && typeof item.text === 'string')
+            .map((item: any) => item.text)
+            .join('\n')
+            .trim()
+        : '';
 
-      res.status(result.statusCode).json(result.body ?? {});
+      if (result.statusCode >= 400 || isError) {
+        return res.status(result.statusCode >= 400 ? result.statusCode : 500).json({
+          success: false,
+          error:
+            (metaResult && typeof metaResult.message === 'string' && metaResult.message) ||
+            (typeof body?.error === 'string' && body.error) ||
+            textContent ||
+            `Failed to ${action} tool`,
+        });
+      }
+
+      return res.status(result.statusCode).json({
+        success: true,
+        ...(metaResult && typeof metaResult === 'object' ? { result: metaResult } : {}),
+      });
     } catch (error) {
       console.error(`❌ [RemoteAccess] Tool ${action} error:`, error);
       res.status(500).json({

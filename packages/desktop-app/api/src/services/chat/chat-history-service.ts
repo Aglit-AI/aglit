@@ -2218,8 +2218,40 @@ export class ChatHistoryService {
     // This ensures status is accurate for summary views that don't need full tool execution details
     let pausedAction: SessionPausedAction | null = null;
     if (allToolExecutions.length > 0) {
+      const resolvedApprovalTargetIds = new Set<string>();
+      for (const execution of allToolExecutions) {
+        if (execution.toolName !== 'p1_approvals') {
+          continue;
+        }
+        const approvalArgs =
+          execution.arguments && typeof execution.arguments === 'object'
+            ? (execution.arguments as Record<string, unknown>)
+            : null;
+        const targetToolExecutionId =
+          approvalArgs && typeof approvalArgs.toolExecutionId === 'string'
+            ? approvalArgs.toolExecutionId.trim()
+            : '';
+        if (!targetToolExecutionId) {
+          continue;
+        }
+        const approvalResult =
+          execution.result && typeof execution.result === 'object'
+            ? (execution.result as Record<string, any>)
+            : execution.fullToolData?.response?._meta?.result;
+        const approvalSucceeded =
+          approvalResult?.success === true || approvalResult?.alreadyResolved === true;
+        const approvalAction =
+          typeof approvalResult?.action === 'string' ? approvalResult.action : '';
+        if (approvalSucceeded && (approvalAction === 'approve' || approvalAction === 'reject')) {
+          resolvedApprovalTargetIds.add(targetToolExecutionId);
+        }
+      }
+
       for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
         const execution = allToolExecutions[index];
+        if (resolvedApprovalTargetIds.has(execution.id)) {
+          continue;
+        }
         if (execution.approvalStatus === 'pending') {
           const executionResult = typeof execution.result === 'string' ? execution.result : '';
           if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {

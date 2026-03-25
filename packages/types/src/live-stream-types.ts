@@ -97,6 +97,12 @@ export interface WindowIdentity {
    * App icon as a base64 data URL (e.g., "data:image/png;base64,...")
    */
   appIcon?: string | null;
+
+  /**
+   * Optional host OS platform for full desktop streams.
+   * Examples: "darwin", "win32", "linux"
+   */
+  desktopPlatform?: string | null;
 }
 
 /**
@@ -130,6 +136,7 @@ const WELL_KNOWN_APP_ID_SET = new Set<string>(Object.values(WELL_KNOWN_APP_IDS))
 export type WindowIdentitySeed = Omit<WindowIdentity, 'appName' | 'windowName'> & {
   appName?: string;
   windowName?: string;
+  desktopPlatform?: string | null;
 };
 
 /** Check if appId is a well-known system type */
@@ -944,6 +951,12 @@ export interface LiveStream {
    * Used for native macOS apps to display their icon in the stream header.
    */
   appIcon?: string | null;
+
+  /**
+   * Optional host OS platform for full desktop streams.
+   * Examples: "darwin", "win32", "linux"
+   */
+  desktopPlatform?: string | null;
 
   /**
    * Unique window identifier within the app.

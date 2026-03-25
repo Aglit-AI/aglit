@@ -12,7 +12,6 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
   cryptoMiddleware?: RequestHandler;
   validateSessionOwner?: (req: RemoteAccessRequest, res: Response, sessionId: string) => boolean;
   logPrefix: string;
-  getAgentId: (req: RemoteAccessRequest) => string | undefined;
 }
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
@@ -68,8 +67,7 @@ export function addRemoteDesktopWebRtcRoutes(
   router: Router,
   options: RemoteDesktopWebRtcSubrouterOptions
 ): void {
-  const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix, getAgentId } =
-    options;
+  const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix } = options;
 
   const middleware: RequestHandler[] = Array.isArray(securityMiddleware)
     ? [...securityMiddleware]
@@ -84,12 +82,8 @@ export function addRemoteDesktopWebRtcRoutes(
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const chatSessionId = req.params?.sessionId;
-        const agentId = getAgentId(req);
         const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
 
-        if (!agentId) {
-          return res.status(400).json({ success: false, error: 'Agent ID is required' });
-        }
         if (!chatSessionId) {
           return res.status(400).json({ success: false, error: 'Session ID is required' });
         }
@@ -137,6 +131,17 @@ export function addRemoteDesktopWebRtcRoutes(
           error: error?.message || 'Failed to create remote desktop WebRTC session',
         });
       }
+    }
+  );
+
+  router.get(
+    '/chats/remote-desktop/webrtc/sessions',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
+      const webrtc = getRemoteDesktopWebRtcService();
+      const sessions = webrtc.listSessionsSince(Number.isFinite(since) ? since : 0);
+      return res.json({ success: true, sessions });
     }
   );
 

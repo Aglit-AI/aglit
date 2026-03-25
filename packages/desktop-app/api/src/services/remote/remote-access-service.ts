@@ -1295,7 +1295,8 @@ export class RemoteAccessService extends EventEmitter {
 
   createPublicChatEmailSession(
     agentId: string,
-    authenticatedEmail: string
+    authenticatedEmail: string,
+    options?: { aglitAccess?: AglitReferenceAccess | null }
   ): { sessionId: string; expiresAt: number } {
     const trimmedAgentId = agentId?.trim();
     const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
@@ -1327,7 +1328,7 @@ export class RemoteAccessService extends EventEmitter {
       lastUsedAt: now,
       expiresAt,
       cryptoEnabled: false,
-      aglitAccess: null,
+      aglitAccess: options?.aglitAccess ?? null,
     });
 
     return { sessionId, expiresAt };
@@ -1458,6 +1459,57 @@ export class RemoteAccessService extends EventEmitter {
       keyHint: session.keyHint,
       aglitAccess: session.aglitAccess ?? null,
     };
+  }
+
+  validatePublicChatSessionByWorkspaceId(
+    workspaceId: string,
+    sessionId: string
+  ): {
+    agentId: string;
+    authMode: PublicChatAuthMode;
+    apiKey: string | null;
+    authenticatedEmail: string | null;
+    expiresAt: number;
+    cryptoEnabled: boolean;
+    keyHint?: string;
+    aglitAccess?: AglitReferenceAccess | null;
+  } | null {
+    const trimmedWorkspaceId = workspaceId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+
+    if (!trimmedWorkspaceId || !trimmedSessionId) {
+      return null;
+    }
+
+    for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+      const session = sessionMap.get(trimmedSessionId);
+      if (!session) {
+        continue;
+      }
+      if (session.aglitAccess?.workspaceId !== trimmedWorkspaceId) {
+        continue;
+      }
+      if (session.expiresAt <= Date.now()) {
+        sessionMap.delete(trimmedSessionId);
+        return null;
+      }
+
+      const now = Date.now();
+      session.lastUsedAt = now;
+      session.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+      return {
+        agentId,
+        authMode: session.authMode,
+        apiKey: session.apiKey ?? null,
+        authenticatedEmail: session.authenticatedEmail ?? null,
+        expiresAt: session.expiresAt,
+        cryptoEnabled: session.cryptoEnabled,
+        keyHint: session.keyHint,
+        aglitAccess: session.aglitAccess ?? null,
+      };
+    }
+
+    return null;
   }
 
   createPublicChatSessionOwner(agentId: string, sessionId: string): string {

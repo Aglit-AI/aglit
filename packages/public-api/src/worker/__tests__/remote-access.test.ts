@@ -59,6 +59,7 @@ describe('Remote access tunnel registration', () => {
   let subscriptionRegistry: InMemoryKV;
   let emailToUserIdRegistry: InMemoryKV;
   let agentStore: InMemoryKV;
+  let subdomainRegistry: InMemoryKV;
   let randomUuidSpy: jest.SpiedFunction<CryptoLike['randomUUID']> | undefined;
 
   const baseHeaders = {
@@ -71,6 +72,7 @@ describe('Remote access tunnel registration', () => {
     USER_REGISTRY: userRegistry,
     USER_TUNNELS: tunnelRegistry,
     USER_SESSIONS: createInMemoryKV(),
+    SUBDOMAIN_REGISTRY: subdomainRegistry,
     SUBSCRIPTION_REGISTRY: subscriptionRegistry,
     EMAIL_TO_USER_ID: emailToUserIdRegistry,
     ENTERPRISE_SEATS: createInMemoryKV(),
@@ -88,6 +90,7 @@ describe('Remote access tunnel registration', () => {
     subscriptionRegistry = createInMemoryKV();
     emailToUserIdRegistry = createInMemoryKV();
     agentStore = createInMemoryKV();
+    subdomainRegistry = createInMemoryKV();
     currentUserId = 'user-123';
     randomUuidSpy?.mockRestore();
     const cryptoRef = (globalThis as unknown as { crypto: CryptoLike }).crypto;
@@ -160,10 +163,11 @@ describe('Remote access tunnel registration', () => {
 describe('Multi-device remote access', () => {
   let userRegistry: InMemoryKV;
   let tunnelRegistry: InMemoryKV;
-  let workspaceDevicesRegistry: InMemoryKV;
+  let scopedRemoteDevicesRegistry: InMemoryKV;
   let subscriptionRegistry: InMemoryKV;
   let emailToUserIdRegistry: InMemoryKV;
   let agentStore: InMemoryKV;
+  let subdomainRegistry: InMemoryKV;
 
   const baseHeaders = {
     'Content-Type': 'application/json',
@@ -174,8 +178,9 @@ describe('Multi-device remote access', () => {
   const createEnv = () => ({
     USER_REGISTRY: userRegistry,
     USER_TUNNELS: tunnelRegistry,
-    WORKSPACE_DEVICES: workspaceDevicesRegistry,
+    SCOPED_REMOTE_DEVICES: scopedRemoteDevicesRegistry,
     USER_SESSIONS: createInMemoryKV(),
+    SUBDOMAIN_REGISTRY: subdomainRegistry,
     SUBSCRIPTION_REGISTRY: subscriptionRegistry,
     EMAIL_TO_USER_ID: emailToUserIdRegistry,
     ENTERPRISE_SEATS: createInMemoryKV(),
@@ -190,10 +195,11 @@ describe('Multi-device remote access', () => {
   beforeEach(() => {
     userRegistry = createInMemoryKV();
     tunnelRegistry = createInMemoryKV();
-    workspaceDevicesRegistry = createInMemoryKV();
+    scopedRemoteDevicesRegistry = createInMemoryKV();
     subscriptionRegistry = createInMemoryKV();
     emailToUserIdRegistry = createInMemoryKV();
     agentStore = createInMemoryKV();
+    subdomainRegistry = createInMemoryKV();
     currentUserId = 'user-123';
     jest.clearAllMocks();
   });
@@ -522,7 +528,7 @@ describe('Multi-device remote access', () => {
       })
     );
 
-    await workspaceDevicesRegistry.put(
+    await scopedRemoteDevicesRegistry.put(
       'workspace-device:scope:team:team-alpha:device:device-shared',
       JSON.stringify({
         deviceId: 'device-shared',
@@ -532,7 +538,7 @@ describe('Multi-device remote access', () => {
         lastUpdated: '2026-03-24T12:00:00.000Z',
       })
     );
-    await workspaceDevicesRegistry.put(
+    await scopedRemoteDevicesRegistry.put(
       'workspace-device:scope:organization:engineering:device:device-shared',
       JSON.stringify({
         deviceId: 'device-shared',
@@ -542,7 +548,7 @@ describe('Multi-device remote access', () => {
         lastUpdated: '2026-03-24T11:00:00.000Z',
       })
     );
-    await workspaceDevicesRegistry.put(
+    await scopedRemoteDevicesRegistry.put(
       'workspace-device:scope:company:meridian.ai:device:device-personal',
       JSON.stringify({
         deviceId: 'device-personal',

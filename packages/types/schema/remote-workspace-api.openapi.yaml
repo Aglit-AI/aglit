@@ -146,6 +146,32 @@ paths:
                 required:
                   - success
 
+  /system/package-resources/references/{workspaceId}/resources:
+    get:
+      operationId: getWorkspaceReferenceResources
+      summary: Get workspace reference resources
+      tags: [Workspace]
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Workspace reference resources payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  resources:
+                    type: object
+                required:
+                  - success
+
   /system/package-resources/references/{workspaceId}/assets/{assetPath}:
     get:
       operationId: getWorkspaceReferenceAsset

@@ -2944,7 +2944,7 @@ try {
         const existingAgentId = managedOriginToAgentId.get(originKey);
         if (existingAgentId) {
           const existingAgent = agentMap.get(existingAgentId);
-          if (existingAgent && isPersistedManagedPackageAgent(existingAgent)) {
+          if (existingAgent) {
             if (existingAgentId !== managedConfig.id) {
               agentMap.delete(existingAgentId);
             }
@@ -2953,19 +2953,6 @@ try {
               mergeManagedAgentWithPersistedState(managedConfig, existingAgent)
             );
             managedOriginToAgentId.set(originKey, managedConfig.id);
-            continue;
-          }
-          const managedSource = (managedConfig as any)?.managedSource;
-          if (
-            existingAgent &&
-            managedSource &&
-            typeof managedSource === 'object' &&
-            !(existingAgent as any)?.managedSource
-          ) {
-            agentMap.set(existingAgentId, {
-              ...existingAgent,
-              managedSource,
-            } as AgentConfig);
           }
           continue;
         }
@@ -2973,26 +2960,12 @@ try {
 
       const existingById = agentMap.get(managedConfig.id);
       if (existingById) {
-        if (isPersistedManagedPackageAgent(existingById)) {
-          agentMap.set(
-            managedConfig.id,
-            mergeManagedAgentWithPersistedState(managedConfig, existingById)
-          );
-          if (originKey) {
-            managedOriginToAgentId.set(originKey, managedConfig.id);
-          }
-          continue;
-        }
-        const managedSource = (managedConfig as any)?.managedSource;
-        if (
-          managedSource &&
-          typeof managedSource === 'object' &&
-          !(existingById as any)?.managedSource
-        ) {
-          agentMap.set(managedConfig.id, {
-            ...existingById,
-            managedSource,
-          } as AgentConfig);
+        agentMap.set(
+          managedConfig.id,
+          mergeManagedAgentWithPersistedState(managedConfig, existingById)
+        );
+        if (originKey) {
+          managedOriginToAgentId.set(originKey, managedConfig.id);
         }
         continue;
       }
@@ -8909,6 +8882,29 @@ try {
           }
           this.toolExecutionFileMap.delete(options.toolExecutionId);
         }
+
+        if (!toolFilePath) {
+          const recoveredPath = await this.findExistingToolExecutionFilePath(
+            sessionPath,
+            options.toolExecutionId
+          );
+          if (recoveredPath) {
+            try {
+              const existingRaw = await fs.promises.readFile(recoveredPath, 'utf-8');
+              toolFilePath = recoveredPath;
+              toolFileName = path.basename(recoveredPath);
+              existingStartData = JSON.parse(existingRaw);
+            } catch (readError: any) {
+              if (readError?.code !== 'ENOENT') {
+                console.warn(
+                  '⚠️ [AgentManagementService] Failed to recover existing tool start record:',
+                  readError
+                );
+              }
+              existingStartData = null;
+            }
+          }
+        }
       }
 
       if (!toolFilePath) {
@@ -8987,6 +8983,25 @@ try {
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
       console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+    }
+  }
+
+  private async findExistingToolExecutionFilePath(
+    sessionPath: string,
+    toolExecutionId: string
+  ): Promise<string | null> {
+    try {
+      const toolUseDir = path.join(sessionPath, 'tool-use');
+      const entries = await fs.promises.readdir(toolUseDir);
+      const matches = entries
+        .filter(fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`))
+        .sort();
+      if (matches.length === 0) {
+        return null;
+      }
+      return path.join(toolUseDir, matches[matches.length - 1]!);
+    } catch {
+      return null;
     }
   }
 

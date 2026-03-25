@@ -54,6 +54,7 @@ const WORKERS = [
 
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
 const SECRET_VARS = [
+  'AGLIT_EMAIL_LOGIN_SIGNING_KEY',
   'GOOGLE_CLIENT_SECRET',
   'FACEBOOK_APP_SECRET',
   'X_CONSUMER_SECRET',

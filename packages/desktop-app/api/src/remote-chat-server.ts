@@ -138,6 +138,9 @@ const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
 const getMainServerPort = (): number =>
   parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
 const getMainServerUrl = (): string => `http://127.0.0.1:${getMainServerPort()}`;
+const getRemoteAccessServerPort = (): number =>
+  parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
+const getRemoteAccessServerUrl = (): string => `http://127.0.0.1:${getRemoteAccessServerPort()}`;
 
 async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
   try {
@@ -351,6 +354,123 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.use('/remote-access/user', redirectWorkspaceScopedUserAlias);
   app.use('/remote-access/user/api', userChatApiRouter);
   app.use('/remote-access/user', userChatStaticRouter);
+
+  const proxyApprovalRoute = (mountPath: string) => {
+    app.post(`${mountPath}/tools/approval/:toolExecutionId/approve`, async (req, res) => {
+      try {
+        const targetUrl = `${getRemoteAccessServerUrl()}${req.originalUrl}`;
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...(typeof req.headers.authorization === 'string'
+              ? { Authorization: req.headers.authorization }
+              : {}),
+            ...(typeof req.headers['x-aglit-authorization'] === 'string'
+              ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] }
+              : {}),
+            ...(typeof req.headers['x-api-key'] === 'string'
+              ? { 'x-api-key': req.headers['x-api-key'] }
+              : {}),
+            ...(typeof req.headers.cookie === 'string' ? { cookie: req.headers.cookie } : {}),
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+        res.status(response.status);
+        const contentType = response.headers.get('content-type') ?? '';
+        if (contentType.includes('application/json')) {
+          res.json(await response.json().catch(() => ({})));
+        } else {
+          res.send(await response.text().catch(() => ''));
+        }
+      } catch (error) {
+        console.error('❌ [RemoteChat] Failed to proxy tool approval:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to proxy tool approval request',
+        });
+      }
+    });
+
+    app.post(`${mountPath}/tools/approval/:toolExecutionId/reject`, async (req, res) => {
+      try {
+        const targetUrl = `${getRemoteAccessServerUrl()}${req.originalUrl}`;
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...(typeof req.headers.authorization === 'string'
+              ? { Authorization: req.headers.authorization }
+              : {}),
+            ...(typeof req.headers['x-aglit-authorization'] === 'string'
+              ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] }
+              : {}),
+            ...(typeof req.headers['x-api-key'] === 'string'
+              ? { 'x-api-key': req.headers['x-api-key'] }
+              : {}),
+            ...(typeof req.headers.cookie === 'string' ? { cookie: req.headers.cookie } : {}),
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+        res.status(response.status);
+        const contentType = response.headers.get('content-type') ?? '';
+        if (contentType.includes('application/json')) {
+          res.json(await response.json().catch(() => ({})));
+        } else {
+          res.send(await response.text().catch(() => ''));
+        }
+      } catch (error) {
+        console.error('❌ [RemoteChat] Failed to proxy tool rejection:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to proxy tool rejection request',
+        });
+      }
+    });
+
+    app.post(`${mountPath}/tools/approval/approve-all`, async (req, res) => {
+      try {
+        const targetUrl = `${getRemoteAccessServerUrl()}${req.originalUrl}`;
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...(typeof req.headers.authorization === 'string'
+              ? { Authorization: req.headers.authorization }
+              : {}),
+            ...(typeof req.headers['x-aglit-authorization'] === 'string'
+              ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] }
+              : {}),
+            ...(typeof req.headers['x-api-key'] === 'string'
+              ? { 'x-api-key': req.headers['x-api-key'] }
+              : {}),
+            ...(typeof req.headers.cookie === 'string' ? { cookie: req.headers.cookie } : {}),
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+        res.status(response.status);
+        const contentType = response.headers.get('content-type') ?? '';
+        if (contentType.includes('application/json')) {
+          res.json(await response.json().catch(() => ({})));
+        } else {
+          res.send(await response.text().catch(() => ''));
+        }
+      } catch (error) {
+        console.error('❌ [RemoteChat] Failed to proxy approve-all request:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to proxy approve-all request',
+        });
+      }
+    });
+  };
+
+  proxyApprovalRoute('/remote-access/public/api');
+  proxyApprovalRoute('/remote-access/workspace/api');
+  proxyApprovalRoute('/remote-access/user/api');
 
   const attachAgentContextFromParams = (req: any, _res: any, next: NextFunction) => {
     const { agentId, sessionId } = req.params ?? {};

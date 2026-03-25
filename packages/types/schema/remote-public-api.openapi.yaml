@@ -365,6 +365,75 @@ paths:
                     items:
                       type: object
 
+  /tools/approval/{toolExecutionId}/approve:
+    post:
+      operationId: approveToolPublic
+      summary: Approve a pending tool execution
+      tags: [Session]
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /tools/approval/{toolExecutionId}/reject:
+    post:
+      operationId: rejectToolPublic
+      summary: Reject a pending tool execution
+      tags: [Session]
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Rejection result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /tools/approval/approve-all:
+    post:
+      operationId: approveAllToolsPublic
+      summary: Approve all pending tool executions for the session
+      tags: [Session]
+      responses:
+        '200':
+          description: Bulk approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
   # ---------------------------------------------------------------------------
   # Streaming (from base + public-specific)
   # ---------------------------------------------------------------------------
@@ -850,6 +919,9 @@ paths:
   # ---------------------------------------------------------------------------
   # Remote Desktop WebRTC Signaling
   # ---------------------------------------------------------------------------
+  /chats/remote-desktop/webrtc/sessions:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1remote-desktop~1webrtc~1sessions'
+
   /chats/{sessionId}/remote-desktop/webrtc/sessions:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions'
 
@@ -864,6 +936,25 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1events'
+
+  /system/package-resources/references/{workspaceId}/resources:
+    get:
+      operationId: getRemoteWorkspaceReferenceResourcesPublic
+      summary: Get resource metadata for a scoped workspace reference
+      tags: [Workspace]
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Workspace reference resources
+          content:
+            application/json:
+              schema:
+                type: object
 
   # ---------------------------------------------------------------------------
   # Terminal Sessions (SSE streams for terminal output)
