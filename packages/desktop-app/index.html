@@ -62,7 +62,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #08132B !important;
+        background: #06152A !important;
         color: #dbeafe;
         overflow: hidden;
         transition: opacity 540ms ease-out, visibility 540ms ease-out;
@@ -114,6 +114,8 @@
         justify-content: center;
         width: 100%;
         height: 100%;
+        padding: clamp(18px, 3.5vw, 42px);
+        box-sizing: border-box;
         border-radius: 0;
         background: transparent;
         border: 0;
@@ -123,39 +125,71 @@
       }
       .startup-screen .startup-video-shell {
         position: absolute;
-        inset: 0;
-        z-index: 0;
+        inset: clamp(144px, 24vw, 360px);
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         overflow: hidden;
-        background:
-          radial-gradient(circle at 18% 18%, rgba(56, 189, 248, 0.2), transparent 28%),
-          radial-gradient(circle at 82% 82%, rgba(37, 99, 235, 0.2), transparent 30%),
-          #08132B;
+        border-radius: clamp(22px, 3vw, 34px);
+        background: #06152A;
         transition: opacity 540ms ease-out, transform 760ms ease-out;
       }
       .startup-screen .startup-video-shell::after {
         content: '';
         position: absolute;
         inset: 0;
-        background:
-          linear-gradient(to bottom, rgba(2, 6, 23, 0.14), rgba(2, 6, 23, 0.3)),
-          radial-gradient(circle at center, transparent 0%, rgba(2, 6, 23, 0.14) 100%);
+        background: none;
         pointer-events: none;
       }
+      .startup-screen .startup-video-backdrop {
+        display: none;
+      }
       .startup-screen .startup-video {
+        position: relative;
+        z-index: 1;
         width: 100%;
         height: 100%;
-        object-fit: cover;
+        opacity: 0.94;
+        object-fit: contain;
         object-position: center center;
-        filter: saturate(1.06) contrast(1.03) brightness(0.98);
-        transform: scale(1.025);
+        filter: none;
+        transform: none;
+        -webkit-mask-image: linear-gradient(
+          to right,
+          rgba(0, 0, 0, 0) 0%,
+          rgba(0, 0, 0, 0.18) 7%,
+          rgba(0, 0, 0, 0.62) 15%,
+          rgba(0, 0, 0, 0.9) 21%,
+          rgba(0, 0, 0, 1) 28%,
+          rgba(0, 0, 0, 1) 72%,
+          rgba(0, 0, 0, 0.9) 79%,
+          rgba(0, 0, 0, 0.62) 85%,
+          rgba(0, 0, 0, 0.18) 93%,
+          rgba(0, 0, 0, 0) 100%
+        );
+        mask-image: linear-gradient(
+          to right,
+          rgba(0, 0, 0, 0) 0%,
+          rgba(0, 0, 0, 0.18) 7%,
+          rgba(0, 0, 0, 0.62) 15%,
+          rgba(0, 0, 0, 0.9) 21%,
+          rgba(0, 0, 0, 1) 28%,
+          rgba(0, 0, 0, 1) 72%,
+          rgba(0, 0, 0, 0.9) 79%,
+          rgba(0, 0, 0, 0.62) 85%,
+          rgba(0, 0, 0, 0.18) 93%,
+          rgba(0, 0, 0, 0) 100%
+        );
       }
       html.remote-workspace-mode .startup-screen .startup-video-shell,
       body.remote-workspace-mode .startup-screen .startup-video-shell {
         display: flex;
         align-items: center;
         justify-content: center;
+        inset: clamp(144px, 24vw, 360px);
         padding: clamp(14px, 2.4vw, 28px);
-        background: #08132B;
+        background: #06152A;
         background-image: none;
       }
       html.remote-workspace-mode .startup-screen .startup-video-shell::after,
@@ -169,7 +203,7 @@
         object-fit: contain;
         transform: none;
         filter: none;
-        background: #08132B;
+        background: transparent;
       }
       .startup-screen.startup-hidden .startup-video-shell {
         opacity: 0;
@@ -326,6 +360,9 @@
       </div>
       <div class="startup-content">
         <div class="startup-video-shell">
+          <video class="startup-video-backdrop" autoplay muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true">
+            <source src="/aglit-splash-screen.mp4" type="video/mp4" />
+          </video>
           <video id="initial-startup-video" class="startup-video" autoplay muted playsinline preload="auto" disablepictureinpicture disableremoteplayback>
             <source src="/aglit-splash-screen.mp4" type="video/mp4" />
           </video>
@@ -347,12 +384,140 @@
       (function() {
         var splashReadyToHide = false;
         var splashVideoCompleted = false;
+        var startupFrameSyncHandle = null;
+        var startupFrameSyncStopped = false;
+        var lastShellColor = null;
+
+        function averageChannel(currentValue, nextValue) {
+          return Math.round(currentValue * 0.72 + nextValue * 0.28);
+        }
+
+        function blendColor(previousColor, nextColor) {
+          if (!previousColor) {
+            return nextColor;
+          }
+          return {
+            r: averageChannel(previousColor.r, nextColor.r),
+            g: averageChannel(previousColor.g, nextColor.g),
+            b: averageChannel(previousColor.b, nextColor.b),
+          };
+        }
+
+        function toRgbString(color) {
+          return 'rgb(' + color.r + ', ' + color.g + ', ' + color.b + ')';
+        }
+
+        function sampleRectColor(data, width, x, y, sampleWidth, sampleHeight) {
+          var red = 0;
+          var green = 0;
+          var blue = 0;
+          var count = 0;
+          for (var row = y; row < y + sampleHeight; row += 1) {
+            for (var column = x; column < x + sampleWidth; column += 1) {
+              var index = (row * width + column) * 4;
+              red += data[index];
+              green += data[index + 1];
+              blue += data[index + 2];
+              count += 1;
+            }
+          }
+          if (!count) {
+            return { r: 6, g: 21, b: 42 };
+          }
+          return {
+            r: Math.round(red / count),
+            g: Math.round(green / count),
+            b: Math.round(blue / count),
+          };
+        }
+
+        function averageColors(colors) {
+          var red = 0;
+          var green = 0;
+          var blue = 0;
+          var count = 0;
+          for (var i = 0; i < colors.length; i += 1) {
+            var color = colors[i];
+            if (!color) {
+              continue;
+            }
+            red += color.r;
+            green += color.g;
+            blue += color.b;
+            count += 1;
+          }
+          if (!count) {
+            return { r: 6, g: 21, b: 42 };
+          }
+          return {
+            r: Math.round(red / count),
+            g: Math.round(green / count),
+            b: Math.round(blue / count),
+          };
+        }
+
+        function updateStartupShellBackground() {
+          var splash = document.getElementById('initial-startup-screen');
+          var startupVideoShell = splash ? splash.querySelector('.startup-video-shell') : null;
+          if (!splash || !startupVideoShell) {
+            startupFrameSyncStopped = true;
+            return;
+          }
+          var shellBackground = '#06152a';
+          splash.style.background = shellBackground;
+          startupVideoShell.style.background = shellBackground;
+          startupFrameSyncStopped = true;
+        }
+
+        function scheduleStartupShellBackgroundSync() {
+          if (startupFrameSyncStopped) {
+            return;
+          }
+
+          var startupVideo = document.getElementById('initial-startup-video');
+          if (!startupVideo) {
+            startupFrameSyncStopped = true;
+            return;
+          }
+
+          if (
+            typeof startupVideo.requestVideoFrameCallback === 'function' &&
+            typeof startupVideo.cancelVideoFrameCallback === 'function'
+          ) {
+            startupFrameSyncHandle = startupVideo.requestVideoFrameCallback(function() {
+              startupFrameSyncHandle = null;
+              updateStartupShellBackground();
+            });
+            return;
+          }
+
+          startupFrameSyncHandle = window.setTimeout(function() {
+            startupFrameSyncHandle = null;
+            updateStartupShellBackground();
+          }, 80);
+        }
+
+        function stopStartupShellBackgroundSync() {
+          startupFrameSyncStopped = true;
+          var startupVideo = document.getElementById('initial-startup-video');
+          if (
+            startupVideo &&
+            typeof startupVideo.cancelVideoFrameCallback === 'function' &&
+            typeof startupFrameSyncHandle === 'number'
+          ) {
+            startupVideo.cancelVideoFrameCallback(startupFrameSyncHandle);
+          } else if (startupFrameSyncHandle !== null) {
+            window.clearTimeout(startupFrameSyncHandle);
+          }
+          startupFrameSyncHandle = null;
+        }
 
         function hideStartupScreen() {
           var splash = document.getElementById('initial-startup-screen');
           if (!splash || splash.classList.contains('startup-hidden')) {
             return;
           }
+          stopStartupShellBackgroundSync();
           splash.classList.add('startup-hidden');
           window.setTimeout(function() {
             if (splash && splash.parentNode) {
@@ -378,12 +543,38 @@
           return;
         }
 
+        var startupBackdropVideo = document.querySelector('.startup-video-backdrop');
+        if (startupBackdropVideo) {
+          var syncBackdropPlayback = function() {
+            if (Math.abs(startupBackdropVideo.currentTime - startupVideo.currentTime) > 0.12) {
+              startupBackdropVideo.currentTime = startupVideo.currentTime;
+            }
+          };
+          startupVideo.addEventListener('play', function() {
+            var playPromise = startupBackdropVideo.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+              playPromise.catch(function() {});
+            }
+          });
+          startupVideo.addEventListener('pause', function() {
+            startupBackdropVideo.pause();
+          });
+          startupVideo.addEventListener('seeking', syncBackdropPlayback);
+          startupVideo.addEventListener('timeupdate', syncBackdropPlayback);
+        }
+
+        startupVideo.addEventListener('loadeddata', function() {
+          updateStartupShellBackground();
+        }, { once: true });
+
         startupVideo.addEventListener('ended', function() {
+          stopStartupShellBackgroundSync();
           splashVideoCompleted = true;
           maybeHideStartupScreen();
         }, { once: true });
 
         startupVideo.addEventListener('error', function() {
+          stopStartupShellBackgroundSync();
           splashVideoCompleted = true;
           maybeHideStartupScreen();
         }, { once: true });

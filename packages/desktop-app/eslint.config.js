@@ -162,7 +162,7 @@ module.exports = [
       'src/components/shared/SecureMedia.tsx',
       'src/hooks/internal/sessionEventsManager.ts',
       'src/hooks/useAudioRecorder.ts',
-      'src/pages/HomePage.tsx',
+      'src/pages/DashboardPage.tsx',
       'src/pages/NewChatPage.tsx',
       'src/pages/RemoteChatPage.tsx',
       'src/pages/agent/components/shared/ToolConfigureDialog.tsx',

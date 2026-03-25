@@ -135,7 +135,7 @@
   "src/hooks/useAudioRecorder.ts",
   "src/hooks/useSession.ts",
   "src/utils/requestSigning.ts",
-  "src/pages/HomePage.tsx",
+  "src/pages/DashboardPage.tsx",
   "src/pages/RemoteChatPage.tsx",
   "src/pages/agent/AgentsPage.tsx",
   "src/pages/agent/components/shared/ToolConfigureDialog.tsx",
